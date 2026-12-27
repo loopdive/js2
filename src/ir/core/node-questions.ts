@@ -9,6 +9,8 @@ import {
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
+  type IrInstrCoerceFromExternref,
+  type IrInstrCoerceToExternref,
   type IrInstrIf,
   type IrInstrIfStmt,
   type IrTerminator,
@@ -24,6 +26,10 @@ import {
 /** Whether an instance of `shape` is one of the class, too. */
 export const isA = (shape: IrClassShape | undefined, classId: IrClassId): boolean =>
   shape !== undefined && (shape.classId === classId || isA(shape.parent, classId));
+
+/** Whether it makes a reference of another type to the same object. */
+export const isView = (instr: IrInstr | undefined): instr is IrInstrCoerceToExternref | IrInstrCoerceFromExternref =>
+  instr?.kind === "coerce.to_externref" || instr?.kind === "coerce.from_externref";
 
 /** A lifted call includes the closure itself before the declared arguments. */
 export function matchesLiftedSignature(target: IrFunction, signature: IrClosureSignature): boolean {

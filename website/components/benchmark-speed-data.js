@@ -1,7 +1,33 @@
 // The published benchmark series as one shape: rows of { program, build, warm, cold, problem }.
 //
 // `warm` and `cold` are speeds relative to the same program as JavaScript in V8: 1 is as fast, 2 twice as fast, null
-// not measured. `problem` says why a row has no warm speed. `build` names the js2 build where a series has more than one.
+// not measured. `problem` says why a row has no warm speed. `build` names the target js2 compiled for, sometimes with the
+// place it runs in: "Linear memory, Node.js".
+import "./t262-view-state.js";
+
+/** (#10056) What js2 compiles to, under the names of the conformance pages. */
+export const TARGETS = globalThis.t262ViewState.BACKENDS;
+
+export const notMeasured = (target) => (target ? `Not measured for ${TARGETS[target].label}` : "Not measured yet");
+
+/** The label of the target that `target` names in a results file. */
+const labelOf = (target) => Object.values(TARGETS).find((candidate) => candidate.target === target).label;
+
+const [WASMGC, LINEAR, NATIVE] = ["standalone", "linear", "native"].map(labelOf);
+
+/** The key of a lane's target; undefined for what js2 did not compile. */
+const targetOf = ({ build = "" }) =>
+  Object.keys(TARGETS).find((target) => TARGETS[target].label === build.split(", ")[0]);
+
+/**
+ * The lanes to show for a target, null for all targets. What js2 did not compile stays beside them as the comparison,
+ * but not alone. Lanes without any js2 target do not depend on the choice.
+ */
+export function lanesFor(target, lanes) {
+  if (target === null || !lanes.some(targetOf)) return lanes;
+  if (!lanes.some((lane) => targetOf(lane) === target)) return [];
+  return lanes.filter((lane) => [target, undefined].includes(targetOf(lane)));
+}
 
 /** How often `time` fits into `baselineTime`, or null when one of them was not measured. */
 export const relative = (baselineTime, time) => (baselineTime > 0 && time > 0 ? baselineTime / time : null);
@@ -16,9 +42,9 @@ export const groupBy = (items, key) => {
 const stops = (error) => error && `Does not run yet: ${error}`;
 
 const octaneRows = ({ programs }) =>
-  programs.map(({ name, wasmUs, jsUs, coldWasmUs, coldJsUs, error }) => ({
+  programs.map(({ name, target = "standalone", wasmUs, jsUs, coldWasmUs, coldJsUs, error }) => ({
     program: name,
-    build: "WasmGC",
+    build: labelOf(target),
     warm: relative(jsUs, wasmUs),
     cold: relative(coldJsUs, coldWasmUs),
     problem: stops(error),
@@ -30,12 +56,13 @@ const npmRows = (rows) =>
     .filter(({ inputMode }) => inputMode === "runtime-dynamic")
     .map(({ name, harnessPlacement, wasmUs, jsUs, coldWasmUs, coldJsUs }) => ({
       program: name.split(" · ")[0],
-      build: harnessPlacement === "linear" ? "Linear memory" : "WasmGC",
+      build: harnessPlacement === "linear" ? LINEAR : WASMGC,
       warm: relative(jsUs, wasmUs),
       cold: relative(coldJsUs, coldWasmUs),
     }));
 
-const SMALL_PROGRAM_BUILDS = { "gc-native": "WasmGC", "linear-memory": "Linear memory" };
+/** The build that each strategy of the micro benchmarks measures. */
+export const SMALL_PROGRAM_BUILDS = { "gc-native": WASMGC, "linear-memory": LINEAR, native: NATIVE };
 
 function smallProgramRows(rows) {
   const javascript = new Map(rows.filter(({ strategy }) => strategy === "js").map((row) => [row.name, row]));
@@ -51,9 +78,9 @@ function smallProgramRows(rows) {
 }
 
 /** One row per name of a file that holds each scenario as a row of its own; `coldScenario` is the one shown as cold. */
-function scenarioRows(rows, coldScenario, describe) {
+function scenarioRows(rows, coldScenario, describe, time = "wasmUs") {
   const find = (name, scenario) => rows.find((row) => row.name === name && row.scenario === scenario);
-  const speed = (row) => (row ? relative(row.jsUs, row.wasmUs) : null);
+  const speed = (row) => (row ? relative(row.jsUs, row[time]) : null);
   return [...new Set(rows.map(({ name }) => name))].map((name) => ({
     ...describe(name),
     warm: speed(find(name, "warm")),
@@ -62,7 +89,11 @@ function scenarioRows(rows, coldScenario, describe) {
   }));
 }
 
-const wasmtimeRows = (rows) => scenarioRows(rows, "cold", (program) => ({ program, build: "WasmGC" }));
+const wasmtimeRows = (rows) =>
+  [
+    [WASMGC, "wasmUs"],
+    [LINEAR, "linearUs"],
+  ].flatMap(([build, time]) => scenarioRows(rows, "cold", (program) => ({ program, build }), time));
 
 /** (#9235) Every lane but JavaScript itself, which is the scale. */
 const acornRows = ({ benchmarks }) =>
@@ -84,12 +115,14 @@ export const SERIES = {
 /** A program is near V8 when it reaches at least a third of its speed, warm. */
 const NEAR_V8 = 1 / 3;
 
-/** The programs near V8, fastest first, each with its fastest build. */
+const fastest = (rows) => Math.max(...rows.map(({ warm }) => warm ?? 0));
+
+/** The programs that a build brings near V8, fastest first, each with all its builds. */
 export function nearV8(rows) {
-  const fastest = new Map();
-  for (const row of [...rows].sort((left, right) => (right.warm ?? 0) - (left.warm ?? 0)))
-    if (!fastest.has(row.program)) fastest.set(row.program, row);
-  return [...fastest.values()].filter(({ warm }) => warm >= NEAR_V8);
+  return [...groupBy(rows, ({ program }) => program).values()]
+    .filter((builds) => fastest(builds) >= NEAR_V8)
+    .sort((left, right) => fastest(right) - fastest(left))
+    .flat();
 }
 
 export function median(values) {
@@ -99,11 +132,21 @@ export function median(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+/**
+ * The lanes of the programs that ran in every build, so that their medians compare the same programs. `programs` holds
+ * the lanes of each program.
+ */
+export function comparable(programs) {
+  const measured = programs.map((lanes) => lanes.filter(({ warm }) => warm !== null));
+  const builds = new Set(measured.flat().map(({ build }) => build));
+  return measured.filter((lanes) => lanes.length === builds.size).flat();
+}
+
 /** One row per build: the median of the programs that ran. */
 export function medians(rows) {
   const measured = rows.filter(({ warm }) => warm !== null);
   return [...groupBy(measured, ({ build }) => build)].map(([build, programs]) => ({
-    program: `Median of ${programs.length} programs`,
+    program: programs.length === 1 ? "One program" : `Median of ${programs.length} programs`,
     build,
     warm: median(programs.map(({ warm }) => warm)),
     cold: median(programs.map(({ cold }) => cold)),

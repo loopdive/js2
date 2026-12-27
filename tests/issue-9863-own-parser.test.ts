@@ -2,12 +2,11 @@
 // #9863 — js2 reads programs with its own copy of TypeScript's parser.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import typescript from "typescript";
 import { describe, expect, it } from "vitest";
-import { analyzeFiles } from "../src/checker/index.js";
+import { analyzeMultiSource } from "../src/checker/index.js";
 import { compile } from "../src/index.js";
 import { ts } from "../src/ts-api.js";
 
@@ -57,20 +56,19 @@ describe("#9863 js2's own copy of TypeScript's parser", () => {
       expect(ts[name]).toEqual(typescript[name]);
   });
 
-  it("gives its trees to the type checker for files on disk", () => {
-    const folder = mkdtempSync(join(tmpdir(), "own-parser-"));
-    try {
-      writeFileSync(join(folder, "other.ts"), "export const word = 'a' as string;");
-      writeFileSync(join(folder, "entry.ts"), "import { word } from './other';\nexport const size = word.length;");
-      const { entryFile, sourceFiles, checker, diagnostics } = analyzeFiles(join(folder, "entry.ts"));
-      const { constructor: ownFile } = ts.createSourceFile("a.ts", "", ts.ScriptTarget.ESNext);
-      expect(sourceFiles.map((file) => file.constructor === ownFile)).toEqual([true, true]);
-      expect(diagnostics).toEqual([]);
-      const { name } = (entryFile.statements[1] as ts.VariableStatement).declarationList.declarations[0]!;
-      expect(checker.typeToString(checker.getTypeAtLocation(name))).toBe("number");
-    } finally {
-      rmSync(folder, { recursive: true });
-    }
+  it("gives its trees to the type checker", () => {
+    const { entryFile, sourceFiles, checker, diagnostics } = analyzeMultiSource(
+      {
+        "other.ts": "export const word = 'a' as string;",
+        "entry.ts": "import { word } from './other';\nexport const size = word.length;",
+      },
+      "entry.ts",
+    );
+    const { constructor: ownFile } = ts.createSourceFile("a.ts", "", ts.ScriptTarget.ESNext);
+    expect(sourceFiles.map((file) => file.constructor === ownFile)).toEqual([true, true]);
+    expect(diagnostics).toEqual([]);
+    const { name } = (entryFile.statements[1] as ts.VariableStatement).declarationList.declarations[0]!;
+    expect(checker.typeToString(checker.getTypeAtLocation(name))).toBe("number");
   });
 
   it("reports a syntax error with its text and place", async () => {
@@ -80,9 +78,8 @@ describe("#9863 js2's own copy of TypeScript's parser", () => {
   });
 
   it("leaves the package to the type checker's module", () => {
-    // The old compiler (src/codegen, #8896) still imports it and goes as a whole.
     const sources = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" })
-      .filter((name) => name.endsWith(".ts") && !name.endsWith(".d.ts") && !name.startsWith("codegen/"))
+      .filter((name) => name.endsWith(".ts") && !name.endsWith(".d.ts"))
       .map((name) => ({ name, text: readFileSync(join(root, "src", name), "utf8") }));
     const those = (pattern: RegExp) => sources.filter(({ text }) => pattern.test(text)).map(({ name }) => name);
     expect(those(/^(?:import (?!type )|export |\}).*from "typescript";/m).sort()).toEqual([

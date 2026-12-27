@@ -5,9 +5,10 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
-import { BuiltIns } from "./built-ins.js";
+import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
 import type { Machine } from "./machine.js";
+import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
 import { Contexts } from "./contexts.js";
@@ -35,6 +36,7 @@ import {
   STRING,
   type Type,
   UNDEFINED,
+  Reason,
 } from "./known.js";
 import {
   AbstractObject,
@@ -112,20 +114,21 @@ export class ProgramFlow implements Machine {
 
   constructor(
     private readonly source: ts.SourceFile,
-    sources: Iterable<ts.SourceFile>,
+    private readonly modules: ProgramModules,
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
     private readonly isScript: boolean,
     readonly audit?: Audit,
   ) {
-    this.clock = new Clock(sources);
+    this.clock = new Clock(modules.sources, modules.isUnordered);
     this.at = source;
     this.outside = new Outside(this, source);
     this.builtIns = new BuiltIns(this, source, keysAt);
   }
 
-  isStrict = (code: ts.Node): boolean => isStrictContext(code, !this.isScript);
+  isStrict = (code: ts.Node): boolean =>
+    isStrictContext(code, !this.isScript && !this.modules.sloppy?.has(code.getSourceFile()));
 
   cell = (): Cell => new Cell(this.growth);
 
@@ -244,6 +247,7 @@ export class ProgramFlow implements Machine {
     for (const each of this.#aboveOpen(of)) each.read(key, runOn(openPart(of)), found, NONE);
     for (const type of of.types) {
       if (type === "undefined" || type === "null") continue;
+      if (typeof type !== "string" && this.audit?.isMeant(type, key) === false) continue;
       if (key === "__proto__") {
         found.add(this.#above(type, at));
         if (typeof type !== "string" && !type.names()) found.add(open(UNSPELLED.read, at));
@@ -253,6 +257,8 @@ export class ProgramFlow implements Machine {
       if (typeof type !== "string" && typeof key !== "string")
         type.list(UNSPELLED.read, at, api.isElementAccessExpression(at) ? key : undefined);
       if (this.#canBePrototype(key)) found.add(this.#above(type, at));
+      if (typeof type !== "string" && this.audit?.listsReach)
+        for (const holder of type.chain()) if (holder.isBuiltIn) this.audit.readBuiltIn(holder, key, at);
       const run = runOn(only(type));
       if (typeof type !== "string") type.read(key, run, found, absent);
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
@@ -395,15 +401,16 @@ export class ProgramFlow implements Machine {
 
   // ── Calls ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  call(callee: Known, self: Known, args: Arguments, at: ts.Node): Known {
+  /** `selfOutside`: what a function gets for `this` that the file does not create. */
+  call(callee: Known, self: Known, args: Arguments, at: ts.Node, selfOutside = self): Known {
     if (this.callsLeft <= 0) return NONE;
     this.callsLeft -= callee.types.size;
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
-      const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
-      this.outside.call(self, args);
-      this.outside.passTo(callee, join(self, argumentsFrom(args, 0)));
-      results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, self, args, at) : unknown));
+      const unknown = callee.open ? openPart(callee) : open(Reason.answer, at);
+      this.outside.call(selfOutside, args);
+      this.outside.passTo(callee, join(selfOutside, argumentsFrom(args, 0)));
+      results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, selfOutside, args, at) : unknown));
     }
     return join(...results);
   }
@@ -414,7 +421,12 @@ export class ProgramFlow implements Machine {
     if (key === ANY)
       for (const object of objectsOf(of))
         if (object.isContainer) this.store(only(object), ANY, join(this.outside.anything, argumentsFrom(args, 0)));
-    const results = [...of.types].map((type) => this.call(this.read(only(type), key, at), only(type), args, at));
+    const results = [...of.types].map((type) => {
+      const self = only(type);
+      // (#9859) `globalThis.f()` hands the global object to nobody who does not have it.
+      const isGlobal = this.audit?.listsReach && typeof type !== "string" && isGlobalObject(type);
+      return this.call(this.read(self, key, at), self, args, at, isGlobal ? UNDEFINED : self);
+    });
     if (of.open) {
       this.audit?.reportMethod(of, key, at);
       results.push(this.call(this.audit?.propertyOf(of, key) ?? openPart(of), NONE, args, at));
@@ -434,7 +446,7 @@ export class ProgramFlow implements Machine {
       return join(made, objectPart(code.construct(made, args, at)));
     });
     if (isElsewhere(callee)) {
-      const made = open("object that a function outside the file makes", at);
+      const made = open(Reason.made, at);
       this.outside.call(NONE, args);
       this.outside.passTo(callee, argumentsFrom(args, 0));
       results.push(this.outside.given(this.audit ? this.audit.reportNew(callee, args, at) : made));
@@ -447,12 +459,12 @@ export class ProgramFlow implements Machine {
     const elements = this.cellAt(at, "settled");
     const listed = this.builtIns.settlers(at, "then", (value) => elements.add(value));
     this.clock.at(this.clock.now, () => this.call(then, self, { listed }, at));
-    return then.open ? join(elements, open("awaited value", at)) : elements;
+    return then.open ? join(elements, open(Reason.awaited, at)) : elements;
   }
 
   settled(value: Known, at: ts.Node): Known {
     const values = [...value.types].map((type): Known => {
-      if (typeof type === "string") return isPrimitive(type) ? only(type) : open("awaited value", at);
+      if (typeof type === "string") return isPrimitive(type) ? only(type) : open(Reason.awaited, at);
       const then = this.read(only(type), "then", at);
       const isOwn = then.open !== undefined || ownObjects(then).length > 0;
       const held = type.name === PROMISE ? type.elements : NONE;

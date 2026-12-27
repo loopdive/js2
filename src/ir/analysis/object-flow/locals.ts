@@ -2,6 +2,7 @@
 /** (#10049) The places of a file that mean one variable or parameter. */
 import type ts from "typescript";
 import { type IdentifierWrite, identifierValueSymbol } from "../../../shared/binding-writes.js";
+import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { isNonPropertyIdentifier } from "../../../shared/identifier-positions.js";
 import { catchParameterIsRedeclared } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
@@ -42,6 +43,17 @@ export class Locals {
     this.#uses.set(name, uses);
     return uses;
   }
+}
+
+/** The variable that `declaration` declares, which nothing but `stores` stores in. */
+export function localOf(
+  declaration: ts.VariableDeclaration,
+  stores: readonly IdentifierWrite[],
+  checker: ts.TypeChecker,
+): Local | undefined {
+  const symbol = checker.getSymbolAtLocation(declaration.name);
+  const mentions = identifierIndex(declaration.getSourceFile());
+  return symbol && new Locals(mentions, new Map([[symbol, stores]]), checker).of(symbol);
 }
 
 const isOfCatchParameter = (declaration: ts.Declaration): boolean =>

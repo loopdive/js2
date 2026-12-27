@@ -15,6 +15,7 @@ import {
   ownObjects,
   present,
   STRING,
+  Reason,
 } from "../known.js";
 import type { Machine } from "../machine.js";
 import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key, UNKNOWN_KEYS } from "../objects.js";
@@ -32,6 +33,7 @@ const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
 function property(call: Call, key: Key, self?: Known): Known {
   const { machine } = call.in;
   const all = key === ANY && machine.audit ? objectsOf(first(call)).filter(({ isBuiltIn }) => isBuiltIn) : [];
+  for (const object of all) machine.audit?.readAll(object, call.at);
   return join(
     machine.read(first(call), key, call.at, self),
     ...all.map((object) => call.in.anyProperty(object.origin.at as string)),
@@ -250,7 +252,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
       { listed: [STRING], more: machine.outside.anything },
       at,
     );
-    return join(open("what a JSON text holds", at, From.given), revived);
+    return join(open(Reason.json, at, From.given), revived);
   },
   "JSON.stringify": (call) => {
     call.in.readAll(first(call), call.at);

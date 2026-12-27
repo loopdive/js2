@@ -59,7 +59,10 @@
 // error via this pass's `errors` output instead of crashing in lower.ts.
 
 import { type IrFunction, type IrInstr, type IrModule, type IrType, asVal } from "../nodes.js";
+import { irValueTypes } from "../analysis/value-types.js";
 import type { IrUnitId } from "../identity.js";
+import { NONE } from "../packed/packed-function.js";
+import { readingOf } from "../packed/reading.js";
 
 export interface TaggedUnionsError {
   readonly unitId: IrUnitId;
@@ -74,17 +77,6 @@ export interface TaggedUnionsResult {
 }
 
 /**
- * Run the tagged-unions pass. V1: validates that every union-backed
- * `box`/`unbox`/`tag.test` operand references a registry-supported union;
- * returns the module unchanged. Dynamic boxes belong to the boxed-any
- * representation and bypass the tagged-union registry. Errors are reported
- * but non-fatal — the caller decides how to surface them.
- */
-export function taggedUnions(mod: IrModule): IrModule {
-  return runTaggedUnions(mod).module;
-}
-
-/**
  * Variant exposed for tests / callers that want the full error list.
  * Most pipeline callers should use `taggedUnions` which discards errors.
  */
@@ -96,62 +88,39 @@ export function runTaggedUnions(mod: IrModule): TaggedUnionsResult {
   return { module: mod, errors };
 }
 
-// ---------------------------------------------------------------------------
-// Validation — registry-support check
-// ---------------------------------------------------------------------------
-
 function validateFunction(fn: IrFunction, errors: TaggedUnionsError[]): void {
-  for (const block of fn.blocks) {
-    const blockId = block.id as number;
-    for (const instr of block.instrs) {
-      checkInstr(fn, blockId, instr, errors);
+  const packed = readingOf(fn);
+  for (let block = 0; block < packed.blockCount; block++) {
+    const id = packed.blockSources[block]!.id as number;
+    for (let instr = packed.blockFirst[block]!; instr !== NONE; instr = packed.next[instr]!) {
+      const message = unionProblem(fn, packed.sources[instr]!);
+      if (message) errors.push({ unitId: fn.unitId, func: fn.name, block: id, message });
     }
   }
 }
 
-function checkInstr(fn: IrFunction, blockId: number, instr: IrInstr, errors: TaggedUnionsError[]): void {
+function unionProblem(fn: IrFunction, instr: IrInstr): string | undefined {
   if (instr.kind === "box") {
     // #3529 — `box` has two valid representations. A dynamic target lowers
     // through resolveDynamicLowering (the boxed-any carrier), while only a
     // union target belongs to this pass's registry. Builder, verifier, and
     // lowerer already share that contract; keep this pass aligned with them.
-    if (instr.toType.kind === "dynamic") return;
-    if (instr.toType.kind !== "union") {
-      errors.push({
-        unitId: fn.unitId,
-        func: fn.name,
-        block: blockId,
-        message: `box target must be a union or dynamic IrType, got ${instr.toType.kind}`,
-      });
-      return;
-    }
-    if (!isRegistrySupported(instr.toType)) {
-      errors.push({
-        unitId: fn.unitId,
-        func: fn.name,
-        block: blockId,
-        message: `box target union<${memberList(instr.toType)}> is not supported by the V1 tagged-union registry`,
-      });
-    }
-    return;
+    if (instr.toType.kind === "dynamic") return undefined;
+    if (instr.toType.kind !== "union") return `box target must be a union or dynamic IrType, got ${instr.toType.kind}`;
+    return unsupportedUnion("box target", instr.toType);
   }
-  if (instr.kind === "unbox" || instr.kind === "tag.test") {
-    // The operand's type is checked by the IR verifier; we only re-verify the
-    // union shape here to surface unsupported members distinctly from the
-    // SSA-scope verifier errors.
-    const operandType = findOperandType(fn, instr.value);
-    if (!operandType || operandType.kind !== "union") return;
-    if (!isRegistrySupported(operandType)) {
-      errors.push({
-        unitId: fn.unitId,
-        func: fn.name,
-        block: blockId,
-        message: `${instr.kind} operand union<${memberList(operandType)}> is not supported by the V1 tagged-union registry`,
-      });
-    }
-    return;
-  }
+  if (instr.kind !== "unbox" && instr.kind !== "tag.test") return undefined;
+  // The operand's type is checked by the IR verifier; we only re-verify the
+  // union shape here to surface unsupported members distinctly from the
+  // SSA-scope verifier errors.
+  const operandType = irValueTypes(fn).get(instr.value);
+  return operandType?.kind === "union" ? unsupportedUnion(`${instr.kind} operand`, operandType) : undefined;
 }
+
+const unsupportedUnion = (what: string, union: Extract<IrType, { kind: "union" }>): string | undefined =>
+  isRegistrySupported(union)
+    ? undefined
+    : `${what} union<${memberList(union)}> is not supported by the V1 tagged-union registry`;
 
 /**
  * Mirror of `UnionStructRegistry.resolve`'s acceptance rules, kept local so
@@ -184,24 +153,4 @@ function isScalarMember(m: IrType): boolean {
 function memberList(t: Extract<IrType, { kind: "union" }>): string {
   // #1926 — describe each member IrType; a `val`-kind shows its ValType kind.
   return t.members.map((m) => asVal(m)?.kind ?? m.kind).join(",");
-}
-
-// ---------------------------------------------------------------------------
-// Local type-of lookup — scans the whole function (cheap; only used on
-// error paths and for the unbox/tag.test checks).
-// ---------------------------------------------------------------------------
-
-function findOperandType(fn: IrFunction, value: number): IrType | null {
-  for (const p of fn.params) {
-    if ((p.value as number) === value) return p.type;
-  }
-  for (const block of fn.blocks) {
-    for (let i = 0; i < block.blockArgs.length; i++) {
-      if ((block.blockArgs[i] as number) === value) return block.blockArgTypes[i] ?? null;
-    }
-    for (const instr of block.instrs) {
-      if (instr.result !== null && (instr.result as number) === value) return instr.resultType ?? null;
-    }
-  }
-  return null;
 }

@@ -5,16 +5,18 @@
  */
 import type { FoundType, FoundTypes } from "../../shared/found-types.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isFunctionConstructor, referencesOwnNewTarget } from "../../shared/new-target-reads.js";
 import { ts } from "../../ts-api.js";
+import { materializesStableArguments } from "../analysis/ast-scope.js";
 import { handedOnOperands } from "../analysis/carrier-expression.js";
 import { onlyBuiltIn } from "../analysis/object-flow/only-built-in.js";
-import { isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
+import { isNothing, isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
 import { isToNumericOperation } from "../analysis/operand-admissibility.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
-import { returnedExpressions } from "./function-body-shape.js";
+import { irFunctionBodyReturnsValue, returnedExpressions } from "./function-body-shape.js";
 import { isDeclaredNumber } from "./number-parameters.js";
 
 /** The flow over a file whose proven parameters are declared. `checker` answers what names mean. */
@@ -24,10 +26,20 @@ export const declaredFlow = (
   assumptions: Pick<Assumptions, "isScript" | "guardsKeys">,
 ): KnownTypes | undefined => knownTypesInTime(source, checker, { ...assumptions, proven: annotatedPrimitive });
 
-const NOTHING_FOUND: FoundTypes = {
+const WITHOUT_FLOW: FoundTypes = {
   ofValue: () => undefined,
   ofDeclaration: () => undefined,
-  ofResult: () => undefined,
+  // (#10023) A declaration without a value return needs no flow to prove a void result.
+  // Leave functions that can need hidden parameters on their existing value-export path.
+  ofResult: (fn) =>
+    ts.isFunctionDeclaration(fn) &&
+    fn.body &&
+    isFunctionConstructor(fn) &&
+    !irFunctionBodyReturnsValue(fn.body) &&
+    !referencesOwnNewTarget(fn) &&
+    !materializesStableArguments(fn, true)
+      ? "undefined"
+      : undefined,
 };
 
 /**
@@ -36,7 +48,7 @@ const NOTHING_FOUND: FoundTypes = {
  * and who builds the operator (`mayAnswerBigInt`) for the other. What a function answers is a value of any type then.
  */
 export function foundTypes(flow: KnownTypes | undefined, checker: ts.TypeChecker): FoundTypes {
-  if (!flow) return NOTHING_FOUND;
+  if (!flow) return WITHOUT_FLOW;
   const solved = leastFixpointOfQuestions();
   const startsUndefined = solved((declaration: ts.Declaration): boolean => {
     if (!ts.isVariableDeclaration(declaration)) return true;
@@ -75,15 +87,42 @@ export function foundTypes(flow: KnownTypes | undefined, checker: ts.TypeChecker
     const { types } = flow.expression(node);
     if (!types.has("bigint")) return false;
     if (isToNumericOperation(node)) return types.size === 1;
-    const operands = handedOnOperands(node);
-    if (operands.length > 0) return operands.some(givesOwnBigInt);
-    const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
-    return !declaration || holdsOwnBigInt(declaration);
+    return handsOn(node, givesOwnBigInt, holdsOwnBigInt);
   });
+  /**
+   * (#9987) Whether the expression may give anything but a number, or would: an operand that only throws leaves the flow
+   * with nothing.
+   */
+  const givesOther = solved((expression: ts.Expression): boolean => {
+    const node = skipOuterExpressions(expression);
+    const known = flow.expression(node);
+    if (!isNothing(known)) return !onlyHolds(known, isNumber);
+    return !isToNumericOperation(node) && handsOn(node, givesOther, holdsOther);
+  });
+  const holdsOther = (declaration: ts.Declaration): boolean => {
+    if (!ts.isVariableDeclaration(declaration)) return true;
+    const known = flow.declared(declaration);
+    if (!isNothing(known)) return !onlyHolds(known, isNumber);
+    return !declaration.initializer || givesOther(declaration.initializer);
+  };
+  /** Whether `gives` holds for an operand that is the value of `node`, or `holds` for the variable that it reads. */
+  const handsOn = (
+    node: ts.Expression,
+    gives: (operand: ts.Expression) => boolean,
+    holds: (declaration: ts.Declaration) => boolean,
+  ): boolean => {
+    const operands = handedOnOperands(node);
+    if (operands.length > 0) return operands.some(gives);
+    const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
+    return !declaration || holds(declaration);
+  };
   return {
-    ofValue: (node) => oneType(flow.expression(node), givesUndefined(node), givesOwnBigInt(node)),
+    ofValue: (node) =>
+      givesOther(node) ? oneType(flow.expression(node), givesUndefined(node), givesOwnBigInt(node)) : "number",
     ofDeclaration: (declaration) =>
-      oneType(flow.declared(declaration), startsUndefined(declaration), holdsOwnBigInt(declaration)),
+      holdsOther(declaration)
+        ? oneType(flow.declared(declaration), startsUndefined(declaration), holdsOwnBigInt(declaration))
+        : "number",
     ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), answersUndefined(fn), true) : undefined),
   };
 }

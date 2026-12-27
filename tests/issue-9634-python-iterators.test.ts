@@ -24,16 +24,15 @@ it("refuses what it would not run as Python does", () => {
     "print((x for x in [1]))": /a generator expression is only supported in a call/,
     "next([1])": /next takes an iterator/,
     "print(sum(['a']))": /'\+=?' between int and str/,
-    "print([1, 2][::2])": /a step in a slice/,
     "zip([1], strict=True)": /has no parameter 'strict'/,
     "for x in 5:\n    pass": /a loop over int is not supported/,
   };
   for (const [source, reason] of Object.entries(refused)) expect(() => pythonProgram(source, "m.py")).toThrow(reason);
 });
 
-it("refuses a generator in a program without types", () => {
-  const source = { name: "m.py", text: "def f():\n    print(1)\n    return\n    yield\nf()" };
-  expect(() => compileEvaluatedPython(source, () => undefined)).toThrow(/a function with 'yield' is not supported/);
+it("runs a generator in a program without types", async () => {
+  const source = { name: "m.py", text: "def f():\n    yield 1\n    print(2)\nfor x in f():\n    print(x)" };
+  expect((await runPython(compileEvaluatedPython(source, () => undefined))).output).toBe("1\n2\n");
 });
 
 it.each(["wasmgc", "linear"] as const)("reports what ends a program in a generator on %s", async (backend) => {

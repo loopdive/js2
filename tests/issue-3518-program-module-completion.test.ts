@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { STABLE_FUNC_BASE } from "../src/wasm/physical/function-handles.js";
 import {
   acceptPreparedIrProgram,

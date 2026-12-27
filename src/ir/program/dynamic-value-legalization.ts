@@ -122,6 +122,7 @@ import {
   APPEND_ITERATED_HELPER,
   ARRAY_TO_STRING_HELPER,
   BIND_THIS_HELPER,
+  PRIMITIVE_GET_HELPER,
   JSON_FORMAT_HELPER,
   JSON_REVIVE_HELPER,
   JSON_SERIALIZE_HELPER,
@@ -140,6 +141,7 @@ import {
   IR_DYN_ITERATOR_CLOSE_THROW,
   IR_DYN_ITERATOR_DELEGATE,
   IR_DYN_ITERATOR_OPEN,
+  IR_DYN_ITERATOR_OPEN_SINGLE,
   IR_DYN_ITERATOR_STEP,
   IR_DYN_ITERATOR_VALUE,
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
@@ -169,6 +171,7 @@ import {
   dynamicIteratorCloseThrow,
   dynamicIteratorDelegate,
   dynamicIteratorOpen,
+  dynamicIteratorOpenSingle,
   dynamicIteratorStep,
   dynamicIteratorValue,
 } from "./dynamic-iterator-record.js";
@@ -178,6 +181,7 @@ import { carrierKindFlow } from "./carrier-kind-flow.js";
 import { directStringCalls } from "./direct-string-calls.js";
 import { numberSlots } from "./number-slots.js";
 import { dynamicPrototypeMethodCall, sharedMethodCall } from "./dynamic-prototype-methods.js";
+import { sharedPrimitiveGet } from "./dynamic-member-reads.js";
 import { dynamicMemberWrite, NAMED_WRITE_ALGORITHMS } from "./dynamic-member-writes.js";
 import { namedAccessOfHelper } from "./dynamic-shared-named-access.js";
 import { forwardedArguments } from "./forwarded-arguments.js";
@@ -392,6 +396,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
   [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],
+  [IR_DYN_ITERATOR_OPEN_SINGLE, dynamicIteratorOpenSingle],
   [IR_DYN_ITERATOR_STEP, dynamicIteratorStep],
   [IR_DYN_ITERATOR_VALUE, dynamicIteratorValue],
   [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],
@@ -463,6 +468,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [CONSTRUCT_LIST_HELPER, constructListFunction],
   [ITERABLE_LIST_HELPER, iterableListFunction],
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
+  [PRIMITIVE_GET_HELPER, sharedPrimitiveGet],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
   [CREATE_REALM_ENTRY, hostCreateRealm],
   ...INTERNAL_SLOT_ALGORITHMS,
@@ -723,8 +729,8 @@ export function legalizeDynamicValues(
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
         const named = symbol === undefined ? undefined : namedAccessOfHelper(symbol);
-        if (named?.access === "call") return sharedMethodCall(objectStatics, instr, definitions, named.name);
-        if (named !== undefined) return namedReadFunction(memberAccess, instr, named.name);
+        if (named?.access === "read") return namedReadFunction(memberAccess, instr, named.name);
+        if (named !== undefined) return sharedMethodCall(objectStatics, instr, definitions, named);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
         const defaultOf = symbol === undefined ? undefined : defaultPrototypeOfHelper(symbol);
         if (defaultOf !== undefined) return defaultPrototypeFunction(objectStatics, instr, defaultOf);

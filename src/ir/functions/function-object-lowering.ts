@@ -14,6 +14,7 @@ import {
   NATIVE_REALM_CATALOG,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
+import { borrowedMethodCandidate } from "../analysis/borrowed-methods.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
 import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
@@ -756,7 +757,13 @@ export function lowerDynamicMemberCall(
   }
   const receiver = evaluateReceiver();
   const ordinary = (method: IrValueId) =>
-    nativeClosureCall(method, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
+    nativeClosureCall(
+      method,
+      receiver,
+      expr.arguments,
+      cx,
+      prototypeMethodCandidate(access) ?? borrowedMethodCandidate(access),
+    );
   // (#10199) A built-in method is told by the read of its name, which is another one for a struct.
   const isStruct = cx.sealedSites?.isStructInCall(expr, cx.builder, receiver);
   if (isStruct !== undefined)
@@ -879,7 +886,7 @@ export function lowerBindingCall(
   refuseCallShape(expr, false, "call-resolution-unsupported", "optional/spread dynamic value call is unsupported", cx);
   const receiver = cx.builder.emitDynUndefined();
   return createsFunctionObjects(cx)
-    ? nativeClosureCall(callee, receiver, expr.arguments, cx)
+    ? nativeClosureCall(callee, receiver, expr.arguments, cx, borrowedMethodCandidate(expr.expression))
     : applyDynamicCallee(callee, receiver, expr.arguments, scriptVarCalleeNotCallableMessages(scriptVar), cx);
 }
 

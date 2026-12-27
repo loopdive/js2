@@ -164,6 +164,8 @@ export interface Shape {
   readonly isBuiltIn?: boolean;
   /** (#10161) It stands for one of several objects of the language, and what is stored in one is not in the other. */
   readonly isOneOfMany?: boolean;
+  /** (#9859) The global object as `this` of a sloppy function that other code calls without an object. */
+  readonly isByMistake?: boolean;
 }
 
 /** What has been found so far, and when the code runs that is walked. */
@@ -259,6 +261,10 @@ export class AbstractObject {
 
   get isOneOfMany(): boolean {
     return this.shape.isOneOfMany === true;
+  }
+
+  get isByMistake(): boolean {
+    return this.shape.isByMistake === true;
   }
 
   /** What iterating it gives besides its elements. */

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9853) Changes that several passes make to a packed function. */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { asAllocSiteId, type IrInstr, type IrValueId } from "../core/nodes.js";
-import { BufferWriter, readOperands } from "./buffer-writer.js";
+import { asAllocSiteId, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { BufferWriter, readInstruction, readOperands } from "./buffer-writer.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
 
 /** `instr` and all inside of it are gone. The caller takes it out of its buffer. */
@@ -18,10 +18,18 @@ export function dropBuffer(packed: PackedFunction, first: number, registry: Allo
   for (let instr = first; instr !== NONE; instr = packed.next[instr]!) dropInstruction(packed, instr, registry);
 }
 
-/** Puts `object`, which has the same result and no buffers, in the place of `instr`. */
+/** Puts `object`, which has no buffers, in the place of `instr`. */
 export function replaceInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
-  packed.alloc[instr] = object.alloc ?? NONE;
   packed.bufferCount[instr] = 0;
+  changeInstruction(packed, instr, object);
+}
+
+/**
+ * `instr` is what `object` says from now on. It keeps its buffers, so `object` has as many, whatever they hold.
+ */
+export function changeInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
+  packed.setResult(instr, object.result ?? NONE);
+  packed.alloc[instr] = object.alloc ?? NONE;
   readOperands(packed, instr, object);
   recastInstruction(packed, instr, object);
 }
@@ -30,6 +38,13 @@ export function replaceInstruction(packed: PackedFunction, instr: number, object
 export function recastInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
   packed.part[instr] = packed.parts.numberOf(object);
   packed.sources[instr] = object;
+}
+
+/** A row for `object`, whose nested buffers are those that start with `firsts`. */
+export function addAround(packed: PackedFunction, object: IrInstr, ...firsts: readonly number[]): number {
+  const instr = readInstruction(packed, object);
+  packed.firsts.set(firsts, packed.buffers[instr]!);
+  return instr;
 }
 
 /** `instr`, which has no buffers, once more for another result. The copy stands in no buffer yet and has no allocation. */
@@ -80,6 +95,36 @@ export function mapArmValues(
     packed.operands[use] = value;
     packed.firsts[buffer] = out.first;
   }
+}
+
+/** Gives `instr` an empty buffer in front of those it has. */
+export function addBufferInFront(packed: PackedFunction, instr: number): void {
+  const count = packed.bufferCount[instr]!;
+  const old = packed.buffers[instr]!;
+  const start = packed.addBuffers(count + 1);
+  packed.firsts.copyWithin(start + 1, old, old + count);
+  packed.buffers[instr] = start;
+  packed.bufferCount[instr] = count + 1;
+}
+
+/** Adds `objects`, and what is inside of them, at the end of the nested buffer that `packed.firsts` has at `buffer`. */
+export function appendTo(packed: PackedFunction, buffer: number, objects: readonly IrInstr[]): void {
+  const out = new BufferWriter(packed, packed.firsts[buffer]!);
+  for (const object of objects) out.push(object);
+  packed.firsts[buffer] = out.first;
+}
+
+/** Puts in front of each instruction, by the object it was read from, what `added` has for it. */
+export function insertInFront(packed: PackedFunction, added: ReadonlyMap<IrInstr, readonly IrInstr[]>): void {
+  rewriteInstructions(packed, (instr, out) => {
+    for (const object of added.get(packed.sources[instr]!) ?? []) out.push(object);
+    out.add(instr);
+  });
+}
+
+/** What the function has beside its blocks. */
+export function changeFunction(packed: PackedFunction, change: Pick<IrFunction, "slots" | "asyncPlan">): void {
+  packed.fn = { ...packed.fn, ...change };
 }
 
 /** Leaves out the blocks that `stays` refuses. Those that stay must not lead to one of them. */
@@ -139,4 +184,23 @@ export function renameOperands(
     changed = true;
   }
   return changed;
+}
+
+/** For names that may lead to others: where each leads in the end. */
+export function followed(rename: ReadonlyMap<number, number>): ReadonlyMap<number, number> {
+  const ends = new Map<number, number>();
+  for (const from of rename.keys()) {
+    let to = from;
+    for (let next = rename.get(to); next !== undefined; next = rename.get(to)) to = next;
+    ends.set(from, to);
+  }
+  return ends;
+}
+
+/** The same for the operands of every instruction and of every terminator. */
+export function renameEverywhere(packed: PackedFunction, rename: ReadonlyMap<number, number>): void {
+  if (rename.size === 0) return;
+  for (const instr of packed.inOrder()) renameOperands(packed, packed.uses[instr]!, packed.useCount[instr]!, rename);
+  for (let block = 0; block < packed.blockCount; block++)
+    renameOperands(packed, packed.blockUses[block]!, packed.blockUseCount[block]!, rename);
 }

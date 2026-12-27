@@ -62,6 +62,14 @@ const KEEPS: readonly (readonly [name: string, part: string, code: string])[] = 
      if (Iterator.from([1, 2, 3]).map((x) => x + 1).toArray().length !== 3 || [...Other.from([1])].length !== 1) throw 1;`,
   ],
   [
+    "a function that a built-in object gets as its prototype",
+    PROXY,
+    `class A { static s() { return 5; } }
+     class B extends A {}
+     Object.setPrototypeOf(Array.prototype, Object.getPrototypeOf(B));
+     if ([].s() !== 5) throw 1;`,
+  ],
+  [
     "a prototype that is a function",
     PROXY,
     `${module("function () { return 1; }")}

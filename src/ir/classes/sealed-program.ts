@@ -14,7 +14,7 @@ import type { ts } from "../../ts-api.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
-import { programTypes } from "../analysis/object-flow/whole-program.js";
+import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
@@ -97,6 +97,22 @@ export interface ProgramObjectFacts {
   readonly needs?: RealmNeeds;
 }
 
+type WholeProgramInput = Pick<
+  IrProgramSourceInput,
+  "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "prefer"
+>;
+
+/** `sourceFiles` as one program for the object flow; undefined for a library or a program on one (#8635). */
+export function wholeProgram(
+  sourceFiles: readonly ts.SourceFile[],
+  { entrySource, entrySourceGoal, libraryRole, guardsKeys, prefer }: WholeProgramInput,
+): WholeProgram | undefined {
+  const entry = entrySource ?? ownSources(sourceFiles)[0];
+  if (libraryRole || !entry) return undefined;
+  const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
+  return { sourceFiles, entry, isScript, guardsKeys, prefer };
+}
+
 /**
  * What is known of the objects that the program's constructors make; empty where it has none. `sourceFiles` stand in
  * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
@@ -104,18 +120,12 @@ export interface ProgramObjectFacts {
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
-  input: Pick<
-    IrProgramSourceInput,
-    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
-  >,
+  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "policy" | "tellLinearOnlyStep">,
   exports: ModuleExports,
 ): ProgramObjectFacts {
-  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys, policy, prefer } = input;
-  const entry = entrySource ?? ownSources(sourceFiles)[0];
-  if (!nativeDynamicLane(policy) || libraryRole || !entry) return {};
-  const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
-  const program = { sourceFiles, entry, isScript, guardsKeys, prefer };
-  const known = programTypes(program, checker, exports);
+  const { checker, policy } = input;
+  const program = nativeDynamicLane(policy) ? wholeProgram(sourceFiles, input) : undefined;
+  const known = program && programTypes(program, checker, exports);
   if (!known) return {};
   const becomesText = known.types.flow.conversions.textsOfFunctions();
   const own = new Set(ownSources(sourceFiles));
@@ -126,6 +136,7 @@ export function programObjectFacts(
   };
   if (!known.hasLayouts) return uses;
   const facts = sealedFacts(known.types);
+  if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
     ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,

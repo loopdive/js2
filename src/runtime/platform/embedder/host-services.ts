@@ -290,6 +290,9 @@ export function withHostServices<M extends Module>(program: M, hidesTime: boolea
  */
 const LIBRARY_HOSTS: readonly Host[] = [CLOCK, MONOTONIC_CLOCK, WAKE, RANDOM];
 export const HOST_SLOTS = LIBRARY_HOSTS.length;
+/** The imports that the first `slots` of them stand for. */
+export const slotImports = (slots: number): readonly Pick<Import, "module" | "name">[] =>
+  LIBRARY_HOSTS.slice(0, slots).map(({ module, name }) => ({ module, name }));
 /** The slots of a program that asks for the date alone, and of one that asks for any time or waits. */
 export const DATE_SLOTS = 1;
 export const TIME_SLOTS = 3;
@@ -343,17 +346,17 @@ const startClock = (module: Module, now: number): void =>
 
 /** The module's start reads the clock first. The host hears last of the timers that a start in the compiler left. */
 function startBehind(module: Module, readClock: Instr[]): void {
-  const [start, defersStart, runJobs] = [
-    module.startFuncIdx,
-    module.exports.some(({ name }) => name === START_UP),
-    module.exports.find(({ name }) => name === RUN_JOBS)?.desc.index,
-  ];
+  const start = module.startFuncIdx;
+  const defersStart = module.exports.some(({ name }) => name === START_UP);
+  const runJobs = module.exports.find(({ name }) => name === RUN_JOBS)?.desc;
+  // A global index can also name an unrelated function of the right signature.
+  if (runJobs && runJobs.kind !== "func") throw new Error(`host services: ${RUN_JOBS} must be a function`);
   const call = (funcIdx: FuncHandle | undefined): Instr[] => (funcIdx === undefined ? [] : [{ op: "call", funcIdx }]);
   module.startFuncIdx = defineFunction(
     module,
     "__start_clock",
     { params: [], results: [] },
-    bodyOnly(...readClock, ...call(start), ...(defersStart ? [] : call(runJobs))),
+    bodyOnly(...readClock, ...call(start), ...(defersStart ? [] : call(runJobs?.index))),
   );
 }
 

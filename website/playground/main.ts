@@ -16,12 +16,13 @@ import { isPythonFile } from "../../src/compiler/python-files.js";
 import type { CompileResult } from "../../src/index.js";
 import { optimizeBinaryAsync } from "../../src/optimize.js";
 import { renderBackendSwitch, selectedBackend } from "./backend-switch.js";
-import { instantiateStandalone, type StandaloneInstance, usesDevice } from "./standalone-embedder.js";
+import { instantiateStandalone, mainAnswer, type StandaloneInstance, usesDevice } from "./standalone-embedder.js";
 import { WasmTreemap, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-treemap.js";
 import type { WasmData, WasmSection, WasmFunctionBody, ByteSpan } from "./wasm-treemap.js";
 import { LayoutManager, clearSavedLayout, getDefaultLayout, getMobileDefaultLayout } from "./layout.js";
 import { AstExplorer } from "./ast-explorer.js";
-import { deviceFor, graphicsDevice, runNote } from "./graphics-device.js";
+import { graphicsDevice } from "./browser-device.js";
+import { deviceFor, runNote } from "./graphics-device.js";
 import {
   benchmarkExample,
   type Example,
@@ -32,7 +33,9 @@ import {
   nameInGroup,
 } from "./examples.js";
 import { isNodeProgram, runNodeProgram } from "./node-programs.js";
+import { ignoreClipboardCancellations } from "./monaco-cancellations.js";
 import { EditorProgram } from "./program.js";
+import { linkedProgram } from "./program-link.js";
 import { eraseTypesPreservingOffsets } from "./ts-erase-types.js";
 import DEFAULT_SOURCE from "./examples/dom/calendar.ts?raw";
 
@@ -53,32 +56,7 @@ function resolveSiteLink(path: string): string {
   return new URL(relativePath, window.location.href).toString();
 }
 
-function getErrorLike(value: unknown): { name?: unknown; message?: unknown; stack?: unknown } | null {
-  return value && typeof value === "object" ? (value as { name?: unknown; message?: unknown; stack?: unknown }) : null;
-}
-
-function isMonacoClipboardCancellation(value: unknown): boolean {
-  const err = getErrorLike(value);
-  if (!err || err.name !== "Canceled" || err.message !== "Canceled") return false;
-  const stack = typeof err.stack === "string" ? err.stack : "";
-  return stack.includes("DeferredPromise.cancel") && stack.includes("handler");
-}
-
-function installBenignCancellationFilters(): void {
-  window.addEventListener("unhandledrejection", (event) => {
-    if (isMonacoClipboardCancellation(event.reason)) {
-      event.preventDefault();
-    }
-  });
-
-  const originalConsoleError = console.error.bind(console);
-  console.error = (...args: unknown[]) => {
-    if (args.some(isMonacoClipboardCancellation)) return;
-    originalConsoleError(...args);
-  };
-}
-
-installBenignCancellationFilters();
+ignoreClipboardCancellations();
 
 self.MonacoEnvironment = {
   getWorker(_workerId: string, label: string) {
@@ -4263,8 +4241,8 @@ async function runOnly() {
     cleanups.push(instance.stop);
 
     if (hasMain) {
-      const answer = await (wasmExports.main as () => unknown)();
-      if (answer !== undefined) log(`→ ${typeof answer === "object" ? JSON.stringify(answer) : answer}`);
+      const answer = await mainAnswer(instance);
+      if (answer !== undefined) log(answer);
     } else if (lines.length === 0) {
       log("The program ran and printed nothing.");
     }
@@ -4569,7 +4547,15 @@ mobileLayoutMedia.addEventListener("change", (event) => {
 // shows the error message (if any) in a banner. Falls through silently if the
 // file can't be fetched — the test262 corpus is large and only files referenced
 // by the JSONL baseline are bundled into the GitHub Pages artifact.
+//
+// #code=<text>&file=<name> opens a program of one file (#10042). Only links on this site start it: anybody can write one.
 async function loadDeepLinkFromUrl(): Promise<boolean> {
+  const linked = linkedProgram(location.hash);
+  if (linked) {
+    const files = Object.entries(linked).map(([name, text]) => [`input/${name}`, text] as const);
+    openProgram(Object.fromEntries(files), files[0]![0]);
+    return !document.referrer || new URL(document.referrer).origin !== location.origin;
+  }
   const params = new URLSearchParams(location.search);
   if (params.get("npm")) {
     if (mobileLayoutMedia.matches) {

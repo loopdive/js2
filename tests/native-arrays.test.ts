@@ -3,7 +3,7 @@ import { compile } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
 async function runFast(source: string, exportName = "test"): Promise<any> {
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) {
     throw new Error(
       `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}\nWAT:\n${result.wat}`,
@@ -37,19 +37,6 @@ describe("fast mode: native arrays", () => {
         }
       `;
       expect(await runFast(src)).toBe(3);
-    });
-
-    it("length returns i32 (no f64 conversion in WAT)", async () => {
-      const result = await compile(
-        `export function test(): number {
-          const arr = [1, 2, 3];
-          return arr.length;
-        }`,
-        { fast: true },
-      );
-      expect(result.success).toBe(true);
-      // In fast mode, length should not convert to f64
-      expect(result.wat).not.toContain("f64.convert_i32_s");
     });
   });
 
@@ -199,7 +186,7 @@ describe("fast mode: native arrays", () => {
       const src = `
         export function test(): number {
           const arr = [10, 20, 30];
-          return arr.pop();
+          return arr.pop()!;
         }
       `;
       expect(await runFast(src)).toBe(30);
@@ -246,19 +233,6 @@ describe("fast mode: native arrays", () => {
         }
       `;
       expect(await runFast(src)).toBe(-1);
-    });
-
-    it("indexOf returns i32 in fast mode (no f64 conversion)", async () => {
-      const result = await compile(
-        `export function test(): number {
-          const arr = [1, 2, 3];
-          return arr.indexOf(2);
-        }`,
-        { fast: true },
-      );
-      expect(result.success).toBe(true);
-      // In fast mode indexOf should not have f64.const -1
-      expect(result.wat).not.toContain("f64.const -1");
     });
   });
 
@@ -732,18 +706,6 @@ describe("fast mode: native arrays", () => {
       // Searching backwards from index 2: finds 2 at index 1
       expect(await runFast(src)).toBe(1);
     });
-
-    it("returns i32 in fast mode (no f64 conversion)", async () => {
-      const result = await compile(
-        `export function test(): number {
-          const arr = [1, 2, 3];
-          return arr.lastIndexOf(2);
-        }`,
-        { fast: true },
-      );
-      expect(result.success).toBe(true);
-      expect(result.wat).not.toContain("f64.const -1");
-    });
   });
 
   describe("sort (fast mode i32)", () => {
@@ -800,7 +762,8 @@ describe("fast mode: native arrays", () => {
           return arr[0];
         }
       `;
-      expect(await runFast(src)).toBe(-5);
+      // The default order is that of the texts: "-1" < "-5" < "2" < "3".
+      expect(await runFast(src)).toBe(-1);
     });
 
     it("sort empty array", async () => {
@@ -879,12 +842,11 @@ describe("fast mode: native arrays", () => {
             i = i - 1;
           }
           arr.sort();
-          // Check: first=1, last=100, and arr[49]=50
           return arr[0] * 10000 + arr[49] * 100 + arr[99];
         }
       `;
-      // 1 * 10000 + 50 * 100 + 100 = 10000 + 5000 + 100 = 15100
-      expect(await runFast(src)).toBe(15100);
+      // In the order of the texts the first is 1, the 50th 53 and the last 99.
+      expect(await runFast(src)).toBe(15399);
     });
   });
 
@@ -955,17 +917,17 @@ describe("fast mode: native arrays", () => {
       const src = `
         export function test(): number {
           const arr = [1, 5, 10, 15];
-          return arr.find(x => x > 7);
+          return arr.find(x => x > 7)!;
         }
       `;
       expect(await runFast(src)).toBe(10);
     });
 
-    it("returns 0 when not found", async () => {
+    it("returns undefined when not found", async () => {
       const src = `
         export function test(): number {
           const arr = [1, 2, 3];
-          return arr.find(x => x > 100);
+          return arr.find(x => x > 100) === undefined ? 0 : 1;
         }
       `;
       expect(await runFast(src)).toBe(0);

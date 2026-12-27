@@ -1,16 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
-import { dictOf } from "./dicts.js";
-import { collected } from "./loops.js";
+import { dictOf, enter, enterAll } from "./dicts.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
+import { libraryCode } from "../library.js";
+import { readExpression } from "./lists.js";
 import { calculated } from "./scalars.js";
 import {
   type Arguments,
   Cells,
   bool,
-  type ClassObject,
+  ClassObject,
+  DictObject,
   type Instance,
   int,
   isNumber,
@@ -19,12 +21,15 @@ import {
   ModuleObject,
   NONE,
   type Scalar,
+  type ScalarType,
   str,
   type Tuple,
   typeName,
   type Value,
 } from "./values.js";
 
+/** The module that the kernels are in for the residual program. */
+export const KERNELS = "_kernels";
 const KERNEL = /^(int |float |double |void \*)(\w+)\(/gm;
 
 /**
@@ -70,12 +75,39 @@ const called = (
       isScalar(value) && isNumber(value) ? value : refuse(`a kernel takes numbers, not ${typeName(value)}`, at),
     ),
   );
-  residual.kernels.add(name);
-  const call = residual.call(name, args);
+  const call = residual.callIn(KERNELS, name, args);
   if (type) return residual.hold(type, call);
   residual.emit({ kind: "expression", value: call });
   return NONE;
 };
+
+/** The functions of a module that the typed frontend translates (`library.ts`), which the residual program calls. */
+export function typedModule(name: string, run: () => Evaluator): ModuleObject {
+  const functions = libraryCode(name)!.filter((statement) => statement.kind === "function");
+  const cells = functions.map(({ name: own, returns }): [string, Value] => {
+    const call = ({ values }: Arguments, at: Node): Value => {
+      const { residual } = run();
+      const args = values.map((value) => {
+        if (value.kind === "list") return readExpression(run(), value, at);
+        return isScalar(value) ? residual.of(value) : refuse(`this takes no ${typeName(value)}`, at);
+      });
+      const result = residual.callIn(name, own, args);
+      if (returns?.kind === "list" && returns.element.kind === "name")
+        return new ListObject(residual.holdList(returns.element.name as ScalarType, result));
+      if (returns?.kind === "name") return residual.hold(returns.name as ScalarType, result);
+      residual.emit({ kind: "expression", value: result });
+      return NONE;
+    };
+    return [own, { kind: "builtin", name: own, call }];
+  });
+  return new ModuleObject(name, new Cells(cells), "library");
+}
+
+/** How many elements of a tensor get code of their own; more become a loop. */
+const MAX_COPIES = 256;
+
+const isIterable = ({ kind }: Value): boolean =>
+  ["dict", "iterator", "list", "range", "set", "str", "tuple", "view"].includes(kind);
 
 /** What `torch.accelerator` can stand for. */
 export type Accelerator = "webgpu";
@@ -92,6 +124,31 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     },
     /** What the object itself has, without its class. */
     attributes: ({ values: [object] }) => dictOf((object as Instance).cells),
+    OrderedDict: ({ values, keywords }, at) => {
+      const dict = new DictObject("dict", undefined, new Cells());
+      if (values[0]) enterAll(run(), dict, values[0], at);
+      for (const [name, value] of keywords) enter(dict, str(name), value, at);
+      return dict;
+    },
+    annotation: ({ values: [name] }, at) => ({ kind: "annotation", name: nameIn(name, at) }),
+    /** What the original has under this name, for code that only mentions it. */
+    absent: ({ values: [name] }, at) => {
+      const known = nameIn(name, at);
+      return {
+        kind: "builtin",
+        name: known,
+        isAbsent: true,
+        call: (_, node) => refuse(`'${known}' is not supported`, node),
+      };
+    },
+    type_name: ({ values: [value] }, at) =>
+      value!.kind === "instance" ? refuse("the full name of this class is not supported", at) : str(typeName(value!)),
+    /** The class under another name. */
+    renamed: ({ values: [type, name] }, at) =>
+      new ClassObject(nameIn(name, at), [type as ClassObject], undefined, true),
+    iterates: ({ values: [value] }) => bool(value!.kind === "iterator"),
+    iterable: ({ values: [value] }) =>
+      bool(value!.kind === "instance" ? value!.type.find("__iter__") !== undefined : isIterable(value!)),
     /** What the program can calculate on besides the processor; None if there is nothing. */
     accelerator: () => (accelerator === undefined ? NONE : str(accelerator)),
     annotations: ({ values: [type] }) => new ListObject((type as ClassObject).annotated.map(str)),
@@ -109,13 +166,18 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
         int(constants),
       );
     },
-    /** 0, 1, 2 and so on: a list of the program that is left where the number is known only there. */
+    /** Of two whole numbers where the first is a multiple of the second. */
+    quotient: ({ values: [all, part] }, at) => calculated(run().residual, "//", all as Scalar, part as Scalar, at)!,
+    /** 0, 1, 2 and so on: a list of the program that is left where the number is known only there, or is great. */
     indices: ({ values: [count] }, at) => {
       const { residual } = run();
       const number = count as Scalar;
-      if (number.kind !== "dynamic") return { kind: "range", start: int(0), stop: number, step: int(1) };
-      return residual.once(`indices ${number.name}`, () =>
-        collected(run(), residual.call("range", [residual.of(number)]), residual.fresh("int"), at, (index) => index),
+      if (number.kind === "int" && number.value <= MAX_COPIES)
+        return { kind: "range", start: int(0), stop: number, step: int(1) };
+      const key = number.kind === "dynamic" ? number.name : number.value;
+      const values = residual.call("range", [residual.of(number)]);
+      return new ListObject(
+        residual.once(`indices ${key}`, () => residual.holdList("int", residual.call("list", [values]))),
       );
     },
   };

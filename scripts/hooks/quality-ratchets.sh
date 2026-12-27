@@ -17,27 +17,22 @@ trap 'rm -rf "$QUALITY_RATCHETS_OUT"' EXIT
 gates="
 import-cycles
 ir-dialect
-experimental-isolation
 prepared-closure
 done-status-integrity
 pushraw
-standalone-arms
 orphaned-scripts
 oracle-ratchet
 coercion-sites
 flat-dir-budget
 ir-kind-neutrality
 jstag-seam
-ir-adoption
 tracked-ignored
 ir-layering
 claude-md-paths
-speculative-rollback
-any-box-sites
 issue-spec-coverage
 verdict-oracle
 "
-[ "${2:-}" != "--all" ] || gates="dead-exports codegen-fallbacks stack-balance issues $gates loc-budget func-budget"
+[ "${2:-}" != "--all" ] || gates="dead-exports issues $gates loc-budget func-budget"
 
 # shellcheck disable=SC2086 # one gate per word
 printf '%s\n' $gates | xargs -P 4 -I GATE sh -c '

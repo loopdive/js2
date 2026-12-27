@@ -152,6 +152,7 @@ function test() { return [f("a"), f("bc"), new P(1).next().text()].join(); }`,
     checkScript(
       `${POINT}
 var o = { [Symbol.iterator]: new P(1) };
+for (var key in o[Symbol.iterator]);
 function f(x) { ${body} }
 function test() { return [f(new P(1).next()), f(o[Symbol.iterator]), f(o[Symbol.match])].join(); }`,
       [],

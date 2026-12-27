@@ -32,6 +32,7 @@
 // behaviour-dependent passing row to regress. Faithful argument-honouring
 // construction is follow-up work, worth doing when a behaviour test for one of
 // these parents can actually pass standalone.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -82,8 +83,8 @@ async function expectHostFreeSubclass(
   // Specifically the import this issue is about, named so a regression is legible.
   expect(labels, `extends ${parent} still leaks __new_${parent}`).not.toContain(`env::__new_${parent}`);
 
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const ex = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
   expect(ex.test!(), `extends ${parent} answered instanceof incorrectly`).toBe(1);
 }
 
@@ -108,8 +109,8 @@ describe("#3972 standalone `class Sub extends <builtin>` constructs host-free", 
       labels.filter((l) => l.startsWith("env::")),
       `leaked: ${labels.join(", ")}`,
     ).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    const ex = instance.exports as Record<string, () => number>;
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
     expect(ex.test!()).toBe(1);
   });
 
@@ -134,8 +135,8 @@ describe("#3972 standalone `class Sub extends <builtin>` constructs host-free", 
       labels.filter((l) => l.startsWith("env::")),
       `leaked: ${labels.join(", ")}`,
     ).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    const ex = instance.exports as Record<string, () => number>;
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
     expect(ex.test!()).toBe(1);
   });
 
@@ -151,8 +152,8 @@ describe("#3972 standalone `class Sub extends <builtin>` constructs host-free", 
       `export function test(): number { const s = new Sub(bump()); return seen; }\n`;
     const r = await compile(src, { target: "standalone" });
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    const ex = instance.exports as Record<string, () => number>;
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
     expect(ex.test!(), "argument side effect was optimised away").toBe(1);
   });
 

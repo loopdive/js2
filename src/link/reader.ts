@@ -66,6 +66,8 @@ export type MemoryEntry = Limits;
 export interface DataEntry {
   target?: { memory: number; offsetExpr: Uint8Array };
   bytes: Uint8Array;
+  /** Where the bytes begin in their section, from which the offsets of relocations count. */
+  offset: number;
 }
 
 export interface GlobalEntry {
@@ -124,6 +126,8 @@ export interface TagEntry {
 export interface CodeEntry {
   locals: { count: number; type: number }[];
   body: Uint8Array;
+  /** Where the body begins in its section, from which the offsets of relocations count. */
+  offset: number;
 }
 
 export interface SymbolInfo {
@@ -131,6 +135,9 @@ export interface SymbolInfo {
   name: string;
   index: number;
   flags: number;
+  /** Where in its segment the data of a symbol begins, and how long it is. */
+  offset?: number;
+  size?: number;
 }
 
 export interface RelocEntry {
@@ -171,6 +178,7 @@ export const R_WASM_GLOBAL_INDEX_LEB = 7;
 export const R_WASM_FUNCTION_OFFSET_I32 = 8;
 export const R_WASM_SECTION_OFFSET_I32 = 9;
 export const R_WASM_TAG_INDEX_LEB = 10;
+export const R_WASM_MEMORY_ADDR_REL_SLEB = 11;
 export const R_WASM_TABLE_INDEX_LEB = 15;
 export const R_WASM_TABLE_NUMBER_LEB = 20;
 
@@ -181,6 +189,7 @@ const RELOC_HAS_ADDEND = new Set([
   R_WASM_MEMORY_ADDR_I32,
   R_WASM_FUNCTION_OFFSET_I32,
   R_WASM_SECTION_OFFSET_I32,
+  R_WASM_MEMORY_ADDR_REL_SLEB,
 ]);
 
 // ── Linking subsection types ──────────────────────────────────────
@@ -493,6 +502,7 @@ export function parseElementSegmentsForTest(bytes: Uint8Array): {
 }
 
 function parseCodeSection(r: ByteReader, _end: number, obj: ParsedObject): void {
+  const start = r.pos;
   const count = r.u32();
   for (let i = 0; i < count; i++) {
     const bodySize = r.u32();
@@ -508,10 +518,11 @@ function parseCodeSection(r: ByteReader, _end: number, obj: ParsedObject): void 
     }
 
     // The rest is the code body (up to bodyEnd)
+    const offset = r.pos - start;
     const body = r.data.slice(r.pos, bodyEnd);
     r.pos = bodyEnd;
 
-    obj.code.push({ locals, body });
+    obj.code.push({ locals, body, offset });
   }
 }
 
@@ -519,6 +530,7 @@ const ACTIVE_WITH_MEMORY = 2;
 const PASSIVE = 1;
 
 function parseDataSection(r: ByteReader, obj: ParsedObject): void {
+  const start = r.pos;
   const count = r.u32();
   for (let i = 0; i < count; i++) {
     const flags = r.u32();
@@ -527,7 +539,8 @@ function parseDataSection(r: ByteReader, obj: ParsedObject): void {
       flags === PASSIVE
         ? undefined
         : { memory: flags === ACTIVE_WITH_MEMORY ? r.u32() : 0, offsetExpr: constantExpression(r) };
-    obj.data.push({ target, bytes: r.bytes(r.u32()) });
+    const size = r.u32();
+    obj.data.push({ target, offset: r.pos - start, bytes: r.bytes(size) });
   }
 }
 
@@ -577,6 +590,8 @@ function parseSymbolTable(r: ByteReader, _end: number, obj: ParsedObject): void 
 
     let name = "";
     let index = 0;
+    let offset: number | undefined;
+    let size: number | undefined;
 
     switch (kind) {
       case SYMTAB_FUNCTION:
@@ -593,8 +608,8 @@ function parseSymbolTable(r: ByteReader, _end: number, obj: ParsedObject): void 
         name = r.name();
         if (!(flags & SYMBOL_UNDEFINED)) {
           index = r.u32(); // segment index
-          r.u32(); // offset
-          r.u32(); // size
+          offset = r.u32();
+          size = r.u32();
         }
         break;
       }
@@ -606,7 +621,7 @@ function parseSymbolTable(r: ByteReader, _end: number, obj: ParsedObject): void 
         throw new Error(`Unknown symbol kind: ${kind}`);
     }
 
-    obj.symbols.push({ kind, name, index, flags });
+    obj.symbols.push({ kind, name, index, flags, offset, size });
   }
 }
 

@@ -9,6 +9,7 @@ import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   assignedIdentifier,
+  hasWithStatement,
   updatedIdentifier,
   identifierValueSymbol,
   skipOuterExpressions,
@@ -19,6 +20,7 @@ import { isDescendantOf, isNonPropertyIdentifier } from "../../shared/identifier
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import {
   isInWithBody,
+  isLetOrConstDeclarationList,
   isVarDeclarationList,
   namesSimpleCatchParameter,
   withBodyReferenceSymbol,
@@ -45,6 +47,8 @@ import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-de
 import { isGlobalConstantVar } from "../modules/module-init-vars.js";
 import { sharesFunctionBinding } from "../modules/script-function-bindings.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
+import { holdsDirectEval } from "../eval/text-at-call.js";
+import { isEntryLexical } from "./entry-lexicals.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { areCaptures, mayBeWritten, sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
@@ -88,25 +92,42 @@ export function bodyVarBinding(
 /**
  * Prepared lists may stop at a throw as well as a return. A with record hides its consulted names
  * from the local scope, but a var still belongs to the enclosing function, even on an untaken path.
- * Only accept slots tagged with the declaration’s own function body. Lexical declarations and
- * block functions in the suffix keep the full list and their ordinary binding checks.
+ * Only accept slots tagged with the declaration’s own function body. Observable lexical declarations
+ * and block functions in the suffix keep the full list and their ordinary binding checks.
  */
 export function executableStatements(
   statements: readonly ts.Statement[],
   cx: {
     readonly scope: ReadonlyMap<string, ScopeBinding>;
     readonly resolver?: LaneResolver;
+    readonly checker?: ts.TypeChecker;
     readonly objectEnvironment?: ObjectEnvironment<ReadonlyMap<string, ScopeBinding>>;
   },
   nested: boolean,
 ): readonly ts.Statement[] {
   const prepared = onPreparedDynamicLane(cx.resolver);
   if (nested && !prepared) return statements;
+  // A direct lexical in this body's unreachable suffix cannot be observed when no earlier
+  // code or hoisted declaration needs its entry cell. Dynamic lookup can name it unseen.
+  let staticScope: boolean | undefined;
+  const unobserved = (d: ts.VariableDeclaration): boolean => {
+    if (nested || !cx.checker || cx.objectEnvironment || !ts.isIdentifier(d.name)) return false;
+    const statement = d.parent.parent;
+    if (!ts.isVariableStatement(statement) || statement.parent !== enclosingFunctionBody(d)) return false;
+    return (
+      cx.checker.getSymbolAtLocation(d.name) !== undefined &&
+      !isEntryLexical(d, cx.checker) &&
+      (staticScope ??= !hasWithStatement(statement.parent) && !holdsDirectEval(statement.parent))
+    );
+  };
   return statementsThroughReturn(
     statements,
     (d) => {
       if (matchingVarBinding(d, cx.scope)?.bodyVar !== undefined) return true;
       if (!prepared) return false;
+      if (ts.isVariableDeclarationList(d.parent) && isLetOrConstDeclarationList(d.parent)) {
+        return unobserved(d);
+      }
       if (sharesParameter(d)) return true;
       for (let env = cx.objectEnvironment; env; env = env.outer)
         if (matchingVarBinding(d, env.entryScope)?.bodyVar !== undefined) return true;
@@ -340,8 +361,8 @@ function isBodyVarDeclarator(
 
 /**
  * Whether `reference` lies before `declaration`, (#9687) in its initializer (`var ns = ns || {}`), or outside the
- * statement from-ast binds it in: its block, case block, loop or `if` arm. A declaration that is a statement of the
- * function body itself is bound for all the code after it.
+ * code from-ast binds it for: its block, loop, `if` arm, or clause of a `switch`, since a later clause also runs without
+ * it. A declaration that is a statement of the function body itself is bound for all the code after it.
  */
 function outside(reference: ts.Identifier, declaration: ts.VariableDeclaration): boolean {
   const { initializer } = declaration;
@@ -355,7 +376,6 @@ function bindingContainer(declaration: ts.VariableDeclaration): ts.Node | undefi
   if (ts.isForStatement(statement)) return statement;
   let container = statement.parent;
   while (ts.isLabeledStatement(container)) container = container.parent;
-  if (ts.isCaseClause(container) || ts.isDefaultClause(container)) return container.parent;
   return container === enclosingFunctionBody(declaration) ? undefined : container;
 }
 

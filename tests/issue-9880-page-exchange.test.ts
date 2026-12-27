@@ -56,18 +56,34 @@ it.each(["standalone", "linear"] as const)(
     const { api, window } = run(await build(PROGRAM, target, { fileName: "receivers.js" }));
     try {
       const probe = window.document.querySelector("u")!;
+      // The store check inspects the tag descriptor without invoking its getter (#10002).
+      // Reenter during that lookup and restore the original prototype before the nested call.
       let calls = 0;
-      Object.defineProperty(probe, Symbol.toStringTag, {
-        configurable: true,
+      let getterReads = 0;
+      const prototype = Object.getPrototypeOf(probe);
+      const holder = Object.create(prototype);
+      Object.defineProperty(holder, Symbol.toStringTag, {
         get() {
-          Reflect.deleteProperty(probe, Symbol.toStringTag);
-          calls++;
-          api.remember!();
+          getterReads++;
           return "HTMLElement";
         },
       });
+      Object.setPrototypeOf(
+        probe,
+        new Proxy(holder, {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === Symbol.toStringTag) {
+              Object.setPrototypeOf(probe, prototype);
+              calls++;
+              api.remember!();
+            }
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          },
+        }),
+      );
       expect(api.reenter!()).toBe("same");
       expect(calls).toBe(1);
+      expect(getterReads).toBe(0);
       expect(api.immutable!(`${VALUE_BRIDGE_PREFIX}id`)).toBe("fixed");
       expect(api.names!("getAttribute")).toBe("true,first,first,second");
       expect(api.outer!()).toBe("second,1");

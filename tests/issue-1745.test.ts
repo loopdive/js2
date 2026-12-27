@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
-
 import { compile } from "../src/index.js";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 // #1745 — A function-scoped `var` declared inside a closure/arrow body that
 // collides (by name) with a same-named MODULE GLOBAL of a different Wasm type

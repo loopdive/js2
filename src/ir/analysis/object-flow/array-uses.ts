@@ -5,38 +5,15 @@ import type ts from "typescript";
 import { isDeleteOperand, isStoreTarget, outermostParenthesized } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { isAssignmentOperatorKind } from "../../bindings/assignment-statement-shape.js";
+import type { ArrayCopy } from "./array-copies.js";
+import { type ArrayMethod, isChanging, isCopying, isVisiting } from "./array-methods.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 import { onlyBuiltIn, spelledBuiltIn } from "./only-built-in.js";
 import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
-/** The methods that such an array answers. */
-const METHODS = {
-  "Array.prototype.push": "push",
-  "Array.prototype.pop": "pop",
-  "Array.prototype.map": "map",
-} as const;
-export type ArrayMethod = (typeof METHODS)[keyof typeof METHODS];
-
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
-
-/** The method that the call runs on its receiver, where it can be nothing but one of `METHODS`. */
-export function methodOf(call: ts.CallExpression, known: KnownTypes): ArrayMethod | undefined {
-  const { expression: callee, arguments: args } = call;
-  if (!api.isPropertyAccessExpression(callee) || api.isOptionalChain(callee) || call.questionDotToken) return undefined;
-  if (args.some(api.isSpreadElement)) return undefined;
-  const path = onlyBuiltIn(known.expression(callee));
-  const method = path !== undefined && path in METHODS ? METHODS[path as keyof typeof METHODS] : undefined;
-  return method === "map" && !isOwnCallback(args, known) ? undefined : method;
-}
-
-/** (#9848) Whether the call hands one function of the program over, whose own uses show what it does with the array. */
-const isOwnCallback = ([callback, ...others]: readonly ts.Expression[], known: KnownTypes): boolean =>
-  callback !== undefined && others.length === 0 && isOwnCode(known.expression(callback));
-
-const isOwnCode = (value: Known): boolean =>
-  areFunctions(value) && objectsOf(value).every(({ isBuiltIn }) => !isBuiltIn);
 
 /** (#9872) What the call asks `Array.isArray` about. */
 export function askedForArray(call: ts.CallExpression, known: KnownTypes): ts.Expression | undefined {
@@ -55,8 +32,10 @@ export class ArrayUses {
   readonly others = new Set<AbstractObject>();
   /** What the accesses find that such an array answers. */
   readonly receivers: Known[] = [];
-  /** (#9848) The calls of `map`. */
-  readonly mapped: ts.CallExpression[] = [];
+  /** (#9888) The code that makes an array of the elements of others. */
+  readonly copies: ArrayCopy[] = [];
+  /** (#9848) What the methods run on that pass a hole over. */
+  readonly skipped: Known[] = [];
   /** (#9480) What a store or a method can change. */
   readonly changed = new Set<AbstractObject>();
   /** Objects whose `length` some code sets, or that lose their last element. */
@@ -105,6 +84,9 @@ export class ArrayUses {
     else if (api.isIdentifier(node) && node.text === "arguments")
       for (const object of objectsOf(this.known.expression(node))) this.#arguments.add(object);
     if (api.isExpression(node) && !api.isParenthesizedExpression(node)) this.#expression(node);
+    if (api.isArrayLiteralExpression(node) && !isPattern(node))
+      for (const { expression } of node.elements.filter(api.isSpreadElement))
+        this.#copy(node, this.known.expression(expression));
     api.forEachChild(node, this.visit);
   };
 
@@ -130,13 +112,15 @@ export class ArrayUses {
     if (isReceiver) {
       if (this.#isAnswered(parent)) this.#answered(parent, value);
       else this.#add(value);
-    } else if (this.#isIterated(outer, parent) || this.#isAskedFor(outer, parent)) this.receivers.push(value);
+    } else if (this.#isInTurn(outer, parent) || this.#isAskedFor(outer, parent)) this.receivers.push(value);
     else if (!this.#isHandedOn(outer, parent)) this.#add(value);
   }
 
-  /** (#9848) Whether a loop reads its elements one after the other. */
-  #isIterated(node: ts.Expression, parent: ts.Node): boolean {
-    return this.iteratesByIndex && api.isForOfStatement(parent) && parent.expression === node && !parent.awaitModifier;
+  /** Whether a loop (#9848) or a literal (#9888) reads its elements one after the other. */
+  #isInTurn(node: ts.Expression, parent: ts.Node): boolean {
+    if (!this.iteratesByIndex) return false;
+    if (api.isSpreadElement(parent)) return api.isArrayLiteralExpression(parent.parent) && !isPattern(parent.parent);
+    return api.isForOfStatement(parent) && parent.expression === node && !parent.awaitModifier;
   }
 
   #isAskedFor(node: ts.Expression, parent: ts.Node): boolean {
@@ -164,14 +148,35 @@ export class ArrayUses {
     this.receivers.push(receiver);
     if (!isChange(access)) return;
     const { parent } = outermostParenthesized(access);
-    if (!isStoreTarget(access) && this.methodAt(parent as ts.CallExpression) === "map") {
-      this.mapped.push(parent as ts.CallExpression);
-      return;
-    }
+    const call = parent as ts.CallExpression;
+    const method = isStoreTarget(access) ? undefined : this.methodAt(call);
+    if (isVisiting(method) || (method === "indexOf" && this.#mayBeUndefined(call.arguments[0]!)))
+      this.skipped.push(receiver);
+    if (isCopying(method)) this.#copy(call, receiver);
+    if (method === "concat") this.#added(call);
+    if (method && !isChanging(method)) return;
     for (const object of objectsOf(receiver)) {
       this.changed.add(object);
       if (this.#mayShorten(access)) this.shortened.add(object);
     }
+  }
+
+  #copy(node: ArrayCopy["node"], taken: Known): void {
+    this.copies.push({ node, taken });
+  }
+
+  /** (#9979) `concat` takes the elements of the arrays among its arguments. */
+  #added(call: ts.CallExpression): void {
+    for (const given of call.arguments.map((argument) => this.known.expression(argument))) {
+      if (objectsOf(given).length === 0) continue;
+      this.receivers.push(given);
+      this.#copy(call, given);
+    }
+  }
+
+  #mayBeUndefined(value: ts.Expression): boolean {
+    const { types, open } = this.known.expression(value);
+    return open !== undefined || types.has("undefined");
   }
 
   /** Whether the change can leave fewer elements in the array. */

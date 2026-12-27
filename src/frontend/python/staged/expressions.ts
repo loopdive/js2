@@ -4,14 +4,14 @@ import { refuse } from "../diagnostics.js";
 import type { Expression, ExpressionOf, Node, Parameter } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
 import { chosen } from "./branches.js";
+import { comprehended } from "./comprehensions.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { keyName } from "./dicts.js";
 import { isPythonBuiltin } from "./python-names.js";
 import { itemOf } from "./items.js";
-import { enter, entriesOf } from "./dicts.js";
+import { enter } from "./dicts.js";
 import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
-import { collected, elementType } from "./loops.js";
 import { comparison, isKnownTrue, negation, operated, truth } from "./operators.js";
 import { calculated, negated } from "./scalars.js";
 import { Scope } from "./scope.js";
@@ -26,6 +26,7 @@ import {
   int,
   isNumber,
   IteratorObject,
+  type LaterList,
   ListObject,
   NONE,
   type Scalar,
@@ -68,18 +69,23 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       const name = key && evaluate(run, scope, key);
       const given = evaluate(run, scope, value);
       if (name) enter(dict, name, given, key!);
-      else if (given.kind === "dict") for (const [name, one] of entriesOf(given)) enter(dict, name, one, at);
+      else if (given.kind === "dict") for (const [name, one] of given.entries()) enter(dict, name, one, at);
       else refuse(`'**' of a ${typeName(given)} is not supported`, value);
     }
     return dict;
   },
+  named: (run, scope, { target, value }) => {
+    const given = evaluate(run, scope, value);
+    assign(run, scope.function, target, given);
+    return given;
+  },
+  yield: (_, __, at) => refuse("'yield' is not supported here", at),
   starred: (_, __, at) => refuse("'*' is not supported here", at),
   slice: (run, scope, { start, stop, step }) => {
     const bound = (value: Expression | undefined): Value => (value ? evaluate(run, scope, value) : NONE);
     return { kind: "slice", start: bound(start), stop: bound(stop), step: bound(step) };
   },
   comprehension: (run, scope, at) => comprehended(run, scope, at),
-  yield: (_, __, at) => refuse("'yield' is not supported", at),
   lambda: (run, scope, { parameters, body, position }) =>
     functionOf(run, scope, "<lambda>", parameters, [{ kind: "return", value: body, position }], body),
   format: (run, scope, { parts }) =>
@@ -167,7 +173,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       };
       if (name !== undefined) named(name, given);
       else if (given.kind === "dict")
-        for (const [key, one] of entriesOf(given))
+        for (const [key, one] of given.entries())
           named(key.kind === "str" ? key.value : refuse("keywords must be strings", value), one);
       else refuse(`'**' of a ${typeName(given)} is not supported`, value);
     }
@@ -237,66 +243,4 @@ export function functionOf(
     ),
   );
   return new FunctionObject(name, parameters, defaults, body, scope.inside, at, scope.qualified(name));
-}
-
-function comprehended(run: Evaluator, outer: Scope, at: ExpressionOf<"comprehension">): Value {
-  const cells: Cells = new Cells();
-  const scope = new Scope(cells, outer.inside, outer.module);
-  const [first] = at.clauses;
-  const iterable = evaluate(run, outer, first!.iterable);
-  const makesList = at.result === "list" || at.result === "generator";
-  if (iterable.kind === "dynamic" && makesList && at.clauses.length === 1 && !first!.conditions.length)
-    return collected(run, run.residual.of(iterable), run.residual.fresh(elementType(iterable)), at, (item) => {
-      assign(run, scope, first!.target, item);
-      return evaluate(run, scope, at.element);
-    });
-  const values = lazily(run, scope, at, iteratorOf(run, iterable, first!.iterable));
-  if (at.result === "generator") return values;
-  if (makesList) return new ListObject([...valuesIn(values, at)]);
-  const made = new DictObject(at.key ? "dict" : "set");
-  for (const entry of valuesIn(values, at)) {
-    const [key, value] = at.key ? (entry as Tuple).items : [entry, NONE];
-    enter(made, key!, value!, at);
-  }
-  return made;
-}
-
-/** The elements of a comprehension, each made when it is asked for: a tuple of key and value for a dict. */
-function lazily(
-  run: Evaluator,
-  scope: Scope,
-  at: ExpressionOf<"comprehension">,
-  outermost: IteratorObject,
-): IteratorObject {
-  // The iterators of the clauses that run, by their number, and that of the innermost one.
-  const state = new Cells([
-    ["0", outermost],
-    ["depth", int(0)],
-  ]);
-  const last = at.clauses.length - 1;
-  const goTo = (depth: number): void => run.heap.set(state, "depth", int(depth));
-  return new IteratorObject("generator", (node) => {
-    const start = state.get("depth")!;
-    if (start.kind !== "int") return refuse("the position of this generator is known only at run time", node);
-    let depth = start.value;
-    while (depth >= 0) {
-      const { target, conditions } = at.clauses[depth]!;
-      const value = (state.get(String(depth)) as IteratorObject).next(node);
-      if (!value) {
-        goTo(--depth);
-        continue;
-      }
-      assign(run, scope, target, value);
-      if (!conditions.every((condition) => isKnownTrue(run, evaluate(run, scope, condition), condition))) continue;
-      if (depth === last) {
-        const key = at.key && evaluate(run, scope, at.key);
-        const element = evaluate(run, scope, at.element);
-        return key ? tuple([key, element]) : element;
-      }
-      const { iterable } = at.clauses[depth + 1]!;
-      goTo(++depth);
-      run.heap.set(state, String(depth), iteratorOf(run, evaluate(run, scope, iterable), iterable));
-    }
-    return undefined;
-  });
 }

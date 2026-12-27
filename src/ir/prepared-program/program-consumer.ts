@@ -70,6 +70,7 @@ import {
   prepareNativeSourceClosureInput,
   beginNativeSourceClosureEmission,
   bindNativeSourceClosureUnits,
+  nativeSourceClosureCellTypeIndices,
   nativeSourceClosureValueType,
   nativeSourceClosureResolver,
   fillPreparedPrimaryUnit,
@@ -199,6 +200,7 @@ interface EmissionObservation {
   readonly physical: PhysicalSetupPlan;
   readonly realm?: EmittedNativeRealmSlots;
   readonly vectorTypes: readonly number[];
+  readonly cellTypes: readonly number[];
   readonly reservations: PhysicalModuleReservations;
   readonly functions: readonly FunctionReservation[];
   readonly support: readonly EmittedSupportFunctionReceipt[];
@@ -242,7 +244,7 @@ function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendO
           numberFormat: Object.freeze({ integerBeforeScratch: options.numberFormat.integerBeforeScratch }),
         }),
   };
-  return Object.freeze(options.linear === undefined ? base : { ...base, linear: Object.freeze({ ...options.linear }) });
+  return Object.freeze(base);
 }
 
 /** Retain the canonical formatter preparation. */
@@ -316,9 +318,6 @@ export function acceptPreparedIrProgram(
       "invalid-prepared-data",
       "number formatter options require the standalone target and one resolved boolean",
     );
-  }
-  if (options.linear !== undefined && options.backend !== "linear") {
-    programInvariant("invalid-prepared-data", `linear physical options were supplied for backend ${options.backend}`);
   }
   const runtime = selectProjection(program, options);
   if (!runtime) {
@@ -435,52 +434,49 @@ export function emittedLibraryStart(emitted: EmittedPreparedIrProgram): readonly
   return startupAdapters.get(emitted)?.libraryStart ?? [];
 }
 
+const observationOf = (emitted: EmittedPreparedIrProgram): EmissionObservation =>
+  startupAdapters.get(emitted) ??
+  programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
+
 /** Exact non-source helper bodies, authenticated against the completed module. */
 export function emittedSupportFunctionReceipts(
   emitted: EmittedPreparedIrProgram,
 ): readonly EmittedSupportFunctionReceipt[] {
-  const record = startupAdapters.get(emitted);
-  if (!record) programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
-  for (const token of record.functions) record.reservations.assertCompletedReservation(token);
-  if (record.functions.length !== emitted.module.functions.length)
-    emissionFailed("completed emission function census changed");
-  return record.support;
+  const { functions, reservations, support } = observationOf(emitted);
+  for (const token of functions) reservations.assertCompletedReservation(token);
+  if (functions.length !== emitted.module.functions.length) emissionFailed("the functions of the emission changed");
+  return support;
 }
 
 /** The exact accepted plan used by this authenticated completed emission. */
 export function emittedPhysicalSetupPlan(emitted: EmittedPreparedIrProgram): PhysicalSetupPlan {
-  const record = startupAdapters.get(emitted);
-  if (!record) programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
   emittedSupportFunctionReceipts(emitted);
-  return record.physical;
+  return observationOf(emitted).physical;
 }
 
 /** The layout audit of the ledger that built this emission (the physical-module validator stage). */
 export function verifyEmittedLayout(emitted: EmittedPreparedIrProgram): void {
-  const record = startupAdapters.get(emitted);
-  if (!record) programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
-  record.reservations.verifyLayout();
+  observationOf(emitted).reservations.verifyLayout();
 }
 
 /** (#8710) The module of this emission as the beginning of another. */
 export function emittedModulePrefix(emitted: EmittedPreparedIrProgram): PhysicalModulePrefix {
-  const record = startupAdapters.get(emitted);
-  if (!record) programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
-  return record.reservations.prefix();
+  return observationOf(emitted).reservations.prefix();
 }
 
 /** (#7354 O1) The completed realm slots of an authenticated emission, or `undefined` when it has no realm. */
 export function emittedNativeRealmSlots(emitted: EmittedPreparedIrProgram): EmittedNativeRealmSlots | undefined {
-  const record = startupAdapters.get(emitted);
-  if (!record) programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
-  return record.realm;
+  return observationOf(emitted).realm;
 }
 
 /** (#8369) The completed type slots of an authenticated emission's vector layouts, their shared base included. */
 export function emittedVectorTypeIndices(emitted: EmittedPreparedIrProgram): readonly number[] {
-  const record = startupAdapters.get(emitted);
-  if (!record) programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
-  return record.vectorTypes;
+  return observationOf(emitted).vectorTypes;
+}
+
+/** (#10004) The completed type slots of an authenticated emission's cells, one for each type of what a cell holds. */
+export function emittedCellTypeIndices(emitted: EmittedPreparedIrProgram): readonly number[] {
+  return observationOf(emitted).cellTypes;
 }
 
 /** Final binding index observed at emission; does not authenticate later module mutations. */
@@ -704,7 +700,7 @@ function recordEmissionObservation(
   /** Functions of the library that this program has no use for. */
   unusedFunctions: readonly FunctionReservation[],
   realm: EmittedNativeRealmSlots | undefined,
-  vectors: NativeVectorTypeReservations,
+  types: { readonly vectors: NativeVectorTypeReservations; readonly sourceClosures?: NativeSourceClosureEmission },
 ): EmittedPreparedIrProgram {
   const bindings: (readonly [IrBindingId, ProgramAbiFinalIndex])[] = [];
   for (const entry of abi.entries()) {
@@ -728,7 +724,8 @@ function recordEmissionObservation(
       libraryStart: library.map((token) => reservations.physicalIndex(token)),
       bindings: new Map(bindings),
       physical: plan,
-      vectorTypes: nativeVectorTypeIndices(reservations, vectors),
+      vectorTypes: nativeVectorTypeIndices(reservations, types.vectors),
+      cellTypes: types.sourceClosures ? nativeSourceClosureCellTypeIndices(reservations, types.sourceClosures) : [],
       reservations,
       functions: Object.freeze(functions),
       support: Object.freeze(support),
@@ -1403,7 +1400,7 @@ function materializePhysicalProgram(
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
       exceptionTag,
-      realmInventory?.proxies,
+      realmInventory,
     );
     const box = nativePack?.number?.booleanBoxes;
     const check = nativePack?.number?.dynamicValues?.toBoolean;
@@ -1500,6 +1497,6 @@ function materializePhysicalProgram(
     [...supportFunctions.values()],
     unusedFunctions,
     realmSlots,
-    vectorTypes,
+    { vectors: vectorTypes, sourceClosures },
   );
 }

@@ -58,9 +58,7 @@ const LEAVES_HELD: readonly RegExp[] = [
 
 /** (#10199) Whether the built-in function only turns the object into text, and of what it holds the elements of an array. */
 const makesText = (path: string, { code, isIterable }: AbstractObject): boolean =>
-  path === "Function.prototype.toString"
-    ? code !== undefined
-    : /^Array\.prototype\.(join|toString)$/.test(path) && isIterable;
+  path === "Function.prototype.toString" ? code !== undefined : path === "Array.prototype.toString" && isIterable;
 
 /** The position of the first argument that is an index, for those of them that take one. */
 const FIRST_INDEX: Readonly<Record<string, number>> = {
@@ -82,6 +80,15 @@ const isOnlyArray = ({ types, open }: Known): boolean =>
 
 const isNoFunction = (type: Type): boolean => typeof type === "string" || type.code === undefined;
 
+const JOIN = "Array.prototype.join";
+
+/**
+ * (#9979) What the built-in function at `path` makes a text of as an operator does: each element, also one that a
+ * prototype has where the array has a hole.
+ */
+export const joinedBy = (path: string, self: Known): Known =>
+  path === JOIN ? join(...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed()))) : NONE;
+
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype, or the object that gets the properties, stays as it is.
@@ -92,6 +99,7 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
   if (ON_PROMISES.test(path)) return self;
   if (REPLACES.test(path)) return join(self, argument(args, 0), keep(argumentsFrom(args, 1), isNoFunction));
+  if (path === JOIN) return join(likeArrays(self), argument(args, 0));
   const like = asOfArray(path);
   if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];

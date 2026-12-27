@@ -262,8 +262,9 @@ export interface ProgramObjects {
   readonly functions: boolean;
   readonly namesSymbol: boolean;
   /**
-   * (#8389, #9842) The well-known symbols the program may hold (`reachableSymbols`). Under any other one a property is as
-   * the realm made it ({@link reachesSymbol}).
+   * (#8389, #9842) The well-known symbols the program may hold (`reachableSymbols`), and (#9774) those of @@replace and
+   * @@split where a RegExp may have an `exec` or flags of the program's, which only their steps read. Under any other
+   * one a property is as the realm made it ({@link reachesSymbol}).
    */
   readonly reachableSymbols: ReadonlySet<WellKnownSymbolName>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
@@ -313,6 +314,8 @@ export interface ProgramObjects {
   readonly argumentLists?: true;
   /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
   readonly listsOwnKeys?: true;
+  /** (#9741) The source lists the own names of an object and reads a member by a computed key: `__proto__` may be one. */
+  readonly readsListedNames?: true;
   /**
    * (#8972) An operation of the program queries every own key of a value: it lists them (`listsOwnKeys`) or copies its
    * properties (an object spread or rest, `Object.assign`, a keyed Promise combinator). The rows such a query can reach
@@ -327,6 +330,8 @@ export interface ProgramObjects {
    */
   readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
+  /** (#10059) The realm survey reaches a weak collection constructor. Map and Set alone need no private list. */
+  readonly weakCollections?: true;
   /**
    * The constructors whose prototype the program can obtain (and change), by reading it or from an object ToObject
    * makes of a primitive.

@@ -21,6 +21,10 @@ import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } f
 export const STACK_SIZE = 8 << 20;
 /** The stack pointer is a multiple of it. */
 export const STACK_ALIGNMENT = 16;
+/** The variable that holds it. A program without a frame in the memory has none. */
+export const STACK_POINTER = "stack pointer";
+
+/** The access that reads a number of the kind as it is. */
 
 export interface DataSegment {
   readonly offset: number;
@@ -48,6 +52,9 @@ export interface ModuleHome {
   /** The function that starts the program. */
   readonly start: ProgramFunction["id"];
   readonly allocations: AllocSiteRegistry;
+  /** The unit of the inventory that owns the module's variables, and the first ordinal that is free for one. */
+  readonly storageOwner: IrUnitId;
+  readonly firstGlobal: number;
   /** The identity of the module's function with that place in its list. */
   unitId(ordinal: number): IrUnitId;
 }
@@ -55,9 +62,12 @@ export interface ModuleHome {
 /** That of a module that is the whole program. */
 export function wholeProgramHome(fileName: string): ModuleHome {
   const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: fileName });
+  const start = { unitId: sourceUnitId(sourceId, "module-init", 0), name: "<start>" };
   return {
     sourceId,
-    start: { unitId: sourceUnitId(sourceId, "module-init", 0), name: "<start>" },
+    start,
+    storageOwner: start.unitId,
+    firstGlobal: 0,
     allocations: new AllocSiteRegistry(),
     unitId: (ordinal) => sourceUnitId(sourceId, "top-level-function", ordinal),
   };
@@ -72,12 +82,12 @@ export abstract class AddressedModule {
   private readonly waiting: (() => void)[] = [];
 
   constructor(private readonly home: ModuleHome) {
-    const { sourceId, start } = home;
-    this.stackPointer = irModuleGlobalRef(sourceId, 0, "stack pointer");
+    const { sourceId, storageOwner, firstGlobal } = home;
+    this.stackPointer = irModuleGlobalRef(sourceId, firstGlobal, STACK_POINTER);
     this.globals = [
       {
         binding: { globalRef: this.stackPointer, tdzGlobalRef: null, type: I32 },
-        identity: { sourceId, storageOwnerUnitId: start.unitId },
+        identity: { sourceId, storageOwnerUnitId: storageOwner },
       },
     ];
   }
@@ -138,7 +148,7 @@ export abstract class AddressedModule {
 
   /**
    * A function that the host's takes the place of in the finished module. Its body is one that no caller learns
-   * anything from: raw instructions are not looked at, and the result is read from a variable.
+   * anything from: raw instructions are not looked at, and the result is read from the memory.
    */
   protected placeHost(
     { host, name, from }: HostStub,

@@ -3,7 +3,7 @@
 // (#8869) The functions and classes of a file as objects, and what reaches each of them over all its calls.
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
-import { privateMethods } from "../../../shared/class-syntax.js";
+import { findConstructorImplementation, privateMethods } from "../../../shared/class-syntax.js";
 import { suspends } from "../loop-counter.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
@@ -218,10 +218,7 @@ export class Functions {
   }
 
   classObject(node: ts.ClassLikeDeclaration, name: string, parent: Known | undefined): AbstractObject {
-    const ctor = node.members.find(
-      (member): member is ts.ConstructorDeclaration =>
-        api.isConstructorDeclaration(member) && member.body !== undefined,
-    );
+    const ctor = findConstructorImplementation(node);
     const { contexts } = this.flow;
     const around = contexts.at(node);
     const construct = (self: Known, args: Arguments, at: ts.Node): Known => {

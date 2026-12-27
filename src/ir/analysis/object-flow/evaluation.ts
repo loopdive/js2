@@ -13,7 +13,7 @@ import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { isImportBinding } from "../../modules/module-export-resolution.js";
 import { literalFieldName } from "../../objects/literal-field-name.js";
-import { isGlobalObject, isGlobalObjectName } from "./built-ins.js";
+import { isGlobalObject } from "./built-ins.js";
 import {
   add,
   arithmetic,
@@ -35,6 +35,7 @@ import {
   STRING,
   type Type,
   UNDEFINED,
+  Reason,
 } from "./known.js";
 import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, NUMBERED, SYMBOL } from "./objects.js";
 import { spelledBuiltIn } from "./only-built-in.js";
@@ -46,7 +47,7 @@ import { keysOfType, leadingKeysOf, spelledKeys } from "./keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
-import type { Audit } from "./audit.js";
+import { type Audit, isGlobalObjectName } from "./audit.js";
 import type { Names } from "./names.js";
 import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
@@ -105,7 +106,7 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
-    this.flow = new ProgramFlow(entry, modules.sources, this.valueOf, keysAt, isScript, audit);
+    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, isScript, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
@@ -391,7 +392,7 @@ export class Evaluation {
   #identifier(node: ts.Identifier): Known {
     const symbol = this.symbolOf(node);
     if (symbol && this.isOwn(symbol)) {
-      const value = this.tested.at(node, this.names.read(symbol, node));
+      const value = this.tested.at(node, this.names.read(symbol, node), this.names.testsOn(symbol, node));
       // A default value of a parameter means the object, also where the body declares the name.
       return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
     }
@@ -407,7 +408,7 @@ export class Evaluation {
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !isOther;
     if (!builtIn && !isDeclared) return this.names.undeclared(symbol, node);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
-    return isWritten ? join(builtIn ?? NONE, open("global name that the file writes", node)) : builtIn!;
+    return isWritten ? join(builtIn ?? NONE, open(Reason.writtenGlobal, node)) : builtIn!;
   }
 
   /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */

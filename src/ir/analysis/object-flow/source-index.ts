@@ -19,6 +19,7 @@ import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../s
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
 import { type DynamicCode, dynamicCodeOf, NO_DYNAMIC_CODE } from "./dynamic-code.js";
+import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { isStoredBeforeRead } from "./first-store.js";
 import { Locals } from "./locals.js";
 import type { ProgramModules } from "./program-modules.js";
@@ -90,8 +91,6 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
   const stores = new Map<ts.Symbol, IdentifierWrite[]>();
   /** The names that the file stores in and that no file declares. */
   const undeclared = new Set<string>();
-  /** The identifiers of each name. */
-  const mentions = new Map<string, ts.Identifier[]>();
   /** The functions that use `arguments` in a way that may change their parameters, or only where `apply` is another. */
   const aliased = new Set<ts.Node>();
   const applying = new Set<ts.Node>();
@@ -104,7 +103,6 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     if (isBinding(node) || isFunction(node) || api.isClassLike(node)) declarations.push(node);
     if (api.isStringLiteralLike(node)) texts.add(node.text);
     if (api.isExportSpecifier(node) || api.isExportAssignment(node) || isExported(node)) hasExports = true;
-    if (api.isIdentifier(node)) push(mentions, node.text, node);
     if (
       api.isIdentifier(node) &&
       node.text === "arguments" &&
@@ -127,6 +125,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     api.isPropertyAccessExpression(parent) &&
     api.isCallExpression(parent.parent) &&
     parent.parent.expression === parent;
+  const mentions = identifierIndex(source);
   if (!mentions.get("apply")?.every(isCalled)) for (const fn of applying) aliased.add(fn);
   const isProperty = (name: ts.Identifier): boolean =>
     api.isPropertyAccessExpression(name.parent) && name.parent.name === name;
