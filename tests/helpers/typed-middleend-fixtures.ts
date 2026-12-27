@@ -172,5 +172,7 @@ export function cleanedUp(fn: IrFunction, gvnMode: IrGvnMode, counters: GvnCount
     verifyIntermediateAllocations: false,
     validatesSteps: false,
   } as const;
-  return functionPasses(choices, { allocations: new AllocSiteRegistry(), counters, finished: new Set() }).hygiene(fn);
+  return functionPasses(choices, { allocations: new AllocSiteRegistry(), counters, finished: new WeakSet() }).hygiene(
+    fn,
+  );
 }

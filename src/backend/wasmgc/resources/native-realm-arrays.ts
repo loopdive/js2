@@ -23,6 +23,7 @@ import {
   buildForInKeysDefinition,
   type PartialOwnKeyReceiver,
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { buildPlainOwnCopy } from "../../../runtime/wasmgc/values/plain-own-copy.js";
 import { buildPlainOwnValues } from "../../../runtime/wasmgc/values/plain-own-values.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { scopeScanGuardParameters } from "../../../shared/contracts/scope-scan-guard.js";
@@ -475,6 +476,7 @@ export const KEY_LIST_ROWS: Record<
   | "js.object.own-symbols"
   | "js.object.own-keys"
   | "js.object.try-own-values"
+  | "js.object.try-copy-own"
   | "js.object.built-ins"
   | "js.object.built-in-keys"
   | "js.object.for-in-keys"
@@ -496,6 +498,10 @@ export const KEY_LIST_ROWS: Record<
         dense: arrays.dense.types,
       });
     },
+  },
+  "js.object.try-copy-own": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => buildPlainOwnCopy(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.built-ins": builtInListRow([], buildBuiltInsDefinition),
   "js.object.built-in-keys": builtInListRow([EXTERNREF], buildBuiltInKeysDefinition),
