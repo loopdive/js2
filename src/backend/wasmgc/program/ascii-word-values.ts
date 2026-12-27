@@ -16,6 +16,7 @@ import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf, holdersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -371,12 +372,8 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralIn
   for (const h of mod.declaredFuncRefs) if (entries.has(physicalFunctionIndex(mod, h))) return mod;
   for (const element of mod.elements)
     for (const h of element.funcIndices) if (entries.has(physicalFunctionIndex(mod, h))) return mod;
-  let unsupported = false;
-  for (const body of [...mod.functions.map((fn) => fn.body), ...mod.globals.map((g) => g.init)])
-    walkInstructionDag(body, (op) => {
-      if (op.op === "function.value" && entries.has(physicalFunctionIndex(mod, op.function))) unsupported = true;
-    });
-  if (unsupported) return mod;
+  const holdsEntry = holdersOf(mod, entries);
+  if (mod.functions.some((fn) => holdsEntry(fn.body)) || mod.globals.some((g) => holdsEntry(g.init))) return mod;
   for (const [from, to] of links) if (!uniqueCall(mod.functions[from]!.body, (op) => target(op) === to)) return mod;
 
   const types = [...mod.types];
@@ -402,6 +399,7 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralIn
       body: [...sig.params.map((_, i) => get(i)), call(privateEntry), ...slots.map(() => ({ op: "drop" as const }))],
     };
   }
+  const callsEntry = callersOf(mod, entries);
   const nullArgs = [nil(flat), n(0), nil(position)];
   for (const [index, fn] of mod.functions.entries()) {
     if (dispatchTargets.has(index)) continue;
@@ -409,6 +407,7 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralIn
     if (!sig) continue;
     const caller = callers.get(index);
     const extended = entries.has(index);
+    if (!caller && !extended && !callsEntry(fn.body)) continue;
     const data = caller ? sig.params.length + fn.locals.length : sig.params.length;
     const passed = slots.map((_, i) => get(data + i));
     const original =

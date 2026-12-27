@@ -43,7 +43,7 @@ describe("evaluated Python", () => {
 
   it("leaves one loop over the tokens of nanoGPT, and no class or dictionary", () => {
     const name = "nanogpt/generate";
-    const program = residualProgram({ name, text: read(`${name}.py`) }, besides(name));
+    const { statements: program } = residualProgram({ name, text: read(`${name}.py`) }, besides(name));
     const main = program.find(({ kind }) => kind === "function") as Statement & { readonly body: readonly Statement[] };
     const loops = main.body.filter(({ kind }) => kind === "for").map((loop) => JSON.stringify(loop));
     const tokens = loops.filter((loop) => loop.includes("multinomial"));
