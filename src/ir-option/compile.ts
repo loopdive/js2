@@ -69,6 +69,8 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
   if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
+  if (options.threads && (target !== "linear" || isWasiCommand(options)))
+    reasons.push("'threads' for anything but linear memory in a JavaScript engine");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
@@ -346,7 +348,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     undefined,
     {
       allowJs: true,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+      skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
       platform: options.platform,
       emulateNode: options.emulateNode,
     },
@@ -361,7 +363,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
 
   const targets = programExports(ast, options);
   const callsMain = isCommand && startsWithMain(ast);
-  const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
+  // The host gets the functions of a Python program. Its other names, and what a `main` is, mean nothing to it.
+  const isPython = isPythonFile(given.entry);
+  const lost = isPython ? [] : lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
   // A module without a function for the outside starts by itself.
   const hasFunctions = targets.length > 0 || callsMain || lost.some((symbol) => isFunction(symbol, ast));
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
@@ -440,7 +444,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       })),
     ],
     // The bridge adds a statement and exports of its own.
-    hasMain: callsMain || targets.some(({ exportName }) => exportName === "main"),
+    hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
