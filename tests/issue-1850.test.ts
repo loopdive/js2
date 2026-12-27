@@ -9,23 +9,19 @@
 //     clear dominance-violation error;
 //   - single-block functions (the common Phase-1 shape) are unaffected.
 import { describe, expect, it } from "vitest";
-import { formatIrPathFallbackDiagnostic } from "../src/codegen/index.js";
 import { BytecodeEmitter, BytecodeTypeConverter } from "../src/experimental/bytecode/bytecode-emitter.js";
-import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
 import {
   asBlockId,
   asValueId,
   irVal,
-  lowerIrFunctionBody,
-  wasmValueTypeConverter,
-  verifyIrFunction,
-  verifyIrBackendLegality,
   type IrBlock,
   type IrFunction,
   type IrInstr,
-  type IrLowerResolver,
   type IrType,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { lowerIrFunctionBody, type IrLowerResolver } from "../src/ir/lower.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
+import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("issue-1850");
@@ -240,27 +236,6 @@ describe("#1850 — per-backend IR legality and hard verifier fallback", () => {
     }
   });
 
-  it("#2954: accepts a core-op (const) whole-function lowering through the linear boundary", () => {
-    // #2954 opened the core-op families (const/binary/…/control-flow/call) on the
-    // linear boundary — a numeric const function now lowers cleanly (byte-identical
-    // to WasmGc). Cf. the divergent-family rejection test below.
-    const v1 = asValueId(1);
-    const fn: IrFunction = {
-      ...irIdentities.next("linearConst"),
-      params: [],
-      resultTypes: [I32],
-      blocks: [block(0, [constI32(1, 1)], { kind: "return", values: [v1] })],
-      exported: false,
-      valueCount: 2,
-    };
-
-    expect(verifyIrBackendLegality(fn, "linear")).toEqual([]);
-    const resolver = minimalResolver();
-    expect(() =>
-      lowerIrFunctionBody(fn, resolver, new LinearEmitter(), wasmValueTypeConverter("linear", resolver, fn.name)),
-    ).not.toThrow();
-  });
-
   it("#2956 L2: accepts object.new after the linear-memory aggregate lowering lands", () => {
     // The linear resolver/emitter now carries object values as i32 arena
     // pointers and lowers fields through layout.ts offsets.
@@ -282,35 +257,5 @@ describe("#1850 — per-backend IR legality and hard verifier fallback", () => {
     };
 
     expect(verifyIrBackendLegality(fn, "linear")).toEqual([]);
-  });
-
-  it("promotes typed verifier invariants while leaving Unsupported builds as warnings", () => {
-    const verifyDiag = formatIrPathFallbackDiagnostic({
-      func: "claimed",
-      message: "post-hygiene verify: duplicate SSA def",
-      kind: "verify",
-      outcome: {
-        kind: "invariant",
-        code: "verifier-failure",
-        stage: "verify",
-        detail: "post-hygiene verify: duplicate SSA def",
-      },
-    });
-    expect(verifyDiag.severity).toBe("error");
-    expect(verifyDiag.message).toMatch(/^Codegen error: IR path failed for claimed:/);
-
-    const buildDiag = formatIrPathFallbackDiagnostic({
-      func: "claimed",
-      message: "ir/from-ast: feature not in slice",
-      kind: "build",
-      outcome: {
-        kind: "unsupported",
-        code: "late-preparation-unsupported",
-        stage: "build",
-        detail: "ir/from-ast: feature not in slice",
-      },
-    });
-    expect(buildDiag.severity).toBe("warning");
-    expect(buildDiag.message).toMatch(/^IR path failed for claimed:/);
   });
 });

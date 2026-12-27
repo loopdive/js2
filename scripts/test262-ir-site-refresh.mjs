@@ -6,9 +6,9 @@
 //   wait     a dispatched or scheduled Test262 Sharded run is still in flight
 //   deploy   the newest full measurement finished but no Pages deploy started after it
 //   measure  something that can change a result changed on main since the last attempt, and that attempt started
-//            REFRESH_INTERVAL_MS ago or longer: dispatch an IR-only full measurement (compiler_path_measurement, no
-//            promotion) of WasmGC. It measures linear memory too (linear_memory, #9668) when that backend changed since
-//            its last measurement, and otherwise once a night (#9811). The same programs then run as native ones (#9904)
+//            REFRESH_INTERVAL_MS ago or longer: dispatch a full measurement of WasmGC. It measures linear memory too
+//            (linear_memory, #9668) when that backend changed since its last measurement, and otherwise once a night
+//            (#9811). The same programs then run as native ones (#9904)
 //   none     nothing is due. A failed attempt counts as one, so a real failure cannot loop.
 //
 // Usage: node scripts/test262-ir-site-refresh.mjs   (GITHUB_REPOSITORY and GH_TOKEN set; ENDING_RUN: the run that
@@ -138,21 +138,10 @@ export function readState({ repository, gh = ghWithRetry }) {
 export function refresh({ repository, gh = ghWithRetry, log = console.log }) {
   const step = decide(readState({ repository, gh }));
   log(`${step.action}: ${step.reason}`);
-  if (step.action === "measure")
-    gh([
-      "workflow",
-      "run",
-      MEASUREMENT_WORKFLOW,
-      "--repo",
-      repository,
-      "--ref",
-      "main",
-      "-f",
-      "compiler_path_measurement=true",
-      "-f",
-      `linear_memory=${step.linear}`,
-    ]);
-  if (step.action === "deploy") gh(["workflow", "run", DEPLOY_WORKFLOW, "--repo", repository, "--ref", "main"]);
+  const dispatch = (workflow, ...inputs) =>
+    gh(["workflow", "run", workflow, "--repo", repository, "--ref", "main", ...inputs]);
+  if (step.action === "measure") dispatch(MEASUREMENT_WORKFLOW, "-f", `linear_memory=${step.linear}`);
+  if (step.action === "deploy") dispatch(DEPLOY_WORKFLOW);
   return step;
 }
 

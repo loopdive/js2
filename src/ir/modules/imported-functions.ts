@@ -9,6 +9,7 @@
 
 import { ts } from "../../ts-api.js";
 import { bindingWrites, deAliasedSymbol } from "../../shared/binding-write-index.js";
+import { ownFunctionDeclarations, ownValueDeclaration } from "../../shared/binding-writes.js";
 import type { IrSourceId, IrUnitId } from "../identity.js";
 import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
 import {
@@ -69,32 +70,6 @@ export function resolveNamespaceMemberFunctionTarget(
   const unitId = identityContext.unitIdByDeclaration.get(declaration);
   const terminal = unitId && identityContext.terminalByUnitId.get(unitId);
   return terminal ? { targetUnitId: terminal.id, targetName: terminal.displayName } : undefined;
-}
-
-/** Refuse a flat-name projection without discarding the structural target. */
-export function projectIrIdentityImportedTargetToLegacy(
-  target: IrIdentityResolvedFunctionTarget,
-): IrResolvedFunctionTarget | undefined {
-  return target.legacyProjection === "unambiguous"
-    ? { targetName: target.targetName, declaration: target.declaration }
-    : undefined;
-}
-
-/** Explicit compatibility boundary for consumers that still require flat names. */
-export function projectIrIdentityImportedFunctionResolverToLegacy(
-  resolver: IrIdentityImportedFunctionResolver,
-): IrImportedFunctionResolver {
-  return {
-    resolveImportedFunction(node) {
-      const target = resolver.resolveImportedFunctionTarget(node);
-      return target ? projectIrIdentityImportedTargetToLegacy(target) : undefined;
-    },
-    resolveTopLevelFunctionValue(node) {
-      const target = resolver.resolveTopLevelFunctionValueTarget(node);
-      return target ? projectIrIdentityImportedTargetToLegacy(target) : undefined;
-    },
-    isImportBinding: (node) => resolver.isImportBinding(node),
-  };
 }
 
 function planningInvariant(code: IrPlanningIdentityInvariantCode, message: string): never {
@@ -268,7 +243,7 @@ function overloadSignatureShape(declaration: ts.FunctionDeclaration): string | u
  *  - no member is ambient (`declare`) and every member lives in the SAME
  *    source file as the implementation — a merged ambient signature is not
  *    part of the executable unit;
- *  - the symbol's `valueDeclaration` is a member of the set, so a symbol
+ *  - the symbol's value declaration is a member of the set, so a symbol
  *    merged with a non-function declaration is still refused;
  *  - every member has the same LOWERING-COMPATIBLE signature shape
  *    (`overloadSignatureShape`).  A set whose signatures diverge in arity,
@@ -279,16 +254,14 @@ function overloadSignatureShape(declaration: ts.FunctionDeclaration): string | u
  *    produces, and the call lowers through the ordinary (non-direct) path.
  */
 function overloadSetImplementation(
-  target: ts.Symbol,
+  value: ts.Declaration | undefined,
   functions: readonly ts.FunctionDeclaration[],
 ): ts.FunctionDeclaration | undefined {
   const bodied = functions.filter((declaration) => !!declaration.body);
   if (bodied.length !== 1) return undefined;
   const implementation = bodied[0]!;
   const sourceFile = implementation.getSourceFile();
-  if (target.valueDeclaration && !functions.some((declaration) => declaration === target.valueDeclaration)) {
-    return undefined;
-  }
+  if (value && !functions.some((declaration) => declaration === value)) return undefined;
   const shape = overloadSignatureShape(implementation);
   if (shape === undefined) return undefined;
   for (const declaration of functions) {
@@ -373,8 +346,8 @@ export function makeIrImportedFunctionResolver(
     // A written function binding cannot be represented by a cached ref to the original funcIdx. Writes are matched
     // by symbol, so shadowed locals and same-named declarations in different modules do not poison one another.
     if (!target || bindingWrites(checker, sourceFiles, target).length > 0) return undefined;
-    const declarations = target.declarations ?? [];
-    const functions = declarations.filter(ts.isFunctionDeclaration);
+    const value = ownValueDeclaration(target);
+    const functions = ownFunctionDeclarations(target);
     // Declaration merging is still outside this slice, so a single
     // FunctionDeclaration remains the ordinary admission.  An OVERLOAD SET —
     // one bodied implementation plus bodiless signatures — is admitted only
@@ -383,12 +356,11 @@ export function makeIrImportedFunctionResolver(
       functions.length === 1
         ? functions[0]!
         : functions.length > 1
-          ? overloadSetImplementation(target, functions)
+          ? overloadSetImplementation(value, functions)
           : undefined;
     if (!declaration) return undefined;
     if (
       !declaration.body ||
-      declaration.getSourceFile().isDeclarationFile ||
       !sourceSet.has(declaration.getSourceFile()) ||
       hasModifier(declaration, ts.SyntaxKind.DeclareKeyword)
     ) {
@@ -400,7 +372,7 @@ export function makeIrImportedFunctionResolver(
     // declaration of the set as `valueDeclaration` (measured 2026-09-03 —
     // the bodiless signature, NOT the implementation), so the set-level
     // admission checks membership instead (`overloadSetImplementation`).
-    if (functions.length === 1 && target.valueDeclaration && target.valueDeclaration !== declaration) return undefined;
+    if (functions.length === 1 && value && value !== declaration) return undefined;
     const targetName = canonicalTargetName(declaration);
     if (!targetName) return undefined;
     return {

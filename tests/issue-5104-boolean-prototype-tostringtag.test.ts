@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #5104 — standalone Boolean.prototype must retain its @@toStringTag metadata.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
+import { buildImports, compile } from "../src/index.js";
 import { restoreHostBuiltins } from "./test262-restore-builtins.js";
 import { runTest262File } from "./test262-runner.js";
 
@@ -43,9 +44,9 @@ async function run(body: string, lane: Lane): Promise<number> {
   ).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);
   try {
-    const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     imports.setInstance?.(instance);
-    return (instance.exports as { test(): number }).test();
+    return (wrapCompiledExports(result, instance) as { test(): number }).test();
   } finally {
     // Keep each compiler-control execution isolated from the caller's realm.
     restoreHostBuiltins();

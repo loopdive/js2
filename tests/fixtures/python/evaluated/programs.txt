@@ -556,3 +556,121 @@ raise E("other")
 own text ('other',)
 !E: own text
 ====
+def counter():
+    n = 0
+    def up(by=1):
+        nonlocal n
+        n += by
+        return n
+    return up
+up = counter()
+up(); up(3)
+print(up())
+if (m := 5) > 3 and (k := m + 1): print(m, k)
+print([y for x in range(5) if (y := x * x) > 3], y)
+def f(v):
+    while (v := v - 1) > 0: print(v, end=" ")
+    return [last := i for i in range(3)], last
+print(f(4), (lambda: (q := 3) + q)())
+def a():
+    x = 1
+    def b():
+        def c():
+            nonlocal x
+            x = 9
+        c()
+    b()
+    return x
+print(a())
+-->
+5
+5 6
+[4, 9, 16] 16
+3 2 1 ([0, 1, 2], 2) 6
+9
+
+====
+def g(n):
+    print("start")
+    for i in range(n):
+        if i == 2: continue
+        print("make", i)
+        got = yield i
+        print("got", got)
+    yield from "ab"
+    yield
+    return 5
+it = g(4)
+print(next(it))
+for v in it: print(v)
+print(list(it))
+def forever():
+    n = 0
+    while True:
+        yield n, n * n
+        n += 1
+for a, b in forever():
+    if a > 3: break
+    print(a, b)
+class Tree:
+    def __init__(self, *kids): self.kids = kids
+    def __iter__(self):
+        yield self
+        for k in self.kids: yield from k
+print(len(list(Tree(Tree(), Tree(Tree())))))
+def bad():
+    yield 1
+    raise ValueError("later")
+b = bad()
+print(next(b))
+try: next(b)
+except ValueError as e: print(e)
+print(list(b), sum(x for x in range(2) if x), [*g(1)])
+print(next(g(0), "none"))
+try:
+    next(iter([]))
+except StopIteration as e: print("end", e.args)
+-->
+start
+make 0
+0
+got None
+make 1
+1
+got None
+make 3
+3
+got None
+a
+b
+None
+[]
+0 0
+1 1
+2 4
+3 9
+4
+1
+later
+start
+make 0
+got None
+[] 1 [0, 'a', 'b', None]
+start
+a
+end ()
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+def g(k):
+    for i in range(k): yield i
+total = 0
+for i in range(n):
+    for k in g(2): total += i
+print(total)
+-->
+6
+
+====

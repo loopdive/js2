@@ -62,7 +62,8 @@ Not supported: inheritance, other special methods, class variables, properties,
 decorators, empty tuples, closures, and everything else.
 
 Types come from the annotations of parameters and results and from the first
-assignment of a variable or field, and do not change after that.
+assignment of a variable or field, and do not change after that. A file that TypeScript imports can
+[leave the annotations out](#an-imported-file-without-annotations).
 
 ## Classes
 
@@ -202,7 +203,7 @@ import { mean, Point } from "./stats.py";
 
 Both languages end up in one Wasm module ([#9504](../../../plan/issues/9504-python-import.md)). `imported/` turns the
 file into a TypeScript module with its public functions, classes and variables, typed by Python's annotations, so
-TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the legacy compiler refuses `.py` files.
+TypeScript checks the calls. js2 then compiles it like any other module.
 
 | Python         | TypeScript          | At the border                                         |
 | -------------- | ------------------- | ----------------------------------------------------- |
@@ -223,6 +224,21 @@ accessors of the class, `JSON.stringify`, `Object.keys` and spread see none of t
 or class has `$_` in front. Python does not see that a TypeScript class derived from a Python class overrides a method.
 Only relative paths name a Python file, and `define` leaves its text alone. Not supported yet: keyword arguments and
 callbacks.
+
+### An imported file without annotations
+
+`annotating/` ([#10063](../../../plan/issues/10063-python-without-annotations.md)) gives the parameters, results and
+empty lists of an imported file the annotations that it leaves out, before the translation. The code tells them: a
+default, an operand, an index, an argument of another function of the file, a field or method that only one class has.
+
+- A number that no code asks to be whole is a `float`, as every number of TypeScript is one. An index, an `int` as default
+  or beside a `return 1` makes it an `int`, which refuses 2.5 with a `TypeError`.
+- What the code leaves open is refused with the line and needs an annotation: `a + b` can add numbers or texts, and what
+  only a loop over texts uses can be a list of texts or one text.
+- One function has one type. Calls with an `int` here and a `float` there are refused.
+
+A wrong guess cannot give a wrong answer: the translation checks every annotation against the code, and the border checks
+every value of TypeScript.
 
 ## Using TypeScript from an imported Python file
 
@@ -261,13 +277,29 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | --- | --- |
 | Evaluation: `evaluator.ts`, `expressions.ts`, `statements.ts`, `classes.ts`, `builtins.ts`, `methods.ts` | compile time |
 | Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
-| `torch`, in Python: `torch/{tensors,modules,functions,initialization}.ts` | compile time, down to addresses |
-| Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+| `torch.nn`: PyTorch's own files, unchanged, in `torch/generated/`, written by `scripts/build-pytorch-files.mts` | compile time |
+| Tensors and the operations that those files call, in Python: `torch/{tensors,operations}.ts`; the names around them: `torch/modules.ts` | compile time, down to addresses |
+| Kernels in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+| Matrix products, softmax, GELU and layer norm: PyTorch's own C++ and XNNPACK, compiled by clang, in `torch/generated/`, written by `scripts/build-pytorch-kernels.mts` | the same Wasm module |
 | The same kernels for the graphics processor: `torch/webgpu/`, in WGSL behind functions in C | the same Wasm module, shaders on the host's WebGPU |
 | The memory of the arrays, in C, for every library: `memory-kernels.ts` | the same Wasm module |
 
 `libraries.ts` lists the libraries: their modules in Python, and the kernels in C that `_kernels` gives them. Only the
 C of libraries that the program imports is read. `standard/` has the modules of Python's own library.
+
+**PyTorch's own files** ([#9887](../../../plan/issues/9887-pytorch-own-python-files.md)) give `torch.nn` its modules,
+initialization, hooks, state and messages. They mention many operations that do not exist here. `_staged.absent` stands for
+such a name: PyTorch's files may hold it, calling it is refused, and so is a program that names it. To add a module of
+`torch.nn`, write the operations below it in `torch/operations.ts` and, if needed, its file's name in the script.
+
+**PyTorch's own kernels** ([#9905](../../../plan/issues/9905-pytorch-cpu-kernels.md)) are compiled once, not with every
+program: `scripts/pytorch-kernels/` has one file per kernel, which includes PyTorch's or XNNPACK's file unchanged and gives it a
+plain function. The generated file holds the code of those functions and of all they call. `torch/kernels.ts` declares them as
+`__pytorch_*`, and `src/link/compiled-functions.ts` puts those that a program reaches into its module, with the same
+memory and stack. They are compiled with Wasm's SIMD.
+
+**Kernels outside** ([#9920](../../../plan/issues/9920-python-host-kernels.md)). With `hostKernels: true` the host calculates matrix
+products, softmax, GELU and layer norm on the program's memory, as `examples/python-wasmtime-host/` does with PyTorch.
 
 **Devices** ([#9883](../../../plan/issues/9883-torch-webgpu.md)). With the option `accelerator: "webgpu"`,
 `torch.accelerator` finds one, and tensors that the program moves there are calculated there. Reading a result
@@ -287,11 +319,14 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
 - Integers in tensors have 32 bits, and results beyond that wrap around; PyTorch has 64.
 - Results of `exp`, `erf` and the like can differ from PyTorch's in the last bit, since it uses vector code of its own.
+- Without `torch.manual_seed`, every run draws the same random numbers (those of PyTorch's constant
+  `default_rng_seed_val`), where PyTorch asks the system for a seed.
 - An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
   the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
 - The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
 - `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
   when it runs.
+- `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - A program that calls kernels compiles for the WasmGC backend only.
 
@@ -299,7 +334,7 @@ A program that starts with a Python file and has no other files than Python take
 frontend refuses it ([#9886](../../../plan/issues/9886-python-without-types-in-the-playground.md)), as in the
 playground. Without kernels, `imported/` takes the residual program like any typed one, for both backends; with them,
 `compileWithKernels` does. If both ways refuse a program, the message is that of the evaluation, which knows more of the
-language. A Python file that TypeScript imports needs types: its callers are not known to it.
+language. A Python file that TypeScript imports is not evaluated: its callers are not known to it.
 
 `--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
 that only the run knows.
@@ -313,13 +348,20 @@ code that is thrown away (`inference.ts`). An argument that is None or the name 
 `key is None` is decided by the compiler, and `key(x)` is a direct call. An `object()` that stands for a missing value is None under
 another name. A variable can get a value of another type outside of loops and `try`, and a `try` around `len(x)` goes one way at compile time.
 
-A module gives its functions and other names for them (`bisect = bisect_right`); the rest of its own code does not run. A
+An import can load several modules in order, as in `import colorsys, math`. Evaluation also accepts an alias
+on each clause. The typed frontend reads functions, aliases such as `bisect = bisect_right`, and floating-point
+constants written as literals or ratios of two float literals with a nonzero denominator. It skips other module code. A
 refusal inside of a function stands at the call. These names win over a file of the program with the same name.
 
 | Module   | Supported                                                                             | Refused                                          |
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
+| `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
 | `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: iterators of several types in one list |
+
+To measure syntax support, run `node --import tsx tests/dogfood/python-stdlib-parse.mjs /path/to/Python-3.13.18/Lib`.
+The JSON lists each accepted file and the first diagnostic for each refusal. It excludes the test trees and bundled
+packages. A file can parse while its dependencies, initialization or function calls still need support.
 
 ## Modules
 
@@ -328,7 +370,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 `containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
 `annotations.ts`, `builtins.ts`, `runtime-calls.ts`; exceptions: `raising.ts`, `handlers.ts`, `exception-values.ts`,
 `exceptions.ts`; loops: `loops.ts`, `comprehensions.ts`, `iterators.ts`, `iteration.ts`, `iterables.ts`, `generators.ts`; state: `body.ts`, `variables.ts`, `known.ts` with `narrowing.ts`, `initialization.ts`, `names.ts`,
-`module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
+`module.ts`; missing annotations: `annotating/`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
 TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).

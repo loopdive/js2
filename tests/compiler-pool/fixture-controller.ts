@@ -41,7 +41,7 @@ export class FixtureController {
     const old = process.env.COMPILER_POOL_CLOSE_FIXTURE_MODE;
     process.env.COMPILER_POOL_CLOSE_FIXTURE_MODE = mode;
     try {
-      const pool = new CompilerPool(1, "compile", workerPath);
+      const pool = new CompilerPool(1, workerPath);
       this.pools.add(pool);
       this.observe(pool);
       return pool;

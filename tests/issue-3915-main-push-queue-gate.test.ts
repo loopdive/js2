@@ -64,6 +64,7 @@ function runGateStep(gate: string, code: number): { status: number | null; outpu
     // `node -e` is the benchmark step's try/catch-wrapped freshness read, which
     // always exits 0 for real — it must not inherit the gate's code.
     writeFileSync(join(dir, "node"), `#!/bin/sh\n[ "$1" = "-e" ] && exit 0\nexit ${code}\n`, { mode: 0o755 });
+    writeFileSync(join(dir, "gh"), "#!/bin/sh\n", { mode: 0o755 });
     const out = join(dir, "gh-output");
     writeFileSync(out, "");
     const res = spawnSync("bash", ["-e", "-c", body], {
@@ -73,7 +74,7 @@ function runGateStep(gate: string, code: number): { status: number | null; outpu
         GITHUB_OUTPUT: out,
         GITHUB_REPOSITORY: "loopdive/js2wasm",
         IS_FORCED: "false",
-        FORCE: "false",
+        FORCE: "",
         LAST_REFRESH: "",
       },
       encoding: "utf8",
@@ -342,38 +343,18 @@ describe("#3915 wiring: benchmark-refresh.yml", () => {
   });
 });
 
-describe("#3915 wiring: refresh-baseline.yml", () => {
-  const wf = readFileSync(resolve(ROOT, ".github/workflows/refresh-baseline.yml"), "utf8");
-  const gate = workflowStep(wf, "Gate the main audit push on the merge queue");
-  const promote = workflowStep(wf, "Commit baseline refresh to main (audit trail)");
+describe("#3915 wiring: baseline-summary-sync.yml", () => {
+  const wf = readFileSync(resolve(ROOT, ".github/workflows/baseline-summary-sync.yml"), "utf8");
+  const gate = workflowStep(wf, "Wait for a quiet merge queue (#3915)");
+  const push = workflowStep(wf, "Bank on the tip of main and push");
 
-  it("guards the main audit push with the gate's output", () => {
-    expect(gate).toContain("id: queue_gate");
-    expect(promote).toContain("if: steps.queue_gate.outputs.decision == 'proceed'");
-    expect(promote).toContain("git push deploykey HEAD:main");
+  it("guards the push with the gate's output, six hours at most", () => {
+    expect(gate).toContain("id: gate");
+    expect(gate).toContain("--stale-after-hours 6");
+    expect(push).toContain("if: steps.gate.outputs.decision == 'proceed'");
+    expect(push).toContain("git push deploykey HEAD:main");
   });
 
-  it("declares the gated fallback instead of carrying its own staleness floor", () => {
-    expect(gate).toContain("--fallback");
-    expect(gate).toContain("baseline-summary-sync.yml");
-    expect(gate).not.toContain("--stale-after-hours");
-  });
-
-  it("never defers an emergency (forced) recovery run", () => {
-    expect(gate).toContain('if [ "${IS_FORCED}" = "true" ]; then FORCE_ARG="--force"; fi');
-  });
-
-  /**
-   * The step script is executed VERBATIM here, under the same `bash -e {0}`
-   * that GitHub uses, with a stub `node` supplying the exit code. This is the
-   * only assertion that proves the exit-code -> output mapping actually works
-   * rather than merely looking right.
-   *
-   * The specific bug it pins: `node ...` on its own line followed by `RC=$?`
-   * ABORTS THE WHOLE STEP under `-e` before `RC` is ever read, so the DEFER
-   * path would surface as a red step instead of a skipped push. Only the
-   * `|| RC=$?` form survives. Verified by running both idioms.
-   */
   it.each(GATE_EXIT_TABLE)("running the step script verbatim, node exit %i -> status %i, %s", (code, status, out) => {
     const r = runGateStep(gate, code);
     expect(r.status, r.stderr).toBe(status);
@@ -400,32 +381,13 @@ describe("#6799 wiring: diff-test.yml", () => {
 });
 
 describe("#3915 class coverage: no un-gated pusher is left behind", () => {
-  /**
-   * The reported instance was `benchmark-refresh`. The class is "a workflow
-   * that pushes to `loopdive/js2wasm:main`". These five are the whole class as
-   * of 2026-09-06: two were already gated inline by #1951, #3915 gated the two
-   * that were not, and #5344 re-enabled `diff-test`'s baseline promotion —
-   * gated by the same shared script from the start, because this list is what
-   * says whether that was remembered. Every other `git push` in
-   * `.github/workflows/` targets the baselines repo or a non-main branch;
-   * `npm-compat-refresh.yml` mentions `HEAD:main` only in the comment
-   * explaining why it stopped doing it (#3988) and promotes through a PR.
-   */
-  const cases: Array<[string, string]> = [
-    // gated here (#3915) — via the shared script
-    ["benchmark-refresh.yml", "main-push-queue-gate.mjs"],
-    ["refresh-baseline.yml", "main-push-queue-gate.mjs"],
-    // (#5344) re-enabled after being commented out post-#491; same shared gate
-    ["diff-test.yml", "main-push-queue-gate.mjs"],
-    // gated inline by #1951 — left alone deliberately; promote-baseline is the
-    // most load-bearing promote path in the repo and its gate works.
-    ["test262-sharded.yml", "mergeQueue"],
-    ["baseline-summary-sync.yml", "mergeQueue"],
-  ];
+  // Every workflow that pushes to `main`. `npm-compat-refresh.yml` mentions `HEAD:main` only in the comment that explains
+  // why it stopped doing it (#3988): it promotes through a PR.
+  const cases = ["benchmark-refresh.yml", "diff-test.yml", "baseline-summary-sync.yml"];
 
-  it.each(cases)("%s gates its push to main (via %s)", (file, marker) => {
+  it.each(cases)("%s gates its push to main", (file) => {
     const wf = readFileSync(resolve(ROOT, ".github/workflows", file), "utf8");
     expect(wf).toContain("HEAD:main");
-    expect(wf).toContain(marker);
+    expect(wf).toContain("main-push-queue-gate.mjs");
   });
 });

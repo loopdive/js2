@@ -45,6 +45,7 @@ import {
   IR_DYN_CALL_ARGUMENT_FN,
   IR_DYN_CALL_BOX_FN,
   IR_DYN_CALL_VALUE_FN,
+  NOT_A_FUNCTION,
 } from "../../shared/contracts/dynamic-call-helpers.js";
 import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import type { IrUnitId } from "../identity.js";
@@ -923,8 +924,6 @@ function hasRegExpLiteral(source: ts.SourceFile): boolean {
   regexpLiterals.set(source, found);
   return found;
 }
-
-const NOT_A_FUNCTION = "called value is not a function";
 
 /** The TypeError text for a callee that is null/undefined, and for any other non-callable value. */
 interface NotCallableMessages {

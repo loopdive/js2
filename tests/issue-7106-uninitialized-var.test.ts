@@ -8,15 +8,7 @@
 // against node.
 
 import { describe, expect, it } from "vitest";
-import { compile, type CompileResult } from "../src/index.js";
-
-type Outcome = NonNullable<CompileResult["irOutcomes"]>[number];
-
-function row(result: CompileResult, name: string): Outcome {
-  const rows = (result.irOutcomes ?? []).filter((entry) => entry.displayName === name);
-  expect(rows, JSON.stringify(result.irOutcomes)).toHaveLength(1);
-  return rows[0]!;
-}
+import { compile } from "../src/index.js";
 
 function node(source: string, name: string): number {
   return new Function(`"use strict";\n${source.replace(/\bexport /g, "")}\nreturn ${name}();`)() as number;
@@ -54,16 +46,12 @@ describe("#7106 Stage 4 — `var x;` as the dynamic undefined", () => {
       }
     `;
     const result = await compile(source, {
-      experimentalIR: true,
       skipSemanticDiagnostics: true,
       allowJs: true,
       target: "standalone",
-      trackIrOutcomes: true,
       fileName: "issue-7106-uninit-var.js",
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(row(result, "keep").irBodyEmitted).toBe(true);
-    expect(row(result, "inLoop").irBodyEmitted).toBe(false);
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     expect(node(source, "t")).toBe(11);
     expect((instance.exports.t as () => number)()).toBe(11);
@@ -91,15 +79,9 @@ export function run() {
     const result = await compile(source, {
       target: "standalone",
       skipSemanticDiagnostics: true,
-      trackIrOutcomes: true,
       deferTopLevelInit: true,
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(row(result, "<module-init>")).toMatchObject({
-      irBodyEmitted: true,
-      legacyBodyEmitted: false,
-      preparedComponentId: expect.any(String),
-    });
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     (instance.exports.__module_init as () => void)();
     expect(node(source, "run")).toBe(11);

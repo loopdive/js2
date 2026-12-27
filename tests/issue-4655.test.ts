@@ -60,13 +60,16 @@ afterEach(async () => {
   await new Promise((r) => setImmediate(r));
 });
 
+/** Milliseconds: `toLocaleString` with arguments brings the locale library, which takes long to compile. */
+const COMPILE_LIMIT = 120_000;
+
 /** A runtime-carried counter, so no arm below can be constant-folded away. */
 const LOOP_CARRIED = `var __n = 0; for (var __i = 0; __i < 3; __i++) { __n += __i; } /* __n === 3 */`;
 
 function pinRow(rel: string, note?: string): void {
-  it.skipIf(!TEST262)(`${rel}${note ? ` — ${note}` : ""}`, { timeout: 60_000 }, async () => {
+  it.skipIf(!TEST262)(`${rel}${note ? ` — ${note}` : ""}`, { timeout: COMPILE_LIMIT + 30_000 }, async () => {
     const abs = join(__dirname, "..", "test262", "test", rel);
-    const r = await runTest262File(abs, "issue-4655", 30_000, "standalone");
+    const r = await runTest262File(abs, "issue-4655", COMPILE_LIMIT, "standalone");
     expect(`${r.status}: ${r.error ?? ""}`).toBe("pass: ");
   });
 }
@@ -81,19 +84,12 @@ async function runSource(name: string, source: string): Promise<string> {
   mkdirSync(dir, { recursive: true });
   const abs = join(dir, `${name}.js`);
   writeFileSync(abs, source);
-  const r = await runTest262File(abs, "issue-4655", 30_000, "standalone");
+  const r = await runTest262File(abs, "issue-4655", COMPILE_LIMIT, "standalone");
   return `${r.status}: ${r.error ?? ""}`;
 }
 
 function pinSource(name: string, source: string, note: string): void {
-  it.skipIf(!TEST262)(`${name} — ${note}`, { timeout: 60_000 }, async () => {
-    expect(await runSource(name, source)).toBe("pass: ");
-  });
-}
-
-/** An `it.fails` residual: the shape STILL fails, and the suite says so. */
-function failSource(name: string, source: string, note: string): void {
-  it.skipIf(!TEST262).fails(`RESIDUAL ${name} — ${note}`, { timeout: 60_000 }, async () => {
+  it.skipIf(!TEST262)(`${name} — ${note}`, { timeout: COMPILE_LIMIT + 30_000 }, async () => {
     expect(await runSource(name, source)).toBe("pass: ");
   });
 }
@@ -215,22 +211,8 @@ describe("#4655 — Array constructor carriers used by Array.prototype.toString"
 });
 
 describe("#4655 — measured residuals, each with the control that pins its root", () => {
-  // ── R1. an overridden PRIMITIVE prototype method is never consulted ──────
-  // The array lowering renders booleans/numbers natively, so the first guess is
-  // "box the element and Invoke like the boxed arm does". **Measured, that
-  // would not fix it** (`.tmp/probes/primitive-element-invoke-feasibility.js`,
-  // base arm, with `Boolean.prototype.toString` overridden to return
-  // `typeof this`):
-  //     typeof true.toLocaleString  →  "function"   (the read RESOLVES)
-  //     true.toLocaleString()       →  "true"       (spec: "boolean")
-  //     String(true)                →  "true"       (spec: "boolean")
-  // The reflective read already finds the method; the CALL ignores the
-  // override, and so does plain `String()`. So the root is primitive→string
-  // conversion never consulting the overridden prototype method at all — one
-  // level below the array lowering, and per-element boxing would inherit the
-  // same wrong answer. Owner: primitive wrapper-prototype dispatch, NOT this
-  // lowering. test262 `toLocaleString/primitive_this_value{,_getter}.js`.
-  failSource(
+  // ── R1. An overridden method of a primitive's prototype ──────────────────
+  pinSource(
     "R1-primitive-prototype-override",
     `${LOOP_CARRIED}
      Boolean.prototype.toString = function () { return "B" + __n; };
@@ -238,10 +220,8 @@ describe("#4655 — measured residuals, each with the control that pins its root
      for (var i = 0; i < __n - 1; i++) { arr[i] = i === 0; }
      var s = arr.toLocaleString();
      assert.sameValue(s, "B3,B3", "overridden Boolean.prototype.toString: " + s);`,
-    "an overridden PRIMITIVE prototype method is not consulted by the element step",
+    "the element step calls an overridden method of a primitive's prototype",
   );
-  // POSITIVE CONTROL for R1 — without it, a future change that stopped
-  // rendering booleans at all would "repair" the pin above and read as green.
   pinSource(
     "R1-control-unoverridden-boolean",
     `${LOOP_CARRIED}
@@ -251,28 +231,16 @@ describe("#4655 — measured residuals, each with the control that pins its root
     "CONTROL for R1 — an UN-overridden boolean element still renders true/false",
   );
 
-  // ── R2. `Array.prototype.toLocaleString` read as a VALUE ────────────────
-  // Root: the builtin-as-value carrier family. Owner: #4515 cluster C1 — the
-  // SAME error text as `Array.prototype.concat` read as a value, which is that
-  // issue's, and which I re-verified STILL fails on current main.
-  //
-  // This residual rests on the pin below and NOT on a corpus row. An earlier
-  // draft cited `toLocaleString/{resizable-buffer,
-  // user-provided-tolocalestring-grow,-shrink}.js` as its evidence; on this
-  // base all three fail with `JS2WASM_EVAL_ENGINE=quickjs but the quickjs
-  // provider is not built`, which is this worktree's environment, not a root.
-  // Citing them would have been a failure text mistaken for a diagnosis.
-  failSource(
+  // ── R2. `Array.prototype.toLocaleString` read as a value ─────────────────
+  pinSource(
     "R2-tolocalestring-as-a-value",
     `${LOOP_CARRIED}
      var f = Array.prototype.toLocaleString;
      var arr = [];
      for (var i = 0; i < __n; i++) { arr[i] = i; }
      assert.sameValue(f.call(arr), "0,1,2", "read as a value then called");`,
-    "reading Array.prototype.toLocaleString as a VALUE throws (dev-4515 cluster C1)",
+    "Array.prototype.toLocaleString read as a value, then called",
   );
-  // POSITIVE CONTROL for R2 — the CALL spelling works, so R2 is about the read,
-  // not about the method.
   pinSource(
     "R2-control-direct-call",
     `${LOOP_CARRIED}

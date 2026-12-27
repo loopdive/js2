@@ -33,7 +33,6 @@ import { STRING_CONCAT_MANY_NATIVE_ARITY } from "../src/ir/runtime/contracts/man
 import {
   declareNativeStringOutputResources,
   reserveNativeStringOutputResources,
-  requireNativeStringOutputReservations,
   nativeStringOutputReservationInventory,
   fillNativeStringOutputResources,
   requireCompletedNativeStringOutput,
@@ -739,17 +738,6 @@ describe("before-allocation admission and issued owner checks", () => {
     expect(s.module).toEqual(before);
     const binaryOnly = setup({ binaryConcat: true, batchArities: [], stdout: false }, false);
     expect(reserve(binaryOnly).batches).toEqual([]);
-  });
-  it("rejects copied packs, foreign ledgers, substituted plan identity and changed retained plan", () => {
-    const s = setup();
-    const plan = structuredClone(s.plan),
-      output = reserveNativeStringOutputResources(s.tx, s.requirements, plan, s);
-    expect(requireNativeStringOutputReservations(s.tx, output)).toBe(output);
-    expect(() => requireNativeStringOutputReservations(s.tx, { ...output })).toThrow();
-    expect(() => requireNativeStringOutputReservations(setup().tx, output)).toThrow();
-    expect(() => nativeStringOutputReservationInventory(s.tx, output, { ...plan })).toThrow();
-    (plan.options as { emptyIdentity: boolean }).emptyIdentity = false;
-    expect(() => requireNativeStringOutputReservations(s.tx, output)).toThrow("changed retained plan");
   });
   it("refuses changed prerequisite physical content by the end of reservation", () => {
     const s = setup();
