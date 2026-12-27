@@ -2,8 +2,7 @@
 
 **Responsibility:** the five-part contract a backend implements (#3029-S1
 freeze, `contract.ts`) plus the in-tree realizations: the `BackendEmitter`
-trait (`emitter.ts`) with its neutral and linear implementations (the bytecode
-and Porffor side backends live in `src/experimental/`, #8180),
+trait (`emitter.ts`) with its neutral and linear implementations,
 the per-backend legality checker (`legality.ts`), and the layout-handle
 shapes (`handles.ts`).
 
@@ -22,7 +21,7 @@ backend contract"). Target home after #3029-S6: `src/backend/contract/`.
 | 2 `BackendLegality`      | `legality.ts` (+ `legalityFor`)         | The pre-lowering "can I lower this function?" verdict; localized diagnostics                                                 | mutate the IR; emit anything                                                  |
 | 3 `BackendEmitter<Sink>` | `emitter.ts` + `*-emitter.ts`           | Terminal op emission per IR intent, onto an opaque `Sink`                                                                    | evaluate operands (caller's job); own layout handles; resolve names/indices   |
 | 4 `LayoutResolver`       | decl in `lower-contracts.ts` (`IrLowerResolver`)  | Shape → memoized layout handle; string/boxing emission helpers. **All memoization lives here** (one struct per shape/module) | emit per-instruction ops (part 3); assign module indices (part 5)             |
-| 5 `ModuleAssembler`      | `contract.ts` (decl; #3029-S5 impls)    | Function slots, imports/exports, globals, type interning, start — **index identity** (invariants A1–A7 in `contract.ts`)     | expose a module index before `finalize()`; permit index arithmetic on handles |
+| 5 `ModuleAssembler`      | no code yet (#3029-S4)              | Function slots, imports/exports, globals, type interning, start — **index identity** (invariants A1–A7 in #3029)     | expose a module index before `finalize()`; permit index arithmetic on handles |
 
 ## Operand-order rules (part 3, load-bearing)
 
@@ -48,10 +47,6 @@ count check. New `pushRaw` sites without a tag are a review reject.
 - Removing/re-typing a frozen member: breaking — needs an issue + wave.
 - A new backend implements the five interfaces (in-tree) or consumes the
   serialized IR (#3030, out-of-tree). Never a fourth hand-rolled path.
-- Conformance: `contract-conformance.ts` must keep compiling — it proves
-  the product emitters satisfy `BackendEmitter<Sink>` with their own sinks
-  (the side backends: `src/experimental/side-backend-conformance.ts`)
-  and that a from-scratch stub can implement all five parts.
 
 ## Dependencies (R-DEP)
 
