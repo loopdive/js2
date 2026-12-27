@@ -65,4 +65,5 @@ two passes exists once.
 - Review by a fresh reader: no wrong code in 45,000 random functions for inlining and arrays and 8,450 rounds for the other
   passes, against the old version. Its findings are fixed: `staticArrays` was quadratic in the number of arrays, copies
   worked out the number of their fixed part again, uses in earlier blocks were not renamed, comments named what is gone.
-  The random comparison ran once more on the fixed version and found nothing.
+  The random comparison ran once more on the fixed version, with 34,600 functions for inlining, arrays, clones and
+  unions, and 3,100 rounds for the others. One function differs, by an instruction object that stands in several places.
