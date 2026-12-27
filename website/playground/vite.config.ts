@@ -76,6 +76,7 @@ export default defineConfig(async () => {
           index: resolve(import.meta.dirname, "../index.html"),
           gettingStarted: resolve(websiteRoot, "getting-started/index.html"),
           playground: resolve(import.meta.dirname, "index.html"),
+          notebook: resolve(websiteRoot, "demos/notebook/index.html"),
           operatingSystem: resolve(websiteRoot, "demos/operating-system/index.html"),
           pythonScene: resolve(websiteRoot, "demos/python-scene/index.html"),
         },

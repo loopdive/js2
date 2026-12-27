@@ -25,6 +25,7 @@ import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
 import { OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
 import { type BridgedExport, callableExports, isIdentifierName } from "../value-bridge-exports.js";
+import type { KernelImage } from "../frontend/python/staged/kernels.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
@@ -374,6 +375,22 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
   return JSON.stringify(map);
 }
 
+/** For a program with kernels, whose memory is only complete in the finished module: so it cannot start before. */
+async function kernelOptions(
+  image: KernelImage,
+  { deferTopLevelInit }: CompileOptions,
+): Promise<Pick<Test262CompileOptions, "deferTopLevelInit" | "completeModule">> {
+  const { startByItself, withKernelImage } = await import("../compiler/kernel-image.js");
+  return {
+    deferTopLevelInit: true,
+    completeModule: (program) => {
+      const completed = withKernelImage(program, image);
+      if (!deferTopLevelInit) startByItself(completed.module);
+      return completed;
+    },
+  };
+}
+
 const WHOLE_ANYWAY =
   "This program is one file: it needs none of js2's compiled libraries, or cannot be on one (docs/cli.md, --library-link).";
 
@@ -415,6 +432,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const python = await withPythonModules({ ...provided, files }, options.webgpu ? "webgpu" : undefined);
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
+  const target = requestedCompileTarget(options);
+  if ((python.withKernels || python.image) && target !== "standalone") {
+    const message = `The arrays and clocks of Python's libraries compile for WasmGC only, not for target "${target}"`;
+    return failResult([entryRow(given.entry, message, "error")]);
+  }
   if (python.withKernels) {
     const { compileWithKernels } = await import("../compiler/python-program.js");
     return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
@@ -485,7 +507,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
     : javaScript.entry;
   const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
-  const compileWith = ({ files, waits, ...onImage }: OnImage) =>
+  const compileWith = async ({ files, waits, ...onImage }: OnImage) =>
     compileMulti(
       { ...javaScript.files, ...files, [entry]: javaScript.files[entry]! + (exportsJobs || waits ? JOBS_EXPORTS : "") },
       entry,
@@ -497,6 +519,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         wholeProgram: { kind: "prepared-program-required", version: 1 },
         ...(opened?.globalNames && { globalNames: opened.globalNames }),
         joinSources: python.joinSources?.(plain.nameOf),
+        ...(python.image && (await kernelOptions(python.image, options))),
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
@@ -508,11 +531,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, no
-  // text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library or kernels beside
+  // it, no text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
   const { freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap, libraryLink } = options;
   const isOther =
-    [library, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
+    [library, python.image, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
     options.regExpLink === "separate";
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(
