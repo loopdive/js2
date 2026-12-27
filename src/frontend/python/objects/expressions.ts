@@ -111,6 +111,8 @@ export function callWithObjects(body: PythonBody, at: ExpressionOf<"call">): Pyt
     const receiver = body.value(callee.object, OBJECT);
     return callMethod(body, receiver, callee.name, objectArguments(body, callee.name, at), at);
   }
+  // It has a version for objects.
+  if (callee.kind === "name" && body.module.isUntyped(callee.name)) return body.callFunction(at);
   if (callee.kind !== "name" || body.isOwnName(callee.name))
     return refuse("only a function with a name can be called", at);
   const { name } = callee;

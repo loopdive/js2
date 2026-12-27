@@ -139,7 +139,7 @@ function fixedDigits(count: number, dataType: number, firstPrefix: number): Neut
   return [...units, { op: "sequence.new_fixed", type: dataType, length: count }];
 }
 
-/** Two unsigned comparisons select the exact size after the lower bound check. */
+/** The text of a long number: two unsigned comparisons select its exact size. */
 function longIndexText(
   dataType: number,
   stringType: number,
@@ -161,12 +161,7 @@ function longIndexText(
       },
     ];
   };
-  return [
-    get(0),
-    n(10 ** (FIRST_FIXED - 1)),
-    { op: "i32.ge_u" },
-    ifEmpty<NeutralInstr>([...choose(FIRST_FIXED, LAST_FIXED), { op: "return" }]),
-  ];
+  return choose(FIRST_FIXED, LAST_FIXED);
 }
 
 /** The text of an unsigned integer. `wrap` makes a `stringType` of its length, offset and data. */
@@ -190,11 +185,14 @@ function keptText(
   return {
     locals: [...locals, { name: "text", type: nullableRef(stringType) }],
     body: [
-      ...longIndexText(dataType, stringType, wrap, firstPrefix),
       {
         op: "block",
         blockType: { kind: "empty" },
         body: [
+          get(0),
+          n(10 ** (FIRST_FIXED - 1)),
+          { op: "i32.ge_u" },
+          ifEmpty([...longIndexText(dataType, stringType, wrap, firstPrefix), set(text), { op: "br", depth: 1 }]),
           ...ifKept([
             ...entry,
             { op: "sequence.get", type: texts.arrayType },
