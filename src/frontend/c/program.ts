@@ -25,20 +25,23 @@ export interface CProgram {
   readonly memorySize: number;
 }
 
-/** The syntax of the program and of the library behind it. */
-export function cUnits(source: CSource, { include, defines = {} }: CProgramOptions = {}): readonly TranslationUnit[] {
+/** The syntax of the program's files and of the library behind them. */
+export function cUnits(
+  sources: readonly CSource[],
+  { include, defines = {} }: CProgramOptions = {},
+): readonly TranslationUnit[] {
   const find: FindInclude = (name, from) => {
     const own = from === undefined ? undefined : include?.(name, from);
     const text = HEADERS.get(name);
     return own ?? (text === undefined ? undefined : { name: `<${name}>`, text });
   };
   const unitOf = (file: CSource) => parseC(preprocess(file, find, defines), file.name);
-  return [unitOf(source), unitOf({ name: "<library>", text: LIBRARY })];
+  return [...sources, { name: "<library>", text: LIBRARY }].map(unitOf);
 }
 
 export function cProgram(source: CSource, options?: CProgramOptions): CProgram {
   const { name: fileName } = source;
-  const module = new CModule(cUnits(source, options), wholeProgramHome(fileName));
+  const module = new CModule(cUnits([source], options), wholeProgramHome(fileName));
   const input = module.translate(fileName, { position: { file: fileName, line: 1, column: 1 } });
   const { hosts, segments, data } = module;
   return { input, hosts, segments, memorySize: data.size };
