@@ -1,6 +1,7 @@
 # ADR-0017: Linear-backend bump/arena allocator; one fixed GC strategy, not a pluggable one
 
-Status: Accepted
+Status: Accepted. `allocator: "arena-reset"` left with the older compiler (#8896); the
+IR path frees at the end of a call by itself.
 
 ## Context
 
@@ -110,3 +111,21 @@ values before that, so their variables need no description. An inner loop leaves
 allocated at least half of the heap. This place also exists in modules whose host holds references: those objects are
 older, and stay where they are. So a module whose calls keep no object, or whose host holds references, also has the
 collector when one of its loops allocates.
+
+## Amendment 2026-12-27 (#10017): and where a recursive function ends
+
+Recursion can allocate as much as a loop, and without a loop around it nothing was freed before the outermost call ended.
+The collector therefore also runs where a function ends that leads back to itself by calls that name their function, for
+what it has allocated since it began. Only its results, globals and older objects can refer to that. It collects when it
+has allocated 1 MB, and four times as much as the work costs: to read what is older, and to copy twice what the last such
+function kept. The functions that have ended since the last collection must have allocated as much as the work, too: on the
+way up of a chain of calls nobody needs the memory. Recursion through function values is not covered, because such a call may reach every function.
+
+## Amendment 2026-12-27 (#10157): and where a function ends that may have built much
+
+What a function had built stayed until the host's next call when the function ran outside a loop. So the collector also
+runs where a function ends that has an allocating loop, and where one ends that gets an object from such a function. It
+collects when the function has allocated 32 MB and when what is new is at least half of the work. What the last such
+collection kept counts as new, too, but at fewer and fewer ends, so that data in use is not copied at each. The threshold is higher
+than the one in a recursion, because such a function may have built what the program goes on using, and then the copy is in
+vain. `memory-at-end.ts` decides which functions look.

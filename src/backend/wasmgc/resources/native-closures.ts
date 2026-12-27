@@ -246,14 +246,6 @@ function validateCut(plan: NativeClosureDeclarationPlan, end: number): void {
   if (end < requests.length && requests.slice(end).some((request) => request.kind === "metadata"))
     fail("metadata cannot remain after a closure pause");
 }
-export function nativeClosureReservationStepEnd(
-  plan: NativeClosureDeclarationPlan,
-  endRequestExclusive: number,
-): number {
-  const { stepEnds } = canonicalWalk(plan);
-  validateCut(plan, endRequestExclusive);
-  return stepEnds[endRequestExclusive - 1]!;
-}
 
 export function instantiateNativeClosureRequirements(
   tx: PhysicalModuleReservations,
@@ -556,17 +548,6 @@ function advanceClosureOwner(owner: ClosureOwner, end: number): NativeClosureRes
     throw error;
   }
 }
-export function resumeNativeClosureResources(
-  tx: PhysicalModuleReservations,
-  pack: NativeClosureReservations,
-  endRequestExclusive: number,
-): NativeClosureReservations {
-  const owner = requireClosureOwner(tx, pack);
-  if (owner.complete) fail("closure pack already complete");
-  validateCut(owner.plan, endRequestExclusive);
-  if (endRequestExclusive <= owner.requestCursor) fail("closure resume must advance");
-  return advanceClosureOwner(owner, endRequestExclusive);
-}
 function* reserveClosureEngine(
   tx: PhysicalModuleReservations,
   requirements: NativeClosureRequirements,
@@ -766,17 +747,6 @@ export function requireNativeClosureReservations(
 ): NativeClosureReservations {
   const owner = requireClosureOwner(tx, pack);
   if (!owner.complete) fail("incomplete closure reservation population");
-  return pack;
-}
-export function requireNativeClosureReservationPrefix(
-  tx: PhysicalModuleReservations,
-  pack: NativeClosureReservations,
-  requestId: string,
-): NativeClosureReservations {
-  const owner = requireClosureOwner(tx, pack);
-  const index = owner.requirements.requests.findIndex((request) => request.id === requestId);
-  if (index < 0 || index >= owner.requestCursor) fail("missing or future closure request");
-  if (owner.complete) return requireNativeClosureReservations(tx, pack);
   return pack;
 }
 

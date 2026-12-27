@@ -2,7 +2,8 @@
 //
 // (#8869) Which property names a value can spell.
 import type ts from "typescript";
-import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Type } from "./known.js";
 import { ANY, INDEX, type Key, SYMBOL } from "./objects.js";
@@ -47,4 +48,14 @@ export function keysOfType(type: Type): readonly Key[] {
     default:
       return [ANY];
   }
+}
+
+/** `__proto__` itself, or in a JSON text. */
+const PROTOTYPE_KEY = /^__proto__$|"__proto__"/;
+
+/** (#9943) Whether the text can be used as the key `__proto__` later, and not only be compared or spell one here. */
+export function givesPrototypeKey(text: ts.StringLiteralLike): boolean {
+  if (!PROTOTYPE_KEY.test(text.text)) return false;
+  const { parent } = outermostParenthesized(text);
+  return !(isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent));
 }

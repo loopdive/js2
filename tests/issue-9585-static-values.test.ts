@@ -152,6 +152,11 @@ describe("#9585 values known while compiling", () => {
       expect(answers).toEqual([answerInNode(program), answerInNode(program)]);
     });
 
+  it("sees a variable that only an async function writes later", () => {
+    const later = "let limit = 1; async function change() { await 0; limit = 2; } change();";
+    expect(workLeftIn([later, "limit"])).toContain("global.get");
+  });
+
   it("limits what all answers of a program take together", async () => {
     const chain = Array.from({ length: 20 }, (_, k) => `const c${k + 1} = id(c${k});`).join(" ");
     const sums = Array.from({ length: 30 }, (_, k) => `sum(${300000 + k})`).join(" + ");

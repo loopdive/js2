@@ -6,7 +6,7 @@
 // the emit-boundary question: "is this valid IR legal for the selected backend
 // emitter?". Keeping the check before lowering gives unsupported backend
 // surfaces a localized diagnostic instead of a late raw-emitter throw or
-// malformed Wasm/bytecode.
+// malformed Wasm.
 
 import type { CompileTargetProfile } from "../../target-profile.js";
 import type { IrBackendKind } from "../analysis/backend-legality.js";
@@ -53,20 +53,6 @@ export interface IrBackendTargetProfile {
   readonly target: CompileTargetProfile["target"];
   /** Legacy fast-array storage has a distinct ABI not yet represented in IR. */
   readonly fast?: boolean;
-}
-
-/**
- * A compile's {@link supportsIrBackendTargetCapability}, over its target
- * profile: the one question selection, lowering and the IR-first gate
- * ask of a compile.
- */
-export function irBackendCapabilityQuery(compile: {
-  readonly targetProfile: CompileTargetProfile;
-  readonly fast?: boolean;
-}): (capability: IrBackendTargetCapability) => boolean {
-  const { backend, target } = compile.targetProfile;
-  const profile: IrBackendTargetProfile = { backend, target, fast: compile.fast };
-  return (capability) => supportsIrBackendTargetCapability(profile, capability);
 }
 
 /**

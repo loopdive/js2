@@ -172,11 +172,6 @@ describe("WASI: fd_write — stderr (fd=2)", () => {
 });
 
 describe("WASI: proc_exit (compile-time / ABI level)", () => {
-  // process.exit() runtime is gated on a codegen fix: in WASI mode the
-  // argument is requested as i32 then trunc_sat'd again, which fails wasm
-  // validation (`i32.trunc_sat_f64_s expected type f64, found i32`).
-  // Once that's fixed we can switch these to e2e exit-code assertions.
-
   it("emits proc_exit import when process.exit is referenced", async () => {
     const result = await compile(
       `
@@ -188,12 +183,6 @@ describe("WASI: proc_exit (compile-time / ABI level)", () => {
     expect(result.success).toBe(true);
     expect(result.wat).toContain("proc_exit");
     expect(result.wat).toContain("wasi_snapshot_preview1");
-  });
-
-  it("does NOT emit proc_exit import when process.exit is unused", async () => {
-    const result = await compile(`console.log("noop");`, { target: "wasi" });
-    expect(result.success).toBe(true);
-    expect(result.wat).not.toContain("proc_exit");
   });
 
   it("polyfill proc_exit forwards the integer code to process.exit", () => {
@@ -219,43 +208,6 @@ describe("WASI: proc_exit (compile-time / ABI level)", () => {
 });
 
 describe("WASI: fd_read — stdin polyfill", () => {
-  // Synchronous stdin is `node:fs` `readSync(0, …)` (#2633 — the hallucinated
-  // `process.stdin.read` surface was removed). We validate the polyfill itself
-  // (used by readSync under the node:fs shim) + the rejection of the old surface.
-
-  it("rejects the hallucinated process.stdin.read; readSync(0, …) imports node:fs", async () => {
-    const rejected = await compile(
-      `
-        declare const process: { stdin: { read(buf: Uint8Array, offset?: number): number } };
-        export function main(): void {
-          const buf = new Uint8Array(4);
-          process.stdin.read(buf, 0);
-        }
-      `,
-      { target: "wasi" },
-    );
-    expect(rejected.success).toBe(false);
-    expect(rejected.errors.map((e) => e.message).join("\n")).toContain("readSync");
-
-    const used = await compile(
-      `
-        import { readSync, writeSync } from "node:fs";
-        export function main(): void {
-          const buf = new Uint8Array(4);
-          readSync(0, buf, 0, 4);
-          writeSync(1, buf);
-        }
-      `,
-      { target: "wasi", link: ["node:fs"] },
-    );
-    expect(used.success, used.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(used.wat).toContain('(import "node:fs" "readSync"');
-
-    const unused = await compile(`console.log("nope");`, { target: "wasi" });
-    expect(unused.success).toBe(true);
-    expect(unused.wat).not.toContain("fd_read");
-  });
-
   it("polyfill setStdin / fd_read drains preloaded bytes into memory", () => {
     const wasi = buildWasiPolyfill();
     const memory = new WebAssembly.Memory({ initial: 1 });

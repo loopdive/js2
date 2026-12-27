@@ -18,7 +18,7 @@ import { compile } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
 async function runFast(source: string, exportName = "test"): Promise<any> {
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) throw new Error(result.errors.map((e) => e.message).join("\n"));
   const imports = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await instantiateWasm(result.binary, imports.env);
@@ -82,21 +82,6 @@ describe("fast mode: numbers are IEEE-754 doubles, i32 only where proven", () =>
     expect(await runFast(`export function test(): number { return -5 + 3; }`)).toBe(-2);
   });
 
-  // (#3907) An unannotated `number` carries the SAME f64 representation in both
-  // modes. `fast` is a performance mode, not a different numeric semantics —
-  // the two emitted signatures must be identical.
-  it("an unannotated `number` gets the f64 representation in fast mode too", async () => {
-    const src = `export function test(): number { return 1 + 2; }`;
-    const fast = await compile(src, { fast: true });
-    const plain = await compile(src);
-    expect(fast.success).toBe(true);
-    expect(plain.success).toBe(true);
-    expect(fast.wat).toContain("(func $test (result f64)");
-    expect(plain.wat).toContain("(func $test (result f64)");
-    // No i32 narrowing of the result in either mode.
-    expect(fast.wat).not.toContain("(func $test (result i32)");
-  });
-
   // (#3907) …and a value that does NOT fit in an int32 survives, which is the
   // whole point: this is the shape that returned -269,534,592 before.
   it("a number past 2^31 survives fast mode", async () => {
@@ -107,18 +92,5 @@ describe("fast mode: numbers are IEEE-754 doubles, i32 only where proven", () =>
         return sum;
       }`),
     ).toBe(8_320_400_000);
-  });
-
-  // (#323/#3673) The documented explicit opt-in still reaches native i32, in
-  // BOTH modes. Wrapping is the contract the author asked for here.
-  it("`type i32 = number` still lowers to native i32 arithmetic", async () => {
-    const src = `type i32 = number;
-      export function test(): i32 { let a: i32 = 100000; let b: i32 = 100000; return a * b; }`;
-    const result = await compile(src, { fast: true });
-    expect(result.success).toBe(true);
-    expect(result.wat).toContain("(func $test (result i32)");
-    expect(result.wat).toContain("i32.mul");
-    // i32 wrap — the annotation's documented semantics, not the f64 product.
-    expect(await runFast(src)).toBe(1410065408);
   });
 });

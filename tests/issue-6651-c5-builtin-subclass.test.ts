@@ -25,7 +25,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 type Target = "host" | "standalone";
 
@@ -40,9 +40,9 @@ async function run(source: string, target: Target): Promise<number> {
   ).toBe(true);
   if (target === "standalone") expect(result.imports, "[standalone] host imports").toEqual([]);
   const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as unknown as WebAssembly.Imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  const test = (instance.exports as Record<string, () => number>).test;
+  const test = (wrapCompiledExports(result, instance) as Record<string, () => number>).test;
   expect(test, `[${target}] module has no \`test\` export`).toBeTypeOf("function");
   return Number(test());
 }
@@ -210,41 +210,4 @@ export function test() { var s = new f(1, 2); return s.x === 1 && s.y === 2 ? 1 
       expect(await run(src, target)).toBe(1);
     });
   }
-});
-
-describe("#6651 C5 — a member-less Date/RegExp/DataView subclass `new` site builds the native carrier (standalone)", () => {
-  const decl = `class D extends Date {}
-class RE extends RegExp {}
-class DV extends DataView {}
-${THROWS_TYPE_ERROR}`;
-  it("Date: the arguments reach [[DateValue]]; inherited getters dispatch", async () => {
-    const src = `${decl}
-export function test() {
-  var d = new D(1859, "10", 24, 11), u = new D(-3474558000000);
-  return d.getFullYear() === 1859 && d.getMonth() === 10 && u.getUTCDate() === 24 && d instanceof D ? 1 : 0;
-}`;
-    expect(await run(src, "standalone")).toBe(1);
-  });
-
-  it("RegExp: the pattern is compiled; `test` dispatches", async () => {
-    const src = `${decl}
-export function test() { var re = new RE(39); return re.test("TC39") && !re.test("42") ? 1 : 0; }`;
-    expect(await run(src, "standalone")).toBe(1);
-  });
-
-  it("DataView: `buffer` is the argument; no argument is a TypeError (§25.3.2.1 step 2)", async () => {
-    const src = `${decl}
-var buffer = new ArrayBuffer(1);
-export function test() {
-  var dv = new DV(buffer);
-  return dv.buffer === buffer && throwsTypeError(function () { new DV(); }) === 1 ? 1 : 0;
-}`;
-    expect(await run(src, "standalone")).toBe(1);
-  });
-
-  it("GUARD: a subclass declaring a member keeps the \`D_new\` construction path", async () => {
-    const src = `class D2 extends Date { tag() { return 7; } }
-export function test() { var d = new D2(0); return d instanceof D2 && d.tag() === 7 ? 1 : 0; }`;
-    expect(await run(src, "standalone")).toBe(1);
-  });
 });

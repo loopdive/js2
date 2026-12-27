@@ -13,7 +13,6 @@ async function runStandalone(body: string): Promise<number> {
   const r = await compile(`export function test(): number { ${body} }`, {
     fileName: "t.ts",
     target: "standalone",
-    hostBridge: "always",
   } as never);
   expect(r.success, r.success ? undefined : r.errors?.[0]?.message).toBe(true);
   const { instance } = await WebAssembly.instantiate(r.binary!, {});
@@ -53,13 +52,8 @@ describe("#4100 — runtime-undefined Error message", () => {
     expect(await renders(`String(new Error(""))`, "Error")).toBe(1);
   });
 
-  // KNOWN RESIDUAL, pre-existing (present on the base commit): §20.5.1.1 step 3
-  // exempts only `undefined`, so `new Error(null)` should render "Error: null".
-  // The original `ref.is_null` guard conflated null with undefined. Pinned as the
-  // CURRENT behaviour so the gap is visible and a future fix has to flip it
-  // deliberately rather than discover it.
-  it("KNOWN RESIDUAL: new Error(null) renders 'Error', not the spec's 'Error: null'", async () => {
-    expect(await renders(`String(new Error(null as any))`, "Error")).toBe(1);
+  it("new Error(null) renders Error: null", async () => {
+    expect(await renders(`String(new Error(null as any))`, "Error: null")).toBe(1);
   });
 
   // The size property is the whole justification for inlining the predicate

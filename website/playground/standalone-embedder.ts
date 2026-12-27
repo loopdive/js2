@@ -11,7 +11,7 @@
 import type { CompileResult } from "../../src/index.js";
 import { buildCompiledImports, moduleExceptionToHost, wrapCompiledExports } from "../../src/runtime.js";
 import { printConsoleOutput } from "../../src/runtime/console-output.js";
-import { kernelImports, waitingCall, webgpuKernelHost } from "../../src/runtime/webgpu-kernels.js";
+import { kernelImports, observedHost, waitingCall, webgpuKernelHost } from "../../src/runtime/webgpu-kernels.js";
 import type { GPUDevice } from "../../src/runtime/webgpu-types.js";
 import { EMBEDDER_WAKE } from "../../src/shared/contracts/host-time.js";
 import { EMBEDDER_WEBGPU_KERNELS } from "../../src/shared/contracts/webgpu-kernels-abi.js";
@@ -43,6 +43,13 @@ export interface StandaloneInstance {
   readonly exports: Record<string, unknown>;
   /** Cancel the program's timers, so that nothing enters it again on its own. */
   stop(): void;
+}
+
+/** What the program's `main()` answers, as a line of output. */
+export async function mainAnswer({ exports }: StandaloneInstance): Promise<string | undefined> {
+  const answer = await (exports.main as () => unknown)();
+  if (answer === undefined) return undefined;
+  return `→ ${typeof answer === "object" ? JSON.stringify(answer) : String(answer)}`;
 }
 
 /** Whether the program was compiled for a graphics processor and uses it. */
@@ -83,13 +90,8 @@ export async function instantiateStandalone(
   ) as WebAssembly.Imports;
   if (usesDevice(result)) {
     const host = webgpuKernelHost(device!, () => instance.exports.memory as WebAssembly.Memory);
-    const read: typeof host.read = async (...places) => {
-      printConsoleOutput(instance.exports); // What was printed so far, while the program waits.
-      const answer = await host.read(...places);
-      signal?.throwIfAborted();
-      return answer;
-    };
-    Object.assign(namespaces, kernelImports({ ...host, read }));
+    const showSoFar = (): void => printConsoleOutput(instance.exports);
+    Object.assign(namespaces, kernelImports(observedHost(host, showSoFar, signal)));
   }
   const { instance }: WebAssembly.WebAssemblyInstantiatedSource = await WebAssembly.instantiate(
     binary as BufferSource,

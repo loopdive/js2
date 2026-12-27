@@ -1,4 +1,4 @@
-# Codegen axes: backend lowering vs front-end IR
+# One compiler, two backends
 
 Start with the [compiler tour](../compiler.md) to follow a working example.
 Three questions determine where a change belongs.
@@ -11,12 +11,11 @@ Three questions determine where a change belongs.
 
 ## Which axis is my change on?
 
-- **Compiler path.** The public default is the whole-program IR path. New
-  language features and semantic fixes belong in IR or the shared runtime.
-  The [frozen direct path](../../plan/method/ir-only-development-freeze.md)
-  still uses `src/codegen/`, `src/codegen-linear/` and the
-  [legacy IR bridge](../../src/legacy/ir-bridge/). Its per-function adoption
-  counters describe that path only.
+- **Language.** Language features and semantic fixes belong in IR or the
+  shared runtime. Until December 2026 a second compiler wrote Wasm straight
+  from the syntax tree (`src/codegen/`, `src/codegen-linear/`). It is gone
+  (#8896); branch `direct-codegen` keeps its last version, and older issues
+  and documents speak of it.
 - **Storage backend.** Both backends implement the same semantic operations.
   WasmGC uses structs and arrays. Linear memory uses addresses and explicit
   layouts. Their implementations meet at [neutral object operations](neutral-object-operations.md).
@@ -53,19 +52,15 @@ dialect. A tag can select an operation without fixing a physical layout.
 
 ## Historical direct path
 
-The per-function selection and fallback rules in the
-[legacy bridge](../../src/legacy/ir-bridge/) describe the direct compiler.
-The [fallback budget](../../scripts/ir-fallback-baseline.json) tracks those
-decisions. A drop in that count cannot establish whole-program IR coverage.
-Use [the Prepared path](../compiler.md#follow-one-compile) to measure that.
-Decline unsupported input before acceptance and keep failures after acceptance
+What the compiler lacks is an error that names the construct and its place,
+never another path. Decline unsupported input before acceptance and keep failures after acceptance
 visible. See [acceptance and emission](../../src/compiler/prepared-emission.ts).
 
 ## How to verify the layering
 
 - `pnpm run check:ir-dialect` checks the single point where IR incorporates
   the JavaScript dialect.
-- `pnpm run check:ir-layering` checks dependencies on the older compiler.
+- `pnpm run check:ir-layering` checks that `src/ir/` imports no backend.
 - `pnpm run check:prepared-closure` checks the modules reachable from the Prepared path.
 - `pnpm run check:import-cycles` checks for new or growing import cycles.
 
@@ -80,4 +75,4 @@ The platform can still provide requested services such as clocks and timers.
 - [Target architecture](target-architecture.md) records the intended layering.
 - [IR interchange contract](../ir/ir-contract.md) specifies the serialized format.
 - [Original IR decision](../adr/0012-intermediate-representation.md) explains the design.
-- [Historical adoption report](../../plan/log/ir-adoption.md) tracks direct-path selection.
+- [Historical adoption report](../../plan/log/ir-adoption.md) tracks the selection of the older compiler.

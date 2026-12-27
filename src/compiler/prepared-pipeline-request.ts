@@ -10,6 +10,7 @@ import type { WasmModule } from "../ir/types.js";
 import {
   type CompileTargetProfile,
   defersTopLevelInit,
+  linearMemoryOf,
   preparedBackendTarget,
   resolveCompileTargetProfile,
 } from "../target-profile.js";
@@ -24,7 +25,7 @@ import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedPresentationPolicy } from "./prepared-provider-census.js";
 
 export type PreparedPipelineInput = PipelineInput &
-  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "joinSources"> & {
+  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "joinSources" | "tellLinearOnlyStep"> & {
     /** (#8894) The modules an `import()` of a single-source program may load. */
     readonly importableModules?: readonly ts.SourceFile[];
     /** (#9668) Lower the program for linear memory too, or (#9840) make a library that such programs can be on. */
@@ -59,6 +60,7 @@ export function preparedPresentationRequest(
       yieldsToHost: options.hostServices === true && targetProfile.environment !== "wasi",
       literalDynamicCodeSources,
       joinSources: input.joinSources,
+      tellLinearOnlyStep: input.tellLinearOnlyStep,
     },
     backendOptions,
     output: {
@@ -67,7 +69,7 @@ export function preparedPresentationRequest(
       entryAst,
       diagnosticAnchor: input.diagnosticAnchor,
       sourcesContent: input.sourcesContent,
-      codegenOptions: Object.freeze({ link: input.codegenOptions.link }),
+      completeModule: input.completeModule,
     },
   };
 }
@@ -79,6 +81,7 @@ export function preparedPipelineArtifacts(
   return {
     binary: result.binary,
     ...(result.regExpModule && { regExpModule: result.regExpModule }),
+    ...(result.libraryModule && { libraryModule: result.libraryModule }),
     wat: result.wat,
     dts: result.dts,
     importsHelper: result.importsHelper,
@@ -93,7 +96,6 @@ export function preparedPipelineArtifacts(
     hostImportSummary: result.hostImportSummary,
     capabilityRequirements: result.capabilityRequirements,
     capabilityProviderDiagnostics: result.capabilityProviderDiagnostics,
-    cHeader: result.cHeader,
     wit: result.wit,
     hasMain: result.hasMain,
     hasTopLevelStatements: result.hasTopLevelStatements,
@@ -110,7 +112,7 @@ export function inLinearMemory<
   Output extends { readonly options: CompileOptions; readonly errors: CompileError[] },
   Form extends { targetProfile: CompileTargetProfile },
 >(output: Output, form: Form): { output: Output; form: Form } {
-  const options: CompileOptions = { ...output.options, target: "linear" };
+  const options: CompileOptions = { ...output.options, ...linearMemoryOf(output.options) };
   const targetProfile = resolveCompileTargetProfile(options);
   return { output: { ...output, options, errors: [...output.errors] }, form: { ...form, targetProfile } };
 }

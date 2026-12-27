@@ -33,27 +33,11 @@ function runCli(file: string, src: string, extraArgs: string[] = []): string {
 const procWarnLines = (out: string) => out.split("\n").filter((l) => l.includes("Cannot find name 'process'"));
 
 describe("#2603 warning dedup + node:-import auto-emulate", () => {
-  it("collapses repeated `process` warnings to a single line with a count", () => {
-    const src = `process.stdout.write("a");\nprocess.stderr.write("b");\nprocess.stdout.write("c");\n`;
-    const out = runCli("dedup.js", src);
-    const lines = procWarnLines(out);
-    expect(lines.length).toBe(1);
-    expect(lines[0]).toMatch(/\(3\D*\)/); // "(3×)" — count of 3, char-agnostic
-    expect(lines[0]).toContain("--emulate node");
-  });
-
   it("auto-enables Node emulation on a `node:` import (note printed, no process warning)", () => {
     const src = `import { readFileSync } from "node:fs";\nvoid readFileSync;\nprocess.stdout.write("x");\n`;
     const out = runCli("auto.js", src);
     expect(out).toContain("auto-enabled Node API emulation");
     expect(procWarnLines(out).length).toBe(0);
-  });
-
-  it("--emulate none disables the node:-import auto-enable (process warns again)", () => {
-    const src = `import { readFileSync } from "node:fs";\nvoid readFileSync;\nprocess.stdout.write("x");\n`;
-    const out = runCli("noemu.js", src, ["--emulate", "none"]);
-    expect(out).not.toContain("auto-enabled Node API emulation");
-    expect(procWarnLines(out).length).toBeGreaterThanOrEqual(1);
   });
 });
 

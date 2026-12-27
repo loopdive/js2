@@ -9,6 +9,7 @@ import { ANY_OBJECT } from "../../../wasm/model/neutral-instructions.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
 export interface Slot {
+  readonly weakCollectionList?: number;
   readonly type: ValType;
   readonly mutable: boolean;
 }
@@ -41,6 +42,10 @@ export function objectTypes(types: readonly TypeDef[]): ObjectTypes {
 }
 
 export const slotAt = ({ kind, slots }: ObjectType, position: number): Slot => slots[kind === "array" ? 0 : position]!;
+
+const NUMBER_BYTES: Partial<Record<ValType["kind"], number>> = { i8: 1, i16: 2, i32: 4, i64: 8, f64: 8 };
+/** What a number takes in an array, or nothing for a reference. */
+export const numberBytes = ({ kind }: ValType): number | undefined => NUMBER_BYTES[kind];
 
 /** The null of a reference type, or nothing for a number. */
 export function nullOf(type: ValType): Instr | undefined {
