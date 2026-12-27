@@ -28,6 +28,11 @@ function eachStatement(statements: readonly Statement[], visit: (statement: Stat
     if (statement.kind === "if") eachStatement([...statement.then, ...statement.otherwise], visit);
     else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
       eachStatement(statement.body, visit);
+    else if (statement.kind === "try") {
+      const { body, handlers, otherwise, last } = statement;
+      for (const part of [body, ...handlers.map((handler) => handler.body), otherwise, last])
+        eachStatement(part, visit);
+    }
   }
 }
 
@@ -61,6 +66,9 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
         return;
       case "with":
         statement.items.forEach(({ target }) => bind(target));
+        return;
+      case "try":
+        locals.push(...statement.handlers.flatMap(({ name }) => name ?? []));
         return;
       case "delete":
         statement.targets.forEach(bind);
