@@ -34,6 +34,7 @@ import {
   MEMBER_ACCESS_ARM,
   holdsFamily,
   isSymbolKind,
+  reachesSymbol,
   readsSymbolKey,
   type CarrierKind,
   type LegalizationProgram,
@@ -419,6 +420,12 @@ export const symbolToPrimitive: Algorithm = (b, { instr, receiver, detached }, r
  */
 export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program">): boolean =>
   b.admitted.includes("symbol") || b.program.objects.derivedClasses === true || b.program.objects.setsPrototypeOf;
+
+/** (#9842) Whether the program may give an object a property of its own under the well-known symbol `name`. */
+export const mayDefineUnder = (
+  { admitted, program }: Pick<ObjectStaticBuilders, "admitted" | "program">,
+  name: WellKnownSymbolName,
+): boolean => admitted.includes("symbol") && reachesSymbol(program.objects, name);
 
 /**
  * Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. (#8541) A Proxy as the
