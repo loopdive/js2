@@ -59,12 +59,15 @@ export interface ProgramSpeed {
   readonly typedOperations: readonly ProvenOperation[];
 }
 
-/** (#9476) The report for the files the caller supplied, at the places that `located` gives. */
+/**
+ * (#9476) The report for the files the caller supplied, at the places that `located` gives. Without `binary`, it does not say
+ * where the code is: a program on a compiled library has its functions at other indices.
+ */
 export function programSpeed(
   { functions, operations, unknowns }: ReportedProgram,
   files: Readonly<Record<string, string>>,
   located: LocatePlace | undefined,
-  { emission, binary }: { readonly emission: EmittedPreparedIrProgram; readonly binary: Uint8Array },
+  { emission, binary }: { readonly emission: EmittedPreparedIrProgram; readonly binary: Uint8Array | undefined },
   ofSources: UnknownsOfSources | undefined,
 ): ProgramSpeed {
   const supplied = new Set(Object.keys(files).map(normalizeMultiFileName));
@@ -92,7 +95,7 @@ export function programSpeed(
     return [{ ...at, name, spots }];
   });
   const typedOperations = operations.flatMap((operation) => written(operation) ?? []);
-  const report = performanceReport(reported, typedOperations, codeFinder(emission, binary));
+  const report = performanceReport(reported, typedOperations, binary ? codeFinder(emission, binary) : () => undefined);
   return {
     performanceReport:
       ofSources && unknowns

@@ -11,7 +11,7 @@ import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
 import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
-import { Growth } from "./facts.js";
+import { Fact, Growth } from "./facts.js";
 import { Functions, HEIR } from "./functions.js";
 import {
   From,
@@ -45,6 +45,7 @@ import {
   isIndex,
   isIndexName,
   type Key,
+  type Accessor,
   type Run,
   type Shape,
   SYMBOL,
@@ -102,6 +103,9 @@ export class ProgramFlow implements Machine {
   readonly iterators = new Cell(this.growth);
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
+  /** (#9943) Whether the file has `__proto__` as a text or an own name, which a key it does not spell can then be. */
+  #hasPrototypeKey = false;
+  readonly #prototypeKey = new Fact(this.growth);
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
@@ -174,6 +178,27 @@ export class ProgramFlow implements Machine {
     for (const roles of this.#objects.values()) yield* roles.values();
   }
 
+  /** Whether a key that the file does not spell in the access can be `__proto__`. */
+  #canBePrototype(key: Key): boolean {
+    if (key !== ANY) return false;
+    if (this.audit) return this.audit.canLeadAway(key);
+    this.#prototypeKey.read();
+    return this.#hasPrototypeKey;
+  }
+
+  usePrototypeKey(): void {
+    if (this.#hasPrototypeKey) return;
+    this.#hasPrototypeKey = true;
+    this.#prototypeKey.changed();
+  }
+
+  /** The key of a property that an object gets itself: there `__proto__` is a name like any other. */
+  ownKey(key: Key): Key {
+    if (key !== "__proto__") return key;
+    this.usePrototypeKey();
+    return ANY;
+  }
+
   // ── Properties ──────────────────────────────────────────────────────────────────────────────────────────────────
 
   read(of: Known, key: Key, at: ts.Node, self?: Known): Known {
@@ -216,10 +241,11 @@ export class ProgramFlow implements Machine {
       if (key === "__proto__") {
         found.add(this.#above(type, at));
         if (typeof type !== "string" && !type.names()) found.add(open(UNSPELLED.read, at));
+        if (typeof type !== "string" && this.#canBePrototype(ANY)) type.read(ANY, runOn(only(type)), found, absent);
         continue;
       }
       if (typeof type !== "string" && typeof key !== "string") type.list(UNSPELLED.read, at);
-      if (key === ANY && this.audit?.canLeadAway(key)) found.add(this.#above(type, at));
+      if (this.#canBePrototype(key)) found.add(this.#above(type, at));
       const run = runOn(only(type));
       if (typeof type !== "string") type.read(key, run, found, absent);
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
@@ -273,14 +299,21 @@ export class ProgramFlow implements Machine {
       const self = into.types.has(object) ? only(object) : openPart(into);
       // An object without a prototype takes `__proto__` for any other key.
       const isPrototype =
-        key === "__proto__" ||
-        (key === ANY && this.audit?.canLeadAway(key) && !object.isBuiltIn && object.hasSetPrototype);
+        key === "__proto__" || (this.#canBePrototype(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn(self));
-      if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
+      else if (this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
+      if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
       if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
     }
+  }
+
+  /** The objects get an accessor. */
+  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known): void {
+    for (const object of this.outside.changed(into, key)) object.define(accessor, key, fn);
+    // The language itself reads the properties of its own objects.
+    if (into.open || objectsOf(into).some(({ isBuiltIn }) => isBuiltIn)) this.outside.handOutLoose(fn);
   }
 
   /** `at` uses the properties of the objects in another way than one by one. */
@@ -325,13 +358,13 @@ export class ProgramFlow implements Machine {
         const step = awaited(this.callMethod(iterator, "next", sent, at));
         this.takenApart.add(join(iterator, step));
         // What ends the generator of a `yield*` from outside gets to its iterator too.
-        const ended = { listed: delegate ? [this.outside.anything] : [] };
         const ends = (delegate ? ["return", "throw"] : ["return"]).map((method) =>
-          awaited(this.callMethod(iterator, method, ended, at)),
+          awaited(this.callMethod(iterator, method, sent, at)),
         );
         for (const result of [...ends, step]) this.outside.touch(result);
         this.iterators.add(join(iterator, step, ...ends));
-        values.push(this.read(step, "value", at));
+        // What a `yield*` ends its iterator with is the result of its own generator.
+        values.push(this.read(delegate ? join(step, ...ends) : step, "value", at));
       }
     }
     return join(...values);

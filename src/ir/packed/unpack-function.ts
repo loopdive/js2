@@ -22,11 +22,16 @@ export function unpackFunction(packed: PackedFunction): IrFunction {
   return (packed.fn = { ...fn, blocks, valueCount: packed.valueCount });
 }
 
+/** The instruction as an object with the operands it has now. What its buffers hold may be old. */
+export function headOf(packed: PackedFunction, instr: number): IrInstr {
+  let use = packed.uses[instr]!;
+  return mapDirectUses(packed.sources[instr]!, () => packed.operands[use++] as IrValueId);
+}
+
 /** The instruction as an object. */
 export function objectOf(packed: PackedFunction, instr: number): IrInstr {
   const source = packed.sources[instr]!;
-  let use = packed.uses[instr]!;
-  const renamed = mapDirectUses(source, () => packed.operands[use++] as IrValueId);
+  const renamed = headOf(packed, instr);
   let buffer = packed.buffers[instr]!;
   const filled = packed.bufferCount[instr]
     ? mapNestedBuffers(renamed, (nested) => listOf(packed, packed.firsts[buffer++]!, nested))

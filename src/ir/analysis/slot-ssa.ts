@@ -35,8 +35,10 @@ import {
 } from "../core/nodes.js";
 import { successorsOf } from "../core/node-questions.js";
 import { effectsOf, stateSlotsOf } from "./effects.js";
+import { Part } from "../packed/fixed-parts.js";
+import { readingOf } from "../packed/reading.js";
 import { rememberedByFunction } from "./function-answers.js";
-import { slotTestsOf, type SlotTest } from "./slot-tests.js";
+import { type DefinitionOf, slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
 type IrBranch = IrInstrIf | IrInstrIfStmt;
@@ -94,9 +96,7 @@ interface Exits {
 type EffectsCache = Map<IrInstr, ReturnType<typeof effectsOf>>;
 
 /** Whether an instruction of `fn` touches slots that it does not name: `raw.wasm`, or a generator operation. */
-export function hidesSlotUses(fn: IrFunction, effects: EffectsCache = new Map()): boolean {
-  return fn.blocks.some(({ instrs }) => instrs.some((instr) => effectsOf(instr, effects).allSlots));
-}
+export const hidesSlotUses = (fn: IrFunction): boolean => readingOf(fn).has(Part.hidesSlots);
 
 /**
  * The SSA view of `fn`, or `undefined` when the function keeps slot state the
@@ -106,9 +106,9 @@ export function hidesSlotUses(fn: IrFunction, effects: EffectsCache = new Map())
 export const slotSsaOf = rememberedByFunction((fn) => computeSlotSsa(fn));
 
 /** The same view. With the definitions of the values, it also says what the branches in front of a read tested. */
-export function computeSlotSsa(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>): SlotSsa | undefined {
+export function computeSlotSsa(fn: IrFunction, defs?: DefinitionOf): SlotSsa | undefined {
   const effects: EffectsCache = new Map();
-  if (fn.asyncPlan || hidesSlotUses(fn, effects)) return undefined;
+  if (fn.asyncPlan || hidesSlotUses(fn)) return undefined;
 
   const slotCount = fn.slots?.length ?? 0;
   const unknownState = (): SlotDef[] => new Array<SlotDef>(slotCount).fill(UNKNOWN);
