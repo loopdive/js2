@@ -6,11 +6,12 @@
 #include <Python.h>
 #include "pycore_interpframe.h"
 #include "pycore_runtime.h"
+#include "integers.h"
 
 static PyObject *
 unsupported(const char *what)
 {
-    PyErr_Format(PyExc_NotImplementedError, "%s is not supported in a compiled program", what);
+    PyErr_Format(PyExc_NotImplementedError, UNSUPPORTED("%s"), what);
     return NULL;
 }
 
