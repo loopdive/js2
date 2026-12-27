@@ -34,9 +34,7 @@ const MAX_NAN_STEP = 2 ** 40;
 export function mayHoldWideValues(fn: IrFunction): boolean {
   if (fn.slots?.some(({ type }) => type.kind === "f64")) return true;
   const packed = readingOf(fn);
-  for (let instr = 0; instr < packed.instrCount; instr++)
-    if (packed.part[instr] !== NONE && mayAnswerWide(packed, instr)) return true;
-  return false;
+  return packed.someRow((instr) => mayAnswerWide(packed, instr));
 }
 
 /** Whether `hasToBeNumber` could let the answer of `instr` through, or whether it takes the i64 of a number. */
@@ -61,7 +59,6 @@ export class WideValues extends NumberedQuestions {
   private readonly defs: Definitions;
   private readonly uses: Users;
   private readonly isIndexConversion: Uint8Array;
-  private readonly isPassedOn: Uint8Array;
   private readonly loops: LoopAccesses;
 
   constructor(
@@ -75,9 +72,6 @@ export class WideValues extends NumberedQuestions {
     this.uses = usersIn(fn);
     this.isIndexConversion = indexConversionsOf(fn, defs);
     this.loops = new LoopAccesses(this.packed, defs.range);
-    this.isPassedOn = new Uint8Array(defs.range);
-    this.packed.markTerminatorUses(this.isPassedOn, true);
-    this.packed.markTerminatorUses(this.isPassedOn, false);
     for (let value = 0 as IrValueId; value < defs.range; value++) if (defs.isF64(value)) this.ask(defs.range + value);
     for (let slot = 0; slot < this.uses.isPlainSlot.length; slot++) this.ask(3 * defs.range + slot);
     this.settle();
@@ -168,7 +162,7 @@ export class WideValues extends NumberedQuestions {
   }
 
   private hasNumberUser(number: IrValueId): boolean {
-    return this.isPassedOn[number] === 1 || this.uses.users.of(number).some(this.takesNumber, this);
+    return this.uses.isPassedOn[number] === 1 || this.uses.users.of(number).some(this.takesNumber, this);
   }
 
   private hasToBeNumber(number: IrValueId): boolean {

@@ -118,13 +118,10 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
 class TurnUses {
   private readonly packed: PackedFunction;
   private readonly uses: Users;
-  private readonly isPassed: Uint8Array;
 
   constructor(fn: IrFunction) {
     this.packed = readingOf(fn);
     this.uses = usersIn(fn);
-    this.isPassed = new Uint8Array(this.packed.allValues);
-    this.packed.forEachTerminatorUse((value) => (this.isPassed[value] = 1));
   }
 
   usersOf(value: IrValueId): readonly IrInstr[] {
@@ -147,7 +144,7 @@ class TurnUses {
 
   /** A block hands `value` on, to its successor or to the caller. */
   isPassedOn(value: IrValueId): boolean {
-    return this.isPassed[value] === 1;
+    return this.uses.isPassedOn[value] === 1;
   }
 }
 

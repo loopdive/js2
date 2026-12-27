@@ -17,6 +17,8 @@ export class Users {
   readonly writes: NumberLists;
   /** 1 for a slot that is an f64 and that only its reads and writes touch. */
   readonly isPlainSlot: Uint8Array;
+  /** 1 for a value that a block hands on, to its successor or to the caller. */
+  readonly isPassedOn: Uint8Array;
 
   constructor(packed: PackedFunction) {
     const slots = packed.fn.slots ?? [];
@@ -39,6 +41,9 @@ export class Users {
       else if (packed.flagsOf(instr) & Part.keepsState)
         for (const slot of stateSlotsOf(packed.sources[instr]!)) this.isPlainSlot[slot] = 0;
     });
+    this.isPassedOn = new Uint8Array(packed.allValues);
+    packed.markTerminatorUses(this.isPassedOn, true);
+    packed.markTerminatorUses(this.isPassedOn, false);
     this.users = new NumberLists(packed.allValues, users);
     this.reads = new NumberLists(slots.length, reads);
     this.writes = new NumberLists(slots.length, writes);

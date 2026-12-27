@@ -30,8 +30,8 @@ const WORD_OPERATORS = byOperator((operator) =>
   isWordOperator(operator as IrBinop) ? (operator as IrBinop) : undefined,
 );
 /** The operator with this number, if it takes ToInt32 of its operands, see `isWordOperator`. */
-export const wordOperator = (operation: number): IrBinop | undefined => WORD_OPERATORS[operation];
-export const isWordOperation = (operation: number): boolean => WORD_OPERATORS[operation] !== undefined;
+export const operatorOfWords = (operation: number): IrBinop | undefined => WORD_OPERATORS[operation];
+export const isWordOperation = (operation: number): boolean => operatorOfWords(operation) !== undefined;
 
 const COMPARISONS = byOperator(numberComparisonOf);
 /** What the operator with this number asks of two numbers, if it compares any. */

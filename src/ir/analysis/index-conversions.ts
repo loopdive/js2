@@ -53,11 +53,11 @@ export function indexTestOf(value: IrValueId, defs: Definitions): IndexTest | un
 
 /** 1 for the i32 of each such conversion. */
 export const indexConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Array =>
-  new TestedUses(readingOf(fn), defs).among(
+  new UsesBelowLength(readingOf(fn), defs).among(
     [...(defs.order as Iterable<IrValueId>)].filter((value) => defs.operationOf(value) === Op["i32.trunc_sat_f64_s"]),
   );
 
-class TestedUses extends IndexUses {
+class UsesBelowLength extends IndexUses {
   constructor(
     packed: PackedFunction,
     private readonly defs: Definitions,

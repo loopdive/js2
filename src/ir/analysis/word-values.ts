@@ -10,7 +10,7 @@
  * any other user the f64 comes back from the word, which takes a number that is an int32 or a uint32.
  */
 import type { IrBinop, IrFunction, IrInstrCall, IrValueId } from "../core/nodes.js";
-import { comparisonOf, Held, isWordOperation, Kind, Op, wordOperator } from "../packed/codes.js";
+import { comparisonOf, Held, isWordOperation, Kind, Op, operatorOfWords } from "../packed/codes.js";
 import type { Definitions } from "../packed/definitions.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf, usersIn } from "../packed/reading.js";
@@ -112,7 +112,7 @@ export class WordValues extends NumberedQuestions {
   wordOperatorOf(value: IrValueId): IrBinop | undefined {
     const { defs } = this;
     const operator = defs.operationOf(value);
-    const ofWords = wordOperator(operator);
+    const ofWords = operatorOfWords(operator);
     if (ofWords) return ofWords;
     const arithmetic = ARITHMETIC.get(operator);
     if (arithmetic) return this.isWord(value) ? arithmetic.word : undefined;

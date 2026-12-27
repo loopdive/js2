@@ -12,6 +12,7 @@ import type { Definitions } from "../packed/definitions.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf, usersIn } from "../packed/reading.js";
+import type { Users } from "../packed/users.js";
 import { IndexUses } from "./index-uses.js";
 import { decidedComparisons } from "./slot-tests.js";
 
@@ -26,20 +27,19 @@ export function testedConversion(test: IrValueId, defs: Definitions): IrValueId 
 
 /** 1 for each conversion whose i32 only counts where the test holds that the key is that i32. */
 export const testedConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Array =>
-  new ExactUses(fn, defs).among(
+  new UsesWhereExact(fn, defs).among(
     [...(defs.order as Iterable<IrValueId>)].flatMap((test) => testedConversion(test, defs) ?? []),
   );
 
-class ExactUses extends IndexUses {
-  private readonly isPassedOn: Uint8Array;
+class UsesWhereExact extends IndexUses {
+  private readonly uses: Users;
 
   constructor(
-    private readonly fn: IrFunction,
+    fn: IrFunction,
     private readonly defs: Definitions,
   ) {
     super(readingOf(fn), defs.range);
-    this.isPassedOn = new Uint8Array(defs.range);
-    this.packed.forEachTerminatorUse((value) => (this.isPassedOn[value] = 1));
+    this.uses = usersIn(fn);
   }
 
   /** The conversions that are exact where `condition` holds. */
@@ -62,10 +62,8 @@ class ExactUses extends IndexUses {
     const { packed } = this;
     const isAnswer = packed.kindOf(user) === Kind.unary || comparisonOf(packed.operationOf(user)) !== undefined;
     const result = packed.result[user]!;
-    if (!isAnswer || this.isPassedOn[result]) return false;
-    return usersIn(this.fn)
-      .users.of(result)
-      .every((own) => this.isJoinedWithTest(own, conversion));
+    if (!isAnswer || this.uses.isPassedOn[result]) return false;
+    return this.uses.users.of(result).every((own) => this.isJoinedWithTest(own, conversion));
   }
 
   private isJoinedWithTest(user: number, conversion: IrValueId): boolean {

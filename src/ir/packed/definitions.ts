@@ -5,8 +5,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { rememberedByFunction } from "../analysis/function-answers.js";
-import { Held, heldIn, Kind } from "./codes.js";
-import { Part, type FixedParts } from "./fixed-parts.js";
+import { Held, heldIn } from "./codes.js";
+import type { FixedParts } from "./fixed-parts.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
 import { readingOf } from "./reading.js";
 

@@ -57,3 +57,32 @@ Quality: no second way to make a value or to rewrite a buffer; the object versio
 
 - The same bytes for the 805 programs of `scripts/prepared-byte-identity.mts` and for Acorn.
 - The number steps take less time than before; the whole build is not slower.
+
+## Result (2026-12-27)
+
+Base: 382cf9193 (piece 9921). Same bytes for the 805 programs,
+with and without the checks of proofs (which change 340 of them), and for Acorn. The same functions for 1,850 groups of
+three random functions and the same ranges for 15,000 random loops.
+
+Acorn, profile of the second build in a process, median of three processes each, base and change running side by side on
+a busy machine:
+
+| Step, with what it asks | Before | After |
+| --- | --- | --- |
+| `ProgramRanges` | 0.84 s | 0.57 s |
+| `widenIntegers` | 0.53 s | 0.30 s |
+| `narrowIntegers` | 0.42 s | 0.24 s |
+| `mathOfIntegers`, `divideIntegers`, `convertIndexes` | 0.11 s | 0.05 s |
+| Together | 1.90 s | 1.16 s |
+| Whole second build | 39.9 s (37.8 to 43.4) | 38.7 s (37.6 to 43.6) |
+
+The gain of the whole build is within the noise.
+
+- What an instruction is has one number, `operation()` of [9924](9924-boxed-number-steps-on-columns.md); `Kind` and `Op` in
+  `packed/codes.ts` are those numbers as constants.
+- `Definitions` is a copy, so a step may ask it while it rewrites. `Users` holds rows, so `onPacked` forgets it with the reading.
+- The ranges have to go through constants as steps of a round, in the order of the program. How often a loop variable grows
+  decides whether it is widened, so a constant that is known one round earlier gives another range, and other code. The 805
+  programs do not show this; random loops do.
+
+Left for the next issue: `ProgramRanges`, `KnownFunctions` and `ProgramZeros` keep old versions of all functions alive.

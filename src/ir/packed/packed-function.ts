@@ -211,8 +211,12 @@ export class PackedFunction {
 
   /** Whether some instruction does `operation`. */
   does(operation: number): boolean {
-    for (let instr = 0; instr < this.instrCount; instr++)
-      if (this.part[instr] !== NONE && this.operationOf(instr) === operation) return true;
+    return this.someRow((instr) => this.operationOf(instr) === operation);
+  }
+
+  /** Whether `holds` says yes to some instruction. */
+  someRow(holds: (instr: number) => boolean): boolean {
+    for (let instr = 0; instr < this.instrCount; instr++) if (this.part[instr] !== NONE && holds(instr)) return true;
     return false;
   }
 

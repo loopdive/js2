@@ -14,6 +14,7 @@ import { byOperator, Held, Kind, Op } from "../packed/codes.js";
 import { definitionsIn, type Definitions } from "../packed/definitions.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf, usersIn } from "../packed/reading.js";
+import type { Users } from "../packed/users.js";
 import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
 import { signedRemainderOf } from "./integer-divisions.js";
 import { extremeRelationOf, numberChoiceOf } from "./number-choices.js";
@@ -28,7 +29,11 @@ import {
 
 /** Their result is a zero of the same or of the other sign where the operand is a zero, as `-x` is. */
 const PASSES_ZERO: ReadonlySet<number> = new Set([
-  ...[Op["f64.neg"], Op["f64.sqrt"], Op["f64.floor"], Op["f64.ceil"], Op["f64.trunc"]],
+  Op["f64.neg"],
+  Op["f64.sqrt"],
+  Op["f64.floor"],
+  Op["f64.ceil"],
+  Op["f64.trunc"],
 ]);
 /** Their result is `-0` for no operands. */
 const IS_NEVER_NEGATIVE_ZERO = byOperator(
@@ -43,6 +48,7 @@ class FunctionZeros {
   readonly writes = new Map<PlaceKey, IrValueId[]>();
   private readonly packed: PackedFunction;
   private readonly defs: Definitions;
+  private readonly uses: Users;
   /** The place of the program that a value was read from. */
   private readonly readFrom = new Map<IrValueId, PlaceKey>();
   /** The instruction of each value that hands the zeros of its operands on, or `NONE`. */
@@ -61,6 +67,7 @@ class FunctionZeros {
     const isKnown = known.has(unitId);
     this.packed = readingOf(fn);
     this.defs = definitionsIn(fn);
+    this.uses = usersIn(fn);
     this.passes = new Int32Array(this.defs.range).fill(NONE);
     this.told = new Uint8Array(this.defs.range);
     this.toldSlots = new Uint8Array(fn.slots?.length ?? 0);
@@ -215,7 +222,7 @@ class FunctionZeros {
   private tellSlot(slot: number): void {
     if (this.toldSlots[slot]) return;
     this.toldSlots[slot] = 1;
-    for (const value of usersIn(this.fn).writes.of(slot)) this.waiting.push(value as IrValueId);
+    for (const value of this.uses.writes.of(slot)) this.waiting.push(value as IrValueId);
   }
 
   /** The operands of `instr` whose zeros it hands on to `value`, its result. */

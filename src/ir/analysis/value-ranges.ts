@@ -12,7 +12,6 @@
 //
 // Behind a branch, its condition bounds the slots that it compared.
 
-import { INSTRUCTION_KINDS } from "../core/instruction-fields.js";
 import type {
   IrFunction,
   IrInstr,
@@ -66,21 +65,6 @@ type SlotPlace = SlotMerge | SlotGuard;
 
 const isPlace = (def: SlotDef): def is SlotPlace => def.kind === "merge" || def.kind === "guarded";
 
-/** 1 for a kind whose range rests on others, on a slot, or on what the program holds. */
-const RESTS_ON_OTHERS = new Uint8Array(INSTRUCTION_KINDS.length);
-for (const kind of [
-  "buffer.get",
-  "global.get",
-  "call",
-  "unary",
-  "binary",
-  "intrinsic",
-  "if",
-  "select",
-  "slot.read",
-] as const)
-  RESTS_ON_OTHERS[Kind[kind]] = 1;
-
 /** The constants that have a range. */
 const NUMBERS: ReadonlySet<number> = new Set([Held.i32, Held.i64, Held.f64]);
 
@@ -127,10 +111,9 @@ export class IntegerRanges {
     this.reaching = testedSlotSsaOf(fn)?.reaching ?? new Map();
     this.values = new Array<Found | undefined>(this.defs.range).fill(undefined);
     for (const value of this.defs.order as Iterable<IrValueId>) {
-      const kind = this.defs.kindOf(value);
-      if (kind === Kind["slot.read"]) this.addPlaces(this.reaching.get(value));
-      if (RESTS_ON_OTHERS[kind]) this.steps.push(value);
-      else this.values[value] = this.rangeByItself(value, kind);
+      if (this.defs.kindOf(value) === Kind["slot.read"]) this.addPlaces(this.reaching.get(value));
+      // Constants too: how far a loop widens a range depends on the round in which each value reaches it.
+      this.steps.push(value);
     }
     this.checked = new CheckedMagnitudes(fn, this.defs, this.reaching, (value) => this.rangeOf(value));
     // The list grows while it is walked.
@@ -249,11 +232,8 @@ export class IntegerRanges {
     return parameter === undefined ? null : this.program.parameter(parameter);
   }
 
-  /** The range of a value that rests on no other. */
-  private rangeByItself(value: IrValueId, kind: number): Found {
-    if (kind === Kind["vec.len"] || kind === Kind["string.len"]) return { min: 0, max: I32_MAX };
-    const isNumber = NUMBERS.has(this.defs.constantIn(value));
-    if (!isNumber) return null;
+  private rangeOfConstant(value: IrValueId): Found {
+    if (!NUMBERS.has(this.defs.constantIn(value))) return null;
     const number = this.defs.constantOf(value);
     if (Number.isNaN(number)) return ONLY_NAN;
     const isNegativeZero = Object.is(number, -0) && !this.areZerosAlike(value);
@@ -284,8 +264,15 @@ export class IntegerRanges {
         return unionOfFound(this.answersOf(value).map((answer) => this.found(answer)));
       case Kind.select:
         return this.rangeOfSelect(value);
-      default:
+      case Kind["slot.read"]:
         return this.rangeOfRead(value);
+      case Kind.const:
+        return this.rangeOfConstant(value);
+      case Kind["vec.len"]:
+      case Kind["string.len"]:
+        return { min: 0, max: I32_MAX };
+      default:
+        return null;
     }
   }
 

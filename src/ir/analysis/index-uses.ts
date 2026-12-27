@@ -5,7 +5,7 @@ import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 
 export abstract class IndexUses {
-  /** How many tests that hold at the place that is visited tell of each value what is asked of an index. */
+  /** For each value, how many tests that hold at the visited place say that it is an index. */
   readonly #known: Uint16Array;
   readonly #isIndex: Uint8Array;
 
