@@ -9,7 +9,15 @@
     "./optimize": "./dist/optimize.js"
   },
   "publish": {
-    "include": ["dist/**/*.js", "dist/**/*.d.ts", "README.md", "LICENSE", "package.json", "jsr.json"],
+    "include": [
+      "dist/**/*.js",
+      "dist/**/*.d.ts",
+      "README.md",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.md",
+      "package.json",
+      "jsr.json"
+    ],
     "exclude": ["!dist"]
   }
 }
