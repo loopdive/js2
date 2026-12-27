@@ -51,7 +51,7 @@ type errors become an extra to ask for. A declared type that is wrong behaves as
   on both backends and compares them with JavaScript.
 - All 276 TypeScript programs of `tests/fixtures/prepared-proving-programs.json` compile to the same bytes as on the base
   (`271d1918a`, 2026-12-26).
-- Four tests of `issue-9177` failed on main since js2 has `structuredClone`. They now ask for `reportError`.
+- Four tests of `issue-9177` failed on main since js2 has `structuredClone`. They now ask for `process`.
 - Five tests expected a type error by default. They now ask for it with `checkTypes: true`.
 - An unknown name (`return nope`) gives no compile error by default any more. Reading it throws a `ReferenceError`, as in
   JavaScript. `--check-types` reports it.

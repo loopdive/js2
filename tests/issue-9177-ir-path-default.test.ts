@@ -101,15 +101,11 @@ describe("#9177 the IR path is the default", () => {
       `export { x } from "elsewhere"; export function f(): number { return 1; }`,
       `the module "elsewhere"`,
     ],
-    [
-      "a property of globalThis",
-      "export function f(): number { return globalThis.reportError ? 1 : 2; }",
-      "'reportError'",
-    ],
+    ["a property of globalThis", "export function f(): number { return globalThis.process ? 1 : 2; }", "'process'"],
     [
       "a use its `typeof` does not guard",
-      "const has = typeof reportError; export function f(): string { reportError(1); return has; }",
-      "'reportError'",
+      "const has = typeof process; export function f(): string { process(1); return has; }",
+      "'process'",
     ],
     [
       "a declared function",
@@ -136,11 +132,7 @@ describe("#9177 the IR path is the default", () => {
       "export const f = (cb: () => number): number => cb();",
       "the export 'f', which takes or returns more than data,",
     ],
-    [
-      "a property of a cast globalThis",
-      "export function f(): void { (globalThis as any).reportError(1); }",
-      "'reportError'",
-    ],
+    ["a property of a cast globalThis", "export function f(): void { (globalThis as any).process(1); }", "'process'"],
     [
       "a module of import()",
       `export async function f(): Promise<number> { await import("elsewhere"); return 1; }`,
@@ -173,7 +165,7 @@ describe("#9177 the IR path is the default", () => {
   it("names the place of each need, in its own file and once", async () => {
     const files = {
       "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Buffer.from('x');\n}`,
-      "./later.ts": "export const later = (): void => {\n  reportError(1);\n  reportError(2);\n};",
+      "./later.ts": "export const later = (): void => {\n  process(1);\n  process(2);\n};",
     };
     const { errors } = await compileMulti(files, "./main.ts");
     expect(errors.map(({ file, line, column, severity }) => [file, line, column, severity])).toEqual([
