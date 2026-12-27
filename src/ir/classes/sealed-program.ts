@@ -17,12 +17,14 @@ import { programTypes } from "../analysis/object-flow/whole-program.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
-import { type IrClassShape, irDynamic } from "../core/types.js";
+import { arrayTypes } from "../dynamic/source-number-vectors.js";
+import { type IrClassShape, irDynamic, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
+import type { FunctionPlace } from "../functions/function-places.js";
 import { planSourceGoal } from "../functions/this-binding.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
@@ -103,7 +105,7 @@ export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
   input: Pick<
     IrProgramSourceInput,
-    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
+    "checker" | "entrySource" | "entrySourceGoal" | "joinSources" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
   >,
   exports: ModuleExports,
 ): ProgramObjectFacts {
@@ -118,7 +120,7 @@ export function programObjectFacts(
   const own = new Set(ownSources(sourceFiles));
   const text = { becomesText: (fn: ts.Node) => !own.has(fn.getSourceFile()) || becomesText(fn) };
   if (!known.hasLayouts) return text;
-  const facts = sealedFacts(known.types);
+  const facts = sealedFacts(known.types, input.joinSources?.replacesBody);
   return {
     ...text,
     sealedFacts: facts.areWorthStructs ? facts : undefined,
@@ -131,7 +133,11 @@ export function prepareSealedProgram(
   facts: SealedFacts,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
-  { codeStrictness, resolver }: Pick<ProgramDynamicContracts, "codeStrictness" | "resolver">,
+  {
+    codeStrictness,
+    numberVectors,
+    resolver,
+  }: Pick<ProgramDynamicContracts, "codeStrictness" | "numberVectors" | "resolver">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   const isOperator = (call: ts.CallExpression): boolean =>
@@ -163,7 +169,12 @@ export function prepareSealedProgram(
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
   const shapes = sealedShapes(facts, unitOf);
-  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator);
+  const arrayType = arrayTypes(numberVectors);
+  const numbersAt = (place: ts.Node | undefined): IrType | undefined => {
+    const isPlace = place && (api.isParameter(place) || api.isFunctionDeclaration(place));
+    return isPlace ? arrayType(place as FunctionPlace) : undefined;
+  };
+  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator, numbersAt);
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();

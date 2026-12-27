@@ -29,6 +29,11 @@ describe("#9609 calls of functions by their names", { timeout: 240_000 }, () => 
       function test() { return f() + f(undefined) + f(new P(1)) + f(new P(2), 5) + f(new P(2), 5, 6); }`,
     ],
     [
+      "with a default value",
+      ["f"],
+      `function f(p, n = 2) { return p.v + n; } function test() { return "" + f(new P(1)) + f(new P(1), 5); }`,
+    ],
+    [
       "with arguments that run in order",
       ["a", "f"],
       `var log = ""; function a(x) { log += x; return new P(x); } function f(p, q) { log += "f"; return p.v + q.v; }
@@ -66,11 +71,63 @@ describe("#9609 calls of functions by their names", { timeout: 240_000 }, () => 
       `function f(p) { return arguments.length + p.v; } function test() { return "" + f(new P(1), 2, 3); }`,
     ],
     [
-      "with other parameters or no plain body",
-      `function f(p, n = 2) { return p.v + n; } function g(...ps) { return ps.length; } function* h(p) { yield p.v; }
-      function test() { return "" + f(new P(1)) + g(new P(1), 2) + [...h(new P(7))]; }`,
+      "with a rest parameter or no plain body",
+      `function g(...ps) { return ps.length; } function* h(p) { yield p.v; }
+      function test() { return "" + g(new P(1), 2) + [...h(new P(7))]; }`,
     ],
   ])("leaves one %s to the general call", (_, source) =>
     agrees(`${POINT} ${source}`, source.includes("swap") ? ["swap"] : []),
+  );
+
+  // `source-number-vectors.ts` gives these arrays a form of their own on both sides of a call.
+  it.each([
+    [
+      "takes one",
+      ["add", "length"],
+      `function length(a) { return a.length; } function add(a, n) { a.push(n); return a[0] + a.length; }
+      function test() { const a = [1.5]; return "" + length([1, 2]) + add(a, 2) + add(a, 3) + a[2]; }`,
+    ],
+    [
+      "gives one",
+      ["make", "sum"],
+      `function make(n) { const a = []; for (let i = 0; i < n; i++) a.push(i * 1.5); return a; }
+      function sum(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; }
+      function test() { make(2); return "" + sum(make(5)); }`,
+    ],
+    [
+      "hands one on",
+      ["double", "make", "more", "sum"],
+      `"use strict"; function make(n) { const a = []; for (let i = 0; i < n; i++) a.push(i); return a; }
+      function more(n) { return make(n + 1); } function double(a) { return a.map((x) => x * 2); }
+      function sum(a) { let s = 0; for (const x of a) s += x; return s; }
+      function test() { return "" + sum(double(more(5))); }`,
+    ],
+    [
+      "takes and gives a typed one",
+      ["fill", "make"],
+      `function make() { return new Float64Array(4); } function fill(a, v) { a[1] = v; return a; }
+      function test() { return "" + fill(make(), 2.5)[1] + fill(new Uint8Array(2), 258)[1]; }`,
+    ],
+  ])("runs one that %s of the arrays of numbers", async (_, named, source) => {
+    for (const target of ["standalone", "linear"]) {
+      const program = `${source} var p = new P(1); ${POINT}`;
+      expect((await run(program, "real", { target })).answer).toBe(engineAnswerOf(program));
+      expect(namedCalls().filter((name) => name !== "test" && name !== "u")).toEqual(named);
+    }
+  });
+
+  it.each(["map((x) => x)", "filter((x) => x)", "slice(0)", "concat([3])"])(
+    "gives what a changed species of arrays makes in %s",
+    async (call) => {
+      const change = `Object.defineProperty(Array, Symbol.species, { value: function (n) { return { mine: n }; } });`;
+      for (const [store, name] of [
+        ["function f()", "f"],
+        ["P.f = function ()", "P.f"],
+      ] as const)
+        await agrees(
+          `${POINT} ${store} { ${change} return [1, 2].${call}.mine; }; function test() { return "" + ${name}(); }`,
+          name === "f" ? ["f"] : [],
+        );
+    },
   );
 });

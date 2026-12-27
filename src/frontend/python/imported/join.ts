@@ -25,6 +25,8 @@ export interface ImportedPython {
   readonly facade: string;
   /** `program` with the Python code, where the file `fileName` is the JavaScript form of the facade. */
   join(program: IrProgramSourcePreparation, fileName: string): IrProgramSourcePreparation;
+  /** The functions of the facade that get another body with that. */
+  readonly places: ReadonlySet<string>;
 }
 
 interface Module {
@@ -51,9 +53,10 @@ export function importedPython(
   const module = { name, statements: annotated(statements, foreign), imports };
   // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
   // finds all that the frontend refuses, so `join` succeeds.
-  const { facade } = translated(module, placeholderHome(), placeholderOf);
+  const { facade, places } = translated(module, placeholderHome(), placeholderOf);
   return {
     facade,
+    places,
     join: (program, fileName) => join(program, fileName, module),
   };
 }
@@ -84,7 +87,8 @@ function translated(
   code.exposeInstances();
   const start = code.translate();
   const { text, entries } = facadeOf(code, exits.all, [...imports.values()], numberArrays);
-  const bodies = [...entries, startEntry(start)].flatMap((entry) => {
+  const all = [...entries, startEntry(start)];
+  const bodies = all.flatMap((entry) => {
     const place = placeOf(entry);
     return place ? [entryBody(entry, place, code, home)] : [];
   });
@@ -92,6 +96,7 @@ function translated(
   code.finish();
   return {
     facade: text,
+    places: new Set(all.map(({ name }) => name)),
     globals: code.globals,
     functions: [...bodies, ...code.functions.map(({ code }) => code!), start],
   };

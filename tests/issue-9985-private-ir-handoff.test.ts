@@ -23,7 +23,8 @@ it("retires the private draft lists while preserving a frozen module shared by a
   const entry = vi.spyOn(typed, "prepareTypedIrProgram");
   const asyncEntry = vi.spyOn(asyncPrograms, "prepareWholeProgramAsyncFunctions");
   const optimizer = vi.spyOn(middleend, "optimizePreparedIrProgramIr");
-  const result = requireProgram(prepareWholeIrProgram({ ...sourceInput(files), joinSources: () => source }));
+  const joinSources = { join: () => source, replacesBody: () => false };
+  const result = requireProgram(prepareWholeIrProgram({ ...sourceInput(files), joinSources }));
 
   const before = asyncEntry.mock.results[0]!.value;
   expect(before.kind).toBe("prepared");

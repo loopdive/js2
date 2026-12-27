@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
+import type { SourceJoin } from "./source-join.js";
 import { prepareSealedProgram, programObjectFacts } from "../classes/sealed-program.js";
 import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
@@ -821,6 +822,7 @@ export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices {
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
+  readonly joinSources?: SourceJoin;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
@@ -1302,10 +1304,6 @@ export function prepareIrProgramSources(
   }
 }
 
-function addGlobals(globalById: Map<string, PreparedSourceGlobal>, added: readonly PreparedSourceGlobal[]): void {
-  for (const global of added) globalById.set(global.binding.globalRef.binding.bindingId, global);
-}
-
 /** The program with an initializer in each source without top-level code but the `uninitialized`, or those idle there. */
 function prepareInitializedSources(
   input: IrProgramSourceInput,
@@ -1490,7 +1488,8 @@ function prepareInitializedSources(
       globalByDeclaration,
     );
     const homes = siteHomes(homeSites, startup, identity.sourceIdBySourceFile);
-    addGlobals(globalById, [...(blockFunctionVars?.globals ?? []), ...homes.values()]);
+    for (const global of [...(blockFunctionVars?.globals ?? []), ...homes.values()])
+      globalById.set(global.binding.globalRef.binding.bindingId, global);
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];

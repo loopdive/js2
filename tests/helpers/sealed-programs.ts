@@ -30,8 +30,8 @@ const structs = {
   hasArrays: false,
 };
 const { sealedFacts } = facts;
-vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
-  const real = sealedFacts(known);
+vi.spyOn(facts, "sealedFacts").mockImplementation((known, replacesBody) => {
+  const real = sealedFacts(known, replacesBody);
   if (structs.claims === "none") return { ...real, constructors: [], areWorthStructs: false };
   // A program that would get few structs gets none (`sealed-program.ts`).
   const makers = real.areWorthStructs ? real.constructors : [];
@@ -118,8 +118,10 @@ export const compiled = (source: string, claims: Claims, options: object = {}): 
 export const binaryOf = async (source: string, claims: Claims, options?: object): Promise<Uint8Array> =>
   (await compiled(source, claims, options)).binary;
 
+/** (#9609) Where direct calls run the function, the body that they run. */
 function functionIn(wat: string, name: string): string {
-  const start = wat.indexOf(`(func $${name} `);
+  const body = wat.indexOf(`(func $${name}__body_0 `);
+  const start = body < 0 ? wat.indexOf(`(func $${name} `) : body;
   return wat.slice(start, wat.indexOf("\n  (func", start + 1));
 }
 
