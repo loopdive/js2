@@ -162,7 +162,8 @@ export function caught(): string {
   });
 
   it("reports TypeScript errors at their place", async () => {
-    const result = await compile('\nexport function f(): number { const x: number = "a"; return x; }', { ir: true });
+    const source = '\nexport function f(): number { const x: number = "a"; return x; }';
+    const result = await compile(source, { ir: true, checkTypes: true });
     expect(result.success).toBe(false);
     expect(result.errors[0]).toMatchObject({ code: 2322, line: 2, severity: "error" });
   });

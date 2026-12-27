@@ -654,11 +654,29 @@ Useful for stripping development-only branches at compile time.
 
 ## Frontend flags
 
+### `--check-types`
+
+Report the type errors of the TypeScript files, as `tsc` does; most of them then
+fail the compile. Without it an annotation is a hint: a wrong one does not stop
+the compile, and the program computes what its JavaScript would. Syntax errors
+always fail the compile.
+
+What JavaScript passes to an exported function, and gets from it, still follows
+the annotations: `f("5")` on `export function f(n: number)` passes `5`, and a cast
+such as `return text as any` in a function declared `number` gives `NaN`.
+
+```bash
+js2wasm app.ts --check-types
+```
+
+The legacy compiler (`--no-ir`) always checks types.
+
 ### `--skip-semantic-diagnostics`
 
 Skip TypeScript's **semantic** checking. Syntax errors still fail the compile;
 only the type-diagnostic gate is skipped, and type *queries* keep working, so
-codegen is unaffected.
+codegen is unaffected. It wins over `--check-types`. Without that flag type
+errors are not reported anyway, so only `--no-ir` builds need this one.
 
 A single JavaScript file does not need it for a variable that holds numbers,
 strings, booleans, `null` and `undefined` in turn (`var x = 1; x = "one";`), if
@@ -765,12 +783,13 @@ Show the usage help and exit.
 
 Compile errors print as `path:line:column - error: message`, one per line.
 
-**Tolerated errors.** Some TypeScript type errors do not affect code
-generation — e.g. TS2678 on a `switch` case that can never match. The compiler
-still produces a valid module, so the CLI writes its outputs and exits `0`, but
-it prints every such diagnostic in the same `path:line:column - error:` form,
-followed by a one-line `note:` with their count. Treat them as you would a
-`tsc` error: the program compiled, but probably not the way you meant.
+**Tolerated errors.** With `--check-types`, some TypeScript type errors do not
+affect code generation — e.g. TS2678 on a `switch` case that can never match.
+The compiler still produces a valid module, so the CLI writes its outputs and
+exits `0`, but it prints every such diagnostic in the same
+`path:line:column - error:` form, followed by a one-line `note:` with their
+count. Treat them as you would a `tsc` error: the program compiled, but probably
+not the way you meant.
 
 ## Examples
 
