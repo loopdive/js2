@@ -18,7 +18,8 @@ import { rememberedByFunction } from "./function-answers.js";
 
 /** How often each value is used, by the states of a suspended function too. */
 export function useCountsIn(packed: PackedFunction): Uint32Array {
-  const counts = new Uint32Array(packed.valueRange);
+  // Some values occur only in the states, which are no part of the columns.
+  const counts = new Uint32Array(Math.max(packed.valueRange, packed.valueCount));
   const count = (value: IrValueId): unknown => counts[value]!++;
   packed.forEachInstruction((instr) => packed.forEachOperand(instr, count));
   packed.forEachTerminatorUse(count);
