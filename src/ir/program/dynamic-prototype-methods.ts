@@ -27,6 +27,7 @@ import { helperKinds, reachesIteratorMethod } from "./dynamic-iterator-helper-ob
 import { ARRAY_NAMED_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
+import { functionToString } from "./dynamic-function-methods.js";
 import { sharedNamedCall, type NamedAccess } from "./dynamic-shared-named-access.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { REVOKER_ID } from "../../shared/contracts/proxy.js";
@@ -956,6 +957,10 @@ function methodCallByName(
       .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
       .map((rung) => () => rung.test(b, call)),
   ];
+  // (#10031) The realm's caller holds this one apart from the rungs, as no site that calls a member by the name tests it.
+  // Packages borrow it as often as Object.prototype's, so it goes before the `toString` of every kind of object.
+  if (detached && name === "toString")
+    tests.unshift(() => functionMethodTest(b, instr, name, callee, (result) => functionToString(b, call, result)));
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
   if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {

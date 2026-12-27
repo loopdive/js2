@@ -8,10 +8,26 @@ import { namedValue, skipOuterExpressions } from "../../shared/binding-writes.js
 import { ts } from "../../ts-api.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 
-/** The name of the member that `value` reads: `[].slice`, `[]["slice"]`. */
+/** The name of the member that `value` reads: `[].slice`, `[]["slice"]`, and where a program asks for it before. */
 export function methodRead(value: ts.Expression): string | undefined {
-  const read = skipOuterExpressions(value);
+  const read = whereHeld(value);
   return ts.isPropertyAccessExpression(read) || ts.isElementAccessExpression(read) ? literalFieldName(read) : undefined;
+}
+
+/** What `value` is in an engine that has the built-in: `Array.isArray || own`, `test && Reflect.apply`, `test ? Map.groupBy : own`. */
+function whereHeld(value: ts.Expression): ts.Expression {
+  const inner = skipOuterExpressions(value);
+  if (ts.isConditionalExpression(inner)) return whereHeld(inner.whenTrue);
+  if (!ts.isBinaryExpression(inner)) return inner;
+  switch (inner.operatorToken.kind) {
+    case ts.SyntaxKind.AmpersandAmpersandToken:
+      return whereHeld(inner.right);
+    case ts.SyntaxKind.BarBarToken:
+    case ts.SyntaxKind.QuestionQuestionToken:
+      return whereHeld(inner.left);
+    default:
+      return inner;
+  }
 }
 
 /** The variable that takes a method at `node`, by a pattern, a declaration or an assignment, and the method's name. */
