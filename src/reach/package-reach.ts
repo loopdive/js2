@@ -6,7 +6,6 @@
  * What the list means, and what it does not cover, is in `docs/package-reach.md`.
  */
 import * as nodeCrypto from "node:crypto";
-import { programTypeChecker } from "../checker/program-type-checker.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import type { CompileOptions } from "../index.js";
 import { Audit, EVERY_GLOBAL, type Finding, GLOBAL_OBJECT } from "../ir/analysis/object-flow/audit.js";
@@ -121,12 +120,11 @@ function digestOf({ files, aliases }: PackageFiles): string {
 
 /** What the code reaches through values: by the global object, by a prototype, or by running a text. */
 function noteFindings(
-  { program, sources, entry, sloppy }: LinkedPackage,
+  { checker, sources, entry, sloppy }: LinkedPackage,
   isKeyGuarded: boolean,
   notes: Collected,
 ): void {
   const audit = new Audit(isKeyGuarded, isHostName);
-  const checker = programTypeChecker(program);
   const modules = auditedModules(sources, checker, createModuleExports(checker, sources), sloppy);
   if (!knownTypesWhile(() => true, entry, checker, { audit, modules, mostCalls: MOST_CALLS }))
     notes.unknown("the package is too large to follow its values");

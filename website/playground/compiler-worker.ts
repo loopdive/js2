@@ -9,7 +9,6 @@ import { compileProgram } from "./compile-program.js";
 import { optimizedSize, type OptimizedSize, type SizeRequest } from "./optimized-build.js";
 import type { LinkedProgram } from "./program-link.js";
 import { instantiateStandalone, mainAnswer, type StandaloneInstance } from "./standalone-embedder.js";
-import "./ts-lib-files.js";
 
 export type CompilerRequest =
   | { readonly kind: "run"; readonly files: LinkedProgram }

@@ -1161,5 +1161,6 @@ export import unescapeLeadingUnderscores = typescript.unescapeLeadingUnderscores
 export import updateSourceFile = typescript.updateSourceFile;
 export import validateLocaleAndSetLanguage = typescript.validateLocaleAndSetLanguage;
 export import version = typescript.version;
+export import versionMajorMinor = typescript.versionMajorMinor;
 export import visitNodes = typescript.visitNodes;
 export import walkUpBindingElementsAndPatterns = typescript.walkUpBindingElementsAndPatterns;
