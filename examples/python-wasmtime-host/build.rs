@@ -2,12 +2,7 @@
 //! Compiles the kernels against the PyTorch of `python3`, or of the interpreter that `PYTHON` names.
 use std::{env, process::Command};
 
-const PATHS: &str = "
-import sys
-from torch.utils import cpp_extension
-libraries = [*cpp_extension.library_paths(), sys.prefix + '/lib']
-for kind, paths in ('include', cpp_extension.include_paths()), ('lib', libraries):
-    for path in paths: print(kind, path)";
+const PATHS: &str = include_str!("torch-paths.py");
 
 fn main() {
     let python = env::var("PYTHON").unwrap_or("python3".into());
@@ -46,5 +41,6 @@ fn main() {
         println!("cargo:rustc-link-lib=dylib={library}");
     }
     println!("cargo:rerun-if-changed=src/kernels.cpp");
+    println!("cargo:rerun-if-changed=torch-paths.py");
     println!("cargo:rerun-if-env-changed=PYTHON");
 }
