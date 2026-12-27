@@ -2,16 +2,21 @@
 /** (#9659) Which loops run in two copies by a check of their bounds, and that both answer what the JS engine does. */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/test262/test262-prepared-entry.js";
+import { watFunction } from "./helpers/wat-functions.js";
 
 /** An array that the compiler knows nothing of. */
 const LIST = `function list(n: any): any { const all = JSON.parse("[1.5]"); for (let i = 1; i < n * 30; i++) all.push(i % 7); return all; }`;
 
-async function compiled(body: string): Promise<{ run: (n: number) => unknown; wat: string }> {
+async function compiled(
+  body: string,
+  options?: { prefer: "compact" },
+): Promise<{ run: (n: number) => unknown; wat: string }> {
   const result = await compile(`${LIST} export function run(n: number): number { ${body} }`, {
     target: "standalone",
     fileName: "loop-bounds.ts",
     emitWat: true,
     wholeProgram: { kind: "prepared-program-required", version: 1 },
+    ...options,
   });
   if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
   const { instance } = await WebAssembly.instantiate(result.binary, {});
@@ -49,6 +54,12 @@ describe("#9659 a loop is checked in front", () => {
     [
       "a sum that is read behind a `try`",
       `${ITEMS} try { for (let i = 0; i < n; i++) s += a[i] | 0; if (s < 0) throw 1; } catch { return -1; } return s;`,
+      "finite",
+    ],
+    ["a square below the bound", `${ITEMS} for (let i = 0; i * i < n; i++) s += a[i] | 0; return s;`, "finite"],
+    [
+      "a bound beside one that is computed in more steps than is worth it",
+      `${ITEMS} for (let i = 0; i < n; i++) { s += a[i] | 0; for (let j = 0; j < (n * 3 + 1) * (n * 5 - 2) * (n * 7 - 4) * (n * 9 + 5) - 40; j += 9000) s += 0.5; } return s;`,
       "finite",
     ],
     ["`do`", `${ITEMS} let i = 0; do { s += a[i] | 0; i++; } while (i < n); return s;`, undefined],
@@ -122,6 +133,10 @@ describe("#9659 a loop is checked in front", () => {
       `${ITEMS} const m = ${ANEW}; for (let i = 0; m * 3 + 1 !== s && i < n; i++) s += a[i & 7]; return s + (m * 3 + 1);`,
     ],
     [
+      "a number of the condition that the program returns",
+      `${ITEMS} const m = ${ANEW}; for (let i = 0; m * 3 + 1 !== s && i < n; i++) s += a[i & 7]; return m * 3 + 1;`,
+    ],
+    [
       "a value of the condition behind the loop",
       `${ITEMS} const m = 4; const h = n / 2; for (let i = 0; i < n * 3; i += 2) { for (let j = 0; j < h; j++) s += a[j] | 0; } for (let i = 0; i < n * 3; i++) s++; return s + m;`,
     ],
@@ -133,6 +148,28 @@ describe("#9659 a loop is checked in front", () => {
     const { run } = await compiled(body);
     for (const n of BOUNDS) expect(run(n)).toBe(inJs(body, n));
   });
+
+  it("asks only for what limits a counter", async () => {
+    const { wat } = await compiled(
+      `${ITEMS} const m = ${ANEW}; for (let i = 0; i < n && i !== m; i++) s += a[i & 7]; return s;`,
+    );
+    expect(watFunction(wat, "run").match(/f64\.abs/g)).toHaveLength(1);
+  });
+
+  it("keeps the loops as they are in a program that is to be small", async () => {
+    const body = `${ITEMS} for (let i = 0; i < n; i++) s += a[i & 7]; return s;`;
+    expect(checkIn((await compiled(body, { prefer: "compact" })).wat)).toBeUndefined();
+  });
+
+  it("compiles a function with very many loops, and a bound that is computed from the same number over and over", async () => {
+    const loops = `while (s > 5) { s -= 5; if (s === 3) break; }`.repeat(1600);
+    const sums = Array.from({ length: 60 }, (_, step) => `const t${step + 1} = t${step} + t${step};`).join(" ");
+    for (const body of [
+      `${ITEMS} ${loops} for (let i = 0; i < n; i++) s += a[i & 7]; return s;`,
+      `${ITEMS} for (let y = 0; y < 3; y++) { const t0 = n / 2 ** 60; ${sums} for (let i = 0; i < t60; i++) s += a[i & 7]; } return s;`,
+    ])
+      expect((await compiled(body)).run(8)).toBe(inJs(body, 8));
+  }, 60_000);
 
   it("leaves a bound past the limit to the general copy", async () => {
     const body = `${ITEMS} for (let i = 2147483640; i < n; i++) s += (a[i - 2147483640] | 0) + (i - 2147483640); return s;`;

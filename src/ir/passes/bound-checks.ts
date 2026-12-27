@@ -24,7 +24,7 @@ export const areFinite: EmitCheck = (bounds, loop, values, out) => {
     const lhs = values.number({ kind: "unary", op: "f64.abs", rand }, loop, out);
     return values.word({ kind: "binary", op: "f64.le", lhs, rhs: limit }, loop, out);
   });
-  return { cond: allOf(tests, loop, values, out), replaced: new Map() };
+  return { cond: values.all(tests, loop, out), replaced: new Map() };
 };
 
 /**
@@ -34,15 +34,10 @@ export const areFinite: EmitCheck = (bounds, loop, values, out) => {
 export const areWhole: EmitCheck = (bounds, loop, values, out) => {
   const rhs = values.constantWord(GREATEST_SIZE, loop, out);
   const replaced = new Map<IrValueId, IrValueId>();
-  const bitsOf = (rand: IrValueId): IrValueId =>
-    values.wide({ kind: "unary", op: "i64.reinterpret_f64", rand }, loop, out);
   const tests = bounds.map((bound) => {
     const whole = values.number({ kind: "binary", op: "js.bitand", lhs: bound, rhs }, loop, out);
     replaced.set(bound, whole);
-    return values.word({ kind: "binary", op: "i64.eq", lhs: bitsOf(whole), rhs: bitsOf(bound) }, loop, out);
+    return values.haveSameBits(whole, bound, loop, out);
   });
-  return { cond: allOf(tests, loop, values, out), replaced };
+  return { cond: values.all(tests, loop, out), replaced };
 };
-
-const allOf = (tests: readonly IrValueId[], loop: IrLoop, values: NewValues, out: IrInstr[]): IrValueId =>
-  tests.reduce((lhs, rhs) => values.word({ kind: "binary", op: "i32.and", lhs, rhs }, loop, out));

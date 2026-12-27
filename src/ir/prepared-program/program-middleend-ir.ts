@@ -260,8 +260,9 @@ function replaceEach(functions: IrFunction[], next: (fn: IrFunction) => IrFuncti
   functions.forEach((fn, index) => (functions[index] = next(fn)));
 }
 
-/** Copies the loops that gain integers by a check of their bounds. Answers the ranges if they still hold. */
-function checkBounds(functions: IrFunction[], { allocations, exported }: Pipeline): ProgramRanges | undefined {
+/** Copies the loops that gain integers by a check of their bounds. Answers the ranges, if any that still hold. */
+function checkBounds(functions: IrFunction[], { allocations, exported, limits }: Pipeline): ProgramRanges | undefined {
+  if (!limits.checksLoopBounds) return undefined;
   const ranges = new ProgramRanges(functions, exported);
   let holds = true;
   replaceEach(functions, (fn) => {

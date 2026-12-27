@@ -10,13 +10,16 @@ import {
   type IrFunction,
   type IrInstr,
   type IrLabelId,
+  type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
+import { readSlot, writeSlot } from "../core/statements.js";
+import type { IrType } from "../core/types.js";
 import type { IrLoop } from "./slot-ssa.js";
 
-/** The instructions of the loops that a pass may put into one function a second time. */
+/** The instructions of the loops that a pass may put into one function a second time, or do anything else with. */
 export class CopyBudget {
-  private left = 400;
+  constructor(private left = 400) {}
 
   allows(size: number): boolean {
     return size <= this.left;
@@ -35,6 +38,61 @@ export function sizeOf(root: IrInstr): number {
   let size = 0;
   forEachInstrDeep(root, () => size++);
   return size;
+}
+
+/** Adds a slot like the one at `index` to `slots`. */
+export function addSlotLike(slots: IrSlotDef[], index: number, use: string): number {
+  const like = slots[index]!;
+  return slots.push({ ...like, index: slots.length, name: `${like.name}#${use}` }) - 1;
+}
+
+interface OwnSlot {
+  readonly index: number;
+  readonly type: IrType;
+  readonly isHandedBack: boolean;
+}
+
+/** The slots that a copy has in the place of variables of the function, whose values it takes and hands back. */
+export class OwnSlots {
+  private readonly own = new Map<number, OwnSlot>();
+
+  constructor(
+    private readonly slots: IrSlotDef[],
+    private readonly use: string,
+    private readonly fresh: () => IrValueId,
+    private readonly place: Pick<IrInstr, "site">,
+  ) {}
+
+  /** `isHandedBack`: whether something reads the variable that the copy has written behind it. */
+  add(slot: number, type: IrType, isHandedBack: boolean): void {
+    this.own.set(slot, { index: addSlotLike(this.slots, slot, this.use), type, isHandedBack });
+  }
+
+  /** What the copy has for `slot`. */
+  of(slot: number): number {
+    return this.own.get(slot)?.index ?? slot;
+  }
+
+  /** What stands in front of the copy. */
+  taken(): IrInstr[] {
+    return [...this.own].flatMap(([slot, { index, type }]) => this.moved(slot, index, type));
+  }
+
+  /** What stands at an end of the copy. */
+  handedBack(): IrInstr[] {
+    return [...this.own].flatMap(([slot, { index, type, isHandedBack }]) =>
+      isHandedBack ? this.moved(index, slot, type) : [],
+    );
+  }
+
+  private moved(from: number, to: number, type: IrType): IrInstr[] {
+    const { site } = this.place;
+    const value = this.fresh();
+    return [
+      { ...readSlot(from, value, type), site },
+      { ...writeSlot(to, value), site },
+    ];
+  }
 }
 
 /** `loop` but for `left`. */

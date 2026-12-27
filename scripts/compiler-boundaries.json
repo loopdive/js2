@@ -216,6 +216,7 @@
         "src/ir/analysis/range-join.ts",
         "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/unproven-bounds.ts",
+        "src/ir/analysis/counter-conversions.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/loop-copies.ts",
