@@ -447,23 +447,24 @@ export function copyPresent(
 }
 
 /**
- * pop and (#8512) shift of a dense array without a hole: `remove` answers the
- * removed value, or `null` before any change, where `ordinary` runs the specified steps.
+ * What the realm answers at once for the usual `value`, or `null` before any change, where `ordinary` runs the specified
+ * steps: pop and (#8512) shift of a dense array without a hole, the removed value, and (#9968) `Object.values`.
  */
-export function unlessRemovedByRealm(
+export function unlessAnsweredByRealm(
   b: ObjectStaticBuilders,
-  call: InPlaceCall,
-  remove: "js.object.try-array-pop" | "js.object.try-array-shift",
+  attempt: "js.object.try-array-pop" | "js.object.try-array-shift" | "js.object.try-own-values",
+  value: IrValueId,
   ordinary: Arm,
-  result: IrValueId,
-): IrInstr[] {
-  if (forcesMiss()) return ordinary(result);
-  const [removed, missed] = [b.fresh(), b.fresh()];
-  return [
-    realmCall(remove, [call.receiver], removed),
-    { kind: "unary", op: "ref.is_null", rand: removed, result: missed, resultType: BOOLEAN },
-    b.branch(missed, ordinary, (r) => [carried(removed, r)], result, CARRIER),
-  ];
+): Arm {
+  if (forcesMiss()) return ordinary;
+  return (result) => {
+    const [answer, missed] = [b.fresh(), b.fresh()];
+    return [
+      realmCall(attempt, [value], answer),
+      { kind: "unary", op: "ref.is_null", rand: answer, result: missed, resultType: BOOLEAN },
+      b.branch(missed, ordinary, (r) => [carried(answer, r)], result, CARRIER),
+    ];
+  };
 }
 
 /** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */
@@ -532,6 +533,24 @@ type IteratedLength = (object: IrValueId, result: IrValueId) => IrInstr[];
 /** The default iterators, whose `next` walks the indices of what they iterate. */
 export type IndexedFamily = "array" | "typedArray";
 
+/** (#9968) LengthOfArrayLike(`object`), which a dense array holds as a number: a test instead of a property's search. */
+function lengthOfUsualArray(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, result: IrValueId): IrInstr[] {
+  if (forcesMiss()) return lengthOfArrayLike(b, instr, object, result).instrs;
+  const [dense, zero, isDense] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    realmCall("js.object.dense-length", [object], dense),
+    i32Const(0, zero),
+    booleanOf("i32.ge_s", dense, zero, isDense),
+    b.branch(
+      isDense,
+      (r) => [{ kind: "unary", op: "f64.convert_i32_s", rand: dense, result: r, resultType: F64 }],
+      (r) => lengthOfArrayLike(b, instr, object, r).instrs,
+      result,
+      F64,
+    ),
+  ];
+}
+
 /**
  * The length `family`'s iterator reads: an Array's LengthOfArrayLike, a TypedArray's own length, (#8168) the TypeError
  * where it is out of bounds.
@@ -540,7 +559,7 @@ export const iteratedLength =
   (b: ObjectStaticBuilders, instr: IrInstr, family: IndexedFamily): IteratedLength =>
   (object, result) =>
     family === "array"
-      ? lengthOfArrayLike(b, instr, object, result).instrs
+      ? lengthOfUsualArray(b, instr, object, result)
       : [...requireInBounds(b, object), arrayLength(object, result)];
 
 /**

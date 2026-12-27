@@ -75,6 +75,8 @@ export function optimizePreparedIrProgramIr(
   counters: GvnCounters,
   runtimePolicies: readonly PreparedIrProgramProducerInput["policy"][] = [input.policy],
   inlineHeat?: PreparedCallHeat,
+  /** Gives the private draft of the preparation the list that the stages work on, in the place of the input list. */
+  adoptFunctions?: (functions: readonly IrFunction[]) => void,
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
   const { backend, target, numberBoundary } = input.policy;
@@ -131,6 +133,7 @@ export function optimizePreparedIrProgramIr(
   // (#9931) One list, in which every stage puts its functions in the place of those it got. A list for each stage would
   // hold all versions of the program until the last one is done, which was more than half of a large compile's memory.
   const functions = [...input.ir.functions];
+  adoptFunctions?.(functions);
   const truthTells = specializeFunctions(functions, pipeline);
   if (standalone)
     replaceFunctions(

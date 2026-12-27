@@ -765,6 +765,14 @@ export function isToNumericPrefixOperator(op: ts.PrefixUnaryOperator): boolean {
   return op !== ts.SyntaxKind.ExclamationToken && op !== ts.SyntaxKind.PlusToken;
 }
 
+/** The operators that answer the numeric type of their operands, a Number or a BigInt, also as an assignment. */
+export function isToNumericOperation(node: ts.Expression): boolean {
+  if (ts.isBinaryExpression(node)) return isToNumericOperator(appliedOperator(node.operatorToken.kind));
+  return (
+    ts.isPostfixUnaryExpression(node) || (ts.isPrefixUnaryExpression(node) && isToNumericPrefixOperator(node.operator))
+  );
+}
+
 /**
  * (#7106) A comparison with a fresh primitive wrapper that observes the
  * wrapper's identity, not its ToPrimitive: strict equality, or loose equality

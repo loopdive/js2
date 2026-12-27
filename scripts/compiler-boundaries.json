@@ -7702,6 +7702,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/ir-option/whole-file-function.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Edits of a JavaScript source's text; it moves with javascript-program.ts."
+    },
+    {
       "path": "src/node-library/lean-http.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -10065,6 +10073,22 @@
       "destination": "compiler",
       "owner": "9482",
       "nextBoundary": "The libraries compiled as one for quick builds (#9482); moves with realm-library-supply.ts."
+    },
+    {
+      "path": "src/compiler/node-image.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9294",
+      "nextBoundary": "Node's modules compiled as one for quick builds (#9294); moves with library-image.ts."
+    },
+    {
+      "path": "src/compiler/node-image-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9294",
+      "nextBoundary": "The text of node-image.ts (#9294), apart because only the build of the library needs it; moves with it."
     },
     {
       "path": "src/compiler/timer-libraries.ts",
