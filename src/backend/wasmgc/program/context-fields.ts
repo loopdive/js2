@@ -3,6 +3,7 @@
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   i32Const as n,
+  i32If,
   localGet as get,
   localSet as set,
   localTee as tee,
@@ -18,6 +19,7 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 import {
   isLocalAccess,
   rewriteChildren,
@@ -30,7 +32,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { checkedMap } from "./literal-field-tests.js";
-import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
+import { descriptorValueStore, literalName, literalPropertyKey } from "./literal-property-key.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 interface Resources {
@@ -50,12 +52,6 @@ const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const empty = { kind: "empty" } as const;
 const val = (type: ValType) => ({ kind: "val" as const, type });
-const branch = (type: ValType, then: NeutralInstr[], alternate: NeutralInstr[]): NeutralInstr => ({
-  op: "if",
-  blockType: val(type),
-  then,
-  else: alternate,
-});
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const recheck: NeutralInstr = { op: "br_if", depth: 1 };
 const zero: NeutralInstr = { op: "i32.eqz" };
@@ -233,6 +229,37 @@ function matchContext(mod: PhysicalModuleStorage<NeutralInstr>, body: NeutralIns
   };
 }
 
+function contextFalsy(value: number, boolean: number, undefinedGlobal: number): NeutralInstr[] {
+  return [
+    get(value),
+    { op: "object.is_null" },
+    i32If(
+      [n(1)],
+      [
+        get(value),
+        objectIs(boolean),
+        i32If(
+          [get(value), objectAs(boolean), recordGet(boolean, 0), zero],
+          [
+            get(value),
+            objectIs(COMPARABLE_OBJECT),
+            i32If(
+              [
+                get(value),
+                objectAs(COMPARABLE_OBJECT),
+                globalGet(undefinedGlobal),
+                objectAs(COMPARABLE_OBJECT),
+                { op: "object.same" },
+              ],
+              [n(0)],
+            ),
+          ],
+        ),
+      ],
+    ),
+  ];
+}
+
 /** Probe the table before the original predicate. Misses execute the old
  * region untouched. Both routes continue through the same callback arm. */
 export function specializeContextFields(
@@ -264,44 +291,20 @@ export function specializeContextFields(
       const callable = local("contextCallback", anyref);
       const rhs = local("contextData", anyref);
       const moduleValue = local("contextModuleValue", anyref);
-      const falsy = (value: number): NeutralInstr[] => [
-        get(value),
-        { op: "object.is_null" },
-        branch(
-          i32,
-          [n(1)],
-          [
-            get(value),
-            objectIs(boolean),
-            branch(
-              i32,
-              [get(value), objectAs(boolean), recordGet(boolean, 0), zero],
-              [
-                get(value),
-                objectIs(COMPARABLE_OBJECT),
-                branch(
-                  i32,
-                  [
-                    get(value),
-                    objectAs(COMPARABLE_OBJECT),
-                    globalGet(r.undefinedGlobal),
-                    objectAs(COMPARABLE_OBJECT),
-                    { op: "object.same" },
-                  ],
-                  [n(0)],
-                ),
-              ],
-            ),
-          ],
-        ),
-      ];
+      // Only the literal hash is constant. The current mask selects a candidate
+      // and the live descriptor and exact key still determine whether it hits.
+      const hashFor = (literal: number): NeutralInstr[] => {
+        const name = literalName(mod.globals[literal], s);
+        return name === undefined
+          ? [get(key), recordGet(s.hashedString, HASHED_STRING_HASH_FIELD)]
+          : [n(nativeStringLiteralHash(name))];
+      };
       const read = (literal: number, destination: number): NeutralInstr[] => [
         globalGet(literal),
         objectAs(s.hashedString),
         set(key),
         get(table),
-        get(key),
-        recordGet(s.hashedString, HASHED_STRING_HASH_FIELD),
+        ...hashFor(literal),
         get(mask),
         { op: "i32.and" },
         { op: "sequence.get", type: s.propMap },
@@ -333,7 +336,7 @@ export function specializeContextFields(
           { op: "i32.sub" },
           set(mask),
           ...read(plan.first, first),
-          ...falsy(first),
+          ...contextFalsy(first, boolean, r.undefinedGlobal),
           zero,
           {
             op: "if",
@@ -367,7 +370,7 @@ export function specializeContextFields(
           get(callable),
           objectIs(r.closure),
           { op: "if", blockType: empty, then: [n(1), set(mode), { op: "br", depth: 1 }] },
-          ...falsy(callable),
+          ...contextFalsy(callable, boolean, r.undefinedGlobal),
           zero,
           miss,
           ...read(plan.third, rhs),
@@ -430,24 +433,20 @@ export function specializeContextFields(
         ];
       };
       const oldStore = plan.invoke.else!;
-      const store = [
+      const store: NeutralInstr[] = [
         ...oldStore.slice(0, 2),
         get(mode),
-        branch(anyref, [get(rhs)], oldStore.slice(2, 6)),
+        { op: "if", blockType: val(anyref), then: [get(rhs)], else: oldStore.slice(2, 6) },
         oldStore[6]!,
         ...oldStore.slice(7).map((op) => rewriteChildren(op, rewrite)),
       ];
       const deliver: NeutralInstr[] = [get(callable), plan.scratch, plan.callback, get(mode), n(1), { op: "i32.eq" }];
-      const alternative = [
-        get(mode),
-        branch(i32, deliver, plan.outer.else!.slice(0, 9)),
-        { ...plan.invoke, else: store },
-      ];
+      const alternative = [get(mode), i32If(deliver, plan.outer.else!.slice(0, 9)), { ...plan.invoke, else: store }];
       const body = [
         ...fn.body.slice(0, i),
         preflight,
         get(mode),
-        branch(i32, [n(0)], fn.body.slice(i, i + 8)),
+        i32If([n(0)], fn.body.slice(i, i + 8)),
         { ...plan.outer, else: alternative },
         ...fn.body.slice(i + 9),
       ];
