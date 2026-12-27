@@ -15,7 +15,10 @@ function programOf(callees: readonly (readonly number[])[]) {
   const program = neutralProgram(createEmptyModule());
   const calls = (targets: readonly number[]): NeutralInstr[] => targets.map((funcIdx) => ({ op: "call", funcIdx }));
   const functions = callees.map((targets, index) => ({
-    ...{ name: `f${index}`, typeIdx: 0, locals: [], exported: false },
+    name: `f${index}`,
+    typeIdx: 0,
+    locals: [],
+    exported: false,
     body: calls(targets),
   }));
   return { ...program, functions };
@@ -27,9 +30,8 @@ it("finds the callers of a function in a program of many functions", () => {
   const all = Array.from({ length: 100 }, (_, index) => index);
   const callers = graph.reaching([98]);
   expect(all.filter((index) => callers.has(index))).toEqual(all.filter((index) => index % 2 === 0));
-  expect(all.filter((index) => graph.reaching([98], new Set([64])).has(index))).toEqual(
-    all.filter((index) => index % 2 === 0 && index > 64),
-  );
+  const behind = graph.reaching([98], new Set([64]));
+  expect(all.filter((index) => behind.has(index))).toEqual(all.filter((index) => index % 2 === 0 && index > 64));
   const [callsThree, callsAny] = [
     { functions: new Set([3]), any: false },
     { functions: new Set<number>(), any: true },
@@ -43,11 +45,21 @@ const LARGE: Record<string, string> = {
   "numbers of 16 bits": "const a = new Uint16Array(300000000); a[299999999] = 700; return a[299999999] + a.length;",
   "a text": 'const s = "xy".repeat(140000000); return s.length + s.charCodeAt(279999999);',
 };
+/** What `body` answers on linear memory. */
+async function answerOf(body: string): Promise<number> {
+  const source = typedEntryProgram(`export function run() { ${body} }`, [{ name: "run", arity: 0 }]);
+  const result = await compilePreparedBenchmark(source, { target: "linear" });
+  if (!result.ok) throw new Error(result.error);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
+  return (exports.run as () => number)();
+}
 for (const [name, body] of Object.entries(LARGE))
   it(`holds more than 2 ** 28 elements on linear memory: ${name}`, async () => {
-    const source = typedEntryProgram(`export function run() { ${body} }`, [{ name: "run", arity: 0 }]);
-    const result = await compilePreparedBenchmark(source, { target: "linear" });
-    if (!result.ok) throw new Error(result.error);
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
-    expect((exports.run as () => number)()).toBe(new Function(body)());
+    expect(await answerOf(body)).toBe(new Function(body)());
   });
+
+it("makes no text that is longer than an engine's", async () => {
+  // An engine throws where it joins the texts, js2 stops where it reads them (#9903, "Not covered").
+  const joined = 'let s = "ab"; while (s.length < 2 ** 29) s += s; return s.charCodeAt(5);';
+  await expect(answerOf(joined)).rejects.toThrow(WebAssembly.RuntimeError);
+});

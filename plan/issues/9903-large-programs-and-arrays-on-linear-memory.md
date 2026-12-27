@@ -38,7 +38,7 @@ origin: "Two staging tests of test262 that pass on WasmGC and fail on linear mem
 | Change | Where |
 | --- | --- |
 | `CallGraph.reaching` answers a `FunctionSet`, which has a bit for each function | `src/backend/linear/call-graph.ts`; its users only change the type they name |
-| The limit of a sequence is one of bytes, as `__alloc` needs it. Elements of eight bytes keep theirs | `Heap.zeroed` in `src/backend/linear/heap.ts` |
+| The limit of a sequence is one of bytes, as `__alloc` needs it. Elements of eight bytes keep theirs, and a text has the limit of WasmGC | `SequenceLayout.longest` in `src/backend/linear/record-layout.ts`, asked in `heap.ts` |
 
 ### Acceptance criteria
 
@@ -51,7 +51,7 @@ origin: "Two staging tests of test262 that pass on WasmGC and fail on linear mem
 
 - `object-literal-__proto__.js` compiles under `--max-old-space-size=1024`, where main needs more than 1,200. The step
   that makes linear memory code holds 773 MB instead of 1,190.
-- `replace-math.js` passes in 1.4 s. Byte arrays, 16-bit arrays and texts of 270 to 540 million elements work, and an
+- `replace-math.js` passes in 1.4 s. Byte arrays, 16-bit arrays and texts of 270 to 536 million elements work. A byte
   array above 2 ** 30 elements is a RangeError, as before.
 - Making linear memory code of a program with 2,298 functions takes 422 ms instead of 483 (medians of 7, both trees at
   the same time).
@@ -59,4 +59,13 @@ origin: "Two staging tests of test262 that pass on WasmGC and fail on linear mem
 ## Not covered
 
 `let s = "ab"; while (true) s += s;` never throws "Invalid string length", as on main: it traps on WasmGC and never ends
-on linear memory. A text longer than the limit is refused where it is built in one go, but not where two texts are joined.
+on linear memory. Replacing and repeating refuse a text longer than the limit with a RangeError. Joining two texts, `toUpperCase`
+and `JSON.stringify` do not, and the program stops where it reads such a text, on both backends.
+
+## Review
+
+A fresh reader ran byte arrays up to 1 GB through the array methods, loops that allocate 500 MB each, and searches,
+comparisons and replacements in texts of 300 to 400 million characters: all as in Node. Every size and address is
+computed without a sign. Repaired since: the first version also let a text become longer than on WasmGC, silently. The
+limit now lies in the layout, where a text has its own, and a test holds it. No test in the queue guards the memory of
+the compiler. The staging test does, in the full test262 run.
