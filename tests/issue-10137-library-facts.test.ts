@@ -82,6 +82,12 @@ describe("#10137 what is stored about the libraries", () => {
     ["throws one as a cause", 'globalThis.f = function () { throw new Error("", { cause: String.prototype }); };'],
     ["rejects with one", "globalThis.f = function () { return Promise.reject(String.prototype); };"],
     ["calls a function of another text", "globalThis.f = function (a) { return defineClass(a); };"],
+    ["reads any global", "globalThis.f = function (k) { return typeof globalThis[k]; };"],
+    ["keeps the global object", "const all = globalThis; globalThis.f = function () { return all.f; };"],
+    [
+      "defines a global by a method that may be the program's",
+      'globalThis.f = () => { Object.defineProperty(globalThis, "f", {}); };',
+    ],
     ["calls the program with a prototype", "globalThis.f = function (a) { a(Object.prototype); };"],
   ])("says no to one that %s", (_, text) => {
     expect(isHarmless(text)).toBe(false);

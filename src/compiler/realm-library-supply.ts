@@ -189,17 +189,14 @@ export function withLibrarySources(
 }
 
 /**
- * Tell the front end which of `sources` are libraries'. (#10137) What is proven of a library's text does not hold for the
- * source where more follows, as in a build that freezes.
+ * Tells the front end that `source` is a library's, if it is one, before anything asks what the program's types are.
+ * (#10137) What is proven of a library's text does not hold where more follows, as in a build that freezes.
  */
-export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: readonly SourceSupply[]): void {
-  for (const [place, { library }] of supplies.entries()) {
-    const source = sources.find(({ fileName }) => fileName.endsWith(libraryFileName(library, place)));
-    if (source === undefined)
-      throw new Error(`the program's graph lacks the source of the realm library ${library.name}`);
-    const leavesBuiltIns = LEAVES_BUILT_INS.has(fnv1a64(source.text.slice(UNCHECKED.length)));
-    markLibrarySource(source, { ...library, leavesBuiltIns });
-  }
+export function markSuppliedSource(source: ts.SourceFile, supplies: readonly SourceSupply[]): void {
+  const supply = supplies.find(({ library }, place) => source.fileName.endsWith(libraryFileName(library, place)));
+  if (supply === undefined) return;
+  const leavesBuiltIns = LEAVES_BUILT_INS.has(fnv1a64(source.text.slice(UNCHECKED.length)));
+  markLibrarySource(source, { ...supply.library, leavesBuiltIns });
 }
 
 /** TypeScript's "Cannot find name", without and with the advice to change the target library, and "Cannot find namespace". */

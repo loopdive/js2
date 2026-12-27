@@ -32,7 +32,7 @@ export interface RealmLibrary {
   readonly freezesBuiltIns?: true;
   /**
    * (#10137) It is proven that its code changes nothing of the realm but its `globals` and `members`, and gives a program
-   * no built-in object that the program does not name.
+   * no built-in object that the program does not name. It reads the global object only by names that its text spells.
    */
   readonly leavesBuiltIns?: boolean;
 }

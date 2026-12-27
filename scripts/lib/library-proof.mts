@@ -4,6 +4,7 @@ import { LIBRARY_GLOBALS } from "../../src/compiler/global-libraries.js";
 import type { SourceSupply } from "../../src/compiler/realm-library-supply.js";
 import type { Finding } from "../../src/ir/analysis/object-flow/audit.js";
 import { engineProperty } from "../../src/ir/analysis/object-flow/engine-properties.js";
+import { ts } from "../../src/ts-api.js";
 import { auditFile } from "../npm-globals/audit-source.mts";
 
 /**
@@ -14,13 +15,30 @@ const isGlobal = (name: string): boolean =>
   engineProperty("", name) !== undefined || LIBRARY_GLOBALS.has(name) || name.startsWith("__");
 
 /**
+ * Whether the text reads and defines properties of the global object only by names that it spells: a script's functions
+ * are properties of that object as well. A call in a function could find another `Object.defineProperty`.
+ */
+function spellsGlobals(text: string): boolean {
+  const defines = ({ parent: call }: ts.Identifier): boolean =>
+    ts.isCallExpression(call) &&
+    call.expression.getText() === "Object.defineProperty" &&
+    ts.isStringLiteral(call.arguments[1]!) &&
+    ts.isSourceFile(call.parent.parent);
+  const isSpelled = (node: ts.Node): boolean =>
+    ts.isIdentifier(node) && node.text === "globalThis"
+      ? ts.isPropertyAccessExpression(node.parent) || defines(node)
+      : !ts.forEachChild(node, (child) => !isSpelled(child));
+  return isSpelled(ts.createSourceFile("library.js", text, ts.ScriptTarget.Latest, true));
+}
+
+/**
  * Whether `library` only adds its globals and members to the realm (`leavesBuiltIns`). A program stands behind its text
  * that gets each of them and stores something there, which runs their accessors.
  */
 export function leavesBuiltIns({ library, text }: Pick<SourceSupply, "library" | "text">): boolean {
   const { globals, members, holder, isLarge } = library;
   const supplied = [...globals, ...members];
-  if (isLarge || supplied.length === 0) return false;
+  if (isLarge || supplied.length === 0 || !spellsGlobals(text)) return false;
   const places = [
     ...globals.map((name) => `globalThis.${name}`),
     ...members.map((name) => (holder ? `${holder}.${name}` : name)),
