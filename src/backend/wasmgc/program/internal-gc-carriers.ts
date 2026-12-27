@@ -38,10 +38,7 @@ type ClosedProjection = JavaScriptReadModule & {
   realmCopies?: RealmCopySlots;
 };
 
-/**
- * The passes over a whole program, before its backend decides how objects are stored. (#8731) It is the one switch
- * of proper tail calls: the WASI target does not come here, until its engines are tested with them.
- */
+/** The passes over a whole program, before its backend decides how objects are stored; proper tail calls (#8731) come last. */
 export function finalizeInternalGcProgram<M extends ClosedProjection>(
   program: M,
   profiling?: PropertyReadTrainingRequest<M>,

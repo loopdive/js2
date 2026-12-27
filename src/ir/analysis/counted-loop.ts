@@ -52,7 +52,7 @@ export function hasFullGroup({ first, last, step }: CountedLoop, copies: number)
 }
 
 /** The condition computes for the last iteration of a group what the others would need of their own. */
-export function usesTest({ cond, body }: IrInstrForLoop, varies: (instr: IrInstr) => boolean = () => true): boolean {
+export function usesTest({ cond, body }: IrInstrForLoop, varies: (instr: IrInstr) => boolean): boolean {
   const tested = new Set(cond.filter(varies).map((instr) => instr.result));
   return body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
 }

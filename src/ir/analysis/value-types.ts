@@ -22,11 +22,10 @@ export const irValueTypes = rememberedByFunction((fn): ReadonlyMap<IrValueId, Ir
   for (const value of fn.asyncPlan?.values ?? []) types.set(value.value, value.type);
   for (const { blockArgs, blockArgTypes } of fn.blocks)
     blockArgs.forEach((value, index) => types.set(value, blockArgTypes[index]!));
-  for (const { first } of packed.blocks)
-    packed.forEach(first, (instr) => {
-      const { result, resultType } = packed.sourceOf(instr);
-      if (result !== null && resultType) types.set(result, resultType);
-    });
+  packed.forEachInstruction((instr) => {
+    const { result, resultType } = packed.sources[instr]!;
+    if (result !== null && resultType) types.set(result, resultType);
+  });
   return types;
 });
 

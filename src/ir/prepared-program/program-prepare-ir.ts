@@ -3,7 +3,14 @@
 import { compileRegExpLiteralTable } from "../../regexp-compiler/literal-table.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import { forEachInstrDeep, mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import {
+  forEachInstrDeep,
+  mapNestedBuffers,
+  type IrFunction,
+  type IrInstr,
+  type IrModule,
+  type IrValueId,
+} from "../core/nodes.js";
 import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 import { admitTypedIrProgramInput, ownTypedIrProgramOptions } from "../program/input.js";
 import type { TypedIrProgramInput, TypedIrProgramOptions } from "../program/input-contracts.js";
@@ -64,6 +71,8 @@ export function prepareTypedIrProgram(
   options: TypedIrProgramOptions,
   counters: GvnCounters = createGvnCounters(),
   inlineHeat?: PreparedCallHeat,
+  /** Only the whole-program caller supplies this for its private packet. Freezing alone never transfers ownership. */
+  adoptIr?: (ir: IrModule) => void,
 ): IrProgramPreparationResult {
   assertCounters(counters);
   const resolved = ownTypedIrProgramOptions(options);
@@ -78,23 +87,9 @@ export function prepareTypedIrProgram(
       "invalid-prepared-data",
       "formatter runtime support requires the standalone target for every selected policy",
     );
-  const initialRuntime = prepareIrProgramRuntimeCallables(source);
-  if (initialRuntime.kind !== "prepared") return initialRuntime;
-  const initialEntries = prepareIrProgramAbiEntries(source, initialRuntime.declarations);
-  const async = prepareWholeProgramAsyncFunctions(
-    {
-      inventory: source.inventory,
-      ir: source.ir,
-      derivedUnits: source.derivedUnits,
-      abi: preparedIrDraftAbiLookup(initialEntries),
-      policy: resolved.policy,
-    },
-    allocations,
-  );
-  if (async.kind !== "prepared") return async;
-  const transformed = { ...source, ir: { ...source.ir, functions: async.functions }, derivedUnits: async.derivedUnits };
-  const transformedRuntime = prepareIrProgramRuntimeCallables(transformed);
-  if (transformedRuntime.kind !== "prepared") return transformedRuntime;
+  const draft = prepareDraft(source, resolved, allocations);
+  if (draft.kind !== "draft") return draft;
+  const { transformed, transformedRuntime } = draft;
   const optimized = optimizePreparedIrProgramIr(
     {
       inventory: transformed.inventory,
@@ -102,12 +97,19 @@ export function prepareTypedIrProgram(
       derivedUnits: transformed.derivedUnits,
       abi: preparedIrDraftAbiLookup(prepareIrProgramAbiEntries(transformed, transformedRuntime.declarations)),
       policy: resolved.policy,
+      wholeRuntime: resolved.wholeRuntime,
     },
     allocations,
     resolved.controls,
     counters,
     resolved.runtimePolicies,
     inlineHeat,
+    adoptIr &&
+      ((functions) => {
+        // The optimizer has its own list. Retire our two private references to the frozen inputs.
+        transformed.ir.functions = functions;
+        adoptIr(transformed.ir);
+      }),
   );
   const runtimeSupport =
     source.runtimeSupport && demandedIrRuntimeSupport(source.runtimeSupport, optimized.ir.functions, source.inventory);
@@ -167,6 +169,28 @@ export function prepareTypedIrProgram(
   );
   recordIssuedTypedIrProgram(program);
   return { kind: "prepared", program };
+}
+
+/** The frozen async result and the original ABI are only needed while making the draft. */
+function prepareDraft(source: TypedIrProgramInput, resolved: TypedIrProgramOptions, allocations: AllocSiteRegistry) {
+  const initialRuntime = prepareIrProgramRuntimeCallables(source);
+  if (initialRuntime.kind !== "prepared") return initialRuntime;
+  const initialEntries = prepareIrProgramAbiEntries(source, initialRuntime.declarations);
+  const async = prepareWholeProgramAsyncFunctions(
+    {
+      inventory: source.inventory,
+      ir: source.ir,
+      derivedUnits: source.derivedUnits,
+      abi: preparedIrDraftAbiLookup(initialEntries),
+      policy: resolved.policy,
+    },
+    allocations,
+  );
+  if (async.kind !== "prepared") return async;
+  const transformed = { ...source, ir: { ...source.ir, functions: async.functions }, derivedUnits: async.derivedUnits };
+  const transformedRuntime = prepareIrProgramRuntimeCallables(transformed);
+  if (transformedRuntime.kind !== "prepared") return transformedRuntime;
+  return { kind: "draft" as const, transformed, transformedRuntime };
 }
 
 const i32 = { kind: "val", val: { kind: "i32" } } as const;

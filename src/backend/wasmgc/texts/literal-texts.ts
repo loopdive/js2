@@ -9,6 +9,7 @@ import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
+import { indexPhysicalTypes, type PhysicalTypeTable } from "../../../wasm/physical/type-layout.js";
 import { importCount } from "../../../wasm/physical/validate-module.js";
 import type { StringForm } from "./text-reader.js";
 
@@ -39,9 +40,14 @@ export function literalTexts(module: PackedProgram, keepsText: KeepsText): Reado
     const literal = literalOf(global);
     if (literal) literals.set(first + index, literal);
   }
-  // Another constant or an export takes the string itself.
-  for (const { init } of module.globals)
-    walkInstructionDag(init, (instr) => void (instr.op === "global.get" && literals.delete(instr.index)));
+  if (!literals.size) return literals;
+  // Only the last argument of a pending source descriptor can keep the stored text. Check every other use.
+  const types = indexPhysicalTypes(module.types);
+  for (const global of module.globals) {
+    const { init } = global;
+    const uses = keepsPendingSource(global, types) ? init.slice(0, -2) : init;
+    walkInstructionDag(uses, (instr) => void (instr.op === "global.get" && literals.delete(instr.index)));
+  }
   for (const { desc } of module.exports) if (desc.kind === "global") literals.delete(desc.index);
   for (const index of readGlobals(module, keepsText))
     if ((literals.get(index)?.text.length ?? 0) < SHORTEST_READ) literals.delete(index);
@@ -52,6 +58,23 @@ export function literalTexts(module: PackedProgram, keepsText: KeepsText): Reado
     if (formKey(literal) === shape) units += literal.text.length;
     else literals.delete(index);
   return units < FEWEST_UNITS ? new Map() : literals;
+}
+
+/** The flat, one-instruction-per-field initializer built by sharedFunctionMetadata. */
+function keepsPendingSource({ mutable, type, init }: GlobalDef<LoweredInstr>, types: PhysicalTypeTable): boolean {
+  const [make] = neutralToGc(init.slice(-1));
+  if (mutable || type.kind !== "ref" || make?.op !== "struct.new" || make.typeIdx !== type.typeIdx) return false;
+  if (init.at(-2)?.op !== "global.get") return false;
+  const record = types.entries[type.typeIdx]?.definition;
+  if (record?.kind !== "struct" || init.length !== record.fields.length + 1) return false;
+  const last = record.fields.at(-1);
+  if (!last?.keepsSourceText || last.mutable || (last.type.kind !== "eqref" && last.type.kind !== "anyref"))
+    return false;
+  for (let i = 0; i < init.length - 2; i++) {
+    const { op } = init[i]!;
+    if (op !== "global.get" && op !== "i32.const" && op !== "f64.const") return false;
+  }
+  return true;
 }
 
 const formKey = ({ form }: LiteralText): string => JSON.stringify(form);
