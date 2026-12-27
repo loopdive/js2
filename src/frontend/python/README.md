@@ -315,6 +315,11 @@ memory and stack. They are compiled with Wasm's SIMD.
 **Kernels outside** ([#9920](../../../plan/issues/9920-python-host-kernels.md)). With `hostKernels: true` the host calculates matrix
 products, softmax, GELU and layer norm on the program's memory, as `examples/python-wasmtime-host/` does with PyTorch.
 
+**Programs for this machine** ([#9928](../../../plan/issues/9928-native-python.md)). `pnpm run python <file.py> --evaluate
+--native <program>` goes through the linear backend and clang (`src/native/`). With `--native-torch <python>` the kernels are those of
+the PyTorch that this interpreter has (`scripts/native-torch/`); the program then needs that installation when it runs. What it
+prints appears when it ends.
+
 **Devices** ([#9883](../../../plan/issues/9883-torch-webgpu.md)). With the option `accelerator: "webgpu"`,
 `torch.accelerator` finds one, and tensors that the program moves there are calculated there. Reading a result
 (`.item()`, `.tolist()`, `.cpu()`) waits for it; nothing else does. Such a program needs a host with WebGPU:
@@ -343,7 +348,8 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
   when it runs.
 - `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
-- A program that calls kernels compiles for the WasmGC backend only.
+- On linear memory, the objects of a program that uses arrays have 256 MB, since its arrays are what makes the memory grow.
+- `compile` takes a program that calls kernels for the WasmGC backend only; `compileEvaluatedPython` takes both.
 
 A program that starts with a Python file and has no other files than Python takes this way by itself if the typed
 frontend refuses it ([#9886](../../../plan/issues/9886-python-without-types-in-the-playground.md)), as in the
