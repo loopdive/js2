@@ -287,18 +287,26 @@ export class MemoryRegions {
       ...[writeGlobal(patience), writeGlobal(due), set(limit), set(region)],
     ];
     const collect = [
-      get(start),
-      this.#leaveAll(),
-      i32(0),
-      set(region),
-      ...this.#collector.inLoop(start, live),
-      ...this.#free.clear(),
+      ...[...this.#endingAll(start, this.#collector.inLoop(start, live)), i32(0), set(region)],
       ...[readGlobal(patience), this.#afterCollection(), writeGlobal(patience), set(limit)],
     ];
     return [
       ...[this.#allocator.top, get(limit), op("i32.gt_u")],
       when([...this.#collector.isDue(start), when(collect, look)]),
     ];
+  }
+  /** `[] -> []`: `collect` moves what was allocated since the heap ended at `start`. Every region that began since then ends. */
+  #endingAll(start: number, collect: readonly Instr[]): Instr[] {
+    return [get(start), this.#leaveAll(), ...collect, ...this.#free.clear()];
+  }
+  /**
+   * (#10017) The `code` of a recursive function, which leaves its results in the variables `results`. When the call has
+   * allocated enough, all of that is collected. The local `start` is for its beginning.
+   */
+  collectingAtEnd(code: readonly Instr[], start: number, results: readonly CollectedVariable[]): Instr[] {
+    const references = results.filter(({ type }) => this.#types.isReference(type));
+    const collect = this.#collector.atEnd(start, references, (code) => this.#endingAll(start, code));
+    return [this.#allocator.top, set(start), ...code, ...collect];
   }
   /**
    * `[patience] -> [limit, patience]`: the loop tries a region sooner than before. A collection comes in the place of one

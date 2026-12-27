@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9441, #9466, ADR-0017) The collector for what a program keeps. A region gives back all that a call or the passes of a
-// loop allocated, or nothing, so one object that stays keeps the rest of the memory too. The collector runs at two places
+// loop allocated, or nothing, so one object that stays keeps the rest of the memory too. The collector runs at three places
 // where it can find every reference without help from the code that made it:
 // - before a call of the host begins. No function of the module is active then, and it can move the whole heap;
 // - before a pass of a loop. It moves only what lies behind the place where the heap ended when the loop began to run. The
 //   functions that called this one, and the operands below the loop, got their values before, so they refer to nothing
-//   there. That leaves the variables of the function itself, globals and older objects.
+//   there. That leaves the variables of the function itself, globals and older objects;
+// - where a recursive function ends (#10017), the same way. Of its variables only the results are left.
 //
 // It copies what can be reached behind the top of the heap, in the order in which it finds it, and moves the copies down
 // to where the first object that may move was. Every reference is written once, with the address the object has in the end.
@@ -81,6 +82,8 @@ const START = {
   callLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.call),
   /** Behind this address it is collected before a pass of a loop. */
   loopLimit: (staticEnd: number): number => firstLimit(staticEnd, LEAST_GROWTH.loop),
+  /** So many bytes the last recursive function that collected had to keep. */
+  kept: (): number => 0,
   /** Objects from this address on move. */
   from: (): number => 0,
   /** While objects move, a copy lies so many bytes behind its place. */
@@ -215,15 +218,51 @@ export class Collector {
     return this.#collect([get(start)], live, "loopLimit");
   }
 
-  #collect(from: Instr[], live: readonly Variable[], limit: HeapVariable): Instr[] {
-    const move = when([...this.#moveVariables(live), call(this.#end())]);
+  /**
+   * `[] -> []`, where a recursive function ends that began to run when the heap ended at `start`: collects what it has
+   * allocated, if that is enough to pay for the work. `results` are its variables that are read again, and `collecting`
+   * turns the code that collects into what is done with it.
+   */
+  atEnd(start: number, results: readonly Variable[], collecting: (code: Instr[]) => Instr[]): Instr[] {
+    const { top } = this.#allocator;
+    const allocated = [top, get(start), op("i32.sub")];
+    const collect = [
+      ...this.#move([get(start)], results),
+      ...[...allocated, this.#write("kept")],
+      this.lowerLoopLimit(),
+    ];
     return [
-      ...from,
-      call(this.#begin()),
-      move,
+      ...[...allocated, i32(LEAST_GROWTH.loop), op("i32.ge_u")],
+      when([...allocated, get(start), this.#paysOff(), when(collecting(collect))]),
+    ];
+  }
+  /**
+   * `[bytes a function has allocated, start] -> [i32]`: whether they pay for the work, which is to read what lies in front
+   * of them and to copy what is in use. They must be twice as many as the former, and four times as many again as the
+   * last such function kept. Otherwise a function around this one may collect them, unless there would soon be no room
+   * for the copies.
+   */
+  #paysOff(): Instr {
+    const [allocated, start] = [0, 1];
+    const inFront = [get(start), this.#read("base"), op("i32.sub")];
+    const work = [...inFront, this.#read("kept"), i32(1), op("i32.shl"), op("i32.add")];
+    const body = (): Instr[] => [
+      ...[get(allocated), i32(1), op("i32.shr_u"), ...work, op("i32.ge_u")],
+      ...[get(allocated), ...this.#rest(2), op("i32.ge_u"), op("i32.or")],
+    ];
+    return call(this.#sink.helper("__collect_pays_off", [I32, I32], [I32], [], body));
+  }
+
+  #collect(from: Instr[], live: readonly Variable[], limit: HeapVariable): Instr[] {
+    return [
+      ...this.#move(from, live),
       ...(limit === "callLimit" ? [this.#nextCallLimit()] : this.#nextLimit("loop")),
       this.#write(limit),
     ];
+  }
+  /** `[] -> []`: what is in use behind the address `from` pushes moves together, and the rest goes. */
+  #move(from: Instr[], live: readonly Variable[]): Instr[] {
+    return [...from, call(this.#begin()), when([...this.#moveVariables(live), call(this.#end())])];
   }
   #moveVariables(variables: readonly Variable[]): Instr[] {
     return variables.flatMap(({ type, read, write }) => [read, ...this.#moved(type), write]);
@@ -295,10 +334,10 @@ export class Collector {
 
   /** `[reference] -> [reference]`: where the object is in the end. It is copied when it has not been. */
   #moved(type: ValType): Instr[] {
-    return [call(this.#types.isValue(type) ? this.#moveValue() : this.#move())];
+    return [call(this.#types.isValue(type) ? this.#moveValue() : this.#moveAddress())];
   }
   /** `[address] -> [address]`: a copy lies `shift` bytes behind its place. Null and older objects stay. */
-  #move(): number {
+  #moveAddress(): number {
     const [from, shift] = [this.#read("from"), this.#read("shift")];
     const [address, bytes, copy] = [0, 1, 2];
     return this.#sink.helper("__move", [I32], [I32], [I32, I32], () => [
@@ -326,7 +365,7 @@ export class Collector {
       when(
         [
           ...[get(value), i64(-1n << 32n), op("i64.and")],
-          ...[get(value), ...unboxAddress(), call(this.#move()), op("i64.extend_i32_u"), op("i64.or")],
+          ...[get(value), ...unboxAddress(), call(this.#moveAddress()), op("i64.extend_i32_u"), op("i64.or")],
         ],
         [get(value)],
         I64,
