@@ -31,3 +31,9 @@ export function isReturnedAsProven(value: ts.Expression): boolean {
   if (ts.isArrowFunction(parent) && parent.body === returned) return isProvenAnnotation(parent.type);
   return ts.isReturnStatement(parent) && isProvenAnnotation(ts.findAncestor(parent, ts.isFunctionLike)?.type);
 }
+
+/** `target` names a parameter `withDeclaredTypes` declared: a store converts its value, as a call does its argument. */
+export function takesProven(target: ts.Expression, oracle: TypeOracle): boolean {
+  const declaration = ts.isIdentifier(target) ? oracle.valueDeclarationOf(target) : undefined;
+  return declaration !== undefined && ts.isParameter(declaration) && isProvenAnnotation(declaration.type);
+}
