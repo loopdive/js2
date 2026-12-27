@@ -17,7 +17,7 @@ const compiled = (program: string, accelerator?: Accelerator) =>
   compileEvaluatedPython({ name: "main.py", text: read(`${program}.py`) }, () => undefined, accelerator);
 
 describe("PyTorch programs that train", { timeout: 120_000 }, () => {
-  it.each(["gradients", "spiral", "shapes"])("%s: calculates as PyTorch does", async (program) => {
+  it.each(["gradients", "spiral", "shapes", "long_list"])("%s: calculates as PyTorch does", async (program) => {
     const { output, error } = await runPython(compiled(program));
     expect(error).toBeUndefined();
     expectClose(output, read(`${program}.txt`));
