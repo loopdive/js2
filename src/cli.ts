@@ -51,6 +51,7 @@ const { buildDefaultDefines } = await import("./compiler/define-substitution.js"
 const { cliPerformanceReport } = await import("./cli-performance-report.js");
 const { formatPerformanceReport, performanceSummary } = await import("./ir/text/format-performance-report.js");
 const { jsHostModeRemovedError } = await import("./target-profile.js");
+const { useBuildStore } = await import("./ir-option/build-store.js");
 const { useFunctionStore } = await import("./ir/function-objects/function-stage.js");
 
 /** (#8896) What only the compiler before the IR path had. */
@@ -177,8 +178,9 @@ Options:
                     (default with --cache-dir and -O0 or --prefer
                     quick-build), dynamic writes that library as a file of its
                     own, which many programs share.
-  --cache-dir <dir> Keep the optimized functions of this build here, so that
-                    later builds link them instead of making them again. The
+  --cache-dir <dir> Keep this build and its optimized functions here. A later
+                    build of the same program takes the whole of it, another
+                    one links the functions that did not change. The
                     output is the same with and without it. The exception is
                     -O0 or --prefer quick-build: a program that prints objects
                     or uses timers, web classes such as URL and Response or
@@ -553,9 +555,14 @@ const compileOptions = {
 if (cacheDirectory) useFunctionStore(openFunctionStore(cacheDirectory));
 // (#9263) A development build, whose size does not count, goes on finished libraries where nobody chose.
 const isDevelopmentBuild = cacheDirectory && (optimize === false || prefer === "quick-build");
-if (libraryLink ? libraryLink !== "whole-program" : isDevelopmentBuild) {
+const usesLibraries = Boolean(libraryLink ? libraryLink !== "whole-program" : isDevelopmentBuild);
+if (usesLibraries) {
   const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
   useLibraryStore(openLibraryStore(cacheDirectory ?? defaultCacheDirectory(dirname(absInput))));
+}
+if (cacheDirectory) {
+  const { openBuildStore } = await import("./cli-build-store.js");
+  useBuildStore(openBuildStore(cacheDirectory, { usesLibraries }));
 }
 
 // (#2771) An entry that imports a relative file is a project, whose files are read from disk.

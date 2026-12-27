@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { OPTIMIZER_WARNING } from "./shared/contracts/optimizer-warning.js";
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { ts } from "./ts-api.js";
 import { markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
@@ -566,8 +567,8 @@ export async function applyOptimize(
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
-    if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning");
-    else result.errors.push({ message, line: 0, column: 0, severity: "warning" });
+    if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning", OPTIMIZER_WARNING);
+    else result.errors.push({ message, line: 0, column: 0, severity: "warning", code: OPTIMIZER_WARNING });
   };
   const requested = requestedOptimization(options);
   if (!requested) {
