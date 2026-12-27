@@ -70,7 +70,7 @@ const blockOf = (d: CarrierOperands, carrier: number): NeutralInstr[] => [
 ];
 
 /** `while (local) body`, where `body` counts it down. */
-const whileAbove0 = (local: number, body: NeutralInstr[]): NeutralInstr[] =>
+export const whileAbove0 = (local: number, body: NeutralInstr[]): NeutralInstr[] =>
   whileLoopInstrs<NeutralInstr>([get(local), { op: "i32.eqz" }, { op: "br_if", depth: 1 }, ...body]);
 
 /** The i64 shift of the byte at the i32 local `at`. */

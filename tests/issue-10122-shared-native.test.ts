@@ -10,10 +10,10 @@ import { ACCESSES, inEngine } from "./shared-buffer-accesses.js";
 const SLOW = 300_000;
 
 /** What the program writes to both outputs, and its status. */
-function ran(binary: Uint8Array, main?: ProgramMain) {
+function ran(binary: Uint8Array, main?: ProgramMain, input?: string) {
   const program = nativeProgram(binary, {}, main);
   try {
-    return program.run();
+    return program.run([], input);
   } finally {
     program.remove();
   }
@@ -119,14 +119,19 @@ it("shares the memory with other processes", async () => {
 });
 
 /** It prints texts only: for an unknown value a program needs the library that shows one, which takes long to build. */
-const PROGRAM = `${ACCESSES}
+const PROGRAM = `import { readSync, writeSync } from "node:fs";
+  ${ACCESSES}
   console.log(accesses()); console.log(lengths()); console.log(names());
   const words = new Int32Array(new SharedArrayBuffer(8));
   __js2wasm_shared_buffer_name(words.buffer);
   console.log(String(Atomics.wait(words, 1, 1)) + " " + String(Atomics.wait(words, 1, 0, 2)));
   Atomics.waitAsync(words, 1, 0, 20).value.then((end) => console.log(String(end)));
   Atomics.waitAsync(words, 0, 0).value.then((end) => console.log(String(end)));
-  console.log(String(Atomics.notify(words, 0)));`;
+  console.log(String(Atomics.notify(words, 0)));
+  const line = new Uint8Array(new SharedArrayBuffer(12), 3, 6);
+  console.log(String(readSync(0, line, 1, 5, null)) + " " + text(line));
+  line[5] = 10;
+  writeSync(1, line, 2, 4);`;
 it(
   "answers as the engine does",
   async () => {
@@ -139,9 +144,20 @@ it(
       skipSemanticDiagnostics: true,
     });
     expect(errors.filter(({ severity }) => severity === "error")).toEqual([]);
-    const { stdout, stderr } = ran(binary);
+    // Lets the test runner hear from this thread between the two long steps.
+    await new Promise((resume) => setTimeout(resume, 10));
+    const { stdout, stderr } = ran(binary, undefined, "abcdefgh");
     const texts = ["accesses", "lengths", "names"].map((name) => inEngine[name]!());
-    expect((stdout + stderr).split("\n")).toEqual([...texts, "not-equal timed-out", "1", "ok", "timed-out", ""]);
+    expect((stdout + stderr).split("\n")).toEqual([
+      ...texts,
+      "not-equal timed-out",
+      "1",
+      "5 0,97,98,99,100,101,",
+      "bcd",
+      "ok",
+      "timed-out",
+      "",
+    ]);
   },
   SLOW,
 );

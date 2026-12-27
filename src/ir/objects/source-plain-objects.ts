@@ -329,6 +329,9 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       // realm's %Array.prototype.values% and its iterator's `next` through the built-in caller, as `Symbol.split` of this
       // realm calls the `exec` of a species' RegExp of another.
       if (crossRealm) for (const name of CALLED_BY_BUILTINS) reads.add(name);
+      // (#10058) A Date of another realm has that realm's @@toPrimitive, which the lookup finds and a comparison with this
+      // realm's Date.prototype does not.
+      if (crossRealm && families.has("date")) families.add("symbol");
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);
         if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);
@@ -974,7 +977,8 @@ export function programObjects(
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
   if (namesSharedBytes(identifiers)) realmFamilies.add("sharedBuffer");
-  reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
+  // A fresh realm's global object also supplies its own eval.
+  reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject || methods.crossRealm);
   iteratorKey = (iterates && reserveTrappedIteration(realmFamilies, computedRead, methods)) || iteratorKey;
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
     argumentsObjects,

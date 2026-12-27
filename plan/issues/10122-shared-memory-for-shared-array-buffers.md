@@ -40,9 +40,10 @@ the module through LLVM too, which needs the atomic operations in `src/native`.
 
 ### The carrier
 
-A shared buffer has no byte array, and its `byteOffset` slot holds the address of its block. The block starts with the byte
-length, because `grow` is seen by all programs, then the maximum and the bytes, aligned to 8. A buffer tells the kind of its
-bytes by its brand. `readBits` and `writeBits` (`realm-buffer-bodies.ts`) choose there. The bodies that work on whole
+A shared buffer has an empty byte array, and its `byteOffset` slot holds the address of its block, which is never 0. In front
+of the block lie the byte length, because `grow` is seen by all programs, and the maximum. The array of an element that
+exists is empty only there, so its length tells the kind of the bytes (`inSharedMemory`). Another program names a
+buffer by the address, whose lowest bit says whether it can grow. `readBits` and `writeBits` (`realm-buffer-bodies.ts`) choose there. The bodies that work on whole
 byte arrays (slice, copy, fill, search, resize, base64) go through one function that copies between the two kinds.
 Removed by this: their own `sequence.copy` calls.
 
@@ -61,6 +62,16 @@ state of its record. A promise's record is looked at when its program is idle, w
 - The only new choice in the bodies is "which kind of bytes", in one place each for elements and for ranges.
 - No body of `src/runtime/wasmgc` names a memory.
 - Programs without threads: byte-identical modules over the test262 sample and the playground examples.
+
+### Native
+
+`src/native/atomic-operations.ts` has the atomic instructions, and the module of the functions becomes a second LLVM module
+beside the program. Its memory is one that other processes can see, and `wait` is the system's futex. A thread will be a
+process there (#10123): the state of a program needs no change, and a process can be ended at any time.
+
+### Files
+
+`node:fs` in a WASI or native program gives the host the bytes of a shared array through a copy of its own.
 
 ### Acceptance
 

@@ -44,7 +44,7 @@ export function signatureAt({ types }: Pick<PhysicalModuleStorage, "types">, ind
   return definition;
 }
 
-function addSignature({ types }: PhysicalModuleStorage, { params, results }: Signature): number {
+export function addSignature({ types }: PhysicalModuleStorage, { params, results }: Signature): number {
   types.push({ kind: "func", params: [...params], results: [...results] });
   return types.reduce((count, type) => count + (type.kind === "rec" ? type.types.length : 1), -1);
 }

@@ -788,6 +788,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#9141) The stack of running joins: whether an object's join starts (it was not running), and the end of the last.
   "js.object.join-enter": declaration("js.object.join-enter", [EXTERNAL], [BOOLEAN]),
   "js.object.join-leave": declaration("js.object.join-leave", [], []),
+  // (#10062) Whether iterating the value is a walk over the indices of an array. No says nothing.
+  "js.object.iterates-by-indices": declaration("js.object.iterates-by-indices", [EXTERNAL], [BOOLEAN]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });
