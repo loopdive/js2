@@ -24,6 +24,7 @@ import {
   type IrInstrSelect,
   type IrValueId,
 } from "../core/nodes.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { asVal } from "../core/types.js";
 import { CheckedMagnitudes } from "./checked-magnitudes.js";
 import { I32_MAX, lastCounterValue } from "./counter-bounds.js";
@@ -56,13 +57,19 @@ export const definitionsOf = rememberedByFunction((fn): IrDefinitions => {
   const packed = readingOf(fn);
   const defs = new ByValue<IrInstr>(packed.valueRange);
   const walk = (first: number): void => {
-    for (let place = first; place !== NONE; place = packed.next.at[place]!) {
-      if (packed.bufferCount.at[place]) packed.forEachBuffer(place, walk);
-      const instr = packed.sourceOf(place);
+    for (let place = first; place !== NONE; place = packed.next[place]!) {
+      const instr = packed.sources[place]!;
+      if (packed.bufferCount[place]) {
+        const nested: number[] = [];
+        packed.forEachBuffer(place, (first) => nested.push(first));
+        // The body of such a loop runs in front of its condition.
+        if (instr.kind === "while.loop" && instr.postCond) nested.reverse();
+        nested.forEach(walk);
+      }
       if (instr.result !== null) defs.set(instr.result, instr);
     }
   };
-  for (const { first } of packed.blocks) walk(first);
+  for (let block = 0; block < packed.blockCount; block++) walk(packed.blockFirst[block]!);
   return defs;
 });
 
@@ -72,6 +79,24 @@ const testedSlotSsaOf = rememberedByFunction((fn) => computeSlotSsa(fn, definiti
 type SlotPlace = SlotMerge | SlotGuard;
 
 const isPlace = (def: SlotDef | IrInstr): def is SlotPlace => def.kind === "merge" || def.kind === "guarded";
+
+const RESTING_KINDS = [
+  "buffer.get",
+  "global.get",
+  "call",
+  "unary",
+  "binary",
+  "intrinsic",
+  "if",
+  "select",
+  "slot.read",
+] as const;
+
+/** An instruction whose range rests on others, on a slot, or on what the program holds. */
+type Resting = Extract<IrInstr, { kind: (typeof RESTING_KINDS)[number] }>;
+
+const restsOnOthers = (instr: IrInstr): instr is Resting =>
+  (RESTING_KINDS as readonly IrInstr["kind"][]).includes(instr.kind);
 
 /** A variable that another one is added to needs the bound of that one first, which may take a round of its own. */
 const NARROWING_ROUNDS = 4;
@@ -92,10 +117,12 @@ export class IntegerRanges {
   private readonly reaching: SlotSsa["reaching"];
   private readonly checked: CheckedMagnitudes;
   /** A value that is not in it has not been reached: it never runs, or its round is still to come. */
-  private readonly values = new Map<IrValueId, Found>();
+  private readonly values: ByValue<Found>;
   private readonly places = new Map<SlotPlace, RangeJoin>();
   /** What a round goes through: each value and each place behind what flows to it, but for the way back of a loop. */
-  private readonly steps: (IrInstr | SlotPlace)[] = [];
+  private readonly steps: (Resting | SlotPlace)[] = [];
+  /** The first step that a way back flows to. Those in front of it have their ranges after one round. */
+  private readonly firstOfLoops: number;
 
   constructor(
     fn: IrFunction,
@@ -104,18 +131,23 @@ export class IntegerRanges {
     this.defs = definitionsOf(fn);
     this.parameters = new Map(fn.params.map(({ value }, index) => [value, index]));
     this.reaching = testedSlotSsaOf(fn)?.reaching ?? new Map();
+    this.values = new ByValue(fn.valueCount);
     for (const [value, def] of this.defs) {
       this.addPlaces(this.reaching.get(value));
-      this.steps.push(def);
+      if (restsOnOthers(def)) this.steps.push(def);
+      else this.values.set(value, this.rangeByItself(def));
     }
     this.checked = new CheckedMagnitudes(fn, this.defs, this.reaching, (value) => this.rangeOf(value));
     // The map grows while it is walked.
     for (const place of this.places.keys()) if (place.kind === "merge") place.inputs.forEach(this.addPlaces, this);
+    const ofLoop = this.steps.findIndex((step) => step.kind === "merge" && step.loop);
+    this.firstOfLoops = ofLoop < 0 ? this.steps.length : ofLoop;
   }
 
   /** Adds what the ranges found so far let through, until nothing new comes. */
   grow(): void {
-    while (this.runRound());
+    for (let from = 0; this.runRound(from); from = this.firstOfLoops);
+    if (preparedValidationEnabled() && this.runRound(0)) throw new Error("value ranges: a step reads a later one");
   }
 
   /** Takes back some of what the widening of a merge added too much, once nothing grows any more. */
@@ -135,7 +167,9 @@ export class IntegerRanges {
       rangeOfDef: (def) => withoutNaN(this.arriving(def)),
       answersOf: (branch) => this.answersOf(branch),
     };
-    for (let round = 0; round < NARROWING_ROUNDS && this.runRound(new LoopGrowth(known)); round++);
+    let from = 0;
+    for (let round = 0; round < NARROWING_ROUNDS && this.runRound(from, new LoopGrowth(known)); round++)
+      from = this.firstOfLoops;
   }
 
   /** The integers `value` can be, or `undefined` when it may be anything else. */
@@ -181,10 +215,14 @@ export class IntegerRanges {
     }
   }
 
-  /** One that narrows is told what the loops can add up to. Answers whether a range changed. */
-  private runRound(growth?: LoopGrowth): boolean {
+  /**
+   * Goes through the steps from the one at `from` on. One that narrows is told what the loops can add up to. Answers whether
+   * a range changed.
+   */
+  private runRound(from: number, growth?: LoopGrowth): boolean {
     let changed = false;
-    for (const step of this.steps) {
+    for (let index = from; index < this.steps.length; index++) {
+      const step = this.steps[index]!;
       if (isPlace(step)) {
         if (this.updatePlace(step, growth)) changed = true;
         continue;
@@ -223,19 +261,20 @@ export class IntegerRanges {
     return parameter === undefined ? null : this.program.parameter(parameter);
   }
 
-  private rangeOfDefinition(def: IrInstr): Found | undefined {
+  /** The range of a value that rests on no other. */
+  private rangeByItself(def: IrInstr): Found {
+    if (def.kind === "vec.len" || def.kind === "string.len") return { min: 0, max: I32_MAX };
+    if (def.kind !== "const") return null;
+    if (def.value.kind !== "i32" && def.value.kind !== "f64" && def.value.kind !== "i64") return null;
+    const value = Number(def.value.value);
+    if (Number.isNaN(value)) return ONLY_NAN;
+    const isNegativeZero = Object.is(value, -0) && !this.areZerosAlike(def.result!);
+    return Number.isInteger(value) && !isNegativeZero ? rangeBetween(value, value) : null;
+  }
+
+  private rangeOfDefinition(def: Resting): Found | undefined {
     const { areZerosAlike } = this.program;
     switch (def.kind) {
-      case "const": {
-        if (def.value.kind !== "i32" && def.value.kind !== "f64" && def.value.kind !== "i64") return null;
-        const value = Number(def.value.value);
-        if (Number.isNaN(value)) return ONLY_NAN;
-        const isNegativeZero = Object.is(value, -0) && !areZerosAlike(def.result!);
-        return Number.isInteger(value) && !isNegativeZero ? rangeBetween(value, value) : null;
-      }
-      case "vec.len":
-      case "string.len":
-        return { min: 0, max: I32_MAX };
       case "buffer.get":
       case "global.get":
         return this.program.stored(def);
@@ -274,8 +313,6 @@ export class IntegerRanges {
         return this.rangeOfSelect(def);
       case "slot.read":
         return this.rangeOfRead(def.result!);
-      default:
-        return null;
     }
   }
 

@@ -16,6 +16,7 @@ import { type FunctionType, isScalar, kindOf } from "./types.js";
 const HOSTS = [
   { prefix: "__wasi_", from: "wasi_snapshot_preview1" },
   { prefix: "__webgpu_", from: WEBGPU_KERNEL_HOST },
+  { prefix: "__embedder_", from: "env" },
 ];
 /** The library's function that a program begins with. */
 const START = "__start";

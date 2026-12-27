@@ -3,8 +3,19 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { closedScalarInterface } from "./closed-projection.js";
-import { retypeCode, retypeDefinition } from "./retype-module.js";
+import { retypeCode, retypeDefinition, TYPED_BLOCKS } from "./retype-module.js";
 import { keepsTypeIdentities } from "./type-identities.js";
+import { seek } from "../../../wasm/physical/code-columns.js";
+
+const REPLACED = seek([
+  ...TYPED_BLOCKS,
+  "object.is",
+  "object.as",
+  "object.null",
+  "value.to_object",
+  "value.from_object",
+  "value.null",
+]);
 
 const EQ: ValType = { kind: "eqref" };
 const carrier = (heap: number) => heap === COMPARABLE_OBJECT || heap === ANY_OBJECT;
@@ -55,7 +66,7 @@ export function projectClosedEqref<M extends PhysicalModuleStorage<NeutralInstr>
 
   const types = mod.types.map((type) => retypeDefinition(type, value));
   if (!eligible) return mod;
-  const code = retypeCode(mod, value, (op, out) => {
+  const code = retypeCode(mod, value, REPLACED, (op, out) => {
     const comparison = certainComparison(op, out);
     if (comparison) out.splice(-2, 2, ...comparison);
     else if (op.op === "object.is" && !op.nullable && carrier(op.type))

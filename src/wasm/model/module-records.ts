@@ -41,6 +41,8 @@ export interface SubTypeDef {
   type: StructTypeDef | ArrayTypeDef | FuncTypeDef;
 }
 export interface FieldDef {
+  /** An immutable pending function argument that can carry the stored source text until it reaches the function bag. */
+  keepsSourceText?: true;
   name: string;
   type: ValType;
   mutable: boolean;
