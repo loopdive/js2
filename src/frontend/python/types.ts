@@ -102,6 +102,10 @@ class IntegerType extends ReferenceType {
   readonly irType = F64;
   readonly key = "integer";
 
+  override get canBeKey(): boolean {
+    return true;
+  }
+
   /** Python has one type for all integers. */
   override toString(): string {
     return "int";

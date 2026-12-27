@@ -8,6 +8,7 @@ import { isInstanceValue, isPresent } from "./instances.js";
 import { floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { match } from "./open-types.js";
 import { boxed, isMissing, isOptional, isOptionalValue, mapped, nothing, unboxed } from "./optionals.js";
+import { elementsOf, isTuple, newTuple, type TupleType, type TupleValue } from "./tuples.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
 import {
   canBeKey,
@@ -99,11 +100,16 @@ export const isAny = (type: ValueType): boolean =>
 
 /** Whether a value of `type` can be each value of the type `given`. */
 function canHold(type: ValueType, given: ValueType): boolean {
-  if (type === given) return true;
+  if (type === given || (type === INTEGER && given === "int")) return true;
+  if (isTuple(type)) return isTuple(given) && areHeld(type, given);
   if (isOptional(type))
     return canHold(type.element, isOptional(given) && given.nothing === type.nothing ? given.element : given);
   return isUnion(type) && (isUnion(given) ? given.arms : [given]).every((arm) => type.arms.includes(arm));
 }
+
+/** Nothing can change a tuple, so one of other types can take its place if it has room for each element. */
+const areHeld = ({ elements }: TupleType, given: TupleType): boolean =>
+  elements.length === given.elements.length && elements.every((type, index) => canHold(type, given.elements[index]!));
 
 /** `value`, whose type is one of the union's, as a value of the union. */
 export function united(body: PythonBody, type: UnionType, value: PythonValue): PythonValue {
@@ -121,9 +127,16 @@ export function united(body: PythonBody, type: UnionType, value: PythonValue): P
 /** `value` as a value of `type`, if that has room for each value of its own type or if it is `Any`; else as it is. */
 export function adapted(body: PythonBody, value: PythonValue, type: ValueType): PythonValue {
   if (value.type === type) return value;
-  match(value.type, type);
+  match(body.runtime?.knowledge, value.type, type);
   if (type === INTEGER && value.type === "int") return { ...value, type, range: rangeOf(value) };
   if (!canHold(type, value.type)) return isAny(value.type) ? narrowed(body, value, type) : value;
+  if (isTuple(type)) {
+    const element = elementsOf(body, value as TupleValue);
+    return newTuple(
+      body,
+      type.elements.map((each, index) => adapted(body, element(index), each)),
+    );
+  }
   if (isOptional(type)) {
     if (!isOptionalValue(value)) return boxed(body, type, adapted(body, value, type.element));
     const missing = (): IrValueId => nothing(body, type).id;

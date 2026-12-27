@@ -134,22 +134,26 @@ export class PythonBody {
     return this.suspension ? undefined : this.module.objects;
   }
 
+  get runtime(): ObjectRuntime | undefined {
+    return this.module.runtime;
+  }
+
   /**
    * Whether the code here is that of a function with a parameter without a type. Its author says nothing about how large
    * integers get, so one that can be too long for a number is an `INTEGER`.
    */
   get hasLongIntegers(): boolean {
-    return this.owner?.definition.parameters.some(({ annotation }) => !annotation) ?? false;
+    return this.module.origin === "program" && !!this.owner?.definition.parameters.some((each) => !each.annotation);
   }
 
   /** The variables of the code here that hold objects, as far as that is known. */
   get objectVariables(): ReadonlyMap<string, ValueType> {
-    return this.objects?.knowledge.variablesOf(this.scope) ?? new Map();
+    return this.runtime?.knowledge.variablesOf(this.scope) ?? new Map();
   }
 
   /** Whether that is new. */
   addObjectVariable(name: string, type: ValueType): boolean {
-    return this.objects!.knowledge.addVariable(this.scope, name, type);
+    return this.runtime!.knowledge.addVariable(this.scope, name, type);
   }
 
   /**
@@ -178,7 +182,7 @@ export class PythonBody {
 
   private get scope(): string {
     const { module, owner } = this;
-    return owner ? `${module.isPrelude ? "prelude " : ""}${owner.name}()` : "start";
+    return owner ? `${module.origin === "program" ? "" : `${module.name} `}${owner.name}()` : "start";
   }
 
   /** Whether a name is a variable here, whatever else it could mean. */
@@ -238,6 +242,11 @@ export class PythonBody {
     return isCounted(type) ? this.ownership.retained(id, type) : this.fromStorage(type, id);
   }
 
+  /** Whether a variable of `type` has a reference that it gives back. A generator keeps its long integers for good. */
+  private isOwned(type: ValueType): boolean {
+    return type === OBJECT || (type === INTEGER && !this.suspension);
+  }
+
   readSlot(type: ValueType, slot: number): PythonValue {
     return this.fromStorage(type, this.builder.emitSlotReadAs(slot, ownStorage(type)));
   }
@@ -282,8 +291,13 @@ export class PythonBody {
     return { type, id: isView ? builder.emitFrameHeld(id, irTypeOf(type)) : id };
   }
 
-  /** `value` as a variable, a field or a list of the type `storage` holds it. */
-  intoStorage({ type, id }: PythonValue, storage: IrType): IrValueId {
+  /**
+   * `value` as a variable, a field or a list of the type `storage` holds it. Nobody tells when these die, so a long
+   * integer in them stays for good.
+   */
+  intoStorage(value: PythonValue, storage: IrType): IrValueId {
+    const { type, id } = value;
+    if (type === INTEGER) return this.ownership.claim(value);
     if (type === "bool" && asVal(storage)?.kind === "f64") return this.builder.emitUnary("f64.convert_i32_s", id, F64);
     return asVal(storage)?.kind === "externref" ? this.builder.emitCoerceToExternref(id) : id;
   }
@@ -324,13 +338,13 @@ export class PythonBody {
     const value = place.type === OBJECT ? boxed(this, given, at) : adapted(this, given, place.type);
     if (place.type !== value.type) {
       const isLonger = place.type === "int" && value.type === INTEGER;
-      if (this.objects && this.holdObject(name, isLonger ? INTEGER : OBJECT)) throw TRANSLATE_AGAIN;
+      if ((isLonger || this.objects) && this.holdObject(name, isLonger ? INTEGER : OBJECT)) throw TRANSLATE_AGAIN;
       refuse(`'${name}' is of type ${place.type} and cannot hold a value of type ${value.type}`, at);
     }
     this.bind(name, this.hasVersions ? place.type : undefined);
     if (value.isNot && this.changesOnlyHere(name)) this.learn(value.isNot.map((isNot) => ({ name, isNot })));
     if (place.kind === "value") return;
-    if (isCounted(place.type)) this.assignObject(place, value);
+    if (this.isOwned(place.type)) this.assignObject(place, value);
     else if (place.kind === "slot") this.writeSlot(place.slot, value);
     else this.builder.emitGlobalSet(place.ref, this.intoStorage(value, sharedStorage(value.type)));
   }
@@ -428,7 +442,7 @@ export class PythonBody {
       this.builder.emitCall(callee.ref, ids, null);
       return undefined;
     }
-    if (isCounted(returns)) this.requireObjects(at);
+    if (returns === OBJECT) this.requireObjects(at);
     return this.made(returns, this.builder.emitCall(callee.ref, ids, irTypeOf(returns)));
   }
 
@@ -550,12 +564,12 @@ export class PythonBody {
       if (this.owner) refuse(`the module does not assign the global variable '${name}'`, at);
       return { kind: "global", ...this.module.defineVariable(name, type, at) };
     }
-    if (isCounted(type)) this.requireObjects(at);
+    if (type === OBJECT) this.requireObjects(at);
     const isOnly = once && this.locals.isAssignedOnce(name);
     let place: Place;
     // The caller keeps the object of a parameter.
-    if (isOnly && (!isCounted(type) || this.isParameter(name))) place = { kind: "value", type, value };
-    else if (isCounted(type))
+    if (isOnly && (!this.isOwned(type) || this.isParameter(name))) place = { kind: "value", type, value };
+    else if (this.isOwned(type))
       place = { kind: "slot", type, slot: this.ownership.slotOf(this.locals.keyOf(name), type) };
     else place = { kind: "slot", type, slot: this.declareSlot(name, ownStorage(type)) };
     this.locals.add(name, place);

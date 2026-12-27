@@ -5,7 +5,7 @@ import type { PythonBody, PythonValue } from "../body.js";
 import { PythonCompileError, refuse } from "../diagnostics.js";
 import { isOptional, isOptionalValue, mapped } from "../optionals.js";
 import type { Node } from "../syntax.js";
-import { INTEGER, isScalar, OBJECT, type ScalarType, type ValueType } from "../types.js";
+import { INTEGER, isInt, isScalar, OBJECT, type ScalarType, type ValueType } from "../types.js";
 import { elementsOf, isTuple, isTupleValue } from "../tuples.js";
 import { partsOf } from "../type-parts.js";
 import { eachArm, isAny, isUnion, isUnionValue } from "../unions.js";
@@ -35,8 +35,9 @@ const isCopied = (type: ValueType): boolean =>
 
 /** The value as an object. */
 export function boxed(body: PythonBody, value: PythonValue, at: Node): PythonValue {
-  const objects = body.objects ?? refuse("an object in a generator is not supported yet", at);
   const { type, source } = value;
+  const objects =
+    (isInt(type) ? body.runtime : body.objects) ?? refuse("an object in a generator is not supported yet", at);
   if (type === OBJECT) return value;
   if (type === INTEGER && !value.range) return objects.object(body, "js2_object_of_integer", value.id);
   if (type === INTEGER) return boxed(body, { ...value, type: "int" }, at);
@@ -87,7 +88,7 @@ export const numberOfObject = (body: PythonBody, value: PythonValue): PythonValu
 
 /** The object as a value of the type that the program declares for it. Another object raises a TypeError. */
 export function unboxed(body: PythonBody, value: PythonValue, type: ValueType, at: Node): PythonValue {
-  if (isAny(type) && body.objects!.knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;
+  if (isAny(type) && body.runtime!.knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;
   if (typeof type !== "string" || !isScalar(type)) return refuse(`an object cannot be used as a ${type} yet`, at);
   return body.callPrelude(UNBOX[type], value);
 }

@@ -63,8 +63,8 @@ export function callGeneric(
   if (parameters.some(({ rest, standard }) => rest || standard?.kind === "name"))
     refuse(`${module.name}.${name}() is not supported`, at);
   const args = boundArguments(name, parameters, at, (value) => argumentOf(body, value, lower)).map((arg, index) =>
-    // The library calculates with the bound of `int`.
-    "id" in arg ? given(shortInteger(body, arg), index) : arg,
+    // The declaration has the bound of `int`.
+    "id" in arg ? given(parameters[index]!.annotation ? shortInteger(body, arg) : arg, index) : arg,
   );
   return callInstance(body, { module, definition }, args, at);
 }

@@ -36,6 +36,7 @@ import type {
 } from "./syntax.js";
 import { isForeignField, isPattern, objectTargetOf, store, type Target, targetOf, targetType } from "./targets.js";
 import { INTEGER, isList, OBJECT, type ValueType } from "./types.js";
+import { adapted } from "./unions.js";
 import { resultTypes, UNFINISHED } from "./versions.js";
 import { deleteFrom, extend } from "./list-methods.js";
 import { isListValue } from "./lists.js";
@@ -249,7 +250,8 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
 function returnedValue(body: PythonBody, value: Expression, type: ValueType): PythonValue {
   const { versionOf, definition, name } = body.owner!;
   if (!versionOf || definition.returns) return lowerAs(body, value, type, "the returned value");
-  const returned = lowerExpression(body, value, type);
+  const given = lowerExpression(body, value, type);
+  const returned = adapted(body, given, type);
   if (returned.type === type) return returned;
   return body.objects!.knowledge.widenResult(name, type === "int" && returned.type === INTEGER ? INTEGER : OBJECT);
 }

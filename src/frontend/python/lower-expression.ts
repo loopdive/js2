@@ -59,6 +59,7 @@ import {
   type Node,
 } from "./syntax.js";
 import { textOf } from "./texts.js";
+import { match } from "./open-types.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
 import { holdsObjects } from "./type-parts.js";
@@ -202,14 +203,10 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     if (at.index.kind !== "slice")
       return indexed(body, object, lowerExpression(body, at.index, indexType(object.type)), at);
     const { start, stop, step } = at.index;
-    if (step) refuse("a step in a slice is not supported", step);
-    const bounds = [start, stop].map((each) => each && each.kind !== "none" && lowerExpression(body, each));
-    return sliced(
-      body,
-      object,
-      bounds.map((each) => each || undefined),
-      at,
+    const bounds = [start, stop, step].map((each) =>
+      each && each.kind !== "none" ? lowerExpression(body, each) : undefined,
     );
+    return sliced(body, object, bounds, at);
   },
   call: (body, at, expected) =>
     setCall(body, at, expected) ??
@@ -227,7 +224,7 @@ export function lowerExpression(body: PythonBody, expression: Expression, expect
   const isObject = expected === OBJECT;
   const typed = (): PythonValue => {
     const value = (isObject && lowerDisplay(body, expression)) || lowerTyped(body, expression, expected);
-    return !isCounted(value.type) && holdsObjects(value.type)
+    return value.type !== OBJECT && holdsObjects(value.type)
       ? refuse(`a value of type ${value.type} is not supported`, expression)
       : value;
   };
@@ -328,6 +325,7 @@ export function operated(
     if (!hasFloat) return combined(body, operator, left, right);
   }
   if (operator === "+" && left.type === "str" && right.type === "str") return joined(body, [left.id, right.id]);
+  match(body.runtime?.knowledge, left.type, right.type);
   if (operator === "+" && isListValue(left) && left.type === right.type)
     return body.callListPrelude("_joined", left, right);
   const ofBoth = ofSets(body, operator, left, right, at);

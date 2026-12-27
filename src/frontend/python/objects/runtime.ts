@@ -175,7 +175,7 @@ export class ObjectRuntime {
   }
 }
 
-const makeNone: Constant["make"] = (body) => body.objects!.call(body, "js2_none");
+const makeNone: Constant["make"] = (body) => body.runtime!.call(body, "js2_none");
 
 const NEW_NUMBER = { int: "js2_int", float: "PyFloat_FromDouble" } as const;
 

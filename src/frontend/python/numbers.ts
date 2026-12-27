@@ -19,9 +19,9 @@ const ANY_INT: IntRange = { min: -MAX_INT, max: MAX_INT };
 const MAX_EXPONENT = 64;
 
 /** The constant exponent `exponent` if `**` is translated into products for it. */
-export function constantExponent(exponent: PythonValue): number | undefined {
+export function constantExponent(exponent: PythonValue, greatest = MAX_EXPONENT): number | undefined {
   const { min, max } = rangeOf(exponent);
-  return min === max && covers({ min: 0, max: MAX_EXPONENT }, min) ? min : undefined;
+  return min === max && covers({ min: 0, max: greatest }, min) ? min : undefined;
 }
 
 export const rangeOf = (value: PythonValue): IntRange => value.range ?? ANY_INT;

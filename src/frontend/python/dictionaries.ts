@@ -8,11 +8,23 @@ import { refuse } from "./diagnostics.js";
 import { floatConstant, intConstant, numberOf } from "./numbers.js";
 import type { IteratorValue } from "./iterators.js";
 import { DICTIONARIES_MODULE, internalCalls, SETS_MODULE } from "./library.js";
-import { adapted, eachArm, isUnionValue } from "./unions.js";
+import { hashOfInteger } from "./objects/integers.js";
+import { heldBy } from "./open-types.js";
+import { eachArm, isUnionValue } from "./unions.js";
 import type { SetType } from "./sets.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, newTuple, type TupleType } from "./tuples.js";
-import { canBeKey, I32, keyOf, listOf, type ListType, ReferenceType, unique, type ValueType } from "./types.js";
+import {
+  canBeKey,
+  I32,
+  INTEGER,
+  keyOf,
+  listOf,
+  type ListType,
+  ReferenceType,
+  unique,
+  type ValueType,
+} from "./types.js";
 
 const keyOfDict = (key: ValueType, value: ValueType): string => `dict[${keyOf(key)}, ${keyOf(value)}]`;
 
@@ -105,7 +117,7 @@ export function sizeOf(body: PythonBody, { parts }: DictType | SetType, id: IrVa
 
 /** `given` as a key of `dict`. */
 export function keyFor(body: PythonBody, { type }: DictValue, given: PythonValue, at: Node): PythonValue {
-  const key = adapted(body, given, type.keyType);
+  const key = heldBy(body, type, 0, given);
   return key.type === type.keyType ? key : refuse(`the keys of a ${type} are not of type ${key.type}`, at);
 }
 
@@ -136,7 +148,7 @@ export const newDict = (body: PythonBody, type: DictType): DictValue => ({
 
 export function setItem(body: PythonBody, dict: DictValue, key: PythonValue, value: PythonValue, at: Node): void {
   const { type } = dict;
-  const held = adapted(body, value, type.value);
+  const held = heldBy(body, type, 1, value);
   if (held.type !== type.value) refuse(`a ${type} cannot hold a value of type ${value.type}`, at);
   runDict(body, "_set", [dict, keyFor(body, dict, key, at), held], at);
 }
@@ -173,6 +185,7 @@ export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValu
     return hashes.reduce((left, right) => body.callPrelude("_mixed", left, right), hashes[0]!);
   }
   if (isUnionValue(key)) return eachArm(body, key, "int", (inside) => hashOf(body, inside, at).id);
+  if (key.type === INTEGER) return hashOfInteger(body, key, (short) => hashOf(body, short, at));
   if (key.type === "str") return body.callPrelude("_text_hash", key);
   if (key.type === "float") return body.callPrelude("_number_hash", key);
   // What is left has the type frozenset.

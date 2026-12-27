@@ -5,7 +5,7 @@ import { isInstance } from "./classes.js";
 import { type DictType, isDict, newDict, setItem } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { newList } from "./lists.js";
-import { typesInside } from "./open-types.js";
+import { lengthened, typesInside, widest } from "./open-types.js";
 import { isOptional } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
@@ -71,8 +71,11 @@ export function commonType(
   if (!types.length) return undefined;
   // No union has an arm for it, and each of the values can be an object.
   if (types.includes(OBJECT)) return OBJECT;
-  if (types.includes(INTEGER)) return types.every((type) => type === INTEGER || type === "int") ? INTEGER : OBJECT;
   if (types.some(isAny)) return module.any;
+  const [first, ...more] = types;
+  const same = more.reduce<ValueType | undefined>((one, other) => one && widest(module, one, other), first);
+  if (same && !hasNone) return same;
+  if (types.includes(INTEGER)) return OBJECT;
   const type = module.unionOf(types.map((type) => (isOptional(type) ? type.element : type)));
   const canBeNone = hasNone || types.some(isOptional);
   return canBeNone && !isInstance(type) ? module.optionalOf(type) : type;
@@ -176,13 +179,13 @@ export function alike(
 
 function listInside(body: PythonBody, at: Node): ListType {
   const [element] = typesInside(body, at, 1) ?? refuse("an empty list needs a type: name: list[int] = []", at);
-  return listOf(element!);
+  return lengthened(body.module, listOf(element!), at);
 }
 
 function dictInside(body: PythonBody, at: Node): DictType {
   const [key, value] =
     typesInside(body, at, 2) ?? refuse("an empty dictionary needs a type: name: dict[str, int] = {}", at);
-  return body.module.dictOf(key!, value!, at);
+  return lengthened(body.module, body.module.dictOf(key!, value!, at), at);
 }
 
 export function lowerList(body: PythonBody, at: ExpressionOf<"list">, expected?: ValueType): PythonValue {
@@ -191,7 +194,12 @@ export function lowerList(body: PythonBody, at: ExpressionOf<"list">, expected?:
   const wanted = expected && isList(expected) ? expected : undefined;
   if (!elements.length) return newList(body, wanted ?? listInside(body, at), []);
   const { type, values } = alike(body, elements, wanted?.element);
-  return newList(body, listOf(type), values);
+  const list = wanted?.element === type ? wanted : lengthened(body.module, listOf(type), at);
+  return newList(
+    body,
+    list,
+    values.map((value) => adapted(body, value, list.element)),
+  );
 }
 
 export function lowerDict(body: PythonBody, at: ExpressionOf<"dict">, expected?: ValueType): PythonValue {
@@ -203,7 +211,8 @@ export function lowerDict(body: PythonBody, at: ExpressionOf<"dict">, expected?:
   const [keys, values] = [new Alike(body, names, wanted?.keyType), new Alike(body, contents, wanted?.value)];
   for (const _ of entries) for (const each of [keys, values]) each.next();
   const [ofKeys, ofValues] = [keys.settle(), values.settle()];
-  const dict = newDict(body, body.module.dictOf(ofKeys.type, ofValues.type, at));
+  const type = body.module.dictOf(ofKeys.type, ofValues.type, at);
+  const dict = newDict(body, type === wanted ? wanted : lengthened(body.module, type, at));
   ofKeys.values.forEach((key, index) => setItem(body, dict, key, ofValues.values[index]!, at));
   return dict;
 }

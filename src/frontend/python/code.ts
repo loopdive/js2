@@ -206,7 +206,8 @@ export class PythonCode implements ModuleStorage {
       return type;
     }
     const body = this.openBody(builder, owner);
-    if (!owner.definition.returns) body.inferred = new Inference(this.optionals, owner.versionOf !== undefined);
+    if (!owner.definition.returns)
+      body.inferred = new Inference(this.optionals, owner.module, owner.versionOf !== undefined);
     try {
       lowerStatements(body, owner.definition.body, false);
     } catch (thrown) {
@@ -450,7 +451,7 @@ export class PythonCode implements ModuleStorage {
   private bodyWith(builder: IrFunctionBuilder, owner: BodyOwner, read: (index: number) => IrValueId): PythonBody {
     const { module, definition, parameters } = owner;
     const body = this.newBody(builder, module, owner);
-    if (body.objects) body.ownership.begin();
+    if (body.runtime) body.ownership.begin();
     definition.parameters.forEach((parameter, index) => {
       if (parameter.annotation) body.declareType(parameter.name);
       const id = read(index);
@@ -480,7 +481,7 @@ export class PythonCode implements ModuleStorage {
     body.initialization?.check();
     if (!body.bound) builder.terminate({ kind: "unreachable" });
     else if (returns === "None") {
-      if (body.objects) body.ownership.releaseAll();
+      if (body.runtime) body.ownership.releaseAll();
       builder.terminate({ kind: "return", values: [] });
     } else if (returns === OBJECT)
       body.returnValue(this.objects!.none(body), (id) => builder.terminate({ kind: "return", values: [id] }));

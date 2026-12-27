@@ -15,6 +15,9 @@ import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { clampedInteger, shortInteger } from "./objects/integers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
+import { callInstance } from "./generic.js";
+import { LISTS_MODULE } from "./library.js";
+import { heldBy } from "./open-types.js";
 import { adapted, eachArm, isAny, isUnionValue } from "./unions.js";
 import { truth as truthOfObject, unpacked as partsOfObject } from "./objects/operations.js";
 import { i32 } from "./objects/runtime.js";
@@ -111,23 +114,30 @@ export function unpacked(body: PythonBody, given: PythonValue, count: number, at
   return places.map((place) => elementAt(body, value, i32(body, place)));
 }
 
-/** The part of `of` from `start` to `stop`; without them, from its start or to its end. */
+/** The part of `of` from the first of the `given` bounds to the second one, by the step that the third one says. */
 export function sliced(
   body: PythonBody,
   of: PythonValue,
-  bounds: readonly (PythonValue | undefined)[],
+  given: readonly (PythonValue | undefined)[],
   at: Node,
 ): PythonValue {
-  const [start = intConstant(body, 0), given] = bounds.map(
-    (bound) => bound && clampedInteger(body, adapted(body, bound, "int"), at),
-  );
-  if (hasAny(of)) return askAny(body, "_part", [of, start, given ?? intConstant(body, MAX_INT)], at);
+  const bounds = given.map((bound) => bound && clampedInteger(body, adapted(body, bound, "int"), at));
+  for (const bound of bounds)
+    if (bound && bound.type !== "int") refuse(`an index has to be an int, not ${bound.type}`, at);
+  const [start = intConstant(body, 0), stop, step] = bounds;
+  if (hasAny(of)) {
+    if (step) refuse("a slice of an Any with a step is not supported", at);
+    return askAny(body, "_part", [of, start, stop ?? intConstant(body, MAX_INT)], at);
+  }
   if (!isListValue(of) && of.type !== "str") refuse(`a slice of ${of.type} is not supported`, at);
-  const stop = given ?? lengthOf(body, of, at);
-  for (const { type } of [start, stop]) if (type !== "int") refuse(`an index has to be an int, not ${type}`, at);
+  if (step) {
+    const args = [bounds[0], stop].map((bound) => bound ?? ({ kind: "none" } as const));
+    return callInstance(body, body.module.library(LISTS_MODULE)!.generic("_stepped")!, [of, ...args, step], at)!;
+  }
+  const last = stop ?? lengthOf(body, of, at);
   return isListValue(of)
-    ? body.callListPrelude("_slice", of, start, stop)
-    : body.callPrelude("_text_slice", of, start, stop);
+    ? body.callListPrelude("_slice", of, start, last)
+    : body.callPrelude("_text_slice", of, start, last);
 }
 
 export function storeElement(
@@ -153,7 +163,7 @@ export function storeElement(
   }
   const list = isListValue(of) ? of : refuse(`a value of type ${of.type} has no elements to assign`, at);
   const { element } = list.type;
-  const value = adapted(body, given, element);
+  const value = heldBy(body, list.type, 0, given);
   if (element !== value.type) refuse(`a ${of.type} cannot hold a value of type ${value.type}`, at);
   const place = position(body, of, index, "_list_assignment_error", at);
   setItemAt(body, list, place, value);
@@ -166,7 +176,7 @@ export const withinLength = (body: PythonBody, of: PythonValue, place: IrValueId
 /** `list.append(given)` */
 export function append(body: PythonBody, list: ListValue, given: PythonValue, at: Node): void {
   const { element } = list.type;
-  const value = adapted(body, given, element);
+  const value = heldBy(body, list.type, 0, given);
   if (value.type !== element) refuse(`append to a ${list.type} takes one ${element}`, at);
   const storage = elementStorage(element);
   const size = body.builder.emitVecLenI32(list.id);

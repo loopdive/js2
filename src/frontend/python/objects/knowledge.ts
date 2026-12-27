@@ -39,6 +39,8 @@ export class ObjectKnowledge {
   /** The types inside of the empty literals (`../open-types.ts`). */
   private readonly inside = new Map<Node, readonly OpenType[]>();
   private readonly found = new Map<OpenType, ValueType>();
+  /** The parts of types of containers that hold integers of any length. */
+  private readonly long = new Map<string, Set<number>>();
   /** Those that this translation asked for and that nothing has told yet. */
   private readonly missing = new Set<OpenType>();
 
@@ -105,6 +107,18 @@ export class ObjectKnowledge {
 
   typeFor(open: OpenType): ValueType | undefined {
     return this.found.get(open);
+  }
+
+  /** Let the part `index` of the containers of the type `key` that the program makes hold integers of any length. */
+  lengthen(key: string, index: number): void {
+    const long = this.long.get(key) ?? new Set();
+    if (long.has(index)) return;
+    this.long.set(key, long.add(index));
+    this.restart();
+  }
+
+  longParts(key: string): ReadonlySet<number> | undefined {
+    return this.long.get(key);
   }
 
   /** Types are missing, so an error can come from that. */

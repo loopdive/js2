@@ -13,7 +13,8 @@ import { type InstanceValue, isInstanceValue, isPresent, isSame, present } from 
 import type { PythonFunction } from "./module.js";
 import { textsOrdered } from "./numbers.js";
 import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
-import { adapted, eachArm, isUnion, isUnionValue, type UnionValue } from "./unions.js";
+import { heldBy } from "./open-types.js";
+import { eachArm, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import type { ComparisonOperator, Expression, Node, OrderComparison } from "./syntax.js";
@@ -120,6 +121,11 @@ function inOrder(
     const [less, more] = operator[0] === "<" ? [left, right] : [right, left];
     return askSet(body, operator.length === 1 ? "_less" : "_at_most", [less, more], at).id;
   }
+  if (isListValue(left) && isListValue(right)) {
+    const [less, more] = operator[0] === "<" ? [left, right] : [right, left];
+    const orSame = truthConstant(body, operator.length === 2);
+    return body.callLibrary(ITERABLES_MODULE, "_is_before", [less, more, orSame], at)!.id;
+  }
   if (isInstanceValue(left) && left.type === right.type)
     return ordered(body, operator, left, { ...right, type: left.type }, at) ?? refused(operator, left, right, at);
   return refused(operator, left, right, at);
@@ -130,8 +136,7 @@ function contains(body: PythonBody, container: PythonValue, given: PythonValue, 
   const canBeUnlike = isList(type) || isSet(type) || type === "str" || (isDict(type) && type.keyType === "str");
   if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;
   if (isSetValue(container)) return setContains(body, container, given, at);
-  const wanted = isDict(type) ? type.keyType : isList(type) ? type.element : given.type;
-  const value = adapted(body, given, wanted);
+  const value = isDict(type) || isList(type) ? heldBy(body, type, 0, given) : given;
   if (isDictValue(container) && value.type === container.type.keyType)
     return askDict(body, "_contains", [container, value], at).id;
   if (isListValue(container) && value.type === container.type.element)
