@@ -79,6 +79,55 @@ it("keeps historical ratios dated and separate from the latest outcome", () => {
   expect(text(".coverage")).toContain("1/1 static speed");
 });
 
+it("hides Acorn's obsolete static speed without losing either backend's dynamic history", () => {
+  const standalone = {
+    status: "skipped",
+    inputMode: "compile-time-static",
+    reason: "Acorn self-parse requires external runtime input. Static evaluation is disabled.",
+  };
+  const acorn = { standalone: { static: 37, dynamic: 0.25 }, linear: { dynamic: 0.5 } };
+  const { text } = page(
+    [{ name: "acorn", perf: { lanes: { standalone, standaloneDynamic: measured, linearDynamic: measured } } }],
+    { runs: [{ generatedAt: "2026-12-01T10:00:00Z", packages: { acorn } }] },
+  );
+  expect.soft(text(".speed-standalone-static")).toBe("Runtime input required");
+  expect.soft(text(".standalone-precompiled-chart")).toContain("Runtime input required");
+  expect.soft(text(".standalone-precompiled-chart svg")).not.toContain("37× faster");
+  expect.soft(text(".standalone-precompiled-chart .chart-legend")).not.toContain("37× faster");
+  for (const chart of [".standalone-dynamic-chart", ".standalone-precompiled-chart"]) {
+    expect(text(chart + " svg")).toMatch(/WasmGC · [^·]+ · 4× slower/);
+    expect(text(chart + " svg")).toMatch(/Linear memory · [^·]+ · 2× slower/);
+  }
+  expect(text(".coverage")).toContain("0/1 static speed");
+});
+
+it("keeps dated static history for ordinary skips without showing the raw reason", () => {
+  const standalone = { status: "skipped", reason: "lane not selected <img src=x>" };
+  const { root, text } = page([{ name: "acorn", perf: { lanes: { standalone } } }], {
+    runs: [{ generatedAt: "2026-12-01T10:00:00Z", packages: { acorn: { standalone: { static: 37 } } } }],
+  });
+  expect(text(".speed-standalone-static")).toBe("Skipped");
+  expect(text(".standalone-precompiled-chart .chart-legend")).toMatch(/37× faster · history at .*2026/);
+  expect(text(".card")).not.toContain("lane not selected");
+  expect(root.querySelector(".card img")).toBeNull();
+});
+
+it.each([
+  ["host-import-error", "Host imports required"],
+  ["validation-error", "Wasm validation failed"],
+])("explains %s in the card and chart without exposing diagnostics", (status, label) => {
+  const lane = { status, diagnostic: "internal detail <img src=x>", ratio: 0.99 };
+  const { root, text } = page([{ perf: { lanes: { standaloneDynamic: lane, standalone: lane } } }]);
+  expect(text(".speed-standalone-dynamic")).toBe(label);
+  expect(text(".speed-standalone-static")).toBe(label);
+  expect(text(".standalone-dynamic-chart")).toContain(label);
+  expect(text(".standalone-precompiled-chart")).toContain(label);
+  expect(text(".card")).not.toContain("internal detail");
+  expect(root.querySelector(".card img, .chart-empty svg")).toBeNull();
+  expect(text(".coverage")).toContain("0/1 dynamic speed");
+  expect(text(".coverage")).toContain("0/1 static speed");
+});
+
 it("updates the counts when filtering, excluding stale, missing and unscored results", () => {
   const perf = { lanes: { standaloneDynamic: measured } };
   const { dom, root, text } = page([

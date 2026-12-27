@@ -2,14 +2,12 @@
 //
 // (#9946) A numeric operator over values that may be of any type gives a number, for a variable that adds it up or
 // holds it as well. Each of the programs compiles as a whole, so a refusal names the function that is not a number.
-import { expect, it } from "vitest";
+import { it } from "vitest";
 import type { Backend } from "./helpers/neutral-programs.js";
-import { buildNumberProgram, expectedNumber, numberProgramSource, seen } from "./helpers/number-programs.js";
+import { expectSameNumber, seen } from "./helpers/number-programs.js";
 
-const agrees = async (module: string, body: string, backend: Backend): Promise<void> => {
-  const source = numberProgramSource(seen(module, body));
-  expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
-};
+const agrees = (module: string, body: string, backend: Backend): Promise<void> =>
+  expectSameNumber(seen(module, body), backend);
 
 const addsUp = (value: string) =>
   `let s = 0; for (let i = 0; i < 4; i++) { let y = b; s = s + ${value}; s = s + y * 1; } return s;`;

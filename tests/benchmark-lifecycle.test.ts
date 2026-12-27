@@ -101,7 +101,8 @@ function fixtureRoot(): string {
     compilerPath: "prepared-ir",
     programs: [
       { bench: "richards", name: "Richards", wasmUs: 100, jsUs: 50, coldWasmUs: 900, coldJsUs: 300 },
-      { bench: "zlib", name: "zlib", error: "RuntimeError: unreachable" },
+      { bench: "zlib", name: "zlib", target: "linear", error: "RuntimeError: unreachable" },
+      { bench: "zlib", name: "zlib", target: "native", error: "RuntimeError: unreachable" },
     ],
   });
   writeJson(resolve(results, "playground-benchmark-sidebar.json"), [
@@ -304,6 +305,14 @@ describe("benchmark artifact lifecycle", () => {
       document.programs[0].coldWasmUs = undefined;
     });
     expect(() => packageFixture(root)).toThrow(/programs\[0\]\.coldWasmUs/);
+  });
+
+  it("rejects two Octane rows of one program and target, whether they name WasmGC or not", () => {
+    const root = fixtureRoot();
+    mutateJson(resolve(root, "benchmarks/results/octane.json"), ({ programs }) => {
+      programs.push({ ...programs[0], target: "standalone" });
+    });
+    expect(() => packageFixture(root)).toThrow(/Richards \(standalone\)/);
   });
 
   it("rejects an Octane history that is out of order or has no figures", () => {
