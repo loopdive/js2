@@ -23,6 +23,7 @@ import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
 import { registeredI31Difference } from "./number-projection.js";
+import { readStringMethodsFromCells } from "./string-method-cells.js";
 import { keepSmallIntegers } from "./small-integers.js";
 import { applyTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
@@ -97,7 +98,8 @@ function runPasses<M extends ClosedProjection>(
     preparedGuardedCallHeat(mod.types),
     populate,
   );
-  return finish(projected);
+  // Last, because the passes above find the reads of methods by their calls.
+  return finish(readStringMethodsFromCells(projected, realm?.stringMethods));
 }
 
 const ANY: ValType = { kind: "anyref" };

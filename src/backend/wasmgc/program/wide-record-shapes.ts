@@ -23,7 +23,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { LEVELS } from "./record-shadowing.js";
-import { childShape, hashKeys, hashOf, rootShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { childShape, FIXED, hashKeys, hashOf, rootShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
 
 /** What {@link wideSlot} answers for a key the shape does not have, and where only a comparison of texts can tell. */
 export const ABSENT = -1;
@@ -41,12 +41,21 @@ const isNull = { op: "object.is_null" } as const;
 const same = { op: "object.same" } as const;
 const and = { op: "i32.and" } as const;
 const brIf = (depth: number) => ({ op: "br_if", depth }) as const;
+const brOut = (depth: number) => ({ op: "br", depth }) as const;
 const shapeField = (d: WideLayout, shape: number, field: keyof typeof SHAPE): NeutralInstr[] => [
   get(shape),
   recordGet(d.shape, SHAPE[field]),
 ];
 
-/** The globals of the shapes: how many may still be made, the roots, and the last answers of {@link wideRoot}. */
+/** The fixed keys, whose literals are in these globals, by their slots. */
+export const fixedKeysGlobal = (d: WideLayout, keys: readonly number[]): GlobalDef<NeutralInstr> => ({
+  name: "wideFixedKeys",
+  type: nullableRef(d.values),
+  mutable: false,
+  init: [...keys.map((key) => globalGet(key)), { op: "sequence.new_fixed", type: d.values, length: keys.length }],
+});
+
+/** The globals of the shapes: how many may still be made, the roots, the last answers of {@link wideRoot}, the fixed keys. */
 export function installShapeGlobals(d: WideLayout, globals: GlobalDef<NeutralInstr>[]) {
   const add = (name: string, type: ValType, init: NeutralInstr): number =>
     globals.push({ name, type, mutable: true, init: [init] }) - 1;
@@ -56,6 +65,7 @@ export function installShapeGlobals(d: WideLayout, globals: GlobalDef<NeutralIns
     roots: add("wideRoots", shape, objectNull(d.shape)),
     lastRoot: add("lastWideRoot", shape, objectNull(d.shape)),
     lastRootless: add("lastRootlessPrototype", nullableRef(d.object), objectNull(d.object)),
+    fixedKeys: globals.push(fixedKeysGlobal(d, [])) - 1,
   };
 }
 type ShapeGlobals = ReturnType<typeof installShapeGlobals>;
@@ -118,7 +128,7 @@ export function wideSlot(d: WideLayout, typeIdx: number, table: number): WasmFun
         ...shapeField(d, at.found, "key"),
         get(key),
         same,
-        ifEmpty<NeutralInstr>([...shapeField(d, at.found, "count"), n(1), { op: "i32.sub" }, ret]),
+        ifEmpty<NeutralInstr>([...shapeField(d, at.found, "slot"), ret]),
         ...shapeField(d, at.found, "key"),
         hashOf(d),
         get(hash),
@@ -137,7 +147,16 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
     child: { name: "child", type: nullableRef(d.shape) },
     keys: { name: "keys", type: nullableRef(d.keys) },
     count: i32Local("count"),
+    slot: i32Local("slot"),
   });
+  /** The slot of a fixed key is its position among them. Any other key gets the next one behind them. */
+  const chooseSlot: NeutralInstr[] = whileLoopInstrs<NeutralInstr>([
+    ...[get(at.slot), globalGet(globals.fixedKeys), { op: "sequence.length" } as const, { op: "i32.ge_u" } as const],
+    ifEmpty<NeutralInstr>([...shapeField(d, 0, "rows"), n(FIXED), { op: "i32.add" }, set(at.slot), brOut(2)]),
+    ...[globalGet(globals.fixedKeys), get(at.slot), { op: "sequence.get", type: d.values } as const, get(1), same],
+    brIf(1),
+    ...increment(at.slot),
+  ]);
   const remember = (field: "last" | "first"): NeutralInstr[] => [
     get(0),
     get(at.child),
@@ -178,7 +197,8 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
       n(1),
       { op: "i32.sub" },
       globalSet(globals.left),
-      ...childShape(d, 0, 1, at.keys),
+      ...chooseSlot,
+      ...childShape(d, 0, 1, at.slot, at.keys),
       set(at.child),
       ...remember("first"),
       ...remember("last"),
@@ -260,19 +280,22 @@ export function wideRoot(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
   };
 }
 
-/**
- * Leaves unless {@link wideAppends} saw both prototypes of the record in `owner` without the last key of the shape in
- * `next`, and neither has got a key since.
- */
-export function provenAbsent(d: WideLayout, owner: number, next: number): NeutralInstr[] {
-  const proto: NeutralInstr[] = shapeField(d, next, "proto");
-  const top: NeutralInstr[] = shapeField(d, next, "top");
+/** What {@link wideAppends} saw: a prototype and the one above it without a key, and how many keys each had got. */
+export type Absence = "proto" | "top" | "protoSeq" | "topSeq";
+
+/** Leaves unless the record in `owner` has the two prototypes that `seen` loads, and neither has got a key since. */
+export function unchangedPrototypes(
+  d: WideLayout,
+  owner: number,
+  seen: (field: Absence) => NeutralInstr[],
+): NeutralInstr[] {
+  const [proto, top] = [seen("proto"), seen("top")];
   const parent = recordGet(d.object, O.proto);
   const unless: NeutralInstr[] = [{ op: "i32.eqz" }, brIf(0)];
   const unchanged = (object: NeutralInstr[], since: "protoSeq" | "topSeq"): NeutralInstr[] => [
     ...object,
     recordGet(d.object, O.nextSeq),
-    ...shapeField(d, next, since),
+    ...seen(since),
     { op: "i32.eq" },
     ...unless,
   ];
@@ -287,6 +310,21 @@ export function provenAbsent(d: WideLayout, owner: number, next: number): Neutra
     ...unchanged(top, "topSeq"),
   ];
 }
+
+/** Lets the shape remember the object above its prototype, and how many keys each of the two has got. */
+export function rememberPrototypes(d: WideLayout, shape: number, proto: number, top: number): NeutralInstr[] {
+  const put = (field: keyof typeof SHAPE, value: NeutralInstr[]): NeutralInstr[] => [
+    get(shape),
+    ...value,
+    recordSet(d.shape, SHAPE[field]),
+  ];
+  const seq = (object: number): NeutralInstr[] => [get(object), recordGet(d.object, O.nextSeq)];
+  return [...put("top", [get(top)]), ...put("protoSeq", seq(proto)), ...put("topSeq", seq(top))];
+}
+
+/** Leaves unless both prototypes of the record in `owner` lack the last key of the shape in `next`. */
+export const provenAbsent = (d: WideLayout, owner: number, next: number): NeutralInstr[] =>
+  unchangedPrototypes(d, owner, (field) => shapeField(d, next, field));
 
 /**
  * (record, next shape, key, hash): whether an assignment of a key the record lacks makes an own property (§10.1.9.2).
@@ -304,7 +342,6 @@ export function wideAppends(
     top: { name: "top", type: nullableRef(d.object) },
     short: i32Local("short"),
   });
-  const seq = (object: number): NeutralInstr[] => [get(object), recordGet(d.object, O.nextSeq)];
   const ask = (funcIdx: number): NeutralInstr[] => [get(owner), get(key), get(hash), { op: "call", funcIdx }];
   return {
     name: "__wide_appends",
@@ -339,17 +376,7 @@ export function wideAppends(
       { op: "i32.eqz" },
       ifEmpty<NeutralInstr>([...ask(shadows), ret]),
       get(at.short),
-      ifEmpty<NeutralInstr>([
-        get(next),
-        get(at.top),
-        recordSet(d.shape, SHAPE.top),
-        get(next),
-        ...seq(at.proto),
-        recordSet(d.shape, SHAPE.protoSeq),
-        get(next),
-        ...seq(at.top),
-        recordSet(d.shape, SHAPE.topSeq),
-      ]),
+      ifEmpty<NeutralInstr>([...rememberPrototypes(d, next, at.proto, at.top)]),
       n(1),
     ],
   };

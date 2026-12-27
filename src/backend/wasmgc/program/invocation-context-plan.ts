@@ -8,8 +8,10 @@ import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardedEntrySites } from "./guarded-prototype-methods.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
 import { contextCarriers, extendInvocationFamilies } from "./invocation-families.js";
+import { PUBLISHED, publishedCalls } from "./published-arguments.js";
 import { consumesArguments, incomingContext, invocationExpression, usesAfterCall } from "./invocation-scope.js";
 import { TYPED_BLOCKS } from "./retype-module.js";
+import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 
 const EXPOSURES = seek(["function.value", "global.get"]);
@@ -79,6 +81,7 @@ export function planInvocationContext(
       }
     }
   const external = new Set<number>();
+  const publishing = new Set<number>();
   for (const e of mod.exports) {
     if (e.desc.kind === "func") external.add(physicalFunctionIndex(mod, e.desc.index));
     if (e.desc.kind === "global") {
@@ -107,7 +110,10 @@ export function planInvocationContext(
       const field = slots.globals.indexOf(i.index);
       if (field < 0) return;
       if (i.op === "global.get") used[f] |= mask & (1 << field);
-      else if (!scoped.has(f) && !(consumers.has(f) && field !== 0)) privateMask &= ~(1 << field);
+      else if (!scoped.has(f) && !(consumers.has(f) && field !== 0)) {
+        if (field === 0) privateMask &= ~1;
+        else publishing.add(f);
+      }
     };
     if (expr) incomingContext(expr, slots.globals, inspect);
     else for (const row of rowsOf(fn.body, INSPECTED)) inspect(siteAt(row).op, 7);
@@ -117,17 +123,43 @@ export function planInvocationContext(
     const group = family(mod.functions[f]!.typeIdx);
     edge(f, group, 7);
   }
-  const need = used.slice();
-  const queue = need.flatMap((m, i) => (m ? [i] : []));
-  for (let i = 0; i < queue.length; i++) {
-    const callee = queue[i]!;
-    for (const [caller, mask] of callers[callee]!) {
-      const delta = need[callee]! & mask & ~need[caller]!;
-      if (delta) {
-        need[caller] |= delta;
-        queue.push(caller);
+  /** What of the incoming context each function and family can read, itself or in a call. */
+  const incoming = (): number[] => {
+    const need = used.slice();
+    const queue = need.flatMap((m, i) => (m ? [i] : []));
+    for (let i = 0; i < queue.length; i++) {
+      const callee = queue[i]!;
+      for (const [caller, mask] of callers[callee]!) {
+        const delta = need[callee]! & mask & ~need[caller]!;
+        if (delta) {
+          need[caller] |= delta;
+          queue.push(caller);
+        }
       }
     }
+    return need;
+  };
+  let need = incoming();
+  const published = new Map<number, Set<NeutralInstr>>();
+  for (const f of publishing) {
+    const { body } = mod.functions[f]!;
+    const calls = publishedCalls(body, slots.globals, (i) => (need[target(i)]! & PUBLISHED) !== 0);
+    if (!calls) {
+      privateMask &= ~PUBLISHED;
+      break;
+    }
+    published.set(f, calls);
+    local[f] = PUBLISHED;
+  }
+  if (privateMask & PUBLISHED && published.size) {
+    // The callee's state comes from this function, not from its callers.
+    for (const known of callers) for (const f of published.keys()) known.delete(f);
+    for (const [f, calls] of published)
+      walkInstructionDag(mod.functions[f]!.body, (i) => {
+        const callee = target(i);
+        if (callee >= 0) edge(callee, f, calls.has(i) ? 7 & ~PUBLISHED : 7);
+      });
+    need = incoming();
   }
   // The argument-count reader resets the caller's marker and vector after a
   // successful read. Reproduce that at its direct call sites. Its callers may
@@ -189,5 +221,6 @@ export function planInvocationContext(
     semanticTypeMasks,
     ownedBodies,
     consumers,
+    published,
   };
 }

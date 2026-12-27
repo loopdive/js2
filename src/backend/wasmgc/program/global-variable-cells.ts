@@ -15,25 +15,21 @@ import {
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { operandStart } from "./operand-start.js";
+import { type RealmCellSlots, realmCells } from "./realm-cells.js";
 import { literalLocals } from "./receiver-helper-sites.js";
 
-export interface GlobalVariableSlots {
-  /** The global that holds the global object, and those of the variables' names. */
-  readonly object: number;
+/** The object of the cells is the global object. */
+export interface GlobalVariableSlots extends RealmCellSlots {
+  /** The globals of the variables' names. */
   readonly names: readonly number[];
-  readonly objectType: number;
-  readonly entryType: number;
   readonly get: number;
   readonly set?: number;
-  readonly findOwn: number;
-  /** The function that starts the realm, and so defines the variables. */
-  readonly initialize: number;
 }
 
 /** One access: object, name, (the value,) object, call. The realm's functions take the receiver last. */
@@ -96,20 +92,18 @@ export function readVariablesFromCells<M extends PhysicalModuleStorage<NeutralIn
   slots: GlobalVariableSlots,
 ): M {
   const accessesOf = accessFinder(mod, slots);
-  const cells = new Map<number, number>();
+  const cells = realmCells(mod, slots);
   const write = mod.functions.length;
   let writes = false;
 
   /** The entry of the variable and the access to it, in place of the object, the name and the call. */
   function throughCell(ops: NeutralInstr[], { name, reads, start, valueStart }: Access, operand: NeutralInstr[]) {
-    const cell = cells.get(name) ?? mod.globals.length + cells.size;
-    cells.set(name, cell);
     writes ||= !reads;
     const [object, literal, saved] = ops.slice(start, valueStart);
     return [
       ...(object!.op === "local.tee" ? [setLocal(object!.index)] : []),
       ...(saved?.op === "local.tee" ? [literal!, setLocal(saved.index)] : []),
-      { op: "global.get", index: cell },
+      { op: "global.get", index: cells.of(name) },
       ...operand,
       reads
         ? { op: "record.get", type: slots.entryType, field: PROP_ENTRY_FIELD.value }
@@ -144,26 +138,11 @@ export function readVariablesFromCells<M extends PhysicalModuleStorage<NeutralIn
     const body = rewrite(fn.body);
     return changed ? { ...fn, body } : fn;
   });
-  if (cells.size === 0) return mod;
+  if (!cells.used()) return mod;
 
-  const entry = { kind: "ref_null", typeIdx: slots.entryType } as const;
-  const initialize = functions[slots.initialize]!;
-  // It returns early where the realm has started, and throws where it cannot.
-  functions[slots.initialize] = {
-    ...initialize,
-    body: [
-      ...initialize.body,
-      ...[...cells].flatMap(([name, cell]): NeutralInstr[] => [
-        { op: "global.get", index: slots.object },
-        { op: "object.as", type: slots.objectType },
-        { op: "global.get", index: name },
-        { op: "call", funcIdx: slots.findOwn },
-        { op: "global.set", index: cell },
-      ]),
-    ],
-  };
+  const complete = cells.setAtStart(functions);
   if (writes)
-    functions.push({
+    complete.push({
       name: "__write_global_variable",
       typeIdx: indexPhysicalTypes(mod.types).entries.length,
       locals: [],
@@ -172,20 +151,10 @@ export function readVariablesFromCells<M extends PhysicalModuleStorage<NeutralIn
     });
   return {
     ...mod,
-    functions,
-    globals: [
-      ...mod.globals,
-      ...[...cells].map(
-        ([name]): GlobalDef<NeutralInstr> => ({
-          name: `${mod.globals[name]!.name}:variable`,
-          type: entry,
-          mutable: true,
-          init: [{ op: "object.null", type: slots.entryType }],
-        }),
-      ),
-    ],
+    functions: complete,
+    globals: cells.globals(),
     types: writes
-      ? [...mod.types, { kind: "func", params: [entry, { kind: "anyref" }], results: [{ kind: "i32" }] }]
+      ? [...mod.types, { kind: "func", params: [cells.type, { kind: "anyref" }], results: [{ kind: "i32" }] }]
       : mod.types,
   };
 }

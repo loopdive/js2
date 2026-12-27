@@ -2,7 +2,7 @@
 import { NAME_HASH } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
-import { whileLoopInstrs } from "./emit-idioms.js";
+import { blockLoop, whileLoopInstrs } from "./emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { HASHED_STRING_HASH_FIELD, HASHED_STRING_SLOT_HINT_FIELD } from "./string-layouts.js";
 
@@ -481,6 +481,52 @@ export function findVacantPropertySlot(
     { op: "object.is_null" },
     { op: "br_if", depth: 1 },
     ...advanceObjectPropertyProbe(slot, mask),
+  ]);
+}
+
+/** Where a search by identity finds its table, and what it uses. */
+export interface IdentitySearch {
+  readonly map: number;
+  readonly slot: number;
+  readonly mask: number;
+  readonly entry: number;
+  readonly entryType: TypeHandle;
+  readonly mapType: TypeHandle;
+}
+
+/**
+ * Goes through the entries from `slot` on up to a free slot. Runs `hit`, which returns or leaves (depth 3 is the block
+ * around the search), with the entry that holds the very key that `key` pushes, and `other` with each one before it.
+ */
+export function searchByIdentity(
+  { map, slot, mask, entry, entryType, mapType }: IdentitySearch,
+  key: readonly NeutralInstr[],
+  hit: readonly NeutralInstr[],
+  other: readonly NeutralInstr[] = [],
+): NeutralInstr {
+  return blockLoop<NeutralInstr>([
+    { op: "local.get", index: map },
+    { op: "local.get", index: slot },
+    { op: "sequence.get", type: mapType },
+    { op: "local.tee", index: entry },
+    { op: "object.is_null" },
+    { op: "br_if", depth: 1 },
+    {
+      op: "block",
+      blockType: { kind: "empty" },
+      body: [
+        { op: "local.get", index: entry },
+        { op: "record.get", type: entryType, field: PROP_ENTRY_FIELD.key },
+        ...key,
+        { op: "object.same" },
+        { op: "i32.eqz" },
+        { op: "br_if", depth: 0 },
+        ...hit,
+      ],
+    },
+    ...other,
+    ...advanceObjectPropertyProbe(slot, mask),
+    { op: "br", depth: 0 },
   ]);
 }
 

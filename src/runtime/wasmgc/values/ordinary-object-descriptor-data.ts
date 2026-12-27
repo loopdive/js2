@@ -11,6 +11,19 @@ import {
 
 type NewDataSlots = Pick<OrdinaryDescriptorResources, "objectTypeIdx" | "objGrowIdx" | "objInsertIdx">;
 
+/** Whether one entry more fills a table with `load` entries and tombstones over 7/10 of its `capacity`. */
+export const lacksRoom = (load: readonly NeutralInstr[], capacity: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...load,
+  { op: "i32.const", value: 1 },
+  { op: "i32.add" },
+  { op: "i32.const", value: 10 },
+  { op: "i32.mul" },
+  ...capacity,
+  { op: "i32.const", value: 7 },
+  { op: "i32.mul" },
+  { op: "i32.ge_s" },
+];
+
 /** The shared insertion suffix after the caller has proved a new own data property is allowed. */
 export function buildOrdinaryObjectNewDataEntry(
   { objectTypeIdx, objGrowIdx, objInsertIdx }: NewDataSlots,
@@ -44,15 +57,7 @@ export function buildOrdinaryObjectNewDataEntry(
     { op: "sequence.length" },
     put(capacity),
     // Include tombstones when deciding whether to rehash.
-    get(load),
-    n(1),
-    { op: "i32.add" },
-    n(10),
-    { op: "i32.mul" },
-    get(capacity),
-    n(7),
-    { op: "i32.mul" },
-    { op: "i32.ge_s" },
+    ...lacksRoom([get(load)], [get(capacity)]),
     {
       op: "if",
       blockType: { kind: "empty" },

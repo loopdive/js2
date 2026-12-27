@@ -12,7 +12,7 @@ const SLOW = 300_000;
 // 128 written names give a strict program receiver layouts, and constructors chosen at run time make wide records.
 const names = Array.from({ length: 128 }, (_, i) => `o.wide${i} = ${i};`).join(" ");
 const PROGRAM = `"use strict";
-(function (o) { ${names} })({});
+(function (o) { ${names} delete o.wide0; })({});
 var out = "";
 function put(v) { out += String(v) + ";"; }
 function held(f) { return f; }
