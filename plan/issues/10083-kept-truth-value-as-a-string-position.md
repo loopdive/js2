@@ -46,4 +46,4 @@ so the integer pass keeps a word for it, and `wordOf` hands that word, a boolean
 `tests/issue-8934-converted-boolean-as-position.test.ts` has the new row; it fails without the change. `glob`'s program of
 the runtimes page compiles and gives Node's answer.
 
-PR 9695 rewrites this pass onto columns; whichever lands second takes the row and the rule over.
+The pass works on columns since PR 9747; the rule is the same there.

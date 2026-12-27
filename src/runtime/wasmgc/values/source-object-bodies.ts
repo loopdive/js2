@@ -611,6 +611,18 @@ export function buildPrimitiveSetDefinition(d: SourceObjectSetOperands): SourceO
 }
 
 /**
+ * Keeps the status of the kernel's HasProperty on the stack, `local` as scratch: the run-time abort where the kernel has
+ * no answer, as at a proxy.
+ */
+export const stopUnlessKnown = (local: number): NeutralInstr[] => [
+  { op: "local.tee", index: local },
+  { op: "i32.const", value: status.needsImplicitPrototype },
+  { op: "i32.gt_u" },
+  { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+  { op: "local.get", index: local },
+];
+
+/**
  * Read the kernel's HasProperty status. An incomplete root answers `false`, so the caller can supply a fallback; an
  * unavailable receiver traps.
  */
@@ -621,11 +633,7 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.has },
-      { op: "local.tee", index: 2 },
-      { op: "i32.const", value: status.needsImplicitPrototype },
-      { op: "i32.gt_u" },
-      { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-      { op: "local.get", index: 2 },
+      ...stopUnlessKnown(2),
       { op: "i32.const", value: status.present },
       { op: "i32.eq" },
     ],

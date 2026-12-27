@@ -88,21 +88,17 @@ describe("unary minus static resolution (#374)", () => {
 
 describe("named function expression reassignment (#374)", () => {
   it("name binding is read-only inside function body", async () => {
-    // Can't use assertEquivalent because TS compiles to strict mode (const)
-    // which throws on assignment. In Wasm/sloppy mode, assignment is silently ignored.
-    // Instead, directly test that wasm produces the expected result.
-    const { compileToWasm } = await import("./helpers.js");
-    const exports = await compileToWasm(`
-      export function test(): number {
+    // Module code is strict, so the assignment throws.
+    await assertEquivalent(
+      `export function test(): string {
         var f = function g(): number {
           (g as any) = 5;
-          return typeof g === "function" ? 1 : 0;
+          return 1;
         };
-        return f();
-      }
-    `);
-    // g should still be the function (assignment silently ignored), so typeof g === "function" → 1
-    const { expect } = await import("vitest");
-    expect(exports["test"]!()).toBe(1);
+        try { f(); } catch (e: any) { return e.name; }
+        return "no error";
+      }`,
+      [{ fn: "test", args: [] }],
+    );
   });
 });

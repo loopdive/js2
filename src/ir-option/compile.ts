@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8980) The package's way into the Prepared whole-program path: `compile` without `ir: false`.
+ * (#8980) The package's way into the Prepared whole-program path, behind `compile`.
  *
  * That path compiles JavaScript and exports number functions. So TypeScript loses its types here, after the checker has
  * read what the exports take and return, and the value bridge (`value-bridge-handles.ts`) carries everything else.
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
+import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
@@ -21,7 +22,7 @@ import {
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
-import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
+import { type BridgedExport, callableExports, isIdentifierName } from "../value-bridge-exports.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
@@ -36,7 +37,9 @@ import { failResult, generateDts } from "../compiler/output.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { type CommandLibraries, programNeeds } from "./program-needs.js";
-import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
+import { forwardedOptions, OLDER_COMPILER, type Lack, refusedOptions, unsupported } from "./options.js";
+import { requestedOptimization } from "../optimize.js";
+import { optimizedLibrary } from "./compiled-library-store.js";
 import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
@@ -99,9 +102,9 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
 }
 
 /**
- * TypeScript's errors in the sources `judged` names, those of types only with `checkTypes` (#9870), as the legacy
- * compiler grades them. A name that only the checker misses is none: `setImmediate` is Node's, but here, and the
- * `libraries` of a command bring `process` and WebGPU.
+ * TypeScript's errors in the sources `judged` names, those of types only with `checkTypes` (#9870), as a compile grades
+ * them. A name that only the checker misses is none: `setImmediate` is Node's, but here, and the `libraries` of a
+ * command bring `process` and WebGPU.
  */
 function checkerErrors(
   { diagnostics, syntacticDiagnostics, checker }: MultiTypedAST,
@@ -117,13 +120,18 @@ function checkerErrors(
   return (checkTypes ? diagnostics : syntacticDiagnostics)
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && judged(file))
     .filter((diagnostic) => !isServed(diagnostic))
-    .map((diagnostic) => ({
-      ...placeIn(diagnostic.file!, diagnostic.start ?? 0),
-      message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
-      severity: diagnosticSeverity(diagnostic, checker),
-      code: diagnostic.code,
-    }));
+    .map((diagnostic) => errorOf(diagnostic, diagnosticSeverity(diagnostic, checker)));
 }
+
+const errorOf = (
+  { file, start = 0, messageText, code }: ts.Diagnostic,
+  severity: CompileError["severity"],
+): CompileError => ({
+  ...placeIn(file!, start),
+  message: ts.flattenDiagnosticMessageText(messageText, "\n"),
+  severity,
+  code,
+});
 
 /** Whether the checker found `error` in the JavaScript form of a TypeScript source, whose own types it has judged. */
 const judgesLostTypes = ({ code, file }: CompileError): boolean =>
@@ -133,9 +141,9 @@ const judgesLostTypes = ({ code, file }: CompileError): boolean =>
 const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
 
 /**
- * (#9363) The errors of a program that is no JavaScript, or undefined. The gates are the legacy compiler's: the syntax
- * of each TypeScript source and of a lone JavaScript text, and with `checkTypes` (#9870) TypeScript's types. JavaScript
- * in a graph of files is tolerated: a CommonJS file there may return at its top level.
+ * (#9363) The errors of a program that is no JavaScript, or undefined. The gates: the syntax of each TypeScript source
+ * and of a lone JavaScript text, and with `checkTypes` (#9870) TypeScript's types. JavaScript in a graph of files is
+ * tolerated: a CommonJS file there may return at its top level.
  */
 function sourceErrors(
   ast: MultiTypedAST,
@@ -217,7 +225,9 @@ function programLacks(
 ): Lack[] {
   const functions = hasBridge(options) ? lost.filter((symbol) => isFunction(symbol, ast)) : [];
   const exports = functions.map((symbol) => ({
-    what: `the export '${symbol.name}', which takes or returns more than data,`,
+    what: isIdentifierName(symbol.name)
+      ? `the export '${symbol.name}', which takes or returns more than data,`
+      : `the export name '${symbol.name}', which is no identifier,`,
     at: declarationOf(symbol, ast),
   }));
   return [...programNeeds(ast, joined, libraries), ...exports];
@@ -279,7 +289,7 @@ function unsupportedWarnings(result: CompileResult, entry: string): CompileError
   return (requiredPreparedUnsupportedCode(result) ?? [])
     .filter(({ kind }) => kind === "code")
     .map(({ file = entry, line = 1, column = 1, reason }) => ({
-      message: `This code throws an error when it is reached: the IR path does not support it (${reason}). ${LEGACY}`,
+      message: `This code throws an error when it is reached: js2 does not support it (${reason}). ${OLDER_COMPILER}`,
       line,
       column,
       severity: "warning",
@@ -353,6 +363,18 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
   return JSON.stringify(map);
 }
 
+const WHOLE_ANYWAY =
+  "This program is one file: it needs none of js2's compiled libraries, or cannot be on one (docs/cli.md, --library-link).";
+
+/** The library beside a program, optimized as the program is. */
+async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {
+  const requested = requestedOptimization(options);
+  if (!requested || !result.success || !result.libraryModule) return result;
+  const { library, warning } = await optimizedLibrary(result.libraryModule, requested);
+  if (warning) result.errors.push({ message: `Library: ${warning}`, line: 0, column: 0, severity: "warning" });
+  return { ...result, libraryModule: library };
+}
+
 /**
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
  * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
@@ -380,10 +402,13 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
   }
   const isCommand = isWasiCommand(options);
+  const nodeLacks: Lack[] = [];
   const program = await withNodeModules(python.program, {
+    unsupported: (what, at) => nodeLacks.push({ what, at }),
     isForNode: options.platform === "node",
     provided: isCommand ? providedModule : undefined,
   });
+  if (nodeLacks.length) return failResult(lackRows(nodeLacks));
   const duplicate = duplicateSource(program.files);
   if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
   const ast = analyzeMultiSource(
@@ -404,6 +429,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   };
   const refusal = sourceErrors(ast, program, options, libraries);
   if (refusal) return failResult(refusal.map(undefine));
+  const stores = planFixedWidthTypes(ast.checker, ast.sourceFiles.filter(isTypeScriptSource));
+  if (stores.refusals.length > 0)
+    return failResult(stores.refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));
 
   const targets = programExports(ast, options);
   const callsMain = isCommand && startsWithMain(ast);
@@ -419,7 +447,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const joined = { page: page?.globals, library: provides };
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
   if (lacks.length > 0) return failResult(lackRows(lacks));
-  const plain = javaScriptProgram(program.files, program.entry, ast, program.resolutions);
+  const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, program.resolutions);
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
   if (webgpu) joinWebgpu(javaScript, webgpu);
@@ -459,13 +487,21 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, and
-  // leaves a program neither the host's strings nor a source map.
-  const { freezeBuiltIns = false, guardKeys = false, hideTime = false, jsStringBuiltins = false } = options;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, no
+  // text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
+  const { freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap, libraryLink } = options;
   const isOther =
-    library !== undefined || freezeBuiltIns || guardKeys || hideTime || jsStringBuiltins || !!options.sourceMap;
+    [library, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
+    options.regExpLink === "separate";
   const usesHost = isCommand || page !== undefined || options.target === "linear";
-  const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
+  const { result, warnings: libraryWarnings } = await compileOnStoredImage(
+    ast,
+    isOther || usesHost,
+    libraryLink,
+    compileWith,
+  );
+  const isWhole = libraryLink === "dynamic" && result.success && !result.libraryModule;
+  const wholeWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
   const present = (result: CompileResult): CompileResult => ({
@@ -476,12 +512,12 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       ...lost.map((symbol) => ({
         ...entryRow(
           program.entry,
-          `The IR path does not export '${symbol.name}', only functions that carry data. ${LEGACY}`,
+          `js2 does not export '${symbol.name}', only functions that carry data. ${OLDER_COMPILER}`,
           "warning",
         ),
         ...placeOf(declarationOf(symbol, ast)),
       })),
-      ...libraryWarnings.map(undefine),
+      ...[...libraryWarnings, ...wholeWarnings].map(undefine),
       // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
       ...result.errors
         .filter(({ code }) => !result.success || code === undefined)
@@ -499,7 +535,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   });
-  const compiled = await applyOptimize(present(result), options, ast.entryFile);
+  const compiled = await withOptimizedLibrary(await applyOptimize(present(result), options, ast.entryFile), options);
   if (!options.besideLinear || !compiled.success) return compiled;
   const linearOptions: CompileOptions = { ...options, target: "linear", besideLinear: false };
   const shared = linearResult(result);

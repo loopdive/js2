@@ -6,7 +6,7 @@
 // by name until A4) and the program compiles. Every consumer below runs on the plan the real relation produces.
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource, analyzeSource } from "../src/checker/index.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import {
   literalDynamicCodeFileName,
   literalDynamicCodeTexts,

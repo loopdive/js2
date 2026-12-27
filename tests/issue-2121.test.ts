@@ -19,7 +19,7 @@ import { instantiateWithRuntime, compile } from "./equivalence/standalone-helper
 // ReferenceError was thrown — the compiled error model carries a real
 // ReferenceError instance, observable via the in-language `instanceof`.
 async function run(src: string, fn: string): Promise<number | string> {
-  const r = await compile(src, { fileName: "test.ts", skipDiagnostics: true });
+  const r = await compile(src, { fileName: "test.ts" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const instance = await instantiateWithRuntime(r);
   return (instance.exports as Record<string, () => number | string>)[fn]!();

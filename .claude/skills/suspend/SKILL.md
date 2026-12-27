@@ -54,8 +54,7 @@ For each lane (running agents AND merged-but-unshipped lanes), append to
 - **Verified so far** (runs the AGENT executed, with numbers): <...>
 - **NOT yet verified / next steps in order**: <...>
 - **Traps for the resumer**: <base predates waves X/Y — do not rebase, the
-  lead reconciles at merge; tier-sensitive pins need
-  `build-runtime-eval-provider.mjs --refusal-only`; etc.>
+  lead reconciles at merge; etc.>
 ```
 
 The frontmatter keeps its real status (`in-progress`, never `done` for

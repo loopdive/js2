@@ -13,7 +13,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
 import { resolveWasmOptPath } from "../src/wasm-opt-path.js";
@@ -75,6 +75,17 @@ describe.skipIf(process.platform === "win32")("#9368 which wasm-opt runs", () =>
     const path = resolveWasmOptPath();
     if (hasNative) expect(path).toContain(platform);
     else expect(path).toBe(join(bin, "wasm-opt"));
+  });
+
+  it("the one beside js2 when nothing is on PATH and beside the program (#9826)", () => {
+    symlinkSync(process.execPath, join(directory, "node")); // binaryen's program is a script for it
+    process.env.PATH = directory;
+    const elsewhere = vi.spyOn(process, "cwd").mockReturnValue(directory);
+    try {
+      expect(resolveWasmOptPath()).toContain(join("node_modules", hasNative ? platform : "binaryen"));
+    } finally {
+      elsewhere.mockRestore();
+    }
   });
 });
 

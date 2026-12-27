@@ -20,7 +20,7 @@ const PREPARED_TARGETS = new Set(["standalone", "wasi", "linear"]);
 const backendOf = (target) => (target === "linear" ? "linear" : "wasmgc");
 
 /** Capture exact demand before any caller option copying/getter evaluation. */
-export function capturePreparedJobRequest(options, targetOverride) {
+export function capturePreparedJobRequest(options) {
   if (options === undefined) return undefined;
   if (options === null || typeof options !== "object") fail("options must be an object");
   const request = data(options, "wholeProgram");
@@ -39,7 +39,7 @@ export function capturePreparedJobRequest(options, targetOverride) {
     fields.version.value !== 1
   )
     fail("unknown request shape/version");
-  const target = targetOverride !== undefined ? targetOverride : data(options, "target");
+  const target = data(options, "target");
   const backend = backendOf(target);
   const selectedBackend = data(options, "backend");
   if (selectedBackend !== undefined && selectedBackend !== backend) fail("backend contradicts the target");
@@ -69,88 +69,15 @@ const importableFixtures = (fixtures) =>
   Object.fromEntries(Object.entries(fixtures ?? {}).filter(([, source]) => source !== null));
 
 /**
- * The worker's one compile-refusal rule, for both lanes: an unsuccessful result or an error-severity diagnostic.
+ * The worker's one compile-refusal rule: an unsuccessful result or an error-severity diagnostic.
  * A warning, such as a TypeScript error the compiler tolerates in JS input, does not refuse a compile.
  */
 export function compileResultHasErrors(result) {
   return !result.success || result.errors.some((error) => error.severity === "error");
 }
 
-export function refusePreparedArtifactPaths(request, wasmPath, metaPath) {
-  if (request && (wasmPath !== undefined || metaPath !== undefined))
-    fail("strict artifact cache paths are unavailable; no legacy artifact read/write");
-}
-
 function hash(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
-}
-
-/** Called only with the worker's own namespace import and SAME actual successful result. */
-export function observePreparedJobResult(compiler, result, request, source, jobId, workerPid) {
-  if (typeof compiler.requiredPreparedEmission !== "function") fail("compiler bundle lacks actual emission reporter");
-  const emitted = compiler.requiredPreparedEmission(result);
-  if (!emitted) fail("result is not an actual required Prepared emission");
-  if (emitted.requestedTarget !== request.target || emitted.backend !== request.backend)
-    fail("actual emission profile differs");
-  if (result.success !== true || !(result.binary instanceof Uint8Array) || result.binary.byteLength === 0)
-    fail("actual successful binary missing");
-  if (
-    !Number.isSafeInteger(jobId) ||
-    jobId < 0 ||
-    !Number.isSafeInteger(workerPid) ||
-    workerPid <= 0 ||
-    typeof source !== "string"
-  )
-    fail("job/source/process association missing");
-  return Object.freeze({
-    schema: "test262-prepared-compile-report-v1",
-    requestVersion: 1,
-    jobId,
-    workerPid,
-    backend: emitted.backend,
-    target: emitted.requestedTarget,
-    sourceSha256: hash(source),
-    binarySha256: hash(result.binary),
-    binaryBytes: result.binary.byteLength,
-  });
-}
-
-/** Reporting validation, never proof that a caller-shaped packet is a compiler owner. */
-export function validatePreparedJobResponse(message, request, source, jobId, workerPid) {
-  if (!Number.isSafeInteger(jobId) || jobId < 0 || !Number.isSafeInteger(workerPid) || workerPid <= 0)
-    fail("expected job/process association missing");
-  const report = data(message, "preparedReport");
-  if (report === null || typeof report !== "object") fail("actual report missing");
-  const keys = [
-    "schema",
-    "requestVersion",
-    "jobId",
-    "workerPid",
-    "backend",
-    "target",
-    "sourceSha256",
-    "binarySha256",
-    "binaryBytes",
-  ];
-  if (Reflect.ownKeys(report).length !== keys.length) fail("unexpected report fields");
-  const values = Object.fromEntries(keys.map((key) => [key, data(report, key)]));
-  const binary = data(message, "binary");
-  if (
-    data(message, "ok") !== true ||
-    data(message, "id") !== jobId ||
-    values.schema !== "test262-prepared-compile-report-v1" ||
-    values.requestVersion !== 1 ||
-    values.jobId !== jobId ||
-    values.workerPid !== workerPid ||
-    values.backend !== request.backend ||
-    values.target !== request.target ||
-    values.sourceSha256 !== hash(source) ||
-    !(binary instanceof Uint8Array) ||
-    binary.byteLength === 0 ||
-    values.binaryBytes !== binary.byteLength ||
-    values.binarySha256 !== hash(binary)
-  )
-    fail("job/profile/source/binary report mismatch");
 }
 
 /** The size of a module without sections. */
@@ -283,7 +210,6 @@ export function capturePreparedFrontendJobExpectation(job) {
     isRuntimeNegative: data(job, "isRuntimeNegative"),
     negativePhase: data(job, "negativePhase"),
     expectedErrorType: data(job, "expectedErrorType"),
-    originalHarness: data(job, "originalHarness"),
     entryFile: data(job, "entryFile"),
     requiresEntrySelfImportGraph: data(job, "requiresEntrySelfImportGraph"),
     fixtureFiles: fixtures,
@@ -359,10 +285,12 @@ function frontendExpectedSources(expectation, source) {
   const graph =
     fixtures !== undefined &&
     (Reflect.ownKeys(fixtures).length > 0 || data(expectation, "requiresEntrySelfImportGraph") === true);
-  if (graph && (data(expectation, "originalHarness") !== true || typeof entryFile !== "string"))
-    fail("active frontend fixture entry missing");
-  const entry = entryFile ?? (data(expectation, "originalHarness") === true ? "test.js" : "test.ts");
-  const files = [...Object.entries(importable), ...(graph ? Object.entries(fixtures) : []), [entry, source]];
+  if (graph && typeof entryFile !== "string") fail("active frontend fixture entry missing");
+  const files = [
+    ...Object.entries(importable),
+    ...(graph ? Object.entries(fixtures) : []),
+    [entryFile ?? "test.js", source],
+  ];
   return frontendSources(files.map(([file, text]) => ({ file, text })));
 }
 
@@ -444,7 +372,6 @@ export function validatePreparedFrontendJobResponse(message, request, source, jo
     data(message, "id") !== jobId ||
     data(message, "status") !== "pass" ||
     data(message, "preparedExecutionReport") !== undefined ||
-    data(message, "preparedReport") !== undefined ||
     data(message, "runtimeNegativePass") === true ||
     data(message, "binary") !== undefined
   )

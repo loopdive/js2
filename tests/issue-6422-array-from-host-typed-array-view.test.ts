@@ -183,7 +183,6 @@ function hostLane(): Promise<{ exports: Exports; wat: string }> {
       skipSemanticDiagnostics: true,
       target: "standalone",
       platform: "web",
-      experimentalIR: true,
       emitWat: true,
       deferTopLevelInit: true,
     });
@@ -247,8 +246,7 @@ describe("#6422 Array.from over a buffer-backed typed-array view", () => {
     expect(Number(await exports.pArrayFromCompiledTa())).toBe(4);
   });
 
-  // (#8116) Passed on the gc target, fails on standalone: expected to fail until the gap is closed.
-  it.fails("still drains a HOST typed array arriving through an any parameter", async () => {
+  it("still drains a HOST typed array arriving through an any parameter", async () => {
     const { exports } = await hostLane();
     expect(Number(await exports.pArrayFromHostTa(new Uint8Array([9, 9])))).toBe(2);
   });

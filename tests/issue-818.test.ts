@@ -1,27 +1,12 @@
-/**
- * Issue #818: Internal error "fctx is not defined" during compilation.
- *
- * buildClosureCallInstrs in array-methods.ts referenced `fctx` (FunctionContext)
- * without having it as a parameter. This caused a ReferenceError when compiling
- * array methods (forEach, filter, map, find, etc.) with closure callbacks that
- * needed type coercion for their parameters.
- */
-import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// #818: the callbacks of array methods, with parameters of a number type.
+import { describe, expect, it } from "vitest";
+import { js2Exports } from "./helpers/both-answers.js";
 
-async function compileAndRun(src: string): Promise<number> {
-  const result = await compile(src, { fileName: "test.ts" });
-  if (!result.success) {
-    throw new Error(`Compile error: ${result.errors.map((e) => e.message).join("; ")}`);
-  }
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return (instance.exports as any).test();
-}
+const compileAndRun = async (source: string) => (await js2Exports(source, { fileName: "test.ts" })).test!();
 
-describe("Issue #818: fctx is not defined in array closure callbacks", () => {
-  it("forEach with closure callback compiles without error", async () => {
+describe("#818 callbacks of array methods", () => {
+  it("forEach with closure callback", async () => {
     const src = `
 export function test(): f64 {
   var sum: f64 = 0;
@@ -33,7 +18,7 @@ export function test(): f64 {
     expect(await compileAndRun(src)).toBe(60);
   });
 
-  it("filter with closure callback compiles without error", async () => {
+  it("filter with closure callback", async () => {
     const src = `
 export function test(): f64 {
   var result = [1, 2, 3, 4, 5].filter((v: f64) => v > 3);
@@ -42,7 +27,7 @@ export function test(): f64 {
     expect(await compileAndRun(src)).toBe(2);
   });
 
-  it("map with closure callback compiles without error", async () => {
+  it("map with closure callback", async () => {
     const src = `
 export function test(): f64 {
   var result = [1, 2, 3].map((v: f64) => v * 2);
@@ -51,7 +36,7 @@ export function test(): f64 {
     expect(await compileAndRun(src)).toBe(12);
   });
 
-  it("forEach with captured variable compiles without error", async () => {
+  it("forEach with captured variable", async () => {
     const src = `
 export function test(): f64 {
   var count: f64 = 0;
@@ -64,7 +49,7 @@ export function test(): f64 {
     expect(await compileAndRun(src)).toBe(3);
   });
 
-  it("find with closure callback compiles without error", async () => {
+  it("find with closure callback", async () => {
     const src = `
 export function test(): f64 {
   var result = [10, 20, 30].find((v: f64) => v > 15);
@@ -73,7 +58,7 @@ export function test(): f64 {
     expect(await compileAndRun(src)).toBe(20);
   });
 
-  it("some with closure callback compiles without error", async () => {
+  it("some with closure callback", async () => {
     const src = `
 export function test(): f64 {
   var result = [1, 2, 3].some((v: f64) => v > 2);
@@ -83,7 +68,7 @@ export function test(): f64 {
     expect(await compileAndRun(src)).toBe(1);
   });
 
-  it("every with closure callback compiles without error", async () => {
+  it("every with closure callback", async () => {
     const src = `
 export function test(): f64 {
   var result = [1, 2, 3].every((v: f64) => v > 0);

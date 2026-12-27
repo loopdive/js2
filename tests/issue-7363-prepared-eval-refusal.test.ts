@@ -31,7 +31,6 @@ const options = {
 } as Test262CompileOptions;
 
 const INVARIANT = "certified global eval lost an owning predicate";
-const refusal = (owner: string) => `ir/from-ast: eval statement has no eval provider in ${owner}`;
 const ordinaryCall = (owner: string) => `ir/from-ast: direct call to "eval" has no exact AST-site plan in ${owner}`;
 const EARLY_READ = "script var 'eval' binds the global's existing eval, which this path does not read through it";
 /** The call lowers as a call of the binding, (#9577) a run-time abort without a function value: the program compiles with no literal eval source. */
