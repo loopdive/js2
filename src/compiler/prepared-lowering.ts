@@ -25,8 +25,9 @@ import { buildLimits } from "../shared/contracts/build-preference.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
-import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
-import { packModule, type PackedStorage } from "../wasm/physical/packed-code.js";
+import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
+import { type Packed, packModule, type PackedStorage, unpackModule } from "../wasm/physical/packed-code.js";
+import { toGcModule } from "../wasm/physical/packed-gc-form.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
@@ -115,19 +116,17 @@ export function lowerPreparedProgram(
   if (separate && (command || library || relocatableObject || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
   const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
-  const lower = (neutral: NeutralProgram, start?: StartModule): FinishedModule => {
-    const keepsPositions = options.sourceMap === true;
-    if (backend === "linear") {
-      const reserved = command ? hostAreaEnd(neutral) : undefined;
-      const lowered = lowerToLinearMemory(neutral, { start, keepsPositions, reserved, nestedCalls });
-      return contractPosition(lowered, UNITS_ADDRESS) === undefined
-        ? lowered
-        : withTextMemory(gcProgram(unpacked(lowered)));
-    }
-    const complete = encodableProgram(neutral);
-    // A program on a library is read as instructions next.
-    if (library) return complete;
-    const code = packModule(complete, keepsPositions);
+  const keepsPositions = options.sourceMap === true;
+  const lowerToLinear = (neutral: NeutralProgram, start?: StartModule): FinishedModule => {
+    const reserved = command ? hostAreaEnd(neutral) : undefined;
+    const lowered = lowerToLinearMemory(neutral, { start, keepsPositions, reserved, nestedCalls });
+    return contractPosition(lowered, UNITS_ADDRESS) === undefined
+      ? lowered
+      : withTextMemory(gcProgram(unpacked(lowered)));
+  };
+  const lowerToGc = (neutral: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
+    const code = toGcModule(neutral);
+    if (library) return code;
     const lowered = start ? evaluateStartup(code, start) : code;
     // Another module that is joined with this one has data of its own, or none.
     return relocatableObject || separate ? lowered : withStoredTexts(lowered, lowered !== code);
@@ -135,8 +134,12 @@ export function lowerPreparedProgram(
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
-  const finish = (passed: NeutralProgram, start?: StartModule): FinishedModule =>
-    optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
+  const finish = (passed: NeutralProgram, start?: StartModule): FinishedModule => {
+    const pack = (neutral: NeutralProgram) => packModule(neutral, keepsPositions, "neutral");
+    if (!optimizes) return backend === "linear" ? lowerToLinear(passed) : lowerToGc(pack(passed));
+    const shared = shareLocals(pack(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed));
+    return backend === "linear" ? lowerToLinear(unpackModule(shared), start) : lowerToGc(shared, start);
+  };
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
     // Here the library is lowered too, but its passes and an early start would be made again for each program.

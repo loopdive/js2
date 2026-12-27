@@ -5,7 +5,6 @@ import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.j
 import { readIdentityComparison } from "../src/backend/wasmgc/program/receiver-paths.js";
 import { emitWat } from "../src/emit/wat.js";
 import { forgetCode } from "../src/wasm/physical/code-columns.js";
-import { encodableProgram, gcProgram } from "../src/wasm/physical/neutral-to-gc.js";
 import type { ValType } from "../src/ir/types.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { buildNativeWtf16LiteralInitializer } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
@@ -20,6 +19,7 @@ import { buildBooleanBoxInitializer, buildBoxBooleanBody } from "../src/runtime/
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
 import { runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { inGcForm } from "./helpers/gc-module.js";
 
 const ext: ValType = { kind: "externref" },
   any: ValType = { kind: "anyref" },
@@ -58,7 +58,7 @@ it("keeps a native reference across global storage, removing both conversions wh
   expect(read(base)).toBe(-42);
   expect(read(projected)).toBe(-42);
   expect(projected.globals[0]!.type).toEqual(any);
-  expect(emitWat(gcProgram(encodableProgram(projected)))).toContain("(ref.null eq)");
+  expect(emitWat(inGcForm(projected))).toContain("(ref.null eq)");
   expect(projected.functions[0]!.body).toHaveLength(base.functions[0]!.body.length - 2);
   expect(base.globals[0]!.type).toEqual(ext);
 });
@@ -332,7 +332,7 @@ it("accepts null but rejects foreign anyrefs before comparing an object witness"
     if (name) m.exports.push({ name, desc: { kind: "func", index } });
   }
   expect(projectClosedEqref(m)).toBe(m);
-  expect(emitWat(gcProgram(encodableProgram(m)))).toContain("ref.test (ref null eq)");
+  expect(emitWat(inGcForm(m))).toContain("ref.test (ref null eq)");
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(m)));
   const make = exports.make as () => unknown;
   const object = make();

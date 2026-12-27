@@ -10,8 +10,10 @@ import type { NeutralInstr } from "../../src/wasm/model/neutral-instructions.js"
 import type { RecordRole } from "../../src/wasm/model/record-roles.js";
 import { forgetCode } from "../../src/wasm/physical/code-columns.js";
 import { neutralProgram } from "../../src/wasm/physical/neutral-program.js";
-import { encodableProgram, gcProgram } from "../../src/wasm/physical/neutral-to-gc.js";
+import { packModule } from "../../src/wasm/physical/packed-code.js";
+import { toGcModule } from "../../src/wasm/physical/packed-gc-form.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
+import { inGcForm } from "./gc-module.js";
 
 export const BACKENDS = ["wasmgc", "linear"] as const;
 export type Backend = (typeof BACKENDS)[number];
@@ -34,7 +36,8 @@ export function withNewBodies(mod: NeutralModule): NeutralModule {
   forgetCode();
   return { ...mod, functions: mod.functions.map((fn) => ({ ...fn, body: [...fn.body] })) };
 }
-export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(encodableProgram(program));
+export const emitGc = (program: NeutralModule): Uint8Array =>
+  emitBinary(toGcModule(packModule(program, false, "neutral")));
 
 /** The module a backend makes of the program `build` writes into a ledger. */
 export function lower(backend: Backend, build: (tx: PhysicalModuleReservations) => void) {
@@ -44,7 +47,7 @@ export function lower(backend: Backend, build: (tx: PhysicalModuleReservations) 
   tx.seal();
   widenNonDefaultableTypes(module);
   const program = neutralProgram(module);
-  return backend === "linear" ? lowerToLinearMemory(program) : gcProgram(encodableProgram(program));
+  return backend === "linear" ? lowerToLinearMemory(program) : inGcForm(program);
 }
 /** The exports of the same module. */
 export function run(backend: Backend, build: (tx: PhysicalModuleReservations) => void): Exports {

@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 import { type Instr, SOURCE_POS } from "../src/wasm/model/instructions.js";
 import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
 import { opNumber } from "../src/wasm/physical/operation-numbers.js";
-import { PackedCode } from "../src/wasm/physical/packed-code.js";
+import { type CodeForm, PackedCode } from "../src/wasm/physical/packed-code.js";
 
 const at = (line: number) => ({ file: "a.js", line, column: 0 });
-const packedOnce = (body: LoweredInstr[]) => {
-  const code = new PackedCode(true, 1);
+const packedOnce = (body: LoweredInstr[], form: CodeForm = "gc") => {
+  const code = new PackedCode(true, form, 1);
   const list = code.pack(body);
   return { code, list, read: () => code.unpack(list, new Map()) };
 };
@@ -34,6 +34,36 @@ describe("#10007 code in columns", () => {
     expect(packedOnce([{ op: "record.get", type: 7, field: 2 }, { op: "object.null" }]).read()).toEqual([
       { op: "struct.get", typeIdx: 7, fieldIdx: 2 },
       { op: "ref.null", typeIdx: -18 },
+    ]);
+  });
+
+  it("(#10030) keeps what a program knows about its operations until they are GC instructions", () => {
+    const body: LoweredInstr[] = [
+      { op: "record.new", type: 7, isTemporary: true },
+      { op: "record.new", type: 7, sourceClosure: { target: 3 } },
+      { op: "object.as", type: 7, nullable: true, proven: true },
+      { op: "object.as", type: 7 },
+      { op: "object.null" },
+      { op: "sequence.get", type: 8, inBounds: true },
+      { op: "call", funcIdx: 1, keptByArgument: true },
+      { op: "call", funcIdx: 1, sharedMethodArity: 2 },
+      { op: "local.set", index: 4, nativeInvocationResult: true },
+      { op: "return", properTail: true },
+    ];
+    const { code, read } = packedOnce(body, "neutral");
+    expect(read()).toEqual(body);
+    code.toGcForm();
+    expect(read()).toEqual([
+      { op: "struct.new", typeIdx: 7 },
+      { op: "struct.new", typeIdx: 7 },
+      { op: "ref.cast_null", typeIdx: 7 },
+      { op: "ref.cast", typeIdx: 7 },
+      { op: "ref.null", typeIdx: -18 },
+      { op: "array.get", typeIdx: 8 },
+      { op: "call", funcIdx: 1 },
+      { op: "call", funcIdx: 1 },
+      { op: "local.set", index: 4 },
+      { op: "return" },
     ]);
   });
 

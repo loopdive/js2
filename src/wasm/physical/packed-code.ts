@@ -1,61 +1,103 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#10007) The code of a finished module as columns of 32-bit words, in GC instructions. A row is one instruction and a
-// list is one buffer of them. A step that changes a list writes its new rows behind the others and keeps its number, so
-// what holds the list does not change.
+// (#10007) The code of a module as columns of 32-bit words. A row is one instruction and a list is one buffer of them.
+// The rows name object operations, which every backend lowers in its own way, until `toGcForm` makes them GC
+// instructions. A step that changes a list writes its new rows behind the others and keeps its number, so what holds the
+// list does not change.
 //
 // `code-columns.ts` only describes object operations that stay instruction objects, for the passes before. This is the
 // code itself: it takes over those passes one by one, from the last to the first (#9963).
 
 import { claimWords, withRoomFor, withRows } from "../../shared/contracts/word-memory.js";
-import { isStructured, type Operand, operandsOf } from "../model/instruction-operands.js";
-import { replaceChildren, walkChildren } from "../model/instruction-walk.js";
+import { isStructured, type OperandKind, operandsOf } from "../model/instruction-operands.js";
+import { nests, replaceChildren, walkChildren } from "../model/instruction-walk.js";
 import { type Instr, SOURCE_POS, type SourcePos } from "../model/instructions.js";
 import type { WasmFunction } from "../model/module-records.js";
 import type { LoweredInstr } from "../model/neutral-instructions.js";
+import { isVaried, neutralOperandsOf } from "../model/neutral-operands.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { GC_FORMS, gcInstruction } from "./neutral-to-gc.js";
-import { opNumber } from "./operation-numbers.js";
+import { opName, opNumber } from "./operation-numbers.js";
 
 /** The number of an instruction that its row does not hold: `first` is its place in `kept`. */
 const KEPT = -1;
 
 const NO_LISTS: readonly number[] = [];
 
-/** What the row of an operation holds. `fields`: where the instruction, which can be an object operation, has it. */
+/** Whether rows name object operations as such, or as the GC instructions that they are for WasmGC. */
+export type CodeForm = "neutral" | "gc";
+
+/** What the row of an operation holds. */
 interface Shape {
-  readonly op: Instr["op"];
+  readonly op: LoweredInstr["op"];
   readonly number: number;
-  readonly operands: readonly Operand[];
+  /** Where the instruction, which can be an object operation that is packed in GC form, has the operands. */
   readonly fields: readonly string[];
+  /** The kind of the operand that takes both halves of the row. */
+  readonly wide?: OperandKind;
+  /** Fields that are true or missing. They are bits of the second half. */
+  readonly marks: readonly string[];
+  /** Fields that no row can hold. */
+  readonly apart: readonly string[];
+  /** The number of the GC instruction with the same operands, or nothing where they decide which one it is. */
+  readonly gc: number | undefined;
 }
-const shapes = new Map<string, Shape>();
-const shapeOfNumber: Shape[] = [];
+const NO_FIELDS: readonly string[] = [];
+/** Operands that take both halves of a row. */
+const WIDE = new Set<OperandKind | undefined>(["i64", "f32", "f64"]);
+
+/** The shapes of one form, by operation and by number. */
+class Shapes {
+  readonly #ofOp = new Map<string, Shape>();
+  readonly #ofNumber: Shape[] = [];
+  readonly #form: CodeForm;
+  constructor(form: CodeForm) {
+    this.#form = form;
+  }
+
+  of(op: LoweredInstr["op"]): Shape {
+    let shape = this.#ofOp.get(op);
+    if (!shape) this.#ofOp.set(op, (shape = this.#form === "gc" ? this.#gcShape(op) : this.#neutralShape(op)));
+    return shape;
+  }
+  at(number: number): Shape {
+    return (this.#ofNumber[number] ??= this.of(opName(number)));
+  }
+
+  #gcShape(op: LoweredInstr["op"]): Shape {
+    const form = GC_FORMS.get(op);
+    if (!form) return shapeOf(op);
+    const gc = shapeOf(form.op as Instr["op"]);
+    return { ...gc, fields: gc.fields.map((name) => form.fields[name]!) };
+  }
+  #neutralShape(op: LoweredInstr["op"]): Shape {
+    // The operands stand in the order of the GC form, so that `toGcForm` only has to rename the operation.
+    const formed = this.#gcShape(op);
+    const { fields = formed.fields, marks = NO_FIELDS, apart = NO_FIELDS } = neutralOperandsOf(op) ?? {};
+    return { ...formed, op, number: opNumber(op), fields, marks, apart, gc: isVaried(op) ? undefined : formed.number };
+  }
+}
+const SHAPES = { neutral: new Shapes("neutral"), gc: new Shapes("gc") };
 
 function shapeOf(op: LoweredInstr["op"]): Shape {
-  const known = shapes.get(op);
-  if (known) return known;
-  const form = GC_FORMS.get(op);
-  let shape: Shape;
-  if (form) {
-    const gc = shapeOf(form.op as Instr["op"]);
-    shape = { ...gc, fields: gc.fields.map((name) => form.fields[name]!) };
-  } else {
-    const [number, operands] = [opNumber(op), operandsOf(op)];
-    shape = { op: op as Instr["op"], number, operands, fields: operands.map(({ field }) => field) };
-    shapeOfNumber[number] = shape;
-  }
-  shapes.set(op, shape);
-  return shape;
+  const [number, operands] = [opNumber(op), operandsOf(op)];
+  const kind = operands[0]?.kind;
+  return {
+    op,
+    number,
+    gc: number,
+    fields: operands.map(({ field }) => field),
+    wide: WIDE.has(kind) ? kind : undefined,
+    marks: NO_FIELDS,
+    apart: NO_FIELDS,
+  };
 }
 
-/** Operands that take both halves of a row. */
-const WIDE = new Set<string>(["i64", "f32", "f64"]);
 const words = new DataView(new ArrayBuffer(8));
 const isWord = (value: unknown): value is number => typeof value === "number" && (value | 0) === value;
 
 export class PackedCode {
-  /** The `opNumber` of the GC operation, or `KEPT`. */
+  /** The `opNumber` of the operation, or `KEPT`. */
   op: Int32Array;
   /** The operands, or both halves of the only one. */
   first: Int32Array;
@@ -68,16 +110,20 @@ export class PackedCode {
   readonly #lists = new Map<readonly LoweredInstr[], number>();
   readonly #positions: (SourcePos | undefined)[] | undefined;
   #rows = 0;
+  #form: CodeForm;
+  #shapes: Shapes;
 
   /** `keepsPositions`: whether each row says where in the source it comes from. */
-  constructor(keepsPositions: boolean, room = 1 << 12) {
+  constructor(keepsPositions: boolean, form: CodeForm = "gc", room = 1 << 12) {
+    this.#form = form;
+    this.#shapes = SHAPES[form];
     this.#positions = keepsPositions ? [] : undefined;
     [this.op, this.first, this.second] = [claimWords(room), claimWords(room), claimWords(room)];
   }
 
   /** The same code without its positions, to change apart from this one. */
   copy(): PackedCode {
-    const copy = new PackedCode(false, 0);
+    const copy = new PackedCode(false, this.#form, 0);
     [copy.op, copy.first, copy.second] = withRows([this.op, this.first, this.second], this.op.length);
     [copy.#start, copy.#end] = [[...this.#start], [...this.#end]];
     [copy.#kept, copy.#nested] = [[...this.#kept], [...this.#nested]];
@@ -123,11 +169,10 @@ export class PackedCode {
 
   /**
    * Visits the rows of `list` and of what is nested in it, in the order of `walkInstructionDag`: a list that several
-   * instructions share once, and none that is in `seen`.
+   * instructions share once.
    */
-  walk(list: number, visit: (row: number) => void, seen: Set<number> = new Set()): void {
-    if (seen.has(list)) return;
-    seen.add(list);
+  walk(list: number, visit: (row: number) => void): void {
+    const seen = new Set([list]);
     /** The rest of the lists to visit, the next one last: a row and the end of its list. */
     const waiting = [this.start(list), this.end(list)];
     while (waiting.length) {
@@ -151,9 +196,16 @@ export class PackedCode {
 
   /** Empties every list that is neither in `roots` nor below them. A step over all lists would count what it names. */
   keepOnly(roots: Iterable<number>): void {
-    const seen = new Set<number>();
-    for (const list of roots) this.walk(list, () => {}, seen);
-    for (let list = 0; list < this.lists; list++) if (!seen.has(list)) this.#end[list] = this.start(list);
+    const isKept = new Uint8Array(this.lists);
+    const waiting = [...roots];
+    for (let list = waiting.pop(); list !== undefined; list = waiting.pop()) {
+      if (isKept[list]) continue;
+      isKept[list] = 1;
+      const end = this.end(list);
+      for (let row = this.start(list); row < end; row++)
+        if (this.op[row] === KEPT) waiting.push(...this.#nested[this.first[row]!]!);
+    }
+    for (let list = 0; list < this.lists; list++) if (!isKept[list]) this.#end[list] = this.start(list);
     // Another body that is packed later starts from its own instructions.
     this.#lists.clear();
   }
@@ -167,37 +219,46 @@ export class PackedCode {
 
   #write(row: number, instr: LoweredInstr, position = instr[SOURCE_POS]): void {
     if (this.#positions) this.#positions[row] = position;
-    const written = shapes.has(instr.op) || GC_FORMS.has(instr.op) ? instr : gcInstruction(instr);
-    if (!isStructured(written.op)) {
-      const shape = shapeOf(written.op);
+    const form = this.#form;
+    const written = form === "neutral" || GC_FORMS.has(instr.op) ? instr : gcInstruction(instr);
+    if (!nests(written) && !isStructured(written.op)) {
+      const shape = this.#shapes.of(written.op);
       if (this.#setOperands(row, shape, written)) {
         this.op[row] = shape.number;
         return;
       }
     }
-    const kept = gcInstruction(written);
+    const kept = form === "neutral" ? written : gcInstruction(written);
     const nested: number[] = [];
     walkChildren(kept, (child) => void nested.push(this.pack(child)));
+    this.#keep(row, kept, nested);
+  }
+
+  #keep(row: number, instr: LoweredInstr, nested: number[]): void {
     this.op[row] = KEPT;
-    this.first[row] = this.#kept.push(kept) - 1;
+    this.first[row] = this.#kept.push(instr) - 1;
     this.#nested.push(nested);
   }
 
-  /** Answers false for operands that no row can hold: a vector, or a number that is wrong, which the encoder reports. */
-  #setOperands(row: number, { operands, fields }: Shape, instr: LoweredInstr): boolean {
-    if (!operands.length) return true;
+  /**
+   * Answers false for what no row can hold: a vector, a missing or additional operand, or a number that is wrong, which
+   * the encoder reports.
+   */
+  #setOperands(row: number, { fields, wide, marks, apart }: Shape, instr: LoweredInstr): boolean {
+    if (!fields.length && !marks.length) return true;
     const values = instr as unknown as Record<string, unknown>;
-    const value = values[fields[0]!];
-    const { kind } = operands[0]!;
-    if (WIDE.has(kind)) {
-      if (kind === "i64") words.setBigInt64(0, value as bigint);
+    const value = fields.length ? values[fields[0]!] : 0;
+    if (wide) {
+      if (wide === "i64") words.setBigInt64(0, value as bigint);
       else words.setFloat64(0, value as number);
       this.first[row] = words.getInt32(0);
       this.second[row] = words.getInt32(4);
       return true;
     }
-    const second = operands.length > 1 ? values[fields[1]!] : 0;
+    let second = fields.length > 1 ? values[fields[1]!] : 0;
     if (!isWord(value) || !isWord(second)) return false;
+    for (const field of apart) if (values[field] !== undefined) return false;
+    for (let at = 0; at < marks.length; at++) if (values[marks[at]!]) second |= 1 << at;
     this.first[row] = value;
     this.second[row] = second;
     return true;
@@ -206,11 +267,11 @@ export class PackedCode {
   /** The operand of a row that is not kept. */
   operand(row: number, at: number): number | bigint {
     if (at) return this.second[row]!;
-    const { kind } = shapeOfNumber[this.op[row]!]!.operands[0]!;
-    if (!WIDE.has(kind)) return this.first[row]!;
+    const { wide } = this.#shapes.at(this.op[row]!);
+    if (!wide) return this.first[row]!;
     words.setInt32(0, this.first[row]!);
     words.setInt32(4, this.second[row]!);
-    return kind === "i64" ? words.getBigInt64(0) : words.getFloat64(0);
+    return wide === "i64" ? words.getBigInt64(0) : words.getFloat64(0);
   }
 
   /** Puts `code` in front of `list`. */
@@ -251,6 +312,49 @@ export class PackedCode {
     if (this.#positions) this.#positions[to] = this.#positions[from];
   }
 
+  /** A copy of `list` and of all that is nested in it, a shared list once, to change apart from them. */
+  copyOf(list: number, copies: Map<number, number> = new Map()): number {
+    const known = copies.get(list);
+    if (known !== undefined) return known;
+    const [from, to] = [this.start(list), this.end(list)];
+    const start = this.#claimRows(to - from);
+    const copy = this.#start.push(start) - 1;
+    this.#end.push(start + to - from);
+    copies.set(list, copy);
+    for (let row = from; row < to; row++) {
+      const at = start + row - from;
+      this.#copyRow(row, at);
+      const kept = this.kept(row);
+      if (kept)
+        this.#keep(
+          at,
+          kept.instr,
+          kept.nested.map((inner) => this.copyOf(inner, copies)),
+        );
+    }
+    return copy;
+  }
+
+  /** Makes a GC instruction of each object operation, and drops what only the steps before had to know. */
+  toGcForm(): void {
+    if (this.#form === "gc") return;
+    /** The rows whose operation depends on more than the one before. */
+    const others = new Map<number, LoweredInstr>();
+    for (let list = 0; list < this.lists; list++)
+      for (let row = this.start(list); row < this.end(list); row++) {
+        const kept = this.kept(row)?.instr;
+        if (kept) {
+          if (!isStructured(kept.op)) others.set(row, kept);
+          continue;
+        }
+        const { gc } = this.#shapes.at(this.op[row]!);
+        if (gc !== undefined) this.op[row] = gc;
+        else others.set(row, this.instruction(row));
+      }
+    [this.#form, this.#shapes] = ["gc", SHAPES.gc];
+    for (const [row, instr] of others) this.#write(row, instr, this.position(row));
+  }
+
   /** The instructions of `list` as objects, a shared list once. */
   unpack(list: number, unpacked: Map<number, Instr[]>): Instr[] {
     const known = unpacked.get(list);
@@ -274,9 +378,11 @@ export class PackedCode {
       let next = 0;
       instr = replaceChildren(kept.instr, () => this.unpack(kept.nested[next++]!, unpacked));
     } else {
-      const { op, operands } = shapeOfNumber[this.op[row]!]!;
-      const fields = operands.map(({ field }, at) => [field, this.operand(row, at)]);
-      instr = { op, ...Object.fromEntries(fields) } as unknown as Instr;
+      const { op, fields, marks } = this.#shapes.at(this.op[row]!);
+      const values: Record<string, unknown> = { op };
+      for (let at = 0; at < fields.length; at++) values[fields[at]!] = this.operand(row, at);
+      for (let at = 0; at < marks.length; at++) if (this.second[row]! & (1 << at)) values[marks[at]!] = true;
+      instr = values as unknown as Instr;
     }
     return (position === undefined ? instr : { ...instr, [SOURCE_POS]: position }) as Instr;
   }
@@ -284,7 +390,7 @@ export class PackedCode {
 
 /** A function whose body is a list of the module's `code`. */
 export type PackedFunction = Omit<WasmFunction, "body"> & { readonly list: number };
-/** A finished module with the bodies of its functions in columns. Constants are still instructions. */
+/** A module with the bodies of its functions in columns. Constants are still instructions. */
 export type Packed<M extends PhysicalModuleStorage<LoweredInstr>> = Omit<M, "functions"> & {
   readonly code: PackedCode;
   readonly functions: PackedFunction[];
@@ -299,8 +405,9 @@ export const packFunction = (code: PackedCode, { body, ...fn }: WasmFunction<Low
 export function packModule<M extends PhysicalModuleStorage<LoweredInstr>>(
   module: M,
   keepsPositions: boolean,
+  form: CodeForm = "gc",
 ): Packed<M> {
-  const code = new PackedCode(keepsPositions);
+  const code = new PackedCode(keepsPositions, form);
   return { ...module, code, functions: module.functions.map((fn) => packFunction(code, fn)) };
 }
 
