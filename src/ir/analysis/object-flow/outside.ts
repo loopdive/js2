@@ -30,9 +30,8 @@ import {
   canMeet,
   type Cell,
   INDEX,
-  isIndexName,
+  isIndex,
   type Key,
-  NUMBERED,
   SYMBOL,
 } from "./objects.js";
 import { AFTER_THE_FILE } from "./clock.js";
@@ -126,9 +125,9 @@ export class Outside {
   /** Whether anything but the file reads what the file stores as `key` of the object, which is a built-in one. */
   mayRead({ code }: AbstractObject, key: Key): boolean {
     this.#firstCall.read();
-    // The language finds an element of `Array.prototype` in the hole of an array, but none of a function.
-    const isElement = key === INDEX || key === NUMBERED || (typeof key === "string" && isIndexName(key));
-    return this.#isCalled || READ_BY_BUILT_INS.has(key) || (isElement && !code);
+    // The language finds an element of `Array.prototype` in the hole of an array. For one of a function, it has to get
+    // the function first, and `Conversions` knows which it gets.
+    return this.#isCalled || READ_BY_BUILT_INS.has(key) || (isIndex(key) && !code);
   }
 
   /** Code outside the file runs with these values, and with what the file adds to built-in objects. */

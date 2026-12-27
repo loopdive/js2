@@ -36,8 +36,9 @@ code outside the file. Octane's EarleyBoyer stores its pairs that way, which is 
   cell, and `entries` and `spelledKeys` hand on the key.
 - `canMeet` says whether two keys can mean one property. It takes the place of the comparisons in `Outside.sharedUnder` and
   of the tests for an index in `offers` and `read`.
-- `Outside.mayRead`: the language reads an element of `Array.prototype` by itself, for the hole of an array, but none of a
-  function. A read by `apply` or `Array.from` goes through the object's own cells.
+- `Outside.mayRead`: the language reads an element of `Array.prototype` by itself, for the hole of an array. One of a
+  function it reads only once it gets the function, as `join.call(f)` does: `Conversions` finds it there.
+- `i` can be undefined where the analysis does not say so, so the key also meets names that end in `undefined`.
 - Clean-up on the way: `gatherShared` listed the elements twice.
 
 ## Result (2026-12-27, on the branch of #10134)
@@ -47,5 +48,5 @@ An object that code stores under such a key of a function keeps its layout.
 Acceptance:
 
 1. `tests/issue-10154-keys-that-end-in-a-digit.test.ts`: three programs whose objects keep their layouts and that answer as
-   Node does, and 33 whose calls Node confirms.
+   Node does, a class with a method of such a name, and 38 whose calls Node confirms.
 2. The speed guard's programs keep their speed.
