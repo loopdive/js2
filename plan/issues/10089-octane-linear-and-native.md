@@ -22,7 +22,14 @@ related: [874, 9435, 9484, 10056]
 
 The website's benchmarks can show one target or all of them (#10056), but Octane is only measured for WasmGC.
 
+The first benchmark refresh with the native lane of #10056 (run 52104754084, 2026-12-27) also stopped: the guard against
+collapsed loops (#3898) refuses everything under 1 ns per operation, and the native programs of `array/map-filter` and
+`mixed/sieve` take 0.70 ns.
+
 ## Implementation Plan
+
+- Floors of their own for these two, and a lower one for `mixed/matrix-multiply` (0.21 ns). The work is real: every
+  result equals JavaScript's, and the time grows with the size of the input (measured with 1, 2 and 4 times the size).
 
 - `benchmarks/octane/run.mjs` gets the lanes `ir-linear` (the js2 worker with another target) and `native`
   (`worker-native.mjs`). The native lane turns the module of `ir-linear` into an executable with
@@ -32,6 +39,8 @@ The website's benchmarks can show one target or all of them (#10056), but Octane
 - `benchmark-lifecycle.mjs` tells the rows apart by program and target.
 - Quality criterion: a table of workers in `run.mjs` in place of conditions per lane, and one function for the figures
   of a row (`runFigures`).
+
+Tests: `tests/issue-9484-octane-history.test.ts`, `tests/benchmark-lifecycle.test.ts`, `tests/issue-3898.test.ts`.
 
 ## Result
 
