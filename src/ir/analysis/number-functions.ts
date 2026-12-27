@@ -36,6 +36,8 @@ const COMPUTING: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>([
   "br.label",
 ]);
 
+const BUFFER_ACCESSES: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>(["buffer.get", "buffer.set"]);
+
 /** What the backend brings along for `%`. */
 const COMPUTING_HELPERS: ReadonlySet<string | undefined> = new Set([FMOD_FN, FMOD_EARLY_MAGNITUDE_FN]);
 
@@ -57,6 +59,13 @@ export const calledBy = (instr: IrInstr): IrUnitId | undefined =>
 
 /** The answers of {@link numberFunctionsOf}. */
 export type NumberFunctions = (unitId: IrUnitId) => number | undefined;
+
+/** Whether `instr` may be in a pass of a loop that several threads run. For stores and jumps, their aim decides that. */
+export function mayBeInPass(instr: IrInstr, costOfCall: NumberFunctions): boolean {
+  const callee = calledBy(instr);
+  if (callee !== undefined) return costOfCall(callee) !== undefined;
+  return instr.kind === "vec.set" || BUFFER_ACCESSES.has(instr.kind) || onlyComputes(instr);
+}
 
 /** About how many simple instructions `instr` takes, without those in it. It calls only what computes a number. */
 export function costOf(instr: IrInstr, costOfCall: NumberFunctions): number {

@@ -18,8 +18,6 @@ import { boxed, emptyContent, numberOf } from "./sealed-values.js";
 
 /** What the lowering of the code around it supplies. */
 export interface ArraySource extends Pick<SealedCallSource, "value" | "callFunction"> {
-  /** An element or a length. */
-  lower(element: ts.Expression): IrValueId;
   /** The call or `new` as an ordinary one, whose length no vector has: it may be no length, or undefined, an element. */
   makeOrdinary(length: IrValueId): IrValueId;
 }
@@ -44,7 +42,7 @@ export function arrayToFill(
     return { value, store };
   }
   const elements = arrayElements(builder, array, shapes);
-  const value = growingStruct(builder, array, shapes, elements, [], () => noOthers(builder));
+  const value = growingStruct(builder, array, shapes, growingVector(builder, elements, []));
   const own = growingArray(builder, value, array, shapes, elements);
   own.setLength(length);
   return { value, store: (index, element) => own.write(numberKey(builder, index), elements.into(element)) };
@@ -59,20 +57,24 @@ const vectorOf = (
   as: IrType,
 ): IrValueId => builder.emitVecNewFixed(contents.map(stored), type, as);
 
+export const growingVector = (
+  builder: IrFunctionBuilder,
+  elements: ArrayElements,
+  contents: readonly IrValueId[],
+): IrValueId => vectorOf(builder, elements, contents, irVec(elements.type));
+
 /** The struct of an array that can change; `others` makes its second array. */
-function growingStruct(
+export function growingStruct(
   builder: IrFunctionBuilder,
   array: SealedArray,
   shapes: SealedShapes,
-  elements: ArrayElements,
-  contents: readonly IrValueId[],
-  others: (made: IrValueId) => IrValueId,
+  vector: IrValueId,
+  others: (vector: IrValueId) => IrValueId = () => noOthers(builder),
 ): IrValueId {
-  const made = vectorOf(builder, elements, contents, irVec(elements.type));
   // No null prototype: that is the mark of an instance that stands for undefined.
   const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
   const { shape } = shapes.arrayOf(array);
-  return builder.emitBox(builder.emitClassNew(shape, [prototype, made, others(made)]), irDynamic());
+  return builder.emitBox(builder.emitClassNew(shape, [prototype, vector, others(vector)]), irDynamic());
 }
 
 /** The array that a literal, `new Array(…)`, `Array(…)` or `Array.from({ length }, …)` makes. */
@@ -85,10 +87,10 @@ export function makeProvenArray(
 ): IrValueId {
   const elements = arrayElements(builder, array, shapes);
   const { hole, into } = elements;
-  const make = (contents: readonly IrValueId[], others = (_made: IrValueId) => noOthers(builder)): IrValueId =>
-    growingStruct(builder, array, shapes, elements, contents, others);
+  const make = (contents: readonly IrValueId[], others?: (made: IrValueId) => IrValueId): IrValueId =>
+    growingStruct(builder, array, shapes, growingVector(builder, elements, contents), others);
   if (ts.isArrayLiteralExpression(node)) {
-    const each = (element: ts.Expression) => (ts.isOmittedExpression(element) ? hole() : into(source.lower(element)));
+    const each = (element: ts.Expression) => (ts.isOmittedExpression(element) ? hole() : into(source.value(element)));
     const contents = node.elements.map(each);
     if (array.form === "growing") return make(contents);
     const { shape } = shapes.arrayOf(array);
@@ -98,7 +100,7 @@ export function makeProvenArray(
   if (counted) return makeCounted(builder, counted, array, shapes, source);
   const [argument] = (node as ts.NewExpression | ts.CallExpression).arguments ?? [];
   if (!argument) return make([]);
-  const length = source.lower(argument);
+  const length = source.value(argument);
   const { index, isBelow } = lengthInVector(builder, numberOf(builder, length, true));
   const ordinary = () => builder.emitCoerceToExternref(source.makeOrdinary(boxed(builder, length)));
   // Not `arrayToFill`: undefined is an element here, and the ordinary code tells it from a length.
@@ -118,9 +120,9 @@ function makeCounted(
   { length, element }: CountedArray,
   array: SealedArray,
   shapes: SealedShapes,
-  { lower, value, callFunction }: ArraySource,
+  { value, callFunction }: ArraySource,
 ): IrValueId {
-  const count = asLength(builder, numberOf(builder, lower(length), true));
+  const count = asLength(builder, numberOf(builder, value(length), true));
   const callee = element && value(element);
   const made = arrayToFill(builder, array, shapes, count);
   if (callee) {

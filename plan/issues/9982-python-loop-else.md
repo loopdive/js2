@@ -27,7 +27,7 @@ including zero iterations, and skip it on break.
 
 - Parse the suite in `parser.ts`, sharing the else reader with if and try.
   Include it in both name analyses via the walker in `names.ts`.
-- In `lower-statement.ts` use the existing IR labeled block for the exit
+- In `lower-statement.ts` and `loops.ts` use the existing IR labeled block for the exit
   past else, keeping continue on the loop. Combine the bindings from break
   with those after normal exhaustion. Keep the existing IR for plain loops.
 - In `staged/loops.ts` preserve the exit reason until the loop consumes it.
@@ -46,11 +46,12 @@ now keep exhaustion separate from break. The typed path uses an outer
 block for the break target, so continue still performs the loop update.
 A for target can be read after a break when the else suite returns.
 
-- `tests/issue-9982-python-loop-else.test.ts` passed 12 of 12 cases.
+- `tests/issue-9982-python-loop-else.test.ts` passed 14 of 14 cases,
+  including resuming a generator in else on both typed backends.
   Its output fixture comes from CPython 3.14.7.
 - A local run on 2026-12-27 compared the four fixture functions on a grid of
   inputs with CPython. All 2,886 calls on each of WasmGC and linear agreed.
-- Against be71ba27777fa, all nine existing builds (three typed programs
+- Against each of be71ba27777fa and 94e41e06677ce2, all nine existing builds (three typed programs
   on two backends and three evaluated programs) had identical Wasm and
   printed their expected output.
 - Evaluation still refuses a break under a condition known only at run time.

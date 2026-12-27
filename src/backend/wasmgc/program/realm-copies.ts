@@ -108,7 +108,7 @@ function realmCopySlots(
   uses: readonly { readonly feature: string; readonly selector?: number }[],
   { functions: routed, installedCaller }: RoutedCalls,
 ): RealmCopySlots | undefined {
-  const { kernel, sourceObjects, arrayCheckedKeys, proxies } = reservations;
+  const { kernel, sourceObjects, denseArrays, proxies } = reservations;
   const entry = sourceObjects.find(({ feature }) => feature === CREATE_REALM)?.token;
   if (!entry) return undefined;
   const counts = new Set(uses.flatMap(({ feature, selector }) => (feature === CREATE_REALM ? [selector] : [])));
@@ -120,7 +120,7 @@ function realmCopySlots(
   const globalKeys = nativeRealmCopyGlobalKeys(tx, kernel);
   const globals = [
     ...nativeBuiltinFunctionReservationInventory(tx, kernel).globals,
-    ...(arrayCheckedKeys ? [arrayCheckedKeys] : []),
+    ...(denseArrays ? [denseArrays.checkedKeys] : []),
   ];
   const isPartial = (id: string) => id === GLOBAL_OBJECT_ID || kernel.unmodelled?.rows.some((row) => row.id === id);
   return {
@@ -157,7 +157,7 @@ function realmCopySlots(
 /** What the slots read of the realm's reservations (`nativeRealmReservationInventory`). */
 type RealmReservations = Pick<
   ReturnType<typeof nativeRealmReservationInventory>,
-  "kernel" | "sourceObjects" | "arrayCheckedKeys" | "proxies"
+  "kernel" | "sourceObjects" | "denseArrays" | "proxies"
 >;
 
 type Module = PhysicalModuleStorage<NeutralInstr>;

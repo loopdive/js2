@@ -88,3 +88,32 @@ else:
 `),
   ).toThrow("under a condition known only at run time");
 });
+
+it.each(["wasmgc", "linear"] as const)(
+  "resumes a generator in else without restarting its loop on %s",
+  async (backend) => {
+    const source = `from typing import Iterator
+def values(n: int) -> Iterator[int]:
+    for i in range(n):
+        if i == 2:
+            break
+        yield i
+    else:
+        yield 10
+    for j in [3, 4]:
+        print(j)
+    else:
+        yield 20
+    while n > 0:
+        n -= 1
+        yield n
+    else:
+        yield 30
+
+print(list(values(0)))
+print(list(values(3)))`;
+    const { output, error } = await runPython(compilePython(source, { backend }));
+    expect(error).toBeUndefined();
+    expect(output).toBe("3\n4\n[10, 20, 30]\n3\n4\n[0, 1, 20, 2, 1, 0, 30]\n");
+  },
+);
