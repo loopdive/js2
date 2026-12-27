@@ -2,7 +2,7 @@
 /** Assignments. */
 import { refuse } from "../diagnostics.js";
 import type { Expression } from "../syntax.js";
-import { attributeOf, setAttribute } from "./attributes.js";
+import { attributeOf, deleteAttribute, setAttribute } from "./attributes.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
@@ -79,14 +79,16 @@ export function remove(run: Evaluator, scope: Scope, target: Expression): void {
   }
   if (target.kind !== "attribute" && target.kind !== "index") refuse("'del' of this is not supported", target);
   const object = evaluate(run, scope, target.object);
-  if (target.kind === "attribute" && object.kind === "instance") {
-    if (!object.cells.has(target.name))
-      refuse("'del' of an attribute that the object has not is not supported", target);
-    run.heap.delete(object.cells, target.name);
-  } else if (target.kind === "index" && object.kind === "dict") {
-    const index = evaluate(run, scope, target.index);
-    const key = keyName(index, target);
-    if (!object.cells.has(key)) missingKey(run, index, target);
-    run.heap.delete(object.cells, key);
-  } else refuse("'del' of this is not supported", target);
+  if (target.kind === "attribute") {
+    deleteAttribute(run, object, target.name, target);
+    return;
+  }
+  const index = evaluate(run, scope, target.index);
+  if (object.kind !== "dict") {
+    if (!run.special(object, "__delitem__", [index], target)) refuse("'del' of this is not supported", target);
+    return;
+  }
+  const key = keyName(index, target);
+  if (!object.cells.has(key)) missingKey(run, index, target);
+  run.heap.delete(object.cells, key);
 }
