@@ -1,15 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9888: `slice` and `...` in a literal keep a proven array, and copy its elements as a block. */
-import { describe, expect, it } from "vitest";
-import { checkArrays } from "./helpers/array-claims.js";
-import { engineAnswerOf, POINT, run } from "./helpers/sealed-programs.js";
-
-const SHOW = `${POINT}
-function show(v) { return v === null ? "null" : typeof v === "object" ? "object" : v === 0 && 1 / v < 0 ? "-0" : typeof v + v; }
-function all(a) { var s = a.length + ":"; for (var i = 0; i <= a.length; i++) s += show(a[i]) + ","; return s; }
-function thrown(f) { try { return f(); } catch (e) { return e instanceof TypeError ? "TypeError" : "other"; } }
-var p = new P(1, 2);
-`;
+import { expect, it } from "vitest";
+import { describeArrays, type Program, SHOW, TARGETS } from "./helpers/array-programs.js";
+import { engineAnswerOf, run } from "./helpers/sealed-programs.js";
 
 /** One class for each call of `make`, so that the method has a copy for each. */
 const CLASSES = `${SHOW}
@@ -25,9 +18,6 @@ function test() {
   var a = new A([1, 2]), b = new B(null);
   return a.copy() + b.copy() + a.twice() + thrown(function () { return b.twice(); }) + a.part() + thrown(function () { return b.part(); });
 }`;
-
-/** The body of `result`, and the texts of exactly the arrays in it that are proven ones. */
-type Program = readonly [name: string, body: string, proven: readonly string[]];
 
 const SLICED: readonly Program[] = [
   ["a whole array", "const a = [1.5, -0, NaN]; a.push(4); return all(a.slice());", ["[1.5, -0, NaN]", "a.slice()"]],
@@ -149,19 +139,9 @@ const JOINED: readonly Program[] = [
   ],
 ];
 
-describe.each([
-  ["slice", SLICED],
-  ["...", JOINED],
-] as const)("#9888 %s", { timeout: 120_000 }, (_, programs) => {
-  it.each(programs)("%s", async (_name, body, proven) => {
-    const source = `${SHOW} function test() { return p.who() + (() => { ${body} })(); }`;
-    const { makers, wrong } = checkArrays(`${source}\ntest();`);
-    expect({ wrong, makers: [...makers].sort() }).toEqual({ wrong: [], makers: [...proven].sort() });
-    for (const target of ["standalone", "linear"])
-      expect((await run(source, "real", { target })).answer).toBe(engineAnswerOf(source));
-  });
-});
+describeArrays("#9888 slice", SLICED);
+describeArrays("#9888 ...", JOINED);
 
-it.each(["standalone", "linear"])("#9888 lists that are only null in one copy of the code, on %s", async (target) => {
+it.each(TARGETS)("#9888 lists that are only null in one copy of the code, on %s", async (target) => {
   expect((await run(CLASSES, "real", { target })).answer).toBe(engineAnswerOf(CLASSES));
 });

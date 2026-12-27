@@ -9,8 +9,9 @@ import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isArrayMaker } from "./array-makers.js";
 import { inheritsIndexes, iteratesByIndex, copiesToArrays } from "./array-prototypes.js";
-import { isCopying, needsProvenCopy, withHoles } from "./array-copies.js";
-import { type ArrayMethod, ArrayUses, isNumberOrHole, methodOf } from "./array-uses.js";
+import { needsProvenCopy, withHoles } from "./array-copies.js";
+import { type ArrayMethod, isCopying } from "./array-methods.js";
+import { ArrayUses, isNumberOrHole, methodOf } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, join, type Known, objectsOf, UNDEFINED } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
@@ -70,12 +71,12 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
   };
   if (uses.areAll || inheritsIndexes(flow)) accepted.clear();
   uses.others.forEach(refuse);
-  // `map` passes a hole over, and nothing tells one from undefined here.
+  // These methods pass a hole over, and nothing tells one from undefined here.
   const mayLack = (array: AbstractObject): boolean =>
     uses.shortened.has(array) || array.indexed().types.has("undefined");
   const lacking = withHoles([...accepted.keys()].filter(mayLack), uses.copies, madeAt);
   const isLacking = (value: Known): boolean => objectsOf(value).some((array) => lacking.has(array));
-  for (const on of uses.mapped) if (isLacking(on)) objectsOf(on).forEach(refuse);
+  for (const on of uses.visited) if (isLacking(on)) objectsOf(on).forEach(refuse);
   for (const [array, { elements }] of accepted)
     if (isPlainLiteral(array.origin.at) && !uses.changed.has(array))
       accepted.set(array, { elements: isPacked(array) ? "int32" : elements, form: "fixed" });

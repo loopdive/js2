@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9888) The code that makes an array of the elements of others: `...` in a literal, and the methods `map` and `slice`.
+// (#9888) The code that makes an array of the elements of others: `...` in a literal, and some methods (`array-methods.ts`).
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { type Known, objectsOf } from "./known.js";
@@ -11,9 +11,6 @@ export interface ArrayCopy {
   readonly node: ts.ArrayLiteralExpression | ts.CallExpression;
   readonly taken: Known;
 }
-
-/** Whether the method makes another array of the elements, and changes nothing itself. */
-export const isCopying = (method: string | undefined): boolean => method === "map" || method === "slice";
 
 /** The arrays whose elements a literal or a call of such a method takes. */
 export const arraysTakenBy = (node: ArrayCopy["node"]): readonly ts.Expression[] =>
