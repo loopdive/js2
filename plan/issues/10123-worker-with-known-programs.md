@@ -1,9 +1,10 @@
 ---
 id: 10123
 title: "Worker for programs that are known while js2 compiles"
-status: in-progress
+status: done
 created: 2026-12-27
 updated: 2026-12-27
+completed: 2026-12-27
 priority: high
 feasibility: hard
 task_type: feature
@@ -52,3 +53,10 @@ starts them holds them. What starts a thread is the host, through one import, `j
 - A module for a JavaScript engine that is no WASI command: its main thread would have to give its host the turn.
 - Current Wasmtime starts no threads, so there such a program needs another host, such as Node.
 - Each worker program holds the runtime parts it uses: 1 to 2 MB with a quick build.
+
+## Result (2026-12-27)
+
+- `tests/issue-10123-worker.test.ts` and `tests/issue-10123-threads-of-shared-bytes.test.ts` pass: the messages on linear
+  memory, errors and ends on WasmGC and native, each compared with Node.
+- 24 programs and targets without threads compile to the same bytes as before.
+- A program that starts one worker takes about 40 seconds to compile with a quick build, since both programs hold the library.
