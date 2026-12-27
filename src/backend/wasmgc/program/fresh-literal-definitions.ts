@@ -4,7 +4,7 @@ import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.
 import { escaped } from "../../../wasm/model/branch-targets.js";
 import { isLocalAccess, someInstruction } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { StackEffect } from "./operand-start.js";
+import type { StackEffect } from "../../../wasm/physical/stack-effect.js";
 
 /** What the code of a module tells the search about its instructions. */
 export interface LiteralReader {

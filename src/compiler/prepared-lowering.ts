@@ -22,6 +22,7 @@ import { createEmptyModule, type WasmModule } from "../ir/types.js";
 import { buildLimits } from "../shared/contracts/build-preference.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
+import { countStackDepth } from "../wasm/physical/count-stack-depth.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
@@ -122,11 +123,16 @@ export function lowerPreparedProgram(
     // Another module that is joined with this one has data of its own, or none.
     return library || relocatableObject || separate ? lowered : withStoredTexts(lowered, lowered !== complete);
   };
+  // (#10080) The passes know functions by the shape of their code, and a frame is as large as its locals.
+  const counted = (ready: NeutralProgram): NeutralProgram =>
+    library || ready.stackOverflow === undefined ? ready : countStackDepth(ready, ready.stackOverflow);
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: NeutralProgram, start?: StartModule): WasmModule =>
-    optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
+    optimizes
+      ? lower(counted(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed)), start)
+      : lower(counted(passed));
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
     // Here the library is lowered too, but its passes and an early start would be made again for each program.

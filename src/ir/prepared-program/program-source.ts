@@ -19,6 +19,7 @@ import {
   lowerSourceUnit,
   type SourceUnitLowering,
 } from "./program-source-units.js";
+import { withStackOverflow } from "../program/stack-overflow.js";
 import { storingUnit } from "./program-module-plans.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import type { TypedIrProgramGlobal, TypedIrProgramInput } from "../program/input-contracts.js";
@@ -30,7 +31,6 @@ import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMap
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "../identity.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { BuildChoices } from "../../shared/contracts/build-preference.js";
-import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import { declarationListKind } from "../../shared/var-declaration-lists.js";
 import type {
   IrUnitInventory,
@@ -69,7 +69,7 @@ import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } f
 import type { IrClassShape, IrType } from "../core/types.js";
 import { freezePreparedIrRuntimeValue } from "../program/data.js";
 import { classifyIrFailure } from "../outcomes.js";
-import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
+import { type ProgramAbiDerivedUnitRecord, runtimeSupportUnit } from "../program/abi.js";
 import { diagnosedFailure } from "../program/owner.js";
 import { preparedSelectRefusal } from "./prepared-select-refusals.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
@@ -1387,8 +1387,7 @@ function prepareInitializedSources(
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
     const { sealedFacts, ...unitFacts } = programObjectFacts(sourceFiles, input, moduleExports);
-    const readOrigin =
-      entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
+    const readBaseUnit = entryOwner && runtimeSupportUnit(entryOwner, "runtime-support:property-read-base");
     const contractOptions = {
       sealedFacts,
       literalCode: code,
@@ -1396,7 +1395,7 @@ function prepareInitializedSources(
       numberFormatOwner: entryId,
       ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
-      propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
+      propertyReadBase: readBaseUnit && { unitId: readBaseUnit.id, name: "__property_read_base" },
       realmCode: realmCodeOf(identity, input.entrySource),
       moduleExports,
     };
@@ -1581,10 +1580,10 @@ function prepareInitializedSources(
     }
     // Asked of the lowered functions: the ToPrimitive lift below retargets calls into new function objects.
     const readBase = dynamicContracts.propertyReadBase?.(functions);
-    if (entryOwner && readOrigin && readBase) {
-      diagnostic.active = entryOwner.id;
+    if (readBaseUnit && readBase) {
+      diagnostic.active = readBaseUnit.parentId;
       functions.push(readBase);
-      derivedUnits.push({ ...readOrigin, id: readBase.unitId, sourceId: entryId, terminalOwnerId: entryOwner.id });
+      derivedUnits.push(readBaseUnit);
     }
     nativeFamily?.assertCurrent();
     const { sharedFunctionOwner } = dynamicContracts;
@@ -1604,7 +1603,8 @@ function prepareInitializedSources(
       );
     const sourceMap =
       sourceMapProjector && finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
-    const dynamic = legalizeDynamicGlobals(dropUnreadSourceTexts(functions), globals, storingUnit(units));
+    const complete = withStackOverflow(dropUnreadSourceTexts(functions), own, entryOwner, derivedUnits, allocations);
+    const dynamic = legalizeDynamicGlobals(complete, globals, storingUnit(units));
     const prepared: IrProgramSourcePreparation = {
       kind: "prepared",
       ...(sourceMap === undefined ? {} : { sourceMap }),

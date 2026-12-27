@@ -16,6 +16,7 @@ import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { callersOf, contains, seek, type Sought } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { stackEffects } from "../../../wasm/physical/stack-effect.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { projectionRewriter } from "./closed-projection.js";
@@ -26,7 +27,6 @@ import {
   type LiteralReader,
   MAX_DEFINITIONS,
 } from "./fresh-literal-definitions.js";
-import { stackEffect } from "./operand-start.js";
 
 export interface LiteralTableSlots {
   readonly literal?: number;
@@ -187,13 +187,8 @@ function guardedLists(body: NeutralInstr[]): ReadonlySet<readonly NeutralInstr[]
   return guarded;
 }
 
-function literalReader(
-  mod: Module,
-  d: LiteralTableSlots,
-  types: ReturnType<typeof indexPhysicalTypes>["entries"],
-  match: Match,
-): LiteralReader {
-  const effect = (op: NeutralInstr) => stackEffect(mod, types, op);
+function literalReader(mod: Module, d: LiteralTableSlots, match: Match): LiteralReader {
+  const effect = stackEffects(mod);
   return {
     effect,
     defines: (op) => d.define !== undefined && match(op, d.define),
@@ -306,7 +301,7 @@ export function populateLiteralTables<M extends Module>(mod: M, d: LiteralTableS
     d,
     sought,
     match,
-    reader: literalReader(mod, d, types, match),
+    reader: literalReader(mod, d, match),
     allocates: (op) => literal !== undefined && match(op, literal),
     prototype: maker?.slice(0, 2) ?? [],
   };
