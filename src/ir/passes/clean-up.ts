@@ -47,14 +47,14 @@ export function cleanUp(fn: IrFunction, choices: CleanUpChoices = {}, answers?: 
 function cleanUpRounds(packed: PackedFunction, { registry, decidedBranches, reuseValues }: CleanUpChoices): number {
   let blocksChanged = true;
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const blockCount = packed.blocks.length;
+    const blockCount = packed.blockCount;
     let changed = foldConstants(packed, { registry, decidedBranches });
     if (!changed && !blocksChanged) return round;
     changed = reuseValues?.(packed) || changed;
     changed = dropDeadCode(packed, registry) || changed;
     changed = joinBlocks(packed) || changed;
     if (!changed) return round;
-    blocksChanged = packed.blocks.length !== blockCount;
+    blocksChanged = packed.blockCount !== blockCount;
   }
   return MAX_ROUNDS;
 }

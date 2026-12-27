@@ -107,7 +107,7 @@ function projection(fn: IrFunction, slot: number, defs: IrDefinitions) {
       lengths.add(i.result!);
       return;
     }
-    if (i.kind === "if" && !lengths.has(i.cond) && !counts.has(i.result!) && i.alloc === undefined) {
+    if (i.kind === "if" && !lengths.has(i.cond) && !counts[i.result!] && i.alloc === undefined) {
       unused.add(i.result!);
       return;
     }

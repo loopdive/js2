@@ -8,9 +8,10 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { contains, rowsOf, seek, siteAt, type Sought } from "../../../wasm/physical/code-columns.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import type { nestedReceiverCandidates } from "./nested-receiver-fields.js";
-import { inspectReceiverSites, type receiverPrologue } from "./receiver-helper-sites.js";
+import type { receiverPrologue } from "./receiver-helper-sites.js";
 import { boundFieldValue, type NativeReceiverSlots, type ReceiverReadTargets } from "./receiver-layout-bodies.js";
 
 type Sites = WeakMap<NeutralInstr[], Map<number, number>>;
@@ -44,10 +45,31 @@ function usedAsBase(
   );
 }
 
-export function planReceiverReads(
+/** The functions that read, and where a body calls them. */
+interface ReceiverReadSearch extends ReceiverReadTargets {
+  /** The calls that can become a read of the layout. */
+  readonly reads: Sought;
+  /** Those, and all that decides about them. */
+  readonly sites: Sought;
+}
+
+export function receiverReadSearch(
   mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   targets: ReceiverReadTargets,
+): ReceiverReadSearch {
+  const { get, fused } = targets;
+  return {
+    ...targets,
+    reads: seek([], mod, { calls: [get, fused] }),
+    sites: seek(["local.set", "local.tee"], mod, { calls: [get, fused, slots.arrays?.tail] }),
+  };
+}
+
+export function planReceiverReads(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  targets: ReceiverReadSearch,
   prologue: ReturnType<typeof receiverPrologue>,
   fn: WasmFunction<NeutralInstr>,
   params: readonly ValType[],
@@ -57,6 +79,7 @@ export function planReceiverReads(
   const saved = prologue?.(fn);
   const receiverLocal = saved?.index;
   if (receiverLocal === undefined && !params.some((p) => p.kind === "anyref")) return;
+  if (!contains(fn.body, targets.reads)) return;
   const reads: Sites = new WeakMap();
   let tails: Sites | undefined;
   const candidates: {
@@ -69,12 +92,13 @@ export function planReceiverReads(
   const counts = new Map<number, Map<number, number>>();
   const assigned = new Set<number>();
   let writes = 0;
-  inspectReceiverSites(fn, (ops, i, op) => {
+  for (const row of rowsOf(fn.body, targets.sites)) {
+    const { ops, i, op } = siteAt(row);
     if (op.op === "local.set" || op.op === "local.tee") {
       if (op.index === receiverLocal) writes++;
       if (op.index < params.length) assigned.add(op.index);
     }
-    if (op.op !== "call") return;
+    if (op.op !== "call") continue;
     const target = physicalFunctionIndex(mod, op.funcIdx);
     if (target === slots.arrays?.tail) {
       // Only borrow a slot selected for ordinary reads of this exact receiver.
@@ -88,12 +112,12 @@ export function planReceiverReads(
       ) {
         candidates.push({ ops, start: i - 2, base: owner.index, key: key.index, tail: true });
       }
-      return;
+      continue;
     }
     const base = ops[i - 3];
     const operand = ops[i - 2];
     const third = ops[i - 1];
-    if (base?.op !== "local.get") return;
+    if (base?.op !== "local.get") continue;
     const save = ops[i - 4];
     const literal =
       operand?.op === "global.get"
@@ -103,22 +127,22 @@ export function planReceiverReads(
           : undefined;
     // The assignment dominates this exact key load. Keep both in the
     // original buffer so the existing slow path receives the same operand.
-    if (literal?.op !== "global.get" || !literalPropertyKey(mod.globals[literal.index], slots.hashedString)) return;
+    if (literal?.op !== "global.get" || !literalPropertyKey(mod.globals[literal.index], slots.hashedString)) continue;
     const key = literal.index;
-    if (base.index !== receiverLocal && params[base.index]?.kind !== "anyref") return;
+    if (base.index !== receiverLocal && params[base.index]?.kind !== "anyref") continue;
     // The fused call carries diagnostics. Ordinary Get carries the receiver
     // used by an accessor, which must be the same value as the lookup base.
     if (target === targets.get) {
-      if (third?.op !== "local.get" || third.index !== base.index) return;
-    } else if (target !== targets.fused || third?.op !== "i32.const") return;
-    if (base.index !== receiverLocal && !usedAsBase(ops, i, mod, targets)) return;
+      if (third?.op !== "local.get" || third.index !== base.index) continue;
+    } else if (target !== targets.fused || third?.op !== "i32.const") continue;
+    if (base.index !== receiverLocal && !usedAsBase(ops, i, mod, targets)) continue;
     candidates.push({ ops, start: i - 3, base: base.index, key });
     if (base.index !== receiverLocal) {
       let keys = counts.get(base.index);
       if (!keys) counts.set(base.index, (keys = new Map()));
       keys.set(key, (keys.get(key) ?? 0) + 1);
     }
-  });
+  }
   let eligible = false;
   for (const { ops, start, base, key, tail } of candidates) {
     if (base === receiverLocal) {

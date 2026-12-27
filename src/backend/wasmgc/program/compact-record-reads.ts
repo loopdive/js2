@@ -10,11 +10,11 @@ import {
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import { walkChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf } from "../../../wasm/physical/body-contents.js";
+import { contains, mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import { inspectReceiverSites, literalOperands } from "./receiver-helper-sites.js";
+import { literalOperands } from "./receiver-helper-sites.js";
 import { guardExistingRecord } from "./compact-record-access.js";
 import { loadValue, recordSlots, RECORD_WIDTH, type RecordLayout } from "./compact-record-storage.js";
 
@@ -119,13 +119,15 @@ export function compactReadPositions(
   for (const keys of layouts) keys.forEach((key, position) => observe(constructors, key, position));
 
   const matches = directCallMatcher(mod);
-  const initializes = callersOf(mod, d.initializers);
+  const initializing = seek([], mod, { calls: d.initializers });
   for (const fn of mod.functions) {
-    if (!initializes(fn.body)) continue;
+    const rows = rowsOf(fn.body, initializing);
+    if (!rows.length) continue;
     const literalOf = literalOperands(fn);
-    inspectReceiverSites(fn, (ops, i, op) => {
+    for (const row of rows) {
+      const { ops, i, op } = siteAt(row);
       const mode = d.initializers.find((target) => matches(op, target));
-      if (mode === undefined) return;
+      if (mode === undefined) continue;
       const width =
         FRESH_RECORD_VALUES[mode === d.records?.fresh ? DISTINCT_RECORD_INITIALIZER : SHARED_RECORD_INITIALIZER].length;
       const first = i - FRESH_RECORD_OPERANDS - 1;
@@ -136,18 +138,18 @@ export function compactReadPositions(
           .slice(first, i - 1)
           .every((arg) => arg.op === "local.get" || arg.op === "global.get" || arg.op === "object.null")
       )
-        return;
-      const keys: number[] = [];
-      for (let position = 0; position < width; position++) {
-        const key = literalOf(ops[first + position]);
-        if (key === undefined || !literalPropertyKey(mod.globals[key], d.hashedString)) return;
-        keys.push(key);
-      }
+        continue;
+      const keys = ops.slice(first, first + width).map(literalOf);
+      // One unknown key leaves the positions of the others without evidence.
+      if (
+        !keys.every((key): key is number => key !== undefined && literalPropertyKey(mod.globals[key], d.hashedString))
+      )
+        continue;
       const evidence = layouts.some((layout) => keys.every((key, position) => layout[position] === key))
         ? confirmed
         : initializers;
       keys.forEach((key, position) => observe(evidence, key, position));
-    });
+    }
   }
   const majority = (row: readonly number[] | undefined) => {
     if (row === undefined) return;
@@ -220,8 +222,9 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
     // calls must remain a useful escape instead of repeating record guards.
     return test && test.op === "object.is" && test.type === d.record;
   };
+  const reads = seek([], mod, { calls: [fused] });
   const scan = (ops: NeutralInstr[]) => {
-    if (scanned.has(ops)) return;
+    if (scanned.has(ops) || !mayContain(ops, reads)) return;
     scanned.add(ops);
     for (const [i, op] of ops.entries()) {
       if (!grouped(op)) walkChildren(op, scan);
@@ -236,8 +239,7 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
       counts.set(key.index, (counts.get(key.index) ?? 0) + 1);
     }
   };
-  const reads = callersOf(mod, [fused]);
-  for (const [i, fn] of mod.functions.entries()) if (i !== fused && reads(fn.body)) scan(fn.body);
+  for (const [i, fn] of mod.functions.entries()) if (i !== fused && contains(fn.body, reads)) scan(fn.body);
   if (![...counts.values()].some((count) => count >= 2)) return mod;
 
   const helpers = new Map<number, number>();
@@ -254,6 +256,7 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
   };
   const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   const rewrite = (ops: NeutralInstr[]) => {
+    if (!mayContain(ops, reads)) return ops;
     const cached = memo.get(ops);
     if (cached) return cached;
     const row = sites.get(ops);
@@ -267,7 +270,7 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage<Neut
     return out;
   };
   const functions = mod.functions.map((fn, i) =>
-    i === fused || !reads(fn.body) ? fn : withBody(fn, rewrite(fn.body)),
+    i === fused || !contains(fn.body, reads) ? fn : withBody(fn, rewrite(fn.body)),
   );
   return extra.length ? { ...mod, functions: [...functions, ...extra] } : mod;
 }
