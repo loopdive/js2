@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 // `js2wasm <plain-js-package>` aborted at the diagnostic gate on type errors
 // that never reach codegen.
 //
-// Types in plain JavaScript stop no compile, so the program is TypeScript.
+// Types stop a compile only with `--check-types` (#9870), and only in TypeScript.
 
 const CLI = path.resolve("src/cli.ts");
 const TSX = path.resolve("node_modules/.bin/tsx");
@@ -43,15 +43,15 @@ function runCli(extraArgs: string[]): {
 }
 
 describe("CLI --skip-semantic-diagnostics", () => {
-  it("without the flag, a semantic error aborts the compile and writes nothing", () => {
-    const { status, stderr, dir } = runCli([]);
+  it("with `--check-types` alone, a semantic error aborts the compile and writes nothing", () => {
+    const { status, stderr, dir } = runCli(["--check-types"]);
     expect(status).not.toBe(0);
     expect(stderr).toContain("Type 'null' is not assignable to type 'number'");
     expect(existsSync(path.join(dir, "noise.wasm"))).toBe(false);
   }, 120_000);
 
   it("with the flag, the same source compiles and emits its artifacts", () => {
-    const { status, stderr, dir } = runCli(["--skip-semantic-diagnostics"]);
+    const { status, stderr, dir } = runCli(["--check-types", "--skip-semantic-diagnostics"]);
     expect(status).toBe(0);
     expect(stderr).not.toContain("is not assignable to type");
     expect(existsSync(path.join(dir, "noise.wasm"))).toBe(true);
