@@ -39,13 +39,17 @@ its one local variable:
 
 ## Implementation Plan
 
-- **Structure.** `objects/variable-names.ts` answers whether an identifier only names a variable (`namesVariable`), with
-  the lexical resolution of `ast-scope.ts`. The survey asks it once, before both of its name surveys.
-- **Where a variable's name is a key after all**, it counts as before: `{ keys }` in a literal or a pattern, a script's
-  `var` (a property of the global object), any name in the body of a `with`, a name nothing declares, imports and
-  exports, and a name that a function or class gets (`const at = () => 1`, whose `at.name` may be a computed key).
+- **Structure.** `objects/variable-names.ts` answers whether an identifier only names a variable (`namesOnlyVariable`).
+  The survey asks it once, before both of its name surveys. The scope comes from `resolvesBelowGlobal` (`ast-scope.ts`),
+  which never takes a global for a local; it now also sees that a parameter's default can read another parameter.
+- **Where a variable's name is a key after all**, it counts as before: `{ keys }` in a literal or a pattern, an exported
+  variable (a key of the namespace object), a script's `var` (a property of the global object), any name in the body of
+  a `with`, a name nothing declares, imports and exports, and a name that a function or class gets
+  (`const at = () => 1`, whose `at.name` may be a computed key).
 - `methodValueSurvey` treated the names of function declarations and expressions apart. The names that arrows and
   assigned functions get are of the same kind, so `namesFunction` answers for all.
+- **Duplicates that go.** `namesFunction` moves to `shared/named-evaluation.ts` and replaces the narrower copy in
+  `repeated-variables.ts`; `namesVariable` in `shared/binding-writes.ts` replaces three spellings of one condition.
 - **Acceptance.** Twelve names in six uses give the same size as another name; each place where the name is a key
   still answers as Node does; no program gets slower.
 
@@ -73,3 +77,6 @@ change, all become smaller and none slower (time against main 0.95 to 1.01). In 
 ## Left out
 
 An object's own member of such a name (`{ keys: 1 }`, `o.keys`), which needs the type of the object.
+
+A computed key that the compiler does not follow, such as `const at = "a" + "t"; list[at](1)`, worked by the accident
+that the variable had the method's name. It now stops the program, as it does under any other name.

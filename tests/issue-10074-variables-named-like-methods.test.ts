@@ -4,6 +4,8 @@
  * the name can reach an object as a key. Each program runs compiled and in the JS engine.
  */
 import { describe, expect, it } from "vitest";
+import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   buildNumberProgram,
   expectedNumber,
@@ -37,6 +39,10 @@ const REACHED: Readonly<Record<string, NumberProgram>> = {
     "const { at, map: other } = [5, 6]; out.push(at.call([7, 8], 1), other.call([1], (x) => x + 1));",
   ),
   "a key of a parameter's pattern": seen("function f({ at }) { return at.call([7, 8], 1); }", "out.push(f([1]));"),
+  "a key with a function as default": seen(
+    "function f({ at = () => 1 }) { return at.call([7, 8], 1); }",
+    'const { split = () => 1 } = "x"; out.push(f([1]), split.call("a-b", "-").length);',
+  ),
   "a key of an assignment's pattern": seen("let at;", "({ at } = [5, 6]); out.push(at.call([7, 8], 1));"),
   "the name of a function": seen("function at() {}", "out.push([5, 6][at.name](1));"),
   "the name an arrow gets": seen("const at = () => 1;", "out.push([5, 6][at.name](1));"),
@@ -67,5 +73,31 @@ describe.each(["wasmgc", "linear"] as const)("variables named like methods on %s
   it.each(Object.entries(REACHED))("%s", async (_name, program) => {
     const source = numberProgramSource(program);
     expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
+  });
+});
+
+/** Each module exports a variable `at` whose name is a key of the module's namespace object. */
+const EXPORTS: Readonly<Record<string, string>> = {
+  "a constant": "export const at = 1;",
+  "a variable": "export let at = 1;",
+  "a name in a pattern": "export const { x: at } = { x: 1 };",
+  "a name in a list": "const at = 1; export { at };",
+};
+
+describe("exported variables", () => {
+  it.each(Object.entries(EXPORTS))("%s", async (_name, exporting) => {
+    const reading =
+      'import * as ns from "./a.mjs"; let r = 0; for (const k of Object.keys(ns)) r += [5, 6][k](1); if (r !== 6) throw r;';
+    const result = await compileMultiAfterRpc({ "entry.mjs": reading, "a.mjs": exporting }, "entry.mjs", {
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+      target: "standalone",
+      optimize: false,
+      fileName: "entry.mjs",
+      allowJs: true,
+      skipSemanticDiagnostics: true,
+      moduleGoal: true,
+    });
+    expect(result.errors).toEqual([]);
+    expect(() => instantiatePreparedArtifact(result)).not.toThrow();
   });
 });

@@ -10,6 +10,8 @@ const SCRIPTS: Readonly<Record<string, string>> = {
     "function f(join) { with ([5, 6]) return (function () { return join(1); })(); } var r = f(3); if (r !== '516') throw r;",
   "a key of the global object":
     "var at = 3, r = 0; for (var k in this) if (k.length === 2 && k > 'as' && k < 'au') r = [5, 6][k](1); if (r !== 6) throw r;",
+  "a method the global object inherits, beside a block's function":
+    "function f() { var a = hasOwnProperty; { let hasOwnProperty = 1; { function hasOwnProperty() {} } } return a.call([5], 0); } if (f() !== true) throw 1;",
   "a method the global object inherits": "if (hasOwnProperty.call([5], 0) !== true) throw 1;",
 };
 

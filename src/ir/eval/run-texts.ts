@@ -1,13 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The texts that a call of `eval` may run, and the names that they, and the code around them, may mean. */
 import { globalEvalCallee } from "../../eval-call-shape.js";
-import {
-  identifierWritesOf,
-  isBindingSiteName,
-  isDeclaredLocalName,
-  isNonReferenceName,
-  isStoredInto,
-} from "../../shared/binding-writes.js";
+import { identifierWritesOf, isBindingSiteName, isStoredInto, namesVariable } from "../../shared/binding-writes.js";
 import { DYNAMIC_CODE_NAMES, sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
@@ -106,7 +100,7 @@ export function findUse(
 ): ts.Node | undefined {
   const isUse = (): boolean => {
     if (ts.isIdentifier(node) && node.text === name) {
-      if (isDeclaredLocalName(node) || !isNonReferenceName(node)) return !isHidden(node, name, owner);
+      if (namesVariable(node)) return !isHidden(node, name, owner);
       return ts.isPropertyAccessExpression(node.parent) && readsReceiver(node.parent.expression);
     }
     if (codeMayName(node, name, owner)) return true;

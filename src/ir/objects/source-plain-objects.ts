@@ -148,7 +148,7 @@ import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { makesRealms } from "../realm/realm-entry.js";
 import { emulatesUndefined } from "../realm/undefined-emulation-entry.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
-import { copiesDataProperties, destructuring } from "../bindings/destructuring-pattern-shape.js";
+import { copiesDataProperties, destructuring, takenPropertyName } from "../bindings/destructuring-pattern-shape.js";
 import { OWN_KEY_LISTS, ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -156,7 +156,8 @@ import { classHeritage, isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
 import { isNameOrText, exactKey, keyValues, memberKeyOf } from "./key-values.js";
-import { namesFunction, namesVariable } from "./variable-names.js";
+import { namesFunction } from "../../shared/named-evaluation.js";
+import { namesOnlyVariable } from "./variable-names.js";
 import { iteratesArgument, iteratesStringAt, iteratesValue, namesIteratingStatic } from "./iterated-values.js";
 import { newTargetSurvey } from "./new-target-survey.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
@@ -305,7 +306,8 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       const named = VALUE_BUILTIN_NAMES.has(text) || (crossRealm && CONSTRUCTOR_NAMES.has(text));
       if (!named || (!crossRealm && isCalledOrDefinedMember(node))) return;
-      if (namesFunction(node)) bindings.add(text);
+      // `{ at = () => 1 }` names the function and takes the member.
+      if (namesFunction(node) && takenPropertyName(node.parent) !== node) bindings.add(text);
       else reads.add(text);
     },
     /** Whether the source reads `name` as a value; {@link reserve} decides which of these reads may answer a built-in. */
@@ -936,7 +938,7 @@ export function programObjects(
     }
     if (
       isNameOrText(node) &&
-      !namesVariable(node) &&
+      !namesOnlyVariable(node) &&
       !isFoldedTagName(node) &&
       !namesOwnKey(node, lane.declaresMember)
     ) {
