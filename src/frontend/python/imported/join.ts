@@ -11,8 +11,10 @@ import { REALM_RAISED_ERROR, REALM_TYPE_ERROR } from "../../../shared/contracts/
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../../shared/contracts/identity-values.js";
 import { annotated } from "../annotating/annotated.js";
+import type { ModuleHome } from "../../addressed-module.js";
 import { type CodeHome, type ForeignCode, globalBindings, PythonCode } from "../code.js";
 import { isLibrary } from "../library.js";
+import type { KernelCode, KernelImage } from "../staged/kernels.js";
 import type { ImportedNames, Statement } from "../syntax.js";
 import { EXTERNREF, F64, irTypeOf, isNumeric, STRING } from "../types.js";
 import { type BorderType, type Entry, isPython } from "./entries.js";
@@ -25,6 +27,8 @@ const ROLE = "imported-source:python";
 export interface ImportedPython {
   /** The TypeScript module that stands for the file. */
   readonly facade: string;
+  /** What the finished program needs for the kernels of the module. */
+  readonly image?: KernelImage;
   /** `program` with the Python code, where the file `fileName` is the JavaScript form of the facade. */
   join(program: IrProgramSourcePreparation, fileName: string): IrProgramSourcePreparation;
   /** The functions of the facade that get another body with that. */
@@ -37,28 +41,37 @@ interface Module {
   readonly statements: readonly Statement[];
   /** The file that each statement imports from. */
   readonly imports: ReadonlyMap<ImportedNames, ImportedFile>;
+  readonly kernels: MakeKernels | undefined;
 }
+
+/** Makes the C functions that the module can call besides, for a place in a program. */
+export type MakeKernels = (home: ModuleHome) => KernelCode;
 
 /**
  * Throws a `PythonCompileError` for a module the frontend refuses. `fileOf` finds what the module imports from other
- * files; `name` is what Python calls the module, unless it is the program's entry.
+ * files and nothing for its kernels; `name` is what Python calls the module, unless it is the program's entry.
  */
 export function importedPython(
   statements: readonly Statement[],
-  fileOf: (statement: ImportedNames) => ImportedFile,
+  fileOf: (statement: ImportedNames) => ImportedFile | undefined,
   name: string | undefined,
+  kernels?: MakeKernels,
 ): ImportedPython {
   const imports = new Map<ImportedNames, ImportedFile>();
-  for (const statement of statements)
-    if (statement.kind === "from" && !isLibrary(statement)) imports.set(statement, fileOf(statement));
+  for (const statement of statements) {
+    const file = statement.kind === "from" && !isLibrary(statement) && fileOf(statement);
+    if (file) imports.set(statement, file);
+  }
   const foreign = [...imports.values()].flatMap(({ definitions }) => definitions);
-  const module = { name, statements: annotated(statements, foreign), imports };
+  // Statements with kernels are what an evaluation left, and it gave them their types.
+  const module = { name, statements: kernels ? statements : annotated(statements, foreign), imports, kernels };
   // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
   // finds all that the frontend refuses, so `join` succeeds.
-  const { facade, places } = translated(module, placeholderHome(), placeholderOf);
+  const { facade, places, image } = translated(module, placeholderHome(), placeholderOf);
   return {
     facade,
     places,
+    image,
     join: (program, fileName) => join(program, fileName, module),
   };
 }
@@ -70,22 +83,32 @@ interface Place extends Pick<IrFunction, "unitId" | "name" | "resultTypes" | "ex
 
 /** `placeOf` answers undefined for an entry that the program does not reach. */
 function translated(
-  { name, statements, imports }: Module,
-  home: CodeHome,
+  { name, statements, imports, kernels: makeKernels }: Module,
+  given: CodeHome,
   placeOf: (border: Entry | Exit) => Place | undefined,
   numberArrays?: IrClassShape,
 ) {
   const exits = new Exits();
-  const foreign: ForeignCode | undefined = imports.size
-    ? {
-        definitionsOf: (statement) => imports.get(statement)!.definitions,
-        lower: (signature, id) => {
-          const exit = exits.add(signature);
-          return exitCaller(exit, placeOf(exit)!, id, home);
-        },
-      }
-    : undefined;
-  const code = new PythonCode(statements, { ...home, moduleName: name, ...(foreign && { foreign }) });
+  // Python and the kernels number their functions together, as they are asked for.
+  let count = 0;
+  const home = { ...given, unitId: () => given.unitId(count++) };
+  const kernels = makeKernels?.(home);
+  const kernelGlobals = kernels?.module.globals ?? [];
+  const foreign: ForeignCode | undefined = (imports.size > 0 || kernels) && {
+    begin: (builder) => kernels?.begin(builder),
+    definitionsOf: (statement) => imports.get(statement)?.definitions ?? kernels!.definitionsOf(statement),
+    lower: (signature, id) => {
+      if (signature.definition.foreign === "kernel") return kernels!.lower(signature, id);
+      const exit = exits.add(signature);
+      return exitCaller(exit, placeOf(exit)!, id, home);
+    },
+  };
+  const code = new PythonCode(statements, {
+    ...home,
+    firstGlobal: home.firstGlobal + kernelGlobals.length,
+    moduleName: name,
+    ...(foreign && { foreign }),
+  });
   code.exposeInstances();
   const start = code.translate();
   const { text, entries } = facadeOf(code, exits.all, [...imports.values()], numberArrays);
@@ -96,11 +119,17 @@ function translated(
   });
   // The entries ask for functions of the prelude and for constructors.
   code.finish();
+  const image = kernels?.finish();
   return {
     facade: text,
     places: new Set(all.map(({ name }) => name)),
-    globals: code.globals,
-    functions: [...bodies, ...code.functions.map(({ code }) => code!), start],
+    image,
+    globals: [...kernelGlobals, ...code.globals],
+    functions: [
+      ...bodies,
+      ...[...code.functions, ...(kernels?.module.functions ?? [])].map(({ code }) => code!),
+      start,
+    ],
   };
 }
 
