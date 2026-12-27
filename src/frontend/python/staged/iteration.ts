@@ -4,14 +4,21 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
+import { itemOf } from "./items.js";
+import { isSequence, itemsOf, knownItems, type Sequence } from "./lists.js";
+import { comparison, lengthOf } from "./operators.js";
 import {
   Cells,
   type DictObject,
   int,
   IteratorObject,
   isNumber,
+  NONE,
+  type Places,
   type Range,
+  type Scalar,
   str,
+  tuple,
   typeName,
   type Value,
 } from "./values.js";
@@ -23,17 +30,32 @@ export function counting(
   run: Evaluator,
   name: string,
   at: (index: number, node: Node) => Value | undefined,
+  places?: Omit<Places, "take"> & Partial<Pick<Places, "take">>,
 ): IteratorObject {
   const state = new Cells([["position", int(0)]]);
-  return new IteratorObject(name, (node) => {
+  const take = (node: Node): void => {
+    const position = state.get("position")!;
+    if (position.kind !== "int" || position.value) refuse("this iterator has given values already", node);
+    run.heap.set(state, "position", NONE);
+    places!.take?.(node);
+  };
+  const next = (node: Node): Value | undefined => {
     const position = state.get("position")!;
     if (position.kind !== "int") return refuse("the position of this iterator is known only at run time", node);
     // One that has ended stays so.
     const value = position.value === ENDED ? undefined : at(position.value, node);
     run.heap.set(state, "position", int(value ? position.value + 1 : ENDED));
     return value;
-  });
+  };
+  return new IteratorObject(name, next, places && { ...places, take });
 }
+
+/** The places of a list or a tuple, which a loop can change while it goes over them. */
+const placesOf = (run: Evaluator, sequence: Sequence): Omit<Places, "take"> => ({
+  isKnown: knownItems(sequence) !== undefined,
+  isOver: (place, at) => comparison(run, ">=", place, lengthOf(run, sequence, at), at) as Scalar,
+  item: (place, at) => itemOf(run, sequence, place, at),
+});
 
 export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObject {
   switch (value.kind) {
@@ -41,7 +63,12 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
       return value;
     case "tuple":
     case "list":
-      return counting(run, `${value.kind}_iterator`, (index) => value.items[index]);
+      return counting(
+        run,
+        `${value.kind}_iterator`,
+        (index, node) => itemsOf(value, node)[index],
+        placesOf(run, value),
+      );
     case "str": {
       const letters = [...value.value];
       return counting(run, "str_iterator", (index) => (index < letters.length ? str(letters[index]!) : undefined));
@@ -80,6 +107,12 @@ export const knownLength = ({ start, stop, step }: Range): number | undefined =>
     ? Math.max(0, Math.ceil((stop.value - start.value) / step.value))
     : undefined;
 
+/** Whether only the run knows how many values `value` has, for a loop of the residual program. */
+export function hasLaterCount(value: Value): boolean {
+  if (value.kind === "iterator") return value.places?.isKnown === false;
+  return value.kind === "list" ? !value.known : value.kind === "range" && knownLength(value) === undefined;
+}
+
 /** Python's order of a set follows from its hashes, which for texts are others in each run. */
 function requireOrder(set: DictObject, at: Node): void {
   if (set.cells.size > 1 && set.inOrder().some(({ kind }) => kind !== "str"))
@@ -89,6 +122,12 @@ function requireOrder(set: DictObject, at: Node): void {
 /** The values of `value` for a use that does not depend on their order. */
 export const membersOf = (run: Evaluator, value: Value, at: Node): readonly Value[] =>
   value.kind === "set" ? value.inOrder() : run.iterate(value, at);
+
+/** The same as a list or a tuple, also where only the run knows how many there are. */
+export function gathered(run: Evaluator, value: Value, at: Node): Sequence {
+  const all = value.kind === "iterator" && value.all ? value.all(at) : value;
+  return isSequence(all) ? all : tuple(membersOf(run, all, at));
+}
 
 function overEntries(run: Evaluator, { kind, cells }: DictObject, read: () => readonly Value[], at: Node) {
   const { size } = cells;
