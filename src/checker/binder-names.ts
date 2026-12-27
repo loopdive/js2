@@ -1,35 +1,40 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9750) What a name in a JavaScript file means, found in the tables that TypeScript's binder leaves at the nodes: a
- * scope's `locals`, a module's `exports` and a declaration's `symbol`. A name that no scope of the file declares is a
- * global (`global-names.ts`). TypeScript answers for the rest: `arguments`, `undefined`, `globalThis`, and the `require`,
- * `module` and `exports` of a CommonJS file. (#9867) Not for a parameter or a local of these names, though: of the
- * `module` in `module.exports = x` TypeScript says that it is the file's, whichever it is.
+ * (#9750) What a name in a JavaScript file means, or (#9962) in a TypeScript file without its types, found in the tables
+ * that TypeScript's binder leaves at the nodes: a scope's `locals`, a module's `exports` and a declaration's `symbol`. A
+ * name that no scope of the file declares is a global (`global-names.ts`). TypeScript answers for the rest: `arguments`,
+ * `undefined`, `globalThis`, and the `require`, `module` and `exports` of a CommonJS file. (#9867) Not for a parameter or
+ * a local of these names, though: of the `module` in `module.exports = x` TypeScript says that it is the file's,
+ * whichever it is.
  */
 import { isLabelName } from "../shared/identifier-positions.js";
-import { isInJavaScriptFile } from "../shared/js-source-file.js";
+import { isJavaScriptSyntax } from "../shared/js-source-file.js";
 import { ts } from "../ts-api.js";
 import { globalNames } from "./global-names.js";
+import type { CommonJsFile } from "./private-script-names.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import type { SourceProgram } from "./source-program.js";
 
 /** The binder's fields, which TypeScript's public types leave out. */
 type BoundSymbol = ts.Symbol & { readonly exportSymbol?: ts.Symbol };
-interface BoundNode extends ts.Node {
+interface BoundNode extends CommonJsFile {
   readonly locals?: ReadonlyMap<string, BoundSymbol>;
   readonly symbol?: BoundSymbol;
   readonly parent: BoundNode;
-  readonly commonJsModuleIndicator?: ts.Node;
 }
 
 type BoundFile = ts.SourceFile & BoundNode;
 
 const { SymbolFlags } = ts;
+const ANY_MEANING = SymbolFlags.Value | SymbolFlags.Type | SymbolFlags.Namespace;
 const isFile = (node: BoundNode): node is BoundFile => ts.isSourceFile(node);
 const nameOf = (scope: BoundNode): string | undefined =>
   ts.isFunctionExpression(scope) || ts.isClassExpression(scope) ? scope.name?.text : undefined;
 
 const hasArguments = (scope: ts.Node): boolean => ts.isFunctionLike(scope) && !ts.isArrowFunction(scope);
+
+/** Code in an enum or a namespace names the members of all its declarations. */
+const hasMembersInScope = (scope: ts.Node): boolean => ts.isEnumDeclaration(scope) || ts.isModuleDeclaration(scope);
 
 /** What `name` means at `place`. */
 function boundName(
@@ -44,6 +49,8 @@ function boundName(
     const local = scope.locals?.get(key);
     // Which meanings the target of an import has is known to its own module.
     if (local && local.flags & (meaning | SymbolFlags.Alias) && !isHiddenFrom(from, local, scope)) return local;
+    const member = hasMembersInScope(scope) ? scope.symbol?.exports?.get(key as ts.__String) : undefined;
+    if (member && member.flags & (meaning | SymbolFlags.Alias)) return member;
     if (isFile(scope)) return exportedAs(key, scope, meaning) ?? outside();
     if (name === "arguments" && hasArguments(scope)) return outside();
     if (nameOf(scope) === name && scope.symbol && scope.symbol.flags & meaning) return scope.symbol;
@@ -88,11 +95,20 @@ export function boundNames(program: SourceProgram): ts.TypeChecker {
     const symbol = merged(globals(ts.escapeLeadingUnderscores(name) as string));
     return symbol && symbol.flags & meaning ? symbol : undefined;
   };
+  const exportedLocal = ({ propertyName, name }: ts.ExportSpecifier): ts.Symbol | undefined => {
+    const local = propertyName ?? name;
+    return ts.isIdentifier(local) ? merged(boundName(local.text, local, ANY_MEANING, () => undefined)) : undefined;
+  };
   return {
     ...checker,
+    getExportSpecifierLocalTargetSymbol: (node) =>
+      (isLocalExport(node) && isJavaScript(node) ? exportedLocal(node) : undefined) ??
+      checker.getExportSpecifierLocalTargetSymbol(node),
     getSymbolAtLocation(node) {
       const other = () => checker.getSymbolAtLocation(node);
-      if (!ts.isIdentifier(node) || !isInJavaScriptFile(node) || !isVariable(node)) return other();
+      if (!ts.isIdentifier(node) || !isJavaScript(node)) return other();
+      if (isLocalExport(node.parent) && node.parent.name !== node) return exportedLocal(node.parent) ?? other();
+      if (!isVariable(node)) return other();
       if (!WRAPPER_NAMES.test(node.text))
         return merged(symbolAt(node, () => global(node.text, SymbolFlags.Value) ?? other()));
       // The binder has a variable of its own for the file's `module`.
@@ -103,10 +119,20 @@ export function boundNames(program: SourceProgram): ts.TypeChecker {
       const other = () => checker.resolveName(name, place, meaning, excludeGlobals);
       const outside = () => (excludeGlobals ? undefined : global(name, meaning)) ?? other();
       if (!place) return outside();
-      return isInJavaScriptFile(place) ? merged(boundName(name, place, meaning, outside)) : other();
+      return isJavaScript(place) ? merged(boundName(name, place, meaning, outside)) : other();
     },
   };
 }
+
+/**
+ * The parser marks a JavaScript file, and `withoutTypeHints` one that it made of a TypeScript file. `isInJavaScriptFile`
+ * asks for the file's name instead: the types of the second kind still come from TypeScript.
+ */
+const isJavaScript = (node: ts.Node): boolean => isJavaScriptSyntax(node.getSourceFile());
+
+/** Whether `node` exports something under a name that the file itself has for it. */
+const isLocalExport = (node: ts.Node): node is ts.ExportSpecifier =>
+  ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier;
 
 /** The names of a CommonJS module's wrapper, which TypeScript gives meanings of their own. */
 const WRAPPER_NAMES = /^(?:require|module|exports)$/;
@@ -124,17 +150,13 @@ function symbolAt(node: ts.Identifier, outside: () => ts.Symbol | undefined): ts
 const NODE_IN_WITH = (ts.NodeFlags as unknown as Record<"InWithStatement", number>).InWithStatement;
 
 /**
- * Whether `node` declares or uses a variable. It is none as a member, a label, the outer name of an import or export and
- * the key of a pattern.
+ * Whether `node` declares or uses a variable. It is none as a member, a label, the outer name of an import or export, a
+ * part of `N.a` in `import a = N.a` and the key of a pattern.
  */
 function isVariable(node: ts.Identifier): boolean {
   const { parent } = node;
   if (ts.isPropertyAccessExpression(parent)) return parent.name !== node;
   if (ts.isBindingElement(parent)) return parent.propertyName !== node;
-  return !(
-    ts.isMetaProperty(parent) ||
-    ts.isImportSpecifier(parent) ||
-    ts.isExportSpecifier(parent) ||
-    isLabelName(node)
-  );
+  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) return parent.name === node;
+  return !(ts.isMetaProperty(parent) || ts.isQualifiedName(parent) || isLabelName(node));
 }

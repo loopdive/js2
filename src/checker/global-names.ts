@@ -5,12 +5,13 @@
  */
 import { ts } from "../ts-api.js";
 import type { SourceProgram } from "./source-program.js";
+import type { CommonJsFile } from "./private-script-names.js";
 
 /** The binder's fields, which TypeScript's public types leave out. */
-interface BoundFile extends ts.SourceFile {
-  readonly locals?: ReadonlyMap<string, ts.Symbol>;
-  readonly commonJsModuleIndicator?: ts.Node;
-}
+type BoundFile = ts.SourceFile &
+  CommonJsFile & {
+    readonly locals?: ReadonlyMap<string, ts.Symbol>;
+  };
 
 /**
  * The globals that the scripts and declaration files of `program` declare: for a name, the symbol in the first of the

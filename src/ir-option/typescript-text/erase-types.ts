@@ -19,7 +19,7 @@ import { TextEdits } from "./text-edits.js";
 export interface TypeErasure {
   readonly checker: ts.TypeChecker;
   /** The name that a file of the program with this name has as JavaScript. */
-  readonly javaScriptName: (name: string) => string;
+  readonly javaScriptName: ((name: string) => string) | undefined;
   /** Whether a file of the program can declare an `enum`. */
   readonly hasEnum: boolean;
   /** Whether a file of the program is written in JavaScript. */
@@ -79,7 +79,7 @@ export function typeErasure(
     if (isMemberAccess(node) && hasEnum && holders.constantMember(node)) return;
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       keepNames(node, erased, edits);
-      renameModule(node.moduleSpecifier, javaScriptName, edits);
+      if (javaScriptName) renameModule(node.moduleSpecifier, javaScriptName, edits);
       return;
     }
     edit(node);
@@ -116,7 +116,7 @@ export function typeErasure(
       if (hasHolder) holders.reference(node);
       return;
     }
-    if (isImportExpression(node)) renameModule(node.arguments[0], javaScriptName, edits);
+    if (javaScriptName && isImportExpression(node)) renameModule(node.arguments[0], javaScriptName, edits);
     if (ts.isClassLike(node)) parameterFields(node, edits);
     if (ts.canHaveModifiers(node)) removeModifiers(node, TYPE_MODIFIERS, edits);
     if (ts.isExpression(node)) removeExpressionTypes(node, edits);
