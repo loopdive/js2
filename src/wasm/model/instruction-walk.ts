@@ -179,25 +179,6 @@ export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instruction
 }
 
 /**
- * Rewrites code: `replace` answers what stands for `body[at]`, or nothing where only what is inside it may change.
- * Lists that share a buffer share its new one.
- */
-export function rewriteInstructions<I extends AnyInstr>(
-  replace: (body: readonly I[], at: number) => readonly I[] | undefined,
-): (body: I[]) => I[] {
-  const lists = new Map<I[], I[]>();
-  const rewrite = (body: I[]): I[] => {
-    let next = lists.get(body);
-    if (!next) {
-      next = body.flatMap((instr, at) => replace(body, at) ?? [rewriteChildren(instr, rewrite)]);
-      lists.set(body, next);
-    }
-    return next;
-  };
-  return rewrite;
-}
-
-/**
  * `op` with what `replace` makes of each immediate instruction buffer. It is a new instruction even where the buffers
  * hold what they held: for a pass that gives a shared buffer one version for each place it is in, or fills it later.
  */
