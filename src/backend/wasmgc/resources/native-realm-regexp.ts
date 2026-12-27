@@ -525,14 +525,14 @@ export function reserveNativeRealmRegExpMatch(
               key: kernel.text,
               boxNumber: kernel.boxNumber,
               createArray: create.handle,
-              newArray: (length, properties) =>
+              newArray: (filled, properties) =>
                 newArray(
                   { ...dense.types, objectTypeIdx: kernel.objectTypeIdx, mapTypeIdx: kernel.mapTypeIdx },
                   {
                     prototype: readBuiltinRealmGlobal(kernel, heldPrototype(kernel.objects, "%Array.prototype%")),
                     lengthKey: kernel.lengthKey,
                     boxNumber: kernel.boxNumber,
-                    length,
+                    filled,
                     entry: allocate("length-entry", { kind: "ref_null", typeIdx: dense.types.entryTypeIdx }),
                   },
                   properties,

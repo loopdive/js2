@@ -6,10 +6,10 @@
 import { type CompiledLibrary, decodeLibrary } from "../compiler/program-library.js";
 import { compileRealmLibrary } from "../test262/compile-realm-library.js";
 
-/** Compiled libraries by the texts they come from. A store may forget. */
+/** Compiled libraries by the texts they come from, or a name (`NODE_LIBRARY`). A store may forget. */
 export interface LibraryStore {
-  read(text: string): Uint8Array | undefined;
-  write(text: string, compiled: Uint8Array): void;
+  read(question: string): Uint8Array | undefined;
+  write(question: string, compiled: Uint8Array): void;
 }
 
 let store: LibraryStore | undefined;
@@ -32,6 +32,11 @@ function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined 
 /** A library for programs that may ask their host for the time (#9595). */
 export const compileForStore = (text: string): Promise<Uint8Array> => compileRealmLibrary(text, { hostServices: true });
 
+export const hasLibraryStore = (): boolean => store !== undefined;
+
+/** The library that the store has for `question`. */
+export const storedLibrary = (question: string): CompiledLibrary | undefined => decoded(store?.read(question));
+
 /**
  * The library of the Module `text`, compiled now unless the store has it; undefined without a store. A test brings its
  * own `compile`, because the whole runtime needs more memory than a test worker has.
@@ -41,7 +46,7 @@ export async function compiledLibrary(
   compile: (text: string) => Promise<Uint8Array> = compileForStore,
 ): Promise<CompiledLibrary | undefined> {
   if (!store) return undefined;
-  const known = decoded(store.read(text));
+  const known = storedLibrary(text);
   if (known) return known;
   const compiled = await compile(text);
   store.write(text, compiled);
