@@ -19,6 +19,7 @@ import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
+import type { SourceBuiltinCalls } from "./dynamic-builtin-call.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
 import {
   FUNCTION_KINDS,
@@ -468,6 +469,8 @@ export interface SharedNames {
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
+  /** (#9967) Only the source units of a single realm share its built-in call choices. */
+  readonly sourceBuiltins?: () => SourceBuiltinCalls;
   /** Program-private call target and the retained lowering products that use it. */
   readonly propertyReadBase?: { readonly ref: IrFuncRef; readonly usedBy: WeakSet<IrFunction> };
   /** (#7557) Module-init installs the realm's built-in caller; (#8720) without it a built-in reached by value aborts. */
