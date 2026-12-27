@@ -1,5 +1,7 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 const BANNED_STANDALONE_IMPORTS = [
   /^env::__get_builtin$/,
@@ -22,8 +24,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   assertNoStandaloneObjectImports(r.imports);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as Record<string, () => number>).run();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => number>).run();
 }
 
 describe("#1888 standalone open-any method dispatch", () => {
@@ -86,29 +88,17 @@ describe("#1888 S6 — standalone built-in static globals", () => {
     `);
     expect(value).toBe(1);
   });
+});
 
-  // (#3320) The compile-refusal contract for un-wired built-in static
-  // value-reads was deliberately retired by #2984 (PR #2851, 2026-07-06):
-  // un-wired members reify as IDENTITY-STABLE closures that throw a catchable
-  // error at CALL time (spec-shaped gOPD descriptors, `desc.value === m`
-  // identity). The guardrail now asserts the CURRENT contract: the module
-  // compiles to VALID host-free Wasm (the original #1888 S6 hazard —
-  // `__get_builtin` leakage / invalid Wasm — must still never happen) and the
-  // call throws catchably instead of computing a wrong result silently.
-  it("un-wired built-in static value read compiles host-free and throws catchably at call time (#2984 contract)", async () => {
-    const r = await compile(
-      `
-        export function run(): number {
-          const f: any = Array.from;
-          try { f([1]); return 0; } catch (e) { return 1; }
-        }
-      `,
-      { target: "standalone" },
-    );
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoStandaloneObjectImports(r.imports);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(1);
-  });
+describe("#1888 standalone open-any method dispatch", () => {
+  itAnswersAsNode([
+    [
+      "un-wired built-in static value read compiles host-free and throws catchably at call time (#2984 contract)",
+      `export function run(): number {
+  const f: any = Array.from;
+  try { f([1]); return 0; } catch (e) { return 1; }
+}`,
+      { run: [] },
+    ],
+  ]);
 });

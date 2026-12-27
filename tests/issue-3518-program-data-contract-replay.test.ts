@@ -7,7 +7,8 @@ import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-prepar
 import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { resolveIrPreparationControlsFromEnv } from "../src/ir/prepared-program/program-middleend.js";
 import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
-import type { PreparedIrProgram, TypedIrProgramInput, TypedIrProgramOptions } from "../src/ir/program/index.js";
+import { type PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
+import { type TypedIrProgramInput, type TypedIrProgramOptions } from "../src/ir/program/input-contracts.js";
 import {
   sourceInput,
   sourcePacket,

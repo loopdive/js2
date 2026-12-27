@@ -3,7 +3,16 @@
 // A program is { name, note, source, lanes }. A lane is one way to run it: a row of benchmark-speed-data.js, sometimes
 // with `size` or `trend`, its runs [{ time, speed }] from the oldest to the newest. Speeds are relative to the section's
 // baseline (V8, except in the eval section).
-import { groupBy, median, medians, relative, SERIES } from "./benchmark-speed-data.js";
+import {
+  comparable,
+  groupBy,
+  lanesFor,
+  median,
+  medians,
+  relative,
+  SERIES,
+  SMALL_PROGRAM_BUILDS,
+} from "./benchmark-speed-data.js";
 
 async function fetchText(url) {
   const response = await fetch(url);
@@ -25,7 +34,9 @@ const trendOf = (runs, time, speedIn) =>
     return speed ? [{ time: Date.parse(time(run)), speed }] : [];
   });
 
-const STRATEGIES = { WasmGC: "gc-native", "Linear memory": "linear-memory" };
+const STRATEGIES = Object.fromEntries(
+  Object.entries(SMALL_PROGRAM_BUILDS).map(([strategy, build]) => [build, strategy]),
+);
 
 /**
  * How the speed of one build of a micro benchmark changed. Only runs that name their compiler path count: the older ones
@@ -90,13 +101,14 @@ function npm([rows, { runs }]) {
 /** The published file is the last run, and holds the runs before it. */
 export function octane([data]) {
   const runs = [...(data.history ?? []), data];
-  const speedOf = (name) => (run) => {
-    const program = run.programs.find((candidate) => candidate.name === name);
-    return relative(program?.jsUs, program?.wasmUs);
-  };
+  const speedOf = (name, build) => (run) =>
+    SERIES.octane.rows(run).find((row) => row.program === name && row.build === build)?.warm;
   const programs = programsOf(SERIES.octane.rows(data)).map(({ name, lanes }) => ({
     name,
-    lanes: lanes.map((lane) => ({ ...lane, trend: trendOf(runs, ({ generatedAt }) => generatedAt, speedOf(name)) })),
+    lanes: lanes.map((lane) => ({
+      ...lane,
+      trend: trendOf(runs, ({ generatedAt }) => generatedAt, speedOf(name, lane.build)),
+    })),
   }));
   return [{ programs: fastestFirst(programs) }];
 }
@@ -138,7 +150,8 @@ const WASMTIME = {
   "string-hash": ["String build and hash", "Append, then read each character"],
 };
 const RUNTIMES = [
-  ["AOT (js2)", "wasmUs", "AOT compiled"],
+  ["WasmGC", "wasmUs", "AOT compiled"],
+  ["Linear memory", "linearUs", "Linear memory"],
   ["Interpreter", "javyUs", "Interpreter"],
   ["Engine", "starlingMonkeyUs", "Engine"],
 ];
@@ -217,10 +230,21 @@ async function load({ files, groups }) {
   return groups(await Promise.all(responses.map((response) => response.json())));
 }
 
+/** The groups with the lanes of one target (`lanesFor`), without the programs and groups that have none. */
+export const groupsFor = (target, groups) =>
+  groups
+    .map((group) => ({
+      ...group,
+      programs: group.programs
+        .map((program) => ({ ...program, lanes: lanesFor(target, program.lanes) }))
+        .filter(({ lanes }) => lanes.length > 0),
+    }))
+    .filter(({ programs }) => programs.length > 0);
+
 /** The median program of a section, one lane per build. */
-export async function medianLanes(name) {
-  const groups = await loadSection(name);
-  const lanes = groups?.flatMap(({ programs }) => programs.flatMap((program) => program.lanes)) ?? [];
+export async function medianLanes(name, target) {
+  const groups = groupsFor(target, (await loadSection(name)) ?? []);
+  const lanes = comparable(groups.flatMap(({ programs }) => programs.map((program) => program.lanes)));
   return medians(lanes).map((lane) => ({
     ...lane,
     trend: medianTrend(lanes.filter(({ build }) => build === lane.build).map(({ trend }) => trend ?? [])),

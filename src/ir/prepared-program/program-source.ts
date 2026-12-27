@@ -55,6 +55,7 @@ import { createModuleExports } from "../modules/module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { realmCodeOf } from "../realm/realm-code.js";
+import type { TellLinearOnlyStep } from "./linear-only-steps.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
 import {
@@ -482,15 +483,6 @@ function buildPreparedSourceMapCatalog(
   return { sourceMap, identity };
 }
 
-/** Catalog only: this does not authorize a requested-map source preparation. */
-export function capturePreparedSourceMapInput(
-  sourceFiles: readonly ts.SourceFile[],
-  inventory: IrUnitInventory,
-  request: IrSourceMapCaptureRequest,
-): IrPreparedSourceMap {
-  return buildPreparedSourceMapCatalog(sourceFiles, inventory, request).sourceMap;
-}
-
 type SourceMapNodeSnapshot = {
   readonly file: ts.SourceFile;
   readonly source: IrSourceMapSource;
@@ -693,15 +685,6 @@ function sourceMapVerifyLexicalOwners(identity: ReturnType<typeof buildIrPlannin
   }
 }
 
-/** Request-local actual AST membership; foreign nodes and stale snapshots are invariant failures. */
-export function createPreparedSourceMapProjector(
-  sourceFiles: readonly ts.SourceFile[],
-  inventory: IrUnitInventory,
-  request: IrSourceMapCaptureRequest,
-): IrPreparedSourceMapProjector {
-  return createSourceMapProjector(inventory, buildPreparedSourceMapCatalog(sourceFiles, inventory, request));
-}
-
 /** Private real-preparation join; no caller-provided loose startup ranges. */
 function createSourceMapProjector(
   inventory: IrUnitInventory,
@@ -839,6 +822,8 @@ export interface IrProgramSourceInput extends DynamicSourceInput, BuildChoices {
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
+  /** (#9668) Present where the program is lowered for linear memory too. */
+  readonly tellLinearOnlyStep?: TellLinearOnlyStep;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
@@ -1397,7 +1382,7 @@ function prepareInitializedSources(
       ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
       propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
-      realmCode: realmCodeOf(identity, input.entrySource),
+      realmCode: realmCodeOf(identity, input.entrySource, sourceFiles),
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
@@ -1512,7 +1497,7 @@ function prepareInitializedSources(
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
-    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
+    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
     const closureCallableParameters = new Set(
       [...closureInvocations.values()].flatMap((plan) => plan.callbacks.map((row) => row.parameter.type)),
     );

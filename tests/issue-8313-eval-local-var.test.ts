@@ -67,5 +67,5 @@ it("refuses a replaced eval before emission", async () => {
     runnerOptions(),
   );
   expect(result.success).toBe(false);
-  expect(result.errors.map((e) => e.message).join(" ")).toMatch(/eval.*not pristine/);
+  expect(result.errors.map((e) => e.message).join(" ")).toMatch(/"eval" is not in scope/);
 }, 180000);

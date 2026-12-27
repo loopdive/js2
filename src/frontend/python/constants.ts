@@ -6,6 +6,7 @@ import { irTypeOf } from "./types.js";
 export const textConstant = ({ builder }: PythonBody, text: string): PythonValue => ({
   type: "str",
   id: builder.emitStringConst(text),
+  literal: text,
 });
 
 export const truthConstant = ({ builder }: PythonBody, value: boolean): PythonValue => ({

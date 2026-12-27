@@ -2,10 +2,11 @@
 //
 // #7166: reads and reassignments of an alias of an externref-element vec (the issue's story is in
 // issue-7166-sort-reverse-identity.test.ts).
-import { describe, it } from "vitest";
-import { expectSameOnAllLanes } from "./issue-7166-harness.js";
+import { describe } from "vitest";
+import { programsAgreeWithNode, type Row } from "../helpers/rows-in-one-module.js";
 
 describe("#7166 receiver-returning array methods keep the receiver's identity", () => {
+  const programs: Row[] = [];
   // The aliased global is read back as a typed array: element reads, methods and iteration.
   const FILL = `const keys = [];\nfor (const k in { b: 1, a: 2 }) keys.push(k);\n`;
   const reads: [string, string][] = [
@@ -57,10 +58,14 @@ describe("#7166 receiver-returning array methods keep the receiver's identity", 
         const R = alias === "a" ? "a" : "r";
         const expr = op.replaceAll("R", R);
         const decl = `const a = [];\n${fill}\n${init}`;
-        it(`module-level ${ename} ${alias}: ${oname}`, () =>
-          expectSameOnAllLanes(`${KIND}${decl}export function test() { return ${expr}; }`, "probe.js"));
-        it(`function-local ${ename} ${alias}: ${oname}`, () =>
-          expectSameOnAllLanes(`${KIND}export function test() {\n${decl}return ${expr};\n}`, "probe.js"));
+        programs.push([
+          `module-level ${ename} ${alias}: ${oname}`,
+          `${KIND}${decl}export function test() { return ${expr}; }`,
+        ]);
+        programs.push([
+          `function-local ${ename} ${alias}: ${oname}`,
+          `${KIND}export function test() {\n${decl}return ${expr};\n}`,
+        ]);
       }
     }
   }
@@ -85,22 +90,20 @@ describe("#7166 receiver-returning array methods keep the receiver's identity", 
     ],
   ];
   for (const [name, body] of REASSIGNED) {
-    it(`module-level reassigned alias: ${name}`, () =>
-      expectSameOnAllLanes(
-        `const keys = [];\nkeys.push("a");\n${body}export function test() { return run(); }`,
-        "probe.js",
-      ));
-    it(`function-local reassigned alias: ${name}`, () =>
-      expectSameOnAllLanes(
-        `export function test() {\nconst keys = [];\nkeys.push("a");\n${body}return run();\n}`,
-        "probe.js",
-      ));
+    programs.push([
+      `module-level reassigned alias: ${name}`,
+      `const keys = [];\nkeys.push("a");\n${body}export function test() { return run(); }`,
+    ]);
+    programs.push([
+      `function-local reassigned alias: ${name}`,
+      `export function test() {\nconst keys = [];\nkeys.push("a");\n${body}return run();\n}`,
+    ]);
   }
   for (const [name, expr] of reads) {
-    it(`module-level sorted alias: ${name}`, () =>
-      expectSameOnAllLanes(
-        `${FILL}const r = keys.sort();\nvar rv = keys;\nexport function test() { return ${expr}; }`,
-        "probe.js",
-      ));
+    programs.push([
+      `module-level sorted alias: ${name}`,
+      `${FILL}const r = keys.sort();\nvar rv = keys;\nexport function test() { return ${expr}; }`,
+    ]);
   }
+  programsAgreeWithNode(programs, { extension: "js" });
 });

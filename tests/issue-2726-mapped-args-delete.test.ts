@@ -23,7 +23,7 @@ import { buildImports } from "../src/runtime.js";
 // sloppy strictness the test262 harness uses for `noStrict` tests.
 
 async function run(source: string, target?: "standalone"): Promise<unknown> {
-  const result = await compile(source, { inferModuleStrictArguments: false, ...(target ? { target } : {}) });
+  const result = await compile(source, { ...(target ? { target } : {}) });
   if (!result.success) {
     throw new Error(`Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }

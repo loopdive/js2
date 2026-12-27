@@ -4,11 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";
 import { TsCheckerOracle } from "../src/checker/oracle.js";
-import {
-  containsCountedStringAppendCandidate,
-  countedStringAppendPlanIsCurrent,
-  planCountedStringAppend,
-} from "../src/ir/analysis/counted-string-append.js";
+import { countedStringAppendPlanIsCurrent, planCountedStringAppend } from "../src/ir/analysis/counted-string-append.js";
 import { ts } from "../src/ts-api.js";
 
 function firstFor(sourceFile: ts.SourceFile): ts.ForStatement {
@@ -106,17 +102,5 @@ describe("#3518 Transaction A shared counted string proof", () => {
         }
       `).plan,
     ).toBeNull();
-  });
-
-  it("keeps the existing checker-free unconditional selector candidate", () => {
-    const { sourceFile } = proofFor(`
-      export function test(): string {
-        const s = "";
-        for (const i = 0; i < 3; i++) s += "x";
-        return s;
-      }
-    `);
-    const declaration = sourceFile.statements.find(ts.isFunctionDeclaration);
-    expect(declaration?.body && containsCountedStringAppendCandidate(declaration.body)).toBe(true);
   });
 });

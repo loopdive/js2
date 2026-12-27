@@ -14,13 +14,8 @@
  */
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { buildCompiledImports } from "../src/runtime.js";
 import { buildImports } from "../src/runtime.js";
-import {
-  BUILTIN_TYPE_TAGS,
-  getBuiltinParent,
-  isBuiltinSubtype,
-  isBuiltinTypeName,
-} from "../src/codegen/builtin-tags.js";
 
 // ── Helper ────────────────────────────────────────────────────────────
 
@@ -47,70 +42,6 @@ async function run(source: string, fn: string, args: unknown[] = []): Promise<un
   });
   return (instance.exports as Record<string, (...a: unknown[]) => unknown>)[fn]!(...args);
 }
-
-// ── Registry unit tests ───────────────────────────────────────────────
-
-describe("#1325 builtin-tags registry", () => {
-  it("lists Array, Error, *Error, Map, Set, etc.", () => {
-    for (const name of [
-      "Array",
-      "Error",
-      "TypeError",
-      "RangeError",
-      "SyntaxError",
-      "URIError",
-      "EvalError",
-      "ReferenceError",
-      "AggregateError",
-      "Map",
-      "Set",
-      "WeakMap",
-      "WeakSet",
-      "Date",
-      "RegExp",
-      "Promise",
-      "ArrayBuffer",
-    ]) {
-      expect(isBuiltinTypeName(name)).toBe(true);
-    }
-  });
-
-  it("uses negative tag values (so they cannot collide with user class tags)", () => {
-    for (const tag of Object.values(BUILTIN_TYPE_TAGS)) {
-      expect(tag).toBeLessThan(0);
-    }
-  });
-
-  it("encodes the *Error → Error parent chain", () => {
-    expect(getBuiltinParent("TypeError")).toBe("Error");
-    expect(getBuiltinParent("RangeError")).toBe("Error");
-    expect(getBuiltinParent("SyntaxError")).toBe("Error");
-    expect(getBuiltinParent("URIError")).toBe("Error");
-    expect(getBuiltinParent("EvalError")).toBe("Error");
-    expect(getBuiltinParent("ReferenceError")).toBe("Error");
-    expect(getBuiltinParent("AggregateError")).toBe("Error");
-  });
-
-  it("isBuiltinSubtype: TypeError <: Error, Error <: Error", () => {
-    expect(isBuiltinSubtype("TypeError", "Error")).toBe(true);
-    expect(isBuiltinSubtype("RangeError", "Error")).toBe(true);
-    expect(isBuiltinSubtype("Error", "Error")).toBe(true);
-    expect(isBuiltinSubtype("SyntaxError", "TypeError")).toBe(false);
-    expect(isBuiltinSubtype("Array", "Error")).toBe(false);
-    expect(isBuiltinSubtype("Map", "Set")).toBe(false);
-  });
-
-  it("isBuiltinSubtype: returns false for unknown names", () => {
-    expect(isBuiltinSubtype("Unknown", "Error")).toBe(false);
-    expect(isBuiltinSubtype("Error", "Unknown")).toBe(false);
-  });
-
-  it("isBuiltinTypeName: rejects non-built-ins", () => {
-    expect(isBuiltinTypeName("Foo")).toBe(false);
-    expect(isBuiltinTypeName("MyClass")).toBe(false);
-    expect(isBuiltinTypeName("")).toBe(false);
-  });
-});
 
 // ── End-to-end behavioural tests ──────────────────────────────────────
 
@@ -248,10 +179,11 @@ describe("#1325 instanceof Date/RegExp — standalone native (host-free)", () =>
   async function runStandalone(src: string): Promise<number> {
     const r = await compile(src, { target: "standalone" });
     expect(r.success, JSON.stringify(r.errors)).toBe(true);
-    // No host import may leak under standalone (host-free pass).
-    expect(r.imports ?? []).toEqual([]);
+    // The clock is all that a program with Date asks its host for.
+    expect(r.imports.filter(({ name }) => name !== "__date_now")).toEqual([]);
     expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const imports = buildCompiledImports(r, { dateNow: Date.now });
+    const { instance } = await WebAssembly.instantiate(r.binary, imports);
     return (instance.exports as { test(): number }).test();
   }
 

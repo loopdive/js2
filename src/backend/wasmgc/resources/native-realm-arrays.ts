@@ -7,7 +7,7 @@
  */
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
-import { denseArrayFieldIndex } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
+import { denseArrayFieldIndex, nullable } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   buildDenseElements,
@@ -21,14 +21,23 @@ import {
 } from "../../../runtime/wasmgc/values/one-step-access-bodies.js";
 import {
   buildForInKeysDefinition,
+  type NamedOwnKeyReceiver,
   type PartialOwnKeyReceiver,
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { buildPlainOwnAssign } from "../../../runtime/wasmgc/values/plain-own-assign.js";
 import { buildPlainOwnCopy } from "../../../runtime/wasmgc/values/plain-own-copy.js";
-import { buildPlainOwnValues } from "../../../runtime/wasmgc/values/plain-own-values.js";
+import {
+  buildPlainOwnElements,
+  buildPlainOwnList,
+  type OwnElements,
+} from "../../../runtime/wasmgc/values/plain-own-lists.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { scopeScanGuardParameters } from "../../../shared/contracts/scope-scan-guard.js";
-import type { NativeSourceObjectOperation, NativeSourceObjectRow as Row } from "./native-source-objects.js";
+import type {
+  NativeSourceObjectOperation,
+  NativeSourceObjectOwnHelper,
+  NativeSourceObjectRow as Row,
+} from "./native-source-objects.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -60,6 +69,7 @@ import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
   rowsWithoutAttributes,
+  unstoredNames,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
@@ -72,6 +82,7 @@ import {
   reserveNativeDenseArrays,
 } from "./native-dense-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
+import { APPEND_RANGE_PARAMETERS, buildAppendRange } from "../../../runtime/wasmgc/values/dense-array-append-range.js";
 import {
   buildNumberIndexKeyDefinition,
   buildStringIndexKeyDefinition,
@@ -284,6 +295,18 @@ function nativePartialOwnKeyReceivers(
     });
 }
 
+/** (#9787) The receivers whose names `Object.getOwnPropertyNames` completes with those the realm leaves out. */
+const namedOwnKeyReceivers = (
+  d: ReturnType<typeof nativeBuiltinFunctionOperands>,
+  kernel: NativeBuiltinFunctionReservations,
+): NamedOwnKeyReceiver[] => {
+  const names = new Map(unstoredNames(kernel.requests).map((row) => [row.id, row.names]));
+  return heldReceivers(d, kernel).flatMap(({ id, receiver }) => {
+    const unstored = names.get(id)?.map((name) => d.text(name));
+    return unstored ? [{ receiver, unstored }] : [];
+  });
+};
+
 type Requests = NativeBuiltinFunctionReservations["requests"];
 type PartialReceiverRow = OwnKeyListContract | "js.object.set-integrity" | "js.object.test-integrity";
 /**
@@ -295,8 +318,7 @@ const PARTIAL_RECEIVER_ROWS: Readonly<Record<PartialReceiverRow, (requests: Requ
   "js.object.own-names": (requests) => requests.partialOwnNames,
   "js.object.own-enumerable-names": () => [],
   "js.object.own-symbols": (requests) => requests.partialOwnKeys,
-  // (#9394) The table of the global object knows its names.
-  "js.object.own-keys": (requests) => requests.partialOwnKeys.filter((id) => id !== GLOBAL_OBJECT_ID),
+  "js.object.own-keys": (requests) => requests.partialOwnKeys,
   // (#9249) A key the realm leaves out has a named stop at every access (`js.object.unheld`), a write past a frozen
   // object too, so only a row whose stored keys do not carry their attributes is refused.
   "js.object.set-integrity": ({ requirements, partialOwnKeys }) => {
@@ -305,12 +327,25 @@ const PARTIAL_RECEIVER_ROWS: Readonly<Record<PartialReceiverRow, (requests: Requ
   },
   "js.object.test-integrity": (requests) => requests.partialOwnKeys,
 };
-/** The partial receivers the row `feature` of {@link PARTIAL_RECEIVER_ROWS} refuses. */
+/**
+ * The receivers of {@link PARTIAL_RECEIVER_ROWS} that the row serves all the same where they are its own realm's: (#9394,
+ * #9787) the key table knows the global object's keys, and `unstoredNames` the names an object lacks.
+ */
+const COMPLETED_RECEIVERS: Partial<Record<PartialReceiverRow, (requests: Requests) => readonly string[]>> = {
+  "js.object.own-names": (requests) => unstoredNames(requests).map(({ id }) => id),
+  "js.object.own-keys": () => [GLOBAL_OBJECT_ID],
+  "js.object.set-integrity": () => [GLOBAL_OBJECT_ID],
+};
+/** The partial receivers the row `feature` of {@link PARTIAL_RECEIVER_ROWS} refuses in its own realm. */
 export const nativeRowPartialReceivers = (
   d: ReturnType<typeof nativeBuiltinFunctionOperands>,
   kernel: NativeBuiltinFunctionReservations,
   feature: PartialReceiverRow,
-): PartialOwnKeyReceiver[] => nativePartialOwnKeyReceivers(d, kernel, PARTIAL_RECEIVER_ROWS[feature](kernel.requests));
+): PartialOwnKeyReceiver[] => {
+  const completed = COMPLETED_RECEIVERS[feature]?.(kernel.requests) ?? [];
+  const ids = PARTIAL_RECEIVER_ROWS[feature](kernel.requests).filter((id) => !completed.includes(id));
+  return nativePartialOwnKeyReceivers(d, kernel, ids);
+};
 const refusesPartialReceivers = (feature: string): feature is PartialReceiverRow => feature in PARTIAL_RECEIVER_ROWS;
 
 export { STRING_KEY_LISTS };
@@ -321,7 +356,7 @@ const listsStringKeys = (feature: string): boolean => STRING_KEY_LISTS.includes(
  * (#8781) The receivers each of `rows` that refuses a partial receiver must refuse where they are another realm's: its
  * own, and for a list of more than the enumerable keys the front end's, and the global object where the list has the
  * names: each realm answers those from its own key table (#9011, `buildOwnKeyListDefinition`), which no other realm's
- * version reads. None of them is enumerable. A receiver without a row of its own has no `abort`.
+ * version reads (`COMPLETED_RECEIVERS` likewise). None of them is enumerable. A receiver without a row of its own has no `abort`.
  */
 export function nativePartialReceiverRefusals(
   tx: PhysicalModuleReservations,
@@ -336,6 +371,7 @@ export function nativePartialReceiverRefusals(
     const listed = list !== undefined && OWN_KEY_LISTS[list].keys !== "enumerable-strings";
     const ids = [
       ...PARTIAL_RECEIVER_ROWS[feature](kernel.requests),
+      ...(COMPLETED_RECEIVERS[feature]?.(kernel.requests) ?? []),
       ...(listed && listsStringKeys(feature) ? [GLOBAL_OBJECT_ID] : []),
     ];
     const receivers = held.flatMap(({ id, receiver, abort }) =>
@@ -345,26 +381,33 @@ export function nativePartialReceiverRefusals(
   });
 }
 
+/** The arrays of the realm, which `list` is one of. */
+const arraysFor = (list: string, arrays: NativeRealmArrays | undefined): NativeRealmArrays => {
+  if (!arrays) throw new Error(`native realm arrays: ${list} requires the realm's arrays`);
+  return arrays;
+};
+
 /**
  * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys
  * only for receivers with a complete own key table.
  */
-export function nativeRealmOwnKeyListDefinition(
+function nativeRealmOwnKeyListDefinition(
   tx: PhysicalModuleReservations,
   kernel: NativeBuiltinFunctionReservations,
   arrays: NativeRealmArrays | undefined,
   contract: OwnKeyListContract,
 ): ReturnType<typeof buildOwnKeyListDefinition> {
-  if (!arrays) throw new Error("native realm arrays: an own-key list requires the realm's arrays");
+  const { create, dense } = arraysFor("an own-key list", arrays);
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return buildOwnKeyListDefinition({
     ...d,
     partialReceivers: nativeRowPartialReceivers(d, kernel, contract),
+    namedReceivers: contract === "js.object.own-names" ? namedOwnKeyReceivers(d, kernel) : [],
     ownKeys: kernel.functions.ownKeys.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
     keys: OWN_KEY_LISTS[contract].keys,
-    createArray: arrays.create.handle,
-    arrays: denseArrayOperations(arrays.dense),
+    createArray: create.handle,
+    arrays: denseArrayOperations(dense),
     anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
   });
 }
@@ -400,6 +443,7 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.try-array-push-one"
   | "js.object.try-array-pop"
   | "js.object.try-array-shift"
+  | "js.object.try-append-range"
   | "js.object.dense-elements"
   | "js.object.dense-length"
   | "js.object.dense-number"
@@ -414,6 +458,10 @@ export const ARRAY_ACCESS_ROWS: Record<
   ),
   "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
   "js.object.try-array-shift": arrayOperation([EXTERNREF], ({ types }) => buildShift(types)),
+  "js.object.try-append-range": arrayOperation(APPEND_RANGE_PARAMETERS, ({ types }) => buildAppendRange(types), {
+    type: I32,
+    miss: { op: "i32.const", value: 0 },
+  }),
   "js.object.dense-elements": arrayOperation([EXTERNREF], ({ types }) => buildDenseElements(types)),
   "js.object.dense-length": arrayOperation([EXTERNREF], ({ types }) => buildDenseLength(types), {
     type: I32,
@@ -455,22 +503,45 @@ const builtInListRow = (
 ): Row => ({
   signature: { params, results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => {
-    if (!arrays) throw new Error("native realm arrays: a list over the built-ins requires the realm's arrays");
+    const { create, dense } = arraysFor("a list over the built-ins", arrays);
     return build({
       ...nativeBuiltinFunctionOperands(tx, kernel),
-      createArray: arrays.create.handle,
-      freshArray: denseArrayOperations(arrays.dense),
+      createArray: create.handle,
+      freshArray: denseArrayOperations(dense),
     });
   },
 });
 
-/** (#9968, #10006) The values or the entries of a plain object at once (`plain-own-values.ts`). */
-const ownPropertyListRow = (listed: "values" | "entries"): Row => ({
-  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+/**
+ * (#9968, #10006, #10078) The keys, the values or the entries of a plain object in a sequence (`plain-own-lists.ts`).
+ * The compact records answer their keys and values in it (`compact-record-lists.ts`).
+ */
+const ownElements = (listed: OwnElements): NativeSourceObjectOwnHelper => ({
+  name: `own-elements:${listed}`,
+  signature: ({ arrays }) => ({
+    params: [{ kind: "anyref" }],
+    results: [nullable(arraysFor("a list of own properties", arrays).dense.types.elementsTypeIdx)],
+  }),
   body: ({ kernel, arrays }, tx) => {
-    if (!arrays) throw new Error("native realm arrays: a list of values requires the realm's arrays");
+    const { create, dense } = arraysFor("a list of own properties", arrays);
     const operands = nativeBuiltinFunctionOperands(tx, kernel);
-    return buildPlainOwnValues({ ...operands, createArray: arrays.create.handle, dense: arrays.dense.types }, listed);
+    return buildPlainOwnElements({ ...operands, createArray: create.handle, dense: dense.types }, listed);
+  },
+});
+export const OWN_ELEMENTS: Readonly<Record<OwnElements, NativeSourceObjectOwnHelper>> = {
+  keys: ownElements("keys"),
+  values: ownElements("values"),
+  entries: ownElements("entries"),
+};
+
+/** The array over these elements. Where there are none, the row answers what the own-key list `general` does, or null. */
+const ownPropertyListRow = (elements: NativeSourceObjectOwnHelper, general?: OwnKeyListContract): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  own: [elements],
+  body: ({ kernel, arrays }, tx, _records, [listed]) => {
+    const { create, dense } = arraysFor("a list of own properties", arrays);
+    const otherwise = general && nativeRealmOwnKeyListDefinition(tx, kernel, arrays, general);
+    return buildPlainOwnList({ createArray: create.handle, dense: dense.types }, listed!, otherwise);
   },
 });
 
@@ -491,11 +562,11 @@ export const KEY_LIST_ROWS: Record<
   Row
 > = {
   "js.object.own-names": ownKeyListRow("js.object.own-names"),
-  "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
+  "js.object.own-enumerable-names": ownPropertyListRow(OWN_ELEMENTS.keys, "js.object.own-enumerable-names"),
   "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
-  "js.object.try-own-values": ownPropertyListRow("values"),
-  "js.object.try-own-entries": ownPropertyListRow("entries"),
+  "js.object.try-own-values": ownPropertyListRow(OWN_ELEMENTS.values),
+  "js.object.try-own-entries": ownPropertyListRow(OWN_ELEMENTS.entries),
   "js.object.try-copy-own": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }, tx) => buildPlainOwnCopy(nativeBuiltinFunctionOperands(tx, kernel)),

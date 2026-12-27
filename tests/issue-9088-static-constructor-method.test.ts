@@ -42,6 +42,12 @@ it.each([
     var out = [D.constructor() === undefined, new D().t].join();`,
   ],
   [
+    "written before a constructor that runs a text with eval",
+    `var r; class C { static constructor(t) { return t; } constructor(t) { r = (0, eval)(t); } }
+    new C(["1", "+ 2 * 3"].join(" "));
+    var out = [r, C.constructor("s")].join();`,
+  ],
+  [
     "a nested class's, and a static accessor named constructor",
     `function make(k) { class L { static constructor() { return typeof L + k; } } return L; }
     class A { static get constructor() { return "got"; } static set constructor(v) { this.v = v; } }

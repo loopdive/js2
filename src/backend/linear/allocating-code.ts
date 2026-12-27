@@ -13,11 +13,9 @@ export class AllocatingCode {
   readonly #types: DeclaredTypes;
   readonly #calls: CallGraph;
   readonly #functions: FunctionSet;
-  readonly #tidy: ReadonlySet<number>;
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, tidy: ReadonlySet<number>) {
     this.#types = types;
-    this.#tidy = tidy;
     this.#calls = new CallGraph(program, ({ keptByArgument }) => !keptByArgument);
     this.#functions = this.#calls.reaching(
       program.functions.flatMap(({ body }, index) => (this.#allocates(body) ? [index] : [])),
@@ -27,11 +25,6 @@ export class AllocatingCode {
 
   has(code: readonly NeutralInstr[]): boolean {
     return this.#allocates(code) || mayReach(this.#calls.calls(code), this.#functions);
-  }
-
-  /** Whether the tidy function at `index` has something to give back. */
-  givesBack(index: number, code: readonly NeutralInstr[]): boolean {
-    return this.#tidy.has(index) && this.has(code);
   }
 
   /**

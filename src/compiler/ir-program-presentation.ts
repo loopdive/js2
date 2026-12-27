@@ -45,6 +45,7 @@ import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
+import type { LinearOnlyStep } from "../ir/prepared-program/linear-only-steps.js";
 import { hasStartupWork, moduleEnforcesStartup, opensAtStart, runsAtStartup } from "../ir/program/startup.js";
 import { regExpEngineSlots } from "./regexp-link.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
@@ -80,7 +81,7 @@ import {
 } from "../backend/wasmgc/program/builtin-singleton-reads.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
 import { copyTruthinessProfile, registerTruthinessProfile } from "../backend/wasmgc/program/truthiness-profile.js";
-import { bundleArtifactHash } from "../bundle-manifest.js";
+import { artifactHash } from "./artifact-hash.js";
 import {
   copyCallTargetProfile,
   guardedCallFacts,
@@ -89,7 +90,6 @@ import {
 import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
 import { type ReportedProgram, reportedProgram } from "./program-performance-report.js";
 import { loweringTrace } from "../ir/lowering/lowering-trace.js";
-import { buildLinearOptions } from "./linear-options.js";
 import {
   boundaryEntryTarget,
   moduleGuardHolds,
@@ -149,7 +149,6 @@ export function preparedBackendOptions(
     ...(options.truthinessProfiling && native ? { mapTruthinessSites: true as const } : {}),
     ...(options.callTargetProfiling && native ? { mapCallTargetSites: true as const } : {}),
     ...preparedNumberFormatOptions(target),
-    ...(backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
   };
 }
 
@@ -208,6 +207,7 @@ export type PreparedIrPresentationArtifacts = Pick<
   CompileResult,
   | "binary"
   | "regExpModule"
+  | "libraryModule"
   | "wat"
   | "dts"
   | "importsHelper"
@@ -223,7 +223,6 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "capabilityRequirements"
   | "capabilityProviderDiagnostics"
   | "explanation"
-  | "cHeader"
   | "wit"
   | "hasMain"
   | "hasTopLevelStatements"
@@ -241,6 +240,8 @@ export type PreparedIrPipelinePresentationResult =
       readonly artifacts: PreparedIrPresentationArtifacts;
       /** (#9668) The same program in linear memory, for a compile that asks for it. */
       readonly linearArtifacts?: PreparedIrPresentationArtifacts;
+      /** What a compile for linear memory alone would have done to it as well. */
+      readonly linearLacks: ReadonlySet<LinearOnlyStep>;
       readonly finalization?: PreparedPresentationFinalizationReceipt;
     }
   | {
@@ -426,7 +427,6 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   const context: PipelineOutputContext = {
     ...output,
     options,
-    codegenOptions: Object.freeze({ link: output.codegenOptions.link }),
   };
   if (
     output.entryAst.sourceFile !== input.entrySource ||
@@ -469,18 +469,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       "option-association",
       "resolved backend/module/storage/startup options disagree with presentation options",
     );
-  if (options.abi === "c" || options.optimize)
-    gap(
-      "options",
-      "unproved-output-option",
-      "C ABI and optimization require a separate complete presentation contract",
-    );
-  const expectedLinks = [...new Set(options.link ?? [])];
-  if (
-    expectedLinks.length !== (context.codegenOptions.link?.length ?? 0) ||
-    expectedLinks.some((link, index) => link !== context.codegenOptions.link?.[index])
-  )
-    gap("codegenOptions.link", "option-association", "resolved link collection must agree with captured options");
+  if (options.optimize)
+    gap("options", "unproved-output-option", "optimization requires a separate complete presentation contract");
   const declarations: DeclarationCapture[] = [];
   const globals: GlobalCapture[] = [];
   for (const source of input.sourceFiles) {
@@ -500,7 +490,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       const kind = ts.isBindingElement(declaration)
         ? undefined
         : primitiveKind(input.checker.getTypeAtLocation(declaration));
-      const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
+      const slot = kind === "number" ? "number" : kind !== "boolean" && values ? "value" : undefined;
       const modified = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
       if (modified && exportLeavesProgram(declaration, input) && !slot)
         gap(
@@ -1018,10 +1008,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const { callTargetProfiling: callTargets, truthinessProfiling: truthiness } = capture.context.options;
   const hashesByFile = new Map(
     capture.backend.mapCallTargetSites || capture.backend.mapTruthinessSites
-      ? [...capture.context.sourcesContent].map(([file, text]) => [
-          file,
-          bundleArtifactHash(new TextEncoder().encode(text)),
-        ])
+      ? [...capture.context.sourcesContent].map(([file, text]) => [file, artifactHash(new TextEncoder().encode(text))])
       : [],
   );
   const input =
@@ -1029,9 +1016,16 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       ? { ...capture.input, inlineProfile: { profile: callTargets, hashesByFile } }
       : capture.input;
   const run = () => runIrProgramDriver(input, capture.backend, request.library);
-  const isReported = capture.context.options.performanceReport === true;
+  const { performanceReport } = capture.context.options;
+  const isReported = performanceReport === true || performanceReport === "unknowns";
+  let stringRoutes: readonly ts.Node[] | undefined = performanceReport === "unknowns" ? [] : undefined;
   const isTraced = capture.backend.sourceMap || isReported;
-  const result = isTraced ? loweringTrace.record(run, { placesCode: capture.backend.sourceMap }) : run();
+  const result = isTraced
+    ? loweringTrace.record(run, {
+        placesCode: capture.backend.sourceMap,
+        observeStringMethods: stringRoutes && ((places) => void (stringRoutes = places as readonly ts.Node[])),
+      })
+    : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -1167,7 +1161,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       units,
       derivedUnits,
       abi,
-      ...(isReported && { reported: reportedProgram(program, capture.input.sourceFiles) }),
+      ...(isReported && { reported: reportedProgram(program, capture.input, stringRoutes) }),
     }),
     emission,
     output: Object.freeze({

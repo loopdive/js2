@@ -655,8 +655,7 @@ export interface IrInstrGenEpilogue extends IrInstrBase {
  * Spec divergence note: ECMA-262 §27.5.3.7 says `yield*` evaluates to
  * the inner iterator's `return` value (the `IteratorResult.value` when
  * `done` becomes true). Under the eager-buffer model this is discarded;
- * `yield*` evaluates to `undefined`. Matches the legacy compiler's
- * behaviour (`misc.ts:177-202`).
+ * `yield*` evaluates to `undefined`.
  */
 export interface IrInstrGenYieldStar extends IrInstrBase {
   readonly kind: "gen.yieldStar";

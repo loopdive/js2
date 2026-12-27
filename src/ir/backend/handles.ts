@@ -14,7 +14,7 @@
 // "./lower.js"` sites keep working.
 //
 // Phase 1 (#1713) began with WasmGC-typed handles (`typeIdx` / `fieldIdx`).
-// Second backends (#1714 linear, #1715 bytecode) add parallel handle metadata
+// A second backend (#1714 linear) adds parallel handle metadata
 // and parameterise the emitter over it -- see the
 // `## Implementation Plan` section 7 in
 // `plan/issues/1713-ir-backend-emitter-trait-seam.md` for that design step.
@@ -25,12 +25,6 @@ import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { ValType } from "../types.js";
 import type { JsTag } from "../js-tag.js";
 import type { IrClassMemberKind, IrFuncRef, IrType, IrTypeRef } from "../nodes.js";
-import type {
-  LinearAllocationSitePlan,
-  LinearRecordLayoutPlan,
-  LinearRuntimeOperation,
-  LinearVectorLayoutPlan,
-} from "../analysis/linear-memory-plan.js";
 
 /**
  * Information about a tagged-union struct type emitted into the WasmGC module.
@@ -74,45 +68,6 @@ export interface IrObjectStructLowering {
   fieldIdx(name: string): number;
 }
 
-/**
- * Linear-memory field metadata carried by the aggregate/ref-cell handles.
- * Offsets follow `src/codegen-linear/layout.ts`; the IR layer deliberately
- * sees only the backend-neutral memory facts needed by `LinearEmitter`.
- */
-export interface LinearMemoryFieldLowering {
-  readonly offset: number;
-  readonly type: ValType;
-}
-
-/**
- * Linear-memory analogue of an object struct handle. `typeIdx`/`fieldIdx`
- * remain present because `IrLowerResolver` predates parallel layout handles;
- * the linear emitter consumes this additive metadata and never interprets
- * the sentinel type index as a WasmGC type.
- */
-export interface PlannedObjectMemoryLowering {
-  /** Canonical per-site allocation decision; absent on read/write-only handles. */
-  readonly allocation?: LinearAllocationSitePlan;
-  /** Canonical target-neutral layout consumed by every linear-memory backend. */
-  readonly layout: LinearRecordLayoutPlan;
-  /** Still symbolic until the selected backend binds its allocator. */
-  readonly allocate: LinearRuntimeOperation;
-  readonly fieldCount: number;
-  field(name: string): LinearMemoryFieldLowering;
-}
-
-/** Shared-plan record handle consumed by linear-Wasm and Porffor IR. */
-export interface PlannedObjectLowering extends IrObjectStructLowering {
-  readonly linearMemory: PlannedObjectMemoryLowering;
-}
-
-export interface LinearObjectLowering extends PlannedObjectLowering {
-  readonly linearMemory: PlannedObjectMemoryLowering & {
-    /** Deferred helper `(field0, ...fieldN) -> i32` appended after user slots. */
-    readonly newFuncIdx: number;
-  };
-}
-
 export type { IrClosureLowering } from "../../runtime/wasmgc/values/closure-layouts.js";
 
 /**
@@ -153,17 +108,6 @@ export interface IrFnctorLowering {
     readonly refinement: "none" | "nullable-native-string";
   };
   fieldIdx(name: string): number;
-}
-
-/** Linear-memory analogue of the one-field mutable ref-cell struct. */
-export interface LinearRefCellLowering extends IrRefCellLowering {
-  readonly linearMemory: {
-    readonly layout: LinearRecordLayoutPlan;
-    readonly allocate: LinearRuntimeOperation;
-    /** Deferred helper `(value) -> i32` appended after user slots. */
-    readonly newFuncIdx: number;
-    readonly value: LinearMemoryFieldLowering;
-  };
 }
 
 /** What a vec has in either of its layouts (`IrVecLayout`). */
@@ -560,28 +504,4 @@ export interface IrDynamicLowering {
    * failed `[[Set]]` exactly as legacy's sloppy `__extern_set` store does.
    */
   emitMemberSet(sloppy: boolean): readonly LoweredInstr[];
-}
-
-/**
- * #1714: linear-memory layout handle for a vec (array). Sibling to
- * {@link IrVecLowering} (the WasmGC handle). The linear backend stores an
- * array as a base `i32` pointer to `[header 8B][len:u32 @+8][cap:u32
- * @+12][elements @+16…]` (see `src/codegen-linear/runtime.ts:339`), so the
- * only representation detail the emitter needs is the element ValType (for
- * stride + load op). Field offsets are fixed by the layout, not per-instance.
- *
- * This is the "different handle shape the linear resolver returns" that the
- * #1713 spec §7 anticipated. The `BackendEmitter` vec methods accept
- * `IrVecLowering | LinearVecLowering`; each emitter narrows to its own shape.
- */
-export interface LinearVecLowering {
-  /** Element ValType — drives stride (4 vs 8) and the load op. */
-  readonly elementValType: ValType;
-  readonly linearMemory: {
-    /** Canonical per-site decision; absent on read/write-only handles. */
-    readonly allocation?: LinearAllocationSitePlan;
-    readonly layout: LinearVectorLayoutPlan;
-    readonly allocate: LinearRuntimeOperation;
-    readonly initializeElement: LinearRuntimeOperation;
-  };
 }

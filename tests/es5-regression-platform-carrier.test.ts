@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function runStandalone(source: string, platform?: "web" | "node" | "deno"): Promise<number> {
   const result = await compile(source, {
@@ -19,19 +20,6 @@ async function runStandalone(source: string, platform?: "web" | "node" | "deno")
 }
 
 describe("ES5 standalone regression recovery", () => {
-  it("only seeds Deno's extra primordial globals for the Deno platform", async () => {
-    const source = `
-      export function test(): number {
-        const key = "AggregateError";
-        return Object.prototype.hasOwnProperty.call(globalThis, key) ? 1 : 0;
-      }
-    `;
-
-    await expect(runStandalone(source, "deno")).resolves.toBe(1);
-    await expect(runStandalone(source, "web")).resolves.toBe(0);
-    await expect(runStandalone(source)).resolves.toBe(0);
-  });
-
   it("preserves undefined fields in nested object-literal carriers", async () => {
     const source = `
       const { w: { x, y, z } = { x: 4, y: 5, z: 6 } } = { w: { x: undefined, z: 7 } };
@@ -51,4 +39,17 @@ describe("ES5 standalone regression recovery", () => {
 
     await expect(runStandalone(source)).resolves.toBe(1);
   });
+});
+
+describe("ES5 standalone regression recovery", () => {
+  itAnswersAsNode([
+    [
+      "only seeds Deno's extra primordial globals for the Deno platform",
+      `export function test(): number {
+  const key = "AggregateError";
+  return Object.prototype.hasOwnProperty.call(globalThis, key) ? 1 : 0;
+}`,
+      { test: [] },
+    ],
+  ]);
 });

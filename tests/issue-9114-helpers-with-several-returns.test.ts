@@ -3,7 +3,8 @@
 // #9114 — a small function with several returns is taken over by its callers without a box.
 import { describe, expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { irVal, verifyIrFunction, type IrFunction } from "../src/ir/index.js";
+import { irVal, type IrFunction } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { joinsInSlots } from "../src/ir/passes/joins-in-slots.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

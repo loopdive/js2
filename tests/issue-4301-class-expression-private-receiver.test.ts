@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 async function run(source: string): Promise<number> {
   const result = await compile(source, {
@@ -15,14 +15,9 @@ async function run(source: string): Promise<number> {
   expect(WebAssembly.validate(result.binary)).toBe(true);
 
   const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await instantiateWasm(
-    result.binary,
-    imports.env,
-    imports.string_constants,
-    imports.string_constants16,
-  );
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  return (instance.exports.runCase as () => number)();
+  return (wrapCompiledExports(result, instance).runCase as () => number)();
 }
 
 describe("#4301 class-expression private receiver identity", () => {
