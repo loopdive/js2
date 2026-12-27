@@ -1,12 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Labels of a sloppy Script's functions (Annex B.3.1): `a: b: function f() {}`. Such a function is declared by the list
+ * Labels, and those of a sloppy Script's functions (Annex B.3.1): `a: b: function f() {}`. Such a function is declared by the list
  * its labels stand in (§8.2.10), and no code can jump to its labels, so it is the same Script without them.
  */
 import { blankText } from "./blank-text.js";
 import { isStrictContext } from "./is-strict-function.js";
 import { ts } from "../ts-api.js";
 import { TRIVIA } from "./trivia-pattern.js";
+
+/** The statement that the labels of `statement`, if it has any, stand before. */
+export function unlabelled(statement: ts.Statement): ts.Statement {
+  while (ts.isLabeledStatement(statement)) statement = statement.statement;
+  return statement;
+}
 
 const LABELLED_FUNCTION = new RegExp(`:${TRIVIA}function\\b`);
 

@@ -10,6 +10,7 @@ import { emitNumberRemainder } from "../../ir/numeric/remainder-fast-path.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { IntRange, PythonBody, PythonValue } from "./body.js";
 import { refuse } from "./diagnostics.js";
+import { MATH_MODULE } from "./library.js";
 import type { Expression, NumberComparison, NumberOperator } from "./syntax.js";
 import { F64 } from "./types.js";
 
@@ -135,7 +136,7 @@ export function calculated(
     case "@":
       return refuse("'@' of numbers is not supported", at);
     case "**":
-      return refuse("'**' is only supported for integers: write a product or math.sqrt", at);
+      return body.callLibrary(MATH_MODULE, "_power_of", [float(left.id), float(right.id)], at)!;
   }
 }
 

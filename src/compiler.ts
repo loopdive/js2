@@ -463,14 +463,8 @@ function isHardTypeScriptDiagnostic(diag: ts.Diagnostic, checker?: ts.TypeChecke
 }
 
 /**
- * #2771 — does the entry source statically import (or `require`) a RELATIVE
- * module (`./x` / `../x`)? The single-source `compile()` path reads exactly one
- * file and strips every import in `preprocessImports`, so a relative import is
- * silently unresolved — its bindings lower to bogus `env.*` host imports (which
- * the WASI strict-no-host gate then rejects). The CLI uses this to route such an
- * entry to the multi-file bundler (`compileProject`), which resolves the
- * relative deps through the TS program. Package / `node:` / bare-specifier
- * imports are NOT relative and stay on the single-source path (byte-neutral).
+ * (#2771) Whether the source imports or requires a relative module (`./x`, `../x`), so that `compile`, which reads
+ * nothing from disk, cannot compile it alone. The command compiles every file with `compileProject` (#10158).
  */
 export function entryHasRelativeImports(source: string): boolean {
   const sf = ts.createSourceFile("__detect_rel__.ts", source, ts.ScriptTarget.Latest, true);
@@ -594,6 +588,7 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
+    isWholeProgram: !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {

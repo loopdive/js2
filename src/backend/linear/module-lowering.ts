@@ -38,7 +38,7 @@ import { MemoryRegions } from "./memory-regions.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
-import { recursiveFunctions } from "./recursive-functions.js";
+import { type MemoryAtEnd, memoryAtEnds } from "./memory-at-end.js";
 import { SequenceScans } from "./sequence-scans.js";
 import { jobEnd } from "./shared-job.js";
 import { StaticImage } from "./static-image.js";
@@ -113,6 +113,9 @@ function hasNumericInterface(program: PhysicalModuleStorage<NeutralInstr>): bool
   });
 }
 
+/** What the objects of a program get that addresses its memory itself: only its own code makes that grow. */
+const OBJECT_ROOM = 1 << 28;
+
 class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #program: PhysicalModuleStorage<NeutralInstr>;
   readonly types: DeclaredTypes;
@@ -121,6 +124,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly tests: TypeTests;
   readonly regions: MemoryRegions;
   readonly allocating: AllocatingCode;
+  readonly #atEnd: ReadonlyMap<number, MemoryAtEnd>;
   readonly loopFields: LoopFields;
   readonly heap: Heap;
   readonly scans: SequenceScans;
@@ -148,7 +152,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.tests = new TypeTests(this.types, this.functions);
     this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
     this.#globals = this.#lowerGlobals();
-    this.#allocator = new BumpAllocator(this, this.#image.end);
+    this.#allocator = new BumpAllocator(this, this.#image.end, program.memories.length ? OBJECT_ROOM : undefined);
     const roots = this.#globals.filter(({ mutable }) => mutable);
     const free = new FreeRecords(this, this.types, program.functions);
     this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
@@ -156,14 +160,10 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches, this.#collector);
     const calls = new CallGraph(program);
     const keeps = nested || keepsObjects(program, this.types, calls);
-    const recursive = recursiveFunctions(program, calls);
-    this.allocating = new AllocatingCode(
-      program,
-      this.types,
-      // What the host calls while a function runs may keep objects behind those of the function.
-      nested ? new Set() : tidyFunctions(program, this.types, calls, free),
-      recursive,
-    );
+    // What the host calls while a function runs may keep objects behind those of the function.
+    const tidy = nested ? new Set<number>() : tidyFunctions(program, this.types, calls, free);
+    this.allocating = new AllocatingCode(program, this.types, tidy);
+    this.#atEnd = memoryAtEnds(program, this.types, calls, tidy, this.allocating);
     this.loopFields = new LoopFields(program, this.types, calls);
     this.#host = new HostRegions(
       this,
@@ -191,17 +191,16 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
         locals: fn.locals,
         body: fn.body,
         exported: exported.has(index),
-        memoryAtEnd: this.allocating.atEnd(index, fn.body),
+        memoryAtEnd: this.#atEnd.get(index),
       });
       const { exported: isExported, runsLoopPasses } = fn;
       return { ...this.#function(fn.name, signature, locals, body), exported: isExported, runsLoopPasses };
     });
-    if (this.#program.memories.length && this.#allocator.used)
-      throw new Error("linear backend: a program that addresses memory itself cannot make objects");
     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
     const all = () => ({ types: this.#output.types, functions: [...lowered, ...this.#added] });
     const shares = handOutPasses(lowered, all, this);
-    const memory: MemoryDef = { min: pagesOf(this.#image.end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
+    const end = this.#allocator.used ? this.#allocator.firstEnd : this.#image.end;
+    const memory: MemoryDef = { min: pagesOf(end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
     if (shares.length) exports.push({ name: HELPERS_MEMORY, desc: { kind: "memory", index: 0 } });
     return {
       ...this.#output,
