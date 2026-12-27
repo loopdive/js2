@@ -67,9 +67,10 @@ it("treats arguments and the end of a stream like Node", () =>
         const aborted = make({}); await aborted.abort(new Error("a")); await errorOf(() => aborted.write(1));
         const broken = make({ write() { throw new Error("w"); } }); await errorOf(() => broken.write(1)); await errorOf(() => broken.write(2)); return log;`,
     fractions: `const writer = new WritableStream({}, { highWaterMark: 0, size: (chunk) => chunk }).getWriter(); await Promise.all([writer.write(0.7), writer.write(0.1)]); return writer.desiredSize;`,
-    order: `const log = []; const turns = (async () => { for (let turn = 0; turn < 12; turn++) { log.push(turn); await null; } })();
+    // Not in which turn of the promise jobs: Node 24, whose turns js2 has, and Node 25 differ there.
+    order: `const log = [];
         const writer = new WritableStream({ async start() {}, async write() { log.push("write"); }, async close() { log.push("close"); } }).getWriter();
-        writer.write(1).then(() => log.push("written")); writer.close().then(() => log.push("closed")); writer.closed.then(() => log.push("end")); await turns; return log;`,
+        writer.write(1).then(() => log.push("written")); writer.close().then(() => log.push("closed")); await writer.closed.then(() => log.push("end")); return log;`,
   }));
 
 it("lets a program extend the stream and its writer", () =>
