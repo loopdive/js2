@@ -104,6 +104,41 @@ describe("#9535 operators of numbers with a width", () => {
     expect(await outputOf(program(constants))).toBe(calculated);
   });
 
+  it.each(["float", "double"])(
+    "preserves the sign of zero in %s initializers and runtime expressions",
+    async (type) => {
+      const suffix = type === "float" ? "f" : "";
+      const zero = `0.0${suffix}`,
+        one = `1.0${suffix}`;
+      const source = `
+      #include <string.h>
+      static ${type} folded[] = { -${zero}, -${zero} * ${one}, ${one} * -${zero},
+                                 +${zero}, +${zero} * ${one}, ${one} * +${zero} };
+      static int signs(${type} *p) {
+        int mask = 0;
+        for (int i = 0; i < 6; i++) mask |= (((unsigned char *)&p[i])[sizeof(${type})-1] >> 7) << i;
+        return mask;
+      }
+      int main(int count, char **args) {
+        ${type} x = count, z = count - 1;
+        ${type} runtime[] = { -z, -z * x, x * -z, z, z * x, x * z };
+        return signs(folded) + 64 * (memcmp(folded, runtime, sizeof(folded)) != 0);
+      }`;
+      // clang: only the first three values of each array have their sign bit set.
+      expect((await run(compile(source))).status).toBe(7);
+    },
+  );
+
+  it("uses C's comparison to zero for NaN in constant conditions", async () => {
+    const source = `
+      #define N (0.0 / 0.0)
+      static _Bool a = N;
+      static int b = N ? 2 : 0, c = !N;
+      static int d = N && 1, e = 1 && N, f = N || 0, g = 0 || N;
+      int main(void) { return a + b + 4*c + 8*d + 16*e + 32*f + 64*g; }`;
+    expect((await run(compile(source))).status).toBe(123);
+  });
+
   it("folds no division that traps", () => {
     const zero = { i32: { kind: "i32", value: 0 }, i64: { kind: "i64", value: 0n } } as const;
     for (const [op, { operands, ...rest }] of Object.entries(MACHINE_BINARY))

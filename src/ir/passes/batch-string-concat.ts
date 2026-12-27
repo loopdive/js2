@@ -15,7 +15,7 @@ import {
 } from "../nodes.js";
 import { irStringConcatManySymbol } from "../string-runtime.js";
 
-function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConcat {
+export function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConcat {
   return (
     instr?.kind === "string.concat" && (instr.concatMode ?? "immutable") === "immutable" && instr.provider === undefined
   );

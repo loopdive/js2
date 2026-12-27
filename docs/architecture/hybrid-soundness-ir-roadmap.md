@@ -1,5 +1,8 @@
 # Hybrid type-soundness × IR-migration roadmap
 
+> **Historical migration plan.** The [direct compiler is now frozen](../../plan/method/ir-only-development-freeze.md).
+> Use [the current pipeline](../compiler.md#follow-one-compile) to locate a fix.
+
 > **Decision of record.** The project lead chose the **hybrid** type-soundness
 > direction on 2026-06-28 (decision issue
 > [`#2755`](../../plan/issues/2755-evaluate-type-soundness-approach.md)). This

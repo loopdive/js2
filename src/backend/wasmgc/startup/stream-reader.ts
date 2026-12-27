@@ -5,7 +5,7 @@
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import { getGlobal, loop, OBJECT, setGlobal } from "./code.js";
 import { call, get, I32, i32, op, set, tee, when } from "../../../wasm/model/instruction-builders.js";
-import type { LoaderModule } from "./loader-module.js";
+import type { ModuleAdditions } from "../module-additions.js";
 import { converted, nullOf, type ObjectTypes } from "./object-types.js";
 
 const FUNCTION: ValType = { kind: "funcref" };
@@ -17,7 +17,7 @@ interface Table {
 }
 
 export class StreamReader {
-  readonly #module: LoaderModule;
+  readonly #module: ModuleAdditions;
   readonly #types: ObjectTypes;
   readonly #cursor: number;
   readonly #objects: Table;
@@ -27,7 +27,7 @@ export class StreamReader {
   readonly next: number;
   readonly #reference: number;
 
-  constructor(module: LoaderModule, types: ObjectTypes) {
+  constructor(module: ModuleAdditions, types: ObjectTypes) {
     this.#module = module;
     this.#types = types;
     this.#cursor = module.global("cursor", I32, i32(0));
