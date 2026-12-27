@@ -1,7 +1,8 @@
 ---
 id: 10098
 title: "Typed arrays that a function inside reads keep their fast memory"
-status: in-progress
+status: done
+completed: 2026-12-27
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
