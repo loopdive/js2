@@ -10,11 +10,13 @@ import type { Node, Statement } from "../syntax.js";
 import { builtins } from "./builtins.js";
 import { Ended, Raised } from "./errors.js";
 import { Evaluator, positional } from "./evaluator.js";
+import { packageOf, parentOf } from "./imports.js";
 import { libraryWith } from "./libraries.js";
 import { mathModule } from "./math.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { type Accelerator, KERNELS, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
+import { isStandard } from "./standard/names.js";
 import { runStatements } from "./statements.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
 
@@ -59,37 +61,52 @@ function evaluatedWith(
   const start = { position: { line: 1, column: 1 } };
 
   const load = (name: string, file: SourceFile, isLibrary: boolean, at: Node): ModuleObject => {
-    const cells: Cells = new Cells([["__name__", str(name)]]);
-    const module = new ModuleObject(name, cells, isLibrary ? "library" : "program");
+    const packageName = packageOf(name === "__main__" ? "" : name, file.name);
+    const cells: Cells = new Cells([
+      ["__name__", str(name)],
+      ["__package__", str(packageName)],
+    ]);
+    const module = new ModuleObject(name, cells, isLibrary ? "library" : "program", file.name);
     // Before it runs, because another module that it imports can ask for it.
     run.heap.set(modules, name, module);
-    const scope = new FileScope(cells, file.name, isLibrary);
-    run.inFile(scope, at, () => runStatements(run, scope, isLibrary ? libraryCode(file.text) : parsePython(file.text)));
+    const scope = new FileScope(cells, file.name, isLibrary, packageName);
+    try {
+      run.inFile(scope, at, () =>
+        runStatements(run, scope, isLibrary ? libraryCode(file.text) : parsePython(file.text)),
+      );
+    } catch (error) {
+      // A program that goes on without it finds no half of it.
+      if (error instanceof Raised) run.heap.delete(modules, name);
+      throw error;
+    }
     return module;
   };
 
-  const importModule = (name: string, at: Node): ModuleObject => {
+  const findModule = (name: string, at: Node): ModuleObject | undefined => {
     const known = modules.get(name) as ModuleObject | undefined;
     if (known) return known;
-    const parent = name.includes(".") ? importModule(name.slice(0, name.lastIndexOf(".")), at) : undefined;
+    const parentName = parentOf(name);
+    const parent = parentName ? run.importModule(parentName, at) : undefined;
     const library = libraryWith(name);
     if (library?.kernels) kernels.add(library.kernels);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
-    if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
+    if (!own && parent?.origin === "library") refuse(`cannot import '${name}'`, at);
+    if (!own && (parent ? parent.origin === "program" : !isStandard(name))) return undefined;
     const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(modules, name, module);
-    if (parent) run.heap.set(parent.cells, name.slice(name.lastIndexOf(".") + 1), module);
+    if (parent) run.heap.set(parent.cells, name.slice(parentName.length + 1), module);
     if (module.cells.has("_begin_loop")) run.memory = loopMemory(run, module);
     return module;
   };
 
   const names = builtins(() => run);
-  const run: Evaluator = new Evaluator(hasLaterLists, names, importModule, ({ name }, part, at) =>
-    libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined,
+  const run: Evaluator = new Evaluator(hasLaterLists, names, findModule, ({ name }, part, at) =>
+    libraryWith(`${name}.${part}`) ? run.importModule(`${name}.${part}`, at) : undefined,
   );
   names.set("object", run.object);
-  for (const [name, value] of importModule("builtins", start).cells) if (value.kind === "class") names.set(name, value);
+  for (const [name, value] of run.importModule("builtins", start).cells)
+    if (value.kind === "class") names.set(name, value);
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",

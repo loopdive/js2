@@ -1,0 +1,67 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** `import` and `from … import`: which module a name means, and what of it the importing code gets. */
+import { refuse } from "../diagnostics.js";
+import type { ImportedNames, Node, StatementOf } from "../syntax.js";
+import { findAttribute, requirePresent } from "./attributes.js";
+import { raise } from "./errors.js";
+import type { Evaluator } from "./evaluator.js";
+import type { FileScope, Scope } from "./scope.js";
+import { isInC } from "./standard/names.js";
+import type { ModuleObject, Value } from "./values.js";
+
+export const parentOf = (module: string): string => module.slice(0, Math.max(module.lastIndexOf("."), 0));
+
+/** The package whose modules `.name` means in the module `name`, which `file` holds, or a folder without code. */
+export const packageOf = (name: string, file: string): string =>
+  /((^|[/\\])__init__\.py|\/)$/.test(file) ? name : parentOf(name);
+
+export function runImport(run: Evaluator, scope: Scope, { module, local, ...at }: StatementOf<"import">): void {
+  const imported = run.importModule(module, at);
+  const [first] = module.split(".") as [string];
+  bind(run, scope, local ?? first, local ? imported : run.importModule(first, at));
+}
+
+export function runFrom(run: Evaluator, scope: Scope, at: ImportedNames): void {
+  const module = run.importModule(absolute(at.module, scope.module, at), at);
+  // Python's own code does without these.
+  if (module.origin === "absent" && isInC(module.name)) raise("ImportError", `No module named '${module.name}'`, at);
+  for (const { name, local, position } of at.names)
+    if (name === "*")
+      for (const each of publicNames(run, module, at)) bind(run, scope, each, partOf(run, module, each, at));
+    else bind(run, scope, local, partOf(run, module, name, { position }));
+}
+
+/** What `module` holds under `name`, or else its module of that name. */
+function partOf(run: Evaluator, module: ModuleObject, name: string, at: Node): Value {
+  const found = module.origin === "absent" ? undefined : findAttribute(run, module, name, at);
+  if (found) requirePresent(run, found, at);
+  return (
+    found ??
+    run.findModule(`${module.name}.${name}`, at) ??
+    raise("ImportError", `cannot import name '${name}' from '${module.name}' (${module.fileName})`, at)
+  );
+}
+
+/** What `from module import *` takes. */
+function publicNames(run: Evaluator, module: ModuleObject, at: Node): readonly string[] {
+  if (module.origin === "absent") refuse(`the module '${module.name}' is not supported`, at);
+  const all = module.cells.get("__all__");
+  if (!all) return [...module.cells.keys()].filter((name) => !name.startsWith("_"));
+  return run
+    .iterate(all, at)
+    .map((name) => (name.kind === "str" ? name.value : refuse("this __all__ is not supported", at)));
+}
+
+/** The module that `name` means in `file`: a first dot stands for its package, each further one for the one around that. */
+function absolute(name: string, { packageName }: FileScope, at: Node): string {
+  const [dots] = /^\.*/.exec(name)!;
+  if (!dots) return name;
+  if (!packageName) raise("ImportError", "attempted relative import with no known parent package", at);
+  const parts = packageName.split(".");
+  if (dots.length > parts.length) raise("ImportError", "attempted relative import beyond top-level package", at);
+  const inside = parts.slice(0, parts.length + 1 - dots.length).join(".");
+  return name === dots ? inside : `${inside}.${name.slice(dots.length)}`;
+}
+
+const bind = (run: Evaluator, scope: Scope, name: string, value: Value): void =>
+  run.heap.set(scope.target(name), name, value);
