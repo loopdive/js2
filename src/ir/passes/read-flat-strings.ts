@@ -2,7 +2,6 @@
 
 import type { IrLoop } from "../analysis/slot-ssa.js";
 import type { Definitions } from "../analysis/speculation.js";
-import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
 import { calledIntrinsic, isPlainCarrier } from "../core/node-questions.js";
 import {
   asValueId,
@@ -18,7 +17,7 @@ import { positions } from "../program/string-positions.js";
 import { dropInstruction, replaceInstruction, rewriteInstructions } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
-import { placesOf } from "../packed/places.js";
+import { conditionBuffer, placesOf } from "../packed/places.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 
 /**
@@ -44,6 +43,7 @@ export function readFlatStrings(fn: IrFunction): IrFunction {
 /** The calls in loops that read a unit of a string. */
 function readsInLoops(packed: PackedFunction): ReadonlySet<number> {
   const reads = new Set<number>();
+  if (!packed.inOrder().some((instr) => packed.flagsOf(instr) & Part.isLoop)) return reads;
   const { rows, around } = placesOf(packed);
   const repeats = new Uint8Array(packed.instrCount);
   for (const instr of rows) {
@@ -108,7 +108,7 @@ export function flattenChoice(instr: IrInstrIf, definitions: Definitions): IrIns
 
 /** A length in position arithmetic. Two projections of the same carrier
  * yield the same string, including through a no-op externref conversion. */
-function measuredText(bound: IrValueId, defs: IrDefinitions): IrValueId | undefined {
+function measuredText(bound: IrValueId, defs: Definitions): IrValueId | undefined {
   const size = defs.get(bound);
   if (size?.kind !== "unary" || size.op !== "i32.trunc_sat_f64_s") return;
   const length = defs.get(size.rand);
@@ -122,7 +122,7 @@ function measuredText(bound: IrValueId, defs: IrDefinitions): IrValueId | undefi
     : carrier;
 }
 
-function isCountFromZero(loop: IrLoop, index: IrValueId, defs: IrDefinitions): boolean {
+function isCountFromZero(loop: IrLoop, index: IrValueId, defs: Definitions): boolean {
   const at = loop.params!.findIndex((p) => p.result === index);
   if (at < 0) return false;
   const constant = (id: IrValueId) => {
@@ -143,16 +143,17 @@ function isCountFromZero(loop: IrLoop, index: IrValueId, defs: IrDefinitions): b
  * (#9906) In for (i = 0; i < text.length; i++), the signed test also
  * proves the unsigned one. Even the last increment cannot wrap since
  * the bound is at most INT32_MAX. Match the actual carried value.
- * `body` starts the body of `loop`. Answers whether a test is gone.
+ * Answers whether a test is gone.
  */
-export function reuseStringBounds(packed: PackedFunction, loop: IrLoop, body: number, defs: IrDefinitions): boolean {
+export function reuseStringBounds(packed: PackedFunction, row: number, defs: Definitions): boolean {
+  const loop = packed.sources[row]!;
   if (loop.kind !== "for.loop" || !loop.params?.length) return false;
   const test = defs.get(loop.condValue);
   if (test?.kind !== "binary" || test.op !== "i32.lt_s" || !isCountFromZero(loop, test.lhs, defs)) return false;
   const text = measuredText(test.rhs, defs);
   if (text === undefined) return false;
   let changed = false;
-  for (let instr = body; instr !== NONE; instr = packed.next[instr]!) {
+  for (let instr = packed.firsts[conditionBuffer(packed, row) + 1]!; instr !== NONE; instr = packed.next[instr]!) {
     const source = packed.sources[instr]!;
     if (source.kind !== "binary" || source.op !== "i32.lt_u") continue;
     if (source.lhs !== test.lhs || measuredText(source.rhs, defs) !== text) continue;

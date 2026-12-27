@@ -21,10 +21,11 @@ import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
 import { asValueId, directUses, type IrConst, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { isWordOperator } from "../core/number-operators.js";
 import { asVal, type IrType } from "../core/types.js";
-import type { BufferWriter } from "../packed/buffer-writer.js";
-import { dropInstruction, rewriteBuffer, rewriteInstructions } from "../packed/edits.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
+import { dropInstruction, rewriteInstructions } from "../packed/edits.js";
 import { operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { conditionBuffer } from "../packed/places.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { effectsIn } from "../packed/row-effects.js";
 import { renameDirectOperands } from "./inline-small.js";
@@ -57,23 +58,13 @@ export function hoistInvariants(fn: IrFunction, nativeStrings = false): IrFuncti
     rewriteInstructions(packed, (instr, out) => {
       const loop = packed.sources[instr]!;
       if (isIrLoop(loop)) {
-        const [, body] = loopBuffers(packed, loop, instr);
-        if (definitions && reuseStringBounds(packed, loop, packed.firsts[body!]!, definitions)) changed = true;
+        if (definitions && reuseStringBounds(packed, instr, definitions)) changed = true;
         if (new LoopInvariants(packed, instr, loop, effects, nativeStrings).hoistTo(out)) changed = true;
       }
       out.add(instr);
     });
     return changed;
   });
-}
-
-/** Where in `firsts` the condition of `loop` starts, its body, and what else it has in the end. */
-function loopBuffers({ buffers, bufferCount }: PackedFunction, loop: IrLoop, instr: number): readonly number[] {
-  const start = buffers[instr]!;
-  const end = start + bufferCount[instr]!;
-  const places: number[] = [];
-  for (let buffer = loop.params ? start + 1 : start; buffer < end; buffer++) places.push(buffer);
-  return places;
 }
 
 /** Operators that take several machine instructions, or a slow one. */
@@ -155,15 +146,16 @@ class LoopInvariants {
   /** Puts what moves at the end of `out`. Answers whether anything does. */
   hoistTo(out: BufferWriter): boolean {
     const { packed, loop } = this;
-    const buffers = loopBuffers(packed, loop, this.row);
+    const condition = conditionBuffer(packed, this.row);
+    const end = packed.buffers[this.row]! + packed.bufferCount[this.row]!;
     // The body runs in front of the condition.
-    const [first, ...rest] = loop.kind === "while.loop" && loop.postCond ? [...buffers].reverse() : buffers;
-    this.collect(packed.firsts[first!]!);
+    const first = loop.kind === "while.loop" && loop.postCond ? condition + 1 : condition;
+    this.collect(packed.firsts[first]!);
     this.certain = false;
-    for (const buffer of rest) this.collect(packed.firsts[buffer]!);
+    for (let buffer = condition; buffer < end; buffer++) if (buffer !== first) this.collect(packed.firsts[buffer]!);
     if (this.moved.size === 0) return false;
     for (const object of this.front) out.push(object);
-    packed.mapBuffers(this.row, (nested) => rewriteBuffer(packed, nested, this.withoutMoved).first);
+    packed.mapBuffers(this.row, this.withoutMoved);
     this.effects.delete(this.row);
     return true;
   }
@@ -265,9 +257,8 @@ class LoopInvariants {
     const { loop, packed } = this;
     if (this.mayHaveLeft || (loop.kind === "while.loop" && loop.postCond)) return undefined;
     if (this.firstTest !== undefined) return this.firstTest;
-    const [cond] = loopBuffers(packed, loop, this.row);
     const stays: IrInstr[] = [];
-    for (let row = packed.firsts[cond!]!; row !== NONE; row = packed.next[row]!)
+    for (let row = packed.firsts[conditionBuffer(packed, this.row)]!; row !== NONE; row = packed.next[row]!)
       if (!this.moved.has(row)) stays.push(packed.sources[row]!);
     if (stays.some((instr) => !isCheap(instr, this.nativeStrings))) return undefined;
     const values = new Map(loop.params?.map(({ result }, index) => [result!, loop.inits![index]!]));
@@ -292,13 +283,22 @@ class LoopInvariants {
     };
   }
 
-  private readonly withoutMoved = (instr: number, out: BufferWriter): void => {
-    if (this.moved.has(instr)) {
-      dropInstruction(this.packed, instr, undefined);
-      return;
+  /** The buffer that starts with `first` without what moves, which stands there or in a labeled block of it. */
+  private readonly withoutMoved = (first: number): number => {
+    const { packed } = this;
+    const out = new BufferWriter(packed);
+    for (let row = first; row !== NONE; ) {
+      const following = packed.next[row]!;
+      if (this.moved.has(row)) dropInstruction(packed, row, undefined);
+      else {
+        if (packed.sources[row]!.kind === "labeled.block") {
+          packed.mapBuffers(row, this.withoutMoved);
+          this.effects.delete(row);
+        }
+        out.add(row);
+      }
+      row = following;
     }
-    // Something may have left it.
-    if (this.packed.bufferCount[instr]) this.effects.delete(instr);
-    out.add(instr);
+    return out.first;
   };
 }

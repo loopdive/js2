@@ -13,6 +13,7 @@ import {
 import { PREPARED_NUMBER_TO_STRING } from "../src/ir/program/number-to-string-target.js";
 import { hoistInvariants } from "../src/ir/passes/hoist-invariants.js";
 import { expected, runAll } from "./helpers/number-vector-programs.js";
+import { expectSameAsRead } from "./helpers/packed-columns.js";
 import { F64, bin, fn, forLoop, ifStmt, inTry, jump, num, read, whileLoop, write } from "./helpers/slot-ir.js";
 
 const CELL = { kind: "boxed", inner: irVal({ kind: "f64" }) } as never;
@@ -43,6 +44,7 @@ function hoisted(instrs: IrInstr[], slotCount?: number): { front: string[]; loop
   const before = withCell(instrs, slotCount);
   const after = hoistInvariants(before);
   expect(verifyIrFunction(after).map(({ message }) => message)).toEqual([]);
+  expectSameAsRead(after);
   const at = (f: IrFunction): number => f.blocks[0]!.instrs.findIndex(isLoop);
   const front = after.blocks[0]!.instrs.slice(at(before), at(after)).map((i) => (i.kind === "binary" ? i.op : i.kind));
   return { front, loop: after.blocks[0]!.instrs[at(after)] as IrInstrWhileLoop };

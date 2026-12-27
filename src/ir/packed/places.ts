@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { Part } from "./fixed-parts.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
 
 /** (#9927) Where each instruction stands, by row. It is true of the function as it was when it was asked. */
@@ -36,4 +37,9 @@ export function placesOf(packed: PackedFunction): Places {
     }
   }
   return { rows, order, buffer, around };
+}
+
+/** Where `firsts` has the condition of `loop`, a `for.loop` or a `while.loop`. Its body is next, then its update if any. */
+export function conditionBuffer(packed: PackedFunction, loop: number): number {
+  return packed.buffers[loop]! + (packed.flagsOf(loop) & Part.hasLoopParams ? 1 : 0);
 }

@@ -15,6 +15,7 @@ import { addAround, copyInstruction, join, recastInstruction, rewriteInstruction
 import { Part } from "../packed/fixed-parts.js";
 import { operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { conditionBuffer } from "../packed/places.js";
 import { onPacked } from "../packed/reading.js";
 import { I32 } from "./new-values.js";
 
@@ -83,7 +84,7 @@ class OperandBranches {
     const source = packed.sources[loop]!;
     if (!isIrLoop(source) || source.loopLabel === undefined) return;
     const test = packed.uses[loop]! + (source.inits?.length ?? 0);
-    const condition = packed.buffers[loop]! + (packed.flagsOf(loop) & Part.hasLoopParams ? 1 : 0);
+    const condition = conditionBuffer(packed, loop);
     const body = new BufferWriter(packed, packed.firsts[condition]!);
     if (!this.#splitOf(packed.operands[test]!, body)) return;
     const exit = readInstruction(packed, leave(source.loopLabel));

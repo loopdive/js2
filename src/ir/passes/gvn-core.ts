@@ -99,6 +99,7 @@ import { renameOperands, replaceInstruction } from "../packed/edits.js";
 import { NO_LABEL, Part } from "../packed/fixed-parts.js";
 import { onPacked } from "../packed/reading.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { conditionBuffer } from "../packed/places.js";
 import { objectOf } from "../packed/unpack-function.js";
 import { ValueNumbers } from "../packed/value-numbers.js";
 import { branchesTakenApart } from "./branches-taken-apart.js";
@@ -225,9 +226,8 @@ class ValueReuse {
   /** What the condition computes serves the rest of each pass, and what follows the loop. */
   #loop(loop: number): void {
     const { packed } = this;
-    const flags = packed.flagsOf(loop);
     const start = packed.buffers[loop]!;
-    const condition = flags & Part.hasLoopParams ? start + 1 : start;
+    const condition = conditionBuffer(packed, loop);
     if (condition !== start) this.#scope(packed.firsts[start]!);
     this.#buffer(packed.firsts[condition]!);
     const left = this.#memory.mark;

@@ -39,3 +39,11 @@ as objects (24 ms) and would cause a reading wherever it does change one.
 
 Acceptance: the 805 programs of `scripts/prepared-byte-identity.mts` and Acorn on both backends give the same bytes, and
 the tests of 9120, 9133 and 9906 stay as they are.
+
+## Result
+
+Both steps change a function in its columns. 805 programs and Acorn on both backends give the same bytes as
+main, and 16,000 random functions with loops, labeled blocks, `try` and strings give the
+same function as the old steps (2026-12-27). The review found that moving rewrote the whole nest and forgot every kept
+effect in it: only labeled blocks are gone through now, as before. `conditionBuffer` replaces three copies of the step to
+the condition of a loop.
