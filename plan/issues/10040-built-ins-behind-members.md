@@ -37,19 +37,22 @@ behind a member, and it looked at the outermost pattern of a declaration only.
 
 ## Implementation Plan
 
-- `patternKeys` takes the pattern of a binding element too; the key of the element is what it takes apart.
-- `globalObjectTest` takes a member named `globalThis`, of any object, for the global object. Where it is another object, the
-  realm holds a built-in more, and nothing else changes.
+- The scan takes a member named `globalThis`, of any object, for the global object, in an access (`p.globalThis.Map`) and in a
+  pattern (`{ globalThis: { Map } } = p`, `{ globalThis: g } = p`). `patternKeys` therefore takes nested patterns too.
+- Not in a program that makes realms: there the member can be another realm's global object.
+- Where the member is another object, answers stay right, but the program stores the built-ins named beside it, and one that it
+  writes there (`o.globalThis.Math = 2`) or a script's function read there is then read from the global object, which is slower.
 
 Acceptance: both forms, and a member of that name that is another object, answer as in Node; the test of #9636 passes; programs
 without such a member keep their bytes.
 
-Quality: both are cases of the scan's existing rules, with no new rule.
+Quality: one test of a member's name (`takesGlobalThis`) for accesses and patterns, in the scan that every reader asks.
 
 ## Result
 
 2026-12-27: `tests/issue-10040-built-ins-behind-members.test.ts` and `tests/issue-9636-node-test-wasi.test.ts` pass.
 
-Still stops: the object behind a member of another name (`{ root: globalThis }.root.Map`), in a parameter's pattern
-(`function f({ Map }) {} f(globalThis)`), in an assigned pattern (`({ Map: M } = globalThis)`), a rest element of it, and
+Still stops: the object behind a member of another name (`{ root: globalThis }.root.Map`), behind a local `globalThis`
+(`const { globalThis } = p; globalThis.Map`), in a parameter's pattern (`function f({ Map }) {} f(globalThis)`), in an assigned
+pattern (`({ Map: M } = globalThis)`), a rest element that takes the rest of it, and
 `Object.getOwnPropertyDescriptor(globalThis, name)` with a computed `name`.

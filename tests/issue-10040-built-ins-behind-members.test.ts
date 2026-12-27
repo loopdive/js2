@@ -17,12 +17,25 @@ const PROGRAMS = {
     var held = { globalThis }, { Map: Own } = held.globalThis, out = new Own([[1, 2]]).size;
     held.globalThis.Map = function () { this.size = "mine"; };
     out += new Map().size;`,
+  "by a quoted key, and by a name for the member": `
+    var held = { globalThis }, { "globalThis": { Map: Own } } = held, { globalThis: g } = held;
+    var out = new Own([[1, 2]]).size + typeof g.WeakSet;`,
   "beside a member of that name that is another object": `
     var held = { globalThis: { Map: function () { this.size = "own"; } } }, { globalThis: { Map: Own } } = held;
     var out = new Own().size + new held.globalThis.Map().size + new Map().size;`,
 };
 
+const REALMS = `var $262 = { createRealm: function () { return { global: __js2wasm_create_realm() }; } };
+  var Map = function () { this.size = "mine"; }, other = $262.createRealm().global;
+  var out = typeof other.globalThis.Map + new Map().size;`;
+
 describe("#10040 the global object behind a member", () => {
   for (const [title, source] of Object.entries(PROGRAMS))
     it(title, () => agreesWithNode(source, true, runnerOptions(), scriptRealmOut), 300_000);
+
+  it(
+    "is another realm's in a program that makes one",
+    () => agreesWithNode(REALMS, true, runnerOptions(), () => "functionmine"),
+    300_000,
+  );
 });
