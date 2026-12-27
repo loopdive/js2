@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { type AnyInstr, rewriteChildren } from "./instruction-walk.js";
+import { type AnyInstr, rewriteChildren, walkChildren } from "./instruction-walk.js";
+import type { NeutralInstr } from "./neutral-instructions.js";
 
 /**
  * A copy of `body` that stands in one block more than before, with its branches to the same places.
@@ -23,4 +24,39 @@ export function oneBlockDeeper<I extends AnyInstr>(body: readonly I[], own = 0):
     }
   };
   return body.map((instr) => rewriteChildren(moved(instr) as I, (children) => oneBlockDeeper(children, own + 1)));
+}
+
+/** Whether control can leave `arm` other than behind its last instruction, or by an exception. */
+export function escaped(arm: NeutralInstr[]): boolean {
+  const depths = new Map<NeutralInstr[], number>([[arm, 0]]);
+  const pending = [arm];
+  while (pending.length) {
+    const ops = pending.pop()!;
+    const depth = depths.get(ops)!;
+    for (const op of ops) {
+      switch (op.op) {
+        case "br":
+        case "br_if":
+        case "br_on_non_null":
+          if (op.depth >= depth) return true;
+          break;
+        case "br_table":
+          if (op.defaultDepth >= depth || op.targets.some((target) => target >= depth)) return true;
+          break;
+        case "return":
+        case "return_call":
+        case "function.tail_call":
+        case "try_table":
+        case "rethrow":
+          return true;
+      }
+      walkChildren(op, (child) => {
+        if ((depths.get(child) ?? Infinity) > depth + 1) {
+          depths.set(child, depth + 1);
+          pending.push(child);
+        }
+      });
+    }
+  }
+  return false;
 }
