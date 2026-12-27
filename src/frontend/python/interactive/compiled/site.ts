@@ -17,7 +17,7 @@ export interface TierHost {
   /** Compile everything that runs twice, however short: to test it. */
   readonly isEager?: boolean;
   /** When fewer calls than this can still be nested, the stack gets short for the interpreter: compiled ones take less. */
-  readonly fewCalls?: number;
+  readonly fewCalls: number;
 }
 
 /** A function is hot after so many calls, the outermost of which can still run. */
@@ -60,7 +60,12 @@ export class Site {
   calls = 0;
   /** The time of a call counts for the outermost only. */
   isTimed = false;
+  /** Compiled code is not worth it. */
   isOff = false;
+  /** There is no compiled code. */
+  isRefused = false;
+  /** Compiled code has failed below the outermost call, which goes on in the interpreter. */
+  isStuck = false;
   /** How long the values took to go in and out of the last run. */
   private crossing = 0;
   private units: Unit[] = [];
@@ -90,6 +95,11 @@ export class Site {
     return this.isHot && (this.host.isEager === true || spent >= this.crossing);
   }
 
+  /** Whether this call, of a function that has not returned yet, needs compiled code because the stack gets short. */
+  needsStack(depth: number): boolean {
+    return this.isTimed && !this.isStuck && depth < this.host.fewCalls;
+  }
+
   private get isCompiled(): boolean {
     return this.units.length > 0;
   }
@@ -111,6 +121,8 @@ export class Site {
       if (error instanceof Interrupted) return undefined;
       if (error instanceof Failed) return error;
       if (!(error instanceof Unfit || error instanceof Mismatch || error instanceof PythonCompileError)) throw error;
+      this.isRefused = true;
+      this.units = [];
       this.giveUp(error.message);
       return undefined;
     }
@@ -152,7 +164,6 @@ export class Site {
 
   private giveUp(reason: string): void {
     this.isOff = true;
-    this.units = [];
     this.host.note?.(this.code, reason);
   }
 }

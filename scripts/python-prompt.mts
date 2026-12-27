@@ -6,7 +6,8 @@
 import { createInterface } from "node:readline";
 import { Worker } from "node:worker_threads";
 import { needsMore } from "../src/frontend/python/interactive/input.js";
-import type { Answer, Setup } from "./python-prompt-session.mjs";
+import type { Answer } from "../src/frontend/python/interactive/session.js";
+import type { Setup } from "./python-prompt-session.mjs";
 
 const STACK_MB = 64;
 const [READY, MORE] = [">>> ", "... "];

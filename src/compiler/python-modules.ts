@@ -113,8 +113,8 @@ const isSameFile = (one: string, other: string): boolean =>
   normalizeMultiFileName(one) === normalizeMultiFileName(other);
 
 /** Finds the module `a.b` in `a/b.py` beside the program's entry. */
-const moduleIn =
-  ({ files, entry }: PythonProgram) =>
+export const moduleIn =
+  ({ files, entry }: Pick<PythonProgram, "files" | "entry">) =>
   (module: string): SourceFile | undefined => {
     const wanted = `${entry}/../${module.replaceAll(".", "/")}.py`;
     const name = Object.keys(files).find((file) => isSameFile(file, wanted));

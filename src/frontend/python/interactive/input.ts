@@ -21,3 +21,13 @@ export function needsMore(text: string): boolean {
   // A blank line ends a block.
   return WITH_BLOCK.has(tokens[0]!.text) && !/\n[ \t]*\n?$/.test(text);
 }
+
+/** Whether Python waits for another line behind several lines, which can be several commands. */
+export function isOpen(text: string): boolean {
+  let command: string | undefined;
+  for (const line of text.split("\n")) {
+    command = command === undefined ? line : `${command}\n${line}`;
+    if (!needsMore(command)) command = undefined;
+  }
+  return command !== undefined;
+}

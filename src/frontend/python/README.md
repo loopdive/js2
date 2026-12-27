@@ -379,7 +379,7 @@ objects have now, with their types. `annotating/` finds the types in between, an
 | `crossing-code.ts`, `crossing.ts` | values into the program and changes back, by functions of numbers |
 | `program.ts` | the program for the optimizer; `src/compiler/python-session.ts` has the rest of the compiler |
 
-A browser's stack is too short for Python's 1000 nested interpreted calls. With `SessionHost.safeDepth`, functions are compiled from that
+A browser's stack is too short for Python's 1000 nested interpreted calls. With `SessionHost.safeDepth`, functions that call themselves are compiled from that
 depth on, however rarely they run, because compiled calls take less of it.
 
 Compiled code works on copies. Only when it has succeeded, its changes go to the objects of the session. After an exception, an `int`

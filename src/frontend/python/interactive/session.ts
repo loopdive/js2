@@ -24,10 +24,16 @@ export interface SessionHost {
   /** Compiles what is hot; without it everything is interpreted. */
   readonly compile?: Compile;
   readonly isEager?: TierHost["isEager"];
-  /** How many nested calls the stack has room for in any case, if not for all that Python allows. */
+  /** From so many nested calls on, functions that call themselves are compiled, because the stack is too short for Python's limit. */
   readonly safeDepth?: number;
   /** Told about each piece of code that is compiled, or why it is not. */
   note?: TierHost["note"];
+}
+
+/** A part of what a command prints, or its end. */
+export interface Answer {
+  readonly text?: string;
+  readonly outcome?: Outcome;
 }
 
 export interface Outcome {

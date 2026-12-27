@@ -3,17 +3,11 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { State } from "./python-prompt.mjs";
 import { compilingSession, warmUp } from "../src/compiler/python-session.js";
-import type { Outcome } from "../src/frontend/python/interactive/session.js";
+import type { Answer } from "../src/frontend/python/interactive/session.js";
 import { besides } from "./python-files.mjs";
 
 export interface Setup {
   readonly shared: Int32Array;
-}
-
-/** A part of what a command prints, or its end. */
-export interface Answer {
-  readonly text?: string;
-  readonly outcome?: Outcome;
 }
 
 const { shared } = workerData as Setup;

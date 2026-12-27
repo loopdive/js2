@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10146) Where a command is typed in the Python tab. */
-import { needsMore } from "../../src/frontend/python/interactive/input.js";
+import { isOpen } from "../../src/frontend/python/interactive/input.js";
 
 const INDENT = "    ";
-const MOST_ROWS = 12;
 
 export class CommandLine {
   readonly element = document.createElement("textarea");
@@ -27,6 +26,16 @@ export class CommandLine {
     });
   }
 
+  get hasSelection(): boolean {
+    return this.element.selectionStart !== this.element.selectionEnd;
+  }
+
+  /** The line that the cursor is in, up to the cursor. */
+  private get lineBefore(): string {
+    const { value, selectionStart } = this.element;
+    return value.slice(value.lastIndexOf("\n", selectionStart - 1) + 1, selectionStart);
+  }
+
   /** Runs what is typed. */
   run(): void {
     const { value } = this.element;
@@ -39,13 +48,11 @@ export class CommandLine {
   private handles(key: string, isShifted: boolean): boolean {
     const { value, selectionStart, selectionEnd } = this.element;
     if (key === "Enter") {
-      // In the middle it breaks the line, as in an editor.
-      if (isShifted || value.slice(selectionEnd).trim() || needsMore(value)) this.breakLine();
-      else this.run();
+      this.enter(isShifted);
       return true;
     }
-    if (isShifted || selectionStart !== selectionEnd) return false;
-    const line = value.slice(value.lastIndexOf("\n", selectionStart - 1) + 1, selectionStart);
+    if (isShifted || this.hasSelection) return false;
+    const line = this.lineBefore;
     const isIndenting = line.length < selectionStart && !line.trim();
     if (key === "Tab" && isIndenting) this.insert(INDENT);
     else if (key === "Backspace" && isIndenting && line.endsWith(INDENT)) this.insert("", INDENT.length);
@@ -55,16 +62,29 @@ export class CommandLine {
     return true;
   }
 
+  /** Runs a whole command, else goes on with another line. */
+  private enter(isShifted: boolean): void {
+    const { element } = this;
+    const { value, selectionEnd } = element;
+    // In the middle of several lines it breaks the line, as in an editor.
+    if (isShifted || (value.includes("\n") && value.slice(selectionEnd).trim())) return this.breakLine();
+    if (!isOpen(value)) return this.run();
+    if (value.slice(selectionEnd).trim()) element.setSelectionRange(value.length, value.length);
+    this.breakLine();
+  }
+
   private breakLine(): void {
-    const { value, selectionStart } = this.element;
-    const line = value.slice(value.lastIndexOf("\n", selectionStart - 1) + 1, selectionStart);
+    const line = this.lineBefore;
     this.insert(`\n${/^[ \t]*/.exec(line)![0]}${/:\s*(?:#.*)?$/.test(line) ? INDENT : ""}`);
   }
 
-  /** Puts `text` in place of the selection and the `count` characters before it. */
+  /** Puts `text` in place of the selection and the `count` characters before it, in a way that the browser can undo. */
   private insert(text: string, count = 0): void {
-    const { selectionStart, selectionEnd } = this.element;
-    this.element.setRangeText(text, selectionStart - count, selectionEnd, "end");
+    const { element } = this;
+    const { selectionStart, selectionEnd } = element;
+    element.setSelectionRange(selectionStart - count, selectionEnd);
+    const isDone = document.execCommand?.(text ? "insertText" : "delete", false, text);
+    if (!isDone) element.setRangeText(text, selectionStart - count, selectionEnd, "end");
     this.fit();
   }
 
@@ -83,7 +103,12 @@ export class CommandLine {
     this.fit();
   }
 
+  /** As high as its text; the style sheet has the limit. */
   private fit(): void {
-    this.element.rows = Math.min(this.element.value.split("\n").length, MOST_ROWS);
+    const { element } = this;
+    const { style, offsetHeight, clientHeight } = element;
+    style.height = "auto";
+    style.height = `${element.scrollHeight + offsetHeight - clientHeight}px`;
+    if (element.selectionEnd === element.value.length) element.scrollTop = element.scrollHeight;
   }
 }

@@ -34,11 +34,13 @@ export class CompilingTier implements Tier {
 
   call: Tier["call"] = (callee, scope, depth, at, interpret) => {
     const site = this.site(callee.body, callee.definition);
-    if (site.isOff || scope.module.isLibrary) return interpret();
+    if (site.isRefused || scope.module.isLibrary) return interpret();
     site.calls++;
-    if (site.calls > 1 && (site.isHot || depth < (this.host.fewCalls ?? 0))) {
+    const needsStack = site.needsStack(depth);
+    if (needsStack || (!site.isOff && site.isHot && site.calls > 1)) {
       const run = called(site, callee, scope, depth);
       if (run) return run.result;
+      site.isStuck ||= needsStack;
     }
     if (site.isTimed) return interpret();
     site.isTimed = true;
@@ -46,7 +48,7 @@ export class CompilingTier implements Tier {
     try {
       return interpret();
     } finally {
-      site.isTimed = false;
+      site.isTimed = site.isStuck = false;
       site.spent += performance.now() - began;
       site.timed++;
     }

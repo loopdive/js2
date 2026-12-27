@@ -58,6 +58,7 @@
   color: #d4d4d4;
   font: inherit;
   resize: none;
+  max-height: 15em;
 }
 
 .python-prompt button {

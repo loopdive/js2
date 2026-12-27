@@ -2,7 +2,8 @@
 /** (#10146) The Python tab: type a command, see what it answers, and use what it made in the next one. */
 import "./python-prompt.css";
 import { CommandLine } from "./python-command-line.js";
-import type { Answer, Command, OpenFiles } from "./python-prompt-worker.js";
+import type { Answer } from "../../src/frontend/python/interactive/session.js";
+import type { Command, OpenFiles } from "./python-prompt-worker.js";
 import PromptWorker from "./python-prompt-worker.js?worker";
 import { Transcript } from "./python-transcript.js";
 
@@ -23,6 +24,8 @@ export class PythonPrompt {
   private worker: Worker | undefined;
   /** What the command that runs may go on with. */
   private permit: string | undefined;
+  private isLoading = false;
+  private isStopping = false;
 
   constructor(private readonly openFiles: () => OpenFiles) {
     const { element, transcript, commandLine, status, stopButton } = this;
@@ -43,11 +46,13 @@ export class PythonPrompt {
     );
     element.append(transcript.element, row, bar);
     element.addEventListener("keydown", (event) => {
-      if (event.key !== "c" || !event.ctrlKey || !this.permit || !getSelection()?.isCollapsed) return;
+      // With something selected it copies.
+      if (event.key !== "c" || !event.ctrlKey || !this.permit || commandLine.hasSelection) return;
+      if (!getSelection()?.isCollapsed) return;
       event.preventDefault();
       this.stop();
     });
-    this.showState("");
+    this.showState();
   }
 
   /** Starts the first session, which loads the compiler. */
@@ -64,18 +69,23 @@ export class PythonPrompt {
   private start(): void {
     this.end();
     const worker = (this.worker = new PromptWorker());
-    this.showState("Loading Python …");
+    this.isLoading = true;
+    this.showState();
     worker.onmessage = ({ data }: MessageEvent<Answer>) => this.show(data);
-    worker.onerror = ({ message }) => {
-      this.end();
-      this.transcript.addLine(message || "Python did not load.", "error");
-    };
+    worker.onerror = ({ message }) => this.endWith(message || "Python did not load.");
   }
 
   private end(): void {
     this.worker?.terminate();
     this.worker = undefined;
+    this.isLoading = false;
     this.finish();
+  }
+
+  private endWith(error?: string): void {
+    this.end();
+    if (error !== undefined) this.transcript.addLine(error, "error");
+    this.transcript.addLine("The session has ended. The next command starts a new one.", "note");
   }
 
   /** Returns whether the command runs: one at a time does. */
@@ -85,45 +95,39 @@ export class PythonPrompt {
     this.permit = URL.createObjectURL(new Blob());
     this.transcript.addLine(`>>> ${text.trimEnd().replaceAll("\n", "\n... ")}`, "typed");
     this.worker!.postMessage({ ...this.openFiles(), text, permit: this.permit } satisfies Command);
-    this.showState("Running …");
-    this.scrollDown();
+    this.showState();
     return true;
   }
 
   private stop(): void {
     URL.revokeObjectURL(this.permit!);
-    this.showState("Stopping …");
-    this.stopButton.disabled = true;
+    this.isStopping = true;
+    this.showState();
+    // The button that had the focus is disabled now.
+    this.commandLine.element.focus();
   }
 
   private show({ text, outcome }: Answer): void {
-    if (text === undefined && !outcome) return this.showState(this.permit ? "Running …" : "");
-    if (text !== undefined) this.transcript.add(text, "printed");
-    if (outcome) {
-      this.finish();
-      if (outcome.error !== undefined) this.transcript.addLine(outcome.error, "error");
-      if (outcome.exitCode !== undefined) {
-        this.transcript.addLine("The session has ended. The next command starts a new one.", "note");
-        this.end();
-      }
-    }
-    this.scrollDown();
+    this.isLoading = false;
+    if (text !== undefined) this.transcript.print(text);
+    if (outcome?.exitCode !== undefined) return this.endWith(outcome.error);
+    if (!outcome) return this.showState();
+    this.transcript.catchUp();
+    if (outcome.error !== undefined) this.transcript.addLine(outcome.error, "error");
+    this.finish();
   }
 
   /** No command runs any more. */
   private finish(): void {
     if (this.permit) URL.revokeObjectURL(this.permit);
     this.permit = undefined;
-    this.showState("");
+    this.isStopping = false;
+    this.showState();
   }
 
-  private showState(text: string): void {
-    this.status.textContent = text;
-    this.stopButton.disabled = !this.permit;
-  }
-
-  private scrollDown(): void {
-    const { element } = this.transcript;
-    element.scrollTop = element.scrollHeight;
+  private showState(): void {
+    const { isStopping, isLoading, permit, status, stopButton } = this;
+    status.textContent = isStopping ? "Stopping …" : isLoading ? "Loading Python …" : permit ? "Running …" : "";
+    stopButton.disabled = !permit || isStopping;
   }
 }

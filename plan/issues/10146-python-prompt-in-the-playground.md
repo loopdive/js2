@@ -31,8 +31,8 @@ first hot command faster, a loop of 3 million passes from 290 to 136 ms, `fib(27
   `python-command-line.ts` the field where a command is typed, `python-transcript.ts` what was printed. In `main.ts` only the tab is added.
 - **Stopping a command.** A worker gets no message while a command runs, and shared memory needs headers that GitHub Pages does not
   send. So the page makes the URL of an empty object for each command, the worker asks for it ten times a second, and Stop revokes it.
-- **Nested calls.** A browser's worker has room for about 300 interpreted calls, Python allows 1000. Compiled calls take less:
-  from the 100th nested call on the session compiles a function at once (`SessionHost.safeDepth`).
+- **Nested calls.** A browser's worker has room for 80 to 300 interpreted calls, Python allows 1000. Compiled calls take less:
+  from the 60th nested call on the session compiles a function that calls itself at once (`SessionHost.safeDepth`).
 - `src/compiler/python-session.ts` gets `compilingSession` and `warmUp`, which the terminal had for itself.
 
 Acceptance criteria:
@@ -44,12 +44,18 @@ Acceptance criteria:
 
 ## Result
 
-Checked in Chromium with the built page (with #10108, without which the website does not build): the tab is ready after 4.7 s,
-Stop takes 0.1 s, `deep(900)` works.
+Checked in Chromium with the built page (with #10108, without which the website does not build), also at the size of a phone, one run each on
+4 shared cores: the tab is ready after 4 s, `deep(900)` works. While `while True: print("line")` runs, the page draws a frame every 16 ms
+(median; the longest took 50 ms), and Stop takes 0.1 to 0.3 s.
+
+A review with fresh eyes found no wrong answers and ten faults, all fixed: one error ended deep recursion for the session, endless
+output delayed Stop by 19 s and could end the command, more output was dropped than necessary, small helpers were compiled when called deeply,
+the limit of 100 calls was too high, Ctrl-C did not copy a selection, the state was wrong while loading, Enter inside a line did
+not run it, and undo was broken.
 
 Limits:
 
 - A command can be stopped once. If it catches `KeyboardInterrupt` and goes on, Start over ends it.
-- A deep recursion that the compiler refuses ends with a `RecursionError` after about 300 calls.
+- A deep recursion that the compiler refuses ends with a `RecursionError` after 80 to 300 calls, and so does one that raises something else further down.
 - A module that was imported stays as it was, as in Python. After a change in the editor, Start over.
 - Firefox and Safari are not tested.
