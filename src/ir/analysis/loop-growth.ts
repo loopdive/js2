@@ -7,7 +7,9 @@
  * found by walking the definitions back, over steps by an integer, to that merge. The steps only add up to that
  * difference where f64 rounds none of the sums, so each answer is checked against the farthest one of them.
  */
-import type { IrInstr, IrInstrBinary, IrInstrIf, IrValueId } from "../core/nodes.js";
+import type { IrValueId } from "../core/nodes.js";
+import { Kind, Op } from "../packed/codes.js";
+import type { Definitions } from "../packed/definitions.js";
 import {
   addRanges,
   multiplyRanges,
@@ -20,13 +22,14 @@ import { unguarded, type IrLoop, type SlotDef, type SlotMerge, type SlotSsa, typ
 
 /** The ranges that are known so far. */
 export interface KnownRanges {
-  readonly defs: ReadonlyMap<IrValueId, IrInstr>;
+  readonly defs: Definitions;
   /** The merges at the start of each loop. */
   readonly headers: ReadonlyMap<IrLoop, readonly SlotMerge[]>;
   readonly reaching: SlotSsa["reaching"];
   readonly rangeOf: (value: IrValueId) => IntegerRange | undefined;
   readonly rangeOfDef: (def: SlotDef) => IntegerRange | undefined;
-  readonly answersOf: (branch: IrInstrIf) => readonly IrValueId[];
+  /** The values that an `if` can answer, by its own value. */
+  readonly answersOf: (branch: IrValueId) => readonly IrValueId[];
 }
 
 interface Movement {
@@ -131,24 +134,25 @@ class Walk {
   }
 
   private toValue(value: IrValueId): Movement | undefined {
-    const def = this.known.defs.get(value);
-    switch (def?.kind) {
-      case "slot.read":
+    switch (this.known.defs.kindOf(value)) {
+      case Kind["slot.read"]:
         return this.toDef(this.known.reaching.get(value));
-      case "binary":
-        return this.once(value, () => this.toResult(def));
-      case "if":
-        return this.once(value, () => this.known.answersOf(def).map(this.toValue, this).reduce(either));
+      case Kind.binary:
+        return this.once(value, () => this.toResult(value));
+      case Kind.if:
+        return this.once(value, () => this.known.answersOf(value).map(this.toValue, this).reduce(either));
       default:
         return undefined;
     }
   }
 
   /** An i32 sum that may wrap has no range, and neither has a slot that it flows to. Nobody asks how that one moves. */
-  private toResult({ op, lhs, rhs }: IrInstrBinary): Movement | undefined {
-    const { rangeOf } = this.known;
-    const isSum = op === "f64.add" || op === "i32.add";
-    if (!isSum && op !== "f64.sub" && op !== "i32.sub") return undefined;
+  private toResult(value: IrValueId): Movement | undefined {
+    const { rangeOf, defs } = this.known;
+    const operator = defs.operationOf(value);
+    const isSum = operator === Op["f64.add"] || operator === Op["i32.add"];
+    if (!isSum && operator !== Op["f64.sub"] && operator !== Op["i32.sub"]) return undefined;
+    const [lhs, rhs] = [defs.operandOf(value, 0), defs.operandOf(value, 1)];
     const left = this.toValue(lhs);
     if (left) return then(left, stepBy(isSum ? rangeOf(rhs) : negated(rangeOf(rhs))));
     const right = isSum ? this.toValue(rhs) : undefined;

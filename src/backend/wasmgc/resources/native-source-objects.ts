@@ -193,6 +193,7 @@ import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./nativ
 import { PROPERTY_OPERATION_ROWS } from "./native-property-operations.js";
 import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
 import { SUM_PRECISE_ROWS, type SumPreciseDependencies } from "./native-realm-sum-precise.js";
+import { ARRAY_ITERATION_ROWS, type ArrayIterationDependencies } from "./native-realm-array-iteration.js";
 import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join-stack.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PAGE_ROWS } from "./native-page.js";
@@ -231,6 +232,7 @@ export interface NativeSourceObjectDependencies
     ProxyDependencies,
     PromiseDependencies,
     SumPreciseDependencies,
+    ArrayIterationDependencies,
     JoinStackDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
@@ -790,6 +792,7 @@ const ROWS = {
   ...PROMISE_ROWS,
   ...SUM_PRECISE_ROWS,
   ...JOIN_STACK_ROWS,
+  ...ARRAY_ITERATION_ROWS,
   "js.object.try-ascii-token-region": asciiRow(
     "dispatch",
     ASCII_TOKEN_REGION_BITMAP,
@@ -1344,6 +1347,15 @@ export function reserveNativeSourceObjectResources(
     filled: false,
   });
   return pack;
+}
+
+/** The function of an own helper, where a served adapter lists it. */
+export function nativeSourceObjectHelper(
+  tx: PhysicalModuleReservations,
+  pack: NativeSourceObjectReservations,
+  helper: OwnHelper,
+): FunctionReservation | undefined {
+  return requireOwner(tx, pack).helpers.get(helper);
 }
 
 /**

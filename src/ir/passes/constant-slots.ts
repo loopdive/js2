@@ -6,7 +6,8 @@
 import { slotSsaOf, unguarded, type SlotDef, type SlotValue } from "../analysis/slot-ssa.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import type { IrFunction, IrInstr, IrInstrConst, IrValueId } from "../nodes.js";
-import { rewriteBlocks } from "./rewriting.js";
+import { replaceInstruction } from "../packed/edits.js";
+import { onPacked } from "../packed/reading.js";
 
 export function constantSlots(fn: IrFunction): IrFunction {
   const reaching = fn.slots?.length ? slotSsaOf(fn)?.reaching : undefined;
@@ -18,12 +19,15 @@ export function constantSlots(fn: IrFunction): IrFunction {
     if (constant) constants.set(read, constant);
   }
   if (constants.size === 0) return fn;
-  const blocks = rewriteBlocks(fn, (instr, out) => {
-    const constant = instr.kind === "slot.read" ? constants.get(instr.result!) : undefined;
-    const { result, resultType, site } = instr;
-    out.push(constant ? { kind: "const", value: constant.value, result, resultType, site } : instr);
+  return onPacked(fn, (packed) => {
+    for (const instr of packed.inOrder()) {
+      const { kind, result, resultType, site } = packed.sources[instr]!;
+      const constant = kind === "slot.read" ? constants.get(result!) : undefined;
+      if (constant)
+        replaceInstruction(packed, instr, { kind: "const", value: constant.value, result, resultType, site });
+    }
+    return true;
   });
-  return { ...fn, blocks };
 }
 
 /** The integer that all writes behind `def` store. */
