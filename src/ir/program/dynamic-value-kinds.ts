@@ -261,8 +261,9 @@ export interface ProgramObjects {
   readonly functions: boolean;
   readonly namesSymbol: boolean;
   /**
-   * (#8389, #9842) The well-known symbols the program may hold (`reachableSymbols`). Under any other one a property is as
-   * the realm made it ({@link reachesSymbol}).
+   * (#8389, #9842) The well-known symbols the program may hold (`reachableSymbols`), and (#9774) those of @@replace and
+   * @@split where a RegExp may have an `exec` or flags of the program's, which only their steps read. Under any other
+   * one a property is as the realm made it ({@link reachesSymbol}).
    */
   readonly reachableSymbols: ReadonlySet<WellKnownSymbolName>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
