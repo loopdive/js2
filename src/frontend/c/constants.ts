@@ -7,6 +7,9 @@ export type Constant = Pick<NumberExpression, "type" | "value">;
 /** The constant that a name stands for: one of an `enum`, or a `const` variable. */
 export type NamedConstants = (name: NameExpression) => Constant | undefined;
 
+/** C compares a scalar to zero. NaN compares unequal, unlike either signed zero. */
+export const nonzero = (value: Constant["value"]): boolean => value !== 0 && value !== 0n;
+
 const NO_NAMES: NamedConstants = () => undefined;
 const truth = (value: boolean): Constant => ({ type: INT, value: value ? 1n : 0n });
 
@@ -23,8 +26,8 @@ export function constantOf(expression: Expression, names: NamedConstants = NO_NA
     case "binary": {
       const left = constantOf(expression.left, names);
       if (!left) return undefined;
-      if (expression.operator === "&&" && !left.value) return truth(false);
-      if (expression.operator === "||" && left.value) return truth(true);
+      if (expression.operator === "&&" && !nonzero(left.value)) return truth(false);
+      if (expression.operator === "||" && nonzero(left.value)) return truth(true);
       const right = constantOf(expression.right, names);
       return right && binary(expression.operator, left, right);
     }
@@ -33,7 +36,7 @@ export function constantOf(expression: Expression, names: NamedConstants = NO_NA
         constantOf(part, names),
       );
       if (!condition || !then || !orElse) return undefined;
-      return convertedConstant(condition.value ? then : orElse, commonType(then.type, orElse.type));
+      return convertedConstant(nonzero(condition.value) ? then : orElse, commonType(then.type, orElse.type));
     }
     case "cast": {
       const value = constantOf(expression.value, names);
@@ -55,14 +58,14 @@ export function convertedConstant({ value }: Constant, type: ArithmeticType): Co
     const number = Number(value);
     return { type, value: type.size === 4 ? Math.fround(number) : number };
   }
-  if (type.name === "_Bool") return { type, value: value ? 1n : 0n };
+  if (type.name === "_Bool") return { type, value: nonzero(value) ? 1n : 0n };
   const whole = typeof value === "bigint" ? value : BigInt(Number.isFinite(value) ? Math.trunc(value) : 0);
   const bits = type.size * 8;
   return { type, value: type.signed ? BigInt.asIntN(bits, whole) : BigInt.asUintN(bits, whole) };
 }
 
 function unary(operator: string, operand: Constant): Constant | undefined {
-  if (operator === "!") return truth(!operand.value);
+  if (operator === "!") return truth(!nonzero(operand.value));
   const { type, value } = convertedConstant(operand, promoted(operand.type));
   if (operator === "+") return { type, value };
   if (operator === "-") return convertedConstant({ type, value: -value }, type);
@@ -70,14 +73,16 @@ function unary(operator: string, operand: Constant): Constant | undefined {
 }
 
 function binary(operator: BinaryOperator, left: Constant, right: Constant): Constant | undefined {
-  if (operator === "&&" || operator === "||") return truth(Boolean(right.value));
+  if (operator === "&&" || operator === "||") return truth(nonzero(right.value));
   if (operator === ",") return undefined;
   const isShift = operator === "<<" || operator === ">>";
   const type = isShift ? promoted(left.type) : commonType(left.type, right.type);
   const a = convertedConstant(left, type).value;
   const b = convertedConstant(right, isShift ? promoted(right.type) : type).value;
   const value =
-    typeof a === "bigint" && typeof b === "bigint" ? ofIntegers(operator, a, b) : ofNumbers(operator, +`${a}`, +`${b}`);
+    typeof a === "bigint" && typeof b === "bigint"
+      ? ofIntegers(operator, a, b)
+      : ofNumbers(operator, Number(a), Number(b));
   if (value === undefined) return undefined;
   return typeof value === "boolean" ? truth(value) : convertedConstant({ type, value }, type);
 }
