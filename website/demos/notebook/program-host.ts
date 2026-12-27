@@ -3,7 +3,7 @@
 import { printConsoleOutput } from "../../../src/runtime/console-output.js";
 import { embedderHostImport } from "../../../src/runtime/embedder-hosts.js";
 import { readThrownValue } from "../../../src/runtime/thrown-value.js";
-import { kernelImports, waitingCall, webgpuKernelHost } from "../../../src/runtime/webgpu-kernels.js";
+import { kernelImports, observedHost, waitingCall, webgpuKernelHost } from "../../../src/runtime/webgpu-kernels.js";
 import type { GPUDevice } from "../../../src/runtime/webgpu-types.js";
 import { EMBEDDER_WAKE } from "../../../src/shared/contracts/host-time.js";
 import { EMBEDDER_PAGE } from "../../../src/shared/contracts/page-abi.js";
@@ -26,6 +26,7 @@ export interface ProgramHost {
 export async function runProgram(module: BufferSource, host: ProgramHost): Promise<() => void> {
   const { page, device, signal, print } = host;
   const exportsNow = (): Exports => instance.exports as Exports;
+  const showSoFar = (): void => printConsoleOutput(exportsNow());
   const service = (type: "page_exchange" | "wake_after") =>
     embedderHostImport({ type }, { domRoot: page }, exportsNow, thrownError)!;
   const wakeAfter = service("wake_after");
@@ -37,16 +38,10 @@ export async function runProgram(module: BufferSource, host: ProgramHost): Promi
   };
   if (device) {
     const kernels = webgpuKernelHost(device, () => instance.exports.memory as WebAssembly.Memory);
-    const read: typeof kernels.read = async (...places) => {
-      printConsoleOutput(exportsNow());
-      const answer = await kernels.read(...places);
-      signal.throwIfAborted();
-      return answer;
-    };
-    Object.assign(imports, kernelImports({ ...kernels, read }));
+    Object.assign(imports, kernelImports(observedHost(kernels, showSoFar, signal)));
   }
   // A program that waits for the graphics processor makes breaks enough.
-  const breaks = device ? undefined : pageBreaks(imports, signal, () => printConsoleOutput(exportsNow()));
+  const breaks = device ? undefined : pageBreaks(imports, signal, showSoFar);
   const { instance }: WebAssembly.WebAssemblyInstantiatedSource = await WebAssembly.instantiate(module, imports);
   const start = exportsNow().__module_init as () => unknown;
   const show = (text: string): void => text.split("\n").forEach(print);
@@ -59,7 +54,7 @@ export async function runProgram(module: BufferSource, host: ProgramHost): Promi
     throw thrownError(error, exportsNow());
   } finally {
     breaks?.end();
-    printConsoleOutput(exportsNow());
+    showSoFar();
   }
   return stop;
 }

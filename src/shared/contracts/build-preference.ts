@@ -13,6 +13,22 @@ export type BuildPreference = "fast" | "compact" | "quick-build";
  */
 export type LaneWidth = 128 | "open";
 
+/** What the compile options leave to the passes over the IR. No choice changes a result. */
+export interface BuildChoices {
+  /** (#9027) `CompileOptions.prefer`. */
+  readonly prefer?: BuildPreference;
+  /** (#8495) `CompileOptions.laneWidth`. */
+  readonly laneWidth?: LaneWidth;
+  /** (#9566) `CompileOptions.threads`. */
+  readonly threads?: boolean;
+}
+
+export const buildChoices = ({ prefer, laneWidth, threads }: BuildChoices): BuildChoices => ({
+  prefer,
+  laneWidth,
+  threads,
+});
+
 export interface BuildLimits {
   /** (#9354) Whether the passes over the IR and Binaryen run: what a program that runs once does not gain back. */
   readonly optimizes: boolean;

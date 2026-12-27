@@ -54,18 +54,18 @@ class Adam(Optimizer):
         assert not amsgrad, "amsgrad is not supported"
         super().__init__(params, dict(lr=lr, betas=betas, eps=eps, weight_decay=weight_decay))
         self._means, self._squares = self._zeros(), self._zeros()
-        # beta ** step
-        self._powers = [(1.0, 1.0) for _ in self.param_groups]
+        # beta ** step, where a parameter without a gradient takes no step.
+        self._powers = [[(1.0, 1.0) for _ in group["params"]] for group in self.param_groups]
 
     def step(self):
         for index, group in enumerate(self.param_groups):
             one_beta, two_beta = group["betas"]
-            one_power, two_power = self._powers[index]
-            one_power, two_power = one_power * one_beta, two_power * two_beta
-            self._powers[index] = (one_power, two_power)
             for place, one in enumerate(group["params"]):
                 if one.grad is None:
                     continue
+                one_power, two_power = self._powers[index][place]
+                one_power, two_power = one_power * one_beta, two_power * two_beta
+                self._powers[index][place] = (one_power, two_power)
                 _kernels_of(one, one.grad).adam(
                     one._address, one.grad._floats(),
                     self._means[index][place]._address, self._squares[index][place]._address, one.numel(),

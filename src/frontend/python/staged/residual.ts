@@ -63,14 +63,13 @@ export class Residual {
   }
 
   /** A new variable with the value of `expression`. */
-  hold<T extends Dynamic["type"]>(type: T, expression: Expression): Dynamic & { readonly type: T } {
+  hold<T extends Dynamic["type"]>(type: T, expression: Expression, as?: Annotation): Dynamic & { readonly type: T } {
     const variable = this.fresh(type);
     const { position } = this;
     const element = /^list\[(\w+)\]$/.exec(type)?.[1];
     // An empty list does not say what it is a list of.
-    const annotation: Annotation | undefined = element
-      ? { kind: "list", element: { kind: "name", name: element, position }, position }
-      : undefined;
+    const annotation: Annotation | undefined =
+      as ?? (element ? { kind: "list", element: { kind: "name", name: element, position }, position } : undefined);
     this.emit({ kind: "assign", target: this.of(variable), annotation, value: expression });
     return variable;
   }
