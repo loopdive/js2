@@ -7,6 +7,7 @@
 import { erasedModuleSyntax } from "../shared/module-requests.js";
 import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { isErased, isTypeOnly } from "../shared/type-only-syntax.js";
+import { createProgram } from "../type-checker.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { planFixedWidthTypes } from "./fixed-width-types.js";
 import { appendHostEntries, dropReplacedExports, hostEntries } from "./host-functions.js";
@@ -42,7 +43,7 @@ export function withoutTypeHints(
   if (edited.size === 0) return { program, refusals };
   const getSourceFile = (name: string) => edited.get(name) ?? program.getSourceFile(name);
   return {
-    program: ts.createProgram(program.getRootFileNames(), program.getCompilerOptions(), { ...host, getSourceFile }),
+    program: createProgram(program.getRootFileNames(), program.getCompilerOptions(), { ...host, getSourceFile }),
     refusals,
   };
 }
