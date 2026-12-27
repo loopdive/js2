@@ -13,7 +13,7 @@ import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/modu
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
-import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
+import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embedder/host-services.js";
 import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
@@ -60,7 +60,7 @@ export function presentLibrary(
   const output = releaseOwnedFunctions(module);
   widenNonDefaultableTypes(output);
   const program = shareLocals(neutralProgram(output));
-  const finished = gcProgram(program);
+  const finished = gcProgram(encodableProgram(program));
   const links = linksOf(prefix, finished);
   if (!asksHost)
     return {
