@@ -52,11 +52,7 @@ const isSmall = (number: number): CodeEntry[] => [number, { op: "object.is", typ
 
 /** What a list does with f64s. The searches end in front of the row `end`, where the list does. */
 function usesOf(code: PackedCode, native: NumericProjection) {
-  const isAt = (
-    row: number,
-    end: number,
-    ...what: Parameters<PackedCode["is"]> extends [number, ...infer R] ? R : never
-  ) => row < end && code.is(row, ...what);
+  const isAt = (row: number, end: number, op: NeutralInstr["op"], word?: number) => row < end && code.is(row, op, word);
 
   /** The comparison or boxed sum at `row` whose second f64 is, as an i32, what `operand` loads. */
   function operationAt(row: number, end: number, operand: readonly CodeEntry[]): Use | undefined {

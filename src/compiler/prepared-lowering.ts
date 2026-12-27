@@ -121,7 +121,7 @@ export function lowerPreparedProgram(
   const separate = options.regExpLink === "separate";
   if (separate && (command || library || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
-  const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
+  const nestedCalls = !command && askedPosition(program, PAGE_EXCHANGE) !== undefined;
   const keepsPositions = options.sourceMap === true;
   const lowerToLinear = (neutral: NeutralProgram, start?: StartModule): FinishedModule => {
     const reserved = command ? hostAreaEnd(neutral) : undefined;
