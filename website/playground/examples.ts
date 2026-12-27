@@ -32,6 +32,7 @@ export const EXAMPLE_GROUPS: readonly ExampleGroup[] = [
     folder: "python",
     examples: [
       { entry: "programs/python/primes.py" },
+      { entry: "programs/python/orders.py" },
       { entry: "programs/python/readings/main.ts", files: ["programs/python/readings/readings.py"] },
     ],
   },

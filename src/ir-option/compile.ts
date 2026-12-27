@@ -337,6 +337,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const python = await withPythonModules({ ...provided, files });
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
+  if (python.withKernels) {
+    const { compileWithKernels } = await import("../compiler/python-program.js");
+    return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
+  }
   const isCommand = isWasiCommand(options);
   const program = await withNodeModules(python.program, {
     isForNode: options.platform === "node",
