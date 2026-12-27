@@ -55,6 +55,8 @@ export function optimizePreparedIrProgramIr(
   counters: GvnCounters,
   runtimePolicies: readonly PreparedIrProgramProducerInput["policy"][] = [input.policy],
   inlineHeat?: PreparedCallHeat,
+  /** Give the preparation's private draft the optimizer's list once no pass needs the input list. */
+  adoptFunctions?: (functions: readonly IrFunction[]) => void,
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
   const { backend, target, numberBoundary } = input.policy;
@@ -110,6 +112,7 @@ export function optimizePreparedIrProgramIr(
     (input.abi.entries?.() ?? []).flatMap(({ intent }) => (intent.kind === "export" ? intent.targetId : [])),
   );
   const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), exported, foldAnswers);
+  adoptFunctions?.(hygienic);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
   const inlined = {
