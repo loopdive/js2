@@ -67,3 +67,7 @@ A reader with fresh context (2026-12-27) compiled 34 programs with and without t
 different answer. The first version of the proof accepted a library whose global was itself a built-in, one whose global
 had an accessor that changes a prototype, and one that throws a prototype. No shipped library does that. All three are
 closed and are tests now. The exclusion of the web parts by their name became a rule about the functions that a text calls.
+
+The proof ends as soon as one finding speaks against the library, and gives up after as many calls as the compiler's own
+analysis (`MOST_CALLS`). With #9943 on main, the audit of `joint-iteration`, which stores under unknown keys, went on for
+minutes. All 26 libraries together take 0.6 s now.

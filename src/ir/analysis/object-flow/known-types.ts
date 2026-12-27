@@ -144,7 +144,7 @@ export function knownTypesWhile(
     hasRunFromOutside = true;
     if (before !== flow.growth.count) return false;
     for (const fn of functions) {
-      const isCalled = isLibrary && flow.contexts.each(fn, () => flow.functions.isReached(fn)).some(Boolean);
+      const isCalled = isLibrary && flow.functions.isEverReached(fn);
       const objects = only(...flow.contexts.each(fn, () => flow.madeAt(fn, "function")).filter((made) => !!made));
       // `with` or `eval` can call anything, and what a library never calls itself is there for others to call.
       flow.clock.at(since, () => {

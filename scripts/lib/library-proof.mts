@@ -6,7 +6,7 @@ import type { SourceSupply } from "../../src/compiler/realm-library-supply.js";
 import type { Finding } from "../../src/ir/analysis/object-flow/audit.js";
 import { engineProperty } from "../../src/ir/analysis/object-flow/engine-properties.js";
 import { ts } from "../../src/ts-api.js";
-import { auditFile } from "../npm-globals/audit-source.mts";
+import { auditWhile } from "../npm-globals/audit-source.mts";
 
 /**
  * A global of the language, of a library, or of the compiler. Any other is a function of a text that this one is joined
@@ -54,6 +54,7 @@ export function leavesBuiltIns({ library, text }: Pick<SourceSupply, "library" |
     const { builtIns, from } = finding.of;
     return builtIns.every((path) => path === "globalThis" || path === holder) && from.every((each) => each === "host");
   };
-  const { findings, gaveAway } = auditFile(text + program);
-  return gaveAway === undefined && findings.every(isHarmless);
+  const areHarmless = (findings: readonly Finding[]): boolean => findings.every(isHarmless);
+  const audited = auditWhile(areHarmless, text + program);
+  return audited !== undefined && audited.gaveAway === undefined && areHarmless(audited.findings);
 }
