@@ -8,6 +8,7 @@ import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 import { admitTypedIrProgramInput, ownTypedIrProgramOptions } from "../program/input.js";
 import type { TypedIrProgramInput, TypedIrProgramOptions } from "../program/input-contracts.js";
 import { createGvnCounters, type GvnCounters } from "../passes/gvn-core.js";
+import type { TellLinearOnlyStep } from "./linear-only-steps.js";
 import { optimizePreparedIrProgramIr } from "./program-middleend-ir.js";
 import { prepareIrProgramAbiEntries, preparedIrDraftAbiLookup } from "./program-abi-contracts.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
@@ -64,6 +65,7 @@ export function prepareTypedIrProgram(
   options: TypedIrProgramOptions,
   counters: GvnCounters = createGvnCounters(),
   inlineHeat?: PreparedCallHeat,
+  tellLinearOnlyStep?: TellLinearOnlyStep,
 ): IrProgramPreparationResult {
   assertCounters(counters);
   const resolved = ownTypedIrProgramOptions(options);
@@ -108,6 +110,7 @@ export function prepareTypedIrProgram(
     counters,
     resolved.runtimePolicies,
     inlineHeat,
+    tellLinearOnlyStep,
   );
   const runtimeSupport =
     source.runtimeSupport && demandedIrRuntimeSupport(source.runtimeSupport, optimized.ir.functions, source.inventory);

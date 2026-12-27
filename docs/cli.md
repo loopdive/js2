@@ -208,10 +208,23 @@ the `all-proposals` caveat), plus `bun -b` and Deno — see the runtime matrix i
 ### `--beside-linear`
 
 Writes `<name>.linear.wasm` and `<name>.linear.imports.js` beside the usual output: the same program for linear memory, as
-`--target linear` makes it. Only with `--target standalone`, on the IR path. The two share the compile up to the
-target's own steps, which saves up to nearly half of the time of two compiles. A program that exports functions to JavaScript
-is compiled twice, because linear memory carries their texts in another way. In the API: `besideLinear: true`, and
-`result.linear`.
+`--target linear` makes it. Only with `--target standalone` or `wasi`, on the IR path. The two share the compile up to the
+target's own steps, which saves up to nearly half of the time of two compiles. Some programs are compiled twice all the
+same: those that export functions to JavaScript, because linear memory carries their texts in another way, and those that
+gain from a step that only linear memory has, such as loops calculated in wide vectors. In the API: `besideLinear: true`,
+and `result.linear`.
+
+### `--beside-native`
+
+Writes the program for this machine too, `<name>` without an extension, as [`--native`](#--native) makes it. Only with
+`--target wasi`, on the IR path. With both options one call writes all three programs:
+
+```bash
+js2wasm app.js --target wasi --beside-linear --beside-native
+```
+
+`--native-cpu` and `--native-webgpu` count for it too. In the API `besideNative: true` gives `result.native`, the module
+that such a program is built from.
 
 ### `--standalone`
 

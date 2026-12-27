@@ -45,6 +45,7 @@ import {
 import type { ProgramAbiDerivedUnitRecord } from "./program-abi.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrPreparationControls } from "../program/controls.js";
+import { type TellLinearOnlyStep, tellLinearOnlyLoops } from "./linear-only-steps.js";
 export type { IrPreparationControls } from "../program/controls.js";
 
 export interface IrProgramOptimizationResult {
@@ -59,6 +60,7 @@ export function optimizePreparedIrProgramIr(
   counters: GvnCounters,
   runtimePolicies: readonly PreparedIrProgramProducerInput["policy"][] = [input.policy],
   inlineHeat?: PreparedCallHeat,
+  tellLinearOnlyStep?: TellLinearOnlyStep,
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
   const { backend, target, numberBoundary } = input.policy;
@@ -186,7 +188,9 @@ export function optimizePreparedIrProgramIr(
   const numbered = checked ? checkProofs : narrowIntegers;
   const optimized = numbered(functions, ranges).map((fn) => {
     const leadsBack = reentryOf(fn);
-    const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));
+    const flat = staticArrays(widened(unrolled(fn)), leadsBack, allocations);
+    if (tellLinearOnlyStep && groupsIterations) tellLinearOnlyLoops(flat, tellLinearOnlyStep);
+    const single = afterInlining(flat);
     return finished(unfoldRecursion(single, recursionLevels, leadsBack, allocations));
   });
   return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions: optimized }, allocations, controls);

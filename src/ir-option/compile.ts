@@ -10,7 +10,7 @@ import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
-import { isWasiCommand, rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
+import { isWasiCommand, linearMemoryOf, rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import {
   compileMulti,
   linearResult,
@@ -73,7 +73,9 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
-  if (options.besideLinear && target !== "standalone") reasons.push(`'besideLinear' with target "${target}"`);
+  if (options.besideLinear && target !== "standalone" && target !== "wasi")
+    reasons.push(`'besideLinear' with target "${target}"`);
+  if (options.besideNative && target !== "wasi") reasons.push(`'besideNative' with target "${target}"`);
   if (options.webgpu && !isWasiCommand(options)) reasons.push("'webgpu' for anything but a WASI command");
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
@@ -403,7 +405,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         libraryImages,
         realmLibraries: library && [library],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
-        besideLinear: options.besideLinear && !hasBridgeEntry,
+        besideLinear: (options.besideLinear || options.besideNative) && !(hasBridgeEntry && hasBridge(options)),
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
@@ -446,11 +448,15 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   });
   const compiled = await applyOptimize(present(result), options, ast.entryFile);
-  if (!options.besideLinear || !compiled.success) return compiled;
-  const linearOptions: CompileOptions = { ...options, target: "linear", besideLinear: false };
-  const shared = linearResult(result);
-  const linear = shared
-    ? await applyOptimize(present(shared), linearOptions, ast.entryFile)
-    : await compileOnIrPath(given, linearOptions);
-  return { ...compiled, linear };
+  if (!compiled.success) return compiled;
+  const inLinearMemory = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
+    const own = { ...options, ...linearMemoryOf(options), laneWidth, besideLinear: false, besideNative: false };
+    const shared = linearResult(result, laneWidth);
+    return shared ? applyOptimize(present(shared), own, ast.entryFile) : compileOnIrPath(given, own);
+  };
+  return {
+    ...compiled,
+    ...(options.besideLinear && { linear: await inLinearMemory(options.laneWidth) }),
+    ...(options.besideNative && { native: await inLinearMemory("open") }),
+  };
 }

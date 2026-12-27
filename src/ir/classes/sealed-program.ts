@@ -99,7 +99,14 @@ export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
   input: Pick<
     IrProgramSourceInput,
-    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
+    | "checker"
+    | "entrySource"
+    | "entrySourceGoal"
+    | "libraryRole"
+    | "guardsKeys"
+    | "policy"
+    | "prefer"
+    | "tellLinearOnlyStep"
   >,
   exports: ModuleExports,
 ): ProgramObjectFacts {
@@ -111,6 +118,7 @@ export function programObjectFacts(
   const known = programTypes(program, checker, exports);
   if (!known) return {};
   const facts = sealedFacts(known.types);
+  if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
     sealedFacts: facts.areWorthStructs ? facts : undefined,
     temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,

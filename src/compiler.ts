@@ -53,6 +53,7 @@ import {
   type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
+import type { LinearOnlyStep } from "./ir/prepared-program/linear-only-steps.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
 import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
@@ -860,7 +861,8 @@ function buildCodegenOptions(
   rejectRemovedOptions(options);
   if (options.hideTime && !options.hostServices)
     throw new Error("Compile option hideTime needs the IR path: leave out ir: false.");
-  if (options.besideLinear) throw new Error("Compile option besideLinear needs the IR path: leave out ir: false.");
+  for (const name of ["besideLinear", "besideNative"] as const)
+    if (options[name]) throw new Error(`Compile option ${name} needs the IR path: leave out ir: false.`);
   const targetProfile = resolveCompileTargetProfile(options);
   if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone")
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
@@ -1234,7 +1236,11 @@ export function runPreparedIrPipelinePresentation(
   if (library)
     for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
       markOnCompiledLibrary(source, library.globals);
-  const requested = preparedPipelineRequest(input, unlowerableBodies);
+  const linearLacks = new Set<LinearOnlyStep>();
+  const requested = preparedPipelineRequest(
+    input.besideLinear ? { ...input, tellLinearOnlyStep: (step) => void linearLacks.add(step) } : input,
+    unlowerableBodies,
+  );
   if (requested.kind !== "request") return requested;
   const { request, targetProfile } = requested;
   const { options } = request.output;
@@ -1273,6 +1279,7 @@ export function runPreparedIrPipelinePresentation(
     artifacts,
     linearArtifacts:
       linear && preparedPipelineArtifacts(finalizePipelineModule(linear.output, emitted, undefined, linear.form)),
+    linearLacks,
     ...(finalization ? { finalization: finalization.receipt! } : {}),
   };
 }

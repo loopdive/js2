@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { LinearOnlyStep } from "../ir/prepared-program/linear-only-steps.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import { ConsoleAborts, consoleLibrary, holdsNodeLibrary } from "../compiler/console-library.js";
 import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
@@ -34,6 +35,7 @@ import { withDeferredModules } from "./deferred-modules.js";
 import { parseSloppyScript } from "../frontend/eval/script.js";
 import { withRealmCode } from "../ir/realm/realm-code-text.js";
 import { elideDeadCode } from "./prepared-dead-bindings.js";
+import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inlined-evals.js";
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
@@ -387,12 +389,19 @@ interface ResultRecord extends Partial<ProgramSpeed> {
   readonly unsupportedCode?: readonly UnsupportedCode[];
 }
 const results = new WeakMap<CompileResult, ResultRecord>();
-const linearResults = new WeakMap<CompileResult, CompileResult>();
+const linearResults = new WeakMap<
+  CompileResult,
+  { readonly linear: CompileResult; readonly lacks: ReadonlySet<LinearOnlyStep> }
+>();
 /**
  * (#9668) The program of `result`, compiled with `besideLinear`, for linear memory: what a compile with
- * `target: "linear"` answers. Undefined where such a compile could go another way, so it has to be made.
+ * `target: "linear"` and `laneWidth` answers. Undefined where such a compile goes another way, so it has to be made.
  */
-export const linearResult = (result: CompileResult): CompileResult | undefined => linearResults.get(result);
+export function linearResult(result: CompileResult, laneWidth: LaneWidth = 128): CompileResult | undefined {
+  const { linear, lacks } = linearResults.get(result) ?? {};
+  const isLacking = lacks && [...lacks].some((step) => !(step === "wide loops" && laneWidth === "open"));
+  return isLacking ? undefined : linear;
+}
 function current(result: CompileResult): ResultRecord | undefined {
   const record = results.get(result);
   if (!record) return undefined;
@@ -1087,7 +1096,7 @@ function presentAnalyzed(
   // What a compile does next, such as joining the console library, depends on these two.
   const linear = outcome.linearArtifacts;
   if (linear?.success && linear.startedWhileCompiling === result.startedWhileCompiling)
-    linearResults.set(result, withEvidence(linear, "linear", "linear"));
+    linearResults.set(result, { linear: withEvidence(linear, "linear", "linear"), lacks: outcome.linearLacks });
   return result;
 }
 

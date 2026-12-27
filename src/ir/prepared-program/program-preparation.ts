@@ -132,6 +132,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       },
       counters,
       inlineHeat,
+      input.tellLinearOnlyStep,
     );
   } finally {
     recordLegacyGvnCountersOnce(counters);
