@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { bothAnswers } from "./helpers/both-answers.js";
 
 describe("#4388 standalone global value-property descriptors", () => {
   it("seeds NaN, Infinity, and undefined on sloppy top-level this", async () => {
@@ -35,32 +36,9 @@ describe("#4388 standalone global value-property descriptors", () => {
     expect(() => (instance.exports as { __module_init(): void }).__module_init()).not.toThrow();
   });
 
-  it("exposes the same seeded carrier to an IR-emitted dynamic read", async () => {
-    const result = await compile(
-      `
-        export function getGlobal(): any { return globalThis; }
-        export function isGlobalNaN(value: any): boolean { return value.NaN !== value.NaN; }
-      `,
-      {
-        target: "standalone",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        skipSemanticDiagnostics: true,
-      },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.imports).toEqual([]);
-    expect(result.irOutcomes?.find((outcome) => outcome.displayName === "isGlobalNaN")).toMatchObject({
-      kind: "emitted",
-      irBodyEmitted: true,
-      legacyBodyEmitted: true,
-    });
-
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const exports = instance.exports as {
-      getGlobal(): unknown;
-      isGlobalNaN(value: unknown): number;
-    };
-    expect(exports.isGlobalNaN(exports.getGlobal())).toBe(1);
+  it("reads NaN through globalThis", async () => {
+    const source =
+      "export function test(): boolean { const object: any = globalThis; return object.NaN !== object.NaN; }";
+    expect(await bothAnswers(source, "test")).toEqual({ js2: 1, node: 1 });
   });
 });

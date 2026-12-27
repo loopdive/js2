@@ -88,6 +88,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
+  // (#10025) Whether the elements of one dense array went behind the last element of another at once.
+  "js.object.try-append-range": declaration(
+    "js.object.try-append-range",
+    [EXTERNAL, FLAGS, EXTERNAL, FLAGS, FLAGS],
+    [BOOLEAN],
+  ),
   // (#9074) The elements of a dense array, null for any other value, its length, -1 for any other, and the Number at a
   // place of such elements, NaN where there is none.
   "js.object.dense-elements": declaration("js.object.dense-elements", [EXTERNAL], [EXTERNAL]),
@@ -765,6 +771,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#9141) The stack of running joins: whether an object's join starts (it was not running), and the end of the last.
   "js.object.join-enter": declaration("js.object.join-enter", [EXTERNAL], [BOOLEAN]),
   "js.object.join-leave": declaration("js.object.join-leave", [], []),
+  // (#10062) Whether iterating the value is a walk over the indices of an array. No says nothing.
+  "js.object.iterates-by-indices": declaration("js.object.iterates-by-indices", [EXTERNAL], [BOOLEAN]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });

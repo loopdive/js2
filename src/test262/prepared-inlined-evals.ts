@@ -105,8 +105,11 @@ function mayReplaceEval({ checker, sourceFiles }: MultiTypedAST): boolean {
   );
 }
 
-/** What TypeScript says of the form a text gets: a comma without an effect on its left, an arrow function with the global `this`. */
-const FORM_DIAGNOSTICS: ReadonlySet<number> = new Set([2695, 7041]);
+/**
+ * What TypeScript says of the form a text gets: a comma without an effect on its left, an arrow function with the
+ * global `this`. And of the types in it: the text is JavaScript, which stores any value anywhere.
+ */
+const FORM_DIAGNOSTICS: ReadonlySet<number> = new Set([2695, 7041, 2322, 2345]);
 
 /** `ast` with its files marked as made by `writtenOver`, and without the diagnostics that only the edits cause. */
 export function markedAsWritten(ast: MultiTypedAST, writtenOver: ReadonlyMap<string, WrittenOver>): MultiTypedAST {

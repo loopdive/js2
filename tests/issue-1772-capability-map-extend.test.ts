@@ -14,38 +14,9 @@
 //   3. Adding the `node:process` map entry is byte-neutral for the injected dts of
 //      a NON-process program (the entry only affects programs touching node:process).
 import { describe, expect, it } from "vitest";
-import { isKnownMember, isMemberSatisfiable } from "../src/checker/node-capability-map.js";
 import { buildNodeEnvDtsForSource } from "../src/checker/index.js";
 
 describe("#1772 P2-b — node:process std-IO capability entries", () => {
-  it("process.stdout/stderr write is satisfiable under standalone WASI", () => {
-    const wasi = { wasi: true };
-    expect(isMemberSatisfiable("node:process", "write", wasi)).toBe(true);
-    expect(isMemberSatisfiable("node:process", "stdout", wasi)).toBe(true);
-    expect(isMemberSatisfiable("node:process", "stderr", wasi)).toBe(true);
-  });
-
-  it("process std-IO is satisfiable under a JS host too (js-host-fs provider)", () => {
-    const host = { wasi: false };
-    expect(isMemberSatisfiable("node:process", "write", host)).toBe(true);
-    expect(isMemberSatisfiable("node:process", "stdout", host)).toBe(true);
-  });
-
-  it("the process std-IO members are known to the map", () => {
-    expect(isKnownMember("node:process", "write")).toBe(true);
-    expect(isKnownMember("node:process", "stdout")).toBe(true);
-    expect(isKnownMember("node:process", "stderr")).toBe(true);
-  });
-
-  it("a fabricated unsatisfiable member is undefined (unknown), not satisfiable", () => {
-    const wasi = { wasi: true };
-    // An unmapped member returns `undefined` (caller decides — usually permissive),
-    // and is certainly not `true`.
-    expect(isMemberSatisfiable("node:process", "__nope_no_such_member__", wasi)).toBe(undefined);
-    expect(isMemberSatisfiable("node:process", "__nope_no_such_member__", wasi)).not.toBe(true);
-    expect(isKnownMember("node:process", "__nope_no_such_member__")).toBe(false);
-  });
-
   it("the node:process map entry is byte-neutral for a non-process program's injected dts", () => {
     // A program that touches NO node:process surface must get the SAME injected
     // dts whether or not the map carries node:process entries — i.e. the entry

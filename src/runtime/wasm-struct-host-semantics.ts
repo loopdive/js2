@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Small host-side value/descriptor rules for opaque WasmGC structs. */
 
-export const NO_GENERATED_FIELD = Symbol("no-generated-field");
 const CONFIGURABLE_FLAG = 4;
 
 /** Return whether a failed native assignment is a sloppy-mode no-op. */
@@ -26,18 +25,6 @@ export function hasUserCallableSidecarProps(
 
 type CallbackState = { getExports: () => Record<string, Function> | undefined };
 const callableOwners = new WeakMap<Function, CallbackState>();
-
-export function readField(
-  getter: unknown,
-  receiver: unknown,
-  hasBackingField: boolean | undefined,
-): unknown | typeof NO_GENERATED_FIELD {
-  // A known field-name miss must not probe a getter shared by structurally
-  // compatible shapes. Unknown legacy/prepared shapes retain the old probe.
-  if (hasBackingField === false || typeof getter !== "function") return NO_GENERATED_FIELD;
-  const value = getter(receiver);
-  return value !== undefined && value !== null ? value : hasBackingField ? value : NO_GENERATED_FIELD;
-}
 
 export function recordCallableOwner(callable: Function, owner: CallbackState | undefined): void {
   if (owner) callableOwners.set(callable, owner);
@@ -68,36 +55,6 @@ export function snapshotSandboxIntrinsics<T extends Record<string, any> | undefi
   }
   sandboxIntrinsics.set(sandbox, intrinsics);
   return sandbox;
-}
-
-/** Preserve cross-module facades and normalize values returning to their owning module. */
-export function normalizeSandboxValue(
-  receiver: unknown,
-  value: any,
-  key: PropertyKey,
-  sandbox: Record<string, any> | undefined,
-  owner: CallbackState | undefined,
-  // (#5222) `unwrap` receives the READING module's callback state as its second
-  // argument so it can decline to un-marshal a mirror minted by a DIFFERENT
-  // module across the #2527 linked-provider seam. Passed as the state, not as
-  // resolved exports, so the un-marshal never pays `getExports()` on the hot
-  // single-module path.
-  unwrap: (value: any, reader?: CallbackState) => any,
-): any {
-  if (sandbox && receiver === sandbox && typeof value === "function") {
-    const callableOwner = callableOwners.get(value);
-    if (!callableOwner || !owner || callableOwner !== owner) return value;
-  }
-  const normalized = unwrap(value, owner);
-  if (sandbox && key === "constructor" && typeof normalized === "function") {
-    const name = normalized.name;
-    if (name && normalized === (globalThis as any)[name]) {
-      const intrinsics = sandboxIntrinsics.get(sandbox);
-      const mapped = intrinsics?.has(name) ? intrinsics.get(name) : sandbox[name];
-      if (mapped !== undefined) return mapped;
-    }
-  }
-  return normalized;
 }
 
 interface StructDeleteState {

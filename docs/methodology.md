@@ -1,5 +1,9 @@
 # How js2wasm is Built
 
+> **History.** Written while js2 still had its first compiler, which wrote Wasm straight from the syntax tree
+> (`src/codegen/`, `src/codegen-linear/`). That compiler was removed in December 2026 (#8896). For the structure of today
+> see [`codegen-axes.md`](architecture/codegen-axes.md).
+
 > An honest, technical account of building a production TypeScript-to-WebAssembly compiler with a coordinated team of AI agents.
 
 ## Status

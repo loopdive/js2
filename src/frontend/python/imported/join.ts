@@ -9,6 +9,7 @@ import type { ProgramAbiDerivedUnitRecord } from "../../../ir/program/abi.js";
 import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../../shared/contracts/identity-values.js";
+import { annotated } from "../annotating/annotated.js";
 import { type CodeHome, type ForeignCode, globalBindings, PythonCode } from "../code.js";
 import { isLibrary } from "../library.js";
 import type { ImportedNames, Statement } from "../syntax.js";
@@ -46,7 +47,8 @@ export function importedPython(
   const imports = new Map<ImportedNames, ImportedFile>();
   for (const statement of statements)
     if (statement.kind === "from" && !isLibrary(statement)) imports.set(statement, fileOf(statement));
-  const module = { name, statements, imports };
+  const foreign = [...imports.values()].flatMap(({ definitions }) => definitions);
+  const module = { name, statements: annotated(statements, foreign), imports };
   // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
   // finds all that the frontend refuses, so `join` succeeds.
   const { facade } = translated(module, placeholderHome(), placeholderOf);

@@ -4,7 +4,7 @@
 // `Function(...)`. The fold's own template put no newline before `)`, so a trailing line comment in the parameter text
 // swallowed the `)` and the fold declined; it now folds, and answers as node does.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 import ts from "typescript";
 import { compileDynamicFunctionMeta, dynamicFunctionSource } from "../src/interp/dynamic-function.js";
 import { fitsFunctionSourceText, functionSourceText } from "../src/shared/contracts/function-source-text.js";
@@ -68,8 +68,9 @@ describe("#7487 functionSourceText", () => {
     const source = `export function test(): number { const f: any = new Function("a) { if (1 //", "return 7 }"); return f(); }`;
     const result = await compile(source, { fileName: "probe.ts", target: "standalone" });
     expect(result.success).toBe(true);
-    const imports = WebAssembly.Module.imports(new WebAssembly.Module(result.binary)).map((entry) => entry.module);
-    expect(imports).toContain("js2wasm:runtime-eval");
+    const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, result.importObject);
+    const exports = wrapCompiledExports(result, instance) as { test(): number };
+    expect(() => exports.test()).toThrow("Not supported by js2: dynamic operation Function(…) (dynamic code)");
   });
 
   it("the interpreter throws SyntaxError when the parsed body is not the one the assembler wrote", () => {

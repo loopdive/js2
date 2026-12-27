@@ -13,21 +13,10 @@ import {
   irAllocationProvenanceLookupReceiptPath,
   readBeforeIrAllocationProvenanceLookup,
   reconstructBeforeIrAllocationProvenanceLookup,
-  reconstructIrAllocationProvenanceLookupDraft,
   replayIrAllocationProvenanceLookupDraft,
   type IrAllocationProvenanceLookupSuccessorReceipt,
 } from "./helpers/ir-allocation-provenance-lookup-successor.js";
-import {
-  assertIrValidationAnalysisReceiptStructure,
-  assertIrValidationAnalysisSource,
-  authenticateIrValidationAnalysisRelocation,
-  beforeIrValidationAnalysisRelocation,
-  irValidationAnalysisCurrentPaths,
-  irValidationAnalysisOriginalPaths,
-  irValidationAnalysisReceiptPath,
-  readIrValidationAnalysisActual,
-  reconstructIrValidationAnalysisSources,
-} from "./helpers/ir-validation-analysis-relocation.js";
+import { irValidationAnalysisReceiptPath } from "./helpers/ir-validation-analysis-relocation.js";
 
 const paths = {
   contract: "src/ir/analysis/contracts/allocations.ts",
@@ -37,17 +26,10 @@ const paths = {
 };
 const raw = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const hash = (text: string): string => createHash("sha256").update(text).digest("hex");
-const OLD_SHA = "9a52664fbba6044d168f428f9398e5d2bff923cf7cac1adc6aae04827431e969";
 const beforePins = [
   [paths.contract, 1508, "65a55b5e766280af62d728b8c54a6ead6f39e2c5c74d7eee6cb9c0aab697a813"],
   [paths.verifier, 6498, "93b78752e411016cc490655c0fc981ec3beaadc227682ae35c0599fcc5c6e2a4"],
   [paths.program, 6602, "e2da59c2bf90e2a833c35206d014e6745f79a94bade7f04c882cdb6495eb7e5f"],
-] as const;
-const currentPins = [
-  [paths.contract, 1715, "8f72c7cf5563171d02522fc7b1581db8cb68d67574fa97d17098e3594565b9e4"],
-  [paths.verifier, 6525, "5a0e389a0694ed087154974b17be8e3edbd14c9781f01a97acb18b0dc2260238"],
-  [paths.program, 5638, "aec062632da95addb294e203514e8218284177bfccd7154f3cbb1d8bdd412c33"],
-  [paths.helper, 1864, "d48bf8cec3edbdb89759df63dbb5a8e3f455b7d739b1e990d669a1eceb69430a"],
 ] as const;
 type Mutable<T> = T extends readonly (infer E)[]
   ? Mutable<E>[]
@@ -133,69 +115,8 @@ function initializer(path: string, text: string): string {
     throw Error("one real local invalid initializer required");
   return declarations[0]!.initializer!.getText(ast);
 }
-function oldReceipt() {
-  return authenticateIrValidationAnalysisRelocation(raw(irValidationAnalysisReceiptPath));
-}
-function oldStage(): ReadonlyMap<string, string> {
-  return new Map(irValidationAnalysisCurrentPaths.map((path) => [path, readIrValidationAnalysisActual(path)]));
-}
-function stageReader(source: ReadonlyMap<string, string>, calls: string[] = []) {
-  return (path: string) => {
-    calls.push(path);
-    if (path === irValidationAnalysisReceiptPath) return raw(path);
-    const text = source.get(path);
-    if (text === undefined) throw Error(`historical fixture has no owner ${path}`);
-    return text;
-  };
-}
-function oldPositive(reader?: (path: string) => string) {
-  const value = oldReceipt(),
-    originals = reconstructIrValidationAnalysisSources(reader);
-  expect([...originals.keys()]).toEqual(irValidationAnalysisOriginalPaths);
-  expect(value.originals).toHaveLength(9);
-  expect(value.current).toHaveLength(13);
-  expect(value.transfers).toHaveLength(135);
-  for (const record of value.originals)
-    assertIrValidationAnalysisSource(originals.get(record.path)!, record, record.path);
-  return originals;
-}
 
 describe("issue-6920 allocation provenance successor preservation (sixteen controls)", () => {
-  it("S01 complete four-source inverse and reciprocal", () => {
-    const before = positive(),
-      value = receipt(),
-      actual = current();
-    const reconstructed = reconstructIrAllocationProvenanceLookupDraft(value, actual);
-    expect([...reconstructed.before]).toEqual([...before]);
-    expect([...reconstructed.current.keys()]).toEqual(irAllocationProvenanceLookupCurrentPaths);
-    expect(before.has(paths.helper)).toBe(false);
-    expect(value.helper.absentBefore).toBe(true);
-    const replay = replayIrAllocationProvenanceLookupDraft(value, before);
-    for (const [path, count, sha] of currentPins) {
-      expect(reconstructed.current.get(path)).toBe(actual.get(path));
-      expect(replay.get(path)).toBe(actual.get(path));
-      expect(Buffer.byteLength(replay.get(path)!)).toBe(count);
-      expect(hash(replay.get(path)!)).toBe(sha);
-    }
-    expect(Buffer.byteLength(raw(irValidationAnalysisReceiptPath))).toBe(327660);
-    expect(hash(raw(irValidationAnalysisReceiptPath))).toBe(OLD_SHA);
-    for (const path of [paths.verifier, paths.program]) {
-      const old = oldReceipt().current.find((row) => row.path === path)!;
-      expect(hash(before.get(path)!)).toBe(old.sha256);
-      expect(Buffer.byteLength(before.get(path)!)).toBe(old.bytes);
-    }
-  });
-  it("S02 actual Phase B chain remains exact", () => {
-    positive();
-    const originals = oldPositive(),
-      value = oldReceipt();
-    expect(value.transfers.flatMap((transfer) => transfer.inlineImports)).toHaveLength(7);
-    expect(() => assertIrValidationAnalysisReceiptStructure(value)).not.toThrow();
-    // The real old helper performs its independent reciprocal replay; these are its independently pinned13 inputs.
-    for (const record of value.current)
-      assertIrValidationAnalysisSource(readIrValidationAnalysisActual(record.path), record, record.path);
-    expect(originals.size).toBe(9);
-  });
   it("S03 every live source is mandatory", () => {
     for (const missing of [...irAllocationProvenanceLookupCurrentPaths, irValidationAnalysisReceiptPath]) {
       positive();
@@ -462,34 +383,6 @@ describe("issue-6920 allocation provenance successor preservation (sixteen contr
       expect(() => replayIrAllocationProvenanceLookupDraft(altered, before)).toThrow();
     }
   });
-  it("S14 old-stage mutants remain old-stage", () => {
-    positive();
-    oldPositive();
-    const stage = oldStage(),
-      value = oldReceipt(),
-      path = "src/ir/runtime/verify.ts";
-    const declaration = value.current
-      .find((row) => row.path === path)!
-      .declarations.filter((d) => d.name === "verifyIrFunction");
-    expect(declaration).toHaveLength(1);
-    const span = declaration[0]!,
-      text = stage.get(path)!,
-      original = bytes(text, span.startByte, span.endByte);
-    const mutation = replaceOnce(
-      original,
-      "const defs = new Set<IrValueId>();",
-      "const defs = new Set<IrValueId>([0 as IrValueId]);",
-    );
-    expect(mutation).not.toBe(original);
-    const changedStage = new Map(stage);
-    changedStage.set(path, replaceBytes(text, span.startByte, span.endByte, mutation));
-    const calls: string[] = [];
-    expect(() => reconstructIrValidationAnalysisSources(stageReader(changedStage, calls))).toThrow(
-      /validation analysis relocation:.*SHA256\/length mismatch/,
-    );
-    expect(calls).not.toContain(irAllocationProvenanceLookupReceiptPath);
-    expect(calls).not.toContain(paths.helper);
-  });
   it("S15 operation capture is fresh and bounded", () => {
     positive();
     const calls: string[] = [],
@@ -514,29 +407,5 @@ describe("issue-6920 allocation provenance successor preservation (sixteen contr
     expect(readBeforeIrAllocationProvenanceLookup("unknown.ts", passthrough)).toBe("raw:unknown.ts");
     expect(readBeforeIrAllocationProvenanceLookup(paths.helper, passthrough)).toBe(`raw:${paths.helper}`);
     expect(passthroughCalls).toEqual(["unknown.ts", paths.helper]);
-  });
-  it("S16 supplied historical input is never live proof", () => {
-    positive();
-    const stage = oldStage(),
-      calls: string[] = [];
-    oldPositive(stageReader(stage, calls));
-    expect(calls).toEqual([irValidationAnalysisReceiptPath, ...irValidationAnalysisCurrentPaths]);
-    const originals = oldPositive(),
-      historical = originals.get("src/ir/verify.ts")!;
-    expect(() => beforeIrValidationAnalysisRelocation("src/ir/verify.ts", historical)).toThrow(
-      /SHA256\/length mismatch/,
-    );
-    for (const fault of ["missing", "changed"] as const) {
-      positive();
-      const brokenLive = (path: string) => {
-        if (path === paths.helper) {
-          if (fault === "missing") throw Error("current helper absent");
-          return raw(path) + "\nvoid 0;\n";
-        }
-        return raw(path);
-      };
-      expect(() => reconstructBeforeIrAllocationProvenanceLookup(brokenLive)).toThrow();
-      expect([...reconstructIrValidationAnalysisSources(stageReader(stage))]).toEqual([...originals]);
-    }
   });
 });

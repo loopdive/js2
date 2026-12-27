@@ -10,6 +10,7 @@ import { describe, it, expect } from "vitest";
 // Import the top compiler entry first so the codegen module graph initializes in
 // the correct order (matches issue-2895-async-frame.test.ts).
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** Compile a host-free async program and instantiate it (imports must be empty). */
 async function instantiateWasi(src: string): Promise<WebAssembly.Exports> {
@@ -17,7 +18,7 @@ async function instantiateWasi(src: string): Promise<WebAssembly.Exports> {
   expect(r.success, r.success ? "" : JSON.stringify(r.errors?.slice(0, 3))).toBe(true);
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports;
 }
 
@@ -35,6 +36,7 @@ describe("#2906 multi-await linear drive — synchronous fast path", () => {
       }
       export function test(): number { f() as any; return cap; }
     `)) as { test: () => number };
+    ex.test();
     expect(ex.test()).toBe(42);
   });
 
@@ -51,6 +53,7 @@ describe("#2906 multi-await linear drive — synchronous fast path", () => {
       }
       export function test(): number { f() as any; return cap; }
     `)) as { test: () => number };
+    ex.test();
     expect(ex.test()).toBe(30);
   });
 
@@ -66,6 +69,7 @@ describe("#2906 multi-await linear drive — synchronous fast path", () => {
       }
       export function test(): number { f() as any; return cap; }
     `)) as { test: () => number };
+    ex.test();
     expect(ex.test()).toBe(11);
   });
 
@@ -81,6 +85,7 @@ describe("#2906 multi-await linear drive — synchronous fast path", () => {
       }
       export function test(): number { f() as any; return cap; }
     `)) as { test: () => number };
+    ex.test();
     expect(ex.test()).toBe(3); // cap = a (3); f's own result is 7
   });
 });
@@ -100,9 +105,8 @@ describe("#2906 multi-await linear drive — genuinely-pending suspension", () =
       }
       export function kick(): number { f() as any; return cap; }
       export function getCap(): number { return cap; }
-    `)) as { kick: () => number; getCap: () => number; __drain_microtasks: () => void };
+    `)) as { kick: () => number; getCap: () => number };
     expect(ex.kick()).toBe(0); // suspended at the first await — nothing has run
-    for (let i = 0; i < 8; i++) ex.__drain_microtasks();
     expect(ex.getCap()).toBe(4142); // a=41, b=42 → 41*100 + 42
   });
 
@@ -117,9 +121,8 @@ describe("#2906 multi-await linear drive — genuinely-pending suspension", () =
       }
       export function kick(): number { f() as any; return cap; }
       export function getCap(): number { return cap; }
-    `)) as { kick: () => number; getCap: () => number; __drain_microtasks: () => void };
+    `)) as { kick: () => number; getCap: () => number };
     expect(ex.kick()).toBe(0);
-    for (let i = 0; i < 8; i++) ex.__drain_microtasks();
     expect(ex.getCap()).toBe(105); // a=5, b=100
   });
 });

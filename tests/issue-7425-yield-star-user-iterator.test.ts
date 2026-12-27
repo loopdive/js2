@@ -6,22 +6,19 @@
 // spelled `"@@iterator"` that must stay strings (review RV7444, B1/B2).
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const TARGETS = ["standalone", "wasi"] as const;
 
 async function run(source: string, target: (typeof TARGETS)[number]): Promise<unknown> {
   const result = await compile(source, { target, fileName: "t.js", allowJs: true });
   expect(result.errors.filter((error) => error.severity === "error").map((error) => error.message)).toEqual([]);
-  const imports =
-    target === "gc"
-      ? buildImports(result.imports, undefined, result.stringPool)
-      : target === "wasi"
-        ? { wasi_snapshot_preview1: new Proxy({}, { get: () => () => 0 }) }
-        : {};
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return (instance.exports.main as () => unknown)();
+  const code = result.binary as BufferSource;
+  const { instance } = await (target === "wasi"
+    ? instantiateOnWasi(code)
+    : WebAssembly.instantiate(code, result.importObject));
+  return wrapCompiledExports(result, instance).main!();
 }
 
 const ITERATOR = `
@@ -49,7 +46,7 @@ const yieldStar: [string, string][] = [
   ],
   [
     "throw()",
-    'export function main() { const it = new It(); function* g() { yield* it; } const x = g(); x.next(); const r = x.throw(new Error("e")); return it.t * 100 + r.value; }',
+    'export function main() { const it = new It(); function* g() { yield* it; } const x = g(); x.next(); const r = x.throw(new Error("e")); return it.t * 100 + Number(r.value); }',
   ],
   [
     "[Symbol.iterator] read",

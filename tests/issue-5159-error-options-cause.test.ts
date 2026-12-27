@@ -63,12 +63,12 @@ const ERROR_CTORS = [
 describe("#5159 defect 1 — options.cause is installed", () => {
   for (const ctor of ERROR_CTORS) {
     // standalone gap #8075: the Error `options.cause` is not installed
-    it.fails(`${ctor}: a primitive cause is readable`, async () => {
+    it(`${ctor}: a primitive cause is readable`, async () => {
       expect(await f(`const e: any = new ${ctor}("m", { cause: 42 } as any); return String(e.cause);`)).toBe("42");
     });
 
     // standalone gap #8075: the Error `options.cause` is not installed
-    it.fails(`${ctor}: an object cause keeps REFERENCE identity`, async () => {
+    it(`${ctor}: an object cause keeps REFERENCE identity`, async () => {
       // The whole reason `_installErrorCause` reads the raw field instead of
       // converting the struct: test262 asserts `error.cause === cause`.
       expect(
@@ -82,7 +82,7 @@ describe("#5159 defect 1 — options.cause is installed", () => {
   }
 
   // standalone gap #8075: the Error `options.cause` is not installed
-  it.fails("AggregateError installs cause with reference identity (the twin)", async () => {
+  it("AggregateError installs cause with reference identity (the twin)", async () => {
     expect(
       await f(
         `const c: any = { k: 1 };
@@ -97,7 +97,7 @@ describe("#5159 defect 1 — options.cause is installed", () => {
   });
 
   // standalone gap #8075: the Error `options.cause` is not installed
-  it.fails("cause is an OWN property (§20.5.8.1 CreateNonEnumerableDataPropertyOrThrow)", async () => {
+  it("cause is an OWN property (§20.5.8.1 CreateNonEnumerableDataPropertyOrThrow)", async () => {
     expect(
       await f(
         `const e: any = new Error("m", { cause: 1 } as any);
@@ -107,7 +107,7 @@ describe("#5159 defect 1 — options.cause is installed", () => {
   });
 
   // standalone gap #8075: the Error `options.cause` is not installed
-  it.fails("cause is non-enumerable, writable and configurable", async () => {
+  it("cause is non-enumerable, writable and configurable", async () => {
     expect(
       await f(
         `const e: any = new Error("m", { cause: 1 } as any);
@@ -118,7 +118,7 @@ describe("#5159 defect 1 — options.cause is installed", () => {
   });
 
   // standalone gap #8075: the Error `options.cause` is not installed
-  it.fails("HasProperty, not truthiness — `{ cause: undefined }` still installs", async () => {
+  it("HasProperty, not truthiness — `{ cause: undefined }` still installs", async () => {
     expect(
       await f(
         `const e: any = new Error("m", { cause: undefined } as any);
@@ -152,7 +152,7 @@ describe("#5159 defect 1 — options.cause is installed", () => {
   });
 
   // standalone gap #8075: the Error `options.cause` is not installed
-  it.fails("the cause survives being read through a rethrow", async () => {
+  it("the cause survives being read through a rethrow", async () => {
     expect(
       await f(
         `const c: any = { k: 2 };
@@ -176,7 +176,7 @@ describe("#5159 defect 2 — arguments after the message evaluate once, in order
   });
 
   // standalone gap #8075: the Error `options.cause` is not installed
-  it.fails("a side effect in the options position runs AND the cause still lands", async () => {
+  it("a side effect in the options position runs AND the cause still lands", async () => {
     // The original repro shape, now pinned on both halves at once: before the
     // fix `hit` was already 1 (the expression ran) but `cause` was absent.
     expect(
@@ -202,7 +202,7 @@ describe("#5159 defect 2 — arguments after the message evaluate once, in order
   });
 
   // standalone gap #8075: the Error `options.cause` is not installed
-  it.fails("surplus arguments past the options bag are still evaluated, in order", async () => {
+  it("surplus arguments past the options bag are still evaluated, in order", async () => {
     // They have no spec meaning, but ArgumentListEvaluation still runs them —
     // and the fix must not have turned the drop loop into an early exit.
     expect(
@@ -218,7 +218,7 @@ describe("#5159 defect 2 — arguments after the message evaluate once, in order
   });
 
   // standalone gap #8075: the Error `options.cause` is not installed
-  it.fails("AggregateError evaluates its options argument exactly once too", async () => {
+  it("AggregateError evaluates its options argument exactly once too", async () => {
     expect(
       await f(
         `let hit = 0;

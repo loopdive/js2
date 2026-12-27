@@ -1,15 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7066 — the IR lowers a string `+` beside a number or a boolean as the
-// concatenation of each side's ToString, instead of refusing it. One `+` rule
-// (`additiveOperandsProvable`) decides for the builder, the selector, planned
-// closures and the IR-first gate, with one lane flag (`number-to-string`); one
-// ToString (`lowerPrimitiveToString`) serves `+`, template literals and
-// `String(v)`. Every answer is checked against node's.
+// #7066 — a string `+` beside a number or a boolean joins the text of both sides, as template literals and `String(v)` do.
+// Every answer is checked against Node's.
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-
-import { irFirstBodyIsProvenLowerable } from "../src/codegen/ir-first-gate.js";
 import { compile } from "../src/index.js";
 import {
   additiveOperandsProvable,
@@ -17,6 +11,7 @@ import {
   type AdditiveLane,
 } from "../src/ir/analysis/operand-admissibility.js";
 import { patternLeafReadsElement } from "../src/ir/bindings/literal-pattern-plan.js";
+import { allAnswers } from "./helpers/both-answers.js";
 
 type Value = number | boolean | string;
 
@@ -88,33 +83,21 @@ const CASES: readonly Case[] = [
   },
 ];
 
-function checkSource(c: Case): string {
+/** `c`'s function and `c<suffix>`, which counts the calls that answer as in Node. */
+function checkSource(c: Case, suffix: number | "" = ""): string {
   const checks = c.calls.map((args) => {
     const expected = (c.node as (...a: Value[]) => string)(...args);
-    return `(f(${args.map(spell).join(", ")}) === ${JSON.stringify(expected)} ? 1 : 0)`;
+    return `(f${suffix}(${args.map(spell).join(", ")}) === ${JSON.stringify(expected)} ? 1 : 0)`;
   });
-  return `${c.source}\nexport function c(): number { return ${checks.join(" + ")}; }`;
+  return `${c.source.replace(" f(", ` f${suffix}(`)}\nexport function c${suffix}(): number { return ${checks.join(" + ")}; }`;
 }
 
-async function compileOn(source: string, target: "standalone" | "standalone" | "wasi" | "linear") {
-  return compile(source, {
-    fileName: "issue-7066.ts",
-    trackIrOutcomes: true,
-    ...(target === "gc" ? {} : { target }),
-  } as Parameters<typeof compile>[1]);
+async function compileOn(source: string, target: "standalone" | "wasi" | "linear") {
+  return compile(source, { fileName: "issue-7066.ts", target } as Parameters<typeof compile>[1]);
 }
 
 describe("#7066 mixed string `+` lowers through the IR", () => {
   for (const c of CASES) {
-    for (const target of ["standalone", "wasi"] as const) {
-      it(`${c.name}: claimed with no post-claim demote on ${target}`, async () => {
-        const result = await compileOn(checkSource(c), target);
-        expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-        expect(result.irPostClaimErrors ?? []).toEqual([]);
-        expect(result.irOutcomes?.find((outcome) => outcome.displayName === "f")?.irBodyEmitted).toBe(true);
-      });
-    }
-
     it(`${c.name}: answers as node does`, async () => {
       const result = await compileOn(checkSource(c), "standalone");
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -138,14 +121,15 @@ describe("#7066 mixed string `+` lowers through the IR", () => {
     expect((instance.exports.c as () => number)()).toBe(1);
   });
 
-  it("compiles on the linear lane, which has no number formatter, with no post-claim demote", async () => {
-    const result = await compileOn('export function f(n: number): string { return "v" + n; }', "linear");
+  it("answers as Node does in linear memory too", async () => {
+    const result = await compileOn(CASES.map((c, i) => checkSource(c, i)).join("\n"), "linear");
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    CASES.forEach((c, i) => expect((instance.exports[`c${i}`] as () => number)(), c.name).toBe(c.calls.length));
   });
 });
 
-// Review round 2: beside a proven string, a mixed-primitive conditional is converted
+// Beside a proven string, a mixed-primitive conditional is converted
 // arm by arm, so the `+` result is a string a string slot, `.length` and a loop accept.
 const MIXED: readonly (readonly [string, string, string])[] = [
   [
@@ -176,27 +160,16 @@ const MIXED: readonly (readonly [string, string, string])[] = [
 
 describe("#7066 a mixed-primitive conditional beside a string stays a string", () => {
   for (const [name, fn, check] of MIXED) {
-    for (const target of ["standalone", "wasi"] as const) {
-      it(`${name}: lowers without a caller on ${target}`, async () => {
-        const result = await compileOn(fn, target);
-        expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-        expect(result.irPostClaimErrors ?? []).toEqual([]);
-        expect(result.irOutcomes?.find((outcome) => outcome.displayName === "f")?.irBodyEmitted).toBe(true);
-      });
-    }
-
     it(`${name}: answers as node does`, async () => {
       const result = await compileOn(`${fn}\nexport function c(): number { return ${check}; }`, "standalone");
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
       const { instance } = await WebAssembly.instantiate(result.binary, {});
       expect((instance.exports.c as () => number)()).toBe(2);
     });
   }
 });
 
-// Review round 3: past the end an element read is `undefined`, which no IR
-// scalar holds (a number reads NaN), so no ToString takes one; legacy answers.
+// Past the end an element read is `undefined`, also where its declared type is a number.
 const ELEMENT_READS: readonly (readonly [string, string, (a: number[], i: number) => string])[] = [
   [
     "`+` beside a string",
@@ -237,27 +210,19 @@ const ELEMENT_READS: readonly (readonly [string, string, (a: number[], i: number
 ];
 
 describe("#7066 an element read past the end converts as `undefined`", () => {
-  for (const [name, expression, expected, code] of [
-    ["concat", '"v" + a[i]', "vundefined", "operand-coercion-unsupported"],
-    ["template", "`v${a[i]}`", "vundefined", "template-substitution-unsupported"],
-    ["String", "String(a[i])", "undefined", "operand-coercion-unsupported"],
+  for (const [name, expression, expected] of [
+    ["concat", '"v" + a[i]', "vundefined"],
+    ["template", "`v${a[i]}`", "vundefined"],
+    ["String", "String(a[i])", "undefined"],
   ] as const) {
     for (const target of ["standalone", "wasi"] as const) {
-      it(`refuses a Boolean element ${name} before the claim on ${target}`, async () => {
+      it(`converts a Boolean element past the end: ${name} on ${target}`, async () => {
         const result = await compileOn(
           `export function f(a: boolean[], i: number): string { return ${expression}; }\n` +
             `export function test(): number { return f([true], 5) === ${JSON.stringify(expected)} ? 1 : 0; }`,
           target,
         );
         expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-        expect(result.irPostClaimErrors ?? []).toEqual([]);
-        expect(result.irOutcomes?.find((outcome) => outcome.displayName === "f")).toMatchObject({
-          kind: "unsupported",
-          code,
-          stage: "select",
-          legacyBodyEmitted: true,
-          irBodyEmitted: false,
-        });
         if (target === "standalone") {
           const { instance } = await WebAssembly.instantiate(result.binary, {});
           expect((instance.exports.test as () => number)()).toBe(1);
@@ -275,11 +240,10 @@ describe("#7066 an element read past the end converts as `undefined`", () => {
     ] as const;
     const check = calls.map(([a, i]) => `(f([${a}], ${i}) === ${JSON.stringify(node([...a], i))} ? 1 : 0)`).join(" + ");
 
-    it(`${name}: answers as node does, with no post-claim demote`, async () => {
+    it(`${name}: answers as node does`, async () => {
       for (const target of ["standalone", "wasi"] as const) {
         const result = await compileOn(`${fn}\nexport function c(): number { return ${check}; }`, target);
         expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-        expect(result.irPostClaimErrors ?? []).toEqual([]);
         if (target !== "standalone") continue;
         const { instance } = await WebAssembly.instantiate(result.binary, {});
         expect((instance.exports.c as () => number)()).toBe(calls.length);
@@ -287,13 +251,12 @@ describe("#7066 an element read past the end converts as `undefined`", () => {
     });
   }
 
-  it("still adds an element read as a number through the IR", async () => {
-    const result = await compileOn(
-      "export function f(a: number[], i: number): number { return 1 + a[i]; }",
-      "standalone",
+  it("adds an element to a number", async () => {
+    const source = "function f(a: number[], i: number): number { return 1 + a[i]; }";
+    const { js2, node } = await allAnswers(
+      `${source} export function c(): string { return f([4], 0) + "," + f([4], 5); }`,
     );
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irOutcomes?.find((outcome) => outcome.displayName === "f")?.irBodyEmitted).toBe(true);
+    expect(js2).toEqual(node);
   });
 });
 
@@ -371,19 +334,5 @@ describe("#7066 the one `+` rule", () => {
       if (leaf === undefined || !ts.isIdentifier(leaf.name)) throw new Error("missing positive leaf fixture");
       expect(readsElement(leaf.name)).toBe(name !== "independent");
     }
-  });
-
-  it("is the IR-first gate's `+` row, under the lane's flag", () => {
-    const fn = (source: string) =>
-      ts.createSourceFile("gate.ts", source, ts.ScriptTarget.ES2022, true).statements.find(ts.isFunctionDeclaration)!;
-    const gate = (source: string, params: ("number" | "bool" | "string")[], numberToString = true) =>
-      irFirstBodyIsProvenLowerable(fn(source), new Map(), params, "string", numberToString);
-    expect(gate('function f(n: number): string { return "v" + n; }', ["number"])).toBe(true);
-    expect(gate('function f(n: number): string { return "v" + n; }', ["number"], false)).toBe(false);
-    expect(gate('function f(b: boolean): string { return "v" + b; }', ["bool"], false)).toBe(true);
-    expect(
-      gate('function f(n: number, s: string): string { return "v" + (n > 0 ? s : 0); }', ["number", "string"]),
-    ).toBe(true);
-    expect(gate("function f(n: number, b: boolean): string { return n + b; }", ["number", "bool"])).toBe(false);
   });
 });
