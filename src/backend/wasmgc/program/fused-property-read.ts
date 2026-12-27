@@ -2,7 +2,12 @@
 
 import { liveDataKeys } from "./live-data-keys.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
-import { normalizedOwnRead, type OwnDataReadSites, profileOwnDataReads } from "./inline-own-data-read.js";
+import {
+  guardsOrdinaryBase,
+  normalizedOwnRead,
+  type OwnDataReadSites,
+  profileOwnDataReads,
+} from "./inline-own-data-read.js";
 import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
@@ -147,21 +152,7 @@ function preparePropertyReads<
   )
     return withoutSites();
 
-  // The hinted read exits its block before looking at properties unless its input is ordinary.
-  const [, , , realmMiss, base, stash, test, invert, objectMiss] = fast.body;
-  if (
-    realmMiss?.op !== "br_if" ||
-    realmMiss.depth !== 0 ||
-    base?.op !== "local.get" ||
-    base.index !== 0 ||
-    stash?.op !== "local.tee" ||
-    test?.op !== "object.is" ||
-    test.type !== objectTest.type ||
-    invert?.op !== "i32.eqz" ||
-    objectMiss?.op !== "br_if" ||
-    objectMiss.depth !== 0
-  )
-    return withoutSites();
+  if (!guardsOrdinaryBase(fast, objectTest.type)) return withoutSites();
 
   let fastUsesReceiver = false;
   walkInstructionDag<NeutralInstr>([fast], (op) => {

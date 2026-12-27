@@ -11,7 +11,8 @@ export const INSTANCES = {
 function knowInstances(member, object, name) {
   Object.defineProperty(member, Symbol.hasInstance, {
     value(value) {
-      if (this !== member) return Function.prototype[Symbol.hasInstance].call(this, value);
+      const isPrototype = value instanceof PageObject && value.${B}id === undefined;
+      if (this !== member || isPrototype) return Function.prototype[Symbol.hasInstance].call(this, value);
       return value instanceof PageObject
         ? askOne(${operation("instance")}, object.${B}id, name, toPage(value))
         : name === "DOMException" && value instanceof Error && value.${B}dom === true;
@@ -24,19 +25,77 @@ function knowInstances(member, object, name) {
 `,
 };
 
-/** All classes of the page share one prototype here, which has the members of them all, also those a program adds. */
-export const PROTOTYPE = `  member.prototype = PageObject.prototype;
-`;
+/**
+ * For a program that uses prototypes. Each prototype of the page has one here, with its class and those of the known
+ * members that are its own, so that a change to it reaches the objects of its class and no others. The last one,
+ * `PageObject.prototype`, has them all: for objects without a class, and for members that an object has itself.
+ */
+export const PROTOTYPES = {
+  /** A class of the page's window is the same function at each read. */
+  known: `  const isClass = object.${B}id === ${WINDOW} && /^[A-Z]/.test(name);
+  if (isClass && classes.has(name)) return classes.get(name);
+`,
+  member: `  if (isClass) becomeClass(member, name);
+  else member.prototype = PageObject.prototype;
+`,
+  toPage: `  if (value instanceof PageObject && value.${B}id === undefined) return pagePrototype(value);
+`,
+  helper: `
+const classes = new Map();
+const prototypes = [];
+
+/** The prototype of the page's object \`id\`, or the one that its class \`name\` gives to instances. */
+function prototypeOf(id, name) {
+  const number = askEmpty(${operation("prototype")}, id, name);
+  return number === null ? PageObject.prototype : (prototypes[number] ?? addPrototype(number));
+}
+
+function addPrototype(number) {
+  const prototype = Object.create(prototypeOf(number, ""));
+  prototypes[number] = prototype;
+  const [className, methods, others] = askEmpty(${operation("members")}, number, "");
+  for (const name of methods) addMember(prototype, name, true);
+  for (const name of others) addMember(prototype, name, false);
+  if (className !== "") {
+    const value = method({ ${B}id: ${WINDOW} }, className);
+    Object.defineProperty(prototype, "constructor", { value, writable: true, configurable: true });
+  }
+  return prototype;
+}
+
+/** Some of the page's objects have a method under \`name\`, others a value. */
+function addMember(prototype, name, isMethod) {
+  const known = Object.getOwnPropertyDescriptor(PageObject.prototype, name);
+  if (known === undefined || name === "constructor") return;
+  const isOther = isMethod && known.get !== undefined;
+  const member = isOther ? { value: methodNamed(name), writable: true, configurable: true } : known;
+  Object.defineProperty(prototype, name, member);
+}
+
+/** What stands on the way to the page for a prototype, also for that of the program's own class. */
+function pagePrototype(prototype) {
+  let at = prototype;
+  while (at !== PageObject.prototype && !prototypes.includes(at)) at = Object.getPrototypeOf(at);
+  return at === PageObject.prototype ? null : new PageObject(prototypes.indexOf(at));
+}
+
+function becomeClass(member, name) {
+  classes.set(name, member);
+  Object.defineProperty(member, "name", { value: name });
+  member.prototype = prototypeOf(${WINDOW}, name);
+}
+`,
+};
 
 /**
- * `'name' in X.prototype` is how a program asks what its page can do. The shared prototype loses a name that none of
+ * `'name' in X.prototype` is how a program asks what its page can do. The last prototype loses a name that none of
  * the asked classes has. Its objects get by without: a program that looks for names asks the page about each.
  */
 export const probes = (probed: ReadonlyMap<string, ReadonlySet<string>>): string => `
 const lacks = (type, member) => {
   if (!askEmpty(${operation("has")}, ${WINDOW}, type)) return true;
-  const prototype = askEmpty(${operation("get")}, askEmpty(${operation("class")}, ${WINDOW}, type).${B}id, "prototype");
-  return !askEmpty(${operation("has")}, prototype.${B}id, member);
+  const prototype = askEmpty(${operation("prototype")}, ${WINDOW}, type);
+  return prototype === null || !askEmpty(${operation("has")}, prototype, member);
 };
 for (const [member, types] of ${JSON.stringify([...probed].map(([member, types]) => [member, [...types]]))})
   if (types.every((type) => lacks(type, member))) delete PageObject.prototype[member];
@@ -67,7 +126,7 @@ function addStatics(member, object, name) {
  * `innerHTML`, it calls the class, whose constructor finds the element in `making`.
  */
 export const SUBCLASSES = {
-  element: `  if (object.${B}id === ${WINDOW} && /^HTML\\w*Element$/.test(name)) return (elementClasses[name] ??= elementClass(object, name));
+  element: `  if (isClass && /^HTML\\w*Element$/.test(name)) return elementClass(object, name);
 `,
   result: `new.target && value instanceof PageObject ? become(value, new.target) : value`,
   /** The method \`define\` of the page's registry. */
@@ -76,7 +135,6 @@ export const SUBCLASSES = {
   helper: (memberSetup: string): string => `
 const become = (object, type) => Object.setPrototypeOf(object, type.prototype);
 
-const elementClasses = {};
 const elementNames = new Map();
 /** The element that the page is making of each class. */
 const making = new Map();
@@ -88,8 +146,8 @@ function elementClass(object, name) {
     making.delete(new.target);
     return become(element, new.target);
   };
-  Object.defineProperty(member, "name", { value: name });
-${memberSetup}  elementNames.set(member, name);
+${memberSetup}  becomeClass(member, name);
+  elementNames.set(member, name);
   return member;
 }
 

@@ -3,6 +3,7 @@
 // (#8869) Runs a program and compares the value of each expression with the type that the file analysis states for it. What the compiler
 // proves is left out, because it refuses some of the programs.
 import { createRequire } from "node:module";
+import typescript from "typescript";
 import type { Known } from "../../src/ir/analysis/object-flow/known.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
 import { type FieldType, type SealedLayout, sealedLayouts } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
@@ -21,9 +22,12 @@ export interface Checked {
   readonly thrown?: unknown;
 }
 
+/** An internal function of the package, which js2's copy of the parser leaves out. */
+const { isExpressionNode } = typescript as unknown as { isExpressionNode(node: ts.Node): boolean };
+
 /** An expression that is computed, and not a name of something. */
 const isValue = (node: ts.Node): node is ts.Expression =>
-  (ts as unknown as { isExpressionNode(node: ts.Node): boolean }).isExpressionNode(node) &&
+  isExpressionNode(node) &&
   !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
   !ts.isParenthesizedExpression(node) &&
   !ts.isExpressionWithTypeArguments(node);

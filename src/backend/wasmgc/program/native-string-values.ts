@@ -1,5 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { CopyingConcatSlots, LiteralStringEqualitySlots, TypeDef } from "../../../wasm/model/module-records.js";
+import type {
+  CopyingConcatSlots,
+  LiteralStringEqualitySlots,
+  ProgramTextSlots,
+  TypeDef,
+} from "../../../wasm/model/module-records.js";
 import { recordTruthinessCarrier } from "./truthiness-profile.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
@@ -58,6 +63,7 @@ import {
   fillNativeStringLiteralResources,
   requireCompletedNativeStringLiterals,
   nativeStringLiteralReservationInventory,
+  oversizedNativeTexts,
   type NativeStringLiteralRequirements,
   type NativeStringLiteralReservations,
   type NativeStringLiteralTypeReservations,
@@ -730,12 +736,14 @@ export function fillNativeStringValueResources(
         readonly closures: { readonly root: TypeReservation };
         readonly ordinaryObject: TypeReservation;
         readonly bigints: NativeBigIntReservations;
+        readonly sourceObjects: readonly { readonly feature: string; readonly token: FunctionReservation }[];
       }
     | undefined,
   module?: {
     types: TypeDef[];
     literalStringEquality?: LiteralStringEqualitySlots;
     copyingConcat?: CopyingConcatSlots;
+    programTexts?: ProgramTextSlots;
   },
   options?: { readonly mapTruthinessSites?: boolean },
 ): void {
@@ -763,6 +771,11 @@ export function fillNativeStringValueResources(
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
   if (pack.output) fillNativeStringOutputResources(tx, pack.output);
   if (module) {
+    const keeper = realm?.sourceObjects.find(({ feature }) => feature === "js.object.init-source-function");
+    module.programTexts = {
+      oversized: oversizedNativeTexts(tx, pack.strings),
+      keepSourceText: keeper?.token.handle,
+    };
     if (pack.output) module.copyingConcat = copyingConcatSlots(tx, pack.output);
     const strictEq = pack.number?.dynamicValues?.strictEq;
     if (owner.input.plan.dynamicValues?.strictEqStrings && strictEq && pack.equality) {

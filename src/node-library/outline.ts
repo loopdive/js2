@@ -7,6 +7,7 @@ import {
   isMemberName,
   isModuleExports,
   ModuleNames,
+  PROCESS,
   takenMember,
   takenMembers,
 } from "./module-names.js";
@@ -316,6 +317,8 @@ class Outliner {
       const module = ts.isExpression(child) ? this.modules.moduleOf(child) : undefined;
       if (module !== undefined && !isAssignment(child))
         addUse(uses.modules, module, this.modules.taken(child as ts.Expression, module));
+      const ofProcess = ts.isBindingElement(child) ? this.modules.takenOfProcess(child) : undefined;
+      if (ofProcess !== undefined) addUse(uses.modules, PROCESS, ofProcess);
       // A function of the exports that calls another: `return this.b()`.
       if (ts.isPropertyAccessExpression(child) && child.expression.kind === ts.SyntaxKind.ThisKeyword)
         addUse(uses.modules, this.id, new Set([child.name.text]));

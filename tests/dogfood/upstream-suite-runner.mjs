@@ -4,7 +4,11 @@ import { dirname, extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 import * as ts from "typescript";
-import { readWorkerCompileDuration, stripWorkerProtocol } from "./upstream-suite-worker-protocol.mjs";
+import {
+  readWorkerCompileDuration,
+  stripWorkerProtocol,
+  withUpstreamTestTimeout,
+} from "./upstream-suite-worker-protocol.mjs";
 import { standaloneTestModuleSource, assertStandaloneUpstreamLane } from "./upstream-standalone-lane.mjs";
 import {
   attributeRejections,
@@ -54,8 +58,14 @@ function __upstreamValue(value) {
   }
   return kind;
 }
-function __upstreamSame(a, b) {
+/** Stands in an expected value for every value that it matches, as Jest's expect.any(Number) does. */
+class __UpstreamMatcher {
+  constructor(matches) { this.matches = matches; }
+}
+/** 'keysOf': which properties of an object count. */
+function __upstreamSame(a, b, keysOf = Object.keys) {
   if (Object.is(a, b)) return true;
+  if (b instanceof __UpstreamMatcher) return b.matches(a);
   if (a == null || b == null || typeof a !== typeof b) return false;
   if (typeof a !== "object") return false;
   if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && +a === +b;
@@ -64,7 +74,7 @@ function __upstreamSame(a, b) {
   const bIsArray = Array.isArray(b);
   if (aIsArray || bIsArray) {
     if (!aIsArray || !bIsArray || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!__upstreamSame(a[i], b[i])) return false;
+    for (let i = 0; i < a.length; i++) if (!__upstreamSame(a[i], b[i], keysOf)) return false;
     return true;
   }
   const aIsSet = a instanceof Set;
@@ -73,7 +83,7 @@ function __upstreamSame(a, b) {
     if (!aIsSet || !bIsSet || a.size !== b.size) return false;
     const unmatched = Array.from(b);
     for (const value of a) {
-      const index = unmatched.findIndex((candidate) => __upstreamSame(value, candidate));
+      const index = unmatched.findIndex((candidate) => __upstreamSame(value, candidate, keysOf));
       if (index < 0) return false;
       unmatched.splice(index, 1);
     }
@@ -86,7 +96,7 @@ function __upstreamSame(a, b) {
     const unmatched = Array.from(b);
     for (const [key, value] of a) {
       const index = unmatched.findIndex(
-        (candidate) => __upstreamSame(key, candidate[0]) && __upstreamSame(value, candidate[1]),
+        (candidate) => __upstreamSame(key, candidate[0], keysOf) && __upstreamSame(value, candidate[1], keysOf),
       );
       if (index < 0) return false;
       unmatched.splice(index, 1);
@@ -95,17 +105,19 @@ function __upstreamSame(a, b) {
   }
   if (typeof a.length === "number" || typeof b.length === "number") {
     if (typeof a.length !== "number" || typeof b.length !== "number" || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!__upstreamSame(a[i], b[i])) return false;
+    for (let i = 0; i < a.length; i++) if (!__upstreamSame(a[i], b[i], keysOf)) return false;
     return true;
   }
-  const ak = Object.keys(a), bk = Object.keys(b);
+  const ak = keysOf(a), bk = keysOf(b);
   if (ak.length !== bk.length) return false;
   for (let i = 0; i < ak.length; i++) {
     const key = ak[i];
-    if (!Object.prototype.hasOwnProperty.call(b, key) || !__upstreamSame(a[key], b[key])) return false;
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !__upstreamSame(a[key], b[key], keysOf)) return false;
   }
   return true;
 }
+/** Jest's toEqual takes a property that is undefined for none. */
+const __upstreamDefinedKeys = (value) => Object.keys(value).filter((key) => value[key] !== undefined);
 function __upstreamSubset(actual, expected) {
   if (Object.is(actual, expected)) return true;
   if (actual == null || expected == null || typeof expected !== "object") return false;
@@ -170,7 +182,7 @@ function __upstreamSnapshotMatches(actual) {
   return false;
 }
 function __upstreamAsyncReject(actual, expected, label) {
-  return Promise.resolve(actual).then(
+  return Promise.resolve(typeof actual === "function" ? actual() : actual).then(
     function() { __upstreamFail(label + " expected a rejected promise"); },
     function(error) {
       if (!__upstreamThrownMatches(error, expected)) {
@@ -179,16 +191,23 @@ function __upstreamAsyncReject(actual, expected, label) {
     },
   );
 }
-function __upstreamAsyncResolve(actual, matcher, expected, hasExpected, label) {
-  return Promise.resolve(actual).then(
-    function(value) {
-      const assertion = __upstreamExpect(value);
-      return hasExpected ? assertion[matcher](expected) : assertion[matcher]();
-    },
-    function(error) {
-      __upstreamFail(label + " received an unexpected rejection: " + (error && error.message !== undefined ? error.message : String(error)));
-    },
-  );
+/** Every matcher for the value of a promise, or of the promise that a function returns. */
+function __upstreamResolves(actual, names, isNot) {
+  const matchers = {};
+  for (const name of names)
+    matchers[name] = async function(...expected) {
+      let value;
+      try {
+        value = await (typeof actual === "function" ? actual() : actual);
+      } catch (error) {
+        __upstreamFail("resolves." + name + " received an unexpected rejection: " + (error && error.message !== undefined ? error.message : String(error)));
+      }
+      // Jest asks what a promise resolved to whether it throws.
+      const received = name.startsWith("toThrow") && typeof value !== "function" ? function() { return value; } : value;
+      const assertion = __upstreamExpect(received);
+      return (isNot ? assertion.not : assertion)[name](...expected);
+    };
+  return matchers;
 }
 function __upstreamNormalizeInlineSnapshot(value) {
   return String(value)
@@ -208,10 +227,22 @@ function __upstreamInlineSnapshotValue(value) {
     return String(value);
   }
 }
+/** Each matcher the other way round. */
+function __upstreamNot(actual, positive, names) {
+  const negative = {};
+  for (const name of names)
+    negative[name] = function(...expected) {
+      if (name.startsWith("toThrow") && typeof actual !== "function") __upstreamFail("not." + name + ": not callable");
+      let isMet = true;
+      try { positive[name](...expected); } catch { isMet = false; }
+      if (isMet) __upstreamFail("assertion " + __upstreamAssertion + " unexpectedly met: not." + name);
+    };
+  return negative;
+}
 function __upstreamExpect(actual) {
   const positive = {
     toBe(expected) { const n = ++__upstreamAssertion; if (!Object.is(actual, expected)) __upstreamFail("assertion " + n + " toBe: " + __upstreamValue(actual) + " != " + __upstreamValue(expected)); },
-    toEqual(expected) { const n = ++__upstreamAssertion; if (!__upstreamSame(actual, expected)) __upstreamFail("assertion " + n + " toEqual mismatch"); },
+    toEqual(expected) { const n = ++__upstreamAssertion; if (!__upstreamSame(actual, expected, __upstreamDefinedKeys)) __upstreamFail("assertion " + n + " toEqual mismatch: " + __upstreamValue(actual) + " != " + __upstreamValue(expected)); },
     toStrictEqual(expected) { const n = ++__upstreamAssertion; if (!__upstreamSame(actual, expected)) __upstreamFail("assertion " + n + " toStrictEqual mismatch"); },
     toBeUndefined() { const n = ++__upstreamAssertion; if (actual !== undefined) __upstreamFail("assertion " + n + " expected undefined, got " + __upstreamValue(actual)); },
     toBeDefined() { const n = ++__upstreamAssertion; if (actual === undefined) __upstreamFail("assertion " + n + " expected defined value"); },
@@ -225,14 +256,18 @@ function __upstreamExpect(actual) {
     toMatch(expected) { const n = ++__upstreamAssertion; const value = String(actual); if (expected instanceof RegExp ? !expected.test(value) : !value.includes(String(expected))) __upstreamFail("assertion " + n + " pattern mismatch"); },
     toMatchInlineSnapshot(expected) { const n = ++__upstreamAssertion; const value = __upstreamNormalizeInlineSnapshot(__upstreamInlineSnapshotValue(actual)); const snapshot = __upstreamNormalizeInlineSnapshot(expected); if (value !== snapshot) __upstreamFail("assertion " + n + " inline snapshot mismatch: " + value + " != " + snapshot); },
     toBeGreaterThan(expected) { const n = ++__upstreamAssertion; if (!(actual > expected)) __upstreamFail("assertion " + n + " expected greater value"); },
-    toBeCalled() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || calls.length === 0) __upstreamFail("assertion " + n + " expected spy to be called"); },
     toHaveBeenCalled() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || calls.length === 0) __upstreamFail("assertion " + n + " expected spy to be called"); },
-    toBeCalledWith() { const n = ++__upstreamAssertion; const expected = Array.prototype.slice.call(arguments); const calls = __upstreamMockCalls(actual); let matched = false; if (calls) for (let i = 0; i < calls.length; i++) if (__upstreamSame(calls[i], expected)) matched = true; if (!matched) __upstreamFail("assertion " + n + " expected matching spy call"); },
-    toHaveBeenCalledWith() { const n = ++__upstreamAssertion; const expected = Array.prototype.slice.call(arguments); const calls = __upstreamMockCalls(actual); let matched = false; if (calls) for (let i = 0; i < calls.length; i++) if (__upstreamSame(calls[i], expected)) matched = true; if (!matched) __upstreamFail("assertion " + n + " expected matching spy call"); },
-    toHaveBeenLastCalledWith() { const n = ++__upstreamAssertion; const expected = Array.prototype.slice.call(arguments); const calls = __upstreamMockCalls(actual); const last = calls && calls.length > 0 ? calls[calls.length - 1] : undefined; if (!__upstreamSame(last, expected)) __upstreamFail("assertion " + n + " expected matching last spy call"); },
-    toHaveBeenCalledTimes(expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || calls.length !== expected) __upstreamFail("assertion " + n + " spy call count mismatch"); },
-    toHaveBeenCalledOnce() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || calls.length !== 1) __upstreamFail("assertion " + n + " spy call count mismatch"); },
-    toBeCalledOnce() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || calls.length !== 1) __upstreamFail("assertion " + n + " spy call count mismatch"); },
+    toHaveBeenCalledWith(...expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || !Array.from(calls).some((call) => __upstreamSame(call, expected))) __upstreamFail("assertion " + n + " expected matching spy call"); },
+    toHaveBeenLastCalledWith(...expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || !__upstreamSame(calls[calls.length - 1], expected)) __upstreamFail("assertion " + n + " expected matching last spy call"); },
+    toHaveBeenNthCalledWith(index, ...expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || !__upstreamSame(calls[index - 1], expected)) __upstreamFail("assertion " + n + " expected matching spy call"); },
+    toHaveBeenCalledTimes(expected) { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (!calls || calls.length !== expected) __upstreamFail("assertion " + n + " spy call count mismatch: " + (calls ? calls.length : "no spy") + " != " + expected + ""); },
+    toHaveBeenCalledOnce() { positive.toHaveBeenCalledTimes(1); },
+    toBeCalled() { positive.toHaveBeenCalled(); },
+    toBeCalledWith(...expected) { positive.toHaveBeenCalledWith(...expected); },
+    toBeCalledTimes(expected) { positive.toHaveBeenCalledTimes(expected); },
+    toBeCalledOnce() { positive.toHaveBeenCalledTimes(1); },
+    toContainEqual(expected) { const n = ++__upstreamAssertion; if (!Array.from(actual).some((entry) => __upstreamSame(entry, expected))) __upstreamFail("assertion " + n + " expected contained equal value"); },
+    toBeNaN() { const n = ++__upstreamAssertion; if (!Number.isNaN(actual)) __upstreamFail("assertion " + n + " expected NaN, got " + __upstreamValue(actual)); },
     toBeInstanceOf(expected) { const n = ++__upstreamAssertion; if (typeof expected !== "function" || !(actual instanceof expected)) __upstreamFail("assertion " + n + " instance mismatch"); },
     instanceOf(expected) { const n = ++__upstreamAssertion; if (typeof expected !== "function" || !(actual instanceof expected)) __upstreamFail("assertion " + n + " instance mismatch"); },
     toMatchSnapshot() {
@@ -247,26 +282,8 @@ function __upstreamExpect(actual) {
     toThrow(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
     toThrowError(expected) { const n = ++__upstreamAssertion; if (typeof actual !== "function" || !__upstreamThrownMatches(__upstreamThrown(actual), expected)) __upstreamFail("assertion " + n + " expected matching throw"); },
   };
-  positive.not = {
-    toBe(expected) { const n = ++__upstreamAssertion; if (Object.is(actual, expected)) __upstreamFail("assertion " + n + " unexpected equal value"); },
-    toEqual(expected) { const n = ++__upstreamAssertion; if (__upstreamSame(actual, expected)) __upstreamFail("assertion " + n + " unexpected deep equality"); },
-    toBeUndefined() { const n = ++__upstreamAssertion; if (actual === undefined) __upstreamFail("assertion " + n + " unexpectedly undefined"); },
-    toBeDefined() { const n = ++__upstreamAssertion; if (actual !== undefined) __upstreamFail("assertion " + n + " unexpectedly defined"); },
-    toBeNull() { const n = ++__upstreamAssertion; if (actual === null) __upstreamFail("assertion " + n + " unexpectedly null"); },
-    toBeTruthy() { const n = ++__upstreamAssertion; if (actual) __upstreamFail("assertion " + n + " unexpectedly truthy"); },
-    toBeFalsy() { const n = ++__upstreamAssertion; if (!actual) __upstreamFail("assertion " + n + " unexpectedly falsey"); },
-    toMatchInlineSnapshot(expected) { const n = ++__upstreamAssertion; const value = __upstreamNormalizeInlineSnapshot(__upstreamInlineSnapshotValue(actual)); const snapshot = __upstreamNormalizeInlineSnapshot(expected); if (value === snapshot) __upstreamFail("assertion " + n + " unexpectedly matched inline snapshot"); },
-    toBeInstanceOf(expected) { const n = ++__upstreamAssertion; if (typeof expected === "function" && actual instanceof expected) __upstreamFail("assertion " + n + " unexpected instance"); },
-    instanceOf(expected) { const n = ++__upstreamAssertion; if (typeof expected === "function" && actual instanceof expected) __upstreamFail("assertion " + n + " unexpected instance"); },
-    toBeCalled() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (calls && calls.length > 0) __upstreamFail("assertion " + n + " unexpected spy call"); },
-    toHaveBeenCalled() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (calls && calls.length > 0) __upstreamFail("assertion " + n + " unexpected spy call"); },
-    toHaveBeenCalledOnce() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (calls && calls.length === 1) __upstreamFail("assertion " + n + " unexpected spy call"); },
-    toBeCalled() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (calls && calls.length > 0) __upstreamFail("assertion " + n + " unexpected spy call"); },
-    toHaveBeenCalled() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (calls && calls.length > 0) __upstreamFail("assertion " + n + " unexpected spy call"); },
-    toHaveBeenCalledOnce() { const n = ++__upstreamAssertion; const calls = __upstreamMockCalls(actual); if (calls && calls.length === 1) __upstreamFail("assertion " + n + " unexpected spy call"); },
-    toThrow(expected) { const n = ++__upstreamAssertion; const error = typeof actual === "function" ? __upstreamThrown(actual) : new Error("not callable"); if (error !== null && (expected === undefined || __upstreamThrownMatches(error, expected))) __upstreamFail("assertion " + n + " unexpected throw"); },
-    toThrowError(expected) { const n = ++__upstreamAssertion; const error = typeof actual === "function" ? __upstreamThrown(actual) : new Error("not callable"); if (error !== null && (expected === undefined || __upstreamThrownMatches(error, expected))) __upstreamFail("assertion " + n + " unexpected throw"); },
-  };
+  const names = Object.keys(positive);
+  Object.defineProperty(positive, "not", { get: () => __upstreamNot(actual, positive, names) });
   // Vitest/Jest promise assertions are part of the upstream test contract,
   // not optional syntax. Attach rejection handlers immediately so a rejected
   // Request/Response promise cannot become an unhandled host error before the
@@ -276,49 +293,26 @@ function __upstreamExpect(actual) {
     toThrowError(expected) { return __upstreamAsyncReject(actual, expected, "rejects.toThrowError"); },
     toThrowErrorMatchingInlineSnapshot(expected) { return __upstreamAsyncReject(actual, expected, "rejects.toThrowErrorMatchingInlineSnapshot"); },
   };
-  positive.resolves = {
-    toBe(expected) { return __upstreamAsyncResolve(actual, "toBe", expected, true, "resolves"); },
-    toEqual(expected) { return __upstreamAsyncResolve(actual, "toEqual", expected, true, "resolves"); },
-    toStrictEqual(expected) { return __upstreamAsyncResolve(actual, "toStrictEqual", expected, true, "resolves"); },
-    toBeDefined() { return __upstreamAsyncResolve(actual, "toBeDefined", undefined, false, "resolves"); },
-    toBeNull() { return __upstreamAsyncResolve(actual, "toBeNull", undefined, false, "resolves"); },
-    toBeTruthy() { return __upstreamAsyncResolve(actual, "toBeTruthy", undefined, false, "resolves"); },
-    toBeFalsy() { return __upstreamAsyncResolve(actual, "toBeFalsy", undefined, false, "resolves"); },
-    toHaveLength(expected) { return __upstreamAsyncResolve(actual, "toHaveLength", expected, true, "resolves"); },
-    toContain(expected) { return __upstreamAsyncResolve(actual, "toContain", expected, true, "resolves"); },
-  };
+  positive.resolves = __upstreamResolves(actual, names, false);
+  positive.resolves.not = __upstreamResolves(actual, names, true);
   return positive;
 }
 const expect = __upstreamExpect;
+const __upstreamMatcher = (matches) => new __UpstreamMatcher(matches);
+expect.any = (type) => __upstreamMatcher((value) => value != null && (value instanceof type || Object(value) instanceof type));
+expect.anything = () => __upstreamMatcher((value) => value != null);
+expect.objectContaining = (expected) => __upstreamMatcher((value) =>
+  value != null && Object.keys(expected).every((key) => key in Object(value) && __upstreamSame(value[key], expected[key])));
+expect.arrayContaining = (expected) => __upstreamMatcher((value) =>
+  Array.isArray(value) && expected.every((entry) => value.some((of) => __upstreamSame(of, entry))));
+expect.stringContaining = (expected) => __upstreamMatcher((value) => typeof value === "string" && value.includes(expected));
+expect.stringMatching = (expected) => __upstreamMatcher((value) => typeof value === "string" && new RegExp(expected).test(value));
 const __upstreamGlobalStubs = [];
 const __upstreamEnvStubs = [];
 const __upstreamSpies = [];
-const __upstreamSpyFunctions = [];
-// Keep scalar call counts in a flat host vector. Nested WasmGC vectors are
-// copied when stored in another host-like vector and do not receive later
-// writes from the callback closure.
-const __upstreamSpyCallCounts = [];
-const __upstreamSpyCallBases = [];
-const __upstreamSpyCallOwners = [];
-const __upstreamSpyCallStarts = [];
-const __upstreamSpyCallLengths = [];
-const __upstreamSpyCallValues = [];
 const __upstreamTimerSpies = { setTimeout: null, clearTimeout: null };
 let __upstreamSetTimeoutCallCount = 0;
 let __upstreamClearTimeoutCallCount = 0;
-function __upstreamMockCallsByIndex(index) {
-  const calls = [];
-  const base = __upstreamSpyCallBases[index] || 0;
-  for (let record = base; record < __upstreamSpyCallOwners.length; record++) {
-    if (__upstreamSpyCallOwners[record] !== index) continue;
-    const args = [];
-    const start = __upstreamSpyCallStarts[record] || 0;
-    const length = __upstreamSpyCallLengths[record] || 0;
-    for (let arg = 0; arg < length; arg++) args.push(__upstreamSpyCallValues[start + arg]);
-    calls.push(args);
-  }
-  return calls;
-}
 function __upstreamMockCalls(actual) {
   if (actual === __upstreamBareTimerAliases.setTimeout) {
     return { length: __upstreamSetTimeoutCallCount };
@@ -326,12 +320,6 @@ function __upstreamMockCalls(actual) {
   if (actual === __upstreamBareTimerAliases.clearTimeout) {
     return { length: __upstreamClearTimeoutCallCount };
   }
-  for (let index = 0; index < __upstreamSpyFunctions.length; index++) {
-    if (__upstreamSpyFunctions[index] === actual) return __upstreamMockCallsByIndex(index);
-  }
-  // Keep the live mock.calls vector on the spy itself. A WasmGC vector stored
-  // inside another host-like vector is copied at the boundary and then stops
-  // reflecting later callback invocations.
   const directMock = actual && actual.mock;
   if (directMock && directMock.calls) return directMock.calls;
   return undefined;
@@ -342,34 +330,23 @@ function __upstreamRecordTimerSpy(key, args) {
 }
 const vi = {
   fn(implementation) {
-    const spyIndex = __upstreamSpyFunctions.length;
-    __upstreamSpyCallCounts.push(0);
-    __upstreamSpyCallBases.push(__upstreamSpyCallOwners.length);
+    let once = [];
+    const mock = { calls: [] };
     function spy(...args) {
-      __upstreamSpyCallCounts[spyIndex] = (__upstreamSpyCallCounts[spyIndex] || 0) + 1;
-      __upstreamSpyCallOwners.push(spyIndex);
-      __upstreamSpyCallStarts.push(__upstreamSpyCallValues.length);
-      __upstreamSpyCallLengths.push(args.length);
-      for (let index = 0; index < args.length; index++) __upstreamSpyCallValues.push(args[index]);
-      if (typeof implementation === "function") return implementation.apply(this, args);
+      mock.calls.push(args);
+      const next = once.length > 0 ? once.shift() : implementation;
+      return typeof next === "function" ? next.apply(this, args) : undefined;
     }
-    __upstreamSpyFunctions.push(spy);
-    const mock = {};
-    Object.defineProperty(mock, "calls", {
-      get() { return __upstreamMockCallsByIndex(spyIndex); },
-      enumerable: true,
-      configurable: true,
+    return Object.assign(spy, {
+      mock,
+      mockClear() { mock.calls = []; return spy; },
+      mockReset() { once = []; implementation = undefined; return spy.mockClear(); },
+      mockImplementation(next) { implementation = next; return spy; },
+      mockImplementationOnce(next) { once.push(next); return spy; },
+      mockReturnValue(value) { return spy.mockImplementation(() => value); },
+      mockReturnValueOnce(value) { return spy.mockImplementationOnce(() => value); },
+      mockRestore() {},
     });
-    spy.mock = mock;
-    spy.mockClear = function() {
-      __upstreamSpyCallCounts[spyIndex] = 0;
-      __upstreamSpyCallBases[spyIndex] = __upstreamSpyCallOwners.length;
-      return spy;
-    };
-    spy.mockReturnValue = function(value) { implementation = function() { return value; }; return spy; };
-    spy.mockImplementation = function(next) { implementation = next; return spy; };
-    spy.mockRestore = function() {};
-    return spy;
   },
   spyOn(object, key) {
     const original = object[key];
@@ -1012,7 +989,11 @@ function installNativeLateErrorBoundary() {
   process.on("uncaughtException", record("uncaughtException"));
 }
 
-async function runNative(generatedPath, source) {
+/** A test that waits for what never comes costs this long, and not the whole program. */
+const NATIVE_TEST_LIMIT_MS = 60_000;
+
+/** Runs a program of `UPSTREAM_TEST_EXPORTS` in Node, which says what each test should do. */
+export async function runNative(generatedPath, source) {
   installNativeLateErrorBoundary();
   nativeLateCurrentFile = generatedPath;
   const transpiled = ts.transpileModule(source, {
@@ -1040,7 +1021,7 @@ async function runNative(generatedPath, source) {
       let value;
       let thrown = null;
       try {
-        value = await module.runUpstreamTest(index);
+        value = await withUpstreamTestTimeout(() => module.runUpstreamTest(index), NATIVE_TEST_LIMIT_MS, "test");
       } catch (error) {
         thrown = error;
       }
@@ -1310,7 +1291,8 @@ export async function compileProjectInWorker({
   return runIsolatedCompile(join(generatedRoot, entryFile), timeoutMs, workerEnv);
 }
 
-export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, runs }) {
+/** `programs`: what was compiled, where that is not one program for each of the `runs`. */
+export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, runs, programs = runs }) {
   const report = {
     generatedAt: new Date().toISOString(),
     package: name,
@@ -1344,7 +1326,7 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
       filesWithoutResult: 0,
       filesWithoutResultDetail: [],
     },
-    compile: { modules: runs.length, succeeded: 0, validated: 0, durationMs: 0, binaryBytes: 0 },
+    compile: { modules: programs.length, succeeded: 0, validated: 0, durationMs: 0, binaryBytes: 0 },
     results: { scored: 0, passed: 0, failed: 0, runtimeFailed: 0, tests: [] },
   };
 
@@ -1361,10 +1343,6 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
     report.extraction.testsRegistered += native.count;
     report.extraction.nativePassed += native.statuses.filter(Boolean).length;
     report.extraction.nativeFailed += native.statuses.filter((status) => !status).length;
-    if (run.result.compile?.success) report.compile.succeeded++;
-    if (run.result.compile?.validates) report.compile.validated++;
-    report.compile.durationMs += run.result.compile?.durationMs ?? 0;
-    report.compile.binaryBytes += run.result.compile?.binaryBytes ?? 0;
 
     for (let index = 0; index < native.count; index++) {
       const nativePassed = native.statuses[index] === true;
@@ -1393,6 +1371,12 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
       });
     }
   }
+  for (const { result } of programs) {
+    if (result.compile?.success) report.compile.succeeded++;
+    if (result.compile?.validates) report.compile.validated++;
+    report.compile.durationMs += result.compile?.durationMs ?? 0;
+    report.compile.binaryBytes += result.compile?.binaryBytes ?? 0;
+  }
   const registrationSites = Number(pin.registrationSites);
   if (Number.isFinite(registrationSites)) {
     // `testsRegistered` may include expanded `test.each`/`it.each` cases and
@@ -1407,7 +1391,7 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
     report.extraction.deferredRegistrations = Math.max(0, registrationSites - registeredForInventory);
     report.extraction.unavailableInfra = report.extraction.deferredRegistrations;
   }
-  report.compile.details = runs.map((run) => ({
+  report.compile.details = programs.map((run) => ({
     file: run.file,
     ...run.result.compile,
     // A rejection that belongs to no test is still the module's, and it must
