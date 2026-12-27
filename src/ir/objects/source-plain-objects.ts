@@ -961,7 +961,8 @@ export function programObjects(
   if (rootless || derivedClasses || methods.reads(PROTO_KEY)) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
-  reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
+  // A fresh realm's global object also supplies its own eval.
+  reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject || methods.crossRealm);
   iteratorKey = (iterates && reserveTrappedIteration(realmFamilies, computedRead, methods)) || iteratorKey;
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
     argumentsObjects,
