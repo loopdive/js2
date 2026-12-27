@@ -3,7 +3,6 @@
  * What the counters of a loop would need for an end (#9659): in `for (let i = 0; i < n; i++) sum += list[i]`, any number
  * `n` may be the bound, so `i` has none, and each read converts it.
  */
-import { numberComparisonOf } from "../../shared/contracts/number-comparisons.js";
 import { directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { int32Range } from "./integer-range.js";
 import { isIrLoop, type IrLoop } from "./slot-ssa.js";
@@ -118,11 +117,9 @@ class SteadyValues {
  */
 function unlimitedTestsOf(loop: IrLoop, ranges: IntegerRanges) {
   if (loop.kind === "while.loop" && loop.postCond) return [];
-  return slotTestsOf(loop.condValue, true, ranges.defs).filter(({ comparison, relation, reads, bound }) => {
-    const def = ranges.defs.get(comparison);
-    const comparesNumbers = def?.kind === "binary" && numberComparisonOf(def.op)?.operands === "f64";
-    if (!comparesNumbers || relation === "eq" || relation === "ne") return false;
+  return slotTestsOf(loop.condValue, true, ranges.defs).filter(({ relation, reads, bound }) => {
     const counter = ranges.rangeOf(reads[0]!);
-    return !ranges.numbersOf(bound) && counter !== undefined && !int32Range(counter);
+    const isLimit = relation !== "eq" && relation !== "ne" && !ranges.numbersOf(bound);
+    return isLimit && counter !== undefined && !int32Range(counter);
   });
 }

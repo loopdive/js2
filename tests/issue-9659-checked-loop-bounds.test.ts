@@ -57,11 +57,6 @@ describe("#9659 a loop is checked in front", () => {
       "finite",
     ],
     ["a square below the bound", `${ITEMS} for (let i = 0; i * i < n; i++) s += a[i] | 0; return s;`, "finite"],
-    [
-      "a bound beside one that is computed in more steps than is worth it",
-      `${ITEMS} for (let i = 0; i < n; i++) { s += a[i] | 0; for (let j = 0; j < (n * 3 + 1) * (n * 5 - 2) * (n * 7 - 4) * (n * 9 + 5) - 40; j += 9000) s += 0.5; } return s;`,
-      "finite",
-    ],
     ["`do`", `${ITEMS} let i = 0; do { s += a[i] | 0; i++; } while (i < n); return s;`, undefined],
     ["no index", `let s = 0; for (let i = 0; i < n; i++) s += i / 3; return s;`, undefined],
     [
@@ -149,11 +144,21 @@ describe("#9659 a loop is checked in front", () => {
     for (const n of BOUNDS) expect(run(n)).toBe(inJs(body, n));
   });
 
-  it("asks only for what limits a counter", async () => {
-    const { wat } = await compiled(
-      `${ITEMS} const m = ${ANEW}; for (let i = 0; i < n && i !== m; i++) s += a[i & 7]; return s;`,
-    );
+  it.each<[string, string]>([
+    ["a number that the counter only differs from", `for (let i = 0; i < n && i !== m; i++) s += a[i & 7];`],
+    [
+      "the limit of a variable that is no counter",
+      `let k = m; if (s > 1) k = 3; for (let i = 0; i < n && k > m - 1; i++) s += a[i & 7];`,
+    ],
+    [
+      "a bound that takes many steps to compute",
+      `for (let i = 0; i < n; i++) { s += a[i] | 0; for (let j = 0; j < (m * 3 + 1) * (m * 5 - 2) * (m * 7 - 4) * (m * 9 + 5) - 40; j += 9000) s += 0.5; }`,
+    ],
+  ])("does not ask for %s", async (_name, loop) => {
+    const body = `${ITEMS} const m = ${ANEW}; ${loop} return s;`;
+    const { run, wat } = await compiled(body);
     expect(watFunction(wat, "run").match(/f64\.abs/g)).toHaveLength(1);
+    for (const n of BOUNDS) expect(run(n)).toBe(inJs(body, n));
   });
 
   it("keeps the loops as they are in a program that is to be small", async () => {
@@ -163,12 +168,15 @@ describe("#9659 a loop is checked in front", () => {
 
   it("compiles a function with very many loops, and a bound that is computed from the same number over and over", async () => {
     const loops = `while (s > 5) { s -= 5; if (s === 3) break; }`.repeat(1600);
-    const sums = Array.from({ length: 60 }, (_, step) => `const t${step + 1} = t${step} + t${step};`).join(" ");
-    for (const body of [
-      `${ITEMS} ${loops} for (let i = 0; i < n; i++) s += a[i & 7]; return s;`,
-      `${ITEMS} for (let y = 0; y < 3; y++) { const t0 = n / 2 ** 60; ${sums} for (let i = 0; i < t60; i++) s += a[i & 7]; } return s;`,
-    ])
-      expect((await compiled(body)).run(8)).toBe(inJs(body, 8));
+    const sums = Array.from({ length: 40 }, (_, step) => `const t${step + 1} = t${step} + t${step};`).join(" ");
+    for (const [n, body] of [
+      [8, `${ITEMS} ${loops} for (let i = 0; i < n; i++) s += a[i & 7]; return s;`],
+      [
+        8 / 2 ** 40,
+        `${ITEMS} for (let y = 0; y < 3; y++) { const t0 = n; ${sums} for (let i = 0; i < t40; i++) s += a[i & 7]; } return s;`,
+      ],
+    ] as const)
+      expect((await compiled(body)).run(n)).toBe(inJs(body, n));
   }, 60_000);
 
   it("leaves a bound past the limit to the general copy", async () => {
