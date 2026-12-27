@@ -413,9 +413,9 @@ const derives = (node: ts.ClassLikeDeclaration): boolean =>
 const spreadsArguments = (node: ts.Node): boolean =>
   (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpreadArgument(node);
 
-/** (#9343) Whether `node` is a for-in over a string, whose String object it walks (`dynamicForInObject`). */
-const walksString = (node: ts.Node, stringTyped: ProgramLane["stringTyped"]): boolean =>
-  ts.isForInStatement(node) && stringTyped?.(node.expression) === true;
+/** (#9343) Whether `node` is a for-in over a value that may be a string, whose String object it walks (`dynamicForInObject`). */
+const walksString = (node: ts.Node, mayBeString: ProgramLane["iteratesAsString"]): boolean =>
+  ts.isForInStatement(node) && mayBeString?.(node.expression) === true;
 
 const PLAIN_KEY_METHODS: readonly string[] = ["toExponential", "normalize"];
 
@@ -497,7 +497,7 @@ export interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
-  /** (#9010) Whether an iterated value, the one a pattern takes apart, or (#9345) a method's receiver may be a string: by its type, or for want of one. */
+  /** (#9010) Whether an iterated value, the one a pattern takes apart, (#9345) a method's receiver or (#10181) what a for-in walks may be a string: by its type, or for want of one. */
   readonly iteratesAsString?: (node: ts.Expression | ts.ArrayBindingPattern) => boolean;
   /**
    * (#8537) Tells the functions whose body takes the place of their call: the program creates no value for them.
@@ -851,7 +851,7 @@ export function programObjects(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
     );
-    callsStringMethods ||= namesStringMethod(node, lane.declaresMember) || walksString(node, lane.stringTyped);
+    callsStringMethods ||= namesStringMethod(node, lane.declaresMember) || walksString(node, lane.iteratesAsString);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) addFamilies(realmFamilies, ctor.family, read?.member);
