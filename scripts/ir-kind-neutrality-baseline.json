@@ -1,16 +1,16 @@
 {
-  "generated": "2026-12-26",
+  "generated": "2026-12-27",
   "populationRule": "A kind is in scope iff it is the `readonly kind` discriminant of a top-level `export interface` that is an arm of the `IrInstr` or `IrTerminator` union in src/ir/nodes.ts. Excluded: the symbolic-reference types IrFuncRef/IrGlobalRef/IrTypeRef (kinds func/global/type) and every inline union member of a payload type. See scripts/check-ir-kind-neutrality.mjs.",
   "ratchet": {
     "unresolved": 3,
     "jsInCore": 0
   },
   "counts": {
-    "total": 112,
-    "neutral": 66,
+    "total": 114,
+    "neutral": 68,
     "js": 43,
     "unresolved": 3,
-    "core": 69,
+    "core": 71,
     "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
@@ -73,6 +73,20 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrBrLabel",
       "why": "Branch to a named enclosing loop frame in break or continue mode. Labeled break/continue is C-family, not ECMAScript-specific.",
       "evidence": ["src/ir/core/nodes.ts#930bf31541c8"]
+    },
+    "buffer.copy": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferCopy",
+      "why": "Moves raw elements between two buffers of the same storage, or within one. The surrounding IR compares the places with the lengths and the order of overlapping ranges with that of the loop.",
+      "evidence": ["src/ir/core/nodes.ts#3869d473c51c"]
+    },
+    "buffer.fill": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrBufferFill",
+      "why": "As many stores of one value as a count says, which all lie in the buffer. The surrounding IR compares the places with the length.",
+      "evidence": ["src/ir/core/nodes.ts#129c7f147218"]
     },
     "buffer.get": {
       "verdict": "neutral",
