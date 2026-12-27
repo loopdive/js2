@@ -111,14 +111,18 @@ describe("(#9613) a program's own elements", () => {
     async (target) => {
       const result = await compileApart(PROGRAM + PROXY_FROM_SUPER, { ir: true, target });
       expect(result.errors).toEqual([]);
-      const { api } = run(result, {}, new JSDOM("<body></body>"));
+      const page = new JSDOM("<body></body>");
+      // Read the native prototype chain before giving the page to the program.
+      const nativeTitles = ["title" in page.window.Element.prototype, "title" in page.window.HTMLElement.prototype];
+      expect(nativeTitles).toEqual([false, true]);
+      const { api } = run(result, {}, page);
       expect(api.proxies!()).toBe("3,1,ReferenceError");
       expect(api.elements!()).toBe("new x-own,a//1,in,new x-own,a//2,in,out,true,true,1,own title");
       expect(api.listeners!()).toBe("1sent3,2sent3,once");
       expect(api.names!()).toBe("z,z,true,true");
       expect(api.statics!()).toBe("1,8,true,alt");
       expect(api.definitions!()).toBe("refused,refused,out,5,5");
-      expect(api.prototypes!()).toBe("stub,true,true,hi p,hi x-late,false,true");
+      expect(api.prototypes!()).toBe(["stub", ...nativeTitles, "hi p", "hi x-late", false, true].join());
       expect(api.optionsOfFunction!()).toBe("once");
     },
   );

@@ -40,5 +40,6 @@ function callsIn(instrs: readonly IrInstr[]): Calls {
   return areKnown ? called : "unknown";
 }
 
-/** Code that the IR does not name may write any memory. */
-const runsUnnamedCode = (instr: IrInstr): boolean => ownEffectsOf(instr).writes === "any";
+/** Code that nothing is known of may write any memory. */
+const runsUnnamedCode = (instr: IrInstr): boolean =>
+  ownEffectsOf(instr).writes === "any" || (instr.kind === "call" && instr.effects?.runsClosures === true);

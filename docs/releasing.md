@@ -136,8 +136,18 @@ commit that _is_ on `main`.
 ## `workflow_dispatch` dry-run
 
 `publish-npm.yml` can be run manually via `workflow_dispatch` for a pack/publish
-dry-run. There's no version tag on that path, so `verify-version` is skipped and
-the dry-run proceeds without the tag check.
+dry-run. The read-only preview verifies both package versions, the proxy
+dependency and the JSR manifest. On a tag it checks the tag too. It has no
+OIDC permission and runs no registry uploads. A preview for `target=jsr`
+checks just the compact build after the shared version check.
+
+For an actual release, each registry publisher has its own OIDC grant.
+The main npm job builds before packing. Both npm jobs upload the exact archives
+whose SHA-256 checksums they record. For JSR the summary identifies the
+sorted input manifest, since the CLI constructs the archive internally.
+Check the job summaries for tool versions and each publisher's result.
+Keep the pinned action commits and CLI versions current when updating
+the Node toolchain.
 
 For an isolated JSR recovery after a partial release, select `target=jsr` and
 `dry-run=false`. This skips both npm jobs and publishes JSR from the selected
