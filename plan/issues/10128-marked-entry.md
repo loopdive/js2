@@ -42,7 +42,8 @@ that the ESLint API workload runs on main.
 - On Node 25.9.0 the old options reproduced the three rejections. With the new options
   the full binary validates at 1,269,475 bytes and names eleven omitted exports.
   The previous successful binary measured 1,846,945 bytes on f723a4f.
-- DOGFOOD_MARKED=1 passed both tests. All eight complete rendered strings match Node.
+- DOGFOOD_MARKED=1 passed both tests in `tests/dogfood/marked.test.ts`. All eight
+  complete rendered strings match Node.
 - The focused generator with --only marked --no-write passed 30/30 upstream tests and
   checked the optimized dynamic and static lanes against Node, nine pairs per lane.
   The checksums were 75 and 46. No timing or site artifacts were committed.
