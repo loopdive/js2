@@ -667,6 +667,8 @@ function present(
       },
       options.projectResolutions,
     );
+    // (#9178) The proof of the types takes the parts of a program as they are before its libraries are marked.
+    if (analysis.libraries.length > 0) void ast.checker;
     markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
     if (readable && !holdsEvals) keepSourcePlaces(ast.entryFile, source, readable);
@@ -1140,7 +1142,7 @@ function presentAnalyzed(
           }
         : {}),
       ...(reported &&
-        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: result.binary }, unknowns)),
+        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: library ? undefined : result.binary }, unknowns)),
       ...(throws && {
         unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
       }),
