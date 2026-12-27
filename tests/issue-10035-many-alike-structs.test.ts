@@ -10,9 +10,9 @@ const many = (text: (index: number) => string): string => Array.from({ length: M
 describe("#10035 many structs with equal fields", { timeout: 300_000 }, () => {
   it("a literal at each of many calls", async () => {
     const literal = (i: number) => `{ a: ${i}, b: 1 }`;
-    const source = `${POINT} var sum = 0, o = { add: function (v) { sum += v.a * v.b; } };
-      function test() { new P(1, 2).who(); ${many((i) => `o.add(${literal(i)});`)} return sum; }`;
-    await checkLiterals(source, [`{ add: function (v) { sum += v.a * v.b; } }`, ...many(literal).split("\n")]);
+    const source = `${POINT} var kept = [], o = { add: function (v) { kept.push(v); } };
+      function test() { new P(1, 2).who(); ${many((i) => `o.add(${literal(i)});`)} return kept.map(function (v) { return v.a + v.b; }).join(); }`;
+    await checkLiterals(source, [`{ add: function (v) { kept.push(v); } }`, ...many(literal).split("\n")]);
   });
 
   it("literals with other names, read where any of them can be", async () => {

@@ -36,7 +36,8 @@ In `program-sealed-classes.ts`:
 
 - Where there are twins, one struct type stands before the classes and refers to the last of them. The type section then
   has all of them in one recursive group (`planPhysicalTypeSection`), and no two members of a group are the same type.
-- The copies of parents, their count and the index arithmetic for them are removed. A program without twins has the same
+- The copies of parents, their count, the index arithmetic for them and the walk over them in
+  `prepared-provider-census.ts` are removed. A program without twins has the same
   types as before.
 - **Quality:** one mechanism for all programs with twins, not a second one beyond a limit; the module gets shorter.
 
