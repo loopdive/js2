@@ -339,6 +339,7 @@ worker.on("message", (value) => console.log(value)); // 42
   from constants before it reads any input. It warns of each other `Worker`, and starting one throws. Files are not supported yet.
 - There are `Worker`, `parentPort`, `workerData`, `isMainThread`, `threadId` and `MessagePort`, with `postMessage`,
   `terminate`, `ref`, `unref` and the events `message`, `error` and `exit`. A `SharedArrayBuffer` is shared, other data copied.
+  What a worker throws arrives as an `Error` with the same name and message, whatever it was.
 - A native program runs each `Worker` in a process of its own.
 - The `.wasm` file needs a host that starts threads. In Node `runCommand` is one:
 

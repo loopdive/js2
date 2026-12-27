@@ -12,8 +12,8 @@ export interface CommandSurroundings {
 
 export interface EndedCommand {
   readonly exitCode: number;
-  /** What it threw and nobody caught, if it is a thread that another program started. */
-  readonly error: string;
+  /** What it threw and nobody caught, if it did and is a thread that another program started. */
+  readonly error?: string;
 }
 
 /** Its text is also part of the code of a thread (`thread-cluster.ts`), so it may use nothing from outside. */
@@ -47,7 +47,8 @@ export function runWasiCommand(
     wasi_snapshot_preview1: { ...calls, fd_write: writeOrKeep },
   });
   const exitCode = Number(wasi.start(instance));
-  return { exitCode, error: Buffer.concat(error).toString().trimEnd() };
+  // Its report is a line.
+  return error.length ? { exitCode, error: Buffer.concat(error).toString().replace(/\n$/, "") } : { exitCode };
 }
 
 export interface CommandToRun {

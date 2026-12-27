@@ -74,14 +74,14 @@ export function nativeSources(
   hasWebgpu = false,
 ): Record<string, string> {
   const text = moduleToLlvm(binary, main.entries);
-  if (!hasWebgpu && text.includes("@js2_webgpu("))
-    throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   const shares = text.includes(`@${SHARED_BYTES_PREFIX}`);
   const threads = text.includes("@js2_ask_threads(") ? nativeThreads(binary) : undefined;
+  const modules = { "program.ll": text, ...threads?.modules };
+  if (!hasWebgpu && Object.values(modules).some((module) => module.includes("@js2_webgpu(")))
+    throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   return {
-    "program.ll": text,
+    ...modules,
     ...(shares ? { "shared-bytes.ll": sharedBytesToLlvm() } : {}),
-    ...threads?.modules,
     "runtime.c": [
       ...(threads ? [HAS_THREADS_C] : []),
       RUNTIME_C,

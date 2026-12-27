@@ -5,20 +5,32 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { threadedSource } from "../src/compiler/worker-programs.js";
+import { threadedProgram, threadedSource } from "../src/compiler/worker-programs.js";
 import { compile, type CompileOptions } from "../src/index.js";
 import { nativeProgram } from "./native-helpers.js";
 
 const SLOW = 600_000;
 const MESSAGES = readFileSync(new URL("./fixtures/worker-messages.cjs", import.meta.url), "utf8");
+/** The `Worker` of the first text is given as a function, which reads the module itself. */
 const FAILING = `
+  function answer() {
+    const { parentPort, workerData } = require("node:worker_threads");
+    parentPort.postMessage(workerData + 1);
+  }
   const { Worker } = require("node:worker_threads");
   const bad = new Worker("throw new RangeError('oh \\u{1f600}')", { eval: true });
   bad.on("error", (error) => console.log("error", error.name, error.message));
   bad.on("exit", (code) => {
     console.log("exit", code);
     const long = new Worker("while (true);", { eval: true });
-    long.on("exit", (code) => console.log("long exit", code));
+    long.on("exit", (code) => {
+      console.log("long exit", code);
+      // The memory of a record that is free again is nobody else's.
+      const flags = new Int32Array(new SharedArrayBuffer(24));
+      const quick = new Worker("(" + answer + ")()", { eval: true, workerData: 41 });
+      quick.on("message", (value) => console.log(value));
+      quick.on("exit", () => setTimeout(() => console.log("flags", [...flags].join()), 150));
+    });
     setTimeout(() => long.terminate(), 20);
   });`;
 
@@ -84,6 +96,33 @@ new threads.Worker("./file.js");`,
   expect([texts, unknown]).toEqual([["work(0)", "work(1)", "late()"], [{ file: "a.js", line: 6, column: 1 }]]);
 });
 
-it("leaves a program alone that starts no others", () => {
-  expect(threadedSource({ "a.js": "new Worker('1', { eval: true });" })).toBeUndefined();
+it("reads a TypeScript import with types, and a function that names the module", () => {
+  const { files, texts } = threadedSource({
+    "a.ts": `import { Worker, type WorkerOptions } from "node:worker_threads";
+function work() { require("node:worker_threads").parentPort!.postMessage(1); }
+new Worker("(" + work + ")()", { eval: true });
+new Job("no program", { eval: true });`,
+  })!;
+  expect(files["a.ts"]).toMatch(/^const \{ Worker \} = \w+;\n/);
+  expect(texts).toHaveLength(1);
+  expect(threadedSource({ "b.js": texts[0]! })).toBeDefined();
+});
+
+it("builds each program, but for one that starts itself or does not compile", async () => {
+  const own = `const { Worker } = require("worker_threads"); new Worker(source, { eval: true }); new Worker("bad", { eval: true });`;
+  const source = `const source = ${JSON.stringify(own)}; ${own}`;
+  const built: string[] = [];
+  const program = await threadedProgram({ "a.js": source }, [own], async (text) => {
+    built.push(text);
+    return { failure: "no program" };
+  });
+  expect([built, program!.programs]).toEqual([["bad"], []]);
+});
+
+it.each([
+  "new Worker('1', { eval: true });",
+  "// no use of worker_threads",
+  "function f(require) { return require('worker_threads'); }",
+])("leaves a program alone that starts no others: %s", (text) => {
+  expect(threadedSource({ "a.js": text })).toBeUndefined();
 });

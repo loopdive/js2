@@ -87,9 +87,12 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [UNKNOWN_REALM_CODE, (_, builder) => emitUnsupportedValue(builder)],
   [INVALID_REALM_CODE, (_, builder) => throwRealmError("%SyntaxError%", "Invalid text of dynamic code", builder)],
   [FUNCTION_PARENT, functionParent],
-  ...[...Object.values(AGENT_ENTRIES), TRACK_REJECTIONS_ENTRY, ASYNC_CONTEXT_ENTRY, EMULATES_UNDEFINED_ENTRY].map(
-    (name) => [name, hostEntry(name)] as const,
-  ),
+  ...[
+    ...Object.values(AGENT_ENTRIES).filter((name) => name !== AGENT_ENTRIES.askThreads),
+    TRACK_REJECTIONS_ENTRY,
+    ASYNC_CONTEXT_ENTRY,
+    EMULATES_UNDEFINED_ENTRY,
+  ].map((name) => [name, hostEntry(name)] as const),
   [AGENT_ENTRIES.askThreads, askThreads],
 ]);
 

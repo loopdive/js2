@@ -15,17 +15,28 @@ const { waitAsync, notify, exchange, compareExchange, load } = Atomics as unknow
   waitAsync(place: Int32Array, index: number, value: number, timeout: number): { value: string | Promise<string> };
 };
 
-/** The questions of `THREAD_QUESTION`. */
+/** The compiler writes these numbers of `src/shared/contracts/thread-host.ts` in front of this library. */
+declare const THREAD_QUESTION: Readonly<Record<"self" | "start" | "end" | "release" | "number", number>>;
+declare const THREAD_PLACES: Readonly<Record<"ended" | "error" | "toThread" | "fromThread" | "left", number>>;
+declare const THREAD_RECORD_SIZE: number;
+
 export const ask = {
-  self: (): number => __js2wasm_ask_threads(0, 0, 0),
-  start: (record: number, program: number): number => __js2wasm_ask_threads(1, record, program),
-  end: (record: number, code: number): number => __js2wasm_ask_threads(2, record, code),
-  release: (block: number): number => __js2wasm_ask_threads(3, block, 0),
-  number: (): number => __js2wasm_ask_threads(4, 0, 0),
+  self: (): number => __js2wasm_ask_threads(THREAD_QUESTION.self, 0, 0),
+  start: (record: number, program: number): number => __js2wasm_ask_threads(THREAD_QUESTION.start, record, program),
+  end: (record: number, code: number): number => __js2wasm_ask_threads(THREAD_QUESTION.end, record, code),
+  release: (block: number): number => __js2wasm_ask_threads(THREAD_QUESTION.release, block, 0),
+  number: (): number => __js2wasm_ask_threads(THREAD_QUESTION.number, 0, 0),
 };
 
-/** The words of a record (`THREAD_PLACES`), and their number. */
-export const WORD = { ended: 2, error: 3, toThread: 4, fromThread: 5, count: 6 };
+/** The words of a record, and their number. */
+export const WORD = {
+  ended: THREAD_PLACES.ended / 4,
+  error: THREAD_PLACES.error / 4,
+  toThread: THREAD_PLACES.toThread / 4,
+  fromThread: THREAD_PLACES.fromThread / 4,
+  left: THREAD_PLACES.left / 4,
+  count: THREAD_RECORD_SIZE / 4,
+};
 
 /** A new block that is given back: with its two words in front, its size is a power of 2, so later ones fit there. */
 export const newBlock = (byteLength: number): SharedArrayBuffer =>
@@ -36,9 +47,9 @@ export function send(record: Int32Array, index: number, value: unknown, transfer
   const given = transferable(transfer);
   const writer = new ByteWriter();
   writeValue(writer, value, new Map());
-  for (const buffer of given) buffer.transfer();
   const block = newBlock(4 + writer.length);
   writer.copyTo(new Uint8Array(block, 4));
+  for (const buffer of given) buffer.transfer();
   push(record, index, block);
 }
 

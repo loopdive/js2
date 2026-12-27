@@ -9571,7 +9571,7 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9316",
-      "nextBoundary": "Moves with src/run/run-program.ts; it is the host of that program's threads."
+      "nextBoundary": "Moves with src/run/thread-cluster.ts, whose threads are such commands."
     },
     {
       "path": "src/shared/contracts/native-output.ts",

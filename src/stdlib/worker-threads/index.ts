@@ -9,6 +9,8 @@ declare const __js2wasm_shared_buffer_name: (buffer: SharedArrayBuffer) => numbe
 declare const __js2wasm_shared_buffer_named: (name: number) => SharedArrayBuffer;
 /** The texts of the programs that this one can start, by their number. The compiler writes them in front of this library. */
 declare const WORKER_PROGRAMS: readonly string[];
+/** The texts of those that did not compile, with the reason. */
+declare const WORKER_FAILURES: readonly (readonly [text: string, reason: string])[];
 
 interface WorkerOptions {
   readonly eval?: boolean;
@@ -17,10 +19,21 @@ interface WorkerOptions {
 }
 
 function programNumber(source: unknown): number {
-  const program = WORKER_PROGRAMS.indexOf(String(source));
-  if (program < 0)
-    throw new Error("js2 compiled no program for this Worker: its text has to be known when the program is compiled");
-  return program;
+  const text = String(source);
+  const program = WORKER_PROGRAMS.indexOf(text);
+  if (program >= 0) return program;
+  const failure = WORKER_FAILURES.find(([failed]) => failed === text);
+  throw new Error(
+    failure?.[1] ?? "js2 compiled no program for this Worker: its text has to be known when the program is compiled",
+  );
+}
+
+/** The records of threads that have ended. A host may still be about to leave one. */
+const ended: Int32Array[] = [];
+function releaseRecords(): void {
+  for (const record of ended.splice(0))
+    if (Atomics.load(record, WORD.left)) ask.release(__js2wasm_shared_buffer_name(record.buffer as SharedArrayBuffer));
+    else ended.push(record);
 }
 
 class Worker extends Emitter {
@@ -34,6 +47,7 @@ class Worker extends Emitter {
   constructor(source: unknown, options: WorkerOptions = {}) {
     super();
     const program = programNumber(source);
+    releaseRecords();
     const block = newBlock(4 * WORD.count);
     const record = new Int32Array(block, 0, WORD.count);
     this.#record = record;
@@ -42,7 +56,10 @@ class Worker extends Emitter {
     // Its first message, which is there before it runs.
     send(record, WORD.toThread, options.workerData, options.transferList);
     this.threadId = ask.start(this.#name, program);
-    if (this.threadId === 0) throw new Error("The host of this program starts no threads");
+    if (this.threadId === 0) {
+      ask.release(this.#name);
+      throw new Error("The host of this program starts no thread");
+    }
     this.#inbox = new Inbox(record, WORD.fromThread);
     this.#inbox.deliver = (value) => this.emit("message", value);
     this.#inbox.emptied = () => this.#lookForEnd(record);
@@ -50,18 +67,18 @@ class Worker extends Emitter {
   }
 
   #lookForEnd(record: Int32Array): void {
-    const ended = Atomics.load(record, WORD.ended);
-    if (ended === 0 || this.#record === undefined) return;
+    const end = Atomics.load(record, WORD.ended);
+    if (end === 0 || this.#record === undefined) return;
     const error = Atomics.load(record, WORD.error);
-    const exitCode = ended - 1;
+    const exitCode = end - 1;
     this.#inbox.close();
+    ended.push(record);
     this.#record = undefined;
     this.threadId = -1;
     this.#end(exitCode);
     try {
       if (error) this.emit("error", errorOfThread(error));
     } finally {
-      ask.release(this.#name);
       this.emit("exit", exitCode);
     }
   }

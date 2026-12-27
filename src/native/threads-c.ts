@@ -6,7 +6,12 @@
 
 import { readCustomSections } from "../emit/wasm-sections.js";
 import { WORD } from "../runtime/platform/shared-bytes/shared-words.js";
-import { THREAD_PLACES, THREAD_PROGRAM_SECTION, THREAD_QUESTION } from "../shared/contracts/thread-host.js";
+import {
+  MOST_THREADS,
+  THREAD_PLACES,
+  THREAD_PROGRAM_SECTION,
+  THREAD_QUESTION,
+} from "../shared/contracts/thread-host.js";
 import { moduleToLlvm } from "./module-to-llvm.js";
 import { SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 
@@ -37,9 +42,9 @@ void ${SHARED_BYTES_PREFIX}stop(u32 record);
 u32 ${SHARED_BYTES_PREFIX}notify(u32 address, double most);
 
 /* What all processes know of each other. Only who holds the lock of the shared bytes reads or changes it. */
-enum { MOST_THREADS = 4096 };
+/* A row is free without a pid; a pid of -1 is that of a thread that was killed with its parent and may have waiters. */
 typedef struct { pid_t pid, parent; u32 record; } thread;
-typedef struct { u32 started; thread threads[MOST_THREADS]; } cluster;
+typedef struct { u32 started, rows; thread threads[${MOST_THREADS}]; } cluster;
 static cluster *all;
 __attribute__((constructor)) static void threads_reserve(void) {
   all = mmap(0, sizeof *all, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
@@ -49,6 +54,7 @@ __attribute__((constructor)) static void threads_reserve(void) {
 static const program *const *own_programs = js2_programs;
 static u32 own_record, own_number;
 static struct { u8 *text; size_t length; } own_error;
+#define EACH_THREAD(one) for (thread *one = all->threads; one < all->threads + all->rows; one++)
 
 static u32 *shared_word(u32 address) { return (u32 *)(js2_shared_memories[0]->base + address); }
 static void lock(void) {
@@ -78,47 +84,73 @@ static u32 shared_text(const u8 *text, size_t length) {
   return block;
 }
 
-/* Tells who started the thread how it ended, unless it knows. */
+/* Tells who started the thread how it ended, unless it knows. No error is a null pointer. */
 static void note_end(u32 record, u32 code, const u8 *error, size_t length) {
   ${SHARED_BYTES_PREFIX}stop(record);
   /* From here on it is the host that calls them, which nobody stops. */
   if (record == own_record) ${SHARED_BYTES_PREFIX}begin(0);
-  if (__atomic_load_n(shared_word(record + AT_ended), __ATOMIC_SEQ_CST)) return;
-  if (length) __atomic_store_n(shared_word(record + AT_error), shared_text(error, length), __ATOMIC_SEQ_CST);
   u32 none = 0;
-  __atomic_compare_exchange_n(shared_word(record + AT_ended), &none, code + 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  if (!__atomic_load_n(shared_word(record + AT_ended), __ATOMIC_SEQ_CST)) {
+    if (error) __atomic_store_n(shared_word(record + AT_error), shared_text(error, length), __ATOMIC_SEQ_CST);
+    __atomic_compare_exchange_n(shared_word(record + AT_ended), &none, code + 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  }
+  /* It may have been killed before it could say so. */
   none = 0;
   __atomic_compare_exchange_n(shared_word(record + AT_fromThread), &none, 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
   ${SHARED_BYTES_PREFIX}notify(record + AT_fromThread, 1);
+  __atomic_store_n(shared_word(record + AT_left), 1, __ATOMIC_SEQ_CST);
 }
 
 /* Who is killed holds no lock, because this process does. */
 static int kill_started_by(pid_t parent) {
   int killed = 0;
-  for (thread *one = all->threads; one < all->threads + MOST_THREADS; one++) {
-    if (!one->pid || one->parent != parent) continue;
+  EACH_THREAD(one) {
+    if (one->pid <= 0 || one->parent != parent) continue;
     pid_t pid = one->pid;
     kill(pid, SIGKILL);
-    one->pid = 0;
+    if (parent == getpid()) {
+      waitpid(pid, 0, 0);
+      children--;
+    }
+    one->pid = -1;
     kill_started_by(pid);
     killed = 1;
   }
   return killed;
 }
+/* Ends the threads that this one started, those that they started, and so on. */
 static void end_started_by(pid_t parent) {
-  /* Only a parent can wait for the end of a process, and until then it could take the lock. */
-  if (kill_started_by(parent)) nanosleep(&(struct timespec){.tv_nsec = 1000000}, 0);
+  lock();
+  /* Only a parent can wait for the end of a process, and until then that could take the lock. */
+  if (kill_started_by(parent)) usleep(1000);
+  unlock();
+  EACH_THREAD(one) {
+    lock();
+    u32 record = 0;
+    if (one->pid == -1) {
+      record = one->record;
+      one->pid = 0;
+    }
+    unlock();
+    if (record) ${SHARED_BYTES_PREFIX}stop(record);
+  }
 }
 __attribute__((destructor)) static void end_others(void) {
-  lock();
-  end_started_by(getpid());
-  unlock();
-  for (; children > 0; children--) waitpid(-1, 0, 0);
+  if (children) end_started_by(getpid());
+}
+static int program_ended(u32 code, const char *reason) {
+  (void)code;
+  (void)reason;
+  end_others();
+  return 0;
 }
 
-static thread *thread_of(pid_t pid, u32 record) {
-  for (thread *one = all->threads; one < all->threads + MOST_THREADS; one++)
-    if (one->pid && one->parent == getpid() && (one->pid == pid || one->record == record)) return one;
+static thread *child_by_pid(pid_t pid) {
+  EACH_THREAD(one) if (one->pid == pid) return one;
+  return 0;
+}
+static thread *child_by_record(u32 record) {
+  EACH_THREAD(one) if (one->pid > 0 && one->parent == getpid() && one->record == record) return one;
   return 0;
 }
 static void on_child(int number) { (void)number; child_ended = 1; }
@@ -127,37 +159,50 @@ static void look_after_children(void) {
   int status;
   for (pid_t pid; (pid = waitpid(-1, &status, WNOHANG)) > 0;) {
     lock();
-    thread *ended = thread_of(pid, 0);
+    thread *ended = child_by_pid(pid);
     u32 record = ended ? ended->record : 0;
     if (ended) ended->pid = 0;
-    end_started_by(pid);
     unlock();
-    if (!ended) continue;
+    end_started_by(pid);
     children--;
     if (record) note_end(record, WIFEXITED(status) ? (u32)WEXITSTATUS(status) : 1, 0, 0);
   }
 }
 static void terminate(u32 record, u32 code) {
   lock();
-  thread *one = thread_of(0, record);
+  thread *one = child_by_record(record);
+  pid_t pid = one ? one->pid : 0;
   if (one) {
-    pid_t pid = one->pid;
     kill(pid, SIGKILL);
     waitpid(pid, 0, 0);
     one->pid = 0;
-    end_started_by(pid);
     children--;
   }
   unlock();
-  if (one) note_end(record, code, 0, 0);
+  if (!one) return;
+  end_started_by(pid);
+  note_end(record, code, 0, 0);
+}
+/* The program is about to use the block for something else. */
+static void release(u32 block) {
+  if (children) {
+    lock();
+    thread *one = child_by_record(block);
+    if (one) one->record = 0;
+    unlock();
+  }
+  ${SHARED_BYTES_PREFIX}release(block);
 }
 
-static void thread_ended(u32 code, const char *reason) {
+static int thread_ended(u32 code, const char *reason) {
   when_ended = 0;
   end_others();
-  if (reason) js2_keep_error("RuntimeError: ", 14), js2_keep_error(reason, strlen(reason));
-  while (own_error.length && own_error.text[own_error.length - 1] == '\n') own_error.length--;
+  if (reason) {
+    js2_keep_error("RuntimeError: ", 14);
+    js2_keep_error(reason, strlen(reason));
+  } else if (own_error.length) own_error.length--; /* Its report is a line. */
   note_end(own_record, code, own_error.text, own_error.length);
+  return 1;
 }
 void js2_keep_error(const void *text, size_t length) {
   u8 *longer = realloc(own_error.text, own_error.length + length);
@@ -174,7 +219,6 @@ __attribute__((noreturn)) static void run_thread(pid_t parent, u32 record, const
   if (getppid() != parent) _exit(1);
   children = 0;
   own_record = record;
-  own_error.length = 0;
   when_ended = thread_ended;
   ${SHARED_BYTES_PREFIX}begin(record);
   for (u32 i = 0; i < own_memory_count; i++) munmap(own_memories[i]->base, RESERVED);
@@ -186,21 +230,20 @@ __attribute__((noreturn)) static void run_thread(pid_t parent, u32 record, const
 }
 static u32 start_thread(u32 record, u32 index) {
   signal(SIGCHLD, on_child);
+  if (!when_ended) when_ended = program_ended;
   pid_t parent = getpid();
   lock();
   thread *one = all->threads;
-  while (one < all->threads + MOST_THREADS && one->pid) one++;
+  while (one < all->threads + ${MOST_THREADS} && one->pid) one++;
   u32 number = all->started + 1;
-  /* The record is free again, so the one that had it has said how it ended. */
-  thread *former = thread_of(0, record);
-  if (former) former->record = 0;
-  pid_t pid = one < all->threads + MOST_THREADS ? fork() : -1;
+  pid_t pid = one < all->threads + ${MOST_THREADS} ? fork() : -1;
   if (!pid) {
     own_number = number;
     run_thread(parent, record, own_programs[index]);
   }
   if (pid > 0) {
     *one = (thread){pid, parent, record};
+    if (one == all->threads + all->rows) all->rows++;
     all->started = number;
     children++;
   }
@@ -214,7 +257,7 @@ double js2_ask_threads(double question, double number, double value) {
     case ASK_number: return own_number;
     case ASK_start: return start_thread(record, (u32)value);
     case ASK_end: terminate(record, (u32)value); return 0;
-    case ASK_release: ${SHARED_BYTES_PREFIX}release(record); return 0;
+    case ASK_release: release(record); return 0;
     default: return 0;
   }
 }

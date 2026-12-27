@@ -5,7 +5,7 @@
  */
 import type { LibraryImage } from "../compiler/library-image.js";
 import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
-import { threadedSource, withPrograms } from "../compiler/worker-programs.js";
+import { threadedProgram, withPrograms } from "../compiler/worker-programs.js";
 import type { CompileResult } from "../index.js";
 import type { BuildPreference } from "../shared/contracts/build-preference.js";
 import { printedText, thrownKinds, thrownText } from "../shared/contracts/native-output.js";
@@ -66,7 +66,7 @@ const UNSUPPORTED = "js2: not supported yet: ";
 export function compileProgram(
   files: ProgramFiles,
   { module, libraries, images, prefer }: Omit<RunRequest, "file">,
-  { asksHost = false } = {},
+  { asksHost = false, isThread = false } = {},
 ): Promise<CompileResult> {
   const options: Test262CompileOptions = {
     wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -77,14 +77,14 @@ export function compileProgram(
     enforceJsEarlyErrors: true,
     deferTopLevelInit: true,
     exceptionKindExport: true,
-    hostServices: asksHost,
+    ...(isThread ? { environment: "wasi", isThread } : { hostServices: asksHost }),
     emitWat: false,
     moduleGoal: module,
     inferModuleStrictArguments: module,
     scriptGoal: !module,
     importableModules: files.importable,
     realmLibraries: libraries,
-    libraryImages: prefer === "quick-build" ? images : undefined,
+    libraryImages: prefer === "quick-build" && !isThread ? images : undefined,
     prefer,
   };
   return files.linksModules
@@ -130,26 +130,21 @@ function uncaught(error: unknown, program: BuiltProgram, exports: Exports): stri
 export const buildProgram = (request: RunRequest): Promise<Build> =>
   buildFiles(readProgramFiles(request.file), request);
 
-/** Builds the program of `files` with those that it starts on other threads. */
-async function buildFiles(files: ProgramFiles, request: RunRequest): Promise<Build> {
-  const threaded = threadedSource(files.linked);
-  const programs: Uint8Array[] = [];
-  for (const text of threaded?.texts ?? []) {
-    const build = await buildFiles(loneScript(text), { ...request, module: false });
-    if ("failure" in build) return build;
-    programs.push(build.binary);
-  }
-  const result = threaded
-    ? await compileProgram(
-        { ...files, linked: threaded.files },
-        { ...request, libraries: [...request.libraries, threaded.library] },
-        { asksHost: true },
-      )
-    : await compileProgram(files, request);
+/** Builds the program of `files` with those that it starts on other threads, which are commands. */
+async function buildFiles(files: ProgramFiles, request: RunRequest, within: readonly string[] = []): Promise<Build> {
+  const threaded = await threadedProgram(files.linked, within, (text, inner) =>
+    buildFiles(loneScript(text), { ...request, module: false }, inner),
+  );
+  const result = await compileProgram(
+    { ...files, linked: threaded?.files ?? files.linked },
+    { ...request, libraries: [...request.libraries, ...(threaded ? [threaded.library] : [])] },
+    { asksHost: threaded !== undefined, isThread: within.length > 0 },
+  );
   const failure = compileFailure(result);
   if (failure !== undefined) return { failure };
+  const programs = threaded?.programs.map(({ binary }) => binary);
   return {
-    binary: threaded ? withPrograms(result.binary, programs) : result.binary,
+    binary: programs ? withPrograms(result.binary, programs) : result.binary,
     abortSites: (requiredPreparedAbortSites(result) ?? []).map(({ detail }) => ({ detail })),
     abortBodies: (requiredPreparedAbortBodies(result) ?? []).map(({ name, detail }) => ({ name, detail })),
   };
@@ -190,7 +185,7 @@ export async function runProgram(
   step("__module_init");
   step("__drain_microtasks");
   out(printedText(exports));
-  threads?.end(exitCode);
+  threads?.end({ exitCode });
   if (request.times) {
     const [compiling, running] = [compiled - start, performance.now() - compiled].map((ms) => ms.toFixed(1));
     err(`js2: compiled in ${compiling} ms, ran in ${running} ms\n`);

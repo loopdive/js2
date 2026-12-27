@@ -45,13 +45,10 @@ COLD void write_error(const char *text) {
   }
 }
 static const char *const trap_reasons[] = {TRAP_REASONS};
-/* (#10123) What a thread does before it ends early, with the reason if that is an error. */
-static void (*when_ended)(u32 code, const char *reason);
+/* (#10123) What a program with threads does before it ends early. Whether it told somebody the reason, if there is one. */
+static int (*when_ended)(u32 code, const char *reason);
 COLD __attribute__((noreturn)) void trap(const char *reason) {
-  if (when_ended) {
-    when_ended(134, reason);
-    _exit(134);
-  }
+  if (when_ended && when_ended(134, reason)) _exit(134);
   write_error("js2: the program stopped: ");
   write_error(reason);
   write_error("\n");

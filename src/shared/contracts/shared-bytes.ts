@@ -51,7 +51,7 @@ export const SHARED_BYTES = {
   isWoken: { params: ["i32"], results: ["i32"] },
   /** `(waiter) -> woken`: takes it out of the list if it still is there, and forgets it. */
   leave: { params: ["i32"], results: ["i32"] },
-  /** `(thread)`: this instance is that of the thread with that record, a block of zeroes. Before any other call. */
+  /** `(thread)`: this instance is that of the thread with that record, a block of zeroes; 0: that of nobody. */
   begin: { params: ["i32"], results: [] },
   /** `(thread)`: takes its waiters out of the list. The thread stops at its next call of a function that changes a list. */
   stop: { params: ["i32"], results: [] },

@@ -34,15 +34,16 @@ starts them holds them. What starts a thread is the host, through one import, `j
   its parent may be asleep.
 - **Errors**: a command that is a thread (`isThread`) writes what ends it to a stream of its own, which its host hands to
   the parent. Before a thread sleeps in the shared memory it prints what it has.
-- **A thread that is ended anywhere** must not leave the lock of the shared memory taken. In Node a stopped thread ends at the
-  next lock it takes. A native host holds the lock itself while it kills a process.
+- **A thread that is ended anywhere** must not leave the lock of the shared memory taken. In Node it is stopped first, with
+  those that it started, and ends at the next lock it takes. A native host holds the lock itself while it kills a process.
+- **A record is used again** only once its host has set `left`: until then a thread that ends may still touch it.
 
 ### Acceptance criteria
 
 - `tests/fixtures/worker-messages.cjs` (30 kinds of messages, errors of `postMessage`, transfer, shared buffers, `terminate`,
   workers in workers) prints on linear memory what it prints in Node; a failing and an endless worker do so on WasmGC and native.
 - The tests of test262 that start agents pass with agents written on top of `Worker` (#10124).
-- Programs without `node:worker_threads` keep their bytes.
+- Programs without `node:worker_threads` keep their bytes, but for the text of the library behind `structuredClone`.
 - Quality: one place for each rule of structured cloning, one library for all targets, no host knowledge in it.
 
 ### Left for later

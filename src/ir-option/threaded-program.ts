@@ -3,9 +3,8 @@
  * (#10123) A command that starts others on threads of their own: each of them is compiled by itself, and the finished
  * module of the command holds them (`compiler/worker-programs.ts`).
  */
-import { failResult } from "../compiler/output.js";
 import type { SourceSupply } from "../compiler/realm-library-supply.js";
-import { threadedSource, withPrograms } from "../compiler/worker-programs.js";
+import { threadedProgram, withPrograms } from "../compiler/worker-programs.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isWasiCommand } from "../target-profile.js";
 import type { IrPathProgram } from "./compile.js";
@@ -27,32 +26,48 @@ export async function compileWithThreads(
   given: IrPathProgram,
   options: CompileOptions,
   compileOne: CompileOne,
-  isThread = false,
+  within: readonly string[] = [],
 ): Promise<CompileResult> {
-  const threaded = isWasiCommand(options) ? threadedSource(given.files) : undefined;
-  if (!threaded) return compileOne(given, options, { isThread });
-  const programs: Uint8Array[] = [];
-  const warnings: CompileError[] = threaded.unknown.map((place) => ({
-    ...place,
-    message: "js2 cannot tell which program this Worker runs, so starting it throws. Give it a constant text.",
-    severity: "warning",
-  }));
-  for (const text of threaded.texts) {
+  const isThread = within.length > 0;
+  if (!isWasiCommand(options)) return compileOne(given, options, { isThread });
+  const warnings: CompileError[] = [];
+  const threaded = await threadedProgram<CompileResult>(given.files, within, async (text, inner) => {
     const program = { files: { [ENTRY]: text }, entry: ENTRY };
-    const { fileName: _, ...own } = options;
-    const result = await compileWithThreads(program, own, compileOne, true);
+    const result = await compileWithThreads(program, { ...options, fileName: undefined }, compileOne, inner);
     // Its lines are those of the text, whose place in the program is not known here.
-    const rows = result.errors.map((row) => ({ ...row, message: `In the program of a Worker: ${row.message}` }));
-    if (!result.success) return failResult(rows);
+    const rows = result.errors.map(
+      (row): CompileError => ({ ...row, message: `In the program of a Worker: ${row.message}`, severity: "warning" }),
+    );
     warnings.push(...rows);
-    programs.push(result.binary);
-  }
-  const { library } = threaded;
-  const result = await compileOne({ ...given, files: threaded.files }, options, { library, isThread });
+    return result.success ? result : { failure: rows[0]?.message ?? "The program of a Worker does not compile" };
+  });
+  if (!threaded) return compileOne(given, options, { isThread });
+  const { files, library, programs, unknown } = threaded;
+  for (const place of unknown)
+    warnings.push({
+      ...place,
+      message: "js2 cannot tell which program this Worker runs, so starting it throws. Give it a constant text.",
+      severity: "warning",
+    });
+  const result = await compileOne({ ...given, files }, options, { library, isThread });
   if (!result.success) return result;
+  const { linear } = result;
   return {
     ...result,
-    binary: withPrograms(result.binary, programs),
+    binary: withPrograms(
+      result.binary,
+      programs.map(({ binary }) => binary),
+    ),
+    // Whoever asks for the linear module beside the other gets one of each program.
+    ...(linear && {
+      linear: {
+        ...linear,
+        binary: withPrograms(
+          linear.binary,
+          programs.map((program) => program.linear!.binary),
+        ),
+      },
+    }),
     errors: [...result.errors, ...warnings],
   };
 }
