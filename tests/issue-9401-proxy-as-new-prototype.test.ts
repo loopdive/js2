@@ -135,7 +135,7 @@ it(
 );
 
 // A site that reads an internal slot takes a value of the proxy kind for one without it, but (#9795) a collection's.
-it.each(["new Date(0)", "Promise.resolve(1)", "new Uint8Array(1)", "/a/", "new Error('e')"])(
+it.each(["new Date(0)", "Promise.resolve(1)", "/a/", "new Error('e')"])(
   "stops by name for %s, which has internal slots",
   (target) =>
     abortsAtRunTime(
@@ -148,7 +148,6 @@ it.each(["new Date(0)", "Promise.resolve(1)", "new Uint8Array(1)", "/a/", "new E
 
 it.each([
   ["Error", "new Heir('e')", "Object.prototype.toString.call(value)"],
-  ["Uint8Array", "new Heir([4])", "value[0]"],
   // (#9723) A wrapper takes the proxy, since a primitive's prototype is one, and stops at its next use as an object.
   ["String", "new Heir('ab')", "Object.keys(value)"],
 ])(

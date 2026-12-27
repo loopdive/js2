@@ -25,7 +25,7 @@ import {
   toPropertyKey,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
-import { withProxies } from "./proxy-dispatch.js";
+import { byLinkHolder, withProxies } from "./proxy-dispatch.js";
 import { ordinarySetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { notConstructor, whereConstructor } from "./dynamic-function-operations.js";
 import { withArgumentList } from "./dynamic-function-methods.js";
@@ -301,7 +301,7 @@ export const REFLECT_ALGORITHMS: Readonly<Record<NativeReflectMethod, Algorithm>
       boxedBoolean(
         b,
         instr,
-        withProxies(
+        byLinkHolder(
           b,
           instr,
           target,

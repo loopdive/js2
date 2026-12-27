@@ -249,7 +249,7 @@ export class Names {
   }
 
   #key(symbol: ts.Symbol): object {
-    return symbol.valueDeclaration ? this.flow.contexts.copy(symbol, symbol.valueDeclaration) : symbol;
+    return symbol.valueDeclaration ? this.flow.contexts.copyOfVariable(symbol, symbol.valueDeclaration) : symbol;
   }
 
   #start(symbol: ts.Symbol, value: Known): void {

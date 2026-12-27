@@ -9,9 +9,12 @@ import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import { outermostTransparent } from "../../shared/transparent-expressions.js";
 import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
-import { REALM_CODE_STOP } from "../program/dynamic-realm-code.js";
+import { FUNCTION_PARENT, REALM_CODE, REALM_CODE_STOP } from "../program/dynamic-realm-code.js";
 import { ts } from "../../ts-api.js";
 import { freeNames, type ScriptNames } from "./realm-script-names.js";
+
+/** The stop in the program's own realm, which made this function: in another one a new function has another parent. */
+const STOP_AT_HOME = `if (${FUNCTION_PARENT}(${REALM_CODE}) === ${FUNCTION_PARENT}(() => 0)) ${REALM_CODE_STOP};`;
 
 /** The declarations of plain names. */
 type PlainVar = ts.VariableDeclaration & { readonly name: ts.Identifier };
@@ -47,6 +50,8 @@ export function evalCode(
   const names = free.filter((name) => !own.includes(name) && !lexicals.includes(name.text));
   const scope = scopeOf(bound, file, names);
   if (!scope) return undefined;
+  // §16.1.7 step 3: at home none may meet a `let` of the Script.
+  const meetsLexical = [...functions, ...vars].some(({ name }) => bound.lexical.has(name.text));
   const hoisted = vars.map(({ name: { text: name } }) => {
     const isAbsent = `if (!(${JSON.stringify(name)} in this))`;
     // It stays absent where the global object is not extensible.
@@ -69,7 +74,12 @@ export function evalCode(
   const isScripts = !declares && lexicals.length > 0;
   const met = isScripts ? lexicals.map((name) => `if (${JSON.stringify(name)} in this) ${REALM_CODE_STOP};`) : [];
   const value = answers ? `return ${run.pop()}` : "return void 0;";
-  const code = [...met, ...hoisted, scope.around([...made, ...run, value].join(" "))].join(" ");
+  const code = [
+    ...(meetsLexical ? [STOP_AT_HOME] : []),
+    ...met,
+    ...hoisted,
+    scope.around([...made, ...run, value].join(" ")),
+  ].join(" ");
   return { code, once: isScripts || own.length > 0 };
 }
 
@@ -116,9 +126,9 @@ function evalParts(file: ts.SourceFile): EvalParts | undefined {
 function mayDeclare(bound: ScriptNames, { functions, vars }: EvalParts): boolean {
   const made = functions.map(({ name }) => name.text);
   return (
-    // None may meet a lexical binding of the Script, and `in` would find what the global object inherits.
+    // `in` would find what the global object inherits.
     [...made, ...vars.map(({ name }) => name.text)].every(
-      (name) => !bound.lexical.has(name) && !bound.inherited.has(name) && !(name in Object.prototype),
+      (name) => !bound.inherited.has(name) && !(name in Object.prototype),
     ) &&
     // A function gives a built-in's property other attributes, and only the last of a name is made.
     !made.some(realmOwnsGlobal) &&

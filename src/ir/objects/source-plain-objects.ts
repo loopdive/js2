@@ -447,6 +447,24 @@ function namesLengthOption(node: ts.Node): boolean {
   return !ts.isPropertyAccessExpression(access) || access.name !== node || isStoreTarget(access);
 }
 
+/** (#9757) Whether `node` is a text that is not composed, or holds a mark that may join one (`spellsDecomposed`). */
+const spellsDecomposedText = (node: ts.Node): boolean =>
+  (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) &&
+  (/\p{M}/u.test(node.text) || node.text !== node.text.normalize());
+
+/** The facts that one spelling anywhere in the source settles. */
+function spelledFacts() {
+  let resizableBuffers = false;
+  let spellsDecomposed = false;
+  return {
+    visit: (node: ts.Node): void => {
+      resizableBuffers ||= namesLengthOption(node);
+      spellsDecomposed ||= spellsDecomposedText(node);
+    },
+    facts: () => ({ resizableBuffers, spellsDecomposed }),
+  };
+}
+
 const isIterationKind = (name: string): boolean => ITERATION_KINDS.some((kind) => kind === name);
 
 /** What `programObjects` reads of the program's lane, each documented there. */
@@ -540,6 +558,14 @@ const foldedTagNameTest =
 const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIPTOR_READ || name === DESCRIPTORS_READ;
 /** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
 const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
+
+/** The values a program that holds Object.prototype may take from it with no text that names them there. */
+function reserveRootValues(values: Set<string>, callsObject: boolean, listsOwnKeys: boolean): void {
+  // (#8249) A with call resolves the callee as a value, and `Object.prototype.constructor` is `Object`.
+  if (callsObject) values.add("Object");
+  // (#9856) A copy of all own keys to another object calls the setter of `__proto__`.
+  if (listsOwnKeys) values.add(PROTO_KEY);
+}
 
 /** (#8370, #8507, #8651) The statics of `Object` that walk a list of own keys without answering it. */
 const OWN_KEY_WALKS: ReadonlySet<string | undefined> = new Set(["assign", "entries", DESCRIPTORS_READ, "values"]);
@@ -749,7 +775,7 @@ export function programObjects(
   const methodValues = new Set<string>();
   const borrowsForString = () => borrowsArrayMethodForString(sourceFiles, lane.iteratesAsString);
   let computedRead = false;
-  let resizableBuffers = false;
+  const spelled = spelledFacts();
   const identifiers = new Set<string>();
   let globalObject = false;
   let argumentsObjects = false;
@@ -794,7 +820,7 @@ export function programObjects(
   const madeFunctions: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
-    resizableBuffers ||= namesLengthOption(node);
+    spelled.visit(node);
     if (ts.isIdentifier(node)) identifiers.add(node.text);
     argumentsObjects ||= materializesStableArguments(
       node,
@@ -856,7 +882,7 @@ export function programObjects(
     if (spreadCall || makesRealmArray(objectStatic)) realmFamilies.add("array");
     rootless ||= objectStatic === "groupBy" || isImportMeta(node);
     copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
-    listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
+    listsOwnKeys ||= objectStatic === DESCRIPTORS_READ;
     deletes ||= ts.isDeleteExpression(node);
     for (const family of familiesReached(node)) realmFamilies.add(family);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
@@ -908,6 +934,7 @@ export function programObjects(
   const passed = handsOnConstructor ? spelledConstructors(sourceFiles, ({ family }) => realmFamilies.has(family)) : [];
   for (const { name } of [...globalConstructors, ...passed]) methodValues.add(name);
   iterates ||= passed.some(iteratesArgument);
+  listsOwnKeys ||= staticValues.has(DESCRIPTORS_READ);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   for (const name of unspelledBuiltinNames(sourceFiles, listsOwnKeys, realmFamilies.has("collection"))) {
     methodNames.note(name);
@@ -919,8 +946,7 @@ export function programObjects(
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws. (#8995) A `super(…)`
   // tests whether the parent is `Object`, which holds the root and the conversions that objects inherit from it.
-  const namesProto = methods.reads(PROTO_KEY);
-  if (rootless || derivedClasses || namesProto) realmFamilies.add("object");
+  if (rootless || derivedClasses || methods.reads(PROTO_KEY)) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
@@ -936,10 +962,8 @@ export function programObjects(
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
   functions ||= parsesJson || holdsDisposableStacks(realmFamilies);
   reserveIteratorDisposers(realmFamilies, symbolKeys, methodValues);
-  // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
-  // can also yield Object without an explicit escape of the global identifier.
-  if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
-    methodValues.add("Object");
+  const callsObject = readsObjectValue || memberNames.has("constructor") || withEnvironment;
+  if (realmFamilies.has("object")) reserveRootValues(methodValues, callsObject, listsOwnKeys);
   // (#9202) A list's or a parameter's constructors take the same arguments, which may be a message where one iterates.
   iteratesString ||= [...newTargets.unnamed()].some(iteratesArgument);
   // (#8983) Reserved first, for its `next` read as a value.
@@ -989,7 +1013,7 @@ export function programObjects(
       iteratorKey,
       delegatesYield,
       ...iterators,
-      resizableBuffers,
+      ...spelled.facts(),
       immutableBuffers: IMMUTABLE_BUFFER_METHODS.some((name) => identifiers.has(name) || methodValues.has(name)),
       derivedClasses,
       readsDescriptors,
@@ -1020,7 +1044,8 @@ export function programObjects(
     deletes,
     createsFromPrototype,
     // A key built at run time names it too, where an object that has it can be read by one.
-    setsPrototypeOf: setsPrototypeOf || namesProto || (computedRead && (escapes || realmFamilies.has("reflect"))),
+    setsPrototypeOf:
+      setsPrototypeOf || methodValues.has(PROTO_KEY) || (computedRead && (escapes || realmFamilies.has("reflect"))),
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
 }

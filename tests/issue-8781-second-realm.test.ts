@@ -192,7 +192,7 @@ out = hit + "," + a.length;`,
         "native-realm:builtins:unmodelled:realm-1",
       ]);
       // A text that is known only at run time.
-      expect(await stopOf(`${OTHER}for (var i = 0; i < 2; i++) other.eval("1 + " + i);`)).toEqual([
+      expect(await stopOf(`${OTHER}other.eval("1 + " + Math.random());`)).toEqual([
         "__js_value_unsupported_at",
         "__realm_builtin_caller:realm-1",
       ]);
@@ -203,8 +203,8 @@ out = hit + "," + a.length;`,
   it(
     "keeps the Script's declarations off a copy's global object, which lists its own names",
     async () => {
-      // A fresh realm's global object has no enumerable property (§19). Not node's answer: in a worker started with
-      // `--expose-gc` each context has an enumerable `gc`.
+      // The only enumerable property of a fresh realm's global object is the host's `$262` (§19, #9762). Not node's
+      // answer: in a worker started with `--expose-gc` each context has an enumerable `gc`.
       await agreesWithNode(
         `${PRELUDE}\n${OTHER}var names = [];\nfor (var k in other) names.push(k);\nout = Object.keys(other).join() + ";" + names.join();
 var own = other.Object.getOwnPropertyNames(other);
@@ -216,7 +216,7 @@ Object.preventExtensions(other);
 out += ";" + [other.last, Object.isExtensible(other), Object.isExtensible(globalThis)].join();`,
         true,
         runnerOptions(),
-        () => ";;true,true,true,true;1,false,true",
+        () => "$262;$262;true,true,true,true;1,false,true",
       );
     },
     SLOW,

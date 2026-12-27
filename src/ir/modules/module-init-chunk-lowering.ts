@@ -17,7 +17,7 @@ import { ts } from "../../ts-api.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { IR_DYN_ASYNC_OUTCOME } from "../../shared/contracts/async-function-helper.js";
 import { completesWithUndefined } from "../eval/eval-completion.js";
-import { throwRealmError } from "../functions/function-object-lowering.js";
+import { throwRealmError } from "../realm/realm-intrinsics.js";
 import { IrFunctionBuilder } from "../builder.js";
 import {
   emitFunctionDeclarationValues,

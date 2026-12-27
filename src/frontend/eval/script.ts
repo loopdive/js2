@@ -120,6 +120,10 @@ export function parseSloppyScript(text: string): ts.SourceFile | undefined {
   return sloppyScriptHasStaticSyntaxError(sourceFile) || hasScriptOnlyEarlyError(sourceFile) ? undefined : sourceFile;
 }
 
+/** "error" where `text` certainly has a static SyntaxError, else its {@link parseSloppyScript}. */
+export const sloppyScriptOrError = (text: string): ts.SourceFile | "error" | undefined =>
+  sloppyScriptCertainlyThrows(parseEvalSource(text, false, false).sourceFile) ? "error" : parseSloppyScript(text);
+
 /** `async`: undefined at the top level, else whether the nearest enclosing function is async. */
 function scriptOnlyEarlyError(node: ts.Node, async: boolean | undefined): boolean {
   if ((ts.isReturnStatement(node) && async === undefined) || (ts.isAwaitExpression(node) && async !== true))
