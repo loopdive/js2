@@ -59,7 +59,7 @@ import {
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
-import { numbersInTurn } from "./arrays/place-loops.js";
+import { elementsInTurn, numbersInTurn } from "./arrays/place-loops.js";
 import { lowerSizedVector } from "./arrays/sized-vector-lowering.js";
 import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
 import { vectorNumberForUser } from "./dynamic/vector-number-uses.js";
@@ -4024,6 +4024,8 @@ function lowerProvenArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefi
   if (cx.resolver?.numberVectors?.isVector(expr)) return undefined;
   return cx.resolver?.sealedSites?.array(expr, cx.builder, {
     lower: (element) => lowerExpr(element, cx, irDynamic()),
+    value: (element) => lowerDynamicStoreOperand(element, cx),
+    callFunction: (callee, args) => functionObjects.callWithoutThis(cx.builder, callee, args),
     makeOrdinary: (length) =>
       cx.builder.emitDynConstruct(lowerExpr((expr as ts.NewExpression).expression, cx, irDynamic()), [length]),
   });
@@ -10839,6 +10841,12 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
     iterateAsync(cx.builder, iterableV, awaitIn(cx), ({ step, value }) => loop(value, { cond: step }));
     return;
   }
+  const proven = cx.resolver?.sealedSites?.elementsInTurn(stmt, cx.builder, iterableV);
+  if (proven) {
+    const { element, ...frame } = elementsInTurn(cx.builder, proven);
+    loop(element, frame);
+    return;
+  }
   // (#8109) Where a value may have a program's iterator, the loop runs the iteration's steps, which close it.
   if (cx.resolver?.iteratesByProtocol?.() === true) {
     iterateDynamic(cx.builder, iterableV, ({ step, value }) => loop(value, { cond: step }));
@@ -10846,21 +10854,11 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
   }
   const f64 = irVal({ kind: "f64" });
   const array = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [iterableV], irDynamic());
-  const indexSlot = cx.builder.declareSlot("__forof_i", { kind: "f64" });
-  cx.builder.emitSlotWrite(indexSlot, cx.builder.emitConst({ kind: "f64", value: 0 }, f64));
-  loop(() => dynamicIndexRead(cx.builder, array, cx.builder.emitSlotRead(indexSlot)), {
-    cond: () => {
-      const length = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_LENGTH_OF_ARRAY_LIKE), [array], f64);
-      return cx.builder.emitBinary("f64.lt", cx.builder.emitSlotRead(indexSlot), length, IR_BOOL);
-    },
-    update: () => {
-      const one = cx.builder.emitConst({ kind: "f64", value: 1 }, f64);
-      cx.builder.emitSlotWrite(
-        indexSlot,
-        cx.builder.emitBinary("f64.add", cx.builder.emitSlotRead(indexSlot), one, f64),
-      );
-    },
+  const { element, ...frame } = elementsInTurn(cx.builder, {
+    length: () => cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_LENGTH_OF_ARRAY_LIKE), [array], f64)!,
+    at: (index) => dynamicIndexRead(cx.builder, array, index),
   });
+  loop(element, frame);
 }
 
 /** (#9562) The loop over a number vector. */
