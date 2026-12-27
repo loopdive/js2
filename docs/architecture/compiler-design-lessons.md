@@ -1,5 +1,9 @@
 # What we can learn from general compiler design
 
+> Treat these as design proposals. On the [current IR path](../compiler.md#how-values-reach-memory),
+> TypeScript annotations alone cannot justify specialization. Prove the fact
+> from the program or guard it and preserve the general behaviour on failure.
+
 > A vendor-neutral synthesis of durable patterns from production language
 > runtimes, optimizing-compiler infrastructure, the SSA/IR literature, and
 > ahead-of-time source→bytecode compilers — distilled into recommendations

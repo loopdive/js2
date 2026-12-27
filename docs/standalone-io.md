@@ -1,6 +1,6 @@
 # Standalone I/O (STDIN / STDOUT / STDERR)
 
-When you compile with `--target wasi` (or `--standalone` with WASI imports),
+When you compile with `--target wasi`,
 the output is a pure-Wasm module with no JavaScript host. It talks to the
 outside world through WASI Preview 1 file descriptors. This page shows the
 idiomatic patterns for reading STDIN and writing STDOUT/STDERR, plus the command
@@ -165,13 +165,13 @@ and answers as the module does. How fast it is:
 
 ### The `node:fs` host variant (`--link node:fs`)
 
-If you compiled a `node:fs` host module instead of a pure WASI command (i.e. the
-source uses `readSync`/`writeSync` from `node:fs`), there are two ways to run it:
+For `readSync` and `writeSync`, choose how the host supplies I/O.
+The separate provider option requires the direct compiler.
 
 - **`--target wasi` alone** (no `--link`): the `node:fs` calls are lowered
   **inline** to WASI `fd_read`/`fd_write`, so the module is a self-contained WASI
   command — run it under any runtime in the table above.
-- **`--link node:fs`**: the module instead _imports_ a stable `node:fs`
+- **`--no-ir --target wasi --link node:fs`**: the module instead _imports_ a stable `node:fs`
   interface and must be linked against a provider before it runs — the
   [`node-fs.wat`](../examples/native-messaging/node-fs.wat) adapter (maps
   `node:fs` → WASI `fd_read`/`fd_write`), a native WASI host, or the real

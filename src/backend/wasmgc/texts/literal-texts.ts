@@ -1,0 +1,83 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8853) The strings among the globals of a finished module that are worth moving to a data segment.
+
+import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import type { Instr } from "../../../wasm/model/instructions.js";
+import type { GlobalDef } from "../../../wasm/model/module-records.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { importCount } from "../../../wasm/physical/validate-module.js";
+import type { StringForm } from "./text-reader.js";
+
+/** A shorter text takes about as many bytes to find as it has characters. */
+const SHORTEST_STORED = 65;
+/** Code reads a constant faster than it asks for a stored text, so one that code reads has to save more. */
+const SHORTEST_READ = 257;
+/** The code that reads stored texts takes about as many bytes as fewer characters save. */
+const FEWEST_UNITS = 512;
+
+/** Whether what `body[at]` pushes becomes the source text of a function, which nothing reads there. */
+export type KeepsText = (body: readonly Instr[], at: number) => boolean;
+
+export interface LiteralText {
+  readonly text: string;
+  readonly form: StringForm;
+}
+
+/** The globals whose string can move, by index. All of them make their strings alike. */
+export function literalTexts(module: PhysicalModuleStorage, keepsText: KeepsText): ReadonlyMap<number, LiteralText> {
+  const literals = new Map<number, LiteralText>();
+  const first = importCount(module, "global");
+  for (const [index, global] of module.globals.entries()) {
+    const literal = literalOf(global);
+    if (literal) literals.set(first + index, literal);
+  }
+  // Another constant or an export takes the string itself.
+  for (const { init } of module.globals)
+    walkInstructionDag(init, (instr) => void (instr.op === "global.get" && literals.delete(instr.index)));
+  for (const { desc } of module.exports) if (desc.kind === "global") literals.delete(desc.index);
+  for (const index of readGlobals(module, keepsText))
+    if ((literals.get(index)?.text.length ?? 0) < SHORTEST_READ) literals.delete(index);
+
+  const [shape] = [...literals.values()].map(formKey);
+  let units = 0;
+  for (const [index, literal] of literals)
+    if (formKey(literal) === shape) units += literal.text.length;
+    else literals.delete(index);
+  return units < FEWEST_UNITS ? new Map() : literals;
+}
+
+const formKey = ({ form }: LiteralText): string => JSON.stringify(form);
+
+/** The globals whose value code uses for more than the source text of a function. */
+function readGlobals({ functions }: PhysicalModuleStorage, keepsText: KeepsText): ReadonlySet<number> {
+  const read = new Set<number>();
+  const seen = new Set<readonly Instr[]>();
+  const visit = (body: readonly Instr[]): void => {
+    if (seen.has(body)) return;
+    seen.add(body);
+    for (const [at, instr] of body.entries()) {
+      if (instr.op === "global.get" && !keepsText(body, at)) read.add(instr.index);
+      walkChildren(instr, visit);
+    }
+  };
+  for (const { body } of functions) visit(body);
+  return read;
+}
+
+/** The initial value of a string's global: its length, offset, characters, the array of them, its hash, and the rest. */
+function literalOf({ init, mutable, type }: GlobalDef): LiteralText | undefined {
+  const [length, offset] = init;
+  if (mutable || (type.kind !== "ref" && type.kind !== "ref_null")) return undefined;
+  if (length?.op !== "i32.const" || length.value < SHORTEST_STORED) return undefined;
+  const array = init[2 + length.value];
+  const [hash, ...end] = init.slice(3 + length.value);
+  if (offset?.op !== "i32.const" || offset.value !== 0 || hash?.op !== "i32.const") return undefined;
+  if (array?.op !== "array.new_fixed" || array.length !== length.value) return undefined;
+  const units = init.slice(2, 2 + length.value).map((instr) => (instr.op === "i32.const" ? instr.value : -1));
+  if (units.some((unit) => unit < 0)) return undefined;
+  return {
+    text: units.map((unit) => String.fromCharCode(unit)).join(""),
+    form: { string: type.typeIdx, characters: array.typeIdx, end },
+  };
+}
