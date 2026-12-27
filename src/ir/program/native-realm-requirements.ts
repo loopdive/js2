@@ -414,6 +414,7 @@ const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.create-arguments",
   "js.object.create-array",
   "js.object.try-own-values",
+  "js.object.try-own-entries",
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.built-ins",
   "js.object.built-in-keys",

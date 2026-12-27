@@ -106,6 +106,20 @@ it("carries a ready edge across tail calls but a normal initializer return only 
     expect([x.guarded(), x.initRead(), x.during.value, x.guarded()]).toEqual([-1, 1, 0, 1]);
   }
 });
+it("keeps an unchanged block, and gives a shared one its own version where another fact holds", () => {
+  const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: empty, body });
+  const alone = block([n(1), { op: "drop" }]);
+  const shared: NeutralInstr[] = [n(2), { op: "drop" }];
+  const base = fixture();
+  base.exports.push({ name: "open", desc: { kind: "func", index: 5 } });
+  base.functions[5]!.body = [alone, block(shared), ...ensure, block(shared), ...compare];
+  const body = carryRealmState(base, realm).functions[5]!.body;
+  expect(body[0]).toBe(alone);
+  const versions = body.flatMap((op) => (op.op === "block" && op !== alone ? [op.body] : []));
+  expect(versions).toEqual([shared, shared]);
+  expect(versions[0]).toBe(shared);
+  expect(versions[1]).not.toBe(shared);
+});
 it("keeps failed retries and a trap leaving the state at one distinct from normal completion", () => {
   const failed = instance(carryRealmState(fixture([fail]), realm));
   expect(() => failed.initRead()).toThrow();
