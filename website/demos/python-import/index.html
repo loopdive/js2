@@ -16,7 +16,7 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="../../shared/demo.css" />
+    <link rel="stylesheet" href="../../public/shared/demo.css" />
   </head>
   <body>
     <site-nav
@@ -39,33 +39,7 @@
           TypeScript checks the calls against Python's type annotations. Numbers and strings pass over as they are,
           lists behave as copies, and an instance of a Python class stays the same object on both sides.
         </p>
-        <div id="program">Loading the program …</div>
-      </section>
-
-      <section>
-        <h2>Run it</h2>
-        <p>
-          Change the readings and the width of the smoothing. No readings at all make Python raise a
-          <code>ValueError</code>
-          that TypeScript catches. A width of 2.5 is no
-          <code>int</code>
-          and gives a
-          <code>TypeError</code>
-          before the smoothing starts.
-        </p>
-        <div class="actions">
-          <label>
-            Readings
-            <input id="readings" size="32" value="21.5, 22.1, 19.8, 24.0, 23.2" />
-          </label>
-          <label>
-            Width
-            <input id="width" type="number" step="any" value="3" />
-          </label>
-          <button id="run" class="run" type="button" disabled>Run</button>
-          <span id="run-status" class="facts" role="status"></span>
-        </div>
-        <pre id="output" aria-live="polite">–</pre>
+        <div id="program"></div>
       </section>
 
       <section>
@@ -139,7 +113,6 @@
       </p>
     </footer>
 
-    <script type="module" src="../../components/site-nav.js"></script>
     <script type="module" src="./page.js"></script>
   </body>
 </html>
