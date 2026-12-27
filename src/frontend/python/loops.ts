@@ -15,7 +15,7 @@ import { boxed } from "./objects/conversions.js";
 import { typedOr } from "./objects/fallback.js";
 import { iterator, next } from "./objects/operations.js";
 import { i32 } from "./objects/runtime.js";
-import { required } from "./optionals.js";
+import { required } from "./operands.js";
 import { setIterator } from "./sets.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isTupleValue } from "./tuples.js";
@@ -48,8 +48,8 @@ export const iterated = (iterable: Expression): Expression =>
 
 /** `value` as something with places or an iterator, if it can give values one after the other. */
 export function iterableOf(body: PythonBody, given: PythonValue, at: Node): PythonValue {
-  if (hasAny(given)) return askAny(body, "_iterate", [given], at);
   const value = required(body, given, "_none_not_iterable");
+  if (hasAny(value)) return askAny(body, "_iterate", [value], at);
   if (isTupleValue(value)) return listOfTuple(body, value, at);
   return dictIterator(body, value, at) ?? setIterator(body, value, at) ?? value;
 }

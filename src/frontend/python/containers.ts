@@ -13,8 +13,9 @@ import { isListValue, itemAt, setItemAt } from "./lists.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
+import { required } from "./operands.js";
 import { clampedInteger, shortInteger } from "./objects/integers.js";
-import { isOptionalValue, mapped, required, withoutNothing } from "./optionals.js";
+import { isOptionalValue, mapped, withoutNothing } from "./optionals.js";
 import { LISTS_MODULE } from "./library.js";
 import { adapted, eachArm, heldBy, isAny, isUnionValue } from "./unions.js";
 import { truth as truthOfObject, unpacked as partsOfObject } from "./objects/operations.js";
@@ -36,8 +37,8 @@ function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
 }
 
 export function lengthOf(body: PythonBody, given: PythonValue, at: Node): PythonValue {
-  if (hasAny(given)) return askAny(body, "_length", [given], at);
   const value = required(body, given, "_none_has_no_length");
+  if (hasAny(value)) return askAny(body, "_length", [value], at);
   const id = length(body, value) ?? refuse(`a value of type ${value.type} has no length`, at);
   return {
     type: "int",
@@ -84,8 +85,8 @@ export const indexType = (type: ValueType): ValueType | undefined => {
 };
 
 export function indexed(body: PythonBody, given: PythonValue, index: PythonValue, at: Node): PythonValue {
-  if (hasAny(given)) return askAny(body, "_item", [given, index], at);
   const of = required(body, given, "_none_not_subscriptable");
+  if (hasAny(of)) return askAny(body, "_item", [of, index], at);
   if (isDictValue(of)) return askDict(body, "_get", [of, keyFor(body, of, index, at)], at);
   if (isTupleValue(of)) return tupleElement(body, of, index, at);
   if (!isListValue(of) && of.type !== "str") refuse(`a value of type ${of.type} has no elements`, at);
@@ -103,7 +104,8 @@ function tupleElement(body: PythonBody, tuple: TupleValue, index: PythonValue, a
 /** The values of `count` targets that `value` is assigned to. */
 export function unpacked(body: PythonBody, given: PythonValue, count: number, at: Node): readonly PythonValue[] {
   if (given.type === OBJECT) return partsOfObject(body, given, count, at);
-  const value = hasAny(given) ? askAny(body, "_listed", [given], at) : required(body, given, "_none_not_unpacked");
+  const present = required(body, given, "_none_not_unpacked");
+  const value = hasAny(present) ? askAny(body, "_listed", [present], at) : present;
   const places = Array.from({ length: count }, (_, index) => index);
   if (isTupleValue(value)) {
     const { length } = value.type.elements;
@@ -132,11 +134,11 @@ export function sliced(
 ): PythonValue {
   const [start, stop, step] = bounds.map((bound) => bound && sliceBound(body, bound, at));
   const first = start ?? intConstant(body, 0);
-  if (hasAny(given)) {
-    if (step) refuse("a slice of an Any with a step is not supported", at);
-    return askAny(body, "_part", [given, first, stop ?? intConstant(body, MAX_INT)], at);
-  }
   const of = required(body, given, "_none_not_subscriptable");
+  if (hasAny(of)) {
+    if (step) refuse("a slice of an Any with a step is not supported", at);
+    return askAny(body, "_part", [of, first, stop ?? intConstant(body, MAX_INT)], at);
+  }
   if (!isListValue(of) && of.type !== "str") refuse(`a slice of ${of.type} is not supported`, at);
   if (step) {
     const args = [start, stop].map((bound) => bound ?? ({ kind: "none" } as const));
@@ -155,17 +157,17 @@ export function storeElement(
   given: PythonValue,
   at: Node,
 ): void {
-  if (container.type === OBJECT) {
-    runAny(body, "_set_item", [container, index, given], at);
+  const of = required(body, container, "_none_takes_no_items");
+  if (of.type === OBJECT) {
+    runAny(body, "_set_item", [of, index, given], at);
     return;
   }
-  if (isAny(container.type)) {
+  if (isAny(of.type)) {
     const value = adapted(body, given, body.module.any);
     if (!isAny(value.type)) refuse(`an Any cannot hold a value of type ${given.type}`, at);
-    runAny(body, "_set_item", [container, index, value], at);
+    runAny(body, "_set_item", [of, index, value], at);
     return;
   }
-  const of = required(body, container, "_none_takes_no_items");
   if (isDictValue(of)) {
     setItem(body, of, index, given, at);
     return;

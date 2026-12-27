@@ -12,8 +12,8 @@ import { refuse } from "./diagnostics.js";
 import { type InstanceValue, isInstanceValue, isPresent, isSame, present } from "./instances.js";
 import type { PythonFunction } from "./module.js";
 import { textsOrdered } from "./numbers.js";
-import { raiseForOperator, requiredForOperator } from "./operands.js";
-import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue, required } from "./optionals.js";
+import { raiseForOperator, required, requiredForOperator } from "./operands.js";
+import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
 import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
@@ -133,8 +133,8 @@ function inOrder(
   return refused(operator, left, right, at);
 }
 
-function contains(body: PythonBody, holder: PythonValue, given: PythonValue, at: Expression): IrValueId {
-  const container = hasAny(holder) ? holder : required(body, holder, "_none_contains_nothing");
+function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Expression): IrValueId {
+  const container = required(body, of, "_none_contains_nothing");
   const { type } = container;
   const canBeUnlike = isList(type) || isSet(type) || type === "str" || (isDict(type) && type.keyType === "str");
   if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;

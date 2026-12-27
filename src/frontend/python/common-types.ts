@@ -17,7 +17,7 @@ export function commonType(module: PythonModule, types: readonly ValueType[], ha
   const same = more.reduce<ValueType | undefined>((one, other) => one && widest(module, one, other), first);
   if (same && !hasNone) return same;
   if (types.includes(INTEGER)) return OBJECT;
-  const type = module.unionOf(types.map((type) => withoutNothing(type)));
+  const type = module.unionOf(types.map(withoutNothing));
   const canBeNone = hasNone || types.some(isOptional);
   return canBeNone && !isInstance(type) ? module.optionalOf(type) : type;
 }

@@ -17,3 +17,8 @@ unsupported operand type(s) for -=: 'NoneType' and 'int'
 9 18 -9
 1 None 4
 can only concatenate str (not "NoneType") to str
+None 3 text None [1]
+5
+1.5
+can only join an iterable
+a,b

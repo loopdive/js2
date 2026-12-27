@@ -89,16 +89,6 @@ export const boxed = (body: PythonBody, type: OptionalType, inside: PythonValue)
 export const unboxed = (body: PythonBody, { type, id }: OptionalValue): PythonValue =>
   elementsOf(body, { type: type.box, id })(0);
 
-/**
- * `value` for an operation that None does not have: for that, the function `failure` of the prelude raises what Python
- * raises. A program without objects has to ask first, as type checkers want it.
- */
-export function required(body: PythonBody, value: PythonValue, failure: string, ...about: string[]): PythonValue {
-  if (!body.objects || !isOptionalValue(value) || value.type.nothing !== NONE) return value;
-  body.failIf(isMissing(body, value), failure, ...about);
-  return unboxed(body, value);
-}
-
 export const isMissing = ({ builder }: PythonBody, { id }: OptionalValue): IrValueId => builder.emitRefIsNull(id);
 
 /** `lower` of what is in `value`, or `missing`. */

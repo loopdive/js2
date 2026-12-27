@@ -437,7 +437,7 @@ export class PythonBody {
     const type = this.typeOf(name);
     const [only, ...others] = this.possibleTypes(name);
     if (this.canBeNone(name)) return type;
-    return only && !others.length ? only : type && isOptional(type) ? type.element : type;
+    return only && !others.length ? only : type && withoutNothing(type);
   }
 
   private canBeNone(name: string): boolean {

@@ -365,7 +365,7 @@ field holds an object. The same goes for a place that would contain itself, as a
 
 A variable that starts with `None`, and a parameter that gets `None`, have the type of what else comes there, or None
 ([#10190](../../../plan/issues/10190-python-none-without-a-check.md)). An operation on such a value needs no `is not None` in front: the program asks while it
-runs and raises Python's error (`required` in `optionals.ts`). Without the option `objects` it has to ask, as type checkers want it.
+runs and raises Python's error (`operands.ts`). Without the option `objects` it has to ask, as type checkers want it.
 
 What is still not proven is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
 [ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a variable that gets values of two types,

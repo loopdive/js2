@@ -1,3 +1,6 @@
+import math
+
+
 class Node:
     def __init__(self, value, children=None):
         self.value = value
@@ -148,3 +151,39 @@ try:
     print("a" + smallest([]))
 except TypeError as error:
     print(error)
+
+
+def copied(value=None):
+    copy = None
+    if value:
+        copy = value
+    return copy
+
+
+class Holder:
+    def __init__(self, content=None):
+        self.content = None
+        if content:
+            self.content = content
+
+
+def largest(numbers: list[int]) -> int:
+    top = None
+    for number in numbers:
+        if top is None or number > top:
+            top = number
+    return top
+
+
+print(copied(), copied(3), copied("text"), Holder().content, Holder([1]).content)
+print(largest([3, 5, 4]))
+root = None
+for number in [2.25, 1.0]:
+    if root is None or number > root:
+        root = number
+print(math.sqrt(root))
+for holder in [Holder(), Holder(["a", "b"])]:
+    try:
+        print(",".join(holder.content))
+    except TypeError as error:
+        print(error)

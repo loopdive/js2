@@ -95,6 +95,15 @@ def _no_operation(operator: str, left: str, right: str) -> None:
 def _none_not_negative() -> None:
     raise TypeError("bad operand type for unary -: 'NoneType'")
 
+def _none_not_expected(expected: str) -> None:
+    raise TypeError(f"expected {expected}, got NoneType")
+
+def _none_no_number() -> None:
+    raise TypeError("must be real number, not NoneType")
+
+def _none_not_joinable() -> None:
+    raise TypeError("can only join an iterable")
+
 def _none_not_unpacked() -> None:
     raise TypeError("cannot unpack non-iterable NoneType object")
 

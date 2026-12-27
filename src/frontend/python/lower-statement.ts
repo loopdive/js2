@@ -336,10 +336,13 @@ function assignEach(body: PythonBody, target: ExpressionOf<"tuple" | "list">, va
 /** The value of `value`, which is assigned to `target`. */
 function valueFor(body: PythonBody, target: Expression, value: Expression): PythonValue {
   const known = targetType(body, target);
-  const isNew = target.kind === "name" && !known && body.objects && hasOpenPlaces(body.module);
-  if (isNew || isOpenField(body, target)) return lowerExpression(body, value, expectedFor(body, value, known));
-  if (target.kind === "name" && (body.canChangeType(target.name) || (body.objects && body.isInferred(target.name))))
-    return lowerExpression(body, value, known);
+  if (target.kind === "name") {
+    const isInferred = body.objects && body.isInferred(target.name);
+    if (!known && body.objects && hasOpenPlaces(body.module))
+      return lowerExpression(body, value, expectedFor(body, value, known));
+    if (body.canChangeType(target.name) || isInferred) return lowerExpression(body, value, known);
+  }
+  if (isOpenField(body, target)) return lowerExpression(body, value, expectedFor(body, value, known));
   if (!known) return lowerExpression(body, value);
   return typedOr(
     body,

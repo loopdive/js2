@@ -47,8 +47,8 @@ import {
   NONE,
   nothing,
   nothingOf,
+  withoutNothing,
   type OptionalValue,
-  required,
   unboxed as present,
 } from "./optionals.js";
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
@@ -70,7 +70,7 @@ import {
 import { expectedFor, placed } from "./places.js";
 import { textOf } from "./texts.js";
 import { match } from "./open-types.js";
-import { requiredForOperator } from "./operands.js";
+import { required, requiredForOperator } from "./operands.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
 import {
@@ -158,9 +158,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     return operated(body, "-", intConstant(body, -1), value, at);
   },
   negate: (body, { operand }) => {
-    const given = lowerExpression(body, operand);
-    if (hasAny(given)) return askAny(body, "_negative", [given], operand);
-    const value = required(body, given, "_none_not_negative");
+    const value = required(body, lowerExpression(body, operand), "_none_not_negative");
+    if (hasAny(value)) return askAny(body, "_negative", [value], operand);
     if (isInteger(value)) return operated(body, "-", intConstant(body, 0), value, operand);
     if (!isNumeric(value.type)) refuse(`'-' of a ${value.type} is not supported`, operand);
     return negated(body, numberOf(body, value));
@@ -342,8 +341,9 @@ function declared(
 ): PythonValue {
   if (given.type === OBJECT) return type === OBJECT ? given : unboxed(body, given, type, expression);
   if (isInteger(given) && type === "int" && expression.kind === "int") refuse(BEYOND_INT, expression);
+  const present = isOptional(type) ? given : required(body, given, "_none_not_expected", `${type}`);
   // The declaration has the bound of `int`.
-  const short = isInteger(given) && type !== INTEGER ? adapted(body, shortInteger(body, given), type) : given;
+  const short = isInteger(present) && type !== INTEGER ? adapted(body, shortInteger(body, present), type) : present;
   const value = isForeign ? forTypeScript(short, type) : short;
   if (value.type !== type) refuse(`${what} has to be of type ${type}, not ${value.type}`, expression);
   return value;
@@ -438,7 +438,7 @@ function shortCircuit(body: PythonBody, at: ExpressionOf<"and" | "or">): PythonV
   const left = lowerExpression(body, at.left);
   const isAnd = at.kind === "and";
   // `left or right` is only `left` if that is not None.
-  const type = !isAnd && isOptionalValue(left) ? left.type.element : left.type;
+  const type = isAnd ? left.type : withoutNothing(left.type);
   const kept = (): PythonValue => (type !== left.type ? present(body, left as OptionalValue) : left);
   const right = (): PythonValue =>
     body.where(factsWhere(body, at.left, isAnd), () =>
@@ -603,7 +603,7 @@ function lowerAttributeCall(
     if (generic) return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
     refuseKeywords(at);
     const args = at.args.map((arg) => {
-      const value = lowerExpression(body, arg);
+      const value = required(body, lowerExpression(body, arg), "_none_no_number");
       return value.type === OBJECT ? numberOfObject(body, value) : floatOfInteger(body, value);
     });
     return memberOf(library, callee, ({ functions }) => functions)(body, args, at);

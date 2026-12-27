@@ -5,7 +5,7 @@
  */
 import { parsePython } from "../parser.js";
 import { PRELUDE } from "../prelude.js";
-import type { PythonCompileError } from "../diagnostics.js";
+import { type PythonCompileError, refuse } from "../diagnostics.js";
 import { OpenType } from "../open-types.js";
 import type { Node } from "../syntax.js";
 import { OBJECT, type ValueType } from "../types.js";
@@ -20,7 +20,7 @@ export const MODULE = "module";
 /** A place that changes its type more often than that can hold something that contains it: `self.x = [self.x]`. */
 const MAX_CHANGES = 8;
 
-/** More copies of one empty literal than any program needs whose types do not grow without end. */
+/** More copies of one empty literal or place than any program needs whose types do not grow without end. */
 const MAX_COPIES = 50;
 
 export class ObjectKnowledge {
@@ -95,7 +95,7 @@ export class ObjectKnowledge {
     return true;
   }
 
-  /** The types of the `count` parts of the empty literal `at`; undefined if its types grow with every translation. */
+  /** The types of the `count` parts of the empty literal or the place `at`; undefined if they grow with every translation. */
   openTypes(at: Node, count: number): readonly OpenType[] | undefined {
     let types = this.inside.get(at);
     if (!types) {
@@ -117,9 +117,9 @@ export class ObjectKnowledge {
     return types;
   }
 
-  /** The type of the place of an instance (`../places.ts`) or of the `None` that starts one. */
+  /** The type of the place `at` (`../places.ts`). */
   openTypeOf(at: Node): OpenType {
-    const [open] = this.openTypes(at, 1)!;
+    const [open] = this.openTypes(at, 1) ?? refuse("a type that contains itself is not supported", at);
     return open!;
   }
 

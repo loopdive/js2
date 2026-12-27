@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The places of an instance for which the program writes no type: the parameters of `__init__` and the fields. All
- * instances of a class have one layout, so there are no versions as for functions (`versions.ts`): a place has the type
- * that everything has in common that the whole program puts there.
+ * The places for which the program writes no type and that have one for the whole program: what everything has in common
+ * that comes there. These are the parameters of `__init__` and the fields, since all instances of a class have one layout
+ * and so no versions as functions have (`versions.ts`), and where `None` comes first, a variable or a parameter.
  */
 import type { PythonBody, PythonValue } from "./body.js";
 import { commonType } from "./common-types.js";
@@ -11,6 +11,7 @@ import type { PythonModule } from "./module.js";
 import { isLiteral } from "./literals.js";
 import { boxed } from "./objects/conversions.js";
 import { isOpen, type OpenType } from "./open-types.js";
+import { withoutNothing } from "./optionals.js";
 import type { Expression, Node } from "./syntax.js";
 import { OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
@@ -46,6 +47,9 @@ export function expectedFor(
 /** `value` as the place `at` of `type` holds it. Where it cannot, the place has another type in the next translation. */
 export function placed(body: PythonBody, value: PythonValue, type: ValueType, at: Node): PythonValue {
   if (type === OBJECT) return boxed(body, value, at);
+  // Not `match`, which can let a `None` that comes first be what the place is, and that is not known yet.
+  if (isOpen(type) && value.type !== type)
+    return openAt(body.module, at).decide(withoutNothing(value.type) === type ? OBJECT : value.type);
   const held = isAny(value.type) ? value : adapted(body, value, type);
   if (held.type === type) return held;
   return openAt(body.module, at).decide(commonType(body.module, [type, value.type], false)!);
