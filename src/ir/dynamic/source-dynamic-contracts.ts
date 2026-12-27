@@ -353,6 +353,12 @@ const closureContracts = (
   dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
 });
 
+/** (#9173) Whether the parameter of a function literal takes any value, if every call of the literal is known. */
+const takesAnyByRecord = (fn: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration): boolean | undefined => {
+  const known = knownClosureOf(fn);
+  return known && known.parameters[fn.parameters.indexOf(parameter)] === "any";
+};
+
 /** Whether `expression` has the all-dynamic signature ({@link sourceDynamicClosureSignature}), which it may refuse. */
 function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclaration): boolean {
   const objectMember = isObjectLiteralMethod(expression) || ts.isAccessor(expression);
@@ -516,6 +522,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly dynamicCarrierIsExternref?: () => boolean;
     readonly localNeedsDynamicCarrier?: (declaration: LocalDeclaration) => boolean;
     readonly localStoresOther?: SourceDynamicProvenance["localStoresOther"];
+    readonly localHoldsLateNumbers?: SourceDynamicProvenance["localHoldsLateNumbers"];
     readonly vectorNumberStaysDynamic?: (expression: ts.Expression) => boolean;
     readonly withFallbackIsGlobalProperty?: (id: ts.Identifier, outer: ts.WithStatement) => boolean;
     readonly unboundGlobalName?: (node: ts.Identifier) => UnboundGlobalName | undefined;
@@ -930,7 +937,7 @@ export function programDynamicContracts(
       (declaration, parameter) =>
         ts.isFunctionDeclaration(declaration)
           ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
-          : closureIsDynamic(declaration),
+          : (takesAnyByRecord(declaration, parameter) ?? closureIsDynamic(declaration)),
       closureIsDynamic,
       holdsBigInts,
     ));
@@ -1108,12 +1115,14 @@ export function programDynamicContracts(
 const valueFacts = ({
   localNeedsDynamicCarrier,
   localStoresOther,
+  localHoldsLateNumbers,
   vectorNumberStaysDynamic,
   mayBeBigInt,
   mayAnswerBigInt,
 }: SourceDynamicProvenance) => ({
   localNeedsDynamicCarrier,
   localStoresOther,
+  localHoldsLateNumbers,
   vectorNumberStaysDynamic,
   mayBeBigInt,
   mayAnswerBigInt,

@@ -123,6 +123,8 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess, StringMet
   readonly localNeedsDynamicCarrier: (declaration: LocalDeclaration) => boolean;
   /** (#9382) The resolver's `localStoresOther`. */
   readonly localStoresOther: SourceDynamicLocals["storesOther"];
+  /** (#10144) The resolver's `localHoldsLateNumbers`. */
+  readonly localHoldsLateNumbers: SourceDynamicLocals["holdsLateNumbers"];
   /** (#8369) The program's number vectors: the array literals the realm does not own. */
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
@@ -237,14 +239,15 @@ function provenanceWith(
   /**
    * What a declaration holds, or a function answers, may be the dynamic value. from-ast is the authority on a local's
    * first value: an unannotated local it does not widen holds the dynamic value exactly when that value may be it; one
-   * without an initializer (a catch binding too) starts as `undefined`.
+   * without an initializer (a catch binding too) starts as `undefined`, (#10144) which a read may find or not.
    */
   const mayCarry = solved((declaration: IrModuleBindingDeclaration | ts.FunctionDeclaration): boolean => {
     if (ts.isFunctionDeclaration(declaration)) return resultIsDynamic(declaration, carries);
     if (!isLocal(declaration)) return classify(declaration) === "dynamic";
     if (!isUnannotated(declaration)) return false;
     const initializer = createdWith(declaration);
-    return initializer === undefined || locals.widened(declaration) || walk(initializer, "may-carry");
+    if (initializer === undefined) return !locals.holdsLateNumbers(declaration);
+    return locals.widened(declaration) || walk(initializer, "may-carry");
   });
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   // The resolver's question, never asked inside the fixpoint: every answer it rests on is settled.
@@ -457,6 +460,7 @@ function provenanceWith(
     ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
+    localHoldsLateNumbers: (declaration) => isLocal(declaration) && locals.holdsLateNumbers(declaration),
     ...objectAccess,
   };
 }
