@@ -3,6 +3,7 @@
 import { refuse } from "../diagnostics.js";
 import type { Expression, ExpressionOf, Node, Parameter } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
+import { exact } from "./arithmetic.js";
 import { chosen } from "./branches.js";
 import { comprehended } from "./comprehensions.js";
 import { raise } from "./errors.js";
@@ -41,7 +42,7 @@ import {
 type Evaluate<K extends Expression["kind"]> = (run: Evaluator, scope: Scope, expression: ExpressionOf<K>) => Value;
 
 const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
-  int: (_, __, { value }) => int(value),
+  int: (_, __, literal) => exact(literal.value, literal),
   float: (_, __, { value }) => float(value),
   bool: (_, __, { value }) => bool(value),
   none: () => NONE,

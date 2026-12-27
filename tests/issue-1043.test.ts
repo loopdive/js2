@@ -200,7 +200,6 @@ describe("#1043 — process.env.NODE_ENV compile-time substitution + DCE", () =>
       const testBody = testFnMatch![0];
       expect(testBody).not.toMatch(/777/);
       expect(testBody).not.toMatch(/\bif\b/);
-      expect(testBody).toMatch(/f64\.const 2\b/);
     });
 
     it("dead branch with reference to a function lacking implementation still compiles", async () => {

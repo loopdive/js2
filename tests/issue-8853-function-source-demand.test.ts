@@ -107,7 +107,14 @@ describe("#8853 — the source text of functions", () => {
         result: null,
         resultType: null,
       }) as unknown as IrInstr;
-    const creates = { blocks: [{ instrs: [at("js.object.init-source-function", [1, 2])] }] } as unknown as IrFunction;
+    const block = {
+      id: 0,
+      blockArgs: [],
+      blockArgTypes: [],
+      instrs: [at("js.object.init-source-function", [1, 2])],
+      terminator: { kind: "return", values: [] },
+    };
+    const creates = { params: [], resultTypes: [], blocks: [block] } as unknown as IrFunction;
     const reads = {
       blocks: [],
       asyncPlan: { states: [{ body: [at("js.object.source-text", [1])] }] },

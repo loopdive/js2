@@ -137,7 +137,7 @@ const isSameFile = (one: string, other: string): boolean =>
   normalizeMultiFileName(one) === normalizeMultiFileName(other);
 
 /** Finds the module `a.b` beside the program's entry. */
-function moduleIn({ files, entry }: PythonProgram): FindModule {
+export function moduleIn({ files, entry }: Pick<PythonProgram, "files" | "entry">): FindModule {
   const texts = new Map(Object.entries(files).map(([name, text]) => [normalizeMultiFileName(name), text]));
   return moduleFinder(
     [normalizeMultiFileName(entry).replace(/[^/]*$/, "")],

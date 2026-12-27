@@ -55,6 +55,14 @@ each(function (a, k) {
 });`,
   ],
   [
+    "a variable that only the next run of the loop reads",
+    `each(function (a, k) {
+  var s = 0, last = 1;
+  for (var r = 0; r < 3; r++) { for (var i = 0; i < a.length; i++) { s += a[i] * last; last = i; } put(r); }
+  put(s);
+});`,
+  ],
+  [
     "a counter that comes from the program, steps by a part, or runs down",
     `each(function (a, k) { var s = 0, i = k; for (; i < a.length; i++) s += a[i]; put(s); put(i); });
 each(function (a, k) { var s = 0, i = 0; for (; i < a.length; i += 0.5) s += a[i]; put(s); put(i); });
@@ -70,17 +78,22 @@ describe("#10125 the copy of a loop has variables of its own", () => {
     SLOW,
   );
 
-  it(
-    "the counter of the copy is an integer",
-    async () => {
+  it.each([
+    ["the counter", "s += list[i];"],
+    ["the counter of a loop in it", "for (let j = 0; j < list.length; j++) s += list[j];"],
+  ])(
+    "%s of the copy is an integer",
+    async (_, body) => {
       const source = `var out = "", lists = [[1, 2], ["3"]];
-function sum(list) { var s = 0; for (var i = 0; i < list.length; i++) s += list[i]; return s; }
+function sum(list) { var s = 0; for (var i = 0; i < list.length; i++) ${body} return s; }
 lists.forEach(function (list) { out += sum(list); });`;
       const { errors, wat } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       expect(errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
-      // The copy is the first loop. Its counter is converted neither for the comparison nor for the element.
-      const [, copy, ...others] = watFunction(wat!, "sum").split(/\(loop\b/);
-      expect(others).toHaveLength(1);
+      // The copy comes first. Its counters are converted neither for the comparison nor for the element.
+      const loops = watFunction(wat!, "sum")
+        .split(/\(loop\b/)
+        .slice(1);
+      const copy = loops.slice(0, loops.length / 2).join();
       expect(copy).toMatch(/i32\.lt_s/);
       expect(copy).not.toMatch(/i32\.trunc_sat_f64_s/);
     },

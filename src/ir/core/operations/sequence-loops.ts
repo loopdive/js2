@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { READ, type Operations } from "./operation.js";
+import { OPAQUE, READ, type Operations } from "./operation.js";
 
 /** `for (… of …)` over what is known to be an array or a text. */
 export const SEQUENCE_LOOPS: Operations<"forof.vec" | "forof.string"> = {
@@ -12,7 +12,7 @@ export const SEQUENCE_LOOPS: Operations<"forof.vec" | "forof.string"> = {
     backends: [],
   },
   "forof.string": {
-    operands: { str: { fate: "opaque" } },
+    operands: { str: OPAQUE },
     result: "none",
     buffers: { body: true },
     reads: "any",

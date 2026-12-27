@@ -8,6 +8,7 @@
  * machine (#9928), which does those with the PyTorch of the interpreter that `--native-torch` names.
  * A program that js2 cannot compile runs in CPython's interpreter, and the command says so. `--no-interpreter`,
  * `--typed` and `--native` refuse it instead. `--store <folder>` keeps the loaded packages for the next time (#10103).
+ * Without a file it runs what you type (#10090).
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -20,13 +21,14 @@ import {
   type PackageStore,
   type PythonInterpreter,
 } from "../src/compiler/python-interpreter/program.js";
-import { moduleFinder } from "../src/compiler/python-files.js";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
 import { PythonCompileError } from "../src/frontend/python/diagnostics.js";
 import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
 import { buildExecutable } from "../src/native/build-executable.js";
 import { PYTHON_MAIN } from "../src/native/python-c.js";
 import { withTorch } from "./native-torch/library.mjs";
+import { besides } from "./python-files.mjs";
+import { runPrompt } from "./python-prompt.mjs";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -43,6 +45,9 @@ const { values, positionals } = parseArgs({
     typed: { type: "boolean" },
   },
 });
+if (process.argv.length === 2) {
+  process.exit(await runPrompt());
+}
 const { evaluate, native, out, packages, store, typed, "native-torch": torch } = values;
 const hostKernels = values["host-kernels"] || torch !== undefined;
 const backend = values.backend ?? (native ? "linear" : "wasmgc");
@@ -51,20 +56,14 @@ const [file] = positionals;
 const isBackend = backend === "linear" || (backend === "wasmgc" && !native);
 if (!file || !isBackend || (hostKernels && !(evaluate && (torch ? native : out && !native)))) {
   console.error(
-    "usage: run-python.mts <file.py> [--evaluate | --typed | --no-interpreter] [--backend wasmgc|linear] [--out <file.wasm>]\n" +
+    "usage: run-python.mts\n" +
+      "       run-python.mts <file.py> [--evaluate | --typed | --no-interpreter] [--backend wasmgc|linear] [--out <file.wasm>]\n" +
       "       run-python.mts <file.py> --evaluate --host-kernels --out <file.wasm>\n" +
       "       run-python.mts <file.py> --native <program> [--evaluate [--native-torch <python>]]\n" +
       "       with --evaluate or the interpreter: [--packages <folder>], any number of times; [--store <folder>]",
   );
   process.exit(2);
 }
-
-/** Beside the program, or in a folder that `pip install --target` or a virtual environment has the packages in. */
-const moduleOf = moduleFinder(
-  [dirname(file), ...packages].map((folder) => `${folder}/`),
-  (path) => (existsSync(path) ? readFileSync(path, "utf8") : undefined),
-  existsSync,
-);
 
 const partOfPython = (name: string): Uint8Array =>
   readFileSync(new URL(`../third_party/cpython/${name}`, import.meta.url));
@@ -107,7 +106,7 @@ const text = readFileSync(file, "utf8");
 
 const compiled = (): Uint8Array =>
   evaluate
-    ? compileEvaluatedPython({ name: file, text }, moduleOf, { hostKernels, backend })
+    ? compileEvaluatedPython({ name: file, text }, besides(dirname(file), ...packages), { hostKernels, backend })
     : compilePython(text, { backend, fileName: file, objects: typed || backend === "linear" ? undefined : library() });
 
 async function interpreted(refusal: PythonCompileError): Promise<Uint8Array> {
