@@ -7,6 +7,7 @@ import {
   type IrInstrBinary,
   type IrInstrBufferValue,
   type IrInstrCall,
+  type IrInstrClassInstanceOf,
   type IrInstrConst,
   type IrInstrIf,
   type IrInstrIntrinsic,
@@ -17,6 +18,7 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { irVal, type IrType } from "../core/types.js";
+import type { PackedFunction } from "../packed/packed-function.js";
 
 export const I32 = irVal({ kind: "i32" });
 export const I64 = irVal({ kind: "i64" });
@@ -28,6 +30,7 @@ export type Computation =
   | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
   | Pick<IrInstrBufferValue, "kind" | "buffer">
   | Pick<IrInstrCall, "kind" | "target" | "args">
+  | Pick<IrInstrClassInstanceOf, "kind" | "value" | "targetShape">
   | Pick<IrInstrConst, "kind" | "value">
   | Pick<IrInstrIf, "kind" | "cond" | "then" | "thenValue" | "else" | "elseValue">
   | Pick<IrInstrSelect, "kind" | "condition" | "whenTrue" | "whenFalse">
@@ -48,6 +51,11 @@ export function intrinsicOf(
   return { kind: "intrinsic", id, version, args: [value], result, resultType, site };
 }
 
+/** Where new instructions go: a list of objects, or a buffer of a function that is changed in place. */
+export interface InstrSink {
+  push(instr: IrInstr): unknown;
+}
+
 /** Emits what computes new values, each for the instruction whose place in the source it gets. */
 export class NewValues {
   /** `valueCount` of the function, which grows with each value. */
@@ -57,41 +65,52 @@ export class NewValues {
     return asValueId(this.valueCount++);
   }
 
-  word(computation: Computation, user: Placed, out: IrInstr[]): IrValueId {
+  word(computation: Computation, user: Placed, out: InstrSink): IrValueId {
     return this.define(computation, I32, user, out);
   }
 
   /** An i64. */
-  wide(computation: Computation, user: Placed, out: IrInstr[]): IrValueId {
+  wide(computation: Computation, user: Placed, out: InstrSink): IrValueId {
     return this.define(computation, I64, user, out);
   }
 
-  number(computation: Computation, user: Placed, out: IrInstr[]): IrValueId {
+  number(computation: Computation, user: Placed, out: InstrSink): IrValueId {
     return this.define(computation, F64, user, out);
   }
 
-  constantWord(value: number, user: Placed, out: IrInstr[]): IrValueId {
+  constantWord(value: number, user: Placed, out: InstrSink): IrValueId {
     return this.word({ kind: "const", value: { kind: "i32", value } }, user, out);
   }
 
-  constantWide(value: bigint, user: Placed, out: IrInstr[]): IrValueId {
+  constantWide(value: bigint, user: Placed, out: InstrSink): IrValueId {
     return this.wide({ kind: "const", value: { kind: "i64", value } }, user, out);
   }
 
-  constantNumber(value: number, user: Placed, out: IrInstr[]): IrValueId {
+  constantNumber(value: number, user: Placed, out: InstrSink): IrValueId {
     return this.number({ kind: "const", value: { kind: "f64", value } }, user, out);
   }
 
   /** What the operation `id` of the runtime answers for `value`. */
-  intrinsic(id: IrInstrIntrinsic["id"], value: IrValueId, user: Placed, out: IrInstr[]): IrValueId {
+  intrinsic(id: IrInstrIntrinsic["id"], value: IrValueId, user: Placed, out: InstrSink): IrValueId {
     const result = this.next();
     out.push(intrinsicOf(id, value, result, user));
     return result;
   }
 
-  define(computation: Computation, resultType: IrType, { site }: Placed, out: IrInstr[]): IrValueId {
+  define(computation: Computation, resultType: IrType, { site }: Placed, out: InstrSink): IrValueId {
     const result = this.next();
     out.push({ ...computation, result, resultType, site } as IrInstr);
     return result;
+  }
+}
+
+/** The same for a function that is changed in place, which counts its values itself. */
+export class PackedNewValues extends NewValues {
+  constructor(private readonly packed: PackedFunction) {
+    super(packed.valueCount);
+  }
+
+  override next(): IrValueId {
+    return asValueId(this.packed.newValue());
   }
 }

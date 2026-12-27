@@ -14,7 +14,8 @@ export function bindArguments(
   const keywords = new Map(args.keywords);
   let next = 0;
   const missing: string[] = [];
-  for (const { name: parameter, rest } of parameters) {
+  const missingNamed: string[] = [];
+  for (const { name: parameter, rest, only } of parameters) {
     if (rest === "*") {
       cells.set(parameter, tuple(args.values.slice(next)));
       next = args.values.length;
@@ -22,29 +23,40 @@ export function bindArguments(
       cells.set(parameter, dictOf(keywords));
       keywords.clear();
     } else {
-      const given = next < args.values.length ? args.values[next++] : keywords.get(parameter);
-      if (given && given !== keywords.get(parameter) && keywords.has(parameter))
-        raise("TypeError", `${name}() got multiple values for argument '${parameter}'`, at);
-      keywords.delete(parameter);
+      const hasPlace = only !== "keyword" && next < args.values.length;
+      const named = only === "position" ? undefined : keywords.get(parameter);
+      if (hasPlace && named) raise("TypeError", `${name}() got multiple values for argument '${parameter}'`, at);
+      const given = hasPlace ? args.values[next++] : named;
+      if (named) keywords.delete(parameter);
       const value = given ?? defaults.get(parameter);
       if (value) cells.set(parameter, value);
-      else missing.push(`'${parameter}'`);
+      else (only === "keyword" ? missingNamed : missing).push(`'${parameter}'`);
     }
   }
+  const placed = parameters.filter(({ name: parameter, only }) => only === "position" && keywords.has(parameter));
+  if (placed.length)
+    raise(
+      "TypeError",
+      `${name}() got some positional-only arguments passed as keyword arguments: '${placed.map((each) => each.name).join(", ")}'`,
+      at,
+    );
   const [unknown] = keywords.keys();
   if (unknown !== undefined) raise("TypeError", `${name}() got an unexpected keyword argument '${unknown}'`, at);
-  if (next < args.values.length)
+  if (next < args.values.length) {
+    const optional = parameters.filter(({ standard, only }) => standard && only !== "keyword").length;
     raise(
       "TypeError",
-      `${name}() takes ${accepted(next, defaults.size)} but ${args.values.length} ${args.values.length === 1 ? "was" : "were"} given`,
+      `${name}() takes ${accepted(next, optional)} but ${args.values.length} ${args.values.length === 1 ? "was" : "were"} given`,
       at,
     );
-  if (missing.length)
-    raise(
-      "TypeError",
-      `${name}() missing ${missing.length} required positional ${missing.length === 1 ? "argument" : "arguments"}: ${listed(missing)}`,
-      at,
-    );
+  }
+  for (const [kind, names] of [["positional", missing] as const, ["keyword-only", missingNamed] as const])
+    if (names.length)
+      raise(
+        "TypeError",
+        `${name}() missing ${names.length} required ${kind} ${names.length === 1 ? "argument" : "arguments"}: ${listed(names)}`,
+        at,
+      );
   return cells;
 }
 

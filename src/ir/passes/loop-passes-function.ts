@@ -5,10 +5,9 @@
  */
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { SlotFacts } from "../analysis/affine-index.js";
-import { instructionsOf, type LoopConstant } from "../analysis/loop-constants.js";
+import type { DivisibleLoop } from "../analysis/divisible-loop.js";
+import { keyOf, type LoopConstant } from "../analysis/loop-constants.js";
 import { LOOP_PASSES_ROLE } from "../analysis/loop-passes.js";
-import type { LoopRange } from "../analysis/loop-range.js";
-import { slotsWrittenIn } from "../analysis/loop-slots.js";
 import { type IrLoop, unguarded } from "../analysis/slot-ssa.js";
 import {
   asBlockId,
@@ -16,7 +15,6 @@ import {
   forEachInstrDeep,
   type IrFunction,
   type IrInstr,
-  type IrInstrGlobalGet,
   type IrInstrSlotRead,
   type IrParam,
   type IrSlotDef,
@@ -41,15 +39,13 @@ export interface LoopPasses {
 /** The `ordinal`th such function that `owner` calls. Each pass writes the slots of the loop before it reads them. */
 export function loopPassesFunction(
   owner: IrFunction,
-  loop: IrLoop,
-  range: LoopRange,
+  loop: DivisibleLoop,
   facts: SlotFacts,
-  types: ReadonlyMap<IrValueId, IrType>,
   ordinal: number,
 ): LoopPasses {
   const identity = { parentId: owner.unitId, role: LOOP_PASSES_ROLE, ordinal } as const;
   const id = createDerivedIrUnitId(identity);
-  const { captures, ...parts } = new PassesBody(owner, loop, range, facts, types).built();
+  const { captures, ...parts } = new PassesBody(owner, loop, facts).built();
   const name = `${owner.name}$passes${ordinal}`;
   const fn: IrFunction = { ...identity, unitId: id, name, resultTypes: [I32], exported: false, ...parts };
   return { fn, provenance: { id, ...identity }, captures };
@@ -59,9 +55,9 @@ export function loopPassesFunction(
 class PassesBody {
   readonly #owner: IrFunction;
   readonly #loop: IrLoop;
-  readonly #range: LoopRange;
+  readonly #range: DivisibleLoop["range"];
+  readonly #constants: DivisibleLoop["constants"];
   readonly #facts: SlotFacts;
-  readonly #types: ReadonlyMap<IrValueId, IrType>;
   /** The slots that the loop writes. */
   readonly #written: ReadonlySet<number>;
   readonly #values = new NewValues(0);
@@ -69,23 +65,17 @@ class PassesBody {
   readonly #captures: LoopConstant[] = [];
   readonly #slots: IrSlotDef[] = [];
   readonly #ownSlots = new Map<number, number>();
-  readonly #globals = new Map<string, IrValueId>();
+  readonly #captured = new Map<string, IrValueId>();
   readonly #copy = new RenamedCopy(() => this.#values.next(), this.#ownSlots);
   readonly #instrs: IrInstr[] = [];
 
-  constructor(
-    owner: IrFunction,
-    loop: IrLoop,
-    range: LoopRange,
-    facts: SlotFacts,
-    types: ReadonlyMap<IrValueId, IrType>,
-  ) {
+  constructor(owner: IrFunction, { passes, range, constants }: DivisibleLoop, facts: SlotFacts) {
     this.#owner = owner;
-    this.#loop = loop;
+    this.#loop = passes;
     this.#range = range;
+    this.#constants = constants;
     this.#facts = facts;
-    this.#types = types;
-    this.#written = slotsWrittenIn(loop);
+    this.#written = constants.written;
   }
 
   built(): Pick<IrFunction, "params" | "blocks" | "slots" | "valueCount"> & Pick<LoopPasses, "captures"> {
@@ -113,22 +103,25 @@ class PassesBody {
     return value;
   }
 
+  /** One that is read twice is one parameter: two arrays would count as distinct. */
   #capture(constant: LoopConstant): IrValueId {
+    const key = keyOf(constant);
+    const known = this.#captured.get(key);
+    if (known !== undefined) return known;
     this.#captures.push(constant);
-    return this.#parameter(`captured${this.#captures.length}`, constant.type);
+    const parameter = this.#parameter(`captured${this.#captures.length}`, constant.type);
+    this.#captured.set(key, parameter);
+    return parameter;
   }
 
   /** What the loop uses and does not compute itself. */
   #adoptAll(): void {
-    const inside = instructionsOf(this.#loop);
+    const computed = new Set<IrValueId | null>();
+    forEachInstrDeep(this.#loop, ({ result }) => void computed.add(result));
     forEachInstrDeep(this.#loop, (instr) => {
-      if (instr.kind === "global.get") this.#adoptGlobal(instr);
       if (instr.kind === "slot.read") this.#adoptSlot(instr.slotIndex, () => this.#held(instr));
       if (instr.kind === "slot.write") this.#adoptSlot(instr.slotIndex, () => undefined);
-      for (const value of collectUses(instr)) {
-        const def = this.#facts.defs.get(value);
-        if (!def || !inside.has(def)) this.#adopt(value);
-      }
+      for (const value of collectUses(instr)) if (!computed.has(value)) this.#adopt(value);
     });
   }
 
@@ -137,15 +130,8 @@ class PassesBody {
     const { values } = this.#copy;
     const def = this.#facts.defs.get(value);
     if (def?.kind === "const") this.#instrs.push(...this.#copy.of(def));
-    else if (!values.has(value)) values.set(value, this.#capture({ value, type: this.#types.get(value)! }));
+    else if (!values.has(value)) values.set(value, this.#capture(this.#constants.of(value)!));
     return values.get(value)!;
-  }
-
-  /** Other threads have globals of their own. One that is read twice is one parameter: two arrays would count as distinct. */
-  #adoptGlobal({ target, result }: IrInstrGlobalGet): void {
-    const { bindingId } = target.binding;
-    if (!this.#globals.has(bindingId)) this.#globals.set(bindingId, this.#adopt(result!));
-    this.#copy.values.set(result!, this.#globals.get(bindingId)!);
   }
 
   /** `held` answers what the slot holds in front of the loop, if a pass can see that. */

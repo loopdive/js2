@@ -5,6 +5,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { projectionRewriter } from "./closed-projection.js";
+import type { Sought } from "../../../wasm/physical/code-columns.js";
 
 type Retype = (type: ValType) => ValType;
 
@@ -25,6 +26,9 @@ export function retypeDefinition(type: TypeDef, value: Retype): TypeDef {
 
 type Block = Extract<NeutralInstr, { blockType: BlockType }>;
 
+/** The instructions with a block type. */
+export const TYPED_BLOCKS = ["block", "loop", "if", "try_table"] as const satisfies readonly Block["op"][];
+
 function retypeBlock(op: Block, value: Retype): Block {
   if (op.blockType.kind !== "val") return op;
   const type = value(op.blockType.type);
@@ -34,14 +38,15 @@ function retypeBlock(op: Block, value: Retype): Block {
 /**
  * The functions, globals and element segments with every value type mapped by `value`. `emit` sees each instruction
  * after its nested bodies and block type, and writes what replaces it behind `out`, the code before it. Bodies that
- * instructions share stay shared.
+ * instructions share stay shared. `replaced` names {@link TYPED_BLOCKS} and what `emit` replaces.
  */
 export function retypeCode(
   mod: PhysicalModuleStorage<NeutralInstr>,
   value: Retype,
+  replaced: Sought,
   emit: (op: NeutralInstr, out: NeutralInstr[]) => void,
 ) {
-  const body = projectionRewriter((ops, child) => {
+  const body = projectionRewriter(replaced, (ops, child) => {
     const out: NeutralInstr[] = [];
     for (const op of ops) {
       const nested = rewriteChildren(op, child);

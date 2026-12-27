@@ -62,6 +62,8 @@ export interface ProgramGoal {
   readonly sharesRealm?: boolean;
   /** (#9190) A guarded key misses a built-in: only the numbers are proven then, without the object flow. */
   readonly guardsKeys?: boolean;
+  /** (#9912) For a Script whose other top-level names are private (`declareOnly`): its global ones. */
+  readonly globalNames?: readonly string[];
 }
 
 /**

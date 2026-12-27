@@ -19,6 +19,7 @@ import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 
+import { forgetCode } from "../src/wasm/physical/code-columns.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
 import { neutralModule } from "./helpers/neutral-programs.js";
@@ -176,5 +177,6 @@ it("uses the same rooted-field budget for direct and checked forwarded reads", (
   // Without an exact carried value this root has only two distinct keys and
   // does not qualify for expansion, even for the ordinary bound reads.
   checked.else![0] = get(4);
+  forgetCode();
   expect(inlineBoundFieldTests(mod, slots, binder, predicate)).toBe(mod);
 });

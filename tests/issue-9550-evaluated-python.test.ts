@@ -56,6 +56,8 @@ describe("evaluated Python", () => {
   // Each stops with an exception, at compile time or in the program that remains.
   it.each([
     ["def f(a): return a\nf()", "TypeError: f() missing 1 required positional argument: 'a'"],
+    ["def f(*, a, b): return a\nf()", "TypeError: f() missing 2 required keyword-only arguments: 'a' and 'b'"],
+    ["def f(a, *, b=1): return a\nf(1, 2)", "TypeError: f() takes 1 positional argument but 2 were given"],
     ["a, b = [1]", "ValueError: not enough values to unpack (expected 2, got 1)"],
     [
       "class A: pass\nclass B(A): pass\nclass C(A, B): pass",
@@ -78,6 +80,11 @@ describe("evaluated Python", () => {
     ["import torch\nprint(torch.ones(3) @ torch.ones(3))", "line 2, column 7: "],
     ["import torch\nx = torch.ones(2, 2)\nx += x.t()", "line 3, column 1: a change of a tensor by a part of itself"],
     ["import torch\nx = torch.zeros(2)\nx.cumsum(0)", "line 3, column 1: 'Tensor.cumsum' is not supported"],
+    [
+      "import torch\ntry:\n    [1, 2][torch.multinomial(torch.ones(1, 3), 1).item()]\nexcept IndexError: pass",
+      "line 2, column 1: a 'try' around code that can raise an exception only when it runs is not supported",
+    ],
+    ["print(3 & 1.5 if False else 2 ** 3 << -(-1) & 1, 1j)", "invalid number literal"],
     [
       "import torch\nfor step in range(3):\n    x = torch.nn.init.normal_(torch.empty(1)).item()\n    if x > 0.5:\n        y = 1\nprint(y)",
       "'y'",

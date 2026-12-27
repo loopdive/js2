@@ -30,7 +30,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { readSpecies } from "./dynamic-symbol.js";
+import { mayDefineUnder, readSpecies } from "./dynamic-symbol.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
 export const PROMISE_ID = realmConstructorId("Promise")!.id;
@@ -177,7 +177,7 @@ export function callCapability(
 /**
  * SpeciesConstructor (§7.3.22) into `result`: the default intrinsic where `constructor` is `undefined` or has
  * an `undefined` or `null` @@species; a `constructor` that is no object is a TypeError. The default constructor itself skips
- * the read of its @@species, whose getter answers it, unless the program holds Symbols and so can redefine it.
+ * the read of its @@species, whose getter answers it, unless the program reaches that key (#9842) and so can redefine it.
  */
 export function speciesConstructor(
   b: ObjectStaticBuilders,
@@ -199,7 +199,7 @@ export function speciesConstructor(
       object.cond,
       builtinMethodChain(
         b,
-        b.admitted.includes("symbol") ? [] : [() => identityTest(b, instr, defaultId, ctor, intrinsic)],
+        mayDefineUnder(b, "species") ? [] : [() => identityTest(b, instr, defaultId, ctor, intrinsic)],
         fromSpecies,
         CARRIER,
       ),

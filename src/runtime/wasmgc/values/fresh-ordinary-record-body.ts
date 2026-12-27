@@ -137,13 +137,13 @@ export function freshOrdinaryDataEntry(
   key: readonly NeutralInstr[],
   value: readonly NeutralInstr[],
   attributes: number,
-  sequence: number | NeutralInstr,
+  sequence: number | readonly NeutralInstr[],
 ): NeutralInstr[] {
   return [
     ...key,
     ...value,
     num(attributes),
-    typeof sequence === "number" ? num(sequence) : sequence,
+    ...(typeof sequence === "number" ? [num(sequence)] : sequence),
     { op: "object.null", type: flags.noneHeap },
     { op: "object.null", type: flags.noneHeap },
     { op: "record.new", type: typeIdx },

@@ -73,6 +73,14 @@ const defineAccessor =
     return only("undefined");
   };
 
+const lookupAccessor =
+  (accessor: Accessor): Row =>
+  ({ self, at }) =>
+    join(
+      open("accessor", at),
+      ...objectsOf(self).flatMap((object) => [...object.chain()].map((each) => each.accessors(accessor))),
+    );
+
 const setPrototype =
   (result: (call: Call) => Known): Row =>
   (call) => {
@@ -153,8 +161,8 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Object.prototype.__defineGetter__": defineAccessor("Object.prototype.__defineGetter__", "get"),
   "Object.prototype.__defineSetter__": defineAccessor("Object.prototype.__defineSetter__", "set"),
-  "Object.prototype.__lookupGetter__": ({ at }) => open("accessor", at),
-  "Object.prototype.__lookupSetter__": ({ at }) => open("accessor", at),
+  "Object.prototype.__lookupGetter__": lookupAccessor("get"),
+  "Object.prototype.__lookupSetter__": lookupAccessor("set"),
   // What is stored in the proxy gets to a trap, whatever it is.
   Proxy: ({ args, at, in: { machine } }) => {
     const [target, handler] = [argument(args, 0), argument(args, 1)];

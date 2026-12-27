@@ -24,7 +24,7 @@ export const api = harden({
 js2wasm main.js --ir
 ```
 
-You need `--ir` (from JavaScript: `{ ir: true }`). Both memory models have the functions, WasmGC and `--target linear`.
+These functions use the IR path, now the default, with both WasmGC and linear memory.
 js2 brings them itself: the npm package does not have to be installed, and one that is installed is not read. A program
 without the import gets nothing of this.
 
