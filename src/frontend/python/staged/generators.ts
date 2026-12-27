@@ -9,7 +9,8 @@ import { evaluate, truthOf } from "./expressions.js";
 import { counting, iteratorOf, valuesOf } from "./iteration.js";
 import { isKnownTrue } from "./operators.js";
 import type { Scope } from "./scope.js";
-import { type Completion, runStatements } from "./statements.js";
+import type { Completion } from "./completions.js";
+import { runStatements } from "./statements.js";
 import { assign } from "./targets.js";
 import { type IteratorObject, NONE, type Value } from "./values.js";
 
@@ -57,6 +58,8 @@ function* stepsOf(run: Evaluator, scope: Scope, statements: readonly Statement[]
       const steps = STEPS[statement.kind as keyof typeof STEPS] as Step<Statement["kind"]> | undefined;
       end = yield* steps?.(run, scope, statement) ?? refuse(`'yield' in this statement is not supported`, statement);
     } else end = runStatements(run, scope, [statement]);
+    if (typeof end === "object" && end.kind === "mixed")
+      refuse("the end of a generator on a condition known only at run time is not supported", statement);
     if (end) return end;
   }
   return undefined;

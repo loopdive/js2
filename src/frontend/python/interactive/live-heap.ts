@@ -12,12 +12,12 @@ export class LiveHeap extends Heap {
 
   /** Only the list itself holds an array that was made here: whoever takes all elements gets a copy (`Evaluator.iterate`). */
   override change(list: ListObject, make: (items: Value[]) => void): void {
-    if (!this.own.has(list.items)) {
-      const items = [...list.items];
+    if (!this.own.has(list.known!)) {
+      const items = [...list.known!];
       this.own.add(items);
       this.set(list.cells, "items", tuple(items));
     }
-    make(list.items as Value[]);
+    make(list.known as Value[]);
   }
 
   override delete(cells: Cells, name: string): void {

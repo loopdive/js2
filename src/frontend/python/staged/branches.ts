@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Two ways through the program: one of them is taken at compile time, or both become code whose results are joined. */
-import { refuse } from "../diagnostics.js";
-import type { Node, Statement } from "../syntax.js";
+import { PythonCompileError, refuse } from "../diagnostics.js";
+import type { Expression, Node, Statement } from "../syntax.js";
 import { Ended, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import type { Change } from "./heap.js";
+import { commonType, listWith } from "./lists.js";
+import type { Residual } from "./residual.js";
 import {
   Cells,
   DictCells,
@@ -12,17 +14,22 @@ import {
   Instance,
   isSame,
   isScalar,
+  type LaterList,
+  ListCells,
   type Scalar,
   type ScalarType,
-  tuple,
+  type Tuple,
   typeName,
   type Value,
 } from "./values.js";
 
+/** What a variable of the residual program can stand for: a scalar, or the content of a list. */
+type Joinable = Scalar | Tuple | LaterList;
+
 interface Pair {
-  readonly variable: Dynamic;
-  readonly left: Scalar;
-  right: Scalar;
+  readonly variable: Dynamic | LaterList;
+  readonly left: Joinable;
+  right: Joinable;
   /** The current pass of a loop has said what the next one starts with. */
   isFollowed?: boolean;
 }
@@ -36,8 +43,10 @@ export class Joiner {
   join(left: Value, right: Value, what: string, at: Node): Value {
     if (isScalar(left)) {
       // A variable of a loop holds whatever value of its type the next pass brings.
-      const own = left.kind === "dynamic" && this.pairs.find(({ variable }) => variable.name === left.name);
-      if (own && isScalar(right) && typeName(right) === left.type) return this.follow(own, right);
+      const own = this.pairOf(left);
+      if (own && isScalar(right) && typeName(right) === typeName(left))
+        // Values that were the same up to here share a variable. One that is another now gets its own.
+        return this.follows(own, right) ? left : this.variable(own.left as Scalar, right);
     }
     if (isSame(left, right)) return left;
     if (isScalar(left) && isScalar(right) && typeName(left) === typeName(right)) return this.variable(left, right);
@@ -55,17 +64,50 @@ export class Joiner {
     );
   }
 
+  /** The same for what is in `cells`. */
+  joinIn(cells: Cells, left: Value | LaterList, right: Value | LaterList, what: string, at: Node): Value | LaterList {
+    return cells instanceof ListCells
+      ? this.joinLists(left as Tuple | LaterList, right as Tuple | LaterList, at)
+      : this.join(left as Value, right as Value, what, at);
+  }
+
+  /** The content of a list: a list of the residual program unless both have as many items. */
+  private joinLists(left: Tuple | LaterList, right: Tuple | LaterList, at: Node): Tuple | LaterList {
+    const own = this.pairOf(left);
+    if (own) return this.follows(own, right) ? left : refuse("this change of a list in a loop is not supported", at);
+    if (isSame(left, right)) return left;
+    if (left.kind === "tuple" && right.kind === "tuple" && left.items.length === right.items.length)
+      return this.join(left, right, "an item of a list", at) as Tuple;
+    const types = [left, right].flatMap((content) => {
+      if (content.kind === "later list") return content.element;
+      return content.items.length ? commonType(content.items) : [];
+    });
+    const [element] = types;
+    if (!element || !types.every((type) => type === element) || !this.run.hasLaterLists)
+      return refuse("a list whose length depends on what is known only at run time needs items of one type", at);
+    // Two lists that hold the same are two variables, because each can change.
+    const variable = this.run.residual.freshList(element);
+    this.pairs.push({ variable, left, right });
+    return variable;
+  }
+
+  private pairOf(value: Joinable): Pair | undefined {
+    return value.kind === "dynamic" || value.kind === "later list"
+      ? this.pairs.find(({ variable }) => variable.name === value.name)
+      : undefined;
+  }
+
   /** Forget what the last pass of a loop brought. */
   startPass(): void {
     for (const pair of this.pairs) pair.isFollowed = false;
   }
 
-  /** Values that were the same up to here share a variable. One that `next` tells apart gets its own. */
-  private follow(pair: Pair, next: Scalar): Scalar {
-    if (pair.isFollowed && !isSame(pair.right, next)) return this.variable(pair.left, next);
+  /** Whether the next pass can start with `next` in the variable: not if this pass has already put another value there. */
+  private follows(pair: Pair, next: Joinable): boolean {
+    if (pair.isFollowed && !isSame(pair.right, next)) return false;
     pair.right = next;
     pair.isFollowed = true;
-    return pair.variable;
+    return true;
   }
 
   private variable(left: Scalar, right: Scalar): Scalar {
@@ -74,9 +116,12 @@ export class Joiner {
       pair = { variable: this.run.residual.fresh(typeName(left) as ScalarType), left, right };
       this.pairs.push(pair);
     }
-    return pair.variable;
+    return pair.variable as Dynamic;
   }
 }
+
+export const contentOf = (residual: Residual, value: Joinable): Expression =>
+  value.kind === "tuple" ? listWith(residual, value.items) : residual.of(value);
 
 interface Way<T> {
   readonly code: Statement[];
@@ -134,7 +179,7 @@ export function branched<T>(
   }
   const ending = (side: "left" | "right") =>
     residual.inside(() => {
-      for (const pair of joiner.pairs) residual.assign(pair.variable, residual.of(pair[side]));
+      for (const pair of joiner.pairs) residual.assign(pair.variable, contentOf(residual, pair[side]));
     });
   residual.emit({
     kind: "if",
@@ -168,15 +213,32 @@ function joinChanges(
   };
   const joined = [...left, ...right].map(({ cells, name }) => {
     const [one, two] = [valueIn(left, cells, name), valueIn(right, cells, name)];
-    const isClear = one && two && one.kind !== "unclear" && two.kind !== "unclear";
-    const value = isClear ? joiner.join(one, two, `'${name}'`, at) : undefined;
-    return { cells, name, value, hasNone: !one && !two };
+    return { cells, name, value: joinedOrUnclear(joiner, cells, name, one, two, at) };
   });
-  for (const { cells, name, value, hasNone } of joined)
+  for (const { cells, name, value } of joined)
     if (value) run.heap.set(cells, name, value);
-    else if (!hasNone) run.heap.blur(cells, name, `'${name}' has a value here only on one of two ways`, at);
     else if (cells.peek(name)) run.heap.delete(cells, name);
   for (const [cells, names] of keys) run.heap.reorder(cells, names);
+}
+
+/** What is under `name` behind both ways. Only a use of it asks for one value. */
+function joinedOrUnclear(
+  joiner: Joiner,
+  cells: Cells,
+  name: string,
+  one: Change["after"],
+  two: Change["after"],
+  at: Node,
+): Change["after"] {
+  if (!one && !two) return undefined;
+  if (!one || !two || one.kind === "unclear" || two.kind === "unclear")
+    return { kind: "unclear", detail: `'${name}' has a value here only on one of two ways`, at };
+  try {
+    return joiner.joinIn(cells, one, two, `'${name}'`, at);
+  } catch (error) {
+    if (error instanceof PythonCompileError) return { kind: "unclear", detail: error.detail, at };
+    throw error;
+  }
 }
 
 export const chosen = (

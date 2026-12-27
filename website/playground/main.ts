@@ -4552,7 +4552,8 @@ mobileLayoutMedia.addEventListener("change", (event) => {
 async function loadDeepLinkFromUrl(): Promise<boolean> {
   const linked = linkedProgram(location.hash);
   if (linked) {
-    setInputSourceModel(`input/${linked.fileName}`, linked.text);
+    const files = Object.entries(linked).map(([name, text]) => [`input/${name}`, text] as const);
+    openProgram(Object.fromEntries(files), files[0]![0]);
     return !document.referrer || new URL(document.referrer).origin !== location.origin;
   }
   const params = new URLSearchParams(location.search);

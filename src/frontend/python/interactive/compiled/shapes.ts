@@ -54,7 +54,7 @@ export class Shapes {
       case "none":
         return NOTHING;
       case "list":
-        return { kind: "list", element: common(value.items) };
+        return { kind: "list", element: common(value.known!) };
       case "tuple":
         if (value.shownAs) break;
         return { kind: "tuple", elements: value.items.map((item) => this.shapeOf(item, depth + 1)) };

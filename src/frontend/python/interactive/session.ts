@@ -53,7 +53,9 @@ const OUTSIDE = {
   continue: "'continue' not properly in loop",
 };
 
-const CLOCKS: Readonly<Record<string, () => number>> = {
+/** What a compiled program asks its host for. */
+const HOST: Readonly<Record<string, () => number>> = {
+  _random_bits: () => crypto.getRandomValues(new Uint32Array(1))[0]!,
   kernel_time: () => Date.now(),
   kernel_perf_counter: () => performance.now(),
 };
@@ -69,26 +71,29 @@ export class PythonSession {
     // Compiled code asks too, but only the interpreter can stop, inside of the `try` where it is.
     const isInterrupted = (): boolean => (this.hasToStop ||= host.isInterrupted?.() ?? false);
     const { compile } = host;
-    this.evaluation = evaluation(host.find, undefined, {
-      tier: compile && new CompilingTier({ compile, isInterrupted, note: host.note, isEager: host.isEager }),
-      heap: new LiveHeap(),
-      maxDepth: MAX_DEPTH,
-      print: (text) => host.print(text),
-      describe: (value) => descriptions.of(value),
-      show: (scope, value, at) => {
-        if (scope !== this.main || value.kind === "none") return;
-        host.print(`${knownText(this.run, value, at)}\n`);
-        this.evaluation.names.set("_", value);
-      },
-      kernel: (name, at) => {
-        const clock = CLOCKS[name];
-        if (!clock) throw new PythonCompileError("this library does not work at the prompt yet", at.position);
-        return float(clock());
-      },
-      proceed: (at) => {
-        if (!isInterrupted()) return;
-        this.hasToStop = false;
-        raise("KeyboardInterrupt", "", at);
+    this.evaluation = evaluation({
+      find: host.find,
+      live: {
+        tier: compile && new CompilingTier({ compile, isInterrupted, note: host.note, isEager: host.isEager }),
+        heap: new LiveHeap(),
+        maxDepth: MAX_DEPTH,
+        print: (text) => host.print(text),
+        describe: (value) => descriptions.of(value),
+        show: (scope, value, at) => {
+          if (scope !== this.main || value.kind === "none") return;
+          host.print(`${knownText(this.run, value, at)}\n`);
+          this.evaluation.names.set("_", value);
+        },
+        kernel: (name, at) => {
+          const ask = HOST[name];
+          if (!ask) throw new PythonCompileError("this library does not work at the prompt yet", at.position);
+          return float(ask());
+        },
+        proceed: (at) => {
+          if (!isInterrupted()) return;
+          this.hasToStop = false;
+          raise("KeyboardInterrupt", "", at);
+        },
       },
     });
     const { names, load, open } = this.evaluation;
