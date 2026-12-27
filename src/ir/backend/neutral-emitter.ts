@@ -345,8 +345,7 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "br_if", depth });
   }
 
-  // ---- (a3) control-flow family (#1584 §2a). The bytecode backend realizes
-  // the same intent as JZ/JNZ/JMP + backpatch labels.
+  // ---- (a3) control-flow family (#1584 §2a).
   emitBlock(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
     out.push({ op: "block", blockType, body });
   }
@@ -473,8 +472,7 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "record.get", type: layout.structTypeIdx, field: layout.capFieldIdx(index) });
   }
 
-  // ---- (a1) call family (#1584 §2a). The bytecode backend realizes the same
-  // intent as OP.CALL / OP.CALL_REF.
+  // ---- (a1) call family (#1584 §2a).
   emitCall(funcIdx: number, out: LoweredInstr[], prototypeMethod?: string): void {
     out.push({ op: "call", funcIdx, ...(prototypeMethod && { prototypeMethod }) });
   }
@@ -483,8 +481,7 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "function.call", type: funcTypeIdx });
   }
 
-  // ---- (a2) struct/object family (#1584 §2a). The bytecode backend realizes
-  // the same intent as OP.STRUCT_NEW / STRUCT_GET / STRUCT_SET over a VM heap.
+  // ---- (a2) struct/object family (#1584 §2a).
   emitAggregateNew(
     layout: IrObjectStructLowering,
     _fieldCount: number,
@@ -510,8 +507,7 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  // ---- (a4) try-throw family (#1584 §2a). The bytecode backend realizes the
-  // same intent as OP.THROW / OP.TRY_START+TRY_END + the exceptionTable.
+  // ---- (a4) try-throw family (#1584 §2a).
   emitThrow(tagIdx: number, out: LoweredInstr[]): void {
     out.push({ op: "throw", tagIdx });
   }
