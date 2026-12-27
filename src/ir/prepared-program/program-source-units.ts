@@ -17,7 +17,7 @@ import {
 } from "../backend/legality.js";
 import { ts } from "../../ts-api.js";
 import { staticRegExpPairEngineCompiles } from "../../regexp-compiler/static-pair.js";
-import type { templateHomes } from "../arrays/template-homes.js";
+import type { siteHomes } from "../modules/site-homes.js";
 import type { BlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../../frontend/boolean-return-boundary.js";
 import { completesWithUndefined } from "../eval/eval-completion.js";
@@ -53,7 +53,7 @@ import { importMetaDeclaration } from "../modules/import-meta.js";
 import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { bigIntOperandOption, bindingDeclarationCandidates } from "../modules/module-bindings.js";
-import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "../ast-lowering-plans.js";
+import type { IrDirectCallLoweringPlan, IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { irDynamic, irVal, type IrType } from "../core/types.js";
 import { demoteToLegacy } from "../outcomes.js";
@@ -89,10 +89,7 @@ export interface SourceUnitLowering {
   readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
   readonly allocations: AllocSiteRegistry;
   readonly dynamicContracts: ProgramDynamicContracts;
-  readonly signatures: ReadonlyMap<
-    IrUnitId,
-    { readonly params: readonly IrType[]; readonly returnType: IrType | null }
-  >;
+  readonly signatures: ReadonlyMap<IrUnitId, IrDirectCallSignature>;
   readonly bodyResults: ReadonlyMap<IrUnitId, IrType | null>;
   readonly globals: readonly PreparedSourceGlobal[];
   readonly globalByDeclaration: ReadonlyMap<ts.Node, PreparedSourceGlobal>;
@@ -113,7 +110,7 @@ export interface SourceUnitLowering {
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
   readonly functionValues: ReturnType<NonNullable<IrFromAstResolver["moduleInitFunctionValues"]>>;
   readonly blockFunctionVars: BlockFunctionVars | undefined;
-  readonly templateHomes: ReturnType<typeof templateHomes>;
+  readonly siteHomes: ReturnType<typeof siteHomes>;
   readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
   /** (#8855) `receiverlessFunctions` of the direct calls. */
   readonly receiverless: ReadonlySet<ts.Node>;
@@ -252,16 +249,17 @@ function lowerUnitOnce(
     lowering.instantiatingUnit(declaration.getSourceFile()) === unit.id;
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
     const shorthand = isShorthandName(node);
-    let symbol = identifierValueSymbol(input.checker, node);
+    const symbol = identifierValueSymbol(input.checker, node);
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
-    if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
     // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
     const declarations = imported
-      ? [symbol?.valueDeclaration]
+      ? [lowering.moduleExports.importedDeclaration(symbol)]
       : shorthand
         ? [symbol?.valueDeclaration, ...(symbol?.declarations ?? [])]
         : bindingDeclarationCandidates(node, input.checker, "with-for-in-of-heads");
+    const inner = declarations.find((home) => home && readsInnerClassName(input.checker, node, home));
     const global =
+      (inner && lowering.siteHomes.get(inner as ts.ClassDeclaration)) ??
       lowering.blockFunctionVars?.resolve(node, symbol) ??
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
       (imported ? undefined : hiddenScriptLexical(lowering, source, node, declarations));
@@ -269,9 +267,7 @@ function lowerUnitOnce(
     if (writeValue && !global.identity.mutable)
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
     // A module's namespace object exists before any code runs; its slot answers `import()` alone (`importedNamespace`).
-    const initialized = declarations.some(
-      (home) => home && (ts.isSourceFile(home) || readsInnerClassName(input.checker, node, home)),
-    );
+    const initialized = inner !== undefined || declarations.some((home) => home && ts.isSourceFile(home));
     return unitBinding(global, initialized);
   };
   const { sealed } = lowering;
@@ -385,7 +381,7 @@ function lowerUnitOnce(
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     scriptBlockFunctionVar: (declaration) =>
       resolver.ownsEvalVar!(declaration) ? "property" : lowering.blockFunctionVars?.writtenBy(declaration),
-    templateHome: (site) => lowering.templateHomes.get(site)?.binding.globalRef,
+    siteHome: (site) => lowering.siteHomes.get(site)?.binding.globalRef,
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);
       const operand = awaitExpression.expression;

@@ -124,23 +124,21 @@ export function ordinarySetPrototype(
       guard("js.object.same-value", [target, proto], denied, guard(search, [proto, target], denied, change));
     const acyclic = unlessCycle(inherits, write);
     const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
-    if (holdsFunction) return whereKind(proto, "null", write, whereKind(proto, "function", acyclic, object));
     // (#9401) An object whose prototypes end at a proxy is a record that the link holds, or none (`link-proxy`).
-    const linkProxy = unlessCycle(
-      "js.object.closes-cycle",
-      guard(
-        "js.object.is-ordinary-carrier",
-        [proto],
-        write,
-        guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
-      ),
+    const linkObject = guard(
+      "js.object.is-ordinary-carrier",
+      [proto],
+      write,
+      guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
     );
+    // (#9756) A function's link holds a proxy as any other object.
+    const linkProxy = unlessCycle("js.object.closes-cycle", holdsFunction ? write : linkObject);
     return withProxies(
       b,
       instr,
       proto,
       () => linkProxy,
-      () => whereKind(proto, "null", write, object),
+      () => whereKind(proto, "null", write, holdsFunction ? whereKind(proto, "function", acyclic, object) : object),
       BOOLEAN,
     );
   };
