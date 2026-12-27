@@ -87,6 +87,7 @@ import {
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
+import { asProvenNumber } from "./functions/stores-into-proven.js";
 import { immutableReference, refuseFunctionTextAddition } from "./lowering/immutable-binding.js";
 import {
   lowerLiteralDynamicCodeSite,
@@ -126,6 +127,8 @@ import {
   conditionalJoinFamily,
   throwOperandAdmissible,
   classifyPrimitiveProof,
+  JS_BITWISE_BINOPS,
+  jsBitwiseBinop,
   STRING_PROOF_FLAGS,
   type AdditiveLane,
   type AdditiveProof,
@@ -133,7 +136,13 @@ import {
   type OperandFamily,
   type PrimitiveProof,
 } from "./analysis/operand-admissibility.js"; // (#7144)
-import { type CarrierLeaves, mayYieldCarrier, producesCarrier } from "./analysis/carrier-expression.js";
+import {
+  type CarrierLeaves,
+  mayYieldCarrier,
+  producesCarrier,
+  handedOnOperands,
+} from "./analysis/carrier-expression.js";
+import { mayStandForUndefined } from "./dynamic/undefined-operand.js";
 import { IR_CLOSURE_UNDEFINED } from "./core/closure-invocation-callables.js";
 import { fixedClosureParameters, lowerSourceClosureInvocation } from "./functions/source-closure-invocation.js";
 import { exactGlobalEvalStatement } from "../eval-call-shape.js";
@@ -187,9 +196,9 @@ import {
   matchArrayPrototypeBorrowCall,
 } from "./arrays/array-prototype-borrow-call.js";
 import { REGEXP_CARRIER_METHODS } from "./regexp/regexp-runtime-contract.js";
-import { isRealmRegExpLiteral, nativeStaticRegExpBuilt, planRegExpLiteral } from "./regexp/regexp-literal-admission.js";
+import { makesRealmRegExp, nativeStaticRegExpBuilt, regExpPairOf } from "./regexp/regexp-literal-admission.js";
 import { lowerHoleyArrayFilter } from "./array-methods/holey-filter.js";
-import { matchRegExpCarrierCall, type RegExpCarrierCall, staticRegExpPair } from "../shared/regexp-static.js";
+import { matchRegExpCarrierCall, type RegExpCarrierCall } from "../shared/regexp-static.js";
 // (#1373b C-1) Leaf-module async helpers (no codegen/index cycle).
 import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async/async-static.js";
 import {
@@ -240,8 +249,6 @@ import {
   isCanonI32Lowerable,
   isWrapI32Term,
   type IsPromotedI32,
-  JS_BITWISE_BINOPS,
-  jsBitwiseBinop,
   peelExpr,
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
@@ -3637,6 +3644,12 @@ function bindLocalName(
 function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst: boolean, cx: LowerCtx): void {
   const isLexical = (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
   const home = cx.moduleBindings?.get(name);
+  const content = cx.resolver?.sealedSites?.localStorage(d);
+  if (!home && !content && cx.resolver?.localHoldsLateNumbers?.(d)) {
+    // No read finds this zero.
+    bindLocalName(d, name, cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64), false, cx);
+    return;
+  }
   const isDynamicLet =
     isLexical &&
     !isConst &&
@@ -3671,7 +3684,6 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
   }
   const place = (initialize: () => void): void =>
     isInLoopOfOwnFunction(d) ? cx.builder.emitAtBlockHead(initialize) : initialize();
-  const content = cx.resolver?.sealedSites?.localStorage(d);
   if (content) cx.scope.set(name, declareEmptyLocal(cx.builder, name, content, place));
   else bindUndefinedDynamicSlot(name, place, cx);
 }
@@ -4244,14 +4256,13 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   }
   // (#7364) Lowering uses the same literal plan as selection.
   if (expr.kind === ts.SyntaxKind.RegularExpressionLiteral) {
-    const plan = planRegExpLiteral(expr, cx.resolver);
-    if (plan === undefined)
+    if (!nativeStaticRegExpBuilt(expr, cx.resolver))
       refuseUnselected(
         cx.unselected,
         "regexp-constructor-unsupported",
         `ir/from-ast: RegExp literal has no provider (${cx.funcName})`,
       );
-    return lowerRegExpLiteral(expr, cx, plan === "ordinary" ? irDynamic() : undefined);
+    return lowerRegExpLiteral(expr, cx);
   }
   if (ts.isBigIntLiteral(expr) && functionObjects.onPreparedDynamicLane(cx.resolver))
     return lowerBigIntLiteral(expr, cx.builder);
@@ -4606,11 +4617,6 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
   return cx.builder.emitVecNewFixed(storedElementIds, storedElementType, resultType);
 }
 
-/** (#7106 lever R) `staticRegExpPair` over the resolver's lib-only proof, as the selector asks it. */
-function regExpPairOf(expr: ts.Expression, cx: LowerCtx): { pattern: string; flags: string } | undefined {
-  return staticRegExpPair(expr, (node) => cx.resolver?.isLibOnlyBinding?.(node) === true);
-}
-
 /**
  * Slice 10 (#1169i) — lower a static RegExp construction: a `/pattern/flags`
  * literal, or (#7106 lever R, host-free lanes) `new RegExp(p?, f?)` over string
@@ -4620,10 +4626,11 @@ function regExpPairOf(expr: ts.Expression, cx: LowerCtx): { pattern: string; fla
  * produce `RegExp("...", null)` at runtime, which JS rejects as
  * `TypeError: Invalid flags 'null'`.
  */
-function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, type?: IrType, shared = false): IrValueId {
+function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, shared = false): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, type, shared));
-  return cx.builder.emitRegExpLiteral({ ...regExpPairOf(expr, cx)!, ...(shared ? { shared } : {}) }, type);
+    return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, shared));
+  const type = makesRealmRegExp(expr, cx.resolver) ? irDynamic() : undefined;
+  return cx.builder.emitRegExpLiteral({ ...regExpPairOf(expr, cx.resolver)!, ...(shared ? { shared } : {}) }, type);
 }
 
 /**
@@ -6365,8 +6372,8 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     lowerExpression: (source, expected = irDynamic()) => lowerExpr(source, cx, expected),
     sharedRegExp: (source) => {
       const literal = peelParensExpr(source);
-      return isRealmRegExpLiteral(literal, cx.resolver) && !/[gy]/.test(regExpPairOf(literal, cx)!.flags)
-        ? lowerRegExpLiteral(literal, cx, irDynamic(), true)
+      return makesRealmRegExp(literal, cx.resolver) && !/[gy]/.test(regExpPairOf(literal, cx.resolver)!.flags)
+        ? lowerRegExpLiteral(literal, cx, true)
         : undefined;
     },
     runsNoCode: (source) => {
@@ -6720,7 +6727,7 @@ function lowerDirectCall(
  * boundary callable binding. The lowered `closure.call` emits canonical-root
  * self, args, root self again, field-0 funcref extraction, and call_ref.
  * Boundary callables unpack externref through a root cast on each self use;
- * `collectIrUses`'s double count forces the source SSA value into a local.
+ * the double count in `analysis/value-places.ts` forces the source SSA value into a local.
  */
 function isUnshadowedGlobalExpression(expr: ts.Expression, name: string, cx: LowerCtx): boolean {
   let candidate = expr;
@@ -8255,7 +8262,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
 
   // (#9231) The call makes the object of a RegExp literal only where something may see it.
   if (
-    isRealmRegExpLiteral(peelParensExpr(expr.expression.expression), cx.resolver) &&
+    makesRealmRegExp(peelParensExpr(expr.expression.expression), cx.resolver) &&
     usesCarrierMethodCall(expr.expression, cx, irDynamic())
   )
     return functionObjects.lowerFunctionObjectMemberCall(expr, expr.expression, functionObjectLoweringHost(cx));
@@ -11875,7 +11882,8 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   if (ts.isIdentifier(value) && classifyIdentifierRead(value, cx).kind === "unresolvable-read")
     return lowerExpr(rhs, cx, irDynamic());
   const target = identifierWriteTarget(id, rhs, cx) ?? refuseUndeclaredWrite(id, cx);
-  return storeIdentifierWrite(id, target, { source: rhs, lower: (type) => lowerExpr(rhs, cx, type) }, cx);
+  const lower = (type: IrType): IrValueId => asProvenNumber(id, lowerExpr(rhs, cx, type), type, cx);
+  return storeIdentifierWrite(id, target, { source: rhs, lower }, cx);
 }
 
 /**
@@ -12271,7 +12279,7 @@ function lowerCompoundAssignment(
   // Desugar: read the slot (or, #3142, the module-binding global), lower the
   // RHS, apply the binop, write back.
   const lhs = read();
-  const rhsValue = lowerForToNumber(rhs, logicalType, cx);
+  const rhsValue = asProvenNumber(id, lowerForToNumber(rhs, logicalType, cx), logicalType, cx);
   const rhsType = cx.builder.typeOf(rhsValue);
   const rhsFamily = irOperandFamily(rhsType, rhs);
   // (#8941) As for `+`: a missing element is `undefined`, which adds NaN, but as a boolean it would add 0.
@@ -12280,12 +12288,10 @@ function lowerCompoundAssignment(
     rhsFamily === "boolean" &&
     mayBeElementRead(rhs, additiveLaneOf(cx).leafReadsElement);
   if (addsMissing || !compoundWriteAdmissible(compoundOp, slotFamily, rhsFamily, toNumber)) {
-    // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an
-    // externref value yielded by a generator in `s += v`) is a typed refusal,
-    // not a producer contradiction, so legacy compiles it.
-    throw new IrUnsupportedError(
+    // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an externref value yielded by a generator in
+    // `s += v`) is a typed refusal.
+    demoteToLegacy(
       "compound-assign-unsupported",
-      "build",
       `ir/from-ast: compound assign RHS has no numeric carrier (got ${describeIrType(rhsType)}) in ${cx.funcName}`,
     );
   }
@@ -13084,6 +13090,9 @@ function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof
   // (#8941) `(a < b) as any`: the value is the expression's own, and the selector judges it by that.
   const uncast = skipOuterExpressions(node);
   if (uncast !== node) return proveAdditiveOperand(uncast, cx);
+  const handedOn = handedOnOperands(node);
+  if (handedOn.length > 0 && handedOn.every((operand) => proveAdditiveOperand(operand, cx) === "number"))
+    return "number";
   if (operatorAnswersNumber(cx, node)) return "number";
   // #4177 — the checker says `any` for an unannotated param or a call of an unannotated function, where SELECTION may
   // have claimed this one off the fixpoint's lattice facts. The proof has to consume the SAME facts (soundness: there).
@@ -13467,7 +13476,7 @@ function addsAsCarrier(operand: ts.Expression, cx: LowerCtx): boolean {
 }
 
 function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
-  const realmRegExp = planRegExpLiteral(peelParensExpr(operand), cx.resolver) === "ordinary"; // (#7689) an object
+  const realmRegExp = makesRealmRegExp(peelParensExpr(operand), cx.resolver); // (#7689) an object
   return realmRegExp || isPreparedObjectLiteral(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
 }
 
@@ -14304,23 +14313,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
     const probe = cx.builder.emitIntrinsic("js.extern.is_undefined", [cx.builder.emitCoerceToExternref(v)]);
     return isStrictNeq ? cx.builder.emitUnary("i32.eqz", probe, IR_BOOL) : probe;
   }
-  // Never-undefined representations: fold — but ONLY when the operand's TS
-  // static type proves the VALUE cannot be `undefined`. The Wasm-level rep
-  // alone is not enough: the IR erases `void x` (static type `undefined`)
-  // into an f64 NaN, so a rep-based fold would answer `void x === undefined`
-  // with false where JS says true (caught by
-  // tests/equivalence/logical-conditional-identity.test.ts). Types that
-  // include undefined/void/any/unknown demote to legacy, which tracks
-  // undefined-ness through its own lowering.
-  const staticTypeMayBeUndefined = (): boolean => {
-    if (cx.resolver?.sealedSites?.primitiveOf(other)) return false; // (#9045) the facts of the whole program prove it
-    if (!cx.checker) return true; // no checker — cannot prove; demote
-    const tsType = cx.checker.getTypeAtLocation(other);
-    const UNDEF_LIKE = ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Any | ts.TypeFlags.Unknown;
-    if (tsType.flags & UNDEF_LIKE) return true;
-    if (tsType.isUnion() && tsType.types.some((m) => (m.flags & UNDEF_LIKE) !== 0)) return true;
-    return false;
-  };
+  // A value of these kinds is never `undefined`: the comparison folds, but only where the operand cannot stand for it.
   const neverUndefinedRep =
     (tv !== null && (tv.kind === "f64" || tv.kind === "i32" || tv.kind === "ref" || tv.kind === "ref_null")) ||
     t.kind === "class" ||
@@ -14330,7 +14323,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   if (
     undefinedCompareOperandAdmissible(irOperandFamily(t, other)) &&
     neverUndefinedRep &&
-    !staticTypeMayBeUndefined()
+    !mayStandForUndefined(other, cx)
   ) {
     return cx.builder.emitConst({ kind: "bool", value: isStrictNeq }, IR_BOOL);
   }

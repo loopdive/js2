@@ -370,6 +370,8 @@ describe("Test262 strict prepared entry", () => {
       const ast = original(...args);
       const fixture = ast.sourceFiles.find((source) => source.fileName.endsWith("extra.ts"));
       if (!fixture) throw new Error("mandatory genuine extra root absent");
+      // The program with the proven types is made at the first question, and gives each file its name again.
+      void ast.checker;
       // Negative drift on a real analyzed graph, never a fabricated positive.
       Reflect.set(fixture, field, field === "fileName" ? "foreign.ts" : "export const changed = 0;");
       return ast;
@@ -526,7 +528,9 @@ describe("Test262 strict prepared entry", () => {
 
   it("asks the single-source compiler's type gate: hard diagnostics refuse, other TypeScript errors are tolerated", async () => {
     const js = { ...options(), target: "standalone", backend: "wasmgc", allowJs: true, fileName: "test.js" } as const;
-    const hard = await compile('var x = 1; x = "a";', js);
+    // (#9818) JavaScript has no type errors.
+    expect((await compile('var x = 1; x = "a";', js)).success).toBe(true);
+    const hard = await compile('export let x: number = 1; x = "a";', options());
     expect(hard.success).toBe(false);
     expect(hard.errors.map((error) => error.code)).toEqual([2322]);
     expect(requiredPreparedFailure(hard)?.kind).toBe("output-failed");

@@ -6,7 +6,6 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
-import type { PythonFunction } from "./module.js";
 import type { Node } from "./syntax.js";
 import { isStruct, structOf } from "./structs.js";
 import { isList, ownStorage, type ValueType } from "./types.js";
@@ -76,19 +75,13 @@ export function writeField(body: PythonBody, object: PythonValue, name: string, 
   } else body.builder.emitClassSet(owner.id, name, body.intoStorage(held, ownStorage(type)));
 }
 
-/** The method `name` of an instance, bound to it: Python looks it up before it evaluates the arguments. */
-export function methodOf(
-  body: PythonBody,
-  object: InstanceValue,
-  name: string,
-  at: Node,
-): { readonly instance: InstanceValue; readonly method: PythonFunction } {
+/** The instance whose method `name` is called: Python looks it up before it evaluates the arguments. */
+export function receiverOf(body: PythonBody, object: InstanceValue, name: string, at: Node): InstanceValue {
   // None has these too.
   if (name.startsWith("__") || isHidden(body, object.type)) refuse(`a direct call of ${name} is not supported`, at);
-  const method =
-    object.type.method(name) ??
+  if (!object.type.hasMethod(name))
     refuse(`${object.type} has no method '${name}'${object.type.isForeign ? " with types that Python knows" : ""}`, at);
-  return { instance: checked(body, object, "_no_attribute", name), method };
+  return checked(body, object, "_no_attribute", name);
 }
 
 /** `type(…)`; `args` are those of `__init__` without the instance. */

@@ -1,20 +1,26 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** What a program does with a value of the type `Any`, by the code of `any-code.ts`. */
+/**
+ * What a program does with a value whose type only the run knows. For an `Any` it is the code of `any-code.ts`, for an
+ * object of CPython an operation of its own (`objects/dynamic.ts`).
+ */
 import type { PythonBody, PythonValue } from "./body.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { nameOfType } from "./type-names.js";
 import { ANY_MODULE, TEXTS_MODULE } from "./library.js";
+import { runObject } from "./objects/dynamic.js";
 import type { Node } from "./syntax.js";
+import { OBJECT } from "./types.js";
 import { adapted, isAny } from "./unions.js";
 
-/** Call the function `name` of `any-code.ts`; undefined if it returns nothing. */
+/** Do what the function `name` of `any-code.ts` does; undefined if it returns nothing. */
 export function runAny(
   body: PythonBody,
   name: string,
   args: readonly PythonValue[],
   at: Node,
 ): PythonValue | undefined {
+  if (args.some(isObject)) return runObject(body, name, args, at);
   // One function for a value that can be None and for one that cannot.
   const values = args.map((arg) => (isAny(arg.type) ? adapted(body, arg, body.module.any) : arg));
   return body.callLibrary(ANY_MODULE, name, values, at);
@@ -24,8 +30,11 @@ export function runAny(
 export const askAny = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node): PythonValue =>
   runAny(body, name, args, at)!;
 
-/** Whether one of `values` is an `Any`. */
-export const hasAny = (...values: readonly PythonValue[]): boolean => values.some(({ type }) => isAny(type));
+export const isObject = ({ type }: PythonValue): boolean => type === OBJECT;
+
+/** Whether only the run knows the type of one of `values`: it is an `Any` or an object of CPython. */
+export const hasAny = (...values: readonly PythonValue[]): boolean =>
+  values.some((value) => isObject(value) || isAny(value.type));
 
 /** The same outside of `any-code.ts`, whose code for this operation needs what the operation is by itself. */
 export const hasAnyOutside = ({ module }: PythonBody, ...values: readonly PythonValue[]): boolean =>

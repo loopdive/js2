@@ -9,44 +9,38 @@
  */
 import { MATCHED_ELEMENTS } from "../../wasm/model/neutral-instructions.js";
 import { searchLoopOf, type SearchBound, type SearchLoop } from "../analysis/search-loops.js";
+import { isIrLoop } from "../analysis/slot-ssa.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
-import type {
-  IrBinop,
-  IrFunction,
-  IrInstr,
-  IrInstrForLoop,
-  IrInstrWhileLoop,
-  IrUnop,
-  IrValueId,
-} from "../core/nodes.js";
+import type { IrBinop, IrFunction, IrInstr, IrUnop, IrValueId } from "../core/nodes.js";
+import { NOTHING } from "../core/statements.js";
 import { irVal } from "../core/types.js";
-import { type Computation, NewValues } from "./new-values.js";
+import { appendTo } from "../packed/edits.js";
+import { onPacked } from "../packed/reading.js";
+import { type Computation, type NewValues, PackedNewValues } from "./new-values.js";
 import { RecomputedValues } from "./recomputed-values.js";
-import { rewriteBlocks } from "./rewriting.js";
 
-type Loop = IrInstrForLoop | IrInstrWhileLoop;
 type NumberKind = "i32" | "i64" | "f64";
 
 const KINDS = { int32: "i32", int64: "i64", f64: "f64" } as const;
-const NOTHING = { result: null, resultType: null } as const;
 
 export function searchInRuns(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
   const defs = definitionsOf(fn);
-  const added = new NewValues(fn.valueCount);
-  const blocks = rewriteBlocks(fn, (instr, out) => {
-    const isLoop = instr.kind === "while.loop" || instr.kind === "for.loop";
-    const search = isLoop ? searchLoopOf(instr, defs) : undefined;
-    const isLong = search !== undefined && search.buffer.length >= MATCHED_ELEMENTS;
-    out.push(isLong ? withSteps(instr as Loop, new RunSteps(search, instr, added).code()) : instr);
+  return onPacked(fn, (packed) => {
+    const added = new PackedNewValues(packed);
+    let changed = false;
+    for (const instr of packed.inOrder()) {
+      const loop = packed.sources[instr]!;
+      const search = isIrLoop(loop) ? searchLoopOf(loop, defs) : undefined;
+      if (!search || search.buffer.length < MATCHED_ELEMENTS) continue;
+      // The last buffer of a loop is its update, or its body if it has none.
+      const last = packed.buffers[instr]! + packed.bufferCount[instr]! - 1;
+      appendTo(packed, last, new RunSteps(search, loop, added).code());
+      changed = true;
+    }
+    return changed;
   });
-  return blocks === fn.blocks ? fn : { ...fn, blocks, valueCount: added.valueCount };
 }
-
-const withSteps = (loop: Loop, steps: readonly IrInstr[]): Loop =>
-  loop.kind === "for.loop"
-    ? { ...loop, update: [...loop.update, ...steps] }
-    : { ...loop, body: [...loop.body, ...steps] };
 
 /** What runs behind the step of the counter. */
 class RunSteps {
