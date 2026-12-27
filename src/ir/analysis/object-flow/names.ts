@@ -12,11 +12,12 @@ import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { Fact } from "./facts.js";
-import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
+import { From, join, type Known, NONE, open, UNDEFINED, Reason } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
 import { runsApart } from "./start-up.js";
+import { type Tested, testsOn } from "./tested-names.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);
@@ -38,6 +39,8 @@ export class Names {
   readonly #lexical = new Map<ts.Symbol, ts.Declaration>();
   /** For each place that reads one of them, whether it can run before the declaration has, which throws. */
   readonly #lexicalReads = new Map<ts.Identifier, boolean>();
+  /** For each place that reads a name, the tests that say something of it. */
+  readonly #tests = new Map<ts.Identifier, readonly Tested[]>();
   readonly #atTop = new Map<string, ts.Symbol>();
   /** Those of them that are properties of the global object. */
   readonly #properties = new Map<string, ts.Symbol>();
@@ -111,8 +114,7 @@ export class Names {
   read(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
     const declaration = symbol?.valueDeclaration;
     // The checker takes a name that holds what `require` gives for an import.
-    if (!symbol || !declaration)
-      return join(symbol ? this.#cell(symbol) : NONE, open("global or imported name", at, From.host));
+    if (!symbol || !declaration) return join(symbol ? this.#cell(symbol) : NONE, open(Reason.name, at, From.host));
     const first = this.#vars.get(symbol);
     const isBefore = first !== undefined && this.flow.clock.isBefore(first.declaration, at);
     const lexical = this.#lexical.get(symbol);
@@ -122,6 +124,29 @@ export class Names {
     // The checker does not say what a name inside `with` declares.
     if (this.isDynamic) return join(value, open("name that code the file does not spell out can reach", at));
     return isBinding(declaration) ? this.refine(declaration, value) : value;
+  }
+
+  /** What the name holds where the tests before `at` have come out as they must for `at` to run. */
+  tested(symbol: ts.Symbol, at: ts.Identifier): Known {
+    const value = this.read(symbol, at);
+    this.#hiding.read();
+    if (this.isDynamic || this.#hidden.has(symbol)) return value;
+    if (!this.#tests.has(at)) this.#tests.set(at, this.#testsOn(symbol, at));
+    return this.#tests.get(at)!.reduce((known, { within }) => within(at.text, known), value);
+  }
+
+  #testsOn(symbol: ts.Symbol, at: ts.Identifier): readonly Tested[] {
+    const { valueDeclaration: declaration } = symbol;
+    if (!declaration || !isBinding(declaration)) return [];
+    const root = api.isBindingElement(declaration) ? api.walkUpBindingElementsAndPatterns(declaration) : declaration;
+    // The checker takes `var e` in `catch (e)` for another variable, but it stores in this one.
+    if (this.isAliased(root.parent) || api.isCatchClause(root.parent)) return [];
+    const stores = this.index.stores.get(symbol) ?? [];
+    return testsOn(
+      at,
+      declaration,
+      stores.map(({ target }) => target),
+    );
   }
 
   /** What `declaration` declares holds. */
@@ -230,7 +255,7 @@ export class Names {
     const above = join(outside.anyObject, builtIns.prototype("Object"));
     const inherited = this.flow.stored(above, at.text, at, builtIns.globalObject(at));
     if (this.isCompiled && symbol === undefined && !this.suppliedGlobals.has(at.text)) return inherited;
-    return open("global or imported name", at, at.text === "require" ? From.loader : From.host);
+    return open(Reason.name, at, at.text === "require" ? From.loader : From.host);
   }
 
   isGlobalWritten(name: string): boolean {
