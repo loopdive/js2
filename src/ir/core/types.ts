@@ -435,10 +435,22 @@ export type IrType =
   // knowledge only.
   | { readonly kind: "dynamic"; readonly tag?: TagId };
 
+/** The types that a kind alone describes. Each is one object, which the passes recognize without reading it. */
+const plainVals = new Map<ValType["kind"], IrType>();
+
 /** Wrap a plain ValType as an IrType — the common path for Phase 1/2 callers. */
 export function irVal(v: ValType): IrType {
-  return { kind: "val", val: v };
+  for (const field in v) if (field !== "kind") return { kind: "val", val: v };
+  let type = plainVals.get(v.kind);
+  if (type === undefined)
+    plainVals.set(v.kind, (type = Object.freeze({ kind: "val", val: Object.freeze({ kind: v.kind } as ValType) })));
+  return type;
 }
+
+/** The type of a string. */
+export const irString: IrType = Object.freeze({ kind: "string" });
+/** (#4503) An `i32` that is known to be a Boolean. */
+export const irBoolean: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
 
 /** Construct a backend-neutral dense-vector type. */
 export function irVec(elementType: IrType, nullable = true): IrType {
@@ -472,7 +484,17 @@ export function asVal(t: IrType): ValType | null {
  * NOT assignable: only a domain can mint one.
  */
 export function irDynamic(tag?: TagId): IrType {
-  return tag === undefined ? { kind: "dynamic" } : { kind: "dynamic", tag };
+  let type = dynamicTypes.get(tag);
+  if (type === undefined)
+    dynamicTypes.set(tag, (type = Object.freeze(tag === undefined ? { kind: "dynamic" } : { kind: "dynamic", tag })));
+  return type;
+}
+const dynamicTypes = new Map<TagId | undefined, IrType>();
+
+/** Whether `value`, any plain data, has the dynamic type in it. IR constants may hold bigints, which JSON cannot. */
+export function containsDynamic(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false;
+  return (value as { kind?: unknown }).kind === "dynamic" || Object.values(value).some(containsDynamic);
 }
 
 /** (#4503) Is this the boolean-branded `i32` carrier (`boolean-brand.ts`)? */

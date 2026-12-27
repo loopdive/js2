@@ -4,6 +4,7 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { asAllocSiteId, type IrInstr } from "../core/nodes.js";
 import { BufferWriter } from "./buffer-writer.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
+import { addOperandsOf } from "./read-function.js";
 
 /** `instr` and all inside of it are gone. The caller takes it out of its buffer. */
 export function dropInstruction(packed: PackedFunction, instr: number, registry: AllocSiteRegistry | undefined): void {
@@ -20,11 +21,12 @@ export function dropBuffer(packed: PackedFunction, first: number, registry: Allo
   for (let instr = first; instr !== NONE; instr = packed.next[instr]!) dropInstruction(packed, instr, registry);
 }
 
-/** Puts `object`, which has no operands and no buffers, in the place of `instr`. */
+/** Puts `object`, which has the same result and no buffers, in the place of `instr`. */
 export function replaceInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
   packed.part[instr] = packed.parts.numberOf(object);
   packed.alloc[instr] = object.alloc ?? NONE;
-  packed.useCount[instr] = packed.bufferCount[instr] = 0;
+  addOperandsOf(packed, instr, object);
+  packed.bufferCount[instr] = 0;
   packed.sources[instr] = object;
 }
 

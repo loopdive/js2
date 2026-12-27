@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { forEachBodyInstruction, successorsOf } from "../core/node-questions.js";
+import { successorsOf } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
   directUses,
@@ -10,24 +10,16 @@ import {
 } from "../core/nodes.js";
 import { BufferWriter } from "./buffer-writer.js";
 import type { FixedParts } from "./fixed-parts.js";
-import { NONE, PackedFunction, type Room } from "./packed-function.js";
+import { NONE, PackedFunction } from "./packed-function.js";
 
 /** (#9853) `fn` as columns of numbers. */
 export function readFunction(fn: IrFunction, parts: FixedParts): PackedFunction {
-  const packed = new PackedFunction(fn, parts, roomFor(fn));
+  // Most instructions have a value, so the count of values saves counting them.
+  const rows = fn.valueCount;
+  const room = { instructions: rows, operands: rows, buffers: 0, blocks: fn.blocks.length };
+  const packed = new PackedFunction(fn, parts, room);
   for (const block of fn.blocks) readBlock(packed, block);
   return packed;
-}
-
-/** Few instructions have more than two operands, and most functions have many with fewer. */
-function roomFor(fn: IrFunction): Room {
-  let instructions = 0;
-  let buffers = 0;
-  forEachBodyInstruction(fn, (instr) => {
-    instructions++;
-    buffers += nestedBuffers(instr).length;
-  });
-  return { instructions, operands: instructions * 2, buffers, blocks: fn.blocks.length };
 }
 
 function readBlock(packed: PackedFunction, block: IrBlock): void {
@@ -54,8 +46,7 @@ export function readInstruction(packed: PackedFunction, object: IrInstr): number
     object.alloc ?? NONE,
     object,
   );
-  for (const value of directUses(object)) packed.addOperand(value);
-  packed.useCount[instr] = packed.operandCount - packed.uses[instr]!;
+  addOperandsOf(packed, instr, object);
   const nested = nestedBuffers(object);
   if (nested.length === 0) return instr;
   const start = packed.addBuffers(nested.length);
@@ -65,4 +56,11 @@ export function readInstruction(packed: PackedFunction, object: IrInstr): number
     packed.firsts[start + index] = first;
   });
   return instr;
+}
+
+/** Those of `object` are the operands of `instr` from now on. */
+export function addOperandsOf(packed: PackedFunction, instr: number, object: IrInstr): void {
+  packed.uses[instr] = packed.operandCount;
+  for (const value of directUses(object)) packed.addOperand(value);
+  packed.useCount[instr] = packed.operandCount - packed.uses[instr]!;
 }
