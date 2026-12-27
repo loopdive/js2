@@ -4,7 +4,6 @@
  * operands of a function that only computes, and a read of a top-level `const` of a number.
  */
 import { arePairedIrModuleGlobalBindingIds } from "../abi-bindings.js";
-import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { FunctionEvaluator } from "../analysis/evaluate-function.js";
 import { directTargets } from "../analysis/prepared-call-effects.js";
 import {
@@ -16,17 +15,16 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { forEachBodyInstruction, suspendsFunction } from "../core/node-questions.js";
-import { constantFold, type ProgramAnswers } from "./constant-fold.js";
+import type { ProgramAnswers } from "./constant-fold.js";
 
 /**
- * `functions` with these constants, each changed one as `cleanUp` leaves it. The host can store in the `exported` globals as
+ * `functions` with these constants, each as `fold` leaves it with the answers it gets. The host can store in the `exported` globals as
  * well.
  */
 export function foldProgramConstants(
   functions: readonly IrFunction[],
   exported: ReadonlySet<string>,
-  registry: AllocSiteRegistry,
-  cleanUp: (fn: IrFunction) => IrFunction,
+  fold: (fn: IrFunction, answers: ProgramAnswers) => IrFunction,
 ): readonly IrFunction[] {
   let current = functions;
   let globals: ReadonlyMap<string, IrConst> = new Map();
@@ -40,18 +38,20 @@ export function foldProgramConstants(
   }, globalValue);
   const answers: ProgramAnswers = (instr, constantOf) => {
     if (instr.kind !== "call") return globalValue(instr);
-    if (instr.result === null) return undefined;
-    const operands = instr.args.flatMap((arg) => constantOf(arg) ?? []);
-    return operands.length === instr.args.length ? evaluator.answerOf(instr, operands) : undefined;
+    if (instr.result === null || !targetOf(instr)) return undefined;
+    const operands: IrConst[] = [];
+    for (const arg of instr.args) {
+      const value = constantOf(arg);
+      if (value === undefined) return undefined;
+      operands.push(value);
+    }
+    return evaluator.answerOf(instr, operands);
   };
   // A constant can make another one: `const WEEK = 7 * DAY`.
   for (;;) {
     const known = globals.size;
     globals = constantGlobals(current, exported);
-    const folded = mapArray(current, (fn) => {
-      const next = constantFold(fn, registry, "take-arm", answers);
-      return next === fn ? fn : cleanUp(next);
-    });
+    const folded = mapArray(current, (fn) => fold(fn, answers));
     if (folded === current || (current !== functions && globals.size === known)) return folded;
     current = folded;
     targetOf = directTargets(current);

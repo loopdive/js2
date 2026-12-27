@@ -1,18 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The two modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
-import { dictOf } from "./dicts.js";
+/** The modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
+import { dictOf, enter, enterAll } from "./dicts.js";
 import { collected } from "./loops.js";
-import { KERNELS } from "./torch/kernels.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { calculated } from "./scalars.js";
 import {
   type Arguments,
-  type Builtin,
   Cells,
   bool,
-  type ClassObject,
+  ClassObject,
+  DictObject,
   type Instance,
   int,
   isNumber,
@@ -27,47 +26,69 @@ import {
   type Value,
 } from "./values.js";
 
-/** What each kernel gives, as its declaration in C says: an address is an integer here. */
-const RESULTS: ReadonlyMap<string, "int" | "float"> = new Map(
-  [...KERNELS.matchAll(/^(int |float |void \*)kernel_(\w+)/gm)].map(([, type, name]) => [
-    name!,
-    type === "float " ? "float" : "int",
-  ]),
-);
+const KERNEL = /^(int |float |double |void \*)(\w+)\(/gm;
 
-/** Any name is a kernel: the translation of the program that is left finds out whether there is one. */
-export function kernelModule(run: () => Evaluator): ModuleObject {
+/**
+ * The kernels whose names in C begin with `prefix`. Any name is one: the translation of the program that is left finds
+ * out whether it exists.
+ */
+export function kernelModule(
+  prefix: "kernel_" | "webgpu_",
+  run: () => Evaluator,
+  texts: ReadonlySet<string>,
+): ModuleObject {
+  /** What each kernel gives, as its declaration in C says: an address is an integer here. */
+  const results = new Map<string, "int" | "float">();
+  const read = new Set<string>();
+  const resultOf = (name: string) => {
+    for (const text of texts) {
+      if (read.has(text)) continue;
+      read.add(text);
+      for (const [, type, kernel] of text.matchAll(KERNEL))
+        results.set(kernel!, type === "float " || type === "double " ? "float" : "int");
+    }
+    return results.get(name);
+  };
   const cells = new (class extends Cells {
     override get(name: string): Value {
-      return { kind: "builtin", name, call: ({ values }, at) => called(run(), name, values, at) };
+      const kernel = prefix + name;
+      return { kind: "builtin", name, call: ({ values }, at) => called(run(), kernel, resultOf(kernel), values, at) };
     }
   })();
-  return new ModuleObject("_kernels", cells, "library");
+  return new ModuleObject(prefix, cells, "library");
 }
 
-/** The name of a kernel in the program that is left. */
-const KERNEL_PREFIX = "kernel_";
-
-const called = (run: Evaluator, name: string, values: readonly Value[], at: Parameters<Builtin["call"]>[1]): Value => {
+const called = (
+  run: Evaluator,
+  name: string,
+  type: "int" | "float" | undefined,
+  values: readonly Value[],
+  at: Node,
+): Value => {
   const { residual } = run;
   const args = values.map((value) =>
     residual.of(
       isScalar(value) && isNumber(value) ? value : refuse(`a kernel takes numbers, not ${typeName(value)}`, at),
     ),
   );
-  residual.kernels.add(KERNEL_PREFIX + name);
-  const call = residual.call(KERNEL_PREFIX + name, args);
-  const type = RESULTS.get(name);
+  residual.kernels.add(name);
+  const call = residual.call(name, args);
   if (type) return residual.hold(type, call);
   residual.emit({ kind: "expression", value: call });
   return NONE;
 };
 
+const isIterable = ({ kind }: Value): boolean =>
+  ["dict", "iterator", "list", "range", "set", "str", "tuple", "view"].includes(kind);
+
+/** What `torch.accelerator` can stand for. */
+export type Accelerator = "webgpu";
+
 const nameIn = (value: Value | undefined, at: Node): string =>
   value?.kind === "str" ? value.value : refuse("this takes a name", at);
 
-export function stagedModule(run: () => Evaluator): ModuleObject {
-  const calls: Readonly<Record<string, (args: Arguments, at: Parameters<Builtin["call"]>[1]) => Value>> = {
+export function stagedModule(run: () => Evaluator, accelerator: Accelerator | undefined): ModuleObject {
+  const calls: Readonly<Record<string, (args: Arguments, at: Node) => Value>> = {
     /** The decorator of a class whose instances never change: see `ClassObject.isValue`. */
     value: ({ values: [type] }) => {
       (type as ClassObject).isValue = true;
@@ -75,6 +96,33 @@ export function stagedModule(run: () => Evaluator): ModuleObject {
     },
     /** What the object itself has, without its class. */
     attributes: ({ values: [object] }) => dictOf((object as Instance).cells),
+    OrderedDict: ({ values, keywords }, at) => {
+      const dict = new DictObject("dict", undefined, new Cells());
+      if (values[0]) enterAll(run(), dict, values[0], at);
+      for (const [name, value] of keywords) enter(dict, str(name), value, at);
+      return dict;
+    },
+    annotation: ({ values: [name] }, at) => ({ kind: "annotation", name: nameIn(name, at) }),
+    /** What the original has under this name, for code that only mentions it. */
+    absent: ({ values: [name] }, at) => {
+      const known = nameIn(name, at);
+      return {
+        kind: "builtin",
+        name: known,
+        isAbsent: true,
+        call: (_, node) => refuse(`'${known}' is not supported`, node),
+      };
+    },
+    type_name: ({ values: [value] }, at) =>
+      value!.kind === "instance" ? refuse("the full name of this class is not supported", at) : str(typeName(value!)),
+    /** The class under another name. */
+    renamed: ({ values: [type, name] }, at) =>
+      new ClassObject(nameIn(name, at), [type as ClassObject], undefined, true),
+    iterates: ({ values: [value] }) => bool(value!.kind === "iterator"),
+    iterable: ({ values: [value] }) =>
+      bool(value!.kind === "instance" ? value!.type.find("__iter__") !== undefined : isIterable(value!)),
+    /** What the program can calculate on besides the processor; None if there is nothing. */
+    accelerator: () => (accelerator === undefined ? NONE : str(accelerator)),
     annotations: ({ values: [type] }) => new ListObject((type as ClassObject).annotated.map(str)),
     defines: ({ values: [type, name] }, at) => bool((type as ClassObject).cells.has(nameIn(name, at))),
     /** The tuple as a `torch.Size`. */

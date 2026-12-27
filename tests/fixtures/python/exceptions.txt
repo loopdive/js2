@@ -1,0 +1,43 @@
+try abc
+done abc
+3
+try 
+bad: empty
+done 
+-1
+try x
+index: True <>
+done x
+caught again
+else 0
+finally 0
+finally 1
+2 integer division or modulo by zero
+finally 2
+finally 3
+99
+3
+reraise
+outer list index out of range
+bare
+made
+True
+fin
+v
+1
+0
+2
+seen 1
+seen 3
+seen 4
+4 -1 7 5.|;e!|;3.|;e!|;1|;e!|;
++1
+value: negative: -1
+type: zero
+up 1
+up 2
+up 3
+deep
+second True
+else
+finally

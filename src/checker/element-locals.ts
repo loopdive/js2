@@ -135,6 +135,11 @@ function holdsNumbers(local: Untyped, others: Set<Untyped>): boolean {
       const array = arrayOf(node.expression);
       return array !== undefined && onlyHoldsNumbers(array);
     }
+    // (#9562) The last element or, like an element that is missing, none.
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.arguments.length === 0) {
+      const array = node.expression.name.text === "pop" ? arrayOf(node.expression.expression) : undefined;
+      return array !== undefined && onlyHoldsNumbers(array);
+    }
     if (ts.isPropertyAccessExpression(node))
       return node.name.text === "length" && arrayOf(node.expression) !== undefined;
     if (ts.isConditionalExpression(node)) return isNumber(node.whenTrue) && isNumber(node.whenFalse);
@@ -185,6 +190,8 @@ function storedByMember(use: ts.Identifier): readonly ts.Expression[] | undefine
     if (ts.isCallExpression(member.parent) && member.parent.expression === member) return undefined;
     return storedAt(member);
   }
+  // (#9562) A loop over the elements.
+  if (ts.isForOfStatement(member) && member.expression === array) return [];
   if (!ts.isPropertyAccessExpression(member)) return undefined;
   const method = member.name.text;
   if (method === "length") return [];

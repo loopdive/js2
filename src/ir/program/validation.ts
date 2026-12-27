@@ -25,7 +25,7 @@ import { irBindingKey } from "../core/declared-types.js";
 import { functionContents } from "../analysis/function-contents.js";
 import { forEachNestedBuffer } from "../core/nodes.js";
 import type { IrDeclaredSignature } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
+import { containsDynamic, type IrType } from "../core/types.js";
 import { ProgramAbiMap } from "./abi.js";
 import { callablePlanAbiMismatch, preparedIrProgramCallableResults } from "./callable-results.js";
 import {
@@ -46,7 +46,6 @@ import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
 import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { HELD_GLOBALS } from "./builtin-prototype-keys.js";
-import { containsDynamic } from "./dynamic-carrier-types.js";
 import {
   prepareIrProgramRuntimeCallables,
   preparedIrRuntimeAbiAnchor,

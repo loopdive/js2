@@ -18,10 +18,8 @@
 //      the result. In the arms of an `if` its condition is as good as a
 //      constant (#9139).
 //
-// The pass walks block.instrs linearly, building up a value-id → IrConst
-// map as it goes. Use-def information is NOT persistent — we rebuild the
-// const-def map every call (see `lower.ts:293-326` `collectIrUses` /
-// `collectTerminatorUses` for the same pattern).
+// The pass walks the instructions in order and notes which values are
+// constants as it goes.
 //
 // What an operator answers is in `analysis/operator-results.ts`. What a call or
 // a global answers needs the whole program: `fold-program-constants.ts` passes
@@ -29,144 +27,250 @@
 //
 // `raw.wasm` is opaque — CF never rewrites it and never reads through it.
 
-import {
-  forEachInstrDeep,
-  directUses,
-  type IrBlock,
-  type IrConst,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrIf,
-  type IrInstrIfStmt,
-  type IrInstrStringConcat,
-  type IrInstrStringConst,
-  type IrTerminator,
-  type IrValueId,
-  flatMapArray,
-  mapArray,
-  mapNestedBuffers,
-} from "../nodes.js";
-import { useCountsOf } from "../analysis/function-uses.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { foldNumberFunction, foldOperator, truthOf } from "../analysis/operator-results.js";
-import { isBranch } from "../core/node-questions.js";
-import { retireAllocsIn } from "./alloc-discipline.js";
-import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
+import { useCountsIn } from "../analysis/function-uses.js";
+import { foldNumberFunction, foldOperator, isFoldable, truthOf, type Foldable } from "../analysis/operator-results.js";
+import type { IrConst, IrFunction, IrInstr, IrInstrStringConcat, IrInstrStringConst, IrValueId } from "../nodes.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
+import { dropInstruction, renameOperands, replaceInstruction } from "../packed/edits.js";
+import { Part } from "../packed/fixed-parts.js";
+import { onPacked } from "../packed/reading.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { objectOf } from "../packed/unpack-function.js";
 
 /** What becomes of an `if` whose condition is constant. */
 export type DecidedBranches = "keep" | "take-arm";
 
-/** What an instruction answers that only the whole program can tell. */
+/** What an instruction without buffers answers that only the whole program can tell. */
 export type ProgramAnswers = (
   instr: IrInstr,
   constantOf: (value: IrValueId) => IrConst | undefined,
 ) => IrConst | undefined;
 
-/**
- * Folds instructions of constants and branches on them. Returns the same reference when no changes are made.
- *
- * The ordinary pipeline keeps a decided `if`: its emitter gives a string that an `if` answers the type of the call's
- * parameter, and one without the `if` its own, which `stack-balance.ts` then has to repair.
- */
-export function constantFold(
+export interface FoldChoices {
+  readonly registry?: AllocSiteRegistry;
+  /**
+   * The ordinary pipeline keeps a decided `if`: its emitter gives a string that an `if` answers the type of the call's
+   * parameter, and one without the `if` its own, which `stack-balance.ts` then has to repair.
+   */
+  readonly decidedBranches?: DecidedBranches;
+  readonly answers?: ProgramAnswers;
+}
+
+/** Folds instructions of constants and branches on them. Returns the same reference when no changes are made. */
+export const constantFold = (
   fn: IrFunction,
   registry?: AllocSiteRegistry,
-  decidedBranches: DecidedBranches = "keep",
+  decidedBranches?: DecidedBranches,
   answers?: ProgramAnswers,
-): IrFunction {
-  const constDefs = new Map<IrValueId, IrConst>();
-  const stringDefs = new Map<IrValueId, IrInstrStringConst>();
-  // The values recorded and not yet left behind, in walk order: a buffer drops its own when the walk leaves it.
-  const recorded: IrValueId[] = [];
-  const record = (instr: IrInstr): void => {
-    if (instr.result === null || constDefs.has(instr.result) || stringDefs.has(instr.result)) return;
-    if (instr.kind === "const") constDefs.set(instr.result, instr.value);
-    // The text of a message is not the function's own, see `functionStage`.
-    else if (instr.kind === "string.const" && !instr.message) stringDefs.set(instr.result, instr);
-    else return;
-    recorded.push(instr.result);
-  };
-  // Every top-level constant is seen from the start, in every block: inter-block constant references are valid in
-  // Phase 2+ IR.
-  for (const block of fn.blocks) for (const instr of block.instrs) record(instr);
+): IrFunction => onPacked(fn, (packed) => foldConstants(packed, { registry, decidedBranches, answers }));
 
-  // The result of each `if` that is gone → the value of the arm it takes.
-  const taken = new Map<IrValueId, IrValueId>();
+/** As {@link constantFold}, in place. Answers whether anything folded. */
+export const foldConstants = (packed: PackedFunction, choices: FoldChoices): boolean =>
+  new ConstantFolding(packed, choices).run();
+
+class ConstantFolding {
+  /** The instruction that gives a value, if that is a constant or a text. */
+  readonly #definitions: Int32Array;
+  /** The values recorded and not yet left behind, in walk order: a buffer drops its own when the walk leaves it. */
+  readonly #recorded: number[] = [];
+  /** The result of each `if` that is gone → the value of the arm it takes. */
+  readonly #taken = new Map<number, number>();
   /** The conditions whose arms the walk is in, and which arm it is. */
-  const decided = new Map<IrValueId, boolean>();
+  readonly #decided = new Map<number, boolean>();
+  /** How often each value was used before anything folded. Counted at the start, as the columns change in place. */
+  readonly #useCounts: Uint32Array | undefined;
+  #changed = false;
 
-  let useCounts: ReadonlyMap<IrValueId, number> | undefined;
+  constructor(
+    private readonly packed: PackedFunction,
+    private readonly choices: FoldChoices,
+  ) {
+    this.#definitions = new Int32Array(packed.valueRange).fill(NONE);
+    if (choices.decidedBranches === "take-arm") this.#useCounts = useCountsIn(packed);
+  }
+
+  run(): boolean {
+    const { packed } = this;
+    // Every top-level constant is seen from the start, in every block: inter-block constant references are valid in
+    // Phase 2+ IR.
+    for (let block = 0; block < packed.blockCount; block++)
+      for (let instr = packed.blockFirst[block]!; instr !== NONE; instr = packed.next[instr]!) this.#record(instr);
+    for (let block = 0; block < packed.blockCount; block++) {
+      packed.blockFirst[block] = this.#list(packed.blockFirst[block]!);
+      this.#foldTerminator(block);
+    }
+    if (this.#taken.size > 0) this.#renameTaken();
+    return this.#changed;
+  }
+
+  #renameTaken(): void {
+    const { packed } = this;
+    const rename = (start: number, count: number): unknown => renameOperands(packed, start, count, this.#taken);
+    packed.forEachInstruction((instr) => rename(packed.uses[instr]!, packed.useCount[instr]!));
+    for (let block = 0; block < packed.blockCount; block++)
+      rename(packed.blockUses[block]!, packed.blockUseCount[block]!);
+  }
+
+  #record(instr: number): void {
+    const result = this.packed.result[instr]!;
+    if (!(this.packed.flagsOf(instr) & Part.isLiteral) || this.#definitions[result] !== NONE) return;
+    this.#definitions[result] = instr;
+    this.#recorded.push(result);
+  }
+
+  /** What gives `value`, if that is an instruction of `kind`. */
+  #definitionOf<Kind extends "const" | "string.const">(value: number, kind: Kind) {
+    const definition = this.#definitions[value]!;
+    const source = definition === NONE ? undefined : this.packed.sources[definition]!;
+    return source?.kind === kind ? (source as Extract<IrInstr, { readonly kind: Kind }>) : undefined;
+  }
+
+  readonly #constantOf = (value: IrValueId): IrConst | undefined => this.#definitionOf(value, "const")?.value;
+
   /**
-   * Whether nothing behind a branch reads what `arm` defines, where the branch itself reads `result`. Code that only
-   * `arm` leads to may do that, as long as the other arm leaves (#9053).
+   * Folds a buffer in order. A const defined inside is visible to the later instructions of the buffer and of its nested
+   * buffers, but must NOT leak to siblings after it: a `const` inside a loop/if body does not dominate the code that
+   * follows. Undoing the buffer's own records costs what it defines, where a copy of the enclosing scope per buffer
+   * cost every constant of the function.
    */
-  const isClosed = (arm: readonly IrInstr[], result: IrValueId | undefined): boolean => {
-    useCounts ??= useCountsOf(fn);
-    const defined: IrValueId[] = [];
-    const inside = new Map<IrValueId, number>();
-    const count = (value: IrValueId): unknown => inside.set(value, (inside.get(value) ?? 0) + 1);
-    if (result !== undefined) count(result);
-    for (const root of arm)
-      forEachInstrDeep(root, (instr) => {
-        if (instr.result !== null) defined.push(instr.result);
-        directUses(instr).forEach(count);
-      });
-    return defined.every((value) => (inside.get(value) ?? 0) >= (useCounts!.get(value) ?? 0));
-  };
+  #buffer(first: number): number {
+    const enclosing = this.#recorded.length;
+    const folded = this.#list(first);
+    while (this.#recorded.length > enclosing) this.#definitions[this.#recorded.pop()!] = NONE;
+    return folded;
+  }
 
-  // Fold one instr, recording the constant it is or becomes, and recursively folding inside its nested buffers (#1925).
-  const foldInstr = (instr: IrInstr): IrInstr | readonly IrInstr[] => {
-    const folded = tryFoldInstr(instr, constDefs, stringDefs, answers);
-    if (folded !== instr && instr.alloc !== undefined && folded.alloc === undefined) retireAllocsIn(instr, registry);
-    record(folded);
-    if (decidedBranches === "keep" || !isBranch(folded)) return mapNestedBuffers(folded, foldBuffer);
-    const branch = decidedBranch(folded, decided.get(folded.cond) ?? truthOf(constDefs.get(folded.cond)));
-    if (!branch || !isClosed(branch.dropped, branch.droppedValue)) return foldArms(folded);
-    for (const dropped of branch.dropped) retireAllocsIn(dropped, registry);
-    const arm = flatMapArray(branch.arm, foldInstr);
-    if (branch.value !== undefined) taken.set(folded.result!, taken.get(branch.value) ?? branch.value);
-    return arm;
-  };
+  #list(first: number): number {
+    const { next } = this.packed;
+    const out = new BufferWriter(this.packed);
+    for (let instr = first; instr !== NONE; ) {
+      const following = next[instr]!;
+      next[instr] = NONE;
+      out.append(this.#instruction(instr));
+      instr = following;
+    }
+    return out.first;
+  }
 
-  // Fold a buffer in order. A const defined inside is visible to the later instrs of the buffer and of its nested
-  // buffers, but must NOT leak to siblings after it: a `const` inside a loop/if body does not dominate the code that
-  // follows. Undoing the buffer's own records costs what it defines, where a copy of the enclosing scope per buffer
-  // cost every constant of the function.
-  const foldBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const enclosing = recorded.length;
-    const folded = flatMapArray(buffer, foldInstr);
-    while (recorded.length > enclosing) {
-      const value = recorded.pop()!;
-      constDefs.delete(value);
-      stringDefs.delete(value);
+  /** Folds one instruction and what is inside of it, and answers the first of those in its place. */
+  #instruction(instr: number): number {
+    const { packed, choices } = this;
+    const flags = packed.flagsOf(instr);
+    this.#tryFold(instr, flags);
+    this.#record(instr);
+    if (!packed.bufferCount[instr]) return instr;
+    if (choices.decidedBranches !== "take-arm" || !(flags & Part.isBranch)) {
+      packed.mapBuffers(instr, (first) => this.#buffer(first));
+      return instr;
+    }
+    return this.#branch(instr);
+  }
+
+  #tryFold(instr: number, flags: number): void {
+    const { packed, choices } = this;
+    const asks = choices.answers !== undefined && !(flags & Part.holdsBuffers);
+    const mayFold = flags & Part.isFoldable && this.#usesDefinition(instr);
+    if (!asks && !mayFold) return;
+    const object = objectOf(packed, instr);
+    const folded = tryFoldInstr(
+      object,
+      this.#constantOf,
+      (value) => this.#definitionOf(value, "string.const"),
+      choices.answers,
+    );
+    if (folded === object) return;
+    if (object.alloc !== undefined && folded.alloc === undefined) choices.registry?.retire(object.alloc);
+    replaceInstruction(packed, instr, folded);
+    this.#changed = true;
+  }
+
+  #usesDefinition(instr: number): boolean {
+    const { uses, useCount, operands } = this.packed;
+    const start = uses[instr]!;
+    const end = start + useCount[instr]!;
+    for (let use = start; use < end; use++) if (this.#definitions[operands[use]!] !== NONE) return true;
+    return false;
+  }
+
+  #branch(branch: number): number {
+    const { packed, choices } = this;
+    const start = packed.uses[branch]!;
+    const condition = packed.operands[start]!;
+    const truthy = this.#decided.get(condition) ?? truthOf(this.#constantOf(condition as IrValueId));
+    const isDecided = truthy !== undefined && this.#leadsOn(branch, truthy) && this.#isClosed(branch, !truthy);
+    if (!isDecided) return this.#arms(branch, condition);
+    const arm = this.#armOf(branch, truthy);
+    const first = packed.firsts[arm]!;
+    packed.firsts[arm] = NONE;
+    dropInstruction(packed, branch, choices.registry);
+    this.#changed = true;
+    const folded = this.#list(first);
+    if (packed.useCount[branch]! > 1) {
+      const value = packed.operands[start + (truthy ? 1 : 2)]!;
+      this.#taken.set(packed.result[branch]!, this.#taken.get(value) ?? value);
     }
     return folded;
-  };
+  }
 
-  const foldArms = (branch: IrInstrIf | IrInstrIfStmt): IrInstr => {
-    const outside = decided.get(branch.cond);
-    const folded = mapNestedBuffers(branch, (arm) => {
-      decided.set(branch.cond, arm === branch.then);
-      return foldBuffer(arm);
+  #arms(branch: number, condition: number): number {
+    const outside = this.#decided.get(condition);
+    let arm = true;
+    this.packed.mapBuffers(branch, (first) => {
+      this.#decided.set(condition, arm);
+      arm = false;
+      return this.#buffer(first);
     });
-    if (outside === undefined) decided.delete(branch.cond);
-    else decided.set(branch.cond, outside);
-    return folded;
-  };
+    if (outside === undefined) this.#decided.delete(condition);
+    else this.#decided.set(condition, outside);
+    return branch;
+  }
 
-  const blocks = mapArray(fn.blocks, (block): IrBlock => {
-    const instrs = flatMapArray(block.instrs, foldInstr);
-    const terminator = tryFoldTerminator(block.terminator, constDefs);
-    return instrs === block.instrs && terminator === block.terminator ? block : { ...block, instrs, terminator };
-  });
-  if (blocks === fn.blocks) return fn;
-  if (taken.size === 0) return { ...fn, blocks };
-  const renamed = blocks.map((block) => ({
-    ...block,
-    instrs: block.instrs.map((instr) => renameInstrOperands(instr, taken)),
-    terminator: renameTerminatorOperands(block.terminator, taken),
-  }));
-  return { ...fn, blocks: renamed };
+  /** Where the arm for `truthy` stands in `firsts`. */
+  #armOf(branch: number, truthy: boolean): number {
+    return this.packed.buffers[branch]! + (truthy ? 0 : 1);
+  }
+
+  /** Whether the arm for `truthy` goes on behind the branch. */
+  #leadsOn(branch: number, truthy: boolean): boolean {
+    const last = this.packed.lastOf(this.packed.firsts[this.#armOf(branch, truthy)]!);
+    return last === NONE || !(this.packed.flagsOf(last) & Part.isJump);
+  }
+
+  /**
+   * Whether nothing behind `branch` reads what the arm for `truthy` defines, where the branch itself reads its value.
+   * Code that only the arm leads to may do that, as long as the other arm leaves (#9053).
+   */
+  #isClosed(branch: number, truthy: boolean): boolean {
+    const { packed } = this;
+    const defined: number[] = [];
+    const inside = new Map<number, number>();
+    const count = (value: number): unknown => inside.set(value, (inside.get(value) ?? 0) + 1);
+    if (packed.useCount[branch]! > 1) packed.forEachUse(packed.uses[branch]! + (truthy ? 1 : 2), 1, count);
+    packed.forEach(packed.firsts[this.#armOf(branch, truthy)]!, (instr) => {
+      if (packed.result[instr] !== NONE) defined.push(packed.result[instr]!);
+      packed.forEachOperand(instr, count);
+    });
+    return defined.every((value) => (inside.get(value) ?? 0) >= this.#useCounts![value]!);
+  }
+
+  /** A constant condition leaves one way to go on. */
+  #foldTerminator(block: number): void {
+    const { packed } = this;
+    const terminator = packed.terminators[block]!;
+    if (terminator.kind !== "br_if") return;
+    const uses = packed.blockUses[block]!;
+    const truthy = truthOf(this.#constantOf(packed.operands[uses] as IrValueId));
+    if (truthy === undefined) return;
+    const { ifTrue, ifFalse, site } = terminator;
+    const branch = truthy ? ifTrue : ifFalse;
+    packed.terminators[block] = { kind: "br", branch, site };
+    packed.blockUses[block] = uses + 1 + (truthy ? 0 : ifTrue.args.length);
+    packed.blockUseCount[block] = branch.args.length;
+    packed.blockTargets[block]! += truthy ? 0 : 1;
+    packed.blockTargetCount[block] = 1;
+    this.#changed = true;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -175,27 +279,35 @@ export function constantFold(
 
 function tryFoldInstr(
   instr: IrInstr,
-  constDefs: ReadonlyMap<IrValueId, IrConst>,
-  stringDefs: ReadonlyMap<IrValueId, IrInstrStringConst>,
+  constantOf: (value: IrValueId) => IrConst | undefined,
+  textOf: (value: IrValueId) => IrInstrStringConst | undefined,
   answers: ProgramAnswers | undefined,
 ): IrInstr {
-  const constantOf = (operand: IrValueId) => constDefs.get(operand);
-  const value =
-    instr.kind === "binary" || instr.kind === "unary"
-      ? foldOperator(instr, constantOf)
-      : ((instr.kind === "intrinsic" || instr.kind === "call" ? foldNumberFunction(instr, constantOf) : null) ??
-        answers?.(instr, constantOf));
-  if (value) return { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site };
-  if (instr.kind === "string.concat") return tryFoldStringConcat(instr, stringDefs);
-  return instr;
+  if (instr.kind === "string.concat") return tryFoldStringConcat(instr, textOf);
+  const value = (isFoldable(instr) ? foldedValue(instr, constantOf) : null) ?? answers?.(instr, constantOf);
+  return value ? { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site } : instr;
+}
+
+function foldedValue(
+  instr: Exclude<Foldable, IrInstrStringConcat>,
+  constantOf: (value: IrValueId) => IrConst | undefined,
+): IrConst | null {
+  switch (instr.kind) {
+    case "binary":
+    case "unary":
+      return foldOperator(instr, constantOf);
+    case "intrinsic":
+    case "call":
+      return foldNumberFunction(instr, constantOf);
+  }
 }
 
 function tryFoldStringConcat(
   instr: IrInstrStringConcat,
-  stringDefs: ReadonlyMap<IrValueId, IrInstrStringConst>,
+  textOf: (value: IrValueId) => IrInstrStringConst | undefined,
 ): IrInstr {
-  const lhs = stringDefs.get(instr.lhs);
-  const rhs = stringDefs.get(instr.rhs);
+  const lhs = textOf(instr.lhs);
+  const rhs = textOf(instr.rhs);
   if (!lhs || !rhs) return instr;
   return {
     kind: "string.const",
@@ -208,28 +320,4 @@ function tryFoldStringConcat(
     // and later ownership passes observe one continuous site.
     ...(instr.alloc === undefined ? {} : { alloc: instr.alloc }),
   };
-}
-
-// ---------------------------------------------------------------------------
-// Branch and terminator folding
-// ---------------------------------------------------------------------------
-
-const JUMPS: ReadonlySet<IrInstr["kind"]> = new Set(["br.label", "early.return", "throw"]);
-
-/** The arm that `branch` always takes, with its value, unless it jumps away from what follows the branch. */
-function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, truthy: boolean | undefined) {
-  if (truthy === undefined) return undefined;
-  const [arm, dropped] = truthy ? [branch.then, branch.else] : [branch.else, branch.then];
-  if (arm.length > 0 && JUMPS.has(arm.at(-1)!.kind)) return undefined;
-  if (branch.kind === "if.stmt") return { arm, dropped };
-  const [value, droppedValue] = truthy ? [branch.thenValue, branch.elseValue] : [branch.elseValue, branch.thenValue];
-  return { arm, dropped, value, droppedValue };
-}
-
-function tryFoldTerminator(t: IrTerminator, constDefs: ReadonlyMap<IrValueId, IrConst>): IrTerminator {
-  if (t.kind !== "br_if") return t;
-  const truthy = truthOf(constDefs.get(t.condition));
-  if (truthy === undefined) return t;
-  const taken = truthy ? t.ifTrue : t.ifFalse;
-  return { kind: "br", branch: taken, site: t.site };
 }

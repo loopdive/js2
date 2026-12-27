@@ -8,6 +8,7 @@ import { createEmptyModule } from "../../src/ir/types.js";
 import type { ValType } from "../../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../../src/wasm/model/neutral-instructions.js";
 import type { RecordRole } from "../../src/wasm/model/record-roles.js";
+import { forgetCode } from "../../src/wasm/physical/code-columns.js";
 import { neutralProgram } from "../../src/wasm/physical/neutral-program.js";
 import { gcProgram } from "../../src/wasm/physical/neutral-to-gc.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
@@ -28,6 +29,11 @@ export const INPUT: NeutralInstr = { op: "local.get", index: 0 };
 /** An empty module whose bodies a test writes itself, as a program pass takes it. */
 export const neutralModule = () => neutralProgram(createEmptyModule());
 export type NeutralModule = ReturnType<typeof neutralModule>;
+/** `mod` for a pass after a test edited its bodies in place: a pass may remember what it learnt of a body (#9807). */
+export function withNewBodies(mod: NeutralModule): NeutralModule {
+  forgetCode();
+  return { ...mod, functions: mod.functions.map((fn) => ({ ...fn, body: [...fn.body] })) };
+}
 export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(gcProgram(program));
 
 /** The module a backend makes of the program `build` writes into a ledger. */

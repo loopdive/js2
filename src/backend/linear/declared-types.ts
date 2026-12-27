@@ -57,16 +57,9 @@ export class DeclaredTypes {
     });
     this.#canonical = canonicalTypes(types, new Map(), { id: 0 }, new Map(roles));
     this.#number();
-    this.encoding =
-      closed && this.objects().every((type) => this.#mayHaveOwnTag(type)) ? PRIVATE_ENCODING : PUBLIC_ENCODING;
     const subtype = this.#definitions.findIndex((d, type) => d.kind === "func" && this.#parents[type] !== undefined);
     if (subtype >= 0) fail(`function type ${subtype} has a supertype`);
-    // Only the tag tells the forms of a string apart, so each form needs a role that gives it one.
-    const formless = this.objects().find((type) => {
-      const parent = this.parent(type);
-      return !this.role(type) && parent !== undefined && this.role(parent) === "string";
-    });
-    if (formless !== undefined) fail(`string type ${formless} has no role`);
+    this.encoding = this.#encoding(closed);
   }
 
   #number(): void {
@@ -86,12 +79,25 @@ export class DeclaredTypes {
     roots.forEach(visit);
   }
 
-  /** Whether there is a tag for `type`, and a reference to it keeps its tag when it is widened to the parent type. */
-  #mayHaveOwnTag(type: number): boolean {
-    if (this.range(type).last >= JS_TAG.FLOAT64 + PRIVATE_ENCODING.recordTags) return false;
-    const parent = this.parent(type);
-    // A reference to a string of unknown form is a whole `JSValue`, so its forms have tags of their own.
-    return parent === undefined || this.role(parent) === "string" || this.#publicTag(parent) === this.#publicTag(type);
+  /** Widening a reference must preserve its tag even when the module uses the public encoding. */
+  #encoding(closed: boolean): ValueEncoding {
+    let privateTags = closed;
+    for (const type of this.objects()) {
+      if (this.range(type).last >= JS_TAG.FLOAT64 + PRIVATE_ENCODING.recordTags) privateTags = false;
+      const parent = this.parent(type);
+      if (parent === undefined) continue;
+      const tag = this.#publicTag(type);
+      const base = this.#publicTag(parent);
+      if (tag === JS_TAG.OBJECT || base === JS_TAG.OBJECT) {
+        if (tag !== base || this.primitive(type) || this.role(type) === "string")
+          fail(`incompatible JavaScript object family at type ${type}`);
+      }
+      // A reference to a string of unknown form is a whole JSValue. Its forms have their own tags.
+      if (this.role(parent) === "string") {
+        if (!this.role(type)) fail(`string type ${type} has no role`);
+      } else if (tag !== base) privateTags = false;
+    }
+    return privateTags ? PRIVATE_ENCODING : PUBLIC_ENCODING;
   }
 
   /** Every record and sequence type. */
@@ -150,6 +156,7 @@ export class DeclaredTypes {
   #publicTag(type: number): number {
     for (let at: number | undefined = type; at !== undefined; at = this.parent(at)) {
       const role = this.role(at);
+      if (role === "js-object") return JS_TAG.OBJECT;
       if (role === "flat-string") return JS_TAG.STRING;
       if (role === "string-rope") return JS_TAG.STRING_ROPE;
       if (role === "undefined") return JS_TAG.UNDEFINED;
@@ -161,7 +168,8 @@ export class DeclaredTypes {
   tags(type: number): Interval {
     if (this.role(type) === "string") return { first: JS_TAG.STRING, last: JS_TAG.STRING_ROPE };
     const tag = this.#publicTag(type);
-    return this.encoding.recordTags && tag === JS_TAG.MODULE ? this.range(type) : { first: tag, last: tag };
+    if (this.encoding.recordTags && (tag === JS_TAG.MODULE || tag === JS_TAG.OBJECT)) return this.range(type);
+    return { first: tag, last: tag };
   }
 
   /** Whether a value of `type` is a whole `JSValue`. */

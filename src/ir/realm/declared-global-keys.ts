@@ -55,6 +55,8 @@ export const globalKeyPlans =
     goalOf: SourceGoalPlan,
     vars: GlobalVars | undefined,
     { stored, live, unseeded, pinned }: GlobalNamesByKey & DetachedGlobalFunctions,
+    /** (#9812) A write or `delete` names a global function, so that its property may be gone when its name is read. */
+    replacesFunctions: boolean,
   ) =>
   (
     source: ts.SourceFile,
@@ -67,7 +69,8 @@ export const globalKeyPlans =
     startupSources.includes(source)
       ? {
           globalKeys: declaredGlobalKeys(source, goalOf(source), vars ?? {}, libraryGlobals(startupSources)),
-          readsUnstoredGlobalKey: isLibrarySource(source) || vars?.readsUnstoredKey(receiverMayEscape) === true,
+          readsUnstoredGlobalKey:
+            isLibrarySource(source) || replacesFunctions || vars?.readsUnstoredKey(receiverMayEscape) === true,
           ...(stored.size + unseeded.length + pinned.length > 0 && source === ownSources(startupSources)[0]
             ? {
                 globalNames: Object.freeze({

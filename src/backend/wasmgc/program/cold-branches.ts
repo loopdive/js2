@@ -12,11 +12,15 @@ import { I31_DIFFERENCE_MISS } from "../../../shared/contracts/dynamic-operator-
 import { atPosition, SOURCE_POS, type SourcePos, type ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf, contains, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { remapReceiverLocals } from "./receiver-arguments.js";
 import { projectionRewriter } from "./closed-projection.js";
+
+const BRANCHES = seek(["if"]);
+const THROWS = seek(["throw"]);
 
 type Choice = Extract<NeutralInstr, { op: "if" }>;
 interface Arm {
@@ -126,7 +130,7 @@ function replaceArms(
   sites: Map<Choice, NeutralInstr[]>,
   side: "then" | "else",
 ): WasmFunction<NeutralInstr> {
-  const rewrite = projectionRewriter((ops, child) =>
+  const rewrite = projectionRewriter(BRANCHES, (ops, child) =>
     ops.map((op) => {
       const replacement = op.op === "if" && sites.get(op);
       if (op.op !== "if" || !replacement) return rewriteChildren(op, child);
@@ -142,7 +146,8 @@ function collect(mod: PhysicalModuleStorage<NeutralInstr>, entries: ReturnType<t
   const groups = new Map<string, { arm: Arm; sites: Site[] }>();
   for (const [index, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") continue;
+    // An arm is only moved if it throws.
+    if (sig?.kind !== "func" || !contains(fn.body, THROWS)) continue;
     const choices = new Set<Choice>();
     const uses = new Map<number, number>();
     walkInstructionDag(fn.body, (op) => {
@@ -401,10 +406,11 @@ function outlineCheckedArms<M extends PhysicalModuleStorage<NeutralInstr>>(
   if (probe === undefined || mod.imports.length) return mod;
   const entries = indexPhysicalTypes(mod.types).entries;
   const call = directCallMatcher(mod);
+  const probes = callersOf(mod, [probe]);
   const groups: ReturnType<typeof collect> = new Map();
   for (const [index, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") continue;
+    if (sig?.kind !== "func" || !probes(fn.body)) continue;
     const uses = new Map<number, number>();
     const parents = new Map<NeutralInstr[], number>();
     const sites = new Map<Choice, number>();
@@ -568,10 +574,11 @@ export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralIn
     group.sites.push(site);
   }
   const constructs = (op: NeutralInstr | undefined) => match(op, ctor);
+  const callsConstructor = callersOf(mod, [ctor]);
   const callAndThrow = 2 + indexBytes(ctor) + indexBytes(resource.tag);
   for (const [functionIndex, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") continue;
+    if (sig?.kind !== "func" || !callsConstructor(fn.body)) continue;
     const lists = new Set([fn.body]);
     for (const ops of lists) {
       for (const [end, op] of ops.entries()) {
@@ -646,7 +653,7 @@ export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralIn
   if (!edits.size) return mod;
   for (const [index, changes] of edits) {
     const fn = functions[index]!;
-    const rewrite = projectionRewriter((ops, child) => {
+    const rewrite = projectionRewriter(THROWS, (ops, child) => {
       const out: NeutralInstr[] = [];
       const offsets = changes.get(ops);
       for (let i = 0; i < ops.length; ) {

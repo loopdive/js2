@@ -15,8 +15,8 @@
 //     (this imports only the IR core and its own two tables).
 //
 // One table (`ownEffectsOf`) answers all of them (#9052): a new instruction kind is a compile error there (`never`),
-// and a full barrier that is always kept until it is classified. What the runtime operations behind a `call` do is in
-// `runtime-operations.ts`.
+// and a full barrier that is always kept until it is classified. What a `call` does is what it carries (#9857,
+// `call-effects.ts`); the runtime operations that run no code of the program are in `runtime-operations.ts`.
 //
 // Slots are Wasm locals of the current function: nothing but `slot.write`
 // (and the loop headers that own dedicated slot indices) can modify them —
@@ -39,7 +39,7 @@ import {
   touchesMemory,
   type IrMemory,
 } from "./memory-kinds.js";
-import { runtimeOperation } from "./runtime-operations.js";
+import { closedOperation } from "./runtime-operations.js";
 
 /**
  * Per-instruction effect summary. (#1982 introduced this as `SchedFx`,
@@ -205,6 +205,11 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
       fx.reads = memoryOf(bufferMemory(instr.buffer));
       break;
     case "buffer.set":
+    case "buffer.fill":
+      fx.writes = memoryOf(bufferMemory(instr.buffer));
+      break;
+    case "buffer.copy":
+      fx.reads = memoryOf(bufferMemory(instr.source));
       fx.writes = memoryOf(bufferMemory(instr.buffer));
       break;
     case "memory.load":
@@ -229,9 +234,19 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     // Call-like: may read AND write arbitrary heap state. `extern.prop` can
     // trigger a host getter; iterator ops advance host iterator state.
     case "call": {
-      const operation = runtimeOperation(instr);
-      if (operation) Object.assign(fx, operation);
-      else fx.reads = fx.writes = "any";
+      const { effects } = instr;
+      const operation = effects ? undefined : closedOperation(instr);
+      if (effects) {
+        fx.reads = memoryOf(...effects.reads);
+        fx.writes = memoryOf(...effects.writes);
+        fx.throws = effects.throws;
+        fx.creates = effects.creates;
+      } else if (operation) {
+        fx.reads = operation.reads;
+        fx.writes = operation.writes;
+        fx.throws = operation.throws;
+        fx.creates = operation.creates;
+      } else fx.reads = fx.writes = "any";
       break;
     }
     case "class.call":
@@ -553,10 +568,12 @@ export function verifyEmissionSchedule(
  * buffers stays whatever they hold.
  */
 export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new Map()): boolean {
-  const fx = effectsOf(i, cache);
-  if (writesMemory(fx) || fx.control || fx.throws || fx.allSlots || fx.writeSlots.size > 0) return true;
-  return i.result === null && hasNestedBuffers(i);
+  return changesAnything(effectsOf(i, cache)) || (i.result === null && hasNestedBuffers(i));
 }
+
+/** Whether effects are more than an answer that code may do without. */
+export const changesAnything = (fx: IrEffects): boolean =>
+  writesMemory(fx) || fx.control || fx.throws || fx.allSlots || fx.writeSlots.size > 0;
 
 /**
  * The slots an instruction keeps its own state in and writes without a

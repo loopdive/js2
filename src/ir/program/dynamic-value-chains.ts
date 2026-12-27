@@ -69,7 +69,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 
-export { knownKinds, valueDefinitions, type KnownKinds } from "./prepared-value-flow.js";
+export { knownKinds, type KnownKinds } from "./prepared-value-flow.js";
 export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
 /** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
 export const anyOf = (b: Pick<ChainBuilders, "fresh">, tests: readonly Arm[]): Arm =>
@@ -590,7 +590,7 @@ export function conversionBuilders(
     const sourceText: Arm = (r) => {
       if (variant.receiver === "proxy") return functionToString(statics(), { instr, receiver: value }, r);
       if (hint === "number") return boxedNaN(instr, r);
-      return functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
+      return functionSourceText({ ...builders, program }, instr, value, unknownText)(r);
     };
     const b = {
       carrier: CARRIER,

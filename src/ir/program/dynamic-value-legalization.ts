@@ -29,6 +29,7 @@ import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from
  * (#7354 T) `null` is the carrier's null reference, as on the ordinary standalone pipeline; `undefined` is the
  * non-null singleton, so the two stay apart under strict equality and the `undefined` probe.
  */
+import { definitionsOf } from "../analysis/value-ranges.js";
 import { irValueTypes, numberInBox } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import {
@@ -121,6 +122,7 @@ import {
   APPEND_ITERATED_HELPER,
   ARRAY_TO_STRING_HELPER,
   BIND_THIS_HELPER,
+  PRIMITIVE_GET_HELPER,
   JSON_FORMAT_HELPER,
   JSON_REVIVE_HELPER,
   JSON_SERIALIZE_HELPER,
@@ -177,6 +179,7 @@ import { carrierKindFlow } from "./carrier-kind-flow.js";
 import { directStringCalls } from "./direct-string-calls.js";
 import { numberSlots } from "./number-slots.js";
 import { dynamicPrototypeMethodCall, sharedMethodCall } from "./dynamic-prototype-methods.js";
+import { sharedPrimitiveGet } from "./dynamic-member-reads.js";
 import { dynamicMemberWrite, NAMED_WRITE_ALGORITHMS } from "./dynamic-member-writes.js";
 import { namedAccessOfHelper } from "./dynamic-shared-named-access.js";
 import { forwardedArguments } from "./forwarded-arguments.js";
@@ -235,6 +238,7 @@ import {
   ARRAY_APPEND_HELPER,
   ARRAY_SPREAD_HELPER,
   isArrayLiteralCall,
+  realmCall,
   realmConstructorOf,
   sourceRealmSelector,
   globalObjectSelector,
@@ -285,7 +289,6 @@ import {
   type ChainBuilders,
   conversionBuilders,
   knownKinds,
-  valueDefinitions,
   type AbortSite,
 } from "./dynamic-value-chains.js";
 import {
@@ -300,7 +303,12 @@ import {
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { IR_CLOSURE_ARGUMENT_LIST, closureMethodArity } from "../core/closure-invocation-callables.js";
-import { containsDynamic, inCarrierForm, inCarrierTypes, mentionsDynamicDialect } from "./dynamic-carrier-types.js";
+import {
+  functionNamesDynamic,
+  inCarrierForm,
+  inCarrierTypes,
+  mentionsDynamicDialect,
+} from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
 
@@ -326,12 +334,17 @@ function valueUses(
   const guardSourceEntries = program.objects.functions && program.observesNewTarget === false;
   let sourceEntries: Map<IrValueId, string | null> | undefined;
   const useCounts = new Map<IrValueId, number>();
+  let keyUses: Map<IrValueId, number> | undefined;
   const updatedSlots = new Set<number>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
   for (const block of fn.blocks) {
     for (const root of block.instrs)
       forEachInstrDeep(root, (instr) => {
         directUses(instr).forEach(countUse);
+        if (instr.kind === "dyn.member_get" || instr.kind === "dyn.member_set") {
+          keyUses ??= new Map();
+          keyUses.set(instr.key, (keyUses.get(instr.key) ?? 0) + 1);
+        }
         if (instr.kind === "for.loop")
           for (const step of instr.update) if (step.kind === "slot.write") updatedSlots.add(step.slotIndex);
         if (instr.kind !== "global.set" || !guardSourceEntries) return;
@@ -352,7 +365,11 @@ function valueUses(
     const read = value === undefined ? undefined : definitions.get(value);
     return holdsArrays && read?.kind === "slot.read" && updatedSlots.has(read.slotIndex);
   };
-  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex };
+  const repeatedKey = (id: IrValueId) => {
+    const count = keyUses?.get(id);
+    return count !== undefined && count > 1 && count === useCounts.get(id);
+  };
+  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey };
 }
 
 /**
@@ -448,6 +465,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [CONSTRUCT_LIST_HELPER, constructListFunction],
   [ITERABLE_LIST_HELPER, iterableListFunction],
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
+  [PRIMITIVE_GET_HELPER, sharedPrimitiveGet],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
   [CREATE_REALM_ENTRY, hostCreateRealm],
   ...INTERNAL_SLOT_ALGORITHMS,
@@ -528,7 +546,8 @@ export function legalizeDynamicValues(
 ): IrFunction {
   if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
-  const definitions = valueDefinitions(fn);
+  // `directStringCalls` adds the values it defines.
+  const definitions = new Map(definitionsOf(fn));
   const admitted = admittedKinds(program);
   const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const uses = valueUses(fn, definitions, program, boxedNumber);
@@ -580,12 +599,13 @@ export function legalizeDynamicValues(
     slots.push({ index, name, type });
     return index;
   };
+  let nonConstructors: readonly string[] | undefined;
   const functionOperations = {
     slot,
     ...builders,
     program,
     objects: objectKinds(admitted),
-    nonConstructors: heldNonConstructors(program),
+    nonConstructors: () => (nonConstructors ??= heldNonConstructors(program)),
     proxies: memberAccess.proxies,
   };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
@@ -747,6 +767,16 @@ export function legalizeDynamicValues(
         // the program.
         if (instr.target.name === IR_CLOSURE_ARGUMENT_LIST && !program.sharedBuiltinCaller)
           return builders.abort(instr, "spread arguments in a program without top-level code", instr.result!);
+        // A slice can retain its hash across accesses. Leave coercion and hashing to the actual operations.
+        if (
+          instr.target.binding.kind === "unit" &&
+          instr.resultType?.kind === "dynamic" &&
+          instr.result != null &&
+          uses.repeatedKey(instr.result)
+        ) {
+          const raw = fresh();
+          return [{ ...instr, result: raw }, realmCall("js.object.keep-key-hash", [raw], instr.result)];
+        }
         const projected = functionValueOperand(instr);
         if (projected !== undefined) return intoCarrier(instr, projected, carrierKindOf(projected, types, definitions));
         return instr.target.binding.kind === "runtime" &&
@@ -795,7 +825,7 @@ export function legalizeDynamicValues(
   };
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.
-  if (containsDynamic(legalized)) gap("on a value of composite type");
+  if (functionNamesDynamic(legalized)) gap("on a value of composite type");
   readBase.record(legalized);
   return legalized;
 }
@@ -812,7 +842,7 @@ export function refuseUnadmittedThrows(fn: IrFunction): void {
       });
   if (throws.length === 0) return;
   const types = irValueTypes(fn);
-  const definitions = valueDefinitions(fn);
+  const definitions = definitionsOf(fn);
   for (const value of throws)
     if (carrierKindOf(value, types, definitions) === undefined)
       gap(`throw of a value outside the dynamic carrier's kinds (${unadmittedValue(value, types, definitions)})`);
@@ -835,16 +865,24 @@ export function legalizeDynamicGlobals<Global extends SourceGlobal>(
   globals: readonly Global[],
   storedBy: (global: Global) => IrUnitId | undefined,
 ): { readonly functions: readonly IrFunction[]; readonly globals: readonly Global[] } {
-  const dynamic = globals.filter((global) => global.binding.type.kind === "dynamic");
-  if (dynamic.length === 0) return { functions, globals };
+  if (!globals.some((global) => global.binding.type.kind === "dynamic")) return { functions, globals };
+  const byOwner = new Map<IrUnitId, Global[]>();
+  const legalized = globals.map((global) => {
+    if (global.binding.type.kind !== "dynamic") return global;
+    const owner = storedBy(global);
+    if (owner !== undefined) {
+      const owned = byOwner.get(owner);
+      if (owned) owned.push(global);
+      else byOwner.set(owner, [global]);
+    }
+    return { ...global, binding: { ...global.binding, type: CARRIER } };
+  });
   return {
     functions: functions.map((fn) => {
-      const owned = dynamic.filter((global) => storedBy(global) === fn.unitId);
-      return owned.length === 0 ? fn : storeUndefinedFirst(fn, owned);
+      const owned = byOwner.get(fn.unitId);
+      return owned ? storeUndefinedFirst(fn, owned) : fn;
     }),
-    globals: globals.map((global) =>
-      dynamic.includes(global) ? { ...global, binding: { ...global.binding, type: CARRIER } } : global,
-    ),
+    globals: legalized,
   };
 }
 

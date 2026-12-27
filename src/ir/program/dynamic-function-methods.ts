@@ -7,7 +7,7 @@
  * `apply`'s, a bound function's) has a run-time length and goes through the dispatcher over an argument vector
  * (`js.closure.apply-arguments`). `apply`'s list is CreateListFromArrayLike (§7.3.19): the runtime's
  * loop (`js.closure.argument-list`) asks the caller for each element ({@link listElementTest}), because Get and the
- * key's string are the program's.
+ * key's string are the program's; it reads a dense array itself.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
@@ -49,6 +49,7 @@ import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
   crossesRealms,
+  linksFunctionsToProxies,
   holdsOtherFunctionPrototypes,
   objectKinds,
   type CarrierKind,
@@ -85,7 +86,7 @@ function whereCallable(b: ObjectStaticBuilders, call: ReceiverSite, then: Arm, r
 /** §20.2.3.5. Use the actual receiver even when the realm method was saved or borrowed: a proxy has no text of its own. */
 export function functionToString(b: ObjectStaticBuilders, site: ReceiverSite, result: IrValueId): IrInstr[] {
   const unknown: Arm = (r) => b.abort(site.instr, "Function.prototype.toString without source", r);
-  return whereCallable(b, site, functionSourceText(b, site.receiver, unknown), result);
+  return whereCallable(b, site, functionSourceText(b, site.instr, site.receiver, unknown), result);
 }
 
 /** §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, the vector's elements after it). */
@@ -228,9 +229,10 @@ function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrI
 /**
  * (#8602) §10.4.1.3 step 1: the [[GetPrototypeOf]] of `bind`'s target, and `linked`, the bound function with it. A fresh
  * bound function has %Function.prototype%, so only a proxy's, (#8368) another function kind's or (#9189) a changed one
- * needs a link ({@link holdsOtherFunctionPrototypes}): the realm links it to a function, an ordinary object or null. Any
- * other prototype is the run-time abort. (#8781) Where the program makes realms, the fresh one's is the reading realm's,
- * so every bound function is linked ({@link linkPrototype}).
+ * needs a link ({@link holdsOtherFunctionPrototypes}): the realm links it to a function, an ordinary object, null or,
+ * (#9756) where functions may inherit from one, a proxy. Any other prototype is the run-time abort. (#8781) Where the
+ * program makes realms, the fresh one's is the reading realm's, so every bound function is linked
+ * ({@link linkPrototype}).
  */
 function targetPrototype(
   b: ObjectStaticBuilders,
@@ -246,12 +248,12 @@ function targetPrototype(
   const inherits =
     (bound: IrValueId): Arm =>
     (r) => [linkPrototype(bound, prototype), carried(bound, r)];
-  const unsupported: Arm = (r) =>
-    b.abort(instr, "bind of a function whose [[Prototype]] is no function, ordinary object or null", r);
+  const unsupported: Arm = (r) => b.abort(instr, "bind of a function whose [[Prototype]] the realm cannot link", r);
   const byKind =
     (bound: IrValueId) =>
     (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-      if (kind === "function" || kind === "null") return inherits(bound)(r);
+      const links = kind === "function" || kind === "null" || (kind === "proxy" && linksFunctionsToProxies(b.program));
+      if (links) return inherits(bound)(r);
       if (!IS_OBJECT[kind]) return unsupported(r);
       const ordinary = b.fresh();
       return [

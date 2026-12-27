@@ -15,6 +15,7 @@ import {
 import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { COMPARABLE_OBJECT, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { callersOf, mayContain, seek } from "../src/wasm/physical/code-columns.js";
 import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const anyref = { kind: "anyref" } as const;
@@ -546,8 +547,11 @@ function checkGroup(fixture: ReturnType<typeof groupFixture>, fold: boolean, exp
     expect(paired.size).toBe(1);
     expect(paired.has(wrapper)).toBe(false);
   }
+  // A pass that asks what the group contains before the hits are shared must get another answer afterwards (#9807).
+  mayContain(mod.functions[group]!.body, seek(["call"]));
   const hits = specializeGuardedFieldPredicates(mod, s, binder, comparator, paired);
   finish?.(hits ?? []);
+  if (!fold) expect(callersOf(mod, [hits?.[0]?.hit])(mod.functions[group]!.body)).toBe(true);
   let sites = 0;
   walkInstructionDag(mod.functions[group]!.body, (op) => {
     if (op.op !== "call") return;

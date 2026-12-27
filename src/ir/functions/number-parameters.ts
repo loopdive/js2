@@ -25,7 +25,7 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { answersNumber } from "../analysis/number-operations.js";
-import { fillStatement, isOnlyConstructed } from "../arrays/typed-array-uses.js";
+import { copyTarget, isOnlyConstructed, writeStatement } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
@@ -144,7 +144,9 @@ export function provenNumbers(
     const isKnownUse = (use: ts.Identifier): boolean => {
       const member = use.parent;
       if (ts.isPropertyAccessExpression(member))
-        return member.name.text === "length" || fillStatement(member.parent)?.array === use;
+        return member.name.text === "length" || writeStatement(member.parent)?.array === use;
+      const target = copyTarget(use);
+      if (target) return isPlainTypedArray(target);
       if (!ts.isElementAccessExpression(member) || member.expression !== use) return use === array.name;
       return isStoreTarget(member) ? isKnown(member) : isNumberOrMissing(member.argumentExpression);
     };
@@ -154,6 +156,11 @@ export function provenNumbers(
       prototypesArePristine("Array", sources, isNumberOrMissing) &&
       referencesTo((array.name as ts.Identifier).text, array.getSourceFile()).every(isKnownUse)
     );
+  };
+  /** (#9978) Its methods are those of the realm. */
+  const isPlainTypedArray = (expression: ts.Expression): boolean => {
+    const array = typedArrayOf(expression);
+    return array !== undefined && !mayHaveProperty(array);
   };
   /** The declaration of the typed array `expression` names. */
   const typedArrayOf = (expression: ts.Expression): ts.VariableDeclaration | undefined => {
@@ -173,7 +180,7 @@ export function provenNumbers(
   const onlyStores = (name: ts.Identifier, isProven: Proof): boolean =>
     preparedOtherWrites(checker, name)?.every((store: IdentifierWrite) => {
       // The elements of a pattern are lowered as dynamic values.
-      if (isAssignedByPatternOrForOfHead(store.target)) return false;
+      if (isAssignedByPatternOrForOfHead(store.target) || ts.isBindingElement(store.target.parent)) return false;
       if (store.kind === "value") return isProven(store.expr);
       return store.kind === "numeric" && isNumberOrMissing(store.target);
     }) === true;
@@ -209,10 +216,7 @@ export function provenNumbers(
     isNumberOrMissing,
     storesNumber: (target) =>
       ts.isElementAccessExpression(target) && isTypedArray(target.expression) && isNumber(target.argumentExpression),
-    lacksUndefinedProperty: (expression) => {
-      const array = typedArrayOf(expression);
-      return array !== undefined && !mayHaveProperty(array);
-    },
+    lacksUndefinedProperty: isPlainTypedArray,
     isNumberParameter: (parameter) => !parameterMayBeOther(parameter),
   });
   const parameterMayBeOther = solved((parameter: ts.ParameterDeclaration): boolean => {

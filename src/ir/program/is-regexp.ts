@@ -9,19 +9,28 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { type Arm, booleanConst, holdsObject } from "./dynamic-value-chains.js";
-import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
+import { holdsFamily, reachesSymbol, objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, statementIf } from "./dynamic-value-types.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
 import { getSymbolProperty } from "./string-symbol-protocol.js";
 
-/** (#7699) Whether `value` has [[RegExpMatcher]], into `result`: an object the realm made a RegExp. */
-export function isRealmRegExp(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+/**
+ * (#7699) Whether `value` has [[RegExpMatcher]], into `result`: an object the realm made a RegExp. (#9735) `test` may ask
+ * for one that can be compiled again, too.
+ */
+export function isRealmRegExp(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+  test: "js.object.is-regexp" | "js.object.regexp-recompiles" = "js.object.is-regexp",
+): IrInstr[] {
   const isObject = b.fresh();
   return [
     ...b.anyKind(instr, ["object"], value, isObject),
     b.branch(
       isObject,
-      (r) => [realmCall("js.object.is-regexp", [value], r)],
+      (r) => [realmCall(test, [value], r)],
       (r) => [booleanConst(false, r)],
       result,
       BOOLEAN,
@@ -42,7 +51,7 @@ export function isRegExp(
   branded: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  if (mayReplaceSymbolMethod(b.program.objects, "match")) return byMatchProperty(b, instr, value, branded, result);
+  if (reachesSymbol(b.program.objects, "match")) return byMatchProperty(b, instr, value, branded, result);
   const inherited = b.fresh();
   return [
     ...isRealmRegExp(b, instr, value, branded),
@@ -106,7 +115,7 @@ export function hasDefaultRegExpMatch(
 export const mayBeRegExp = (b: ObjectStaticBuilders, value: IrValueId | undefined): value is IrValueId =>
   value !== undefined &&
   objectKinds(b.kinds.kindsOf(value)).length > 0 &&
-  (mayReplaceSymbolMethod(b.program.objects, "match") || holdsFamily(b.program, "regexp"));
+  (reachesSymbol(b.program.objects, "match") || holdsFamily(b.program, "regexp"));
 
 /** (#8411) `method`'s TypeError where IsRegExp(`regexp`) and its `flags` hold no `g` (§22.1.3.14, .20, step 2.b). */
 export function requireGlobal(

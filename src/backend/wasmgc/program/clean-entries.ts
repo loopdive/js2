@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
+import { codeRows, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { freeName } from "./function-names.js";
+
+const GLOBAL_WRITES = seek(["global.set"]);
 
 /**
  * (#8731) Every export starts with the invocation state (`this`, the argument count, the extra arguments, the record
@@ -17,9 +19,10 @@ export function cleanEntries<M extends PhysicalModuleStorage<NeutralInstr>>(mod:
   const state = new Set([...slots.globals, ...slots.constructRecord]);
   const written = new Set<number>();
   for (const fn of mod.functions)
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "global.set" && state.has(op.index)) written.add(op.index);
-    });
+    for (const row of rowsOf(fn.body, GLOBAL_WRITES)) {
+      const global = codeRows().operand[row]!;
+      if (state.has(global)) written.add(global);
+    }
   if (written.size === 0) return mod;
   const reset = [...written].flatMap((index): NeutralInstr[] => [
     ...mod.globals[index]!.init,

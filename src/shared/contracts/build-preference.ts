@@ -13,6 +13,22 @@ export type BuildPreference = "fast" | "compact" | "quick-build";
  */
 export type LaneWidth = 128 | "open";
 
+/** What the compile options leave to the passes over the IR. No choice changes a result. */
+export interface BuildChoices {
+  /** (#9027) `CompileOptions.prefer`. */
+  readonly prefer?: BuildPreference;
+  /** (#8495) `CompileOptions.laneWidth`. */
+  readonly laneWidth?: LaneWidth;
+  /** (#9566) `CompileOptions.threads`. */
+  readonly threads?: boolean;
+}
+
+export const buildChoices = ({ prefer, laneWidth, threads }: BuildChoices): BuildChoices => ({
+  prefer,
+  laneWidth,
+  threads,
+});
+
 export interface BuildLimits {
   /** (#9354) Whether the passes over the IR and Binaryen run: what a program that runs once does not gain back. */
   readonly optimizes: boolean;
@@ -22,6 +38,8 @@ export interface BuildLimits {
   readonly recursionLevels: number;
   /** Whether a function gets a version for the kinds that its parameters seem to have (#9569). */
   readonly guessesParameters: boolean;
+  /** Largest number of SSA values worth copying for callers that ask only for a string length (#9835). */
+  readonly lengthVersionValues: number;
   /** Whether Binaryen optimizes for size (`-Oz`) whatever the level says. */
   readonly shrinks: boolean;
   /** Instructions of the greatest function without loops or calls that Binaryen copies to every caller. */
@@ -38,6 +56,7 @@ const BALANCED: BuildLimits = Object.freeze({
   groupsIterations: true,
   recursionLevels: 3,
   guessesParameters: true,
+  lengthVersionValues: 256,
   shrinks: false,
   copiedCallee: 20,
   hintsBranches: true,
@@ -51,6 +70,7 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
     groupsIterations: false,
     recursionLevels: 0,
     guessesParameters: false,
+    lengthVersionValues: 0,
     shrinks: true,
     hintsBranches: false,
     fillsInliningBudget: false,

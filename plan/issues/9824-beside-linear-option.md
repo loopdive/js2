@@ -39,7 +39,7 @@ a mode of the compiler (2026-12-26): the default on CI, where it already is, and
 Acceptance: `result` and `result.linear` equal two separate compiles; another target and the direct path are refused by
 name.
 
-## Result (2026-12-26, 4-core cloud container, Node 25.9, not optimized, compiler from source)
+## Result (2026-12-26, 4-core cloud container, Node 22.24, not optimized, compiler from source)
 
 | Program | WasmGC | Linear memory | Both in one call |
 | --- | ---: | ---: | ---: |

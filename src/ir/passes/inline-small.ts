@@ -27,7 +27,9 @@
 //     copied if it has at most 20 calls and calls no function itself, and only
 //     to calls with no loop beside them. The size budget below does count them.
 //     The body is the one the callee has after its own calls were replaced,
-//     or if that cannot be copied its original one.
+//     or if that cannot be copied its original one. Last comes the
+//     one for the known classes of the arguments (`instance-versions.ts`).
+//   - (#10001) A callee marked `isForRareCase` has at most 20 calls before the pass.
 //   - Callee body contains no `raw.wasm` — its `ops` may reference
 //     function-local Wasm indices (local.get, etc.) which would be invalid
 //     in a different caller's local frame. Plain SSA ops (const, binary,
@@ -112,9 +114,10 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { IrUnitId } from "../identity.js";
 import { forkAllocInInstr, retireAllocsIn } from "./alloc-discipline.js";
+import { InstanceVersions } from "./instance-versions.js";
 import { planInlineCfg } from "../analysis/inline-cfg.js";
 import { directInlinePredicates } from "../analysis/prepared-return-facts.js";
-import { runtimeOperation } from "../analysis/runtime-operations.js";
+import { closedOperation } from "../analysis/runtime-operations.js";
 import {
   isIntegerPredicate,
   type InlinePredicateFold,
@@ -228,12 +231,15 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
   // Callees come first, so what is copied has no call left that a copy could replace. Where a callee took in too much for
   // that, it is copied as it was, with its own calls.
   const inlined = new Map<IrUnitId, IrFunction>();
+  const versions = new InstanceVersions();
   const sites: InlineSites = {
     isHot: (call) => hotCalls.has(call),
     isRare: (callee) => callSiteCounts.get(callee.unitId)! <= MAX_RARE_CALLS,
-    bodiesOf: (call, callee) => {
+    bodiesOf: (caller, call, callee) => {
       const grown = inlined.get(callee.unitId) ?? callee;
       const bodies = hotCalls.has(call) ? [largeBody(callee)] : [smallBody(grown), smallBody(callee)];
+      const version = versions.of(caller, call, grown);
+      if (version) bodies.push(smallBody(version));
       return bodies.filter((body) => body !== undefined);
     },
     foldOf: (caller, call, callee) => predicates?.(caller, call, callee),
@@ -334,7 +340,7 @@ interface InlineSites {
   readonly isHot: (call: IrInstr) => boolean;
   readonly isRare: (callee: IrFunction) => boolean;
   /** What can take its place, the best one first. */
-  readonly bodiesOf: (call: IrInstr, callee: IrFunction) => readonly InlineBody[];
+  readonly bodiesOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => readonly InlineBody[];
   readonly foldOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => InlinePredicateFold | undefined;
 }
 
@@ -372,7 +378,7 @@ export function inlineIntoFunction(
       (currentSize + size <= budget &&
         ((operations <= MAX_CALLEE_INSTRS && !hasLoop) ||
           (!callsFunctions && sites.isRare(callee) && !besideLoops.has(original))));
-    const bodies = sites.bodiesOf(original, callee);
+    const bodies = sites.bodiesOf(caller, original, callee);
     const body = bodies.find((body) => isAffordable(body) && canCopy(body.source, repeated.has(original)));
     if (!body) return undefined;
     // After every other bailout, so a rejected site leaves the table untouched.
@@ -477,6 +483,7 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
   if (callee.closureSubtype !== undefined || callee.asyncRuntime !== undefined || suspendsFunction(callee)) return;
   // (#8781) A function that runs in its operand's realm is called there, never copied into a caller's realm.
   if (callee.realmOfParameter !== undefined) return;
+  if (callee.isForRareCase && calls > MAX_RARE_CALLS) return;
   // A string that is built in place costs far more than the call, and its slots name one another.
   if (callee.slots?.some(({ stringBuilder }) => stringBuilder)) return;
   const body = straightBody(callee) ?? (cfg ? planInlineCfg(callee, limit, renameInstrOperands) : undefined);
@@ -495,7 +502,7 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
       // Import/capability boundaries stay shared across multiple local call sites.
       supported &&= inlineInstructionSupported(nested) && !(calls > 1 && isExternalCapabilityBoundary(nested));
       hasLoop ||= isLoop(nested);
-      callsFunctions ||= nested.kind.endsWith("call") && !runtimeOperation(nested);
+      callsFunctions ||= nested.kind.endsWith("call") && !closedOperation(nested);
       hasPredicate ||= isIntegerPredicate(nested);
     });
     if (!supported || operations > limit) return;

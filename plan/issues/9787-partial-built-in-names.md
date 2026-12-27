@@ -64,6 +64,8 @@ flag beside it.
 - Both files pass. Of 479 test262 files that name `freeze`, `seal`, `getOwnPropertyNames` or define on the global object,
   472 pass, and the 7 others fail without the change too.
 - The names agree with Node 25, but for the methods it lacks (`getOrInsert`, `Math.sumPrecise`, …).
+- Joined with #9741, a built-in of another realm lists its names too, where it stopped before
+  (`tests/issue-8781-second-realm.test.ts`).
 - A program with `Object.getOwnPropertyNames` and `testTypedArray.js` grows by 406 bytes of 630,658.
 
 ## Review

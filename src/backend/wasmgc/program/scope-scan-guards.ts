@@ -15,12 +15,15 @@ import { rewriteChildren, walkChildren, withBody } from "../../../wasm/model/ins
 import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { contains, holding, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { privateMethodTag } from "./guarded-prototype-methods.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { projectionRewriter } from "./closed-projection.js";
+
+const makesRecords = holding("record.new");
 
 type Tag = NonNullable<ReturnType<typeof privateMethodTag>>;
 const empty = { kind: "empty" } as const;
@@ -259,7 +262,9 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
   >();
   const elementField = slots.cursor?.scopeField;
   const visited = new WeakSet<NeutralInstr[]>();
+  const probes = seek([], mod, { calls: [probe] });
   for (const fn of mod.functions) {
+    if (!contains(fn.body, probes) && !makesRecords(fn.body)) continue;
     const lists = new Set([fn.body]);
     for (const ops of lists) {
       if (visited.has(ops)) continue;
@@ -333,9 +338,10 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
     replacements.set(site, atPosition<NeutralInstr>({ op: "call", funcIdx: helper }, site[SOURCE_POS]));
   }
   if (!replacements.size) return mod;
-  const rewrite = projectionRewriter((ops, child) =>
+  const rewrite = projectionRewriter(probes, (ops, child) =>
     ops.map((op) => replacements.get(op) ?? rewriteChildren(op, child)),
   );
-  for (const [index, fn] of mod.functions.entries()) functions[index] = withBody(fn, rewrite(fn.body));
+  for (const [index, fn] of mod.functions.entries())
+    if (contains(fn.body, probes)) functions[index] = withBody(fn, rewrite(fn.body));
   return { ...mod, functions };
 }
