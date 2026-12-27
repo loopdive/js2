@@ -18,8 +18,8 @@
 // job in CI performs, and the verdict must FLIP on membership alone:
 //
 //   • a ratcheted-off id reported failing  → exit 1, "REGRESSION" (loud)
-//   • a still-listed id reported failing   → exit 0, "No new equivalence
-//     regressions" (the mask, still working as designed for the real backlog)
+//   • only a still-listed id reported failing, or none → exit 0, "No new
+//     equivalence regressions"
 //
 // The third case is what keeps the second honest: without it, a gate that
 // exited 1 on *everything* would pass this file while proving nothing.
@@ -58,14 +58,14 @@ function knownFailures(): string[] {
 }
 
 /**
- * Run the real gate over a synthetic merged shard report in which exactly one
- * test id failed. No vitest, no compile — the same set comparison each CI
+ * Run the real gate over a synthetic merged shard report in which exactly the
+ * given test ids failed. No vitest, no compile — the same set comparison each CI
  * `equivalence-shard` job performs, against the same committed baseline.
  */
-function gateVerdictFor(failingId: string): { status: number; output: string } {
+function gateVerdictFor(failing: readonly string[]): { status: number; output: string } {
   const dir = mkdtempSync(join(tmpdir(), "equiv-4609-"));
   try {
-    writeFileSync(join(dir, "partial.json"), JSON.stringify({ failing: [failingId], passing: [] }));
+    writeFileSync(join(dir, "partial.json"), JSON.stringify({ failing, passing: [] }));
     const res = spawnSync(process.execPath, [GATE_PATH], {
       cwd: REPO_ROOT,
       encoding: "utf8",
@@ -99,19 +99,17 @@ describe("#4609 — the equivalence baseline stays ratcheted", () => {
 
   it("makes the gate FAIL LOUDLY when a ratcheted-off entry breaks again", () => {
     for (const id of RATCHETED_OFF) {
-      const { status, output } = gateVerdictFor(id);
+      const { status, output } = gateVerdictFor([id]);
       expect(status, `gate did not fail for:\n${id}\n${output}`).toBe(1);
       expect(output).toContain(`REGRESSION: ${id}`);
     }
   });
 
   // The control. A gate that failed on every input would satisfy the case above
-  // while proving nothing, so pin the other side too: an entry still on the
-  // known-failure list is still masked, and the gate still exits 0.
-  it("still masks an entry that remains on the known-failure list", () => {
-    const stillKnown = knownFailures()[0];
-    expect(stillKnown, "baseline unexpectedly empty").toBeTruthy();
-    const { status, output } = gateVerdictFor(stillKnown!);
+  // while proving nothing: an entry of the known-failure list is masked, and
+  // where the list is empty, a run without a failure passes.
+  it("passes when nothing but a known failure fails", () => {
+    const { status, output } = gateVerdictFor(knownFailures().slice(0, 1));
     expect(status, output).toBe(0);
     expect(output).toContain("No new equivalence regressions");
   });

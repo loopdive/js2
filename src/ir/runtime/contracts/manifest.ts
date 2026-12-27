@@ -1362,11 +1362,6 @@ export type RuntimeProviderImplementation =
       readonly service: "native-promise-runtime";
     };
 
-export type MathRuntimeProviderImplementation = Extract<
-  RuntimeProviderImplementation,
-  { readonly kind: "backend-op" | "backend-sequence" | "backend-composite" | "self-hosted" }
->;
-
 export type IntrinsicRuntimeProviderImplementation = Extract<
   RuntimeProviderImplementation,
   {

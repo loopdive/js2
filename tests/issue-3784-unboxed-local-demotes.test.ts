@@ -22,7 +22,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
 async function build(source: string, target: "standalone" | "gc" = "standalone") {
   return await compile(source, {
@@ -37,8 +37,8 @@ async function run(source: string): Promise<number> {
   const r = await build(source);
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(r.binary.length).toBeGreaterThan(0);
-  const instance = await WebAssembly.instantiate(await WebAssembly.compile(r.binary), {});
-  return (instance.exports as { main: () => number }).main();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return Number((wrapCompiledExports(r, instance).main as () => unknown)());
 }
 
 /**

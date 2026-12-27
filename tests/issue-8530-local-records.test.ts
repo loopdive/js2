@@ -4,16 +4,10 @@
 // each on the IR: a use the pass does not know keeps the object. The second half compares whole programs with JS.
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import {
-  AllocSiteRegistry,
-  forEachInstrDeep,
-  IrFunctionBuilder,
-  irVal,
-  type IrFunction,
-  type IrInstr,
-  type IrValueId,
-  verifyIrFunction,
-} from "../src/ir/index.js";
+import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
+import { forEachInstrDeep, irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/nodes.js";
+import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import { emitDefineDataProperty } from "../src/ir/objects/define-data-property.js";
 import { scalarizeRecords } from "../src/ir/passes/scalar-records.js";
@@ -22,7 +16,6 @@ import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js"
 
 const identities = createTestIrFunctionIdentityFactory("issue-8530");
 const EXTERNREF = irVal({ kind: "externref" });
-const F64 = irVal({ kind: "f64" });
 const BIT = irVal({ kind: "i32" });
 
 const text = (b: IrFunctionBuilder, value: string) => b.emitCoerceToExternref(b.emitStringConst(value));

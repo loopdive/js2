@@ -3,7 +3,9 @@
 import { describe, expect, it } from "vitest";
 import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
 import { PORFFOR_KIND_NAMES, type PorfforNode } from "../src/experimental/porffor/compat.js";
-import { IrFunctionBuilder, irUnitFuncRef, irVal, type IrFunction } from "../src/ir/index.js";
+import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
+import { irVal, type IrFunction } from "../src/ir/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const F64 = irVal({ kind: "f64" });

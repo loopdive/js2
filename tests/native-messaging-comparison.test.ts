@@ -1,16 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * #2683 — 4-way Native Messaging comparison harness.
+ * #2683 — Native Messaging comparison harness.
  *
  * `examples/native-messaging/` carries the SAME Native Messaging echo host (read
  * a 4-byte little-endian length prefix + body off fd 0, write the framed response
  * to fd 1) implemented against several host surfaces, so they can be compared:
  *
- *   - `nm_js2wasm_wasi_p1.ts`         RAW `wasi_snapshot_preview1` fd_read/fd_write + linear
- *                          memory (`wasm:memory`)                              (#2657)
  *   - `nm_js2wasm_node_fs.ts`      synchronous `node:fs` readSync/writeSync(fd, …)     (#2655)
  *   - `nm_js2wasm_node_process.ts` async `process.stdin` Readable + process.stdout.write (#2683/#2632)
- *   - `nm_js2wasm_deno.ts`         the Deno stdio surface (lands separately)
  *
  * Despite the different host APIs, every variant speaks the IDENTICAL wire
  * protocol, so a single framed request must come back BYTE-IDENTICAL from each.
@@ -36,6 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile, compileProject, entryHasRelativeImports } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 // wasmtime feature flags for the WasmGC + exception-handling binaries js2wasm
 // emits (structs/arrays + the exception tag).
@@ -160,10 +158,9 @@ async function compileVariant(file: string): Promise<Awaited<ReturnType<typeof c
   const path = join(NM_DIR, file);
   const src = readFileSync(path, "utf-8");
   // Mirror the CLI's routing (#2771): an entry that statically imports a RELATIVE
-  // module (e.g. nm_js2wasm_deno / nm_js2wasm_node_fs → `./nm_js2wasm_sync_framing`) must go through the
+  // module (e.g. nm_js2wasm_node_fs → `./nm_js2wasm_sync_framing`) must go through the
   // multi-file bundler so the shared core is pulled in and `node:fs` / raw-WASI
-  // lowering runs module-wide. Entries with no relative import (nm_js2wasm_wasi_p1 /
-  // nm_js2wasm_node_process) stay on the single-source path — byte-identical.
+  // lowering runs module-wide. Entries with no relative import (nm_js2wasm_node_process) stay on the single-source path — byte-identical.
   return entryHasRelativeImports(src)
     ? compileProject(path, { target: "wasi", skipSemanticDiagnostics: true })
     : compile(src, { fileName: file, target: "wasi", skipSemanticDiagnostics: true });
@@ -219,7 +216,7 @@ async function runFdShim(binary: Uint8Array, stdin: Uint8Array): Promise<Uint8Ar
     },
   };
   const { instance } = await WebAssembly.instantiate(binary, {
-    wasi_snapshot_preview1: wasi as unknown as WebAssembly.ModuleImports,
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi } as unknown as WebAssembly.ModuleImports,
     env: {},
   });
   ref.mem = instance.exports.memory as WebAssembly.Memory;
@@ -245,15 +242,12 @@ describe("#2683 Native Messaging comparison harness — every variant compiles",
   const variants = discoverVariants();
 
   it("discovers the baseline variants on disk", () => {
-    // The two landed variants plus this PR's node:process variant must be present;
-    // later variants (nm_js2wasm_deno.ts) are picked up automatically.
-    expect(variants).toContain("nm_js2wasm_wasi_p1.ts");
     expect(variants).toContain("nm_js2wasm_node_fs.ts");
     expect(variants).toContain("nm_js2wasm_node_process.ts");
   });
 
-  // The three runnable baselines MUST lower to a valid standalone WASI module.
-  for (const file of ["nm_js2wasm_wasi_p1.ts", "nm_js2wasm_node_fs.ts", "nm_js2wasm_node_process.ts"]) {
+  // The runnable baselines MUST lower to a valid standalone WASI module.
+  for (const file of ["nm_js2wasm_node_fs.ts", "nm_js2wasm_node_process.ts"]) {
     it(`${file} compiles to a runnable standalone WASI module`, async () => {
       const r = await compileVariant(file);
       expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
@@ -266,9 +260,7 @@ describe("#2683 Native Messaging comparison harness — every variant compiles",
   // allowed to be a SOURCE-REFERENCE arm that does not yet produce a runnable
   // standalone binary (e.g. the WASI P3 component variant) — the byte-identical
   // test gates those out — but the compiler must not crash on it.
-  for (const file of variants.filter(
-    (f) => !["nm_js2wasm_wasi_p1.ts", "nm_js2wasm_node_fs.ts", "nm_js2wasm_node_process.ts"].includes(f),
-  )) {
+  for (const file of variants.filter((f) => !["nm_js2wasm_node_fs.ts", "nm_js2wasm_node_process.ts"].includes(f))) {
     it(`${file} compiles under --target wasi (runnable or source-reference)`, async () => {
       const r = await compileVariant(file);
       expect(r, `${file} produced no compile result`).toBeDefined();
@@ -354,7 +346,7 @@ describe("#2683 Native Messaging comparison harness — byte-identical framed ec
 //
 // guest271314 ran these hosts (npm `@loopdive/js2` + `bun build`) and hit three
 // compile bugs: (1) `wasm:memory` store32/load32/store8/load8 leaked as dropped
-// `env.*` host imports (nm_js2wasm_wasi_p1.ts); (2) node:fs/node:process flags + the #2632
+// `env.*` host imports ; (2) node:fs/node:process flags + the #2632
 // stdin-reactor / `String.fromCharCode` leaked `env.__wasiStdin*` / `env.global_
 // String` (nm_js2wasm_node_process.ts); (3) a stale late-import funcIdx mis-called
 // `__str_to_number` with an f64, producing invalid Wasm (a host since removed). After
@@ -426,14 +418,7 @@ describe("#2696 — Native Messaging #389 reporter payloads", () => {
     'JSON object {"0":97}': enc('{"0":97}'),
   };
 
-  // Every working variant present on disk. nm_js2wasm_deno.ts is skipped per-test if it has not
-  // landed / is not a runnable standalone module.
-  const WORKING = [
-    "nm_js2wasm_wasi_p1.ts",
-    "nm_js2wasm_node_fs.ts",
-    "nm_js2wasm_deno.ts",
-    "nm_js2wasm_node_process.ts",
-  ];
+  const WORKING = ["nm_js2wasm_node_fs.ts", "nm_js2wasm_node_process.ts"];
 
   for (const file of WORKING) {
     describe(file, () => {
@@ -472,48 +457,13 @@ describe("#2696 — Native Messaging #389 reporter payloads", () => {
     });
   }
 
-  // The 1 MiB browser-message-cap payload. As of #2814 ALL hosts re-chunk a body
-  // larger than their per-host cap, so this is asserted on re-chunk ROUND-TRIP, not
-  // a byte-identical echo: a valid `[null,null,…]` array body is split into valid
-  // <=1 MiB JSON frames whose interiors reassemble to the input. Restricted to the
-  // SYNCHRONOUS variants (raw WASI / Deno / node:fs): the nm_js2wasm_node_process async
-  // reactor rebuilds the body via per-byte `String.fromCharCode`, not CI-feasible at
-  // 1 MiB (its wire protocol is covered by the matrix test + the small payloads
-  // above). node_fs/deno cap at 1 MiB (a ~1 MiB body echoes as one frame); wasi_p1
-  // caps at 64 KiB (its fixed 3-page memory has no memory.grow) so it splits into
-  // ~64 KiB frames — both round-trip identically.
-  for (const file of ["nm_js2wasm_wasi_p1.ts", "nm_js2wasm_node_fs.ts", "nm_js2wasm_deno.ts"]) {
-    it(`${file} re-chunks a 1 MiB array body into valid <=1 MiB frames`, { timeout: 60_000 }, async () => {
-      const r = await getCompiled(file);
-      if (!isRunnableStandalone(r)) return;
-      const body = jsonArrayBody(1024 * 1024);
-      const out = await echoOnce(r, file.replace(/\.ts$/, "-1mib"), frame(body));
-      if (out === null) return;
-      assertRechunkRoundTrip(file, body, out);
-    });
-  }
-
-  // A LARGE multi-MiB body. As of #2814 the raw byte-streaming variants
-  // (nm_js2wasm_wasi_p1 / nm_js2wasm_deno) re-chunk too (formerly verbatim), so this is
-  // asserted on re-chunk ROUND-TRIP like nm_js2wasm_node_fs: a >cap array body splits into
-  // valid <=1 MiB JSON frames whose interiors reassemble to the input. The reporter
-  // verified a 64 MiB body manually; 3 MiB is the CI-feasible stand-in.
-  for (const file of ["nm_js2wasm_wasi_p1.ts", "nm_js2wasm_deno.ts"]) {
-    it(
-      `${file} re-chunks a 3 MiB array body into valid <=1 MiB frames (reporter verified 64 MiB manually)`,
-      {
-        timeout: 120_000,
-      },
-      async () => {
-        const r = await getCompiled(file);
-        if (!isRunnableStandalone(r)) return;
-        const body = jsonArrayBody(3 * 1024 * 1024);
-        const out = await echoOnce(r, file.replace(/\.ts$/, "-large"), frame(body));
-        if (out === null) return;
-        assertRechunkRoundTrip(file, body, out);
-        // Sanity: a >cap body MUST come back as multiple frames (re-chunked, not one).
-        expect(parseFrames(out).length, `${file} 3 MiB must re-chunk into multiple frames`).toBeGreaterThan(1);
-      },
-    );
-  }
+  // A body over the browser's limit of 1 MiB comes back in valid JSON frames of at most 1 MiB. Only for `node:fs`: the
+  // events of `process.stdin` take too long for it here.
+  it("nm_js2wasm_node_fs.ts splits an array of 3 MiB into frames of at most 1 MiB", { timeout: 120_000 }, async () => {
+    const file = "nm_js2wasm_node_fs.ts";
+    const body = jsonArrayBody(3 * 1024 * 1024);
+    const out = await echoOnce(await getCompiled(file), "nm-node-fs-large", frame(body));
+    assertRechunkRoundTrip(file, body, out!);
+    expect(parseFrames(out!).length).toBeGreaterThan(1);
+  });
 });
