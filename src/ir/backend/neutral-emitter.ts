@@ -34,12 +34,7 @@ import {
   stringBuilderPresizedInitInstrs,
   stringBuilderReadInstrs,
 } from "../../backend/wasmgc/lowering/wasm-string-builder.js";
-import type {
-  BackendEmitter,
-  BackendI32BitwiseOp,
-  BackendNumericConversionOp,
-  BackendScalarConstType,
-} from "./emitter.js";
+import type { BackendEmitter, BackendI32BitwiseOp, BackendNumericConversionOp } from "./emitter.js";
 import type {
   IrClassLowering,
   IrClosureLowering,
@@ -285,8 +280,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push((op === "ref.is_null" ? { op: "object.is_null" } : { op }) as LoweredInstr);
   }
 
-  emitScalarConst(type: BackendScalarConstType, value: number, out: LoweredInstr[]): void {
-    out.push(type === "f64" ? { op: "f64.const", value } : { op: "i32.const", value });
+  emitI32Const(value: number, out: LoweredInstr[]): void {
+    out.push({ op: "i32.const", value });
   }
 
   emitNumericConversion(op: BackendNumericConversionOp, out: LoweredInstr[]): void {

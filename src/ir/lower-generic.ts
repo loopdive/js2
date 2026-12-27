@@ -306,19 +306,8 @@ export function lowerIrFunctionBody<S, Slot>(
   }
   const slotWasmIdx = (slotIndex: number): number => slotBase + slotIndex;
 
-  // Slice 11 (#1169n) — JS bitwise ops need TWO scratch f64 locals:
-  //   - $js_bitwise_rhs: stash the right operand while we apply
-  //     ToInt32 to the left.
-  //   - $js_bitwise_tmp: scratch slot used INSIDE `emitJsToInt32` to
-  //     duplicate the truncated value for modulo reduction.
-  // Both are allocated lazily; one pair per function, reused across
-  // every bitwise op in the body.
-  //
-  // #1126 Stage 3 — when one operand of a bitwise op is already
-  // i32-typed in the IR, we need a SECOND rhs slot of i32 type for
-  // those calls. This keeps the f64-rhs slot reusable for legacy paths
-  // and avoids type-mismatched local stores. Both slots are allocated
-  // lazily on first use of their type.
+  // The right operand of a JS bitwise op waits in a local while the left one goes through ToInt32: one local of the
+  // operand's type per function, made at its first use.
   let jsBitwiseRhsIdxF64: number | null = null;
   let jsBitwiseRhsIdxI32: number | null = null;
   let mathMinMaxScratch: WasmMathMinMaxScratch | null = null;

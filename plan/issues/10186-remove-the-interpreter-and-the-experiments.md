@@ -33,7 +33,7 @@ ships imported either; only tests did.
 - `src/ir/core/number-operators.ts`: the column `experimental` goes.
 - `src/ir/lowering/binary-instructions.ts`: ToInt32 had a second algorithm for Porffor. It goes, with its scratch local.
 - What the dead-code gate then finds: the target-neutral memory plan (`linear-memory-plan.ts`, `linear-string-runtime.ts`,
-  their contracts), the interface `ModuleAssembler`, which only the Porffor backend implemented (its design stays in
+  their contracts), the interface `ModuleAssembler`, which only the Porffor backend implemented (its text moves to
   #3029), and two helpers.
 - Tests that used a trial backend for one of their cases ask the same of linear memory or WasmGC where the rule still
   exists.

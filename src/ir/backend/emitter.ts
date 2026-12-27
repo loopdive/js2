@@ -63,7 +63,6 @@ export type { BackendI32BitwiseOp };
  * them for a multi-step lowering without leaking raw Wasm into a non-Wasm
  * sink, while each backend still chooses its native typed representation.
  */
-export type BackendScalarConstType = "i32" | "f64";
 export type BackendNumericConversionOp =
   | "f32.demote_f64"
   | "f64.convert_i32_s"
@@ -167,7 +166,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   /** Pass-through unary op. */
   emitUnary(op: IrUnop, out: S): void;
   /** Scalar literal used by a backend-neutral composite lowering. */
-  emitScalarConst(type: BackendScalarConstType, value: number, out: S): void;
+  emitI32Const(value: number, out: S): void;
   /** Numeric conversion used by a backend-neutral composite lowering. */
   emitNumericConversion(op: BackendNumericConversionOp, out: S): void;
   /** Native 32-bit bitwise operation; operands are already in the i32 domain. */
@@ -191,11 +190,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // The structured `block` / `loop` wrappers. The caller (real `lower.ts`)
   // pre-lowers the wrapped region into its own sink (via `newSink()`), embedding
   // any `br` / `br_if` whose `depth` counts block/loop nesting outward (De Bruijn).
-  // Neutral realizes them as `{op:"block",body}` / `{op:"loop",body}`. Bytecode realizes them by splicing
-  // `body` and resolving its pending `br`/`br_if` jumps to `JZ`/`JNZ`/`JMP` with
-  // backpatched targets (block ⇒ forward exit label, loop ⇒ backward header
-  // label), exactly as `emitIf` already lowers structured `if` (issue §1c/§2a:
-  // "loop / block / br_if … lowered to JZ/JNZ/JMP + backpatch labels").
+  // Neutral realizes them as `{op:"block",body}` / `{op:"loop",body}`.
   /** Wrap `body` in a structured block; `body` was built via `newSink()`. */
   emitBlock(blockType: BlockType, body: S, out: S): void;
   /** Wrap `body` in a structured loop; `body` was built via `newSink()`. */
@@ -271,8 +266,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // ---- (a1) call family — MIGRATED behind the trait (#1584 §2a) -----------
   // The first op-family to move from inline `lower.ts` pushes to typed trait
   // primitives. Neutral realizes them as `{op:"call"}` / `{op:"function.call"}`,
-  // Linear only the first; Bytecode realizes `OP.CALL` / `OP.CALL_REF`. Generic
-  // over the sink `S` (the a0-tail seam) so both backends drive the same arms.
+  // Linear only the first.
   /** Direct call to compiled function `funcIdx`. Args already on the stack. */
   emitCall(funcIdx: number, out: S, prototypeMethod?: string): void;
   /** Indirect call through a typed funcref already on the stack. */
@@ -281,8 +275,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // ---- (a2) struct/object family — MIGRATED behind the trait (#1584 §2a) ---
   // The object struct ops (object.new / object.get / object.set). Neutral
   // realizes them as `{op:"record.new"}` / `{op:"record.get"}` /
-  // `{op:"record.set"}`; Bytecode realizes `OP.STRUCT_NEW` / `STRUCT_GET` /
-  // `STRUCT_SET` over a VM heap (struct ref ≡ f64(heapIndex), null ≡ f64(-1)).
+  // `{op:"record.set"}`.
   /** Allocate an aggregate from `fieldCount` values already on the stack
    * (canonical field order, field0 deepest); leaves the new struct ref.
    * (#9205) `isTemporary`: nothing reaches it any more when the function ends. */
@@ -297,9 +290,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // pre-lowers the try/catch/finally regions into their own sinks (via
   // `newSink()`), exactly as it builds the WasmGC `try`'s body/catch/catchAll as
   // separate `Instr[]`. Neutral realizes them (`{op:"throw"}` /
-  // `{op:"try",body,catches,catchAll}` / `{op:"rethrow"}`); Bytecode realizes
-  // `OP.THROW` / `OP.TRY_START`+`TRY_END` + an `exceptionTable` sink field
-  // (issue §1c/§2a). Finally semantics are compiled away in `lower.ts` (inlined
+  // `{op:"try",body,catches,catchAll}` / `{op:"rethrow"}`). Finally semantics are compiled away in `lower.ts` (inlined
   // on every exit path + an inner try/catch_all+rethrow), so neither backend
   // needs a finally concept — both only see throw/try/catch_all/rethrow.
   /** Throw the exception value already on the stack via the `__exn` tag. */
