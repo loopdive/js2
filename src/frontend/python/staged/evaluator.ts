@@ -10,7 +10,6 @@ import { isException } from "./exceptions.js";
 import { bindArguments } from "./functions.js";
 import { generatorOf } from "./generators.js";
 import { Heap } from "./heap.js";
-import { keysOf } from "./dicts.js";
 import { iteratorOf, valuesOf } from "./iteration.js";
 import { hasClass, objectClass, typeClass } from "./objects.js";
 import { Residual } from "./residual.js";
@@ -149,7 +148,7 @@ export class Evaluator {
       case "str":
         return [...value.value].map(str);
       case "dict":
-        return keysOf(value);
+        return value.inOrder();
       case "view":
         return value.read();
       default:

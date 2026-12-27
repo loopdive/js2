@@ -104,6 +104,19 @@ export class DictObject {
     /** Of an `OrderedDict`, which can have attributes. */
     readonly attributes?: Cells,
   ) {}
+
+  private keyOf(name: string): Value {
+    return this.keys.get(name) ?? str(name);
+  }
+
+  /** The keys in Python's order. */
+  inOrder(): readonly Value[] {
+    return [...this.cells.keys()].map((name) => this.keyOf(name));
+  }
+
+  entries(): readonly (readonly [Value, Value])[] {
+    return [...this.cells].map(([name, value]) => [this.keyOf(name), value]);
+  }
 }
 
 /** What `iter`, `zip` or a generator gives: each value once. Its state is in cells, so that the heap can undo it. */

@@ -4,7 +4,7 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { enter, enterAll, entriesOf, keyName, keysOf, missingKey } from "./dicts.js";
+import { enter, enterAll, keyName, missingKey } from "./dicts.js";
 import { position } from "./items.js";
 import { overAll } from "./loops.js";
 import { comparison, isKnownTrue } from "./operators.js";
@@ -156,8 +156,8 @@ const view = (name: string, read: (self: DictObject) => readonly Value[]): Signa
   takes(0, (_, self) => ({ kind: "view", name, of: self, read: () => read(self) }));
 
 const DICT: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
-  items: view("dict_items", (self) => entriesOf(self).map(tuple)),
-  keys: view("dict_keys", keysOf),
+  items: view("dict_items", (self) => self.entries().map(tuple)),
+  keys: view("dict_keys", (self) => self.inOrder()),
   values: view("dict_values", ({ cells }) => [...cells.values()]),
   get: takes([1, 2], (_, { cells }, [key, otherwise = NONE], at) => cells.get(keyName(key!, at)) ?? otherwise),
   pop: takes([1, 2], (run, { cells }, [key, otherwise], at) => {
@@ -205,7 +205,7 @@ const ORDERED: typeof DICT = {
 function copyOf(run: Evaluator, self: DictObject, at: Node): DictObject {
   if (self.attributes?.size) refuse("a copy of an OrderedDict with attributes is not supported", at);
   const made = new DictObject(self.kind, undefined, self.attributes && new Cells());
-  for (const [key, value] of entriesOf(self)) enter(made, key, value, at, run.heap);
+  for (const [key, value] of self.entries()) enter(made, key, value, at, run.heap);
   return made;
 }
 

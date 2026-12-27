@@ -2,7 +2,7 @@
 /**
  * Writes PyTorch's own Python files that the compiler ships, unchanged, from an installed PyTorch.
  *
- *   npx tsx scripts/build-pytorch-files.mts <site-packages>
+ *   pnpm run build:pytorch-files <site-packages>
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

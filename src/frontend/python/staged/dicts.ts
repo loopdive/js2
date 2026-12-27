@@ -73,7 +73,7 @@ export const missingKey = (run: Evaluator, key: Value, at: Node): never =>
 export function enterAll(run: Evaluator, dict: DictObject, values: Value, at: Node): void {
   const entries =
     values.kind === "dict"
-      ? entriesOf(values)
+      ? values.entries()
       : run.iterate(values, at).map((entry) => run.iterate(entry, at) as unknown as readonly [Value, Value]);
   for (const [key, value] of entries) enter(dict, key, value, at, run.heap);
 }
@@ -84,10 +84,3 @@ export function dictOf(entries: Iterable<readonly [string, Value]>): DictObject 
   for (const [name, value] of entries) enter(dict, str(name), value, { position: { line: 0, column: 0 } });
   return dict;
 }
-
-const keyWith = ({ keys }: DictObject, name: string): Value => keys.get(name) ?? str(name);
-
-export const keysOf = (dict: DictObject): readonly Value[] => [...dict.cells.keys()].map((name) => keyWith(dict, name));
-
-export const entriesOf = (dict: DictObject): readonly (readonly [Value, Value])[] =>
-  [...dict.cells].map(([name, value]) => [keyWith(dict, name), value]);

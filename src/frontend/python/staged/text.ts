@@ -2,7 +2,6 @@
 /** The texts of values: `str`, `repr`, f-strings and `%`. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { entriesOf } from "./dicts.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import {
@@ -77,12 +76,14 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (open && !value.cells.size) return str(open + close);
       return joined(run, [
         str(`${open}{`),
-        ...entriesOf(value).flatMap(([key, item], index) => [
-          str(index ? ", " : ""),
-          reprOf(run, key, at),
-          str(": "),
-          reprOf(run, item, at),
-        ]),
+        ...value
+          .entries()
+          .flatMap(([key, item], index) => [
+            str(index ? ", " : ""),
+            reprOf(run, key, at),
+            str(": "),
+            reprOf(run, item, at),
+          ]),
         str(`}${close}`),
       ]);
     }
