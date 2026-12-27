@@ -116,7 +116,7 @@ import { forkAllocInInstr, retireAllocsIn } from "./alloc-discipline.js";
 import { InstanceVersions } from "./instance-versions.js";
 import { planInlineCfg } from "../analysis/inline-cfg.js";
 import { directInlinePredicates } from "../analysis/prepared-return-facts.js";
-import { runtimeOperation } from "../analysis/runtime-operations.js";
+import { closedOperation } from "../analysis/runtime-operations.js";
 import {
   isIntegerPredicate,
   type InlinePredicateFold,
@@ -500,7 +500,7 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
       // Import/capability boundaries stay shared across multiple local call sites.
       supported &&= inlineInstructionSupported(nested) && !(calls > 1 && isExternalCapabilityBoundary(nested));
       hasLoop ||= isLoop(nested);
-      callsFunctions ||= nested.kind.endsWith("call") && !runtimeOperation(nested);
+      callsFunctions ||= nested.kind.endsWith("call") && !closedOperation(nested);
       hasPredicate ||= isIntegerPredicate(nested);
     });
     if (!supported || operations > limit) return;
