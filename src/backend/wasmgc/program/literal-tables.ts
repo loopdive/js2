@@ -14,7 +14,7 @@ import {
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { callersOf } from "../../../wasm/physical/body-contents.js";
+import { callersOf, contains, seek, type Sought } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -210,6 +210,8 @@ interface LiteralPass {
   readonly mod: Module;
   readonly d: LiteralTableSlots;
   readonly match: Match;
+  /** The calls that allocate a literal or define a class field. */
+  readonly sought: Sought;
   readonly reader: LiteralReader;
   /** The call that allocates an object literal, and what pushes the new object's prototype instead. */
   readonly allocates: (op: NeutralInstr) => boolean;
@@ -221,7 +223,7 @@ interface LiteralPass {
  * where the function defines some, and `temps` ones for values.
  */
 function populateBody(
-  { mod, d, match, reader, allocates, prototype }: LiteralPass,
+  { mod, d, match, sought, reader, allocates, prototype }: LiteralPass,
   root: NeutralInstr[],
   first: number,
   fields: boolean,
@@ -274,7 +276,7 @@ function populateBody(
     return { code, temps };
   }
 
-  const rewrite = projectionRewriter((ops, child) => {
+  const rewrite = projectionRewriter(sought, (ops, child) => {
     const { code, temps } = rewriteList(ops, child, guarded.has(ops));
     used.set(ops, temps);
     return code;
@@ -297,11 +299,12 @@ export function populateLiteralTables<M extends Module>(mod: M, d: LiteralTableS
       : undefined;
   if (literal === undefined && d.element === undefined) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
-  const makesLiterals = callersOf(mod, [literal]);
   const setsElements = callersOf(mod, [d.element]);
+  const sought = seek([], mod, { calls: [literal, d.element] });
   const pass: LiteralPass = {
     mod,
     d,
+    sought,
     match,
     reader: literalReader(mod, d, types, match),
     allocates: (op) => literal !== undefined && match(op, literal),
@@ -312,7 +315,7 @@ export function populateLiteralTables<M extends Module>(mod: M, d: LiteralTableS
     const sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return fn;
     const fields = setsElements(fn.body);
-    if (!fields && !makesLiterals(fn.body)) return fn;
+    if (!contains(fn.body, sought)) return fn;
     const { body, temps } = populateBody(pass, fn.body, sig.params.length + fn.locals.length, fields);
     if (!temps) return fn;
     const locals = Array.from({ length: temps }, (_, i) => ({
