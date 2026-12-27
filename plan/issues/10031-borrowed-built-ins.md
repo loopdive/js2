@@ -27,8 +27,9 @@ built-in caller, one function that compares the callee with every built-in that 
 
 ## Implementation Plan
 
-- `src/ir/analysis/borrowed-methods.ts` (new, syntax only): the method name a variable is given in its file. It is a
-  guess about the callee, never a proof.
+- `src/ir/analysis/borrowed-methods.ts` (new, syntax only): the method name a variable takes in its file. It is a
+  guess about the callee, never a proof. `borrowed-array-methods.ts` (#9345) asked the same of a program's Array
+  methods, so it now uses the new module's two questions (`methodTaken`, `methodRead`).
 - The front end puts the name on the call as a hint, through the existing field for source methods
   (`prototypeMethod`, `builtinCandidate`).
 - The legalization (`dynamic-prototype-methods.ts`) calls a shared function for it, `__borrowed:<arguments>:<name>`:

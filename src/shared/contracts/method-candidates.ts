@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The hint of a method call (`prototypeMethod`) names each source function that the call can reach: one id or several. */
+/** The hint of a method call (`prototypeMethod`) names each source function that the call can reach, one id or several, or a built-in
+ * method (`builtinCandidate`). */
 
 const SEPARATOR = "\n";
 

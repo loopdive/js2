@@ -56,8 +56,8 @@ import { DATE_PARSE_METHOD } from "../../shared/contracts/date-parse.js";
  * tests the rungs named `m` at its site, as it did before a built-in could be called through a value: the callee it
  * read under `m` is the pristine member in every program that holds no built-in as a value. A call through a value
  * can be a built-in only where the source reads that built-in's name as a value ({@link heldAsValue}): a detached call
- * (`var d = Object.defineProperty; d(o, k, v)`) tests the rungs that read no `this` at its site, and any other callee
- * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
+ * (`var d = Object.defineProperty; d(o, k, v)`) tests the rungs that read no `this` at its site, (#10031) one whose
+ * spelling tells the method's name calls the shared function that tests that name's rungs, and any other callee is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import { globalNumberPredicate, numberPredicate } from "./dynamic-number-predicates.js";
@@ -846,14 +846,17 @@ const SITE_METHODS: ReadonlySet<string> = new Set([
   ...["charAt", "charCodeAt", "get", "includes", "indexOf", "isArray", "push", "test"],
 ]);
 
+const rungsNamed = (program: LegalizationProgram, name: string): BuiltinRung[] =>
+  heldBuiltinRungs(program).filter((rung) => rung.name === name);
+
 /** (#9600) Whether the calls of a method `name` share a function: a built-in has it, and the program calls it repeatedly. */
 const sharesMethod = (program: LegalizationProgram, name: string): boolean =>
   program.sharedNames?.methods.has(name) === true &&
   program.objects.functions &&
   !SITE_METHODS.has(name) &&
-  heldBuiltinRungs(program).some((rung) => rung.name === name);
+  rungsNamed(program, name).length > 0;
 
-/** (#9600) The body of the shared function of a method's call, whose call is `instr`; (#10031) or of a `borrowed` one's. */
+/** (#9600) The body of the shared function whose own call is `instr`: a method's or (#10031) a borrowed method's. */
 export function sharedMethodCall(
   b: ObjectStaticBuilders,
   instr: Call,
@@ -877,7 +880,7 @@ function borrowedMethodCall(
   result: IrValueId,
 ): IrInstr | undefined {
   if (name === undefined || !b.program.objects.functions) return undefined;
-  if (!heldBuiltinRungs(b.program).some((rung) => rung.name === name && heldAsValue(b.program, rung))) return undefined;
+  if (!rungsNamed(b.program, name).some((rung) => heldAsValue(b.program, rung))) return undefined;
   return sharedNamedCall(instr, { access: "borrowed", name, arity: args.length - 2 }, args, result);
 }
 
@@ -889,19 +892,13 @@ function borrowedMethodCall(
  */
 export function dynamicPrototypeMethodCall(
   b: ObjectStaticBuilders,
-  hinted: Call,
+  instr: Call,
   definitions: ReadonlyMap<IrValueId, IrInstr>,
   guardSourceEntries: boolean,
   ownArguments: ReadonlyMap<IrValueId, Call>,
 ): IrInstr[] | undefined {
-  if (closureMethodArity(hinted.target.name) === undefined) return undefined;
-  const borrowed = builtinOfCandidate(hinted.prototypeMethod);
-  const instr = borrowed === undefined ? hinted : { ...hinted, prototypeMethod: undefined };
+  if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
-  if (name === undefined) {
-    const call = borrowedMethodCall(b, instr, borrowed, instr.args, instr.result!);
-    if (call) return [call];
-  }
   const arity = instr.args.length - 2;
   if (name !== undefined && sharesMethod(b.program, name)) {
     const shared = sharedNamedCall(instr, { access: "call", name, arity }, instr.args, instr.result!);
@@ -911,10 +908,17 @@ export function dynamicPrototypeMethodCall(
       : [shared];
   }
   const creation = arity === 2 ? ownArguments.get(instr.args[3]!) : undefined;
+  const borrowed = builtinOfCandidate(instr.prototypeMethod);
   const method = { name, detached: name === undefined, borrowed };
-  // The dispatcher's call keeps no hint of a built-in: it looks for source functions.
-  const plain = borrowed !== undefined && b.program.objects.functions ? [instr] : undefined;
-  return methodCallByName(b, instr, method, definitions, guardSourceEntries, creation) ?? plain;
+  if (borrowed === undefined) return methodCallByName(b, instr, method, definitions, guardSourceEntries, creation);
+  // Later passes look for the source functions a hint names, so a built-in's ends here.
+  const call = { ...instr, prototypeMethod: undefined };
+  const direct = method.detached ? borrowedMethodCall(b, call, borrowed, call.args, call.result!) : undefined;
+  if (direct) return [direct];
+  return (
+    methodCallByName(b, call, method, definitions, guardSourceEntries, creation) ??
+    (b.program.objects.functions ? [call] : undefined)
+  );
 }
 
 /** The method a call names, if it names one; `detached`: not as a member of its receiver; `borrowed`: what `call` calls. */
@@ -924,7 +928,7 @@ interface CalledMethod {
   readonly borrowed?: string;
 }
 
-/** {@link dynamicPrototypeMethodCall} written in place. */
+/** The rungs a call of `method` may meet, tested one after the other, before the dispatcher. */
 function methodCallByName(
   b: ObjectStaticBuilders,
   instr: Call,
