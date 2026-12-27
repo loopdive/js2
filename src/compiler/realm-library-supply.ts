@@ -16,6 +16,8 @@ import {
 import { absentGlobals } from "../ir/realm-library/absent-globals.js";
 import type { EveryRealmLibrary } from "../ir/realm/realm-library-text.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
+import { fnv1a64 } from "../shared/contracts/text-digest.js";
+import { LEAVES_BUILT_INS } from "../stdlib/generated/library-facts.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import type { CompiledLibrary } from "./program-library.js";
 
@@ -185,11 +187,11 @@ export function withLibrarySources(
 
 /** Tell the front end which of `sources` are libraries'. */
 export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: readonly SourceSupply[]): void {
-  for (const [place, { library }] of supplies.entries()) {
+  for (const [place, { library, text }] of supplies.entries()) {
     const source = sources.find(({ fileName }) => fileName.endsWith(libraryFileName(library, place)));
     if (source === undefined)
       throw new Error(`the program's graph lacks the source of the realm library ${library.name}`);
-    markLibrarySource(source, library);
+    markLibrarySource(source, library, LEAVES_BUILT_INS.has(fnv1a64(text)));
   }
 }
 

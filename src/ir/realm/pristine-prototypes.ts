@@ -15,7 +15,8 @@
  *
  * The value bridge does not count (#9216). It reads any key and stores under any key, but its driver names only the own
  * keys of a value and a few members that lead to no prototype (`length`, `message`), and it stores only in objects it has
- * just made. So it changes no prototype and hands none out that the program does not.
+ * just made. So it changes no prototype and hands none out that the program does not. Nor does a library with a stored
+ * proof of that count (#10137): its text defines globals, which the questions below take for more.
  */
 import {
   mayReadGlobalBindingWriter,
@@ -38,6 +39,7 @@ import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { localVarStores } from "../analysis/ast-scope.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { keyValues } from "../objects/key-values.js";
+import { leavesBuiltIns } from "../realm-library/program-parts.js";
 import { computedReadKey } from "./realm-member-writes.js";
 import { isStrictEqualityOperand } from "../analysis/condition-position.js";
 
@@ -84,7 +86,7 @@ export function prototypesArePristine(
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
 ): boolean {
-  const programFiles = sourceFiles.filter((file) => !isValueBridgeFile(file.fileName));
+  const programFiles = sourceFiles.filter((file) => !isValueBridgeFile(file.fileName) && !leavesBuiltIns(file));
   const readsPrototype = (key: ts.Expression): boolean => {
     if (onlyTestsMember(key)) return false;
     const values = keyValues(key);

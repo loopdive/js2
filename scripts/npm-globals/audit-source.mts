@@ -3,10 +3,17 @@
 import ts from "typescript";
 import { Audit, type Finding } from "../../src/ir/analysis/object-flow/audit.js";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.js";
+import { type Shared, sharedIn } from "../../src/ir/analysis/object-flow/provenance.js";
 
 const FILE = "/source.js";
 
-export function auditSource(text: string, isKeyGuarded = false): Finding[] {
+interface Audited {
+  readonly findings: Finding[];
+  /** Which objects that the file did not make other code gets from it. */
+  readonly gaveAway?: Shared;
+}
+
+export function auditFile(text: string, isKeyGuarded = false): Audited {
   const options: ts.CompilerOptions = { allowJs: true, noLib: true, noResolve: true, target: ts.ScriptTarget.Latest };
   const source = ts.createSourceFile(FILE, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const host: ts.CompilerHost = {
@@ -16,6 +23,8 @@ export function auditSource(text: string, isKeyGuarded = false): Finding[] {
   };
   const program = ts.createProgram([FILE], options, host);
   const audit = new Audit(isKeyGuarded);
-  knownTypes(source, program.getTypeChecker(), { audit });
-  return audit.findings;
+  const { flow } = knownTypes(source, program.getTypeChecker(), { audit });
+  return { findings: audit.findings, gaveAway: sharedIn(flow.outside.gaveAway) };
 }
+
+export const auditSource = (text: string, isKeyGuarded = false): Finding[] => auditFile(text, isKeyGuarded).findings;
