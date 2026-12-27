@@ -15,6 +15,7 @@ import { rewriteChildren, walkChildren, withBody } from "../../../wasm/model/ins
 import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf, containsAny } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { privateMethodTag } from "./guarded-prototype-methods.js";
@@ -259,7 +260,9 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
   >();
   const elementField = slots.cursor?.scopeField;
   const visited = new WeakSet<NeutralInstr[]>();
+  const probes = callersOf(mod, [probe]);
   for (const fn of mod.functions) {
+    if (!probes(fn.body) && !containsAny(fn.body, "record.new")) continue;
     const lists = new Set([fn.body]);
     for (const ops of lists) {
       if (visited.has(ops)) continue;
@@ -336,6 +339,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
   const rewrite = projectionRewriter((ops, child) =>
     ops.map((op) => replacements.get(op) ?? rewriteChildren(op, child)),
   );
-  for (const [index, fn] of mod.functions.entries()) functions[index] = withBody(fn, rewrite(fn.body));
+  for (const [index, fn] of mod.functions.entries())
+    if (probes(fn.body)) functions[index] = withBody(fn, rewrite(fn.body));
   return { ...mod, functions };
 }
