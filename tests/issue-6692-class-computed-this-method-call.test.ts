@@ -49,10 +49,7 @@ const SOURCE = `
   }
   export function subclassReceiver() { var s = new Sub(); return (s.get("/a") === s ? 10 : 0) + s.routes.length; }
   export function receiverEvaluatedOnce() { constructed = 0; new Once().go(); return constructed; }
-  // Node throws a TypeError here; standalone answered undefined before AND after
-  // (the arm deliberately keeps the fallback's value on a miss). Asserted so a
-  // later change to the miss is a visible, deliberate decision.
-  export function absentMemberPreexistingGap() { try { var r = new Miss().nope(1); return r == undefined ? 1 : 0; } catch (e) { return -1; } }
+  export function absentMember() { try { new Miss().nope(1); return 0; } catch (e) { return e instanceof TypeError ? 1 : 2; } }
   // Controls — answered correctly on the parent too.
   export function extractThenCall() { var o = new P(); var f = o.go; return f(5); }
   export function dotWrite() { return new K2().go(5); }
@@ -85,7 +82,7 @@ describe("#6692 standalone: computed this[key] closure called as a method", () =
     expect(x.thisIsReceiver()).toBe(112);
     expect(x.subclassReceiver()).toBe(11);
     expect(x.receiverEvaluatedOnce()).toBe(1);
-    expect(x.absentMemberPreexistingGap()).toBe(1);
+    expect(x.absentMember()).toBe(1);
   });
 
   it("keeps the already-working controls", async () => {

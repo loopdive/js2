@@ -112,10 +112,6 @@ const CONTROLS = `
   // §13.15.4 — the plus operator with a string operand CONCATENATES, and does
   // so for a bigint side too. The bigint arm must not capture this.
   export function stringConcat(){ try { return add("x", 1) === "x1" ? 1 : 0; } catch (e) { return -1; } }
-  // PRE-EXISTING RESIDUAL, measured identical on base and branch: one untyped
-  // \`add\` shared by a number call site and a bigint one monomorphises to a
-  // single signature, so the bigint call arrives converted. Asserted at its
-  // BASE value so a future change to it shows up here rather than silently.
   export function bigIntConcat(){ try { return add("v", 12n) === "v12" ? 1 : 0; } catch (e) { return -1; } }
   // A statically-typed bigint pair keeps the path it already had.
   export function staticBigInt() {
@@ -152,12 +148,11 @@ describe("#6656 slice 3 — any-typed BigInt arithmetic (standalone)", () => {
       "numberAdd",
       "numberDiv",
       "stringConcat",
+      "bigIntConcat",
       "staticBigInt",
       "typeofNumber",
     ]) {
       expect(exports[name]!(), `${name} changed behaviour`).toBe(1);
     }
-    // The residual above: 0 on the base and 0 here — recorded, not hidden.
-    expect(exports.bigIntConcat!(), "bigIntConcat moved off its measured base value").toBe(0);
   });
 });

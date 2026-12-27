@@ -103,16 +103,7 @@ describe("#6604 `void 0` in a nullish comparison", () => {
 describe("#6604 controls — unchanged on both trees", () => {
   it("keeps the evaluated lowering for a non-inert `void`, and every other shape", { timeout: 600_000 }, async () => {
     const observed: Record<string, string> = {
-      // A `void` over a CALL must still evaluate the call. The sign of the
-      // answer carries BOTH facts: the magnitude is `n`, so `1` proves `f()`
-      // ran; the minus sign is the comparison's answer, and `-1` records a
-      // KNOWN RESIDUAL — `void f() === undefined` is still `false` on
-      // standalone, unchanged by this slice. It has to be: this arm RECOGNISES
-      // its literal operand instead of compiling it, so folding a `void` whose
-      // operand has effects would drop the effect. Fixing the non-inert form
-      // needs the operand compiled and its result discarded, which is a
-      // different mechanism. The assertion pins the effect (that must never be
-      // lost) and the residual (so a later slice notices when it moves).
+      // A `void` over a call still evaluates the call: the magnitude is `n`, the sign the comparison's answer.
       voidCallKeepsEffect: await evalStandalone(
         `let n = 0; const f = () => { n++; return 1; }; let a = undefined; const eq = (void f() === a); return eq ? String(n) : "-" + n;`,
       ),
@@ -129,7 +120,7 @@ describe("#6604 controls — unchanged on both trees", () => {
       numberOperandReversed: await evalStandalone(`let a = 1; return String(a === void 0);`),
     };
     expect(observed).toEqual({
-      voidCallKeepsEffect: "-1",
+      voidCallKeepsEffect: "1",
       identifierForm: "true",
       identifierFormNeq: "false",
       matchedGroup: "false",
