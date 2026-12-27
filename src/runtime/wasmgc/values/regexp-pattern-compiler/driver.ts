@@ -18,7 +18,7 @@ import {
   RE_FLAG_U,
   RE_FLAG_V,
 } from "../../../contracts/regexp-bytecode.js";
-import type { FuncHandle, TypeHandle } from "../../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle, ValType } from "../../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import { indexPlainWordAlternatives } from "./indexed-alternatives.js";
@@ -40,6 +40,7 @@ import {
   call,
   drop,
   eq,
+  eqz,
   get,
   if_,
   lt,
@@ -117,6 +118,8 @@ export function defineRegExpPatternCompilerHelpers(E: RxEnv, prepared = false): 
   defineCaseImages(E);
 }
 
+const THROWN: ValType = { kind: "externref" };
+
 export function buildRegExpPatternCompilerDriverBody(
   E: RxEnv,
   operands: Readonly<RegExpPatternCompilerDriverOperands>,
@@ -128,6 +131,7 @@ export function buildRegExpPatternCompilerDriverBody(
   const STATE = L.add("state", { kind: "ref", typeIdx: E.st });
   const ROOT = L.add("root");
   const PROG = L.add("prog", { kind: "ref", typeIdx: E.arr });
+  const EXCEPTION = L.add("exception", THROWN);
   const CTAB = L.add("ctab", { kind: "ref", typeIdx: E.arr });
   const field = (index: number): X => [...get(STATE), { op: "record.get", type: E.st, field: index }];
   const setField = (index: number, value: X): X => [
@@ -194,16 +198,25 @@ export function buildRegExpPatternCompilerDriverBody(
     ...init.flat(),
     { op: "record.new", type: E.st },
     { op: "local.set", index: STATE },
-    // Every bail throws out of the helper stack; nothing else can throw here
-    // (no user code runs), so a catch-all is exactly "compile failed". Standard
-    // `try_table` (not legacy `try`): the rest of the module uses exnref EH and
-    // V8 must not see the two mixed (Node 25 aborts compiling such a module).
+    // Every bail throws out of the helper stack and has a reason. Without one, the exception is the program's: the
+    // parser calls itself, and that can go too deep (#10080).
     ...block("compiled", [
-      ...block("failed", [
-        // catch_all depth 0 = the enclosing `failed` block.
-        { op: "try_table", blockType: { kind: "empty" }, body: compile, catches: [{ kind: "catch_all", depth: 0 }] },
-        ...br("compiled"),
-      ]),
+      ...block(
+        "failed",
+        [
+          // Depth 0 = the enclosing `failed` block.
+          {
+            op: "try_table",
+            blockType: { kind: "empty" },
+            body: compile,
+            catches: [{ kind: "catch", tagIdx: E.tag, depth: 0 }],
+          },
+          ...br("compiled"),
+        ],
+        { kind: "val", type: THROWN },
+      ),
+      { op: "local.set", index: EXCEPTION },
+      ...if_(eqz(field(F_ERR)), [...get(EXCEPTION), { op: "throw", tagIdx: E.tag }]),
       ...if_(eq(field(F_ERR), c(ERR_SYNTAX)), operands.throwSyntax),
       ...ret(nullResult),
     ]),

@@ -32,6 +32,15 @@ export interface ProgramAbiDerivedUnitRecord {
   readonly ordinal: number;
 }
 
+/** The unit of a function that only the runtime calls, and that belongs to `owner`. */
+export function runtimeSupportUnit(
+  owner: { readonly id: IrUnitId; readonly sourceId: IrSourceId },
+  role: Extract<IrSyntheticUnitRole, `runtime-support:${string}`>,
+): ProgramAbiDerivedUnitRecord {
+  const origin = { parentId: owner.id, role, ordinal: 0 };
+  return { ...origin, id: createDerivedIrUnitId(origin), sourceId: owner.sourceId, terminalOwnerId: owner.id };
+}
+
 export type ProgramAbiIntent =
   | {
       readonly kind: "callable";

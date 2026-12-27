@@ -93,8 +93,8 @@ export const andThen = (a: X, b: X): X => sel(I32, a, b, c(0));
 export const ret = (...value: X[]): X => [...value.flat(), { op: "return" }];
 export const call = (funcIdx: number, ...args: X[]): X => [...args.flat(), { op: "call", funcIdx }];
 
-export function block(label: string, body: X): X {
-  const instr: NeutralInstr = { op: "block", blockType: EMPTY, body };
+export function block(label: string, body: X, blockType: BlockType = EMPTY): X {
+  const instr: NeutralInstr = { op: "block", blockType, body };
   containerLabel.set(instr, label);
   return [instr];
 }

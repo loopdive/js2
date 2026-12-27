@@ -5,7 +5,8 @@
  * (#8374): what the program does to a built-in changes nothing in the library, and the library's names and definitions
  * are no facts about the program's code.
  */
-import type { ts } from "../../ts-api.js";
+import { anyNode } from "../../shared/identifier-positions.js";
+import { ts } from "../../ts-api.js";
 import { markRunsAfterUnseenCode } from "../../shared/intrinsic-prototype-writes.js";
 import { REALM_CODE_FILE } from "../../shared/contracts/realm-code-file.js";
 import type { RealmLibrary } from "./demand.js";
@@ -79,6 +80,12 @@ export function programParts(sources: Sources): readonly [Sources, ...Sources[]]
 
 /** The program's own sources. */
 export const ownSources = (sources: Sources): Sources => programParts(sources)[0];
+
+/**
+ * Whether a `try` in `sources` can catch something. The runtime has handlers, too, around the body of an async function
+ * for one: a program with only those keeps the whole depth that the engine has.
+ */
+export const tries = (sources: Sources): boolean => sources.some((source) => anyNode(source, ts.isTryStatement));
 
 /** The part of `sources` that `node` belongs to. */
 export function partOf(sources: Sources, node: ts.Node): Sources {
