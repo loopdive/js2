@@ -25,7 +25,11 @@ import {
 import { guardOrdinaryObject } from "./fresh-ordinary-record-body.js";
 import type { GlobalObjectOperands } from "./global-key-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import {
+  asOrdinaryObject,
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  PLAIN_MARKS,
+} from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
 
 export type PlainObjectOperands = BuiltinFunctionPrototypeOperands &
@@ -43,8 +47,6 @@ export const scanSlots = (d: PlainObjectOperands) => ({
   capacity: i32Local("capacity"),
 });
 
-/** Marks that change neither which keys an object has nor their order. */
-export const ALLOWED_MARKS = flags.nonExtensible | flags.sealed | flags.frozen | flags.nullPrototype;
 /** How many blocks lie around the body of a scan: its two tests, its loop and its block. */
 export const SCAN_DEPTH = 4;
 
@@ -106,7 +108,7 @@ export const admitPlainObject = (
   d: PlainObjectOperands,
   owner: number,
   object: readonly NeutralInstr[] = passedObject(0),
-  allowed: number = ALLOWED_MARKS,
+  allowed: number = PLAIN_MARKS,
 ): NeutralInstr[] => {
   const leave: NeutralInstr = { op: "br_if", depth: 0 };
   return [

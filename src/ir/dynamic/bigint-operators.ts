@@ -20,7 +20,7 @@ import {
 } from "../functions/function-object-lowering.js";
 import {
   isBigIntCarryingOperator,
-  isToNumericOperator,
+  isToNumericBinary,
   isToNumericPrefixOperator,
 } from "../analysis/operand-admissibility.js";
 import {
@@ -84,8 +84,7 @@ export function operatorAnswersNumber(cx: BigIntRouteContext, node: ts.Expressio
       !someBigIntOperand(isBigIntOperand, node.operand)
     );
   return (
-    ts.isBinaryExpression(node) &&
-    isToNumericOperator(node.operatorToken.kind) &&
+    isToNumericBinary(node) &&
     !mayAnswerBigInt(cx, node.left, node.right) &&
     !someBigIntOperand(isBigIntOperand, node.left, node.right)
   );

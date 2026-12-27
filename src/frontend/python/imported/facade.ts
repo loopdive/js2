@@ -17,6 +17,8 @@ import { ListOwnership } from "./ownership.js";
 
 /** Throws a Python exception as an `Error` with its name and message. */
 export const RAISE = "$raise";
+/** The function that JavaScript code calls for a value that Python does not take. */
+export const FAIL = "$fail";
 /** Runs the module's own Python code. */
 export const START = "$start";
 
@@ -41,7 +43,7 @@ const SCALARS: Readonly<Record<ScalarType, { readonly type: string; readonly con
   str: { type: "string", condition: `typeof v === "string" && $isPlain(v)` },
 };
 
-const FAIL = `function $fail(what: string): never {
+const FAILURE = `function ${FAIL}(what: string): never {
   throw new TypeError(what);
 }`;
 const THROW = `function ${RAISE}(name: any, message: any): any {
@@ -77,7 +79,7 @@ const elementOf = (annotation: Annotation): Annotation | undefined =>
       : undefined;
 
 /** Calls all that Python calls, for the analyses of the JavaScript: any entry can run Python code that does. */
-const EXITS = "$exits";
+export const EXITS = "$exits";
 
 /** `code` is translated, and `exits` are what it uses of `files`. */
 export function facadeOf(
@@ -137,7 +139,7 @@ class FacadeText {
     const names = this.exports.map((name) => `$_${name} as ${name}`);
     return [
       ...files.map(importText),
-      FAIL,
+      FAILURE,
       THROW,
       ADOPTED,
       UNKNOWNS,
