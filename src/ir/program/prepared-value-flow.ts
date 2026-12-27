@@ -766,7 +766,7 @@ class PathRewriting {
     for (let instr = first; instr !== NONE; ) {
       const following = packed.next[instr]!;
       if (packed.flagsOf(instr) & Part.isBranch) {
-        const condition = packed.operandOf(instr, 0) as IrValueId;
+        const condition = packed.operandOf(instr, 0);
         for (const arm of [0, 1])
           if (packed.bufferOf(instr, arm) !== NONE) this.#nested(instr, arm, scope.branch(condition, arm === 0));
         out.add(instr);
@@ -781,7 +781,6 @@ class PathRewriting {
   }
 
   #nested(instr: number, place: number, scope: PreparedPath): void {
-    const first = this.buffer(this.packed.bufferOf(instr, place), scope);
-    this.packed.firsts[this.packed.buffers[instr]! + place] = first;
+    this.packed.setBuffer(instr, place, this.buffer(this.packed.bufferOf(instr, place), scope));
   }
 }

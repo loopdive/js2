@@ -4,31 +4,24 @@
  * an i32 out of both arms and tests that again, and the engine does all of it. Here each operand gets a test that goes
  * straight to where it decides the condition. This pass is the last one: others read the condition of a loop.
  */
-import { MovableBranches } from "../analysis/movable-branches.js";
+import { isOpenJoin } from "../analysis/number-homes.js";
 import { isIrLoop } from "../analysis/slot-ssa.js";
 import { isBranch } from "../core/node-questions.js";
 import { asLabelId, type IrFunction, type IrInstrIf, type IrLabelId, type IrValueId } from "../core/nodes.js";
 import { choiceInSlot, labeledBlock, leave, statementIf } from "../core/statements.js";
 import { asVal, isNumberVal } from "../core/types.js";
 import { BufferWriter, readInstruction } from "../packed/buffer-writer.js";
+import { Kind } from "../packed/codes.js";
 import { addAround, copyInstruction, join, recastInstruction, rewriteInstructions } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
-import { operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked } from "../packed/reading.js";
+import { MovableBranches } from "./movable-branches.js";
 import { I32 } from "./new-values.js";
-
-const IF_STATEMENT = operation("if.stmt");
-const JUMP = operation("br.label");
+import type { Arm } from "./number-parts.js";
 
 export const branchOnOperands = (fn: IrFunction): IrFunction =>
   fn.asyncPlan ? fn : onPacked(fn, (packed) => new OperandBranches(packed).run());
-
-/** The buffer that starts with `first`, or none, and the value it leaves. */
-interface Arm {
-  readonly first: number;
-  readonly value: number;
-}
 
 /** A condition whose first operand decides it in one of two cases. */
 interface Split {
@@ -64,7 +57,7 @@ class OperandBranches {
 
   run(): boolean {
     rewriteInstructions(this.packed, (instr, out) => {
-      if (this.packed.operationOf(instr) === IF_STATEMENT) this.#branch(instr, out);
+      if (this.packed.operationOf(instr) === Kind["if.stmt"]) this.#branch(instr, out);
       else if (this.#isSplitChoice(instr, out)) this.#branchIntoSlot(instr, out);
       else {
         if (this.packed.flagsOf(instr) & Part.startsWithCondition) this.#testInBody(instr);
@@ -100,17 +93,11 @@ class OperandBranches {
   /** Whether `instr` chooses a number or a boolean by several operands. What something tests is a condition itself. */
   #isSplitChoice(instr: number, out: BufferWriter): boolean {
     const { packed } = this;
-    if (!(packed.flagsOf(instr) & Part.isIf)) return false;
+    // The write of a slot cannot stand behind a jump.
+    if (!isOpenJoin(packed, instr)) return false;
     const type = asVal(packed.sources[instr]!.resultType!);
     if (!type || !isNumberVal(type) || this.#tested[packed.result[instr]!]) return false;
-    // The write of a slot cannot stand behind a jump.
-    if (this.#endsInJump(instr, 0) || this.#endsInJump(instr, 1)) return false;
     return this.#splitOf(packed.operandOf(instr, 0), out) !== undefined;
-  }
-
-  #endsInJump(branch: number, arm: number): boolean {
-    const last = this.packed.lastOf(this.packed.bufferOf(branch, arm));
-    return last !== NONE && this.packed.operationOf(last) === JUMP;
   }
 
   /** The arms of `choice` leave its result in a slot, so that each can stand behind several tests (#9191). */
@@ -121,11 +108,12 @@ class OperandBranches {
     const slotIndex = slots.length;
     const slot = { index: slotIndex, name: `choice${slotIndex}`, type: asVal(source.resultType!)! };
     packed.fn = { ...packed.fn, slots: [...slots, slot] };
-    const { statement, read } = choiceInSlot(source, slotIndex);
-    [statement.then, statement.else].forEach((objects, arm) => {
+    // The arms stay where they are, and get the writes behind them.
+    const { statement, read } = choiceInSlot({ ...source, then: [], else: [] }, slotIndex);
+    [statement.then, statement.else].forEach(([write], arm) => {
       const end = new BufferWriter(packed, packed.bufferOf(choice, arm));
-      end.push(objects.at(-1)!);
-      packed.firsts[packed.buffers[choice]! + arm] = end.first;
+      end.push(write!);
+      packed.setBuffer(choice, arm, end.first);
     });
     recastInstruction(packed, choice, statement);
     packed.result[choice] = NONE;
@@ -149,13 +137,13 @@ class OperandBranches {
     // Both arms can go on with `shared`, and only the open one with `own`.
     const shared = packed.bufferOf(statement, outcome ? 0 : 1);
     const own = packed.bufferOf(statement, outcome ? 1 : 0);
-    if (this.#countJumps(shared) === this.#lengthOf(shared)) {
+    if (!this.#has(false, shared)) {
       this.#testBoth(statement, split, shared, own, out);
       return;
     }
     // Written once, `shared` runs behind both arms, and `own` jumps over it.
     const label = asLabelId(this.#labelCount++);
-    const jumpsOver = this.#countJumps(own) > 0 ? own : join(packed, own, readInstruction(packed, leave(label)));
+    const jumpsOver = this.#has(true, own) ? own : join(packed, own, readInstruction(packed, leave(label)));
     this.#testBoth(statement, split, NONE, jumpsOver, out);
     this.#putInBlock(label, shared, out);
   }
@@ -197,18 +185,12 @@ class OperandBranches {
     return out.first;
   }
 
-  #countJumps(first: number): number {
+  /** Whether the buffer that starts with `first` has a jump, or, for `false`, something else. */
+  #has(jump: boolean, first: number): boolean {
     const { packed } = this;
-    let count = 0;
     for (let instr = first; instr !== NONE; instr = packed.next[instr]!)
-      if (packed.operationOf(instr) === JUMP) count++;
-    return count;
-  }
-
-  #lengthOf(first: number): number {
-    let length = 0;
-    for (let instr = first; instr !== NONE; instr = this.packed.next[instr]!) length++;
-    return length;
+      if ((packed.operationOf(instr) === Kind["br.label"]) === jump) return true;
+    return false;
   }
 
   /** How `condition`, which `buffer` computes for one use behind it, follows from its first operand. */
@@ -216,11 +198,9 @@ class OperandBranches {
     const { packed } = this;
     const branch = this.#branches.find(condition, buffer);
     if (branch === NONE) return undefined;
-    const [operand, thenValue, elseValue] = [0, 1, 2].map((place) => packed.operandOf(branch, place)) as [
-      number,
-      number,
-      number,
-    ];
+    const operand = packed.operandOf(branch, 0);
+    const thenValue = packed.operandOf(branch, 1);
+    const elseValue = packed.operandOf(branch, 2);
     const whenTrue = thenValue === operand ? true : this.#constants.get(thenValue);
     const whenFalse = elseValue === operand ? false : this.#constants.get(elseValue);
     const outcome = whenFalse ?? whenTrue;

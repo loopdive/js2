@@ -2290,9 +2290,8 @@ export function mapNestedBuffers(
 /**
  * The direct SSA-value operands of `instr` — the values it reads at its own
  * level, NOT including operands buried in nested buffers (`collectUses` with
- * `{ deep: true }` surfaces those). Each operand is listed once; the lowering
- * use-counter's intentional double-count for Wasm-local materialisation stays
- * local to `lowering/buffer-walks.ts`.
+ * `{ deep: true }` surfaces those). Each operand is listed once, also the
+ * closure of a call, which the emission reads twice (`analysis/value-places.ts`).
  *
  * Three kinds list operands that their own buffers define, their {@link regionResults}.
  */

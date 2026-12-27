@@ -6,7 +6,6 @@
  * Where `b` comes from such a branch too, that one moves into the arm and gets the operator in turn. An operator on the
  * answer of a folded one stays behind it, or a chain of sums would nest as deep as it is long.
  */
-import { MovableBranches } from "../analysis/movable-branches.js";
 import { foldOperator } from "../analysis/operator-results.js";
 import type { IrConst, IrFunction, IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
@@ -14,6 +13,7 @@ import { copyInstruction, recastInstruction, rewriteInstructions } from "../pack
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked } from "../packed/reading.js";
 import { objectOf } from "../packed/unpack-function.js";
+import { MovableBranches } from "./movable-branches.js";
 
 type Operator = IrInstrBinary | IrInstrUnary;
 
@@ -88,12 +88,12 @@ class ArmFolding {
     } else {
       for (const other of others) out.add(other);
       const inner = copyInstruction(packed, operator, answer);
-      packed.operands[packed.uses[inner]! + place] = packed.operandOf(branch, 1 + arm);
+      packed.setOperand(inner, place, packed.operandOf(branch, 1 + arm));
       const folded = this.#foldOperand(inner, out);
       out.add(folded === NONE ? inner : folded);
     }
-    packed.operands[packed.uses[branch]! + 1 + arm] = answer;
-    packed.firsts[packed.buffers[branch]! + arm] = out.first;
+    packed.setOperand(branch, 1 + arm, answer);
+    packed.setBuffer(branch, arm, out.first);
   }
 
   /** The branches that give `operator` its other operands, if nobody notices where they do not run. */
