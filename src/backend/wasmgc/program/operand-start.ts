@@ -19,6 +19,9 @@ export function operandStart(effectOf: StackEffects, ops: readonly NeutralInstr[
   return undefined;
 }
 
+export const readsLocal = (op: NeutralInstr | undefined, index: number): boolean =>
+  op?.op === "local.get" && op.index === index;
+
 export const sameLocal = (a: NeutralInstr | undefined, b: NeutralInstr | undefined): boolean =>
   a?.op === "local.get" && b?.op === "local.get" && a.index === b.index;
 

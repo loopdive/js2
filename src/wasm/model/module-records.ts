@@ -127,6 +127,13 @@ export interface InvocationContextSlots {
   constructRecord: readonly number[];
   adapters: readonly FuncHandle[];
   argumentHelpers?: readonly FuncHandle[];
+  /**
+   * Helpers that set the count and the further arguments for the direct call that follows. Its callee takes both and
+   * leaves -1 and null, and the reader of the count traps on -1: nobody reads the state after a call.
+   */
+  publishers?: readonly FuncHandle[];
+  /** Helpers with which the callee reads the further arguments, before the reader of the count takes the state. */
+  extrasReaders?: readonly FuncHandle[];
   /** Source targets whose actual native method arm passes and returns JavaScript values without conversion. */
   sourceMethods?: {
     readonly undefinedGlobal: number;
