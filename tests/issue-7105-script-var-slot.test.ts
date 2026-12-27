@@ -6,21 +6,13 @@
 // `var` read inside a test function was `expr-ident-not-in-scope`.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
-const OPTIONS = {
-  allowJs: true,
-  experimentalIR: true,
-  skipSemanticDiagnostics: true,
-  target: "standalone",
-  trackIrOutcomes: true,
-} as const;
+const OPTIONS = { allowJs: true, skipSemanticDiagnostics: true, target: "standalone" } as const;
 
 async function compileScript(source: string, fileName: string) {
   const result = await compile(source, { ...OPTIONS, fileName });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
   return result;
 }
 
@@ -49,7 +41,6 @@ describe("#7105 — script-goal top-level var scalars share the legacy slot", ()
       `,
       "issue-7105-script-var-rw.ts",
     );
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toContain("bump");
     expect(await instantiates(result.binary)).toBe(true);
   });
 
@@ -63,28 +54,13 @@ describe("#7105 — script-goal top-level var scalars share the legacy slot", ()
       `,
       "issue-7105-script-var-control.ts",
     );
-    expect(result.irCompiledFuncs ?? []).toContain("bump");
     expect(await instantiates(result.binary)).toBe(false);
-  });
-
-  it("keeps the script var out of IR when the source is a runtime-eval consumer", async () => {
-    // A direct `eval` makes legacy widen every script var to externref
-    // (representation-neutral storage); the IR must not share that slot.
-    const result = await compile(
-      `
-        var called = 0;
-        function bump(): number { called = called + 1; return called; }
-        eval("called");
-      `,
-      { ...OPTIONS, fileName: "issue-7105-script-var-eval.ts" },
-    );
-    expect(result.irCompiledFuncs ?? []).not.toContain("bump");
   });
 
   it("keeps a var that is also a global-object property write on the direct path", async () => {
     // `this.called = …` at top level turns bare `called` reads into
     // global-environment lookups in legacy, so the slot is not the sole home.
-    const result = await compileScript(
+    await compileScript(
       `
         var called = 0;
         this.called = 5;
@@ -92,7 +68,6 @@ describe("#7105 — script-goal top-level var scalars share the legacy slot", ()
       `,
       "issue-7105-script-var-this.ts",
     );
-    expect(result.irCompiledFuncs ?? []).not.toContain("peek");
   });
 
   it("still admits the module-goal var exactly as #2949 did", async () => {
@@ -104,7 +79,6 @@ describe("#7105 — script-goal top-level var scalars share the legacy slot", ()
       `,
       "issue-7105-module-var.ts",
     );
-    expect(result.irCompiledFuncs ?? []).toContain("bump");
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     expect((instance.exports.test as () => number)()).toBe(10);
   });

@@ -3,7 +3,7 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";

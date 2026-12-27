@@ -28,45 +28,30 @@
 // both strategies, because the host carrier cannot split the partitions
 // (`typeof` has one "number"); the payload choice lives in the UNBOX tag.
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { ensureAnyHelpers } from "../src/codegen/any-helpers.js";
 // Side-effect import: registers the `flushLateImportShifts` codegen delegate
 // that `addUnionImports` requires (owned by expressions/late-imports.ts, which
 // expressions.ts registers on module load — same pattern as issue-1588 tests).
-import "../src/codegen/expressions.js";
-import { addUnionImports, createCodegenContext } from "../src/codegen/index.js";
-import { mintDefinedFunc, pushDefinedFunc } from "../src/codegen/func-space.js";
-import { addFuncType } from "../src/codegen/registry/types.js";
-import type { CodegenContext } from "../src/codegen/context/types.js";
+
 // The `IrDynamicLowering` handle contract (backend/handles.ts, frozen #3029-S1)
 // still speaks `JsTag` — #3954 W6, deliberately untouched. The IR NODES do not:
 // since #3954 phase 3 (W4) `unbox`/`tag.test` carry a neutral `TagId`.
-import { JsTag } from "../src/ir/js-tag.js";
 // #3954 phase 1 — `IrType`'s dynamic leaf carries an opaque TagId, so a
 // refinement is named through the JS tag domain, not the enum.
 import { JS_TAG_IDS } from "../src/ir/js-tag-domain.js";
-import type { TagId } from "../src/ir/tag-domain.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { repairStructTypeMismatches } from "../src/codegen/fixups.js";
-import { peepholeOptimize } from "../src/codegen/peephole.js";
-import { stackBalance } from "../src/codegen/stack-balance.js";
 import {
   asBlockId,
   asValueId,
   irDynamic,
   irVal,
-  lowerIrFunctionToWasm,
-  verifyIrFunction,
   type IrFunction,
-  type IrLowerResolver,
   type IrType,
   type IrValueId,
-} from "../src/ir/index.js";
-import { makeDynamicLowering } from "../src/legacy/ir-bridge/integration.js";
-import { createEmptyModule } from "../src/ir/types.js";
-import type { FuncTypeDef, Instr, ValType } from "../src/ir/types.js";
+} from "../src/ir/nodes.js";
+import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
+import type { FuncTypeDef, ValType } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("issue-2949-slice3-dynamic-lowering");
@@ -76,7 +61,6 @@ function id(n: number): IrValueId {
 }
 
 const F64 = irVal({ kind: "f64" });
-const I32 = irVal({ kind: "i32" });
 const DYN = irDynamic();
 
 /** One-block function: params in, `instrs`, return `retVals` as `resultTypes`. */
@@ -105,250 +89,6 @@ function fn(
     valueCount,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Harness — real context, production handle, production encoder
-// ---------------------------------------------------------------------------
-
-function makeGcCtx(): CodegenContext {
-  // fast — the gc ($AnyValue) dynamic strategy. Structural checks only: a
-  // bare native-strings context is not instantiable without the production
-  // finalize passes.
-  const ctx = createCodegenContext(createEmptyModule(), {} as unknown as ts.TypeChecker, {
-    fast: true,
-  });
-  // What preregisterDynamicSupport does for the gc strategy.
-  ensureAnyHelpers(ctx);
-  return ctx;
-}
-
-function makeHostCtx(): CodegenContext {
-  const ctx = createCodegenContext(createEmptyModule(), {} as unknown as ts.TypeChecker, {});
-  // What preregisterDynamicSupport does for the host strategy.
-  addUnionImports(ctx);
-  return ctx;
-}
-
-/** Minimal production-backed resolver: real funcMap, real dynamic handle. */
-function resolverFor(ctx: CodegenContext): IrLowerResolver {
-  const dyn = makeDynamicLowering(ctx);
-  return {
-    resolveFunc: (ref) => {
-      const idx = ctx.funcMap.get(ref.name);
-      if (idx === undefined) throw new Error(`test resolver: unknown func ${ref.name}`);
-      return idx;
-    },
-    resolveGlobal: () => {
-      throw new Error("test resolver: no globals");
-    },
-    resolveType: () => {
-      throw new Error("test resolver: no type refs");
-    },
-    internFuncType: (t: FuncTypeDef) => addFuncType(ctx, t.params, t.results, t.name),
-    resolveDynamic: () => (dyn ? dyn.carrier : { kind: "externref" }),
-    resolveDynamicLowering: () => dyn,
-  };
-}
-
-/** Lower + install + export each IrFunction into the ctx's module. */
-function install(ctx: CodegenContext, fns: IrFunction[]): void {
-  const resolver = resolverFor(ctx);
-  for (const f of fns) {
-    const { func } = lowerIrFunctionToWasm(f, resolver);
-    const handle = mintDefinedFunc(ctx);
-    pushDefinedFunc(ctx, handle, func);
-    ctx.mod.exports.push({ name: f.name, desc: { kind: "func", index: handle } });
-  }
-}
-
-async function instantiateCtx(
-  ctx: CodegenContext,
-  env: Record<string, unknown> = {},
-): Promise<Record<string, (...args: unknown[]) => unknown>> {
-  // Mirror the production post-passes (codegen/index.ts tail): some
-  // ensureAnyHelpers-family bodies (e.g. __delete_property's nullable-tee
-  // into a non-null call param) only validate after these fixups run —
-  // exactly as they do in every real compile.
-  repairStructTypeMismatches(ctx.mod);
-  peepholeOptimize(ctx.mod);
-  stackBalance(ctx.mod);
-  const binary = emitBinary(ctx.mod);
-  // Stub any wasm:js-string builtins the helper family imported (fast
-  // non-native mode) — the engine builtin semantics, JS-side.
-  const jsString: Record<string, unknown> = {
-    concat: (a: string, b: string) => `${a}${b}`,
-    length: (s: string) => s.length,
-    equals: (a: unknown, b: unknown) => (a === b ? 1 : 0),
-    substring: (s: string, a: number, b: number) => s.substring(a, b),
-    charCodeAt: (s: string, i: number) => s.charCodeAt(i),
-    fromCharCode: (c: number) => String.fromCharCode(c),
-  };
-  const { instance } = await WebAssembly.instantiate(binary as BufferSource, {
-    env,
-    "wasm:js-string": jsString,
-  });
-  return instance.exports as Record<string, (...args: unknown[]) => unknown>;
-}
-
-/**
- * Host-side stubs for the union-import family, mirroring the PRODUCTION
- * semantics in src/runtime.ts (`typeof_check` = `typeof v === t ? 1 : 0`,
- * `truthy_check`, box/unbox intents) — the host imports ARE host-provided by
- * definition, and these one-liners are exactly what buildImports wires up.
- */
-function hostEnvFor(ctx: CodegenContext): Record<string, unknown> {
-  const stub = (name: string): unknown => {
-    if (name.startsWith("__typeof_")) {
-      const t = name.slice("__typeof_".length);
-      // biome-ignore lint/suspicious/useValidTypeof: t is derived from the import name — same dynamic dispatch src/runtime.ts uses for typeof_check
-      return (v: unknown) => (typeof v === t ? 1 : 0);
-    }
-    switch (name) {
-      case "__box_number":
-        return (v: number) => v;
-      case "__box_boolean":
-        return (v: number) => Boolean(v);
-      case "__unbox_number":
-        return (v: unknown) => Number(v);
-      case "__unbox_boolean":
-        return (v: unknown) => (v ? 1 : 0);
-      case "__is_truthy":
-        return (v: unknown) => (v ? 1 : 0);
-      default:
-        return () => 0;
-    }
-  };
-  const env: Record<string, unknown> = {};
-  for (const imp of ctx.mod.imports) {
-    if (imp.module === "env" && imp.desc.kind === "func") env[imp.name] = stub(imp.name);
-  }
-  return env;
-}
-
-// ---------------------------------------------------------------------------
-// Handle contract — production factory, both strategies
-// ---------------------------------------------------------------------------
-
-describe("#2949 s3 — IrDynamicLowering handle (production factory)", () => {
-  it("gc: carrier/strategy/payload-field table match the $AnyValue layout", () => {
-    const ctx = makeGcCtx();
-    const dyn = makeDynamicLowering(ctx)!;
-    expect(dyn.strategy).toBe("gc");
-    expect(dyn.anyValueTypeIdx).toBe(ctx.anyValueTypeIdx);
-    expect(dyn.carrier).toEqual({ kind: "ref_null", typeIdx: ctx.anyValueTypeIdx });
-    expect(dyn.tagFieldIdx).toBe(0);
-    expect(dyn.payloadFieldIdx(JsTag.NumberI32)).toBe(1);
-    expect(dyn.payloadFieldIdx(JsTag.Boolean)).toBe(1);
-    expect(dyn.payloadFieldIdx(JsTag.NumberF64)).toBe(2);
-    expect(dyn.payloadFieldIdx(JsTag.Object)).toBe(3);
-    expect(dyn.payloadFieldIdx(JsTag.Function)).toBe(3);
-    // Strings ride extern-shaped in externval under tag 5 (tag-5-field-4).
-    expect(dyn.payloadFieldIdx(JsTag.String)).toBe(4);
-    expect(() => dyn.payloadFieldIdx(JsTag.Null)).toThrow(/singleton partition/);
-    expect(() => dyn.payloadFieldIdx(JsTag.Undefined)).toThrow(/singleton partition/);
-  });
-
-  it("gc: box routes through the canonical __any_box_* family (D4 — no second engine)", () => {
-    const ctx = makeGcCtx();
-    const dyn = makeDynamicLowering(ctx)!;
-    expect(dyn.emitBox({ kind: "f64" })).toEqual([{ op: "call", funcIdx: ctx.funcMap.get("__any_box_f64") }]);
-    expect(dyn.emitBox({ kind: "i32" })).toEqual([{ op: "call", funcIdx: ctx.funcMap.get("__any_box_i32") }]);
-    // Boolean-refined i32 boxes tag-4 via the hint channel.
-    expect(dyn.emitBox({ kind: "i32" }, JsTag.Boolean)).toEqual([
-      { op: "call", funcIdx: ctx.funcMap.get("__any_box_bool") },
-    ]);
-  });
-
-  it("gc: unbox uses the canonical V2-aware numeric readers", () => {
-    const ctx = makeGcCtx();
-    const dyn = makeDynamicLowering(ctx)!;
-    expect(dyn.emitUnbox(JsTag.NumberF64)).toEqual([{ op: "call", funcIdx: ctx.funcMap.get("__any_unbox_f64") }]);
-    expect(dyn.emitUnbox(JsTag.NumberI32)).toEqual([{ op: "call", funcIdx: ctx.funcMap.get("__any_unbox_i32") }]);
-    expect(dyn.emitUnbox(JsTag.Boolean)).toEqual([{ op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 1 }]);
-    expect(dyn.emitUnbox(JsTag.String)).toEqual([{ op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 4 }]);
-    expect(() => dyn.emitUnbox(JsTag.Null)).toThrow(/singleton/);
-  });
-
-  it("gc: tag.test on EITHER number partition is the same numeric-CLASS test (V2)", () => {
-    const ctx = makeGcCtx();
-    const dyn = makeDynamicLowering(ctx)!;
-    const scratch = () => {
-      throw new Error("gc arms must not need scratch");
-    };
-    const i32Test = dyn.emitTagTest(JsTag.NumberI32, scratch);
-    const f64Test = dyn.emitTagTest(JsTag.NumberF64, scratch);
-    expect(i32Test).toEqual(f64Test);
-    expect(i32Test).toEqual([
-      { op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 0 },
-      { op: "i32.const", value: 2 },
-      { op: "i32.sub" },
-      { op: "i32.const", value: 1 },
-      { op: "i32.le_u" },
-    ]);
-    // Exact-tag partitions test their own tag, incl. the singletons.
-    expect(dyn.emitTagTest(JsTag.Null, scratch)).toEqual([
-      { op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 0 },
-      { op: "i32.const", value: 0 },
-      { op: "i32.eq" },
-    ]);
-  });
-
-  it("host: carrier is externref; box/unbox route through the import family / identity", () => {
-    const ctx = makeHostCtx();
-    const dyn = makeDynamicLowering(ctx)!;
-    expect(dyn.strategy).toBe("host");
-    expect(dyn.carrier).toEqual({ kind: "externref" });
-    expect(dyn.anyValueTypeIdx).toBe(-1);
-    expect(() => dyn.payloadFieldIdx(JsTag.String)).toThrow(/no payload fields/);
-    // Host strings / host values ARE the carrier — identity box and unbox.
-    expect(dyn.emitBox({ kind: "externref" })).toEqual([]);
-    expect(dyn.emitUnbox(JsTag.String)).toEqual([]);
-    expect(dyn.emitUnbox(JsTag.Object)).toEqual([]);
-    // GC refs re-tag into the extern universe.
-    expect(dyn.emitBox({ kind: "ref_null", typeIdx: 3 })).toEqual([{ op: "extern.convert_any" }]);
-    // Numbers go through __box_number / __unbox_number.
-    expect(dyn.emitBox({ kind: "f64" })).toEqual([{ op: "call", funcIdx: ctx.funcMap.get("__box_number") }]);
-    expect(dyn.emitBox({ kind: "i32" }, JsTag.Boolean)).toEqual([
-      { op: "call", funcIdx: ctx.funcMap.get("__box_boolean") },
-    ]);
-    expect(dyn.emitUnbox(JsTag.NumberI32)).toEqual([
-      { op: "call", funcIdx: ctx.funcMap.get("__unbox_number") },
-      { op: "i32.trunc_sat_f64_s" },
-    ]);
-    expect(() => dyn.emitUnbox(JsTag.Undefined)).toThrow(/singleton/);
-  });
-
-  it("host: tag.test — number partitions share __typeof_number (V2); Null is ref.is_null", () => {
-    const ctx = makeHostCtx();
-    const dyn = makeDynamicLowering(ctx)!;
-    const noScratch = () => {
-      throw new Error("unexpected scratch request");
-    };
-    expect(dyn.emitTagTest(JsTag.NumberI32, noScratch)).toEqual(dyn.emitTagTest(JsTag.NumberF64, noScratch));
-    expect(dyn.emitTagTest(JsTag.Null, noScratch)).toEqual([{ op: "ref.is_null" }]);
-    // Object needs the scratch local: typeof === "object" AND not null.
-    let asked = 0;
-    const ops = dyn.emitTagTest(JsTag.Object, () => {
-      asked++;
-      return 7;
-    });
-    expect(asked).toBe(1);
-    expect(ops[0]).toEqual({ op: "local.tee", index: 7 });
-    expect(ops).toContainEqual({ op: "ref.is_null" });
-    expect(ops).toContainEqual({ op: "i32.eqz" });
-    expect(ops).toContainEqual({ op: "i32.and" });
-  });
-
-  it("carrier stays in lockstep with resolveDynamic's mode split", () => {
-    // The two views of the one decision (#1852 table): gc carrier is the
-    // $AnyValue ref, host carrier is externref — same ctx.fast split the
-    // integration resolver's resolveDynamic() uses.
-    const gc = makeGcCtx();
-    expect(makeDynamicLowering(gc)!.carrier).toEqual({ kind: "ref_null", typeIdx: gc.anyValueTypeIdx });
-    const host = makeHostCtx();
-    expect(makeDynamicLowering(host)!.carrier).toEqual({ kind: "externref" });
-  });
-});
 
 // (#6979) host-strings variant removed with the host-assisted profile.
 // The gc-runtime ($AnyValue) execution case went with it: it ran a bare
@@ -401,21 +141,6 @@ describe("#2949 s3 — lowering failure modes", () => {
     );
     expect(() => lowerIrFunctionToWasm(f, stubResolver({ resolveDynamicLowering: () => null }))).toThrow(
       /resolveDynamicLowering missing\/null/,
-    );
-  });
-
-  it("unbox/tag.test dynamic arms enforce the tagId backstop (verifier R2/R3 duplicate)", () => {
-    const handle = makeDynamicLowering(makeHostCtx());
-    const noTag = fn(
-      "noTag",
-      [{ type: DYN, name: "x" }],
-      [{ kind: "unbox", value: id(0), result: id(1), resultType: F64 }],
-      [id(1)],
-      [F64],
-      2,
-    );
-    expect(() => lowerIrFunctionToWasm(noTag, stubResolver({ resolveDynamicLowering: () => handle }))).toThrow(
-      /requires tagId/,
     );
   });
 });

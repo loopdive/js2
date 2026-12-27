@@ -11,22 +11,6 @@ import { skipTransparentExpressions } from "./transparent-expressions.js";
 
 export { arrayIndexOfKey, isArrayIndexNumber, MAX_ARRAY_INDEX_EXCLUSIVE } from "./contracts/array-index.js";
 
-/**
- * Largest index whose element legacy's store path grows a backing vec array to
- * hold. Above it legacy's store moves only `length` (a sparse tail, see
- * `codegen/vec-sparse-index.ts`); `a.length = n` and `defineProperty(a,
- * "length")` grow the backing array only up to it as well.
- */
-export const SPARSE_INDEX_CEILING = 16777216;
-
-/**
- * 2^31 − 1 — the largest array index an i32 carries as a non-negative value.
- * Legacy's high-index route (`codegen/vec-sparse-index.ts`,
- * `codegen/array-nonindex-key.ts`) and its `in` carrier handle the indices
- * above it apart.
- */
-export const MAX_I32_INDEX = 0x7fffffff;
-
 /** The value of an element key known before runtime: a record, because the value may be `undefined`. */
 export interface ElementKeyValue {
   readonly value: number | boolean | null | undefined;
