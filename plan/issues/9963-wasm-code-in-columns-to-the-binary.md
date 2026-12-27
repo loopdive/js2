@@ -44,7 +44,7 @@ precondition.
   Columns can take its place later. Numbers of functions, types, globals and tags stay out of it where possible, since
   they change between builds; the encoder has to find each of them, and whether it is signed.
   Measured for Acorn (2026-12-27): 847,618 instructions have about 2,660 different fixed parts. With the 64-bit constants in
-  the two operand columns, about 680 are left. A closure's function and a called method's candidates are most of these.
+  the two operand columns, about 800 are left. A closure's function and a called method's candidates are most of these.
 - **`src/wasm/physical/code-writer.ts`** (new): writes rows. A nested list can be written before its owner and attached
   later; the position of rows since a mark can be set afterwards; the last operation of an open list can be asked; code
   that exists as objects can be appended.
@@ -56,14 +56,26 @@ precondition.
 
 Each step is a pull request of its own with the same bytes for Acorn and the 805 programs.
 
-1. Complete rows, with a check (`JS2WASM_VALIDATE_PREPARED=1`) that each row gives back its instruction. Its cost counts
-   against the change: writing a row must not get slower than today.
-2. The conversion to GC instructions and the encoder read rows. Removes the objects of `gcProgram`.
-3. The writer, with the final steps that cost most first: `local-reference-facts`, `retype-module`, `realm-state`,
-   `cold-branches`, `number-regions`.
-4. The other steps that write code. Maps keyed by an instruction object (38 places) get keyed by row.
-5. The emitter of `src/ir` writes through the writer. The thread of [9921](https://github.com/loopdive/js2/pull/9698) does
-   this step, last.
+The order is from the binary backwards. Steps hand each other lists of objects, so a converted step in the middle would
+need both forms before and behind it. From the back there is one place where objects become rows, and it moves towards
+code generation with each step.
+
+1. **Encoder.** `src/emit/instr-encoding.ts` writes from rows, by a table that says per operation what its numbers are (a
+   function, type, global, tag, label or plain number, and whether it is signed). There is one encoder: code of the old
+   compiler and of linear memory, which exists as objects, is written down as rows first. The same table later gives the
+   list of places for joining modules.
+2. **Conversion to GC instructions, and the start ahead of time** (`src/backend/wasmgc/startup`), which reads and renumbers
+   the finished code between two runs of the encoder.
+3. **The writer, with `shareLocals`** as its first user, then the final steps from the last to the first:
+   `replaceTailFrames`, `carryLocalReferenceFacts`, `carryRealmState`, `fuseBoundTypeTests`, `projectMethodSubtypes` and so
+   on. Maps keyed by an instruction object (38 places) get keyed by row.
+4. **The emitter** of `src/ir` writes through the writer. The thread of [PR 9698](https://github.com/loopdive/js2/pull/9698)
+   does this step, last.
+
+Tried on 2026-12-27: a version of `instruction-parts.ts` gave back all 847,489 instructions of Acorn exactly, with 795
+parts. Reading everything of an instruction takes 110 to 160 ns, today's three numbers 50 to 60 ns. For all 2.67 million
+rows that would cost 0.2 s, so the full read belongs at the one place where objects become rows (326,000 instructions,
+about 0.05 s), not into today's `describe`.
 
 Rejected: rows written by the emitter first. While the steps behind it need objects, both forms are made: 60 to 120 ms
 slower in the trial of the source-to-IR piece (9930).
