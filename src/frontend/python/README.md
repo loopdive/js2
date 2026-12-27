@@ -332,13 +332,20 @@ code that is thrown away (`inference.ts`). An argument that is None or the name 
 `key is None` is decided by the compiler, and `key(x)` is a direct call. An `object()` that stands for a missing value is None under
 another name. A variable can get a value of another type outside of loops and `try`, and a `try` around `len(x)` goes one way at compile time.
 
-A module gives its functions and other names for them (`bisect = bisect_right`); the rest of its own code does not run. A
+An import can load several modules in order, as in `import colorsys, math`. Evaluation also accepts an alias
+on each clause. The typed frontend reads functions, aliases such as `bisect = bisect_right`, and floating-point
+constants written as literals or ratios of two float literals with a nonzero denominator. It skips other module code. A
 refusal inside of a function stands at the call. These names win over a file of the program with the same name.
 
 | Module   | Supported                                                                             | Refused                                          |
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
+| `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
 | `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: iterators of several types in one list |
+
+To measure syntax support, run `node --import tsx tests/dogfood/python-stdlib-parse.mjs /path/to/Python-3.13.18/Lib`.
+The JSON lists each accepted file and the first diagnostic for each refusal. It excludes the test trees and bundled
+packages. A file can parse while its dependencies, initialization or function calls still need support.
 
 ## Modules
 

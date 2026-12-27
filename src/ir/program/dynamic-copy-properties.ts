@@ -9,12 +9,17 @@
  * [[GetOwnProperty]], [[Get]] and the store, a proxy's by its traps. A source the realm cannot list (a TypedArray) is
  * that operation's run-time abort.
  */
-import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { ownsProperty, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
-import { appendAt, createDataProperty, emptyArray, unlessAnsweredByRealm } from "./dynamic-array-like.js";
+import {
+  appendAt,
+  createDataProperty,
+  emptyArray,
+  unlessAnsweredByRealm,
+  unlessDoneByRealm,
+} from "./dynamic-array-like.js";
 import { indexKey } from "./dynamic-index-operations.js";
 import { INDEX, forEachArgument, indexLoop, writeSlot } from "./dynamic-index-loop.js";
 import type { ValueStep } from "./dynamic-iterator-protocol.js";
@@ -53,21 +58,6 @@ export function dynamicCopyDataProperties(b: ObjectStaticBuilders, instr: Call):
     ...(excluded.length === 0 ? [nullConst(names)] : vectorOf(b, filter.names, names)),
     ...unlessDoneByRealm(b, "js.object.try-copy-own", [source, target, names], steps),
   ];
-}
-
-/**
- * `steps`, unless the realm did the same at once: it answers false before it does anything these steps would not do
- * again in the same order.
- */
-function unlessDoneByRealm(
-  b: ObjectStaticBuilders,
-  attempt: "js.object.try-copy-own" | "js.object.try-assign-own",
-  args: IrValueId[],
-  steps: IrInstr[],
-): IrInstr[] {
-  if (forcesMiss()) return steps;
-  const done = b.fresh();
-  return [realmCall(attempt, args, done), statementIf(done, [], steps)];
 }
 
 /**
