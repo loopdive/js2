@@ -484,7 +484,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const olderDecorators = options.experimentalDecorators === true;
   const refusals = [
     ...stores.refusals,
-    ...(olderDecorators ? misplacedDecorators(ast.diagnostics, typed) : olderDecoratorErrors(ast.checker, typed)),
+    ...(olderDecorators ? misplacedDecorators(typed) : olderDecoratorErrors(ast.checker, typed)),
   ];
   if (refusals.length > 0)
     return failResult(refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));

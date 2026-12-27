@@ -24,6 +24,27 @@ export const decoratorsOf = (node: ts.Node): readonly ts.Decorator[] =>
 
 export const isDecorated = (node: ts.Node): boolean => decoratorsOf(node).length > 0;
 
+/** The setter of the property of a getter of a class, or the getter of a setter's; none for a key that only the run knows. */
+export function otherAccessor(accessor: ts.AccessorDeclaration): ts.AccessorDeclaration | undefined {
+  const key = writtenKey(accessor.name);
+  return (accessor.parent as ts.ClassLikeDeclaration).members.find(
+    (other): other is ts.AccessorDeclaration =>
+      ts.isAccessor(other) &&
+      other.kind !== accessor.kind &&
+      isStaticElement(other) === isStaticElement(accessor) &&
+      key !== undefined &&
+      writtenKey(other.name) === key,
+  );
+}
+
+/** The key as the source writes it, unless only the run tells it. */
+export function writtenKey(name: ts.PropertyName): string | undefined {
+  if (ts.isIdentifier(name)) return JSON.stringify(name.text);
+  const literal = ts.isComputedPropertyName(name) ? name.expression : name;
+  if (ts.isNumericLiteral(literal)) return literal.text;
+  return ts.isStringLiteralLike(literal) ? JSON.stringify(literal.text) : undefined;
+}
+
 /** Whether a class or one of its elements has a decorator. */
 export const hasDecorators = (node: ts.ClassLikeDeclaration): boolean => [node, ...node.members].some(isDecorated);
 

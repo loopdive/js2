@@ -12,6 +12,8 @@ import {
   findConstructorImplementation,
   isDecorated,
   isStaticElement,
+  otherAccessor,
+  writtenKey,
 } from "../../shared/class-syntax.js";
 import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isErased } from "../../shared/type-only-syntax.js";
@@ -117,17 +119,8 @@ const parametersOf = (member: ts.ClassElement | undefined): readonly ts.Paramete
   member && ts.isFunctionLike(member) ? member.parameters.filter((parameter) => !isErased(parameter)) : [];
 
 /** The setter of the property of an accessor, whose decorators come with those of the accessor; else `member`. */
-function withParameters(member: ts.ClassElement): ts.ClassElement | undefined {
-  if (!ts.isGetAccessorDeclaration(member)) return member;
-  const key = writtenKey(member.name);
-  return classOf(member).members.find(
-    (other) =>
-      ts.isSetAccessorDeclaration(other) &&
-      isStaticElement(other) === isStaticElement(member) &&
-      key !== undefined &&
-      writtenKey(other.name) === key,
-  );
-}
+const withParameters = (member: ts.ClassElement): ts.ClassElement | undefined =>
+  ts.isGetAccessorDeclaration(member) ? otherAccessor(member) : member;
 
 /** As in TypeScript, the decorators of a setter's parameter count only where the property has one itself. */
 const decoratesMember = (member: ts.ClassElement): boolean =>
@@ -148,14 +141,6 @@ const namesPrivate = (member: ts.ClassElement): boolean =>
   [member, ...parametersOf(withParameters(member))]
     .flatMap(decoratorsOf)
     .some((decorator) => nodesOf(decorator, ts.isPrivateIdentifier).length > 0);
-
-/** The key as the source writes it, unless only the run tells it. */
-function writtenKey(name: ts.PropertyName): string | undefined {
-  if (ts.isIdentifier(name)) return JSON.stringify(name.text);
-  const literal = ts.isComputedPropertyName(name) ? name.expression : name;
-  if (ts.isNumericLiteral(literal)) return literal.text;
-  return ts.isStringLiteralLike(literal) ? JSON.stringify(literal.text) : undefined;
-}
 
 /** `name`, or it with a number behind it, that the source does not have. */
 function freeName({ text }: TextEdits, name: string): string {

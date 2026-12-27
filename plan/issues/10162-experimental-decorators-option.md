@@ -39,4 +39,3 @@ What stays:
 - The types that `emitDecoratorMetadata` writes. It needs imports that only types use, which js2 leaves out.
 - Code that names a decorated class before there is one, in a computed key or behind `extends`, reads `undefined`;
   TypeScript's output throws a ReferenceError.
-- With `skipSemanticDiagnostics` nobody checks where the decorators stand.

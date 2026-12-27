@@ -139,6 +139,14 @@ describe("#10162 — experimentalDecorators", { timeout: 240_000 }, () => {
     expect((wrapCompiledExports(result, instance) as { run(): string }).run()).toBe(inNode(source));
   });
 
+  it("takes decorators at accessors of one name that are no pair", async () => {
+    const source = `const d: any = () => {};
+      class C { @d get a() { return 1; } @d static set a(value: any) {} @d get [d]() { return 1; } @d set [d](v) {} }
+      export const run = () => 1;`;
+    const { errors } = await compileMulti({ "./main.ts": source }, "./main.ts", { experimentalDecorators: true });
+    expect(errors.filter(({ severity }) => severity === "error")).toEqual([]);
+  });
+
   it("converts to a fixed-width number type in the code of a decorator, as behind it", async () => {
     const source = `type i32 = number; const log: number[] = [];
       const o = (f: (a: number) => number) => (target: any, key: any): void => { log.push(f(2.7)); };
@@ -153,13 +161,16 @@ describe("#10162 — experimentalDecorators", { timeout: 240_000 }, () => {
     ["an expression", `const X = class { @d m() {} };`, 1206],
     ["a private name", `class C { @d #x() {} }`, 1206],
     ["an overload", `class C { @d m(): void; @d m(a?: any) {} }`, 1249],
+    ["a function", `@d function f() {}`, 1206],
+    ["a parameter of a function", `function f(@d a: any) {}`, 1206],
     ["both accessors", `class C { @d get a() { return 1; } @d set a(value) {} }`, 1207],
   ])("refuses a decorator at %s, as TypeScript does", async (_place, text, code) => {
     const source = `const d: any = () => {}; ${text} export const run = () => 1;`;
-    const { success, errors } = await compileMulti({ "./main.ts": source }, "./main.ts", {
-      experimentalDecorators: true,
-    });
-    expect([success, errors.map((error) => error.code)]).toEqual([false, [code]]);
+    for (const skipSemanticDiagnostics of [false, true]) {
+      const options = { experimentalDecorators: true, skipSemanticDiagnostics };
+      const { success, errors } = await compileMulti({ "./main.ts": source }, "./main.ts", options);
+      expect([success, errors.map((error) => error.code)]).toEqual([false, [code]]);
+    }
   });
 
   it("leaves the decorators of a JavaScript file as they are", async () => {
