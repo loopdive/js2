@@ -63,6 +63,15 @@ check("(a)(?<=b(?:b|c)a)(b)\\1", "bcaba", "g");
 check("(a)(?<!b(?:b|c)a)(b)\\1", "bdaba", "g");
 check("(a)(?:(?=b(?:d|c))x|bc)\\1", "abca", "g");
 check("(a)(?:(?!b(?:d|c))x|bc)\\1", "abca", "g");
+// #9813. Miss an inner choice with an older one pending, then roll back a capture.
+check("^(?:a(?:[xz]q|b(c))X|abc)d$", "abcd", "g");
+check("^(?:a(?:.q|b(c))X|abc)d$", "abcd", "g");
+check("^(?:a(?:[^x]q|b(c))X|abc)d$", "abcd", "y");
+check("(?<=(?:xa|b.))c", "b\nc", "g");
+check("(?<=(?:xa|b.))c", "b\nc", "gs");
+check("(?<=(?:x[ab]|b[^z]))c", "bac", "g");
+check("^(?:[^a]|a)(?:.|$)", "a", "g");
+check("^(?:[ab]+c|a+)$", "a".repeat(145), "g");
 // The remaining cases require live captures, progress slots or a nested assertion.
 check("^(a)(?!(b)x)bc\\1", "abca", "g");
 check("^(a)(?=(b|c))b\\2\\1", "abba", "g");
@@ -79,11 +88,14 @@ describe("#9736 #9745 capture storage across pending alternatives and pooled sta
   }
 });
 
-it("#9793 counts both SAVE and the failed CHAR at the step limit", () => {
-  // 3 setup + 7463 * 182 loop steps + 3 failed repeat + 7464 * 2
-  // exits = 1,373,200 steps, exactly the budget. A second ^ adds one.
+it.each([
+  ["#9793 SAVE and a failed CHAR", String.raw`^(?=a)(?:a(?:\B){179})*(b)`],
+  ["#9813 SPLIT and a failed CHAR", String.raw`(?=a)(?:a(?:\B){178})*(?:bx|c)`],
+])("charges both steps at the limit for %s", (_, pattern) => {
+  // SAVE: 3 setup + 7463 * 182 loop steps + 3 failed repeat + 7464 * 2 exits.
+  // SPLIT: 2 setup + 7463 * 181 loop steps + 3 failed repeat + 7464 * 3 exits.
+  // Each costs exactly 1,373,200 steps. Another ^ adds one.
   // The lookahead excludes linear retry. The test VM traps at the cap.
-  const pattern = String.raw`^(?=a)(?:a(?:\B){179})*(b)`;
   const programs = nativeRegExpSearches([pattern, "^" + pattern].map((pattern) => ({ pattern, flags: "" })));
   const text = "a".repeat(7464);
   expect(programs.map((program) => program.search("interpreter", { text, sticky: true }))).toEqual([
