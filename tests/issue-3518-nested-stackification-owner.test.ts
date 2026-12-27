@@ -1,210 +1,162 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-import {
-  stackifyMovableNestedValues,
-  type NestedStackificationInput,
-} from "../src/ir/analysis/nested-stackification.js";
+import { splitDeepTrees, stackifyMovableNestedValues } from "../src/ir/analysis/nested-stackification.js";
+import { Place, ValuePlaces } from "../src/ir/analysis/value-places.js";
 import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
-import { asValueId, irVal, type IrInstr, type IrValueId } from "../src/ir/core/nodes.js";
-import {
-  stackifyMovableNestedValues as compatibilityStackify,
-  type NestedStackificationInput as CompatibilityInput,
-} from "../src/ir/nested-stackification.js";
+import { asValueId, irVal, type IrInstr, type IrType } from "../src/ir/core/nodes.js";
+import { readingOf } from "../src/ir/packed/reading.js";
+import { functionOf } from "./helpers/forged-schedule.js";
 
-const value = asValueId(1),
-  unrelated = asValueId(99),
-  F64 = irVal({ kind: "f64" });
-type Point = { region: number; index: number; consumer?: IrInstr };
-function call(result: IrValueId | null, args: IrValueId[] = []): IrInstr {
-  return {
-    kind: "call",
-    target: irRuntimeFuncRef("nestedOwnerControl"),
-    args,
-    result,
-    resultType: result === null ? null : F64,
-  };
-}
-function constant(): IrInstr {
-  return { kind: "const", value: { kind: "f64", value: 2 }, result: asValueId(2), resultType: F64 };
-}
-function slotRead(slotIndex: number, string = true): IrInstr {
-  return { kind: "slot.read", slotIndex, result: value, resultType: string ? { kind: "string" } : F64 };
-}
-function fixture(def: IrInstr = call(value), between: IrInstr[] = []) {
-  const consumer: IrInstr = { kind: "slot.write", slotIndex: 5, value, result: null, resultType: null };
-  const instructions = [def, ...between, consumer];
-  return {
-    crossBlock: new Set([value, unrelated]),
-    needsLocal: new Set([value, unrelated]),
-    anchorEager: new Set<IrValueId>(),
-    totalUses: new Map([[value, 1]]),
-    definitions: new Map([[value, def]]),
-    definitionPoints: new Map([[value, { region: -1, index: 0 }]]),
-    usePoints: new Map<IrValueId, Point[]>([[value, [{ region: -1, index: instructions.length - 1, consumer }]]]),
-    instructionsByRegion: new Map<number, IrInstr[]>([[-1, instructions]]),
-  } satisfies NestedStackificationInput;
-}
-type Input = ReturnType<typeof fixture>;
-function retained(input: Input): void {
-  stackifyMovableNestedValues(input);
-  expect([...input.crossBlock]).toEqual([value, unrelated]);
-  expect([...input.needsLocal]).toEqual([value, unrelated]);
-}
-function removed(input: Input): void {
-  const crossBlock = input.crossBlock,
-    needsLocal = input.needsLocal;
-  stackifyMovableNestedValues(input);
-  expect(input.crossBlock).toBe(crossBlock);
-  expect(input.needsLocal).toBe(needsLocal);
-  expect([...crossBlock]).toEqual([unrelated]);
-  expect([...needsLocal]).toEqual([unrelated]);
-}
+const F64 = irVal({ kind: "f64" });
+const EXTERNREF = irVal({ kind: "externref" });
+const STRING: IrType = { kind: "string" };
+/** The value each case is about, one that takes its place in a chain, and one of another row. */
+const [VALUE, NEXT, OTHER, RESULT] = [1, 2, 3, 4];
 
-describe("nested stackification analysis owner", () => {
-  it("forwards the same callable and preserves both public input types", () => {
-    expect(compatibilityStackify).toBe(stackifyMovableNestedValues);
-    const input: CompatibilityInput = fixture();
-    const canonical: NestedStackificationInput = input;
-    compatibilityStackify(canonical);
-    expect([...input.crossBlock]).toEqual([unrelated]);
-    expect([...input.needsLocal]).toEqual([unrelated]);
+const value = (id: number | null, type: IrType = F64) => ({
+  result: id === null ? null : asValueId(id),
+  resultType: id === null ? null : type,
+});
+const call = (result: number | null, args: readonly number[] = []): IrInstr => ({
+  kind: "call",
+  target: irRuntimeFuncRef("nestedOwnerControl"),
+  args: args.map(asValueId),
+  ...value(result),
+});
+const constant = (result: number): IrInstr => ({
+  kind: "const",
+  value: { kind: "f64", value: 2 },
+  ...value(result),
+});
+const add = (result: number, lhs: number, rhs: number): IrInstr => ({
+  kind: "binary",
+  op: "f64.add",
+  lhs: asValueId(lhs),
+  rhs: asValueId(rhs),
+  ...value(result),
+});
+const slotRead = (result: number, slotIndex: number, type = STRING): IrInstr => ({
+  kind: "slot.read",
+  slotIndex,
+  ...value(result, type),
+});
+const slotWrite = (slotIndex: number, written: number): IrInstr => ({
+  kind: "slot.write",
+  slotIndex,
+  value: asValueId(written),
+  ...value(null),
+});
+const nested = (...body: IrInstr[]): IrInstr => ({ kind: "labeled.block", label: 0, body, ...value(null) });
+
+function placesOf(instrs: readonly IrInstr[]): ValuePlaces {
+  return new ValuePlaces(readingOf(functionOf(instrs)), "nested");
+}
+/** Where `VALUE` is computed, before and after the step. */
+function stackified(...instrs: IrInstr[]): readonly [number, number] {
+  const places = placesOf(instrs);
+  const before = places.place[VALUE]!;
+  stackifyMovableNestedValues(places);
+  return [before, places.place[VALUE]!];
+}
+const MOVED = [Place.stored, Place.atUse];
+const STAYS_STORED = [Place.stored, Place.stored];
+
+describe("nested stackification", () => {
+  it("moves an effectful value to its use, also across pure work", () => {
+    expect(stackified(nested(call(VALUE), slotWrite(5, VALUE)))).toEqual(MOVED);
+    expect(stackified(nested(call(VALUE), constant(OTHER), slotWrite(5, VALUE)))).toEqual(MOVED);
   });
-  it("deletes only a movable effectful value from both original sets across pure work", () => {
-    removed(fixture(call(value), [constant()]));
+
+  it("leaves the top level of a block to the schedule", () => {
+    expect(stackified(call(VALUE), slotWrite(5, VALUE))).toEqual([Place.atUse, Place.atUse]);
   });
+
+  it.each<[string, IrInstr[]]>([
+    ["a use in another region", [call(VALUE), nested(slotWrite(5, VALUE))]],
+    ["several uses", [call(VALUE), slotWrite(5, VALUE), slotWrite(6, VALUE)]],
+    ["another call in between", [call(VALUE), call(null), slotWrite(5, VALUE)]],
+    ["a use as the closure of a call, which reads it twice", [call(VALUE), closureCall(VALUE)]],
+  ])("keeps a value stored for %s", (_label, body) => {
+    expect(stackified(nested(...body))).toEqual(STAYS_STORED);
+  });
+
+  it("leaves a pure value where it already is", () => {
+    expect(stackified(nested(constant(OTHER), add(VALUE, OTHER, OTHER), slotWrite(5, VALUE)))).toEqual([
+      Place.atUse,
+      Place.atUse,
+    ]);
+  });
+
+  it("stores a value of a buffer that its block reads, unless it is pure", () => {
+    expect(stackified(nested(call(VALUE)), slotWrite(5, VALUE))).toEqual(STAYS_STORED);
+    expect(stackified(nested(add(VALUE, OTHER, OTHER)), slotWrite(5, VALUE))).toEqual([Place.atUse, Place.atUse]);
+  });
+
+  it("follows pure values with one use to a row that runs in place", () => {
+    const chain = [call(VALUE), constant(OTHER), add(NEXT, VALUE, OTHER)];
+    expect(stackified(nested(...chain, slotWrite(5, NEXT)))).toEqual(MOVED);
+    expect(stackified(nested(...chain, call(null), slotWrite(5, NEXT)))).toEqual(STAYS_STORED);
+  });
+
+  it("moves string slot reads together, but not across a write of the slot or a call", () => {
+    const uses = call(null, [VALUE, NEXT]);
+    expect(stackified(nested(slotRead(VALUE, 0), slotRead(NEXT, 1), uses))).toEqual(MOVED);
+    expect(stackified(nested(slotRead(VALUE, 0), slotWrite(0, OTHER), slotWrite(5, VALUE)))).toEqual(STAYS_STORED);
+    expect(stackified(nested(slotRead(VALUE, 0), call(null), slotWrite(5, VALUE)))).toEqual(STAYS_STORED);
+    expect(stackified(nested(slotRead(VALUE, 0, F64), slotRead(NEXT, 1, F64), uses))).toEqual(STAYS_STORED);
+  });
+
   it.each([
-    [
-      "top-level region",
-      (input: Input) => {
-        input.definitionPoints.set(value, { region: 0, index: 0 });
-      },
-    ],
-    [
-      "different use region",
-      (input: Input) => {
-        input.usePoints.get(value)![0]!.region = -2;
-      },
-    ],
-    [
-      "use preceding definition",
-      (input: Input) => {
-        input.usePoints.get(value)![0]!.index = 0;
-      },
-    ],
-    [
-      "multiple uses",
-      (input: Input) => {
-        input.usePoints.get(value)!.push({ ...input.usePoints.get(value)![0]! });
-        input.totalUses.set(value, 2);
-      },
-    ],
-    [
-      "missing definition",
-      (input: Input) => {
-        input.definitions.delete(value);
-      },
-    ],
-    [
-      "missing definition point",
-      (input: Input) => {
-        input.definitionPoints.delete(value);
-      },
-    ],
-    [
-      "missing region instructions",
-      (input: Input) => {
-        input.instructionsByRegion.clear();
-      },
-    ],
-    [
-      "missing consumer",
-      (input: Input) => {
-        const point = input.usePoints.get(value)![0]!;
-        input.usePoints.set(value, [{ region: point.region, index: point.index }]);
-      },
-    ],
-  ] as const)("retains local materialization for %s", (_label, edit) => {
-    const input = fixture();
-    edit(input);
-    retained(input);
+    [STRING, MOVED],
+    [F64, STAYS_STORED],
+  ])("moves only a string slot read through a pure chain to the end of an arm (%o)", (type, expected) => {
+    const branch: IrInstr = {
+      kind: "if",
+      cond: asValueId(0),
+      then: [
+        slotRead(VALUE, 0, type),
+        { kind: "coerce.to_externref", value: asValueId(VALUE), ...value(NEXT, EXTERNREF) },
+      ],
+      thenValue: asValueId(NEXT),
+      else: [constant(OTHER)],
+      elseValue: asValueId(OTHER),
+      ...value(RESULT, EXTERNREF),
+    };
+    expect(stackified(branch, call(null, [RESULT]))).toEqual(expected);
   });
-  it("leaves a pure definition to the existing pure-expression scheduler", () => {
-    const pure = constant();
-    retained(fixture({ ...pure, result: value }));
-  });
-  it("does not move an effectful result across another call", () => {
-    retained(fixture(call(value), [call(null)]));
-  });
-  it("follows a sole-use pure chain to an in-place terminal consumer", () => {
-    const input = fixture(call(value), [constant()]),
-      result = asValueId(3);
-    const pure: IrInstr = { kind: "binary", op: "f64.add", lhs: value, rhs: asValueId(2), result, resultType: F64 };
-    const terminal: IrInstr = { kind: "slot.write", slotIndex: 5, value: result, result: null, resultType: null };
-    input.instructionsByRegion.set(-1, [input.definitions.get(value)!, constant(), pure, terminal]);
-    input.usePoints.set(value, [{ region: -1, index: 2, consumer: pure }]);
-    input.usePoints.set(result, [{ region: -1, index: 3, consumer: terminal }]);
-    input.totalUses.set(result, 1);
-    removed(input);
-  });
-  it("retains a chain whose terminal would cross an effect barrier", () => {
-    const input = fixture(),
-      result = asValueId(3);
-    const pure: IrInstr = { kind: "binary", op: "f64.add", lhs: value, rhs: unrelated, result, resultType: F64 };
-    const terminal = call(null, [result]);
-    input.instructionsByRegion.set(-1, [input.definitions.get(value)!, pure, call(null), terminal]);
-    input.usePoints.set(value, [{ region: -1, index: 1, consumer: pure }]);
-    input.usePoints.set(result, [{ region: -1, index: 3, consumer: terminal }]);
-    input.totalUses.set(result, 1);
-    retained(input);
-  });
-  it("recognizes an eagerly anchored result consumer as in-place", () => {
-    const input = fixture(),
-      result = asValueId(3),
-      consumer = call(result, [value]);
-    input.anchorEager.add(result);
-    input.instructionsByRegion.set(-1, [input.definitions.get(value)!, consumer]);
-    input.usePoints.set(value, [{ region: -1, index: 1, consumer }]);
-    removed(input);
-  });
-  it("moves independent string slot reads together without changing instructions", () => {
-    const first = slotRead(0),
-      second = { ...slotRead(1), result: asValueId(2) };
-    const input = fixture(first, [second]);
-    const consumer = call(null, [value, asValueId(2)]);
-    input.instructionsByRegion.get(-1)![2] = consumer;
-    input.usePoints.set(value, [{ region: -1, index: 2, consumer }]);
-    input.crossBlock.add(asValueId(2));
-    input.needsLocal.add(asValueId(2));
-    input.definitions.set(asValueId(2), second);
-    input.definitionPoints.set(asValueId(2), { region: -1, index: 1 });
-    input.usePoints.set(asValueId(2), [{ ...input.usePoints.get(value)![0]! }]);
-    input.totalUses.set(asValueId(2), 1);
-    const instructions = input.instructionsByRegion.get(-1)!;
-    removed(input);
-    expect(input.instructionsByRegion.get(-1)).toBe(instructions);
-    expect(instructions[0]).toBe(first);
-    expect(instructions[1]).toBe(second);
-  });
-  it("retains a string snapshot across a conflicting slot write", () => {
-    const write: IrInstr = { kind: "slot.write", slotIndex: 0, value: unrelated, result: null, resultType: null };
-    retained(fixture(slotRead(0), [write]));
-  });
-  it("retains a string snapshot across an intervening call", () => {
-    retained(fixture(slotRead(0), [call(null)]));
-  });
-  it("retains a non-string slot read across an independent slot read", () => {
-    retained(fixture(slotRead(0, false), [{ ...slotRead(1), result: asValueId(2) }]));
-  });
-  it.each([true, false])("limits pure-chain region-end motion to string slots (string=%s)", (string) => {
-    const input = fixture(slotRead(0, string)),
-      result = asValueId(3);
-    const pure: IrInstr = { kind: "coerce.to_externref", value, result, resultType: irVal({ kind: "externref" }) };
-    input.instructionsByRegion.set(-1, [input.definitions.get(value)!, pure]);
-    input.usePoints.set(value, [{ region: -1, index: 1, consumer: pure }]);
-    input.usePoints.set(result, [{ region: -1, index: 2 }]);
-    input.totalUses.set(result, 1);
-    if (string) removed(input);
-    else retained(input);
+
+  it.each([
+    ["an effectful", call(VALUE)],
+    ["a pure", add(VALUE, OTHER, OTHER)],
+  ])("keeps %s value stored that a loop reads as its condition and in the same buffer", (_label, defined) => {
+    const loop: IrInstr = {
+      kind: "while.loop",
+      label: 0,
+      cond: [defined, slotWrite(5, VALUE)],
+      condValue: asValueId(VALUE),
+      body: [],
+      ...value(null),
+    };
+    expect(stackified(loop)).toEqual(STAYS_STORED);
   });
 });
+
+describe("splitting deep trees", () => {
+  it("stores one value of every 500 in a long row", () => {
+    const row = Array.from({ length: 1200 }, (_, index) => (index === 0 ? constant(1) : add(index + 1, index, index)));
+    const places = placesOf([...row, slotWrite(0, 1200)]);
+    splitDeepTrees(places);
+    expect([...places.place.keys()].filter((id) => places.place[id] === Place.stored)).toEqual([500, 1000]);
+  });
+});
+
+function closureCall(callee: number): IrInstr {
+  return {
+    kind: "closure.call",
+    callee: asValueId(callee),
+    args: [],
+    signature: { params: [], returnType: null },
+    ...value(null),
+  };
+}

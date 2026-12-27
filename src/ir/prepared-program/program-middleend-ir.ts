@@ -261,11 +261,14 @@ function divideNumbers(functions: IrFunction[], { passes, exported }: Pipeline):
   const ranges = new ProgramRanges(functions, exported);
   let holds = true;
   replaceEach(functions, (fn) => {
+    if (fn.asyncPlan) return fn;
     const integers = ranges.rangesOf(fn);
-    const next = divideIntegers(mathOfIntegers(fn, integers), integers);
-    if (next === fn) return fn;
-    holds = false;
-    return passes.hygiene(next);
+    const next = passes.cleanedAfter(fn, (packed) => {
+      const hasMath = mathOfIntegers(packed, integers);
+      return divideIntegers(packed, integers) || hasMath;
+    });
+    holds &&= next === fn;
+    return next;
   });
   return holds ? ranges : undefined;
 }
@@ -278,8 +281,8 @@ function finishFunctions(
   pipeline: Pipeline,
 ): void {
   const { allocations, controls, limits, passes } = pipeline;
-  const { hygiene, unrolled, afterInlining, finished } = passes;
-  const widened = (fn: IrFunction) => (controls.checkProofs ? fn : hygiene(widenIntegers(fn, ranges)));
+  const { hygiene, cleanedAfter, unrolled, afterInlining, finished } = passes;
+  const widened = (fn: IrFunction) => (controls.checkProofs ? fn : hygiene(widenIntegers(fn, ranges, cleanedAfter)));
   replaceEach(functions, (fn) => widened(unrolled(fn)));
   const reentryOf = readLengthsOnly(functions, pipeline) ? reentryIn(functions) : reentryOfThem;
   replaceEach(functions, (fn) => {
