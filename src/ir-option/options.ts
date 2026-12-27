@@ -152,6 +152,10 @@ export const unsupported = ({ what, instead, at }: Lack): string =>
     .filter(Boolean)
     .join(" ");
 
+/** (#10180) The sentence for what only an installed package asks for, often in code that never runs. */
+export const unsupportedInPackage = (what: string, name: string): string =>
+  `js2 does not support ${what} yet. The package '${name}' uses it: that code throws an error if it is reached.`;
+
 /** Something the caller asks for and this path does not have; for a need of the program its place, for an option a hint. */
 export interface Lack {
   readonly what: string;

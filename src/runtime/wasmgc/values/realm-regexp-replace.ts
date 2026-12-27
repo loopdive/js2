@@ -36,8 +36,6 @@ import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-tes
 export interface RegExpReplaceOperands extends Omit<RegExpBuiltinExecOperands, "search"> {
   /** Pushes the flat replacement template, ToString(replaceValue). */
   readonly replacement: readonly NeutralInstr[];
-  /** The UTF-16 code unit array of a flat string. */
-  readonly units: TypeHandle;
   /** The f64 parameter the core reads as `lastIndex`: the next search's start. */
   readonly position: number;
   /** The most code units of a string, and the throw of a longer result. */

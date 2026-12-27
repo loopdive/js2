@@ -240,10 +240,6 @@ export function allocateLiftedFunctionArtifact(
   };
 }
 
-export function compareIrIdentity(a: IrSourceId | IrUnitId | IrClassId | IrBindingId, b: typeof a): number {
-  return compareCanonicalText(a, b);
-}
-
 function normalizePathKey(fileName: string): string {
   const slash = fileName.replace(/\\/g, "/").replace(/^file:\/\//, "");
   const prefix = slash.match(/^[A-Za-z]:\//)?.[0] ?? (slash.startsWith("/") ? "/" : "");
