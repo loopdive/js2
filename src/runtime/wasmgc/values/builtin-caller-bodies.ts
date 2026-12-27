@@ -14,6 +14,7 @@ import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instr
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 import type { ArgumentVectorLayout } from "./argument-vector-bodies.js";
 import { CLOSURE_CAPTURE_FIELD_BASE, createSignatureWrapperShape } from "./closure-layouts.js";
+import { denseArrayField, type DenseArrayTypes, denseLocals, requireDense } from "./dense-array-bodies.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
@@ -132,18 +133,57 @@ export function buildBuiltinCallerCall(
   ];
 }
 
+/** Copies the first `length` elements of the array-like in local 0 to `data` where it is a dense array that has them. */
+function copyDenseElements(
+  d: DenseArrayTypes,
+  { length, data, index }: Record<"length" | "data" | "index", number>,
+  firstLocal: number,
+): Definition {
+  const { at, locals } = denseLocals(d, firstLocal);
+  const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
+  const start: PlainInstr = { op: "i32.const", value: 0 };
+  return {
+    locals,
+    body: [
+      {
+        op: "block",
+        blockType: { kind: "empty" },
+        body: [
+          ...requireDense(d, [get(0), { op: "value.to_object" }], at),
+          get(length),
+          get(at.array),
+          denseArrayField(d, "size"),
+          { op: "i32.gt_u" },
+          { op: "br_if", depth: 0 },
+          get(data),
+          start,
+          get(at.elements),
+          start,
+          get(length),
+          { op: "sequence.copy", to: d.elementsTypeIdx, from: d.elementsTypeIdx },
+          get(length),
+          { op: "local.set", index },
+        ],
+      },
+    ],
+  };
+}
+
 /**
  * (#7560) `argument-list(object, count) -> vector`: CreateListFromArrayLike's list (§7.3.19 step 6) of `count`
  * elements of `object`, in index order. Each element is the caller's answer for a null callee, `object` as `this` and
  * a one-element vector of the index: Get(object, ToString(index)), which only the program can run (a getter, the
- * key's string). The callee is null only here: the dispatcher hands the caller closures.
+ * key's string). The callee is null only here: the dispatcher hands the caller closures. (#10021) A dense array
+ * (`arrays`) gives its elements itself, in one copy: no program code runs for them.
  */
 export function buildArgumentListDefinition(
   arm: BuiltinCallerArm,
   boxNumber: FuncHandle,
   undefinedGlobal: number,
+  arrays: DenseArrayTypes | undefined,
 ): Definition {
   const [length, data, index] = [2, 3, 4];
+  const dense = arrays && copyDenseElements(arrays, { length, data, index }, 5);
   const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
   const element = callerCall(
     arm,
@@ -161,6 +201,7 @@ export function buildArgumentListDefinition(
       { name: "length", type: { kind: "i32" } },
       { name: "data", type: { kind: "ref_null", typeIdx: arm.vector.objVecArrTypeIdx } },
       { name: "index", type: { kind: "i32" } },
+      ...(dense?.locals ?? []),
     ],
     body: [
       get(1),
@@ -168,6 +209,7 @@ export function buildArgumentListDefinition(
       { op: "local.tee", index: length },
       { op: "sequence.new_default", type: arm.vector.objVecArrTypeIdx },
       { op: "local.set", index: data },
+      ...(dense?.body ?? []),
       {
         op: "block",
         blockType: { kind: "empty" },

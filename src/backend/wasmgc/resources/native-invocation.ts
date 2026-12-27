@@ -40,6 +40,7 @@ import {
   type NativeStringLiteralReservations,
 } from "./native-string-literals.js";
 import type { NativeArgumentVectorReservations } from "./native-argument-vectors.js";
+import type { NativeDenseArrays } from "./native-dense-arrays.js";
 import type { NativeErrorReservations } from "./native-errors.js";
 import {
   declareNativeInvocationSubstrateResources,
@@ -58,6 +59,7 @@ import {
   type NativeClosureMethodEntry,
 } from "../../../runtime/wasmgc/values/closure-method-body.js";
 import { buildNativeClosureVectorApplyDefinition } from "../../../runtime/wasmgc/values/closure-vector-apply-body.js";
+import type { DenseArrayTypes } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import {
   buildArgumentListDefinition,
   buildArgumentsDefinition,
@@ -651,14 +653,14 @@ function entries(
 
 /**
  * Bodies are shared canonical recipes; only the existing unit owner supplies lifted slots. (#8602) `proxies`: the
- * realm's proxy carrier, if it holds proxies.
+ * realm's proxy carrier, if it holds proxies, and `denseArrays` its arrays.
  */
 export function fillNativeInvocationResources(
   tx: PhysicalModuleReservations,
   pack: NativeInvocationReservations,
   callables: NativeSourceClosureCallables,
   exception: TagReservation | TagImportReservation,
-  proxies?: TypeReservation,
+  { proxies, denseArrays }: { readonly proxies?: TypeReservation; readonly denseArrays?: NativeDenseArrays } = {},
 ): InvocationContextSlots {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate fill");
@@ -716,7 +718,8 @@ export function fillNativeInvocationResources(
   else requireCompletedNativeInvocationSubstrate(tx, owner.substrate, substrateDependencies(owner.dependencies));
   if (pack.builtinCaller) fillBuiltinCaller(tx, pack.builtinCaller);
   if (pack.builtinAbort) tx.fillFunction(pack.builtinAbort, { locals: [], body: [{ op: "unreachable" }] });
-  const caller = { pack, layout: owner.layout, rows, state, failure, boxNumber: values.functions.boxNumber.handle };
+  const boxNumber = values.functions.boxNumber.handle;
+  const caller = { pack, layout: owner.layout, rows, state, failure, boxNumber, arrays: denseArrays?.types };
   for (const row of pack.callerCallables) tx.fillFunction(row.function, callerCallableDefinition(row.kind, caller));
   tx.fillGlobal(pack.globals.currentThis, [{ op: "value.null" }]);
   tx.fillGlobal(pack.globals.argc, [{ op: "i32.const", value: -1 }]);
@@ -847,6 +850,7 @@ function callerCallableDefinition(
     readonly state: ClosureInvocationState;
     readonly failure: ClosureInvocationFailure;
     readonly boxNumber: FunctionReservation["handle"];
+    readonly arrays: DenseArrayTypes | undefined;
   },
 ) {
   const vector = c.pack.arguments.layout;
@@ -869,7 +873,7 @@ function callerCallableDefinition(
       return buildBoundDefinition(bound());
     // The caller is installed wherever a unit builds a list: only its own body does.
     case "argument-list":
-      return buildArgumentListDefinition(c.failure.builtinCaller!, c.boxNumber, c.state.undefinedGlobal);
+      return buildArgumentListDefinition(c.failure.builtinCaller!, c.boxNumber, c.state.undefinedGlobal, c.arrays);
   }
 }
 
