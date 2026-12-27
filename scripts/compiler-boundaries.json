@@ -3826,6 +3826,14 @@
       "nextBoundary": "Import the static TypeScript namespace of src/frontend/typescript.ts with the other checker modules; importing it alone makes a new two-way directory pair of value imports."
     },
     {
+      "path": "src/checker/shadowed-lib-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9741",
+      "nextBoundary": "New #9741 leaf of src/checker/index.ts (renames a library alias that a JavaScript class or function shadows); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
       "path": "src/checker/source-edits.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9012,12 +9020,12 @@
       "nextBoundary": "Source lowering of a list with a spread on the Prepared path; moves with from-ast's frontend half."
     },
     {
-      "path": "src/ir/arrays/template-homes.ts",
+      "path": "src/ir/modules/site-homes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "8955",
-      "nextBoundary": "The scan for tagged templates moves to the frontend; the startup bindings and homes stay with the other module-init homes."
+      "nextBoundary": "The scan for sites moves to the frontend; the startup bindings and homes stay with the other module-init homes."
     },
     {
       "path": "src/ir/arrays/prepared-array-literal.ts",
@@ -9210,6 +9218,22 @@
       "destination": "frontend-ts",
       "owner": "9218",
       "nextBoundary": "Writes the code a program gives another realm as text (#9218); clean once the scope and realm-entry queries it asks under src/ir are."
+    },
+    {
+      "path": "src/ir/realm/realm-eval-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9741",
+      "nextBoundary": "Split from src/ir/realm/realm-code-text.ts (#9741): how one text of an eval becomes code of a function; clean once the scope queries it asks under src/ir are."
+    },
+    {
+      "path": "src/ir/realm/realm-script-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9741",
+      "nextBoundary": "New #9741 leaf of src/ir/realm/realm-code-text.ts (the names a Script binds that its texts read or write); clean once the scope queries it asks under src/ir are."
     },
     {
       "path": "src/ir/realm/realm-texts.ts",

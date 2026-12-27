@@ -12,8 +12,8 @@ import type { FunctionOperationBuilders } from "./dynamic-function-operations.js
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import type { Arm } from "./dynamic-value-chains.js";
-import { madeObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { booleanConst, type Arm } from "./dynamic-value-chains.js";
+import { linksFunctionsToProxies, madeObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, statementIf } from "./dynamic-value-types.js";
 
 /** Whether an object may link a prototype of `kind` by the proxy carrier, which the program must hold. */
@@ -33,7 +33,7 @@ export const linkedObject =
 
 /** `linked` of the prototype of `proxy` where it is an object with a link, else `unlinked`. */
 export function byLink(
-  b: ObjectStaticBuilders,
+  b: Pick<FunctionOperationBuilders, "fresh" | "kinds" | "branch">,
   proxy: IrValueId,
   linked: (prototype: IrValueId) => Arm,
   unlinked: Arm,
@@ -48,6 +48,26 @@ export function byLink(
       b.branch(none, unlinked, linked(link), r, resultType),
     ];
   };
+}
+
+const known =
+  (answer: boolean): Arm =>
+  (r) => [booleanConst(answer, r)];
+
+/**
+ * Whether the function value or proxy `value` is a proxy, whose target is another object. (#9756) A function that inherits
+ * from one is of the proxy kind too, but its own holder: `linked` answers for a value with a link.
+ */
+export function wrapsFunction(
+  b: Pick<FunctionOperationBuilders, "fresh" | "kinds" | "branch" | "program">,
+  value: IrValueId,
+  result: IrValueId,
+  linked: Arm = known(false),
+): IrInstr[] {
+  if (!linksFunctionsToProxies(b.program)) return [realmCall("js.object.is-proxy", [value], result)];
+  const is = b.fresh();
+  const ofProxy = byLink(b, value, () => linked, known(true), BOOLEAN);
+  return [realmCall("js.object.is-proxy", [value], is), b.branch(is, ofProxy, known(false), result, BOOLEAN)];
 }
 
 /**
