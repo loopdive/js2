@@ -209,7 +209,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const isPageClass = (name: ts.Identifier): boolean =>
     declarationOf(name.text) !== undefined &&
     (mirrored.has(name.text) || checker.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
-  const needsNames = runTimeNames(checker, (name) => all.has(name));
+  const needsNames = runTimeNames(checker, own, (name) => all.has(name));
   // A prototype can reach an untyped delete or an alias of Reflect.deleteProperty.
   let mayDelete = false;
   const visitUseOfObjects = (node: ts.Node): void => {
