@@ -42,7 +42,8 @@ A piece of hot code becomes a typed Python program of its own (`src/frontend/pyt
 
 Acceptance criteria:
 
-- [x] Every session gives the same answers with and without compiled code, also if everything is compiled at once.
+- [x] Every session gives the same answers with and without compiled code, also if everything is compiled at once, but for the
+      differences that the README names.
 - [x] Ctrl-C stops compiled code. A redefined function is used from the next call on.
 - [x] Programs that are compiled keep their bytes.
 - [x] Quality: no second compiler and no second set of types; one interface to the interpreter.
