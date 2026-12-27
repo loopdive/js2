@@ -382,7 +382,7 @@ export class Evaluation {
     const isAccess = api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent);
     const key = isAccess ? literalFieldName(parent) : undefined;
     if (key !== undefined && !isGlobalObjectName(key)) this.names.reachAsProperty(key, node);
-    else if (!isOperandUse(parent)) this.names.reachAsProperty(undefined, node);
+    else if (!isOperandUse(parent) && !this.names.isNeverRead(parent)) this.names.reachAsProperty(undefined, node);
   }
 
   #identifier(node: ts.Identifier): Known {
@@ -401,9 +401,9 @@ export class Evaluation {
     const declaration = symbol?.valueDeclaration;
     // `Object.extend = f` declares `Object` too where the checker has no library.
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
+    if (!builtIn && !isDeclared) return this.names.undeclared(symbol, node);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
-    if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
-    return builtIn ?? this.names.undeclared(symbol, node);
+    return isWritten ? join(builtIn ?? NONE, open("global name that the file writes", node)) : builtIn!;
   }
 
   /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */

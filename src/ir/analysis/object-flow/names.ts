@@ -12,7 +12,7 @@ import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { Fact } from "./facts.js";
-import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
+import { From, join, type Known, NONE, objectsOf, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
@@ -42,6 +42,8 @@ export class Names {
   readonly #declared = new Set<string>();
   /** Those of them that are properties of the global object. */
   readonly #properties = new Map<string, ts.Symbol>();
+  /** (#10165) The same for names that a program creates by a store alone, as `result = 1` does. */
+  readonly #created = new Map<string, ts.Symbol>();
   /** That `#hidden` has changed, `#globalWrites`, or which names have a cell. */
   readonly #hiding: Fact;
   readonly #writing: Fact;
@@ -83,6 +85,23 @@ export class Names {
       else if (isStoredByTopStatement(variable) && !this.#vars.has(symbol) && isVar(variable))
         this.#vars.set(symbol, { declaration: variable, before: flow.cell() });
     }
+    if (isCompiled && !index.isDynamic)
+      for (const name of index.undeclared)
+        if (!this.#hasOtherMeaning(name)) this.#created.set(name, { name } as ts.Symbol);
+  }
+
+  /** The name of a global that is there already, or of the function of a block, which the checker does not find from outside. */
+  #hasOtherMeaning(name: string): boolean {
+    const isOfFunction = this.index.declarations.some(
+      (each) => api.isFunctionDeclaration(each) && each.name?.text === name,
+    );
+    return isOfFunction || this.suppliedGlobals.has(name) || this.flow.builtIns.global(name) !== undefined;
+  }
+
+  /** (#10165) `node` declares a variable that no code reads, or not by its name. */
+  isNeverRead(node: ts.Node): boolean {
+    if (!api.isVariableDeclaration(node) || !api.isIdentifier(node.name)) return false;
+    return !this.isDynamic && !this.index.isExported(node) && this.index.isMentionedOnce(node.name);
   }
 
   /** The declaration of a file without imports and exports, where the checker takes a class or a function for the one of the browser. */
@@ -227,7 +246,8 @@ export class Names {
    * What the names hold from then on goes to that code in the next round.
    */
   reachAsProperty(name: string | undefined, at: ts.Node): void {
-    const reached = name === undefined ? [...this.#properties.values()] : [this.#properties.get(name)];
+    const all = [this.#properties, this.#created];
+    const reached = all.flatMap((each) => (name === undefined ? [...each.values()] : [each.get(name)]));
     for (const symbol of reached) {
       if (!symbol || this.#hidden.get(symbol) === BEFORE_THE_FILE) continue;
       this.#hidden.set(symbol, BEFORE_THE_FILE);
@@ -238,8 +258,15 @@ export class Names {
 
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
-    this.flow.store(this.flow.builtIns.globalObject(this.flow.at), name, value);
-    this.flow.outside.handOut(value);
+    const { builtIns, outside, at } = this.flow;
+    const created = this.#created.get(name);
+    // A setter in `Object.prototype` can run instead.
+    const isStored = created && !objectsOf(builtIns.prototype("Object")).some((object) => object.runsCode(name));
+    this.bind(created, isStored ? value : open("global name that the file writes", at));
+    if (!isStored) {
+      this.flow.store(builtIns.globalObject(at), name, value);
+      outside.handOut(value);
+    }
     this.changeGlobal(name);
   }
 
@@ -253,12 +280,18 @@ export class Names {
   /**
    * (#9115) A name that neither the file, the language nor its environment declares: where the file is the whole program
    * and nothing creates such a global either, a read throws, unless the global object inherits it from `Object.prototype`.
+   * `typeof` finds undefined before a store creates the name.
    */
   undeclared(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
     const { outside, builtIns } = this.flow;
-    const above = join(outside.anyObject, builtIns.prototype("Object"));
-    const inherited = this.flow.stored(above, at.text, at, builtIns.globalObject(at));
-    if (this.isCompiled && symbol === undefined && !this.suppliedGlobals.has(at.text)) return inherited;
+    const inheritedFrom = (above: Known): Known => this.flow.stored(above, at.text, at, builtIns.globalObject(at));
+    const root = builtIns.prototype("Object");
+    const created = this.#created.get(at.text);
+    // Code that has the global object finds the name by `reachAsProperty`, as it finds those that the file declares.
+    if (created) return join(inheritedFrom(root), this.#cell(created), UNDEFINED);
+    const isKnown = this.isCompiled && !this.isDynamic && !this.suppliedGlobals.has(at.text);
+    if (isKnown && symbol === undefined && !this.isGlobalWritten(at.text))
+      return inheritedFrom(join(outside.anyObject, root));
     return open("global or imported name", at, at.text === "require" ? From.loader : From.host);
   }
 

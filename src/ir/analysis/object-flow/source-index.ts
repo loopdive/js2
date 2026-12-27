@@ -89,6 +89,8 @@ export function ambiguousDeclarations(source: ts.SourceFile, isScript: boolean):
 /** Every declaration and store of a file. */
 function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
   const stores = new Map<ts.Symbol, IdentifierWrite[]>();
+  /** The names that the file stores in and that no file declares. */
+  const undeclared = new Set<string>();
   /** The identifiers of each name. */
   const mentions = new Map<string, ts.Identifier[]>();
   /** The functions that use `arguments` in a way that may change their parameters, or only where `apply` is another. */
@@ -96,14 +98,12 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
   const applying = new Set<ts.Node>();
   const nodes: Solved[] = [];
   const declarations: ts.NamedDeclaration[] = [];
-  /** Some access may spell `f.caller`, which gives the function that called `f`. */
-  let readsCaller = false;
+  const texts = new Set<string>();
   let hasExports = false;
   const visit = (node: ts.Node, own: ts.Node | undefined): void => {
     if (isFunction(node) || (isBinding(node) && !isTypePosition(node))) nodes.push(node);
     if (isBinding(node) || isFunction(node) || api.isClassLike(node)) declarations.push(node);
-    if (api.isPropertyAccessExpression(node) && node.name.text === "caller") readsCaller = true;
-    if (api.isStringLiteralLike(node) && node.text === "caller") readsCaller = true;
+    if (api.isStringLiteralLike(node)) texts.add(node.text);
     if (api.isExportSpecifier(node) || api.isExportAssignment(node) || isExported(node)) hasExports = true;
     if (api.isIdentifier(node)) push(mentions, node.text, node);
     if (
@@ -118,6 +118,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     for (const write of identifierWritesOf(node)) {
       const symbol = identifierValueSymbol(checker, write.target);
       if (symbol) push(stores, symbol, write);
+      else undeclared.add(write.target.text);
     }
     if (api.isFunctionLike(node) && !api.isArrowFunction(node)) own = node;
     api.forEachChild(node, (child) => visit(child, own));
@@ -128,7 +129,11 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     api.isCallExpression(parent.parent) &&
     parent.parent.expression === parent;
   if (!mentions.get("apply")?.every(isCalled)) for (const fn of applying) aliased.add(fn);
-  return { nodes, declarations, stores, mentions, readsCaller, aliased, hasExports };
+  const isProperty = (name: ts.Identifier): boolean =>
+    api.isPropertyAccessExpression(name.parent) && name.parent.name === name;
+  /** Some access may spell `f.caller`, which gives the function that called `f`. */
+  const readsCaller = texts.has("caller") || mentions.get("caller")?.some(isProperty) === true;
+  return { nodes, declarations, stores, undeclared, mentions, texts, readsCaller, aliased, hasExports };
 }
 
 export const hasModifier = (node: ts.Node, flag: ts.ModifierFlags): boolean =>
@@ -236,6 +241,7 @@ export function indexSources(
     nodes: all.flatMap(({ nodes }) => nodes),
     declarations: all.flatMap(({ declarations }) => declarations),
     stores: new Map(all.flatMap(({ stores }) => [...stores])),
+    undeclared: new Set(all.flatMap(({ undeclared }) => [...undeclared])),
     parts: {
       of: new Map(all.flatMap(({ parts }) => [...parts.of])),
       all: new Map(all.flatMap(({ parts }) => [...parts.all])),
@@ -246,6 +252,12 @@ export function indexSources(
     isAtTop: (declaration: ts.Declaration): boolean => indexOf(declaration).isAtTop(declaration),
     isGlobalProperty: (declaration: ts.Declaration): boolean => indexOf(declaration).isGlobalProperty(declaration),
     hiddenName: (declaration: ts.Declaration): string | undefined => indexOf(declaration).hiddenName(declaration),
+    /** (#10165) No code spells the name but the declaration itself. */
+    isMentionedOnce: (name: ts.Identifier): boolean =>
+      all.every(
+        ({ mentions, texts }) =>
+          !texts.has(name.text) && (mentions.get(name.text) ?? []).every((each) => each === name),
+      ),
     isPrivate: (declaration: ts.Declaration): boolean => indexOf(declaration).isPrivate(declaration),
     startsUndefined: (variable: ts.VariableDeclaration): boolean => indexOf(variable).startsUndefined(variable),
     /** Code gets it that does not import it by its name. */
