@@ -128,6 +128,7 @@ export function libraryHelper(fn: LibraryHelper): NativeSourceObjectOwnHelper {
       signature: signatureOf(fn),
       needs: isTable(fn) ? [] : calledFunctions(fn).map(libraryHelper),
       body: isTable(fn) ? tableBody(fn) : bodyOf(fn),
+      isLibraryText: !isTable(fn),
     };
     helpers.set(fn, helper);
   }
@@ -138,4 +139,5 @@ export const libraryRow = (fn: LibraryEntry): NativeSourceObjectRow => ({
   signature: { params: fn.params, results: [fn.result] },
   own: calledFunctions(fn).map(libraryHelper),
   body: (dependencies, tx, _helpers, own, lower) => bodyOf(fn)(dependencies, tx, own, lower),
+  isLibraryText: true,
 });

@@ -160,6 +160,7 @@ function compilerOptionFingerprint(options: CompileOptions): string {
     optimize: options.optimize,
     prefer: options.prefer,
     laneWidth: options.laneWidth,
+    threads: options.threads,
     nativeStrings: options.nativeStrings === true,
     utf8Storage: options.utf8Storage === true,
     hostBridge: options.hostBridge ?? "auto",

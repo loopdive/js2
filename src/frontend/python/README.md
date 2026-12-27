@@ -70,6 +70,14 @@ Not supported: inheritance, other special methods, class variables, properties,
 decorators, `try`, dictionaries, tuples, lists of `bool`, closures,
 generators, slices, and everything else.
 
+## A Python file as a program
+
+`compileMulti({ "main.py": text }, "main.py")` compiles a file that starts the program, as the
+[playground](https://js2.loopdive.com/playground/?example=python/primes.py) does
+([#9877](../../../plan/issues/9877-python-in-the-playground.md)). `__name__` is `__main__` there and the name of the file
+in one that is imported. The host can call its functions; no `main` is called by itself. An exception that nobody catches
+is an `Error`.
+
 ## Importing a Python file into TypeScript
 
 ```ts

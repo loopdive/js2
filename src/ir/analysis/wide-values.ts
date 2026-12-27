@@ -20,6 +20,7 @@ import {
 import { isLoop } from "../core/node-questions.js";
 import { asVal } from "../core/types.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
+import { functionContents } from "./function-contents.js";
 import { indexConversionsOf } from "./index-conversions.js";
 import { int32Range, integersOf, safeRange, type NumberRange } from "./integer-range.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
@@ -37,6 +38,19 @@ const isRounding = ({ op }: IrInstrUnary): boolean => ROUNDINGS.has(op);
  * of sums to move it out of there, and the ones of a loop are kept from adding up.
  */
 const MAX_NAN_STEP = 2 ** 40;
+
+/** Whether `fn` has something that `staysNumber` could let through as an i64. In most functions no f64 is computed. */
+export function mayHoldWideValues(fn: IrFunction): boolean {
+  const contents = functionContents(fn);
+  const isF64 = ({ resultType }: IrInstr): boolean => resultType !== null && asVal(resultType)?.kind === "f64";
+  return (
+    fn.slots?.some(({ type }) => type.kind === "f64") ||
+    contents.ofKind("binary").some(({ op }) => ARITHMETIC.has(op)) ||
+    contents.ofKind("unary").some((instr) => isRounding(instr) || instr.op === "i64.trunc_f64_s") ||
+    contents.ofKind("if").some(isF64) ||
+    contents.ofKind("select").some(isF64)
+  );
+}
 
 export class WideValues {
   private readonly uses: FunctionUses;
@@ -110,6 +124,7 @@ export class WideValues {
     if (!isExact(this.ranges.numbersOf(number))) return true;
     if (this.isEitherWay(number)) return false;
     if (!def || (!this.isReadOutsideLoops(number) && this.isReadAsNumber(number))) return true;
+    // A kind that is let through here belongs into `mayHoldWideValues` too.
     switch (def.kind) {
       case "slot.read":
         return this.staysNumberSlot(def.slotIndex);

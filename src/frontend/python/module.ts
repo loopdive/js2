@@ -51,6 +51,8 @@ export interface ModuleStorage {
    * exception ends the program.
    */
   readonly raise: ((builder: IrFunctionBuilder, name: string, message: IrValueId) => void) | undefined;
+  /** What `__name__` answers. */
+  readonly moduleName: string;
   /** What an import from a file of the program stands for, under its local names. */
   definitionsOf(statement: ImportedNames): readonly Definition[];
   functionRef(signature: FunctionSignature): IrFuncRef;
@@ -145,6 +147,10 @@ export class PythonModule {
 
   get raise(): ModuleStorage["raise"] {
     return this.storage.raise;
+  }
+
+  get moduleName(): string {
+    return this.storage.moduleName;
   }
 
   /** Let `__init__` give the fields of `type` their types. */
