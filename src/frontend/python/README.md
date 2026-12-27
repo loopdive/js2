@@ -353,10 +353,17 @@ that only the run knows.
 
 ## Values without a known type
 
-With the option `objects` (`pnpm run python` sets it, `--typed` leaves it out), a value whose type the program does not
-prove is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
-[ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a parameter without a type, a variable that
-gets values of two types, a dictionary of mixed values, and what any operation on those gives. CPython's C code does the
+With the option `objects` (`pnpm run python` sets it, `--typed` leaves it out), the compiler finds types that the program
+does not write. A function with a parameter without a type gets one version for each combination of types that the program
+calls it with, at most 8 ([#10087](../../../plan/issues/10087-python-types-from-calls.md)). `versions.ts` makes them, in the way
+of `generic.ts` for Python's library, and an attempt that is thrown away finds the type of the result. In a version, or
+where a value starts as an integer without a bound, `INTEGER` is an integer of any length: a number up to ±(2^53 − 1), else
+a NaN with the address of CPython's integer in it (`objects/integers.ts`). A function without types that nobody calls
+is not translated, so its errors are not reported.
+
+What is still not proven is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
+[ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a variable that gets values of two types,
+a parameter that gets such a value or whose function has too many versions, a dictionary of mixed values, and what any operation on those gives. CPython's C code does the
 operation. The types come first: `typedOr` in `fallback.ts` asks the translation above for each expression and each
 target, and only what that refuses works on objects. A program that it takes as a whole has the same bytes with and
 without the option. `Any` is the type above with its few known arms, until the program puts something else into one. The
@@ -366,6 +373,7 @@ functions of Python's library keep one version for each combination of types and
 | --- | --- |
 | `fallback.ts` | types first, else objects |
 | `knowledge.ts` | which variables and expressions have to be objects. Something new starts the translation of the function again, and then that of the program |
+| `integers.ts` | integers of any length |
 | `runtime.ts` | calls of the library, and the constants of the program |
 | `ownership.ts` | who releases which reference |
 | `conversions.ts` | from a value of a known type to an object and back |
@@ -379,9 +387,10 @@ Not supported yet: objects in fields, in generators, in lists with a declared ty
 functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
 two underscores in front, `hash`, the linear backend.
 
-The module's own code and functions with all their types keep the bound of `int`. In a function that leaves out the type
-of a parameter, what operators, `int()` and `round()` give can have any length, but not what `range()` counts or
-`math.floor()` gives: beyond the bound they raise `OverflowError`.
+The module's own code and functions with all their types keep the bound of `int`. In a version of a function, what
+operators, `sum()`, `int()` and `round()` give can have any length, and so can the variables and the lists that nobody
+declared. Bounded are fields, what `range()` counts, `math.floor()` and the arguments of the library's other functions:
+beyond the bound they raise `OverflowError`.
 
 Where it differs from CPython:
 
@@ -393,6 +402,7 @@ Where it differs from CPython:
 - Complex numbers, `list[int]` as a value, codecs other than UTF-8, ASCII and Latin-1, and divisions of integers with
   thousands of digits raise `NotImplementedError`.
 - Endless recursion and lists nested thousands deep end with the engine's own stack error.
+- An index beyond ±(2^53 − 1) raises `IndexError` with the text that CPython has for one beyond 2^63.
 - Some messages are worded differently, and none ends with "Did you mean".
 - An exception that is caught leaves objects in the memory: those of the statement that it came from, and the variables of
   every function that it ends.

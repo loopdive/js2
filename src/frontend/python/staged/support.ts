@@ -87,6 +87,9 @@ const called = (
   return NONE;
 };
 
+/** How many elements of a tensor get code of their own; more become a loop. */
+const MAX_COPIES = 256;
+
 const isIterable = ({ kind }: Value): boolean =>
   ["dict", "iterator", "list", "range", "set", "str", "tuple", "view"].includes(kind);
 
@@ -159,12 +162,16 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     /** The type of the items of a list whose length is known only at run time; None for other values. */
     element: ({ values: [value] }) =>
       value!.kind === "dynamic" && value!.type.startsWith("list") ? run().builtins.get(elementType(value!))! : NONE,
-    /** 0, 1, 2 and so on: a list of the program that is left where the number is known only there. */
+    /** Of two whole numbers where the first is a multiple of the second. */
+    quotient: ({ values: [all, part] }, at) => calculated(run().residual, "//", all as Scalar, part as Scalar, at)!,
+    /** 0, 1, 2 and so on: a list of the program that is left where the number is known only there, or is great. */
     indices: ({ values: [count] }, at) => {
       const { residual } = run();
       const number = count as Scalar;
-      if (number.kind !== "dynamic") return { kind: "range", start: int(0), stop: number, step: int(1) };
-      return residual.once(`indices ${number.name}`, () =>
+      if (number.kind === "int" && number.value <= MAX_COPIES)
+        return { kind: "range", start: int(0), stop: number, step: int(1) };
+      const key = number.kind === "dynamic" ? number.name : number.value;
+      return residual.once(`indices ${key}`, () =>
         collected(run(), residual.call("range", [residual.of(number)]), residual.fresh("int"), at, (index) => index),
       );
     },

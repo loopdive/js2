@@ -10,6 +10,7 @@ import { builtins, mathModule } from "./builtins.js";
 import { NeedsFirstPass, Raised } from "./errors.js";
 import { isSubclass } from "./attributes.js";
 import { Evaluator, type LoopMemory, positional } from "./evaluator.js";
+import { type FindForeign, foreignModule } from "./foreign.js";
 import { libraryWith } from "./libraries.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { type Accelerator, kernelModule, stagedModule } from "./support.js";
@@ -32,7 +33,12 @@ export interface ResidualProgram {
   readonly callsKernels: boolean;
 }
 
-export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
+export function residualProgram(
+  main: SourceFile,
+  find: FindModule,
+  accelerator?: Accelerator,
+  findForeign?: FindForeign,
+): ResidualProgram {
   const firstPassAhead = new Set<Node>();
   const parsed = new Map<string, readonly Statement[]>();
   const parse = (text: string): readonly Statement[] => {
@@ -42,7 +48,7 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
   };
   for (;;)
     try {
-      return evaluated(main, find, accelerator, parse, firstPassAhead);
+      return evaluated(main, find, accelerator, findForeign, parse, firstPassAhead);
     } catch (error) {
       if (!(error instanceof NeedsFirstPass)) throw error;
       firstPassAhead.add(error.loop);
@@ -53,6 +59,7 @@ function evaluated(
   main: SourceFile,
   find: FindModule,
   accelerator: Accelerator | undefined,
+  findForeign: FindForeign | undefined,
   parse: (text: string) => readonly Statement[],
   firstPassAhead: ReadonlySet<Node>,
 ): ResidualProgram {
@@ -78,11 +85,16 @@ function evaluated(
     for (const text of library?.kernels ?? []) kernels.add(text);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
-    if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
-    const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
+    const definitionOf = own ? undefined : findForeign?.(name);
+    if (!own && !definitionOf && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
+    const module = own
+      ? load(name, own, library !== undefined, at)
+      : definitionOf
+        ? foreignModule(name, definitionOf, () => run)
+        : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(modules, name, module);
     if (parent) run.heap.set(parent.cells, name.slice(name.lastIndexOf(".") + 1), module);
-    if (module.cells.has("_begin_loop")) run.memories.push(loopMemory(run, module));
+    if (library && module.cells.has("_begin_loop")) run.memories.push(loopMemory(run, module));
     return module;
   };
 

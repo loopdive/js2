@@ -26,6 +26,9 @@ const NODE_GLOBALS: ReadonlySet<string> = new Set([
   "TextEncoder",
   "URL",
   "URLSearchParams",
+  "WritableStream",
+  "WritableStreamDefaultController",
+  "WritableStreamDefaultWriter",
   "atob",
   "btoa",
   "clearInterval",
@@ -67,9 +70,6 @@ const TYPES_ONLY: ReadonlySet<string> = new Set([
   "TransformStream",
   "TransformStreamDefaultController",
   "WebSocket",
-  "WritableStream",
-  "WritableStreamDefaultController",
-  "WritableStreamDefaultWriter",
 ]);
 
 const isType = (statement: ts.Statement): boolean =>
