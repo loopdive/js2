@@ -81,7 +81,7 @@ function duplicateSource(files: IrPathProgram["files"]): string | undefined {
 }
 
 /** What the caller asked for and this path does not have. */
-function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[] {
+function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
   if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
@@ -92,7 +92,9 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
   if (options.besideLinear && target !== "standalone") reasons.push(`'besideLinear' with target "${target}"`);
-  if (options.webgpu && !isWasiCommand(options)) reasons.push("'webgpu' for anything but a WASI command");
+  if (options.webgpu && !isWasiCommand(options) && !isPythonFile(entry)) {
+    reasons.push("'webgpu' for anything but a WASI command or a Python program");
+  }
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
@@ -363,7 +365,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     ...refusedSes.map(({ file, message }) => entryRow(file, message, "error")),
   ];
   if (refused.length > 0) return failResult(refused);
-  const python = await withPythonModules({ ...provided, files });
+  const python = await withPythonModules({ ...provided, files }, options.webgpu ? "webgpu" : undefined);
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   if (python.withKernels) {
