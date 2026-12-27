@@ -162,6 +162,8 @@ export interface Shape {
    */
   readonly element?: Known;
   readonly isBuiltIn?: boolean;
+  /** (#10161) It stands for one of several objects of the language, and what is stored in one is not in the other. */
+  readonly isOneOfMany?: boolean;
 }
 
 /** What has been found so far, and when the code runs that is walked. */
@@ -169,7 +171,7 @@ export interface Progress {
   readonly growth: Growth;
   readonly clock: Clock;
   readonly audit?: Audit;
-  readonly outside: { readonly builtIns?: AbstractObject };
+  readonly outside: { alsoIn(builtIn: AbstractObject): readonly AbstractObject[] };
 }
 
 /** Where an object comes from. */
@@ -249,6 +251,10 @@ export class AbstractObject {
 
   get isBuiltIn(): boolean {
     return this.shape.isBuiltIn === true;
+  }
+
+  get isOneOfMany(): boolean {
+    return this.shape.isOneOfMany === true;
   }
 
   /** What iterating it gives besides its elements. */
@@ -504,19 +510,25 @@ export class AbstractObject {
     found.add(this.#others);
     if (canMeet(this.#elementKey, key)) found.add(this.elements);
     if (key === ANY || key === NUMBERED) found.add(this.shape.unspelled?.(key) ?? NONE);
-    const others = this.isBuiltIn ? this.progress.outside.builtIns : this.#anyHandedOut;
-    others?.read(key, run, found, NONE, seen);
+    const others = this.#standIns();
+    for (const other of others) other.read(key, run, found, NONE, seen);
     if (typeof key === "string" && this.isAlways(key)) return;
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
     if (inherent) {
       found.add(inherent);
-      if (!this.isRemoved(key as string) && !others?.isRemoved(key as string)) return;
+      if (![this, ...others].some((each) => each.isRemoved(key as string))) return;
     }
     const above = objectsOf(this.prototypes);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);
     const unknown = openPart(this.prototypes);
     found.add(this.progress.audit?.propertyOf(unknown, key) ?? unknown);
     if (above.length === 0 || this.prototypes.types.has("null") || typeof key !== "string") found.add(absent);
+  }
+
+  /** What is stored in these can be in this object too. */
+  #standIns(): readonly AbstractObject[] {
+    if (this.isBuiltIn) return this.progress.outside.alsoIn(this);
+    return this.#anyHandedOut ? [this.#anyHandedOut] : [];
   }
 
   /** `object.__proto__ = …` gives it another prototype. */
@@ -526,8 +538,7 @@ export class AbstractObject {
 
   /** What a read of `name` can find that the file stored, and not the language; `run` says what a getter counts as. */
   added(name: string, run: Run = (getter) => getter): Known {
-    const { builtIns } = this.progress.outside;
-    const places = [...this.chain()].flatMap((each) => (each.isBuiltIn && builtIns ? [each, builtIns] : [each]));
+    const places = [...this.chain()].flatMap((each) => (each.isBuiltIn ? [each, ...each.#standIns()] : [each]));
     return join(
       ...places.flatMap((each) => [
         ...each.#held(name),

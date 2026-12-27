@@ -301,7 +301,7 @@ export class ProgramFlow implements Machine {
     for (const each of this.#aboveOpen(into)) each.runSetters(key, runOn(openPart(into)));
     for (const object of this.outside.changed(into, key)) {
       if (typeof key !== "string" || key === "__proto__") object.list(UNSPELLED.store, this.source);
-      const self = into.types.has(object) ? only(object) : openPart(into);
+      const self = into.types.has(object) ? only(object) : into.open ? openPart(into) : into;
       // An object without a prototype takes `__proto__` for any other key.
       const isPrototype =
         key === "__proto__" || (this.#canBePrototype(key) && !object.isBuiltIn && object.hasSetPrototype);

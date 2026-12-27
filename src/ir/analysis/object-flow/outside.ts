@@ -70,6 +70,9 @@ export class Outside {
   /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
   readonly #anyHandedOut: AbstractObject;
+  /** (#10161) What is stored in functions of the language: in one that a key which is not spelled gave, and in others. */
+  readonly #inSomeFunction: AbstractObject;
+  readonly #inNamedFunctions: AbstractObject;
   /** (#9067) What `gatherShared` found, by the key that it is stored under. */
   readonly #shared = new Map<Key, Cell>();
   /** (#9067) What the file gave to code outside it, which can come back from there. */
@@ -94,11 +97,15 @@ export class Outside {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
     this.#firstCall = new Fact(flow.growth);
-    this.#anyHandedOut = new AbstractObject(
-      { at: "outside", site: "outside", isOnlyOne: () => false },
-      { name: OBJECT, isIterable: true },
-      flow,
-    );
+    const standIn = (isIterable: boolean): AbstractObject =>
+      new AbstractObject(
+        { at: "outside", site: "outside", isOnlyOne: () => false },
+        { name: OBJECT, isIterable },
+        flow,
+      );
+    this.#anyHandedOut = standIn(true);
+    this.#inSomeFunction = standIn(false);
+    this.#inNamedFunctions = standIn(false);
   }
 
   /** From now on, code that the file does not show can use the object in this way. */
@@ -152,7 +159,20 @@ export class Outside {
   /** The objects that a store into one of the values can change. */
   changed(values: Known, key?: Key): AbstractObject[] {
     this.flow.audit?.change(values, key, this.flow.at);
-    return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
+    const objects = objectsOf(values);
+    if (values.open) objects.push(this.#anyHandedOut);
+    if (this.flow.audit) return objects;
+    const functions = objects.filter(({ isBuiltIn, code }) => isBuiltIn && code);
+    if (functions.some(({ isOneOfMany }) => isOneOfMany)) objects.push(this.#inSomeFunction);
+    if (functions.some(({ isOneOfMany }) => !isOneOfMany)) objects.push(this.#inNamedFunctions);
+    return objects;
+  }
+
+  /** What is stored in these can be in `object`, one of the language, too. An audit reports what happens to those itself. */
+  alsoIn({ code, isOneOfMany }: AbstractObject): readonly AbstractObject[] {
+    if (this.flow.audit) return [];
+    if (!code) return [this.#anyHandedOut];
+    return [this.#anyHandedOut, this.#inSomeFunction, ...(isOneOfMany ? [this.#inNamedFunctions] : [])];
   }
 
   /** (#9417) An open value can be an object of the language, too. An audit reports what happens to those itself. */
