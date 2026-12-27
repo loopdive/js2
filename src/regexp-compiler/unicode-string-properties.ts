@@ -9,7 +9,7 @@
  * gain a second string-set engine.
  */
 import { RegexUnsupportedError } from "./bytecode.js";
-import { foldClassRangesUnicode } from "./casefold.js";
+import { foldClassRangesUnicode, leastOfFold } from "./casefold.js";
 import { UNICODE_STRING_PROPERTY_DATA } from "./unicode-string-data.generated.js";
 import { complementRanges } from "../shared/contracts/regexp-unicode-ranges.js";
 import { enumerateClassRanges, parseStringDisjunction, type CpRanges } from "./unicode.js";
@@ -237,13 +237,12 @@ const codePointsOnly = (ranges: CpRanges): UnicodeStringSet => ({ ranges, string
  */
 function caseFolded(set: UnicodeStringSet, ignoreCase: boolean): UnicodeStringSet {
   if (!ignoreCase) return set;
-  const least = (cp: number): number => foldClassRangesUnicode([[cp, cp]])[0]![0];
-  const { strings } = fromSequences([...set.strings.values()].map((sequence) => sequence.map(least)));
+  const { strings } = fromSequences([...set.strings.values()].map((sequence) => sequence.map(leastOfFold)));
   return { ranges: foldClassRangesUnicode(set.ranges), strings };
 }
 
 /** An escape for a set of characters: a property, or one of `\d`, `\s` and `\w`; a capital letter for its complement. */
-const SET_ESCAPE = /\\(?:([dsw])|([DSW])|(p)\{[^}]*\}|(P)\{[^}]*\})/y;
+const SET_ESCAPE = /\\(?:[dswDSW]|[pP]\{[^}]*\})/y;
 
 /** The set of an escape. Its complement is that of the folded set, which the host gets wrong for `P`. */
 function escapedSet(source: string, ignoreCase: boolean): UnicodeStringSet {

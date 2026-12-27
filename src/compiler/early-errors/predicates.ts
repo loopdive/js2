@@ -5,6 +5,7 @@
 // is individually unit-testable. None of these mutate shared state — they are
 // pure functions of the AST.
 import { ts, forEachChild } from "../../ts-api.js";
+import { unlabelled } from "../../shared/function-labels.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
@@ -496,12 +497,6 @@ export function isIterationStatement(node: ts.Node): boolean {
     ts.isWhileStatement(node) ||
     ts.isDoStatement(node)
   );
-}
-
-/** The statement that the labels of `statement`, if it has any, stand before. */
-export function unlabelled(statement: ts.Statement): ts.Statement {
-  while (ts.isLabeledStatement(statement)) statement = statement.statement;
-  return statement;
 }
 
 /** Check if `continue` is inside a valid iteration statement. Respects labels and function boundaries. */

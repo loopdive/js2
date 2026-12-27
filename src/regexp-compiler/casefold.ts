@@ -64,3 +64,11 @@ export const foldClassRangesLegacy = (ranges: Ranges): Ranges => withPartners(ra
 const ALL_PAIR_RUNS = [...CASE_PAIR_RUNS, ...UNICODE_CASE_PAIR_RUNS];
 /** (#10096) The same under `u` and `v`: every character with the simple case folding of a member. */
 export const foldClassRangesUnicode = (ranges: Ranges): Ranges => withPartners(ranges, ALL_PAIR_RUNS);
+
+const leastOfFolds = new Map<number, number>();
+/** The least of the characters with the simple case folding of `cp`. */
+export function leastOfFold(cp: number): number {
+  let least = leastOfFolds.get(cp);
+  if (least === undefined) leastOfFolds.set(cp, (least = foldClassRangesUnicode([[cp, cp]])[0]![0]));
+  return least;
+}

@@ -52,11 +52,16 @@ export function calendarsOf(id: LocaleId): string[] {
 
 /**
  * The entry of `table` for the longest tag that starts as the locale's (LookupMatchingLocaleByPrefix), or the empty text.
+ * A tag stands for the one with its likely script: `pa-PK` for `pa-Arab-PK`, and `ar-Arab-BH` for `ar-BH`.
  */
 function byPrefix(table: string, { languageId: { language, script, region } }: LocaleId): string {
-  const withScript = script === "" ? language : `${language}-${script}`;
+  const usual = likelySubtags({ language, script: "", region })?.script ?? "";
+  const written = `${language}-${script || usual}`;
   return (
-    (region !== "" && lookup(table, `${withScript}-${region}`)) || lookup(table, withScript) || lookup(table, language)
+    lookup(table, `${written}-${region}`) ||
+    (script === "" || script === usual ? lookup(table, `${language}-${region}`) : "") ||
+    lookup(table, written) ||
+    lookup(table, language)
   );
 }
 

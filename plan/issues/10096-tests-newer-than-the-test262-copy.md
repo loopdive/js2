@@ -58,3 +58,21 @@ command line refuses 36 more, class elements with an escaped keyword as a name.
 
 Acceptance: the 811 files pass on WasmGC, linear memory and native; no test of an edition that both copies have is lost;
 no test is named in the compiler.
+
+## Result
+
+2026-12-27, this branch, the queue's runner on WasmGC, linear memory and native: @@RESULT@@
+
+A fresh review found three wrong answers, now fixed (`arguments` read by a parameter's expression, numbering systems of a
+tag whose region implies another script, the time that `\p{RGI_Emoji}` takes under `iv`) and duplicates, now one helper
+each (`completionRecord`, `unlabelled`). A crash of the compiler that the list of the runtimes page showed is fixed too: a
+function in the block of a `with` beside another function.
+
+What stays:
+
+- A function whose parameters read `arguments` and whose body has `{ function arguments() {} }` keeps the arguments
+  object in its body, where the function should take its place: js2 has one binding for both.
+- In an arrow function with such a block, `arguments` is `undefined` before the block runs, as in V8. The specification
+  has the outer function's object there.
+- ShadowRealm, re-exports of a source-phase import, and staging files that need a proxy as the prototype of an existing
+  object (pull request 9818).

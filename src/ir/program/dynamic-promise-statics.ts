@@ -37,7 +37,7 @@ import { forEachIterated } from "./dynamic-iterated-values.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callCapability, capabilityOf, invokeThen, newPromiseCapability } from "./dynamic-promise-capability.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
-import { isPromise, promiseFunction } from "./dynamic-promise-jobs.js";
+import { completionRecord, isPromise, promiseFunction } from "./dynamic-promise-jobs.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   argumentOf,
@@ -51,7 +51,6 @@ import {
   typeErrorAnswer,
   vectorOf,
 } from "./dynamic-realm-calls.js";
-import { readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -175,29 +174,20 @@ const tryCall: Algorithm = (b, { instr, receiver: ctor, args, argumentVector }, 
   };
   const refused: Arm = (r) => typeErrorAnswer(b, instr, "Promise.try callback is not a function", r);
   const settled: Arm = (r) => {
-    const completion = b.slot("Promise.try completion", { kind: "externref" });
-    const threw = b.slot("Promise.try threw", { kind: "i32" });
-    const [answer, returned, thrown, value, abrupt] = Array.from({ length: 5 }, b.fresh);
-    const recorded = (completed: IrValueId, isThrow: boolean, flag: IrValueId): IrInstr[] => [
-      booleanConst(isThrow, flag),
-      writeSlot(completion, completed),
-      writeSlot(threw, flag),
-    ];
+    const [returned, threw] = [b.fresh(), b.fresh()];
+    const slot = b.slot("Promise.try threw", { kind: "i32" });
+    const completion = completionRecord(b, "Promise.try completion", { slot, type: BOOLEAN, returned, threw });
     return [
       b.intrinsic(instr, "js.value.undefined", [], absent),
       ...callable.instrs,
-      attempt(
-        b,
-        "Promise.try error",
-        [b.branch(callable.cond, call, refused, answer, CARRIER), ...recorded(answer, false, returned)],
-        (error) => recorded(error, true, thrown),
-      ),
-      readSlot(completion, value, CARRIER),
-      readSlot(threw, abrupt, BOOLEAN),
+      booleanConst(false, returned),
+      booleanConst(true, threw),
+      completion.completed((answer) => [b.branch(callable.cond, call, refused, answer, CARRIER)]),
+      ...completion.read,
       b.branch(
-        abrupt,
-        (s) => newCapabilityWith(b, instr, ctor, "reject", value, s),
-        (s) => promiseResolve(b, instr, ctor, value, s),
+        completion.mark,
+        (s) => newCapabilityWith(b, instr, ctor, "reject", completion.value, s),
+        (s) => promiseResolve(b, instr, ctor, completion.value, s),
         r,
         CARRIER,
       ),

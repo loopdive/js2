@@ -407,7 +407,7 @@ export function reserveNativeRealmBuffers(
         }),
         unconvertedWrite: abort("typed-array-element-write-of-an-unconverted-value"),
         unmodelled: abort("typed-array-internal-method-the-realm-does-not-model"),
-        undecidedKey: abort("typed-array-numeric-key-of-more-than-15-digits"),
+        undecidedKey: abort("typed-array-numeric-key-that-only-tostring-decides"),
       }),
     }),
     ...(holdsBigIntArrays && { bigints }),

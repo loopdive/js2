@@ -5,6 +5,7 @@
 // dispatch over node kinds that delegates to the per-concern rule modules.
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
+import { unlabelled } from "../../shared/function-labels.js";
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { importPhase, isImportExpression } from "../../shared/import-calls.js";
@@ -44,7 +45,6 @@ import {
   isInYieldParamContext,
   isInsideGeneratorParams,
   isInsideIteration,
-  unlabelled,
   isInsideMethod,
   isInvalidAssignmentTarget,
   isStatementPosition,
