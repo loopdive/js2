@@ -458,6 +458,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.own-enumerable-names": declaration("js.object.own-enumerable-names", [EXTERNAL], [EXTERNAL]),
   "js.object.own-symbols": declaration("js.object.own-symbols", [EXTERNAL], [EXTERNAL]),
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
+  // (#9968) A fresh realm array of a plain object's own values, null where reading them could run code.
+  "js.object.try-own-values": declaration("js.object.try-own-values", [EXTERNAL], [EXTERNAL]),
   // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
   "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#9545) Makes a string what `RegExp.input` answers until the next match.

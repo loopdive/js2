@@ -3,6 +3,7 @@
  * Labels of a sloppy Script's functions (Annex B.3.1): `a: b: function f() {}`. Such a function is declared by the list
  * its labels stand in (§8.2.10), and no code can jump to its labels, so it is the same Script without them.
  */
+import { blankText } from "./blank-text.js";
 import { isStrictContext } from "./is-strict-function.js";
 import { ts } from "../ts-api.js";
 import { TRIVIA } from "./trivia-pattern.js";
@@ -21,7 +22,7 @@ export function maskFunctionLabels(source: string, keepsFunctionTexts: boolean):
     const end = ts.isLabeledStatement(node) && isListed(node) ? labelledFunctionStart(node) : undefined;
     if (end !== undefined && !isStrictContext(node, false)) {
       const start = node.getStart();
-      masked = masked.slice(0, start) + blank(source.slice(start, end)) + masked.slice(end);
+      masked = masked.slice(0, start) + blankText(source.slice(start, end)) + masked.slice(end);
     }
     if (!keepsFunctionTexts || !ts.isFunctionLike(node)) ts.forEachChild(node, visit);
   };
@@ -32,8 +33,6 @@ export function maskFunctionLabels(source: string, keepsFunctionTexts: boolean):
 /** Whether `statement` stands in a list, where a function may be labelled: not as the body of a loop or an `if` arm. */
 const isListed = ({ parent }: ts.Statement): boolean =>
   ts.isSourceFile(parent) || ts.isBlock(parent) || ts.isCaseOrDefaultClause(parent);
-
-const blank = (text: string): string => text.replace(/[^\r\n\u2028\u2029]/g, " ");
 
 /** Where the function that `statement` labels starts; undefined where it labels none or is an early error. */
 function labelledFunctionStart(statement: ts.Statement): number | undefined {

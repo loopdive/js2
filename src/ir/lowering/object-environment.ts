@@ -95,10 +95,6 @@ export function bindingObjectName(depth: number): string {
   return `%with${depth}`;
 }
 
-export function isBindingObjectName(name: string): boolean {
-  return name.startsWith("%with");
-}
-
 /**
  * The records a closure's body runs in: one per `with` body that holds it, each binding object read from the capture
  * of {@link bindingObjectName}. A name past them resolves in `entryScope`, the closure's captures and parameters.

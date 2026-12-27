@@ -10,6 +10,7 @@
  * Any other function keeps its direct calls. An access that reaches its key all the same aborts, since the realm's key
  * table states the key without a value (`declared-global-keys.ts`).
  */
+import { isDeclaredGlobally } from "../../shared/script-global-names.js";
 import { ts } from "../../ts-api.js";
 import { declarationsStoreInto } from "../modules/module-binding-script-var.js";
 import { functionsAloneInBinding } from "../modules/script-function-bindings.js";
@@ -42,7 +43,8 @@ export function scriptFunctionProperties(
 ): ReadonlySet<ts.FunctionDeclaration> {
   const functions = new Map(
     [...functionsAloneInBinding(script)].filter(
-      ([name, declaration]) => !excludedGlobalKey(name) && !declarationsStoreInto(declaration.name!),
+      ([name, declaration]) =>
+        isDeclaredGlobally(script, name) && !excludedGlobalKey(name) && !declarationsStoreInto(declaration.name!),
     ),
   );
   if (functions.size === 0) return new Set();
