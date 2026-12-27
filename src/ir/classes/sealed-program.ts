@@ -88,6 +88,8 @@ export interface ProgramObjectFacts {
   readonly sealedFacts?: SealedFacts;
   /** (#9568) Only for linear memory, as the engine frees the objects of the other backend. */
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
+  /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
+  readonly becomesText?: (fn: ts.Node) => boolean;
 }
 
 /**
@@ -110,8 +112,13 @@ export function programObjectFacts(
   const program = { sourceFiles, entry, isScript, guardsKeys, prefer };
   const known = programTypes(program, checker, exports);
   if (!known) return {};
+  const becomesText = known.types.flow.conversions.textsOfFunctions();
+  const own = new Set(ownSources(sourceFiles));
+  const text = { becomesText: (fn: ts.Node) => !own.has(fn.getSourceFile()) || becomesText(fn) };
+  if (!known.hasLayouts) return text;
   const facts = sealedFacts(known.types);
   return {
+    ...text,
     sealedFacts: facts.areWorthStructs ? facts : undefined,
     temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,
   };

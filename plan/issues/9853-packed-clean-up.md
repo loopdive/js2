@@ -44,7 +44,8 @@ New directory `src/ir/packed/`, which imports no pass:
   (`result`, `site`, `alloc`), and answers from a table what passes ask about it. The functions of a program share it.
 - `edits.ts`: dropping an instruction, linking buffers, leaving out blocks, renaming operands.
 - `value-numbers.ts`: a scoped table from a list of numbers to a value, for value reuse.
-- `on-packed.ts`: runs a change on one function; the entry of the passes that are called alone.
+- `onPacked` (in `reading.ts` since [9868](9868-one-reading-per-function.md)): runs a change on one function; the entry of
+  the passes that are called alone.
 
 The four passes of the clean-up round change a `PackedFunction` in place and answer whether they did: `foldConstants`,
 `reuseValues`, `dropDeadCode`, `joinBlocks`. `cleanUp` reads a function once for all its rounds. `constantFold`,
