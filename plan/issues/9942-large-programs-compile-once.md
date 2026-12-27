@@ -45,6 +45,7 @@ Acceptance: `tests/issue-9942-large-programs-compile-once.test.ts`; same bytes f
 
 ## Result
 
-Measured on 2026-12-27, the 1 MB bundle with its driver, Node 24, one run each: main `831b99785` 846 s and 9.0 GB, this
-change with #9931 697 s and 8.1 GB. On the bundle cut to 618 KB #9931 alone brings 10 of 217 s, so most of the
-difference comes from here. The binary is the same (20.8 MB). The 805 proving programs and Acorn give the same bytes.
+Measured on 2026-12-27 on `eb07acfab`, Node 24, one run each, one after the other, with the bundle cut to 618 KB: 292 s
+on main, 241 s with this change, at 7.2 and 7.1 GB. The whole bundle of 1 MB takes 499 s on main and 456 s with this
+change, #9931 and #9964. Single runs scatter by some ten seconds. The binary is the same. The 805 proving programs and
+Acorn give the same bytes.
