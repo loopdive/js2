@@ -8915,6 +8915,14 @@
       "nextBoundary": "Compiler-local exact AST/checker/physical-ABI sidecar and final allocation observer; separate frontend source identity from core contracts before certification."
     },
     {
+      "path": "src/shared/package-directory.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10129",
+      "nextBoundary": "Which installed package a file belongs to, read from its path; moves with the module graph walks of src/resolve."
+    },
+    {
       "path": "src/shared/module-requests.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

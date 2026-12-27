@@ -2,7 +2,7 @@
 import { OPTIMIZER_WARNING } from "./shared/contracts/optimizer-warning.js";
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { ts } from "./ts-api.js";
-import { markOnCompiledLibrary, markStartupGoesOn } from "./ir/realm-library/program-parts.js";
+import { markOnCompiledLibrary, markReplacedGlobals, markStartupGoesOn } from "./ir/realm-library/program-parts.js";
 import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import { type TypedAST, type MultiTypedAST } from "./checker/index.js";
@@ -724,7 +724,9 @@ export function runPreparedIrPipelinePresentation(
   if (library)
     for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])]) {
       markOnCompiledLibrary(source, library.globals);
-      if (library.part?.isLast === false) markStartupGoesOn(source);
+      if (!library.part) continue;
+      markReplacedGlobals(source, library.part.replacedGlobals);
+      if (!library.part.isLast) markStartupGoesOn(source);
     }
   const requested = preparedPipelineRequest(input, unlowerableBodies);
   if (requested.kind !== "request") return requested;

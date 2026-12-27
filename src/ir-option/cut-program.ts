@@ -6,6 +6,7 @@
 
 import { evaluationOrder } from "../ir/modules/module-evaluation-order.js";
 import { spelledPropertyNames } from "../shared/contracts/regexp-unicode-ranges.js";
+import { packageDirectory } from "../shared/package-directory.js";
 import { ts } from "../ts-api.js";
 import { editText, type TextEdit } from "./edited-text.js";
 import {
@@ -36,8 +37,7 @@ interface Stretch {
   modules: ProgramModule[];
 }
 
-const packageOf = (file: string): string =>
-  file.startsWith("<node-") ? "<node>" : (/^.*\/node_modules\/(?:@[^/]+\/)?[^/]+\//.exec(`/${file}`)?.[0] ?? "");
+const ownerOf = (file: string): string => (file.startsWith("<node-") ? "<node>" : packageDirectory(file));
 
 const textSize = ({ modules }: Stretch): number => modules.reduce((size, { source }) => size + source.text.length, 0);
 
@@ -70,7 +70,7 @@ function inseparable(stretches: readonly Stretch[], graph: ModuleGraph): readonl
 function stretchesOf(order: readonly ProgramModule[], graph: ModuleGraph): Stretch[] {
   const stretches: Stretch[] = [];
   for (const module of order) {
-    const owner = packageOf(module.file);
+    const owner = ownerOf(module.file);
     const last = stretches.at(-1);
     if (last?.owner === owner) last.modules.push(module);
     else stretches.push({ owner, modules: [module] });
@@ -99,16 +99,33 @@ function visitOrder(entry: ProgramModule): ProgramModule[] {
 
 const quoted = (text: string): string => JSON.stringify(text);
 
-/** Stands for `module` in a later part, with what the part asks of it. */
-function standIn(module: ProgramModule, names: Iterable<string>): string {
-  const sorted = [...names].sort();
-  if (sorted.length === 0) return "export {};\n";
-  const reads = sorted.map((name, index) => {
+const exportName = (name: string): string => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : quoted(name));
+
+interface GivenName {
+  readonly module: ProgramModule;
+  readonly name: string;
+}
+
+/**
+ * Stands for `module` in a later part, with what the part asks of it. What is `givenBy` the stand-in of another module
+ * comes from there: `export *` of both has to find one binding.
+ */
+function standIn(module: ProgramModule, names: readonly string[], givenBy: (name: string) => GivenName): string {
+  if (names.length === 0) return "export {};\n";
+  const lines = names.map((name, index) => {
+    const given = givenBy(name);
+    if (given.module !== module)
+      return `export { ${exportName(given.name)} as ${exportName(name)} } from ${quoted(given.module.file)};`;
     const value = name === NAMESPACE ? "m" : `m[${quoted(name)}]`;
-    return `const x${index} = ${value};\n`;
+    return `const x${index} = ${value};\nexport { x${index} as ${exportName(name)} };`;
   });
-  const exports = sorted.map((name, index) => `x${index} as ${/^[A-Za-z_$][\w$]*$/.test(name) ? name : quoted(name)}`);
-  return `// @ts-nocheck\nconst m = ${PARTS_GLOBAL}.get(${quoted(module.file)});\n${reads.join("")}export { ${exports.join(", ")} };\n`;
+  return ["// @ts-nocheck", `const m = ${PARTS_GLOBAL}.get(${quoted(module.file)});`, ...lines, ""].join("\n");
+}
+
+/** Requests modules by names that its `resolutions` tell, so that they run in that order. */
+function requestsFor(modules: Iterable<ProgramModule>, prefix: string) {
+  const names = Array.from(modules, ({ file }, index) => [`${prefix}${index}`, file] as const);
+  return { lines: names.map(([name]) => `import "${name}";`), resolutions: Object.fromEntries(names) };
 }
 
 const blank = (text: string): string => text.replace(/[^\r\n]/g, " ");
@@ -173,32 +190,48 @@ class PartWriter {
     const own = part.modules.map(
       (module) => [module.file, withSharedNamespaces(module, this.#requestsOfOthers(module))] as const,
     );
-    const others = Array.from(
-      this.#asked.get(part)!,
-      ([module, names]) => [module.file, standIn(module, names)] as const,
-    );
+    const givers = new Map<unknown, GivenName>();
+    const others = Array.from(this.#asked.get(part)!, ([module, names]) => {
+      const givenBy = (name: string): GivenName => {
+        const binding = name === NAMESPACE ? module : this.graph.bindingOf(module, name);
+        if (!givers.has(binding)) givers.set(binding, { module, name });
+        return givers.get(binding)!;
+      };
+      return [module.file, standIn(module, [...names].sort(), givenBy)] as const;
+    });
     return Object.fromEntries([...own, ...others]);
   }
 
-  /** A stand-in imports nothing. */
-  #resolutionsOf(part: Stretch): Record<string, Record<string, string>> {
-    const all = this.program.resolutions ?? {};
-    return Object.fromEntries(part.modules.flatMap(({ file }) => (all[file] ? [[file, all[file]]] : [])));
+  /** The import edges between `files`. Those of an import of types lead nowhere, and stand-ins name files. */
+  #resolutionsOf(part: Stretch, files: Readonly<Record<string, string>>): Record<string, Record<string, string>> {
+    const own = part.modules.map(({ file }) => {
+      const edges = Object.entries(this.program.resolutions?.[file] ?? {});
+      return [file, Object.fromEntries(edges.filter(([, target]) => target in files))] as const;
+    });
+    const standIns = Array.from(this.#asked.get(part)!.keys(), ({ file }) => file);
+    const toEach = Object.fromEntries(standIns.map((file) => [file, file]));
+    return Object.fromEntries([...own, ...standIns.map((file) => [file, toEach] as const)]);
   }
 
-  /** A part before the last: its entry runs its modules and hands on those that later parts import. */
+  /** A part before the last: its entry runs its modules, after all that read the global, and hands on what is asked. */
   early(part: Stretch): ProgramFiles {
     const files = this.#filesOf(part);
+    const readers = requestsFor(this.#asked.get(part)!.keys(), "r");
     const modules = this.visited.filter((module) => this.#partOf.get(module) === part);
-    const lines = modules.map((module, index) =>
-      this.#given.has(module) ? `import * as m${index} from "m${index}";` : `import "m${index}";`,
-    );
-    const gives = modules.flatMap((module, index) =>
-      this.#given.has(module) ? [`parts.set(${quoted(module.file)}, m${index});`] : [],
-    );
-    files[PART_ENTRY] = ["// @ts-nocheck", ...lines, `const parts = ${PARTS_GLOBAL};`, ...gives, ""].join("\n");
-    const entryImports = Object.fromEntries(modules.map(({ file }, index) => [`m${index}`, file]));
-    return { files, entry: PART_ENTRY, resolutions: { ...this.#resolutionsOf(part), [PART_ENTRY]: entryImports } };
+    const runs = requestsFor(modules, "m");
+    const given = modules.flatMap((module, index) => (this.#given.has(module) ? [{ file: module.file, index }] : []));
+    files[PART_ENTRY] = [
+      "// @ts-nocheck",
+      ...readers.lines,
+      ...runs.lines,
+      ...given.map(({ index }) => `import * as m${index} from "m${index}";`),
+      `const parts = ${PARTS_GLOBAL};`,
+      ...given.map(({ file, index }) => `parts.set(${quoted(file)}, m${index});`),
+      "",
+    ].join("\n");
+    const resolutions = this.#resolutionsOf(part, files);
+    resolutions[PART_ENTRY] = { ...readers.resolutions, ...runs.resolutions };
+    return { files, entry: PART_ENTRY, resolutions };
   }
 
   /**
@@ -208,26 +241,19 @@ class PartWriter {
   last(part: Stretch): ProgramFiles {
     const files = this.#filesOf(part);
     const first = part.modules[0]!.file;
-    const readers = Array.from(this.#asked.get(part)!.keys(), ({ file }, index) => [`m${index}`, file] as const);
-    const lines = readers.map(([name]) => `import "${name}";`);
+    const readers = requestsFor(this.#asked.get(part)!.keys(), "r");
     files[first] += `\nimport ${quoted(PARTS_END)};\n`;
     files[PARTS_END] = [
       "// @ts-nocheck",
-      ...lines,
-      `Reflect.deleteProperty(globalThis, "${PARTS_GLOBAL}");`,
+      ...readers.lines,
+      `try { delete globalThis.${PARTS_GLOBAL}; } catch {}`,
       "export {};",
       "",
     ].join("\n");
-    const resolutions = this.#resolutionsOf(part);
-    return {
-      files,
-      entry: this.program.entry,
-      resolutions: {
-        ...resolutions,
-        [first]: { ...resolutions[first], [PARTS_END]: PARTS_END },
-        [PARTS_END]: Object.fromEntries(readers),
-      },
-    };
+    const resolutions = this.#resolutionsOf(part, files);
+    resolutions[first] = { ...resolutions[first], [PARTS_END]: PARTS_END };
+    resolutions[PARTS_END] = readers.resolutions;
+    return { files, entry: this.program.entry, resolutions };
   }
 
   /** Whether the modules of `part` run in their order when its entry requests them. */
@@ -239,15 +265,21 @@ class PartWriter {
   }
 }
 
+/** Holds the modules where no code gets at them or changes how they are read, also not one that freezes or patches. */
+const PARTS_VALUE = `(() => {
+  const modules = { __proto__: null };
+  return { __proto__: null, get: (file) => modules[file], set: (file, module) => { modules[file] = module; } };
+})()`;
+
 /**
- * The part before all others. It makes the global, a Map so that freezing all that is global leaves it usable, and says
- * what the library has to know of the whole program: the properties that a pattern made at run time can name.
+ * The part before all others. It makes the global, and says what the library has to know of the whole program: the
+ * properties that a pattern made at run time can name.
  */
 function startPart({ files }: ProgramFiles): ProgramFiles {
   const patterns = [...spelledPropertyNames(Object.values(files))].sort().map((name) => quoted(`\\p{${name}}`));
   const text = [
     "// @ts-nocheck",
-    `Object.defineProperty(globalThis, "${PARTS_GLOBAL}", { value: new Map(), configurable: true });`,
+    `Object.defineProperty(globalThis, "${PARTS_GLOBAL}", { value: ${PARTS_VALUE}, configurable: true });`,
     ...(patterns.length > 0 ? [`new RegExp([${patterns.join(", ")}].join(""), "u");`] : []),
     "export {};",
     "",

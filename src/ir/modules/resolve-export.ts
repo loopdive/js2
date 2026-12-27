@@ -3,6 +3,7 @@
  * §16.2.1.6.3 ResolveExport and GetExportedNames over the syntax of modules. Who asks says what a name of a module's own
  * scope is: the checker (`module-export-resolution.ts`), or (#10129) the statements alone (`ir-option/module-graph.ts`).
  */
+import { boundIdentifiers } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { isResolvedBinding, type ExportResolution } from "./export-resolution.js";
 
@@ -167,10 +168,4 @@ function localExport(
     if (identifier) return scopes.declared(identifier) ?? "unmodelled";
   }
   return "missing";
-}
-
-/** The identifiers a binding name declares. */
-export function boundIdentifiers(name: ts.BindingName): readonly ts.Identifier[] {
-  if (ts.isIdentifier(name)) return [name];
-  return name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : boundIdentifiers(element.name)));
 }

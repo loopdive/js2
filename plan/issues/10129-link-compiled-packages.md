@@ -68,8 +68,9 @@ Command line of the built package, `--ir -O0`, Node 24, 2026-12-27, merged with 
 Both forms print what Node prints. A linked file is larger (16.1 instead of 7.7 MB with Lodash, 4.3 instead of 1.3 MB without) and starts
 later (0.39 instead of 0.19 s, 83 instead of 14 ms).
 
-18 programs compiled whole have the bytes they had before. About 40 programs written for the review print the same linked and
-whole, among them packages that freeze the global object, replace built-ins, share a namespace object or make patterns at run time.
+18 programs compiled whole have the bytes they had before. About 110 programs written for two reviews print the same linked
+and whole, among them packages that freeze the global object, share a namespace object, make patterns at run time, or replace built-in
+globals: the parts are told which globals any of them may replace (`globalsReplacedBy`), as a whole build would find them.
 
 Limits: `packageLink` is for WasmGC. While packages start, `Reflect.ownKeys(globalThis)` shows `__js2ProgramParts`. The report on slow
 code covers the last part only.

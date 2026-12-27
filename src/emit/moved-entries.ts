@@ -5,6 +5,7 @@
 import { closesBlock, type ImmediateKind, instructionReader } from "../wasm/code-immediates.js";
 import { WasmEncoder } from "./encoder.js";
 import { SECTION, TYPE } from "./opcodes.js";
+import { readU32 } from "./wasm-sections.js";
 
 export type MoveIndex = (kind: ImmediateKind, index: number) => number;
 type IndexReader = ReturnType<typeof instructionReader>;
@@ -134,7 +135,7 @@ export function typeCount(content: Uint8Array): number {
   readTimes(reader.r.u32(), () => {
     const { r } = reader;
     if (r.bytes[r.pos] !== TYPE.rec) types++;
-    else types += instructionReader(r.bytes.subarray(r.pos + 1, r.pos + 6), undefined, false).r.u32();
+    else types += readU32(r.bytes, r.pos + 1, "type group").value;
     readTypeEntry(reader);
   });
   return types;

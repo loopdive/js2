@@ -12,9 +12,10 @@ import {
 import { writtenLater } from "../ir/analysis/later-writes.js";
 import { suspendsAtAwait } from "../ir/async/generator-selection.js";
 import { isResolvedBinding } from "../ir/modules/export-resolution.js";
-import { boundIdentifiers, exportsOf, type ImportBinding } from "../ir/modules/resolve-export.js";
+import { exportsOf, type ImportBinding } from "../ir/modules/resolve-export.js";
 import { parseModule } from "../resolve/module-specifiers.js";
 import { isImportExpression } from "../shared/import-calls.js";
+import { boundIdentifiers } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 
 export interface ProgramFiles {
@@ -47,6 +48,8 @@ export interface ModuleGraph {
   readonly entry: ProgramModule;
   /** What `export *` of `module` passes on. */
   starNames(module: ProgramModule): readonly string[];
+  /** What the export is, one thing for all modules that pass it on. */
+  bindingOf(module: ProgramModule, name: string): unknown;
   /** Whether the export has its last value once `module` has run. */
   isSettled(module: ProgramModule, name: string): boolean;
 }
@@ -123,13 +126,16 @@ function perModule<T>(answer: (module: ts.SourceFile) => T): (module: ts.SourceF
   };
 }
 
+/** A module whose requests are found after it. */
+type ParsedModule = Omit<ProgramModule, "requests"> & { requests: readonly ModuleRequest[] };
+
 /** The modules that the entry of a program reaches. */
 export function moduleGraph({ files, entry, resolutions }: ProgramFiles): ModuleGraph {
   const names = new Map(Object.keys(files).map((file) => [normalizeMultiFileName(file), file]));
   const bare = buildBareSpecifierLookup(names);
   const resolved = buildProjectModuleResolutionLookup(resolutions);
-  const modules = new Map<string, ProgramModule & { requests: readonly ModuleRequest[] }>();
-  const waiting: (typeof modules extends Map<string, infer M> ? M : never)[] = [];
+  const modules = new Map<string, ParsedModule>();
+  const waiting: ParsedModule[] = [];
   const moduleOf = (file: string): ProgramModule => {
     let module = modules.get(file);
     if (!module) {
@@ -159,6 +165,7 @@ export function moduleGraph({ files, entry, resolutions }: ProgramFiles): Module
   return {
     entry: root,
     starNames: ({ source }) => exportedNames(source).filter((name) => name !== "default"),
+    bindingOf: ({ source }, exported) => resolve(source, exported),
     isSettled({ source }, exported) {
       const binding = resolve(source, exported);
       if (!isResolvedBinding(binding)) return false;

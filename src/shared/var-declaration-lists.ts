@@ -266,11 +266,13 @@ export function catchParameterIsRedeclared(
   return declarations.some((declaration) => bindingNames(declaration.name).some((name) => parameterNames.has(name)));
 }
 
-function bindingNames(name: ts.BindingName): string[] {
-  return ts.isIdentifier(name)
-    ? [name.text]
-    : name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : bindingNames(element.name)));
+/** The identifiers a binding name declares. */
+export function boundIdentifiers(name: ts.BindingName): readonly ts.Identifier[] {
+  if (ts.isIdentifier(name)) return [name];
+  return name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : boundIdentifiers(element.name)));
 }
+
+const bindingNames = (name: ts.BindingName): string[] => boundIdentifiers(name).map(({ text }) => text);
 
 /** The parameter of `clause` when it is simple, the only kind a `var` of the catch block may redeclare (B.3.5). */
 function simpleCatchParameter(clause: ts.CatchClause): ts.Identifier | undefined {

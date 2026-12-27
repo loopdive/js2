@@ -38,7 +38,12 @@ export interface CompiledLibrary {
   /** The names it defines on the global object, where the one who supplies it knows them. */
   readonly globals?: readonly string[];
   /** Set where the program is one part of several on the library (`linked-parts.ts`): the first starts that. */
-  readonly part?: { readonly isFirst: boolean; readonly isLast: boolean };
+  readonly part?: {
+    readonly isFirst: boolean;
+    readonly isLast: boolean;
+    /** The built-in globals that any of the parts may replace. */
+    readonly replacedGlobals: readonly string[];
+  };
 }
 
 const SECTION_NAME = "js2.library";

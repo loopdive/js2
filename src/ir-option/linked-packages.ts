@@ -10,6 +10,7 @@ import type { CompiledLibrary } from "../compiler/program-library.js";
 import { librarySupply } from "../compiler/realm-library-supply.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { CompileError, CompileResult } from "../index.js";
+import { globalsReplacedBy } from "../ir/realm/builtin-global-binding.js";
 import { bytesDigest } from "../shared/contracts/text-digest.js";
 import { compiledLibrary, type LibraryStore, libraryStore } from "./compiled-library-store.js";
 import { cutProgram, PARTS_GLOBAL } from "./cut-program.js";
@@ -64,17 +65,21 @@ class PartCompiler {
     readonly library: CompiledLibrary,
     source: LibraryImageContent,
     readonly store: LibraryStore,
+    readonly replacedGlobals: readonly string[],
     readonly request: LinkedCompile,
   ) {
-    this.#base = `${bytesDigest(library.module)} ${library.neededSlots}`;
+    this.#base = `${bytesDigest(library.module)} ${library.neededSlots} ${replacedGlobals}`;
     this.#image = {
       holds: [...source.holds, PARTS_ON_IMAGE.library.name],
       globals: [...source.globals, PARTS_GLOBAL],
     };
   }
 
-  async compile(part: ProgramFiles, place: NonNullable<CompiledLibrary["part"]>): Promise<CompileResult> {
-    const load = (): CompiledLibrary => ({ ...this.library, part: place });
+  async compile(part: ProgramFiles, place: { isFirst: boolean; isLast: boolean }): Promise<CompileResult> {
+    const load = (): CompiledLibrary => ({
+      ...this.library,
+      part: { ...place, replacedGlobals: this.replacedGlobals },
+    });
     const result = await this.request.compile(
       { realmLibraries: [PARTS_ON_IMAGE], libraryImages: [{ source: this.#image, load }], needsImage: true },
       part,
@@ -98,8 +103,12 @@ class PartCompiler {
 async function link(source: LibraryImageSource, ast: MultiTypedAST, request: LinkedCompile): Promise<QuickCompile> {
   const cut = cutProgram(request.program);
   const store = libraryStore();
-  const library = { ...(await compiledLibrary(source.text)), neededSlots: neededSlots(ast) };
-  const compiler = new PartCompiler(library, source, store, request);
+  const compiled = await compiledLibrary(source.text).catch((error: unknown) => {
+    throw new NotLinkable(`a compiled library cannot be made: ${error instanceof Error ? error.message : error}`);
+  });
+  const library = { ...compiled, neededSlots: neededSlots(ast) };
+  const own = ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
+  const compiler = new PartCompiler(library, source, store, globalsReplacedBy(ast.checker, own), request);
   const finished: FinishedPart[] = [];
   for (const part of cut.slice(0, -1)) finished.push(await compiler.early(part, finished.length === 0));
   // Its result says what the program exports and asks of its host, so it is not kept: it is what an edit changes most.
@@ -109,7 +118,10 @@ async function link(source: LibraryImageSource, ast: MultiTypedAST, request: Lin
   return { result, warnings: [], partWarnings: finished.flatMap(({ warnings }) => warnings) };
 }
 
-/** The program of `ast` with its packages linked, or compiled whole where it `fitsNone` of the compiled libraries or cannot be cut. */
+/**
+ * The program of `ast` with its packages linked, or compiled whole where it `fitsNone` of the compiled libraries or
+ * cannot be cut.
+ */
 export async function compileLinked(
   ast: MultiTypedAST,
   fitsNone: boolean,

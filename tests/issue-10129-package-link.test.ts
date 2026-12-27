@@ -151,6 +151,33 @@ describe("packageLink", { timeout: 240_000 }, () => {
     expect(Buffer.compare(second.binary, first.binary)).toBe(0);
   });
 
+  it("shows a later part the globals that an earlier one replaced, and hands on what packages do not reach", async () => {
+    write({
+      "node_modules/words/index.js": `${LARGE}export const n = 1;
+globalThis.Map = class { constructor() { this.is = "replaced"; } };
+globalThis.isNaN = () => "replaced";
+const root = globalThis;
+root.parseInt = () => "by another name";
+delete globalThis.WeakRef;
+globalThis.Promise = undefined;
+WeakMap.prototype.get = Reflect.deleteProperty = () => false;
+Object.freeze(globalThis);
+`,
+      // Its modules import each other, and the first one that runs reads the function of the other, which needs `n`.
+      "node_modules/shapes/index.js": `${LARGE}import { k } from "./k.js"; import { n } from "words";
+export function next() { return n + 1; }
+export { k };
+`,
+      "node_modules/shapes/k.js": `import { next } from "./index.js"; export const k = next();\n`,
+      "main.js": `import { n } from "words"; import { k } from "shapes";
+console.log([n, k, new Map().is, isNaN(1), parseInt("1"), typeof WeakRef, typeof Promise].join());
+`,
+    });
+    const linked = await build();
+    expect(linked.errors.map(({ message }) => message)).toEqual([]);
+    expect(stdoutOf((await start(linked)).exports)).toBe("1,2,replaced,replaced,by another name,undefined,undefined\n");
+  });
+
   it("compiles whole what cannot be cut, and says why", async () => {
     write({
       "node_modules/words/index.js": `export const name = await "words";\n`,

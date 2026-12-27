@@ -58,6 +58,7 @@ describe("the parts of a program", () => {
     ["it is assigned through a pattern", `export let a = 1; export const set = () => { [a] = [2]; };`],
     ["eval can assign it", `export let a = 1; export const set = (text) => eval(text);`],
     ["a function writes it in a loop", `export let a = 1; export const set = (all) => { for (a of all); };`],
+    ["a field of a class writes it", `export let a = 0; export class set { id = ++a; }`],
     ["another module's name leads to it", `export { a, set } from "b";`],
   ])("are one where an export still changes: %s", (_, text) => {
     const files = {
@@ -93,9 +94,27 @@ import { __js2Namespace as all } from "a";
 export { __js2Namespace as again } from "a";
 import "<program parts end>.js";
 `);
-    expect(last.files[A]).toMatch(
-      /const x0 = m;\nconst x1 = m\["default"\];\nexport \{ x0 as __js2Namespace, x1 as default \};/,
-    );
+    expect(last.files[A]).toContain(`const x0 = m;
+export { x0 as __js2Namespace };
+const x1 = m["default"];
+export { x1 as default };`);
+  });
+
+  it("have one binding for what two modules pass on", () => {
+    const files = {
+      "main.js": `export * from "a"; export * from "b";`,
+      [A]: `${LARGE}export * from "b"; export const a = 1;`,
+      [B]: `${LARGE}export const b = 2;`,
+    };
+    const last = cut(files).at(-1)!;
+    expect(last.files[A]).toContain(`export { x1 as b };`);
+    expect(last.files[B]).toContain(`export { b as b } from "${A}";`);
+    expect(last.resolutions![B]![A]).toBe(A);
+  });
+
+  it("know no import that only types had", () => {
+    const files = { "main.js": `import "./own.js"; import "b";`, "own.js": "globalThis.own = 1;", [B]: LARGE };
+    expect(cut(files).at(-3)!.resolutions!["own.js"]).toEqual({});
   });
 
   it("take exports whose names are no identifiers", () => {

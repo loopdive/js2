@@ -18,6 +18,7 @@ import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { relativeSpecifier } from "../../shared/contracts/relative-specifier.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
+import { packageDirectory } from "../../shared/package-directory.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
@@ -369,6 +370,3 @@ function spelledModules(
 
 const spelledFrom = (source: ts.SourceFile, module: ts.SourceFile): string =>
   relativeSpecifier(source.fileName, moduleFile(module.fileName));
-
-/** The directory of the installed package that holds `file`; empty for the program's own files. */
-const packageDirectory = (file: string): string => /^.*\bnode_modules\/(?:@[^/]+\/)?[^/]+\//.exec(file)?.[0] ?? "";

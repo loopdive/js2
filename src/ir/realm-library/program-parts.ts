@@ -23,6 +23,15 @@ export function markOnCompiledLibrary(source: ts.SourceFile, globals: readonly s
   markRunsAfterUnseenCode(source);
 }
 
+const replacedGlobals = new WeakMap<ts.SourceFile, readonly string[]>();
+
+/** (#10129) `source` belongs to a part of a program that may replace the built-in globals `names`, in whichever part. */
+export const markReplacedGlobals = (source: ts.SourceFile, names: readonly string[]): void =>
+  void replacedGlobals.set(source, names);
+
+/** The built-in globals that code in other parts of the program of `source` may replace. */
+export const globalsReplacedAround = (source: ts.SourceFile): readonly string[] => replacedGlobals.get(source) ?? [];
+
 const startupGoesOn = new WeakSet<ts.SourceFile>();
 
 /** (#10129) `source` belongs to a part of a program behind which another part starts, so the queued jobs wait for that. */
