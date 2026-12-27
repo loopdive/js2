@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8591) The scope of `using` declarations on the Prepared path: a statement list (a block's, a function body's) or a
+// (#8591) The scope of `using` declarations on the Prepared path: a statement list (a block's, a function body's, (#9653) a module's) or a
 // loop with a `using` head. What is lowered in the scope runs in a `try` whose catch disposes the scope's resources
 // with the throw completion and throws the error that remains, and whose finally disposes them with a normal one
 // (`return`, `break`, `continue`, the end of the list). A disposal takes the resources out of the scope first, so the
@@ -33,7 +33,7 @@ export interface ResourceScope {
   readonly add: (list: ts.VariableDeclarationList, value: IrValueId) => void;
 }
 
-interface DisposalContext {
+export interface DisposalContext {
   readonly builder: IrFunctionBuilder;
   readonly funcName: string;
   readonly funcKind: string;
@@ -121,8 +121,7 @@ export function disposing<C extends DisposalContext>(scope: DisposingScope, cx: 
 }
 
 /**
- * The scope that holds the resources of `list`. A module's top-level resource has none (its statements are lowered in
- * separate functions), nor has an `await using` outside a coroutine.
+ * The scope that holds the resources of `list`. An `await using` outside a coroutine has none.
  */
 export function resourceScopeOf(list: ts.VariableDeclarationList, cx: DisposalContext): ResourceScope {
   if (cx.resources?.owner === scopeOf(list)) return cx.resources;

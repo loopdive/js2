@@ -70,6 +70,13 @@ export const I32_TO_EXTERNREF_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.f
   result: EXTERNREF_TYPE,
 });
 
+/** `(externref) -> externref`: the value it is given. */
+const EXTERNREF_TO_EXTERNREF_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.freeze({
+  version: INTRINSIC_SIGNATURE_VERSION,
+  params: Object.freeze([EXTERNREF_TYPE]),
+  result: EXTERNREF_TYPE,
+});
+
 /** Exact Boolean carrier extraction. The logical brand survives the physical i32 ABI. */
 export const EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.freeze({
   version: INTRINSIC_SIGNATURE_VERSION,
@@ -248,6 +255,8 @@ export const INTRINSIC_DEFINITIONS: Readonly<Record<IntrinsicId, IntrinsicDefini
   "js.boolean.unbox": definition("js.boolean.unbox", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
   "js.extern.is_undefined": definition("js.extern.is_undefined", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
   "js.value.as_string": definition("js.value.as_string", EXTERNREF_TO_STRING_INTRINSIC_SIGNATURE),
+  "js.value.emulate_undefined": definition("js.value.emulate_undefined", EXTERNREF_TO_EXTERNREF_INTRINSIC_SIGNATURE),
+  "js.value.emulates_undefined": definition("js.value.emulates_undefined", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
   "js.value.is_boolean": definition("js.value.is_boolean", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
   "js.value.is_function": definition("js.value.is_function", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
   "js.value.is_number": definition("js.value.is_number", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),

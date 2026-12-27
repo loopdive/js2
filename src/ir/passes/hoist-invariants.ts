@@ -6,16 +6,17 @@
  *     →   n = size; r = 0 < n ? Math.sin(k + 1) : 0; for (; i < n; ) sum += r * i;
  *
  * The first thing a loop does runs in any case, so a read that could fail may move from there. From elsewhere only a read
- * moves that cannot fail, because the loop may end before it, and a `Math` function moves together with the question
- * whether the loop runs at all, because it costs more than many passes of a loop that does without it. What only one arm
+ * moves that cannot fail, because the loop may end before it, and costly calls move together with the question
+ * whether the loop runs at all (the native number formatter has no observable effects). What only one arm
  * of a branch needs stays there. Cheap arithmetic is copied for what moves, and stays otherwise: engines move it on their
  * own, and in front of the loop each result would need a local.
  */
 import { effectsOf, writesMemory, type IrEffects } from "../analysis/effects.js";
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
-import { neverFails, receiverOf } from "../analysis/speculation.js";
-import { hasNestedBuffers, suspendsFunction } from "../core/node-questions.js";
+import { mayTrap, neverFails, receiverOf } from "../analysis/speculation.js";
+import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
+import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
 import {
   asValueId,
   directUses,
@@ -23,16 +24,25 @@ import {
   forEachInstrDeep,
   forEachNestedBuffer,
   mapNestedBuffers,
+  type IrConst,
   type IrFunction,
   type IrInstr,
   type IrValueId,
 } from "../core/nodes.js";
-import { irVal } from "../core/types.js";
+import { isWordOperator } from "../core/number-operators.js";
+import { asVal, type IrType } from "../core/types.js";
 import { renameDirectOperands } from "./inline-small.js";
+import { flattenChoice, reuseStringBounds } from "./read-flat-strings.js";
 
-const F64 = irVal({ kind: "f64" });
+function zeroOf(type: IrType): IrConst {
+  // A string from the skipped arm has no readers. A typed null needs no new allocation site in a stored function.
+  if (type.kind === "string") return { kind: "null", ty: type };
+  const kind = asVal(type)?.kind;
+  if (kind === "i64") return { kind, value: 0n };
+  return { kind: kind === "i32" || kind === "f32" ? kind : "f64", value: 0 };
+}
 
-export function hoistInvariants(fn: IrFunction): IrFunction {
+export function hoistInvariants(fn: IrFunction, nativeStrings = false): IrFunction {
   // Its locals live in its frame, and only those that the split into states has listed.
   if (suspendsFunction(fn)) return fn;
   const effects = new Map<IrInstr, IrEffects>();
@@ -42,7 +52,9 @@ export function hoistInvariants(fn: IrFunction): IrFunction {
   const visit = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     flatMapArray(buffer, (instr) => {
       const visited = mapNestedBuffers(instr, visit);
-      return isIrLoop(visited) ? new LoopInvariants(visited, effects, freshValue).hoisted() : visited;
+      if (!isIrLoop(visited)) return visited;
+      const loop = nativeStrings ? reuseStringBounds(visited, fn) : visited;
+      return new LoopInvariants(loop, effects, freshValue, nativeStrings).hoisted();
     });
   const blocks = fn.blocks.map((block) => {
     const instrs = visit(block.instrs);
@@ -52,22 +64,36 @@ export function hoistInvariants(fn: IrFunction): IrFunction {
 }
 
 /** Operators that take several machine instructions, or a slow one. */
-const SLOW_OPERATORS: ReadonlySet<string> = new Set(["f64.div", "f64.sqrt", "i32.trunc_sat_f64_s"]);
+const SLOW_OPERATORS: ReadonlySet<string> = new Set([
+  "f32.div",
+  "f32.sqrt",
+  "f64.div",
+  "f64.sqrt",
+  "i32.trunc_sat_f64_s",
+  "f64x2.splat",
+]);
 
 /** It takes about as long as a read of a local, so it is only copied, for something else that moves. */
-function isCheap(instr: IrInstr): boolean {
+function isCheap(instr: IrInstr, nativeStrings: boolean): boolean {
   switch (instr.kind) {
+    case "coerce.to_externref":
+      return nativeStrings;
     case "const":
     case "select":
     case "slot.read":
       return true;
     case "unary":
+      return !SLOW_OPERATORS.has(instr.op);
     case "binary":
-      return !SLOW_OPERATORS.has(instr.op) && !instr.op.startsWith("js.");
+      return !SLOW_OPERATORS.has(instr.op) && !mayTrap(instr.op) && !isWordOperator(instr.op);
     default:
       return false;
   }
 }
+
+/** It only moves together with the question whether the loop runs: it is slow, or the address may be none. */
+const needsFirstPass = ({ kind }: IrInstr): boolean =>
+  kind === "intrinsic" || kind === "memory.load" || kind === "call";
 
 class LoopInvariants {
   private readonly front: IrInstr[] = [];
@@ -85,13 +111,18 @@ class LoopInvariants {
   private certain = true;
   /** Whether the first pass may have ended before the instruction that the walk is at. */
   private mayHaveLeft = false;
+  /** A counted scan can amortize a call. Keep the inline flat arm of short
+   * sentinel searches, and never project a string ahead of possible user code. */
+  private scanning: boolean;
   private firstTest: IrValueId | undefined;
 
   constructor(
     private readonly loop: IrLoop,
     private readonly effects: Map<IrInstr, IrEffects>,
     private readonly freshValue: () => IrValueId,
+    private readonly nativeStrings: boolean,
   ) {
+    this.scanning = nativeStrings && loop.kind === "for.loop" && !!loop.params?.length;
     this.written = effectsOf(loop, effects);
     forEachNestedBuffer(loop, (buffer) => {
       for (const root of buffer)
@@ -118,41 +149,69 @@ class LoopInvariants {
   private collect(buffer: readonly IrInstr[]): void {
     for (const instr of buffer) {
       if (instr.kind === "labeled.block") this.collect(instr.body);
-      else if (this.isInvariant(instr)) {
-        if (isCheap(instr)) this.copyable.add(instr.result!);
+      else if (this.scanning && instr.kind === "if") {
+        const join = flattenChoice(instr, this.definitions);
+        if (join && this.isInvariant(join)) this.move(join, instr);
+      } else if (this.isInvariant(instr)) {
+        if (isCheap(instr, this.nativeStrings)) this.copyable.add(instr.result!);
         else this.move(instr);
       }
       const own = effectsOf(instr, this.effects);
       this.mayHaveLeft ||= own.control || own.throws;
-      this.certain &&= !this.mayHaveLeft && !writesMemory(own);
+      const canContinue = !this.mayHaveLeft && !writesMemory(own);
+      this.certain &&= canContinue;
+      this.scanning &&= canContinue;
       const receiver = this.certain ? receiverOf(instr) : undefined;
       if (receiver !== undefined) this.present.add(receiver);
     }
   }
 
   private isInvariant(instr: IrInstr): boolean {
-    if (instr.result === null || !this.mayRunEarly(instr)) return false;
+    return (
+      instr.result !== null &&
+      this.canLeaveLoop(instr) &&
+      directUses(instr).every((use) => {
+        const definition = this.definitions.get(use);
+        return !definition || this.copyable.has(use) || this.moved.has(definition);
+      })
+    );
+  }
+
+  private canLeaveLoop(instr: IrInstr): boolean {
+    // The native formatter takes an f64 and returns an immutable primitive. Its private cache is invisible to JS.
+    // The same binding can be a host import outside standalone, where a call remains a full barrier.
+    if (instr.kind === "call") {
+      const symbol = calledIntrinsic(instr);
+      return (
+        (this.nativeStrings && symbol === IR_ASYNC_NUMBER_TO_STRING_FN) ||
+        (this.scanning && symbol === "js.object.string-flatten")
+      );
+    }
+    // Project the same native carrier, never a JS ToString conversion.
+    if (
+      this.scanning &&
+      (instr.kind === "coerce.to_externref" || (instr.kind === "intrinsic" && instr.id === "js.value.as_string"))
+    )
+      return true;
+    if (!this.mayRunEarly(instr)) return false;
     const { reads, readSlots } = effectsOf(instr, this.effects);
     const { writes, writeSlots, allSlots } = this.written;
     if (memoryOverlaps(writes, reads) || (readSlots.size > 0 && allSlots)) return false;
     for (const slot of readSlots) if (writeSlots.has(slot)) return false;
-    return directUses(instr).every((use) => {
-      const definition = this.definitions.get(use);
-      return !definition || this.copyable.has(use) || this.moved.has(definition);
-    });
+    return true;
   }
 
   private mayRunEarly(instr: IrInstr): boolean {
-    if (neverFails(instr)) return true;
+    if (instr.kind === "memory.load" || neverFails(instr, this.definitions)) return true;
     const receiver = receiverOf(instr);
     return receiver !== undefined && (this.certain || this.present.has(receiver));
   }
 
-  private move(instr: IrInstr): void {
-    const always = this.certain || instr.kind !== "intrinsic";
+  private move(instr: IrInstr, original = instr): void {
+    const always = this.certain || !needsFirstPass(instr);
     const test = always ? undefined : this.testOfFirstPass();
     if (!always && test === undefined) return;
-    this.moved.add(instr);
+    this.moved.add(original);
     this.copyOperands(instr);
     const early = renameDirectOperands(instr, this.copies);
     this.front.push(test === undefined ? early : this.onlyIf(test, early));
@@ -182,7 +241,7 @@ class LoopInvariants {
     if (this.mayHaveLeft || (loop.kind === "while.loop" && loop.postCond)) return undefined;
     if (this.firstTest !== undefined) return this.firstTest;
     const stays = loop.cond.filter((instr) => !this.moved.has(instr));
-    if (stays.some((instr) => !isCheap(instr))) return undefined;
+    if (stays.some((instr) => !isCheap(instr, this.nativeStrings))) return undefined;
     const values = new Map(loop.params?.map(({ result }, index) => [result!, loop.inits![index]!]));
     for (const instr of stays) this.copy(instr, values);
     return (this.firstTest = values.get(loop.condValue) ?? loop.condValue);
@@ -196,7 +255,7 @@ class LoopInvariants {
       cond,
       then: [{ ...instr, result: thenValue }],
       thenValue,
-      else: [{ kind: "const", value: { kind: "f64", value: 0 }, result: elseValue, resultType: F64, site }],
+      else: [{ kind: "const", value: zeroOf(resultType!), result: elseValue, resultType, site }],
       elseValue,
       result,
       resultType,

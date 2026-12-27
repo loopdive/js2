@@ -243,6 +243,14 @@ function addValueFunctions(
   // The IR path tells typed arrays apart, so the caller need not know the declared type.
   const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
   if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
+  // Every handle (even for undefined) is nonnegative. Report a hole with -1 in the same call as a read.
+  sources.number(
+    `${B}array_at`,
+    ["h", "i"],
+    "number",
+    `const a = ${B}values[h]; return Object.hasOwn(a, i) ? ${B}keep(a[i]) : -1;`,
+  );
+  sources.number(`${B}array_gap`, ["h", "n"], "void", `${B}values[h].length = n;`);
   if (texts === "memory") addMemoryScope(sources);
   else sources.number(VALUES_END, ["from"], "void", FORGET);
 }

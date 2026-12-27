@@ -11,7 +11,7 @@ import { forEachInstr } from "../analysis/value-types.js";
 import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
 
 /** One comparison: the `typeof` operand, the literal and the sense (`!==`/`!=`). */
-interface TypeofComparison {
+export interface TypeofComparison {
   readonly operand: IrValueId;
   readonly literal: string;
   readonly negate: boolean;

@@ -49,7 +49,7 @@ export const copiesInto =
     instr.kind === "slot.write" && slots.has(instr.slotIndex);
 
 /** What the instructions of `fn` do with the slots of unknown type that they only read and write. */
-function slotAccesses(fn: IrFunction) {
+export function slotAccesses(fn: IrFunction) {
   const slots = new Set((fn.slots ?? []).filter(({ type }) => type.kind === "externref").map(({ index }) => index));
   const reads = new Map<IrValueId, number>();
   const writes: IrInstrSlotWrite[] = [];

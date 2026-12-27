@@ -12,8 +12,6 @@ import { definitionsOf } from "../analysis/value-ranges.js";
 import {
   asValueId,
   directUses,
-  mapArray,
-  mapNestedBuffers,
   type IrConst,
   type IrFunction,
   type IrInstr,
@@ -23,8 +21,9 @@ import {
   type IrInstrUnary,
   type IrValueId,
 } from "../core/nodes.js";
-import { foldOperator } from "./constant-fold.js";
+import { foldOperator } from "../analysis/operator-results.js";
 import { renameDirectOperands } from "./inline-small.js";
+import { rewriteBlocks } from "./rewriting.js";
 
 type Operator = IrInstrBinary | IrInstrUnary;
 
@@ -34,7 +33,7 @@ export function foldIntoArms(fn: IrFunction): IrFunction {
 
 class ArmFolding {
   private readonly defs: Map<IrValueId, IrInstr>;
-  private readonly useCounts: ReadonlyMap<IrValueId, number>;
+  private readonly useCounts: Uint32Array;
   private readonly effects = new Map<IrInstr, IrEffects>();
   private valueCount: number;
 
@@ -45,23 +44,13 @@ class ArmFolding {
   }
 
   apply(): IrFunction {
-    const blocks = mapArray(this.fn.blocks, (block) => {
-      const instrs = this.rewrite(block.instrs);
-      return instrs === block.instrs ? block : { ...block, instrs };
-    });
-    return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, valueCount: this.valueCount };
-  }
-
-  private readonly rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const out: IrInstr[] = [];
-    for (const each of buffer) {
-      const instr = mapNestedBuffers(each, this.rewrite);
+    const blocks = rewriteBlocks(this.fn, (instr, out) => {
       const folded = instr.kind === "binary" || instr.kind === "unary" ? this.foldOperand(instr, out) : undefined;
       out.push(folded ?? instr);
       if (folded) this.defs.set(folded.result!, folded);
-    }
-    return out.length === buffer.length && out.every((instr, index) => instr === buffer[index]) ? buffer : out;
-  };
+    });
+    return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, valueCount: this.valueCount };
+  }
 
   /** Takes the branch that gives `operator` an operand out of `before` and answers the one that gives its result. */
   private foldOperand(operator: Operator, before: IrInstr[]): IrInstrIf | undefined {
@@ -93,7 +82,7 @@ class ArmFolding {
 
   /** The branch in `before` that gives `operand` to its one user, if it can run right before that. */
   private branchOf(operand: IrValueId, before: readonly IrInstr[]): IrInstrIf | undefined {
-    return this.useCounts.get(operand) === 1 ? movableBranch(operand, before, this.effects) : undefined;
+    return this.useCounts[operand] === 1 ? movableBranch(operand, before, this.effects) : undefined;
   }
 
   /** The branches that give `operator` its other operands, if nobody notices where they do not run. */

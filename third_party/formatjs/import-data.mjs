@@ -1,81 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Writes data/ from the published packages: node import-data.mjs <node_modules/@formatjs> <@formatjs_generated> [locale...]
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Writes the tables in data/ that no language has of its own, from the published packages:
+// node import-data.mjs <node_modules/@formatjs> <@formatjs_generated>
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createContext, runInContext } from "node:vm";
 import { base36, packClasses, packDecompositions, packRoot, packRules } from "./import-collation.mjs";
+import { localeData, registered } from "./published.mjs";
 
-const [packages, generated, ...named] = process.argv.slice(2);
-const LOCALES = named.length > 0 ? named : ["en"];
+const [packages, generated] = process.argv.slice(2);
 const DATA = fileURLToPath(new URL("./data/", import.meta.url));
 
-function write(path, text) {
-  const file = join(DATA, path);
-  mkdirSync(join(file, ".."), { recursive: true });
-  writeFileSync(file, text);
-}
-const writeJSON = (path, value) => write(path, `${JSON.stringify(value)}\n`);
-
-/** The argument with which a published data file registers itself. */
-function registered(file) {
-  const context = createContext({});
-  runInContext(
-    `var got; const take = (data) => { got = data; };
-     globalThis.Intl = new Proxy({}, { has: () => true, get: () => ({ __addLocaleData: take, __addTZData: take }) });`,
-    context,
-  );
-  runInContext(readFileSync(file, "utf8"), context);
-  return context.got;
-}
-const localeData = (name, locale) => registered(join(packages, `intl-${name}/locale-data/${locale}.js`)).data;
+const writeJSON = (path, value) => writeFileSync(join(DATA, path), `${JSON.stringify(value)}\n`);
 const table = async (path, name) => (await import(pathToFileURL(join(generated, path)).href))[name ?? "default"];
 
-/** The names of a time zone once, however many zones share them. */
-function shareZoneNames({ timeZoneName, ...rest }) {
-  const sets = [];
-  const indices = new Map();
-  const zones = {};
-  for (const [zone, names] of Object.entries(timeZoneName)) {
-    const text = JSON.stringify(names);
-    if (!indices.has(text)) indices.set(text, sets.push(names) - 1);
-    zones[zone] = indices.get(text);
-  }
-  return { ...rest, timeZoneName: zones, timeZoneNameSets: sets };
-}
-
-const timeSeparators = await table("cldr.number/time-separators.js", "TIME_SEPARATORS");
-/** The numbering systems of a locale and what it writes between hours and minutes, where that is no colon. */
-function durationData(locale) {
-  const { nu } = localeData("numberformat", locale);
-  const { separator } = timeSeparators.localeData[locale] ?? {};
-  return { nu, separator: { default: timeSeparators.default, ...separator } };
-}
-
-/** What a locale writes before the fraction of a second, by numbering system: `latn` and those that differ. */
-function decimals(locale) {
-  const { nu, symbols } = localeData("numberformat", locale).numbers;
-  const latn = (symbols.latn ?? symbols[nu[0]]).decimal;
-  const others = Object.entries(symbols).filter(([, { decimal }]) => decimal !== latn);
-  return { latn, ...Object.fromEntries(others.map(([system, { decimal }]) => [system, decimal])) };
-}
-
 const collationRoot = await import(pathToFileURL(join(generated, "cldr.collation/root.js")).href);
-const collationLocales = await table("cldr.collation/locale-data.js", "collationLocaleData");
 const collationRules = await table("cldr.collation/tailoring.js", "collationTailorings");
-/** The collations of `locale` that the library has: the ideographs and the emoji of the rest take 600 KB and 80 KB. */
-const packCollations = (locale) =>
-  Object.fromEntries(
-    Object.entries(collationRules[locale] ?? {})
-      .filter(([name]) => !/emoji|unihan|pinyin|stroke|zhuyin/.test(name))
-      .map(([name, { rules }]) => [name, packRules(rules)]),
-  );
-function collatorData(locale) {
-  const { co, ...data } = collationLocales[locale];
-  return { co: [null, ...co.filter((name) => name !== "default" && name !== "emoji")], ...data };
-}
-
 writeJSON("collation-root.json", packRoot(collationRoot));
 writeJSON("combining-classes.json", packClasses(collationRoot));
 writeJSON("decompositions.json", packDecompositions(collationRoot));
@@ -83,27 +23,12 @@ writeJSON(
   "decimal-digit-zeros.json",
   collationRoot.decimalDigitZeros.toSorted((a, b) => a - b),
 );
-writeJSON("collation-rules.json", packCollations("root"));
-
-for (const locale of LOCALES) {
-  writeJSON(`${locale}/collator.json`, collatorData(locale));
-  for (const name of ["listformat", "relativetimeformat", "displaynames", "numberformat"])
-    writeJSON(`${locale}/${name}.json`, localeData(name, locale));
-  // A space before AM and PM, as the engines have it: programs did not expect the narrow one of CLDR.
-  const dates = JSON.stringify({
-    ...shareZoneNames(localeData("datetimeformat", locale)),
-    decimal: decimals(locale),
-  }).replaceAll("\u202f", " ");
-  write(`${locale}/datetimeformat.json`, `${dates}\n`);
-  writeJSON(`${locale}/durationformat.json`, durationData(locale));
-  const { fn, ...plurals } = localeData("pluralrules", locale);
-  writeJSON(`${locale}/pluralrules.json`, plurals);
-  write(`${locale}/plural-rule.js`, `export const pluralRule = ${fn};\n`);
-}
+const { eor, search } = collationRules.root;
+writeJSON("collation-rules.json", { search: packRules(search.rules), eor: packRules(eor.rules) });
 
 /** The long lists of Intl.supportedValuesOf: the currencies with a name, and the zones with those of a fixed offset. */
 async function writeSupportedLists() {
-  const names = localeData("displaynames", "en").types.currency.long;
+  const names = localeData(packages, "displaynames", "en").types.currency.long;
   const currencies = (await table("cldr.supported-values/currencies.js", "currencies")).filter((code) => names[code]);
   const zones = await table("cldr.supported-values/timezones.js", "timezones");
   const fixed = [...Array(26).keys()].map((index) => `Etc/GMT${index < 12 ? `+${index + 1}` : `-${index - 11}`}`);

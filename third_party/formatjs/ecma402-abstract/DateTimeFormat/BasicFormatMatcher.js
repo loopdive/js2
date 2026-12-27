@@ -1,5 +1,5 @@
 import { arrayIndexOf, mathMin, mathMax } from "#packages/ecma262-abstract/intrinsics.js";
-import { availableFormatHourCycle, getDateTimePatternFields } from "#packages/ecma402-abstract/DateTimeFormat/skeleton.js";
+import { availableFormatHourCycle, completeFormat, getDateTimePatternFields } from "#packages/ecma402-abstract/DateTimeFormat/skeleton.js";
 import { invariant } from "#packages/ecma402-abstract/utils.js";
 import { DATE_TIME_PROPS, additionPenalty, removalPenalty, longMorePenalty, shortMorePenalty, shortLessPenalty, longLessPenalty, offsetPenalty } from "#packages/ecma402-abstract/DateTimeFormat/utils.js";
 const formatListIsArray = Array.isArray;
@@ -106,6 +106,7 @@ export function BasicFormatMatcher(options, formats, supplementalFormat) {
 			bestFormat = format;
 		}
 	}
+	bestFormat = completeFormat(bestFormat);
 	// ECMA-402 §11.5.2 step 11 returns a private format record.
 	return {
 		__proto__: null,

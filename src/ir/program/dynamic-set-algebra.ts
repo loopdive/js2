@@ -16,8 +16,9 @@ import { entryOf, forEachEntry } from "./dynamic-collection-entries.js";
 import { readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { forEachIteratorValue, iteratorFromMethod, recordOf, requireObject } from "./dynamic-iterator-protocol.js";
 import { truncatedNumber } from "./dynamic-number-steps.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, getNamed, operand, rangeError, realmCall, typeError } from "./dynamic-realm-calls.js";
+import { callbackCall, operand, rangeError, realmCall, typeError } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -48,10 +49,10 @@ const SET_SELECTOR = KEYED_COLLECTIONS.findIndex(({ name }) => name === "Set");
 /** GetSetRecord (§24.2.1.2) of `value`: `size` as an integer or infinity, then the methods `has` and `keys`. */
 function setRecord(b: ObjectStaticBuilders, instr: IrInstr, what: string, value: IrValueId) {
   const [object, rawSize, size, ordered, zero, valid] = Array.from({ length: 6 }, b.fresh);
-  const readSize = getNamed(b, object, "size", rawSize);
+  const readSize = getNamedOf(b, object, "size", rawSize);
   const method = (name: "has" | "keys") => {
     const found = b.fresh();
-    const read = getNamed(b, object, name, found);
+    const read = getNamedOf(b, object, name, found);
     const callable = b.callable(instr, found);
     const refusal = typeError({ ...b, carrier: CARRIER }, `${what}: '${name}' of the other set is not a function`);
     return { found, instrs: [...read.instrs, read.get, ...callable.instrs, statementIf(callable.cond, [], refusal)] };

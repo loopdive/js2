@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9437) `js2 --keep-warm`: programs compiled by a process in the background run as if this one had compiled them.
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { deserialize, serialize } from "node:v8";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { type RunRequest, runProgram } from "../src/run/run-program.js";
+import { type Build, type RunRequest, runProgram } from "../src/run/run-program.js";
 import { buildOnWarmCompiler } from "../src/run/warm-compiler.js";
 
 const IDLE_MS = 10_000;
@@ -74,5 +77,33 @@ describe("#9437 a compiler in the background", { timeout: 120_000 }, () => {
     await expect.poll(() => alive(killed!)).toBe(false);
     expect(await warm(`console.log("b");`)).toEqual({ out: "b\n", err: "", code: 0 });
     expect(compilers()).not.toContain(killed);
+  });
+
+  it("(#9815) sends every answer to its end before it stops for its memory", async () => {
+    const folder = mkdtempSync(join(directory, "full-"));
+    const file = join(folder, "large.js");
+    // Its answer is larger than what a socket takes without a reader.
+    writeFileSync(file, `console.log("${Array.from({ length: 60_000 }, (_, n) => n).join(" ")}");`);
+    const { pid, stdout } = spawn(process.execPath, [...SERVE, "1", folder], { stdio: ["ignore", "pipe", "inherit"] });
+    await new Promise((listens) => stdout.once("data", listens));
+    const busy = join(folder, `${pid}.busy`);
+    const idle = join(folder, `${pid}.idle`);
+    const isIdle = () => readdirSync(folder).includes(basename(idle));
+    /** Asks for a build and leaves the answer unread. */
+    const call = async (): Promise<Socket> => {
+      const socket = connect({ path: busy, allowHalfOpen: true });
+      socket.end(serialize({ directory: folder, file, module: false, prefer: "quick-build" }));
+      await expect.poll(isIdle, { timeout: 60_000 }).toBe(true);
+      return socket;
+    };
+    const answerOf = async (socket: Socket) =>
+      deserialize(Buffer.concat(await Array.fromAsync(socket as AsyncIterable<Buffer>))) as Build;
+
+    const first = await call();
+    renameSync(idle, busy);
+    const second = await call();
+    for (const socket of [first, second])
+      expect(await answerOf(socket)).toMatchObject({ binary: expect.any(Uint8Array) });
+    await expect.poll(() => alive(pid!)).toBe(false);
   });
 });

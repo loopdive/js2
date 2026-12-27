@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "./shared/contracts/webgpu-kernels-abi.js";
 import { JS_STRING_COPIES, JS_STRING_MODULE } from "./shared/contracts/text-copy-abi.js";
 import type { ImportDescriptor, ImportIntent } from "./index.js";
 import type { WasmModule } from "./ir/types.js";
@@ -366,6 +367,8 @@ function classifyIntrinsicHostImport(descriptor: ImportDescriptor, environment?:
       );
     case "page_exchange":
       return policy("platform-capability", "page", 9168, false, "explicit embedder page capability");
+    case "random_bits":
+      return policy("platform-capability", "randomness", 9387, false, "explicit embedder source of secure random bits");
     case "declared_global":
       // (#6890) `global_console` is the console capability read as a VALUE.
       return intent.name === "console"
@@ -422,6 +425,10 @@ function classifyNonEnvImport(module: string, name: string, linkedNamespaces: Re
   }
   if (module === "wasi_snapshot_preview1" || module.startsWith("node:")) {
     return policy("platform-capability", module, 4398, false, "declared platform/provider ABI");
+  }
+  if (module === WEBGPU_KERNEL_HOST) {
+    const family = EMBEDDER_WEBGPU_KERNELS.capabilityId;
+    return policy("platform-capability", family, 9883, false, "explicit embedder graphics processor for kernels");
   }
   if (linkedNamespaces.has(module)) {
     return policy(

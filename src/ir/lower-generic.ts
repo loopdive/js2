@@ -54,7 +54,7 @@ import {
 } from "./lowering/string-builder.js";
 import type { TypeConverter } from "./backend/contract.js";
 import { type IrBackendKind, verifyIrBackendLegality } from "./backend/legality.js";
-import type { IrVecLowering } from "./backend/handles.js";
+import type { IrVecLayout } from "./backend/handles.js";
 import { type WasmInt32CoercionScratch } from "./backend/wasm-int32-coercion.js";
 import { type WasmMathMinMaxScratch } from "./backend/wasm-math-minmax.js";
 import { emittedCount, placeEmitted } from "./lowering/instruction-positions.js";
@@ -109,7 +109,8 @@ import { emitIntrinsicInstr } from "./lowering/intrinsic-instructions.js";
 import { emitObjectInstr } from "./lowering/object-instructions.js";
 import { lowerIrTypeToValType } from "./lowering/value-types.js";
 import { emitBufferInstr } from "./lowering/buffer-instructions.js";
-import { emitVecInstr } from "./lowering/vec-instructions.js";
+import { emitMemoryInstr } from "./lowering/memory-instructions.js";
+import { bareArrayLowering, emitVecInstr } from "./lowering/vec-instructions.js";
 
 /**
  * Validate the one semantic-to-physical parameter exception currently owned by
@@ -181,7 +182,10 @@ export function projectIrFunctionSignatureWithConverter<S, Slot>(
 
 /** A type whose Wasm carrier only the resolver knows, so a null of it is lowered on that carrier. */
 const hasResolvedCarrier = (type: IrType): boolean =>
-  type.kind === "vec" || type.kind === "dynamic" || (type.kind === "val" && type.typeRef !== undefined);
+  type.kind === "vec" ||
+  type.kind === "string" ||
+  type.kind === "dynamic" ||
+  (type.kind === "val" && type.typeRef !== undefined);
 
 /** The local of a slot. A reference slot names its type (`typeRef`), whose index is known only now. */
 function slotTypes(
@@ -783,7 +787,7 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   };
 
-  const resolveVecType = (type: IrType, alloc?: AllocSiteId): IrVecLowering | null => {
+  const resolveVecType = (type: IrType, alloc?: AllocSiteId): IrVecLayout | null => {
     if (type.kind === "vec") {
       const elementValType = lowerIrTypeToValType(type.elementType, resolver, func.name);
       if (type.layout) {
@@ -804,20 +808,7 @@ export function lowerIrFunctionBody<S, Slot>(
       return resolver.resolveVecForElement?.(elementValType, alloc) ?? null;
     }
     const valType = asVal(type);
-    return valType ? (resolver.resolveVec?.(valType) ?? null) : null;
-  };
-
-  // #3733 — best-effort constant-value peek, same defensive shape as
-  // `tryTypeOf`. Used by the `js.bitor`/`js.bitxor` zero-operand fast path
-  // below to recognise the `x | 0` / `x ^ 0` ToInt32-coercion idiom without
-  // requiring the operand to already be i32-typed in IR (an untyped `number`
-  // literal like the `0` in `s = (s + i) | 0` lowers as f64, so the existing
-  // "both already i32" fast path above doesn't catch it).
-  const tryConstOf = (v: IrValueId): number | null => {
-    const d = defBy.get(v);
-    if (!d || d.kind !== "const") return null;
-    const c = d.value;
-    return c.kind === "i32" || c.kind === "f64" ? c.value : null;
+    return valType ? (resolver.resolveVec?.(valType) ?? null) : bareArrayLowering(type, resolver, func.name);
   };
 
   // --- emission -----------------------------------------------------------
@@ -956,6 +947,11 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   };
 
+  const emitRuntimeCall = (name: string, argument: IrValueId, out: S): void => {
+    const funcIdx = resolver.resolveFunc(irRuntimeFuncRef(name));
+    emitValue(argument, out);
+    emitter.pushRaw(out, { op: "call", funcIdx });
+  };
   const emitValue = (v: IrValueId, out: S): void => {
     // #1584 (a0-tail): local.get/tee ARE trait primitives (Phase-1, realized by
     // both NeutralEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
@@ -1048,6 +1044,7 @@ export function lowerIrFunctionBody<S, Slot>(
       case "object.new":
       case "object.get":
       case "object.set":
+      case "object.temporary":
       case "fnctor.new":
       case "fnctor.get":
       case "class.new":
@@ -1095,11 +1092,10 @@ export function lowerIrFunctionBody<S, Slot>(
         emitIfInstr(instr, bodyContext, out);
         return;
       // The AST lowerer already coerced the operand to the function result.
-      case "early.return": {
+      case "early.return":
         if (instr.value !== null) emitValue(instr.value, out);
         emitReturnExit(instr.value !== null, out);
         return;
-      }
       case "raw.wasm":
         for (const op of instr.ops) emitter.pushRaw(out, op);
         return;
@@ -1153,18 +1149,15 @@ export function lowerIrFunctionBody<S, Slot>(
       case "refcell.set":
         emitClosureInstr(instr, bodyContext, out);
         return;
-      // Slice 6 (#1169e): slot / vec / for-of ops.
-      case "slot.read": {
+      case "slot.read":
         if (stringBuilderCx && tryEmitStringBuilderRead(instr.slotIndex, stringBuilderCx, out)) return;
         emitter.emitLocalGet(slotWasmIdx(instr.slotIndex), out);
         return;
-      }
-      case "slot.write": {
+      case "slot.write":
         if (stringBuilderCx && tryEmitStringBuilderWrite(instr.slotIndex, instr.value, stringBuilderCx, out)) return;
         emitValue(instr.value, out);
         emitter.emitLocalSet(slotWasmIdx(instr.slotIndex), out);
         return;
-      }
       case "vec.len":
       case "vec.get":
       case "vec.set":
@@ -1172,9 +1165,19 @@ export function lowerIrFunctionBody<S, Slot>(
       case "vec.new_fixed":
         emitVecInstr(instr, bodyContext, out);
         return;
+      case "buffer.value":
       case "buffer.get":
       case "buffer.set":
+      case "buffer.fill":
+      case "buffer.copy":
+      case "buffer.matches":
         emitBufferInstr(instr, bodyContext, out);
+        return;
+      case "memory.load":
+      case "memory.store":
+      case "memory.bulk":
+      case "memory.grow":
+        emitMemoryInstr(instr, bodyContext, out);
         return;
       case "gen.push":
       case "gen.epilogue":
@@ -1185,34 +1188,20 @@ export function lowerIrFunctionBody<S, Slot>(
       case "forof.vec":
         emitForOfVecInstr(instr, bodyContext, out);
         return;
-      case "iter.new": {
-        const fnName = instr.async ? "__async_iterator" : "__iterator";
-        const funcIdx = resolver.resolveFunc(irRuntimeFuncRef(fnName));
-        emitValue(instr.iterable, out);
-        emitter.pushRaw(out, { op: "call", funcIdx });
+      case "iter.new":
+        emitRuntimeCall(instr.async ? "__async_iterator" : "__iterator", instr.iterable, out);
         return;
-      }
       case "iter.next":
       case "iter.done":
-      case "iter.value": {
-        // #1620 v2: __iterator_next now returns multi-value (i32 done, externref
-        // value) and the separate __iterator_done / __iterator_value imports are
-        // gone. These standalone single-result instrs assumed a stored result
-        // object read by separate done/value calls — that model no longer exists.
-        // Only `forof.iter` (which consumes the multi-value directly) is emitted
-        // by the frontend; these are unreachable scaffolding. Fail loudly rather
-        // than resolve a removed import if a future caller emits them.
+      case "iter.value":
+        // #1620 v2: `__iterator_next` answers both at once, and only `forof.iter`, which takes both, is emitted.
         throw new Error(
           `IR lowering: '${instr.kind}' is no longer supported — __iterator_next ` +
             `returns multi-value (done, value); use forof.iter instead (#1620 v2)`,
         );
-      }
-      case "iter.return": {
-        const funcIdx = resolver.resolveFunc(irRuntimeFuncRef("__iterator_return"));
-        emitValue(instr.iter, out);
-        emitter.pushRaw(out, { op: "call", funcIdx });
+      case "iter.return":
+        emitRuntimeCall("__iterator_return", instr.iter, out);
         return;
-      }
       case "forof.iter":
         emitForOfIterInstr(instr, bodyContext, out);
         return;
@@ -1312,7 +1301,7 @@ export function lowerIrFunctionBody<S, Slot>(
     coerceToF64ForBitwise,
     typeOf,
     tryTypeOf,
-    tryConstOf,
+    definitionOf: (value) => defBy.get(value),
     resolveVecType,
     slotWasmIdx,
     requireInstrSink,

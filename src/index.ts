@@ -104,9 +104,7 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
-  | { type: "page_exchange" }
-  | { type: "monotonic_now" }
-  | { type: "wake_after" }
+  | { type: "page_exchange" | "random_bits" | "monotonic_now" | "wake_after" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -287,15 +285,19 @@ export type { IrModuleBindingRefusal, IrModuleBindingRefusalArm } from "./ir/mod
 export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
 import type { IrObservedOutcome } from "./ir/outcomes.js";
-import type { BuildPreference } from "./shared/contracts/build-preference.js";
+import type { BuildPreference, LaneWidth } from "./shared/contracts/build-preference.js";
 
 /**
  * The output of a `compile*` call: the compiled Wasm binary plus the artifacts
  * and metadata needed to instantiate, type, and debug it.
  */
 export interface CompileResult {
+  /** Optional Wasm companion. Instantiate the pair with instantiateLinkedProject. */
+  regExpModule?: Uint8Array;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
+  /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
+  linear?: CompileResult;
   /** WAT text representation (debug) */
   wat: string;
   /** TypeScript declaration file for exports and imports */
@@ -509,6 +511,11 @@ export type { WasmBranchProfile } from "./emit/branch-hints.js";
 export interface CompileOptions extends PreparedProfileOptions {
   /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
   environment?: "wasi";
+  /**
+   * (#9529) The host of an IR command answers the calls of `navigator.gpu`, as wgpu-native does for a native program.
+   * (#9883) A Python program finds `torch.accelerator`, and asks its embedder for `webgpu-kernels` if it uses that.
+   */
+  webgpu?: boolean;
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**
@@ -547,6 +554,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
+  /**
+   * (#9824) Compile for linear memory as well: {@link CompileResult.linear}. The two share all work up to the target's
+   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript. Only on the
+   * IR path, with target "standalone".
+   */
+  besideLinear?: boolean;
   /**
    * (#8980) Which compiler to use. `false` is the legacy one, anything else the IR path (#9177). What a program needs and
    * the IR path lacks, such as WIT or the page's `document`, is an error that names it. With `true` only an
@@ -855,6 +868,16 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  conversion to a string then answer `function () { [native code] }` for every function (§20.2.3.5 allows it).
    *  Default false: a module keeps the texts wherever it holds code that can read one. Prepared programs only. */
   omitFunctionSource?: boolean;
+  /** (#9190) `object[key]` finds only what the program stored: with a key that the source does not spell, never
+   *  `__proto__`, `constructor`, `prototype` or a member of a built-in, but `undefined`. A store under such a key makes
+   *  an ordinary property, `"__proto__"` included. So data cannot reach what all code of the program shares. A program
+   *  that picks a built-in by name (`Math[name]`, `list[method]()`) stops working. IR path only. Default false. */
+  guardKeys?: boolean;
+  /** (#9262) Freeze the built-ins before the program's own code runs: no code can change what all code shares, such as
+   *  `Array.prototype`, `Object.prototype`, `Math` or `Promise`. A write fails as on any frozen object, but an object may
+   *  still have its own `toString`. A program that extends a built-in (a polyfill) stops working. New globals can be
+   *  added. IR path only. Default false. */
+  freezeBuiltIns?: boolean;
   /** Test-only: emit `__test_str_from_externref` and `__test_str_to_externref`
    *  exports so test code can pass JS strings to/from native-string params (#1187).
    *  Has no effect unless `nativeStrings` is also true. Production builds should
@@ -918,6 +941,11 @@ export interface CompileOptions extends PreparedProfileOptions {
   abi?: "default" | "c";
   /** Enable hardened mode: reject eval, Function constructor, with, __proto__ at compile time */
   hardened?: boolean;
+  /**
+   * (#9870) Report the type errors of TypeScript files, as `tsc` does; one that the compiler grades as an error stops the
+   * compile. Without it a type is a hint, and a wrong one behaves as in JavaScript. The legacy compiler always checks.
+   */
+  checkTypes?: boolean;
   /** Skip semantic diagnostics for faster compilation (checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
   /**
@@ -945,6 +973,18 @@ export interface CompileOptions extends PreparedProfileOptions {
    * once. Both turn `optimize` on, unless that is `false`. (#9354) `"quick-build"` runs no optimizer. None changes a result.
    */
   prefer?: BuildPreference;
+  /**
+   * (#8495) How wide the vectors are in which independent iterations of a loop run side by side (default: 128 bits, as
+   * Wasm has them, where the target is linear memory). `"open"` leaves the loops as they are for a compiler behind this
+   * one, whose vectors may be wider; `js2 --native` chooses it. Neither changes a result.
+   */
+  laneWidth?: LaneWidth;
+  /**
+   * (#9566) On the IR path with target `linear`: let several threads run the iterations of long loops that are independent
+   * (default: false). They help once the host has lent them, with `startHelpers` from `@loopdive/js2/threads`; without
+   * them the program runs alone. The module then has a shared memory, which its engine has to support. No result changes.
+   */
+  threads?: boolean;
   /**
    * Experimental: route a narrow set of functions through the middle-end IR
    * (see `src/ir/`). Defaults to **on** since #1131 (the driver passes
@@ -1127,9 +1167,9 @@ export interface CompileOptions extends PreparedProfileOptions {
    *                       #2698 slice; here `deno` routes through the same
    *                       node-emulation/no-DOM ambient surface as `node`.)
    *
-   * `undefined` (unset) preserves today's behaviour exactly: the DOM ambient
-   * surface is loaded and `emulateNode` is driven solely by its own option /
-   * `node:`-import auto-detection. Type-level only; does not change emitted wasm.
+   * `undefined` (unset): the DOM ambient surface is loaded and `emulateNode` is
+   * driven solely by its own option / `node:`-import auto-detection. Type-level
+   * only, but `"node"` on the IR path brings Node's `Buffer` and `process` (#9816).
    *
    * Precedence vs the backend `target` (e.g. `--target wasi`): the host surface
    * and the backend are independent. When this is unset, a `wasi`/`standalone`
@@ -1239,13 +1279,12 @@ import { failResult } from "./compiler/output.js";
 import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { printConsoleOutput } from "./runtime/console-output.js";
-import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
 import { refusedOnDirectPath } from "./compiler/python-modules.js";
-import { usesIrPath } from "./ir-option/default-path.js";
+import { guardOf, usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
-import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
+import { instantiateLinkedProviders, instantiateLinkedConsumer } from "./linked-provider-runtime.js";
 
 /**
  * Compile TypeScript source to Wasm GC binary.
@@ -1276,7 +1315,9 @@ async function onChosenPath(
 ): Promise<CompileResult> {
   if (!usesIrPath(options)) return withImportObject(refusedOnDirectPath(program.files) ?? (await direct()));
   const { compileOnIrPath } = await import("./ir-option/compile.js"); // The direct path needs nothing of it.
-  return withImportObject(await compileOnIrPath(program, options ?? {}));
+  const result = await compileOnIrPath(program, options ?? {});
+  if (result.linear) withImportObject(result.linear);
+  return withImportObject(result);
 }
 
 /**
@@ -1363,13 +1404,7 @@ export async function instantiateLinkedProject(
   if (!result.success)
     throw new Error(`Cannot instantiate a failed compile: ${result.errors.map((e) => e.message).join("; ")}`);
   const rootImports: WebAssembly.Imports = imports ? { ...imports } : buildHostImportObject(result);
-  const providerExports = instantiateLinkedProviders(result.linkedModules ?? [], rootImports);
-  const instance = new WebAssembly.Instance(
-    new WebAssembly.Module(result.binary as unknown as BufferSource),
-    rootImports,
-  );
-  wireCompiledInstance(rootImports, instance, providerExports.size > 0);
-  return { instance, providers: providerExports };
+  return instantiateLinkedConsumer(result, rootImports);
 }
 
 /**
@@ -1418,6 +1453,8 @@ export async function compileToWat(source: string): Promise<string> {
  * suitable for use with a Wasm linker.
  */
 export function compileToObject(source: string, options?: CompileOptions) {
+  const guard = guardOf(options);
+  if (guard) throw new Error(`compileToObject does not support the option '${guard}'`);
   return compileToObjectSource(source, options);
 }
 
@@ -1519,8 +1556,10 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 } {
   const service = new IncrementalLanguageService();
   let projectService: IncrementalProjectLanguageService | undefined;
+  const isGuarded = (options?: CompileOptions) => guardOf({ ...defaultOptions, ...options }) !== undefined;
   return {
     compile(source: string, options?: CompileOptions): Promise<CompileResult> {
+      if (isGuarded(options)) return compile(source, { ...defaultOptions, ...options });
       return compileSource(
         source,
         withIrCompileRoute({ ...defaultOptions, ...options }, "incremental.compile"),
@@ -1532,6 +1571,7 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
       entryFile: string,
       options?: CompileOptions,
     ): Promise<CompileResult> {
+      if (isGuarded(options)) return compileMulti(files, entryFile, { ...defaultOptions, ...options });
       projectService ??= new IncrementalProjectLanguageService();
       return withImportObject(
         await compileMultiSource(

@@ -20,6 +20,7 @@
  * literal (`let [a, b] = [1, 2]`); what it takes out of anything else counts as the dynamic value.
  */
 import { ts } from "../../ts-api.js";
+import type { JsTag } from "../../checker/oracle.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
@@ -38,6 +39,8 @@ export interface SourceDynamicLocals {
   readonly carries: (declaration: LocalDeclaration) => boolean;
   /** from-ast widens the local, which then carries. */
   readonly widened: (declaration: LocalDeclaration) => boolean;
+  /** (#9382) A store may be of another type than `first`, the type the initializer turned out to have. */
+  readonly storesOther: (declaration: LocalDeclaration, first: JsTag) => boolean;
 }
 
 /**
@@ -64,7 +67,7 @@ export function sourceDynamicLocals(
   solved: FixpointQuestions,
   initialCarries: (initializer: ts.Expression) => boolean,
   storeCarries: (write: IdentifierWrite) => boolean,
-  storeRetypes: (initializer: ts.Expression, write: IdentifierWrite) => boolean,
+  storeRetypes: (first: ts.Expression | JsTag, write: IdentifierWrite) => boolean,
 ): SourceDynamicLocals {
   // The stores other than the declaration's own. A `const` has none that land (each throws).
   const laterStores = (declaration: LocalDeclaration): readonly IdentifierWrite[] | undefined => {
@@ -104,6 +107,7 @@ export function sourceDynamicLocals(
   return {
     carries: (declaration) => isUnannotated(declaration) && mayCarry(declaration),
     widened: (declaration) => isUnannotated(declaration) && widens(declaration),
+    storesOther: (declaration, first) => laterStores(declaration)?.some((write) => storeRetypes(first, write)) ?? true,
   };
 }
 

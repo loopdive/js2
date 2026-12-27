@@ -53,6 +53,13 @@ export function forEachOwnScopeUse<T>(
   return undefined;
 }
 
+/** Whether `node` asks how its function was called: `this`, `super`, `new.target` or `arguments`. */
+export const isOfTheCall = (node: ts.Node): boolean =>
+  ts.isMetaProperty(node) ||
+  node.kind === ts.SyntaxKind.ThisKeyword ||
+  node.kind === ts.SyntaxKind.SuperKeyword ||
+  (ts.isIdentifier(node) && node.text === "arguments");
+
 const isThisUse = (node: ts.Node): boolean => node.kind === ts.SyntaxKind.ThisKeyword || isDirectEvalCall(node);
 
 /**
@@ -182,10 +189,11 @@ function isStaticMemberObject(use: ts.Expression, globalAliases: ReadonlySet<str
   );
 }
 
-/** Whether any call-time parameter initializer reads this function's receiver. */
+/** Whether the call-time code of a parameter, its default or (#9666) its pattern, reads this function's receiver. */
 export function parametersReferenceOwnThis(parameters: readonly ts.ParameterDeclaration[]): boolean {
-  return parameters.some((parameter) =>
-    parameter.initializer === undefined ? false : bodyReferencesOwnThis(parameter.initializer),
+  return parameters.some(
+    ({ name, initializer }) =>
+      bodyReferencesOwnThis(name) || (initializer !== undefined && bodyReferencesOwnThis(initializer)),
   );
 }
 

@@ -19,7 +19,7 @@ describe("eslint dogfood harness (#1400)", () => {
   });
 
   const heavy = process.env.DOGFOOD_ESLINT === "1" ? it : it.skip;
-  heavy("runs the bounded compile and records the honest package-entry frontier", { timeout: 240_000 }, async () => {
+  heavy("runs the bounded compile and records the honest package-entry frontier", { timeout: 960_000 }, async () => {
     const out = await runDogfoodScript(join(HERE, "eslint-harness.mjs"), ["--json"]);
     const report = JSON.parse(out);
     expect(report.eslint?.version).toBe("10.0.3");

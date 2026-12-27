@@ -3,7 +3,7 @@
 export function area(width: number, height: number): number { //| area(): from TypeScript, the file shows it too
                                                       //| width: annotated, not proven
                                                       //| height: annotated, not proven
-  const size: number = width * height;                //| size: from TypeScript, the file shows it too
+  const size: number = width * height;
   return size;
 }
 
@@ -29,6 +29,4 @@ let total: number = 0;                                //| total: from TypeScript
 for (let i: number = 0; i < 3; i++) total += area(i, 2);
 const cell: number | string = parse("-");             //| cell: one of these, held as any
 const twice: Function = (n: number): number => n * 2; //| twice: known, but held as any
-                                                      //| twice(): known, but held as any
-                                                      //| n: known, but held as any
 console.log(pad("a", 3), cell, twice(4), limitOf({ limit: 1 }, 2), total);

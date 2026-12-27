@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../program/native-string-value-demands.js";
 import type { PhysicalSetupPlan } from "./program-physical-plan.js";
 import type { NativeInvocationRequirements } from "../program/native-invocation-requirements.js";
 import type { NativeRealmRequirements } from "../program/native-realm-requirements.js";
@@ -43,6 +44,7 @@ import { lowerIrFunctionBody } from "../lower-generic.js";
 import { wasmValueTypeConverter } from "../backend/wasm-lowering.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { NeutralEmitter } from "../backend/neutral-emitter.js";
+import { LOOP_PASSES_ROLE } from "../analysis/loop-passes.js";
 import type { NativeBuiltinFunctionRequestIssuer } from "../../backend/wasmgc/resources/native-builtin-function-requests.js";
 
 export interface NativeSourceClosureEmission {
@@ -243,6 +245,7 @@ export function fillPreparedPrimaryUnit(
       })),
     ),
     body: lowered.body,
+    ...(fn.role === LOOP_PASSES_ROLE && { runsLoopPasses: true }),
   });
   if (association) owner!.completed.add(fn.unitId);
 }
@@ -270,7 +273,7 @@ export function bindRealmReads(
 ): (call: IrInstrCall) => readonly NeutralInstr[] | undefined {
   const reads = new Map<IrInstrCall, readonly NeutralInstr[]>();
   for (const { occurrence, selector } of plan?.constantRealmReads ?? []) {
-    const call = realm?.access.demands.occurrences[occurrence]?.instruction;
+    const call = realm && occurrenceAt(realm.access.demands, occurrence)?.instruction;
     if (call?.kind !== "call") {
       throw new PreparedIrProgramInvariantError(
         "emission-failed",

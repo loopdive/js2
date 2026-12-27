@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -124,7 +125,7 @@ describe("source-produced method and apply execution through the native consumer
         const sourceRequirements = planNativeSourceClosureRequirements(program, program.runtime[0]!);
         expect(sourceRequirements).toBeDefined();
         const allocationViews = sourceRequirements!.allocations.map((row) => {
-          const occurrence = sourceRequirements!.demands.occurrences[row.occurrence]!;
+          const occurrence = occurrenceAt(sourceRequirements!.demands, row.occurrence)!;
           const buffer = sourceRequirements!.demands.buffers[occurrence.bufferIndex]!;
           expect(buffer.ownerUnitId).toBe(row.ownerUnitId);
           expect(buffer.instructions[occurrence.instructionIndex]).toBe(occurrence.instruction);

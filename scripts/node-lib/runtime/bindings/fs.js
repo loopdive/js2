@@ -1,16 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// Node's file system calls (`src/node_file.cc`) on the files that a program without a system has (`fs/files.js`).
+// Node's file system calls (`src/node_file.cc`) on the files that a program without a system has (`fs/files.js`), or on
+// those of its WASI host (`wasi/bindings/fs/files.js`).
 const files = requireBuiltin.library.internalBinding("fs/files");
+const nodes = requireBuiltin.library.internalBinding("fs/nodes");
 const { FSReqCallback, kUsePromises, systemError, answer, encoded, listDirectory } =
   requireBuiltin.library.internalBinding("fs/answers");
-const { O_WRONLY, O_CREAT, O_EXCL, COPYFILE_EXCL, COPYFILE_FICLONE_FORCE } =
+const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, COPYFILE_EXCL, COPYFILE_FICLONE_FORCE } =
   requireBuiltin.library.internalBinding("constants").fs;
 const binding = module.exports;
 const STATS_FIELDS = 18;
 const STATFS_FIELDS = 8;
-const TMPFS_MAGIC = 0x01021994;
-const { BLOCK_SIZE } = files;
+const { BLOCK_SIZE } = nodes;
 
 Object.assign(binding, { FSReqCallback, kUsePromises });
 // Most programs watch no file.
@@ -23,6 +24,30 @@ Object.defineProperty(binding, "StatWatcher", {
 function define(pathCount, operations, syscalls = {}) {
   for (const [name, work] of Object.entries(operations))
     binding[name] = (...args) => answer(args, syscalls[name] ?? name, args.slice(0, pathCount), () => work(...args));
+}
+
+function refuseDirectory(node) {
+  if (nodes.isDirectory(node)) nodes.refuse("EISDIR");
+  return node;
+}
+
+function withDescriptor(descriptor, work) {
+  try {
+    return work(descriptor);
+  } finally {
+    files.close(descriptor);
+  }
+}
+
+const COPY_SIZE = 1 << 16;
+/** Makes the file `copy` what `source` is, unless they are the same one. */
+function copyBytes(source, copy) {
+  const [from, to] = [files.statOf(source), files.statOf(copy)];
+  if (from.number === to.number && from.device === to.device) return;
+  files.truncate(copy, 0);
+  const part = new Uint8Array(COPY_SIZE);
+  for (let size = files.read(source, part); size > 0; size = files.read(source, part))
+    files.write(copy, part.subarray(0, size));
 }
 
 /** What `work` answers, or `undefined` where the path it is about leads nowhere. */
@@ -66,7 +91,8 @@ define(
     openFileHandle: (path, flags, mode) => new binding.FileHandle(files.open(path, flags, mode)),
     statfs(path, isBigint) {
       files.stat(path);
-      const fields = [TMPFS_MAGIC, BLOCK_SIZE, 0, 0, 0, 0, 0, BLOCK_SIZE];
+      if (files.systemType === undefined) nodes.refuse("ENOSYS");
+      const fields = [files.systemType, BLOCK_SIZE, 0, 0, 0, 0, 0, BLOCK_SIZE];
       return isBigint ? BigInt64Array.from(fields, BigInt) : Float64Array.from(fields);
     },
   },
@@ -80,33 +106,29 @@ define(
     link: files.link,
     symlink: files.symlink,
     copyFile(path, dest, mode) {
-      const source = files.stat(path);
-      if (files.typeOf(source) === files.directoryTypes.S_IFDIR) throw new files.Refusal("EISDIR");
-      if (mode & COPYFILE_FICLONE_FORCE) throw new files.Refusal("ENOTSUP");
-      const copy = files.open(dest, O_WRONLY | O_CREAT | (mode & COPYFILE_EXCL ? O_EXCL : 0), source.mode);
-      if (files.statOf(copy) !== source) {
-        files.truncate(copy, 0);
-        files.write(copy, source.bytes.subarray(0, source.size));
-      }
-      files.close(copy);
+      const { mode: permissions } = refuseDirectory(files.stat(path));
+      if (mode & COPYFILE_FICLONE_FORCE) nodes.refuse("ENOTSUP");
+      const isNew = mode & COPYFILE_EXCL ? O_EXCL : 0;
+      withDescriptor(files.open(path, O_RDONLY), (source) =>
+        withDescriptor(files.open(dest, O_WRONLY | O_CREAT | isNew, permissions), (copy) => copyBytes(source, copy)),
+      );
     },
   },
   { copyFile: "copyfile" },
 );
 
-const LARGEST_MODE = 7;
 /** Node's C++ refuses such an argument at once, also where the outcome comes later. */
-for (const [name, index] of [
-  ["access", 1],
-  ["copyFile", 2],
-]) {
+function limit(name, index, argument, largest, usual) {
   const operation = binding[name];
   binding[name] = (...args) => {
-    args[index] ??= 0;
-    requireBuiltin("internal/validators").validateInteger(args[index], "mode", 0, LARGEST_MODE);
+    if (usual !== undefined) args[index] ??= usual;
+    requireBuiltin("internal/validators").validateInteger(args[index], argument, 0, largest);
     return operation(...args);
   };
 }
+const LARGEST_MODE = 7;
+limit("access", 1, "mode", LARGEST_MODE, 0);
+limit("copyFile", 2, "mode", LARGEST_MODE, 0);
 
 binding.mkdtemp = (prefix, encoding, ...args) =>
   answer(args, "mkdtemp", [`${prefix}XXXXXX`], () => {
@@ -128,7 +150,7 @@ function isThere(path) {
 binding.existsSync = isThere;
 binding.internalModuleStat = (path) => {
   if (!isThere(path)) return systemError("ENOENT", "stat").errno;
-  return files.typeOf(files.stat(path)) === files.directoryTypes.S_IFDIR ? 1 : 0;
+  return nodes.isDirectory(files.stat(path)) ? 1 : 0;
 };
 binding.rmSync = (path) => answer([], "rm", [path], () => unlessMissing(() => files.remove(path)));
 
@@ -151,21 +173,22 @@ function onEach(operation, descriptor, buffers, position) {
   return total;
 }
 
-/** 0, 1 and 2 are open, but js2 has no operation for them here. */
+/** 0, 1 and 2 are open, but a program without a system has no operation for them. */
 const standardStreams = {};
 absent(standardStreams, ["operations on a standard stream"]);
 const onDescriptor =
   (work) =>
   (descriptor, ...args) =>
-    descriptor <= 2 ? standardStreams["operations on a standard stream"]() : work(descriptor, ...args);
+    descriptor <= 2 && !files.hasStandardStreams
+      ? standardStreams["operations on a standard stream"]()
+      : work(descriptor, ...args);
 
 const descriptorOperations = {
   close: files.close,
   fchmod: (descriptor, mode) => files.setMode(files.statOf(descriptor), mode),
   fchown: (descriptor, uid, gid) => files.setOwner(files.statOf(descriptor), uid, gid),
-  // Nothing waits to be written.
-  fdatasync: (descriptor) => void files.statOf(descriptor),
-  fsync: (descriptor) => void files.statOf(descriptor),
+  fdatasync: files.sync,
+  fsync: files.sync,
   fstat: (descriptor, isBigint) => files.statsOf(files.statOf(descriptor), isBigint),
   ftruncate: files.truncate,
   futimes: (descriptor, accessed, modified) => files.setTimes(files.statOf(descriptor), accessed, modified),
@@ -186,6 +209,9 @@ define(0, descriptorOperations, {
   writeBuffers: "write",
   writeString: "write",
 });
+
+const LARGEST_DESCRIPTOR = 2 ** 31 - 1;
+limit("close", 0, "fd", LARGEST_DESCRIPTOR);
 
 /** Runs `work` on the file that `file` names or, as a descriptor, is. */
 function withOpen(file, flags, mode, work) {

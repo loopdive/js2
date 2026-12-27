@@ -11,8 +11,10 @@
  * access's TypeError (`program/dynamic-property-errors.ts`), (#8863) a member access with a computed key
  * (`program/dynamic-shared-member-access.ts`), (#8979) the fill of a collection from an iterable
  * (`program/dynamic-shared-collection-fill.ts`), the coroutines of (#8415) Array.fromAsync and (#8898)
- * AsyncDisposableStack.prototype.disposeAsync, which the built-ins' algorithms call, and (#8781) ArraySpeciesCreate's
- * test for another realm's %Array% (`program/dynamic-array-species.ts`).
+ * AsyncDisposableStack.prototype.disposeAsync, which the built-ins' algorithms call, (#9600) an access by a name
+ * the program repeats (`program/dynamic-shared-named-access.ts`), and (#8781) ArraySpeciesCreate's
+ * test for another realm's %Array% (`program/dynamic-array-species.ts`) and a constructor's default prototype in its
+ * own realm (`program/default-prototype-family.ts`).
  */
 import { IR_DYN_ARRAY_FROM_ASYNC } from "../../shared/contracts/array-from-async-helper.js";
 import { IR_DYN_DISPOSE_ASYNC } from "../../shared/contracts/dynamic-disposal-helper.js";
@@ -20,9 +22,11 @@ import { liftDisposeAsync } from "../async/async-disposal.js";
 import { liftArrayFromAsync } from "../async/array-from-async.js";
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
+import { sharedDefaultPrototype } from "../program/default-prototype-family.js";
 import { sharedRealmArray } from "../program/dynamic-array-species.js";
 import { sharedConstruct } from "../program/dynamic-construct.js";
 import { sharedPropertyError } from "../program/dynamic-property-errors.js";
+import { sharedNamedAccess } from "../program/dynamic-shared-named-access.js";
 import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
 import { retargetCalls } from "../program/retarget-calls.js";
 import { sharedConversionFunction } from "../program/to-primitive-variants.js";
@@ -41,11 +45,13 @@ function liftShared(host: LiftedFunctionHost, symbol: string): IrFuncRef | undef
     sharedConversionFunction(symbol) ??
     sharedBuiltinFunction(symbol) ??
     sharedConstruct(symbol) ??
+    sharedNamedAccess(symbol) ??
     sharedRealmArray(symbol) ??
+    sharedDefaultPrototype(symbol) ??
     sharedPropertyError(symbol);
   if (shared === undefined) return undefined;
-  const { name, parameters, result: resultType, parameterTypes, realmOfParameter } = shared;
-  return liftHelperFunction(host, name, symbol, parameters, { resultType, parameterTypes, realmOfParameter });
+  const { name, parameters, result: resultType, ...facts } = shared;
+  return liftHelperFunction(host, name, symbol, parameters, { resultType, ...facts });
 }
 
 /**

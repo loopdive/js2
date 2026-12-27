@@ -2,9 +2,12 @@
 import { sourceFailsCompileGates } from "../compiler.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import type { MultiTypedAST } from "../checker/index.js";
+import { checkerOracleOf } from "../checker/oracle.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { isStoredInto } from "../shared/binding-writes.js";
 import { autoAccessorEdits } from "../ir/classes/auto-accessor-text.js";
+import { classDeclarationEdits } from "../ir/classes/class-declaration-text.js";
+import { callerFrameEdits } from "../ir/functions/caller-frame-text.js";
 import { nameBoundBelow } from "../ir/analysis/ast-scope.js";
 import type { InlineEvalFacts } from "../ir/eval/eval-rewrite.js";
 import { inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
@@ -17,7 +20,14 @@ import {
   sourceWritesMemberNamed,
 } from "../shared/intrinsic-prototype-writes.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
-import { applyEdits, isBroughtIn, markWrittenOver, type TextEdit, type WrittenOver } from "../shared/written-over-source.js";
+import {
+  applyEdits,
+  isBroughtIn,
+  markWrittenOver,
+  type TextEdit,
+  unmaskedText,
+  type WrittenOver,
+} from "../shared/written-over-source.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { globalEvalCallee } from "../eval-call-shape.js";
 import { ts } from "../ts-api.js";
@@ -67,7 +77,8 @@ const factsOf = (
   isOnlyScript: ownSources(sourceFiles).length === 1 && !sourceFiles.some(isModuleSourceFile),
   isValidScript: (text) => {
     const source = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-    return !sourceEarlyErrors(source, options).some(({ severity }) => severity !== "warning");
+    const asScript = { ...options, scriptGoal: true, inferModuleStrictArguments: false };
+    return !sourceEarlyErrors(source, asScript).some(({ severity }) => severity !== "warning");
   },
   runsScript,
   isHostsEval,
@@ -107,53 +118,77 @@ export function markedAsWritten(ast: MultiTypedAST, writtenOver: ReadonlyMap<str
   return { ...ast, diagnostics };
 }
 
-/** The edits of `source`: its auto-accessors and, where `facts` say how, its eval texts, which take what they replace. */
-function editsOf(source: ts.SourceFile, facts: InlineEvalFacts | undefined): readonly TextEdit[] {
-  const evals = facts ? inlinedEvalEdits(source, facts) : [];
-  const isReplaced = (at: number) => evals.some(({ pos, end }) => pos <= at && at < end);
-  return [...evals, ...autoAccessorEdits(source).filter(({ pos }) => !isReplaced(pos))];
-}
-
-/** The graph with its edits, analyzed again; undefined where there are none. */
+/** The graph with the edits of each source, analyzed again; undefined where there are none. */
 function written(
-  { files, ast }: Pick<Graph, "files" | "ast">,
-  facts: InlineEvalFacts | undefined,
-  analyze: (files: Record<string, string>) => MultiTypedAST,
+  { files, ast, writtenOver: before }: Graph,
+  sourceKeys: ReadonlyMap<string, string>,
+  editsOf: (source: ts.SourceFile) => readonly TextEdit[],
+  analyze: Analyze,
 ): Graph | undefined {
   const inlined = { ...files };
-  const writtenOver = new Map<string, WrittenOver>();
+  let isEdited = false;
+  const writtenOver = new Map(before);
   for (const source of ast.sourceFiles) {
-    const name = Object.keys(files).find(
-      (key) => normalizeMultiFileName(key) === normalizeMultiFileName(source.fileName),
-    );
-    const edits = name ? editsOf(source, facts) : [];
+    const name = sourceKeys.get(normalizeMultiFileName(source.fileName));
+    if (!name) continue;
+    const edits = editsOf(source);
     if (edits.length === 0) continue;
-    inlined[name!] = applyEdits(source.text, edits);
-    writtenOver.set(source.fileName, { source: source.text, edits });
+    inlined[name] = applyEdits(source.text, edits);
+    writtenOver.set(source.fileName, { source: unmaskedText(source), edits, before: before.get(source.fileName) });
+    isEdited = true;
   }
-  if (writtenOver.size === 0) return undefined;
+  if (!isEdited) return undefined;
   return { files: inlined, ast: markedAsWritten(analyze(inlined), writtenOver), writtenOver };
 }
 
+type Analyze = (files: Record<string, string>) => MultiTypedAST;
+/** A written graph, unless it fails the gates of a compile. */
+type Rewrite = (graph: Graph, editsOf: (source: ts.SourceFile) => readonly TextEdit[]) => Graph | undefined;
+
 /**
- * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`), analyzed again. The texts
- * join the program there, so the result says whether code may replace the global `eval`; then each call asks for it
- * where it runs, if the program is one script. A result that fails the gates of a compile has none written. The
- * auto-accessors are written either way.
+ * The graph as the program's authors could have written it for the later stages, analyzed again: its literal eval texts
+ * in their callers, then, in those texts too, its auto-accessors, the class declarations whose name is written, and what
+ * `caller` and `arguments` of a function read. A step whose result fails the gates of a compile is left out.
  */
-export function withInlinedEvals(
+export function withWrittenForms(
   files: Record<string, string>,
   ast: MultiTypedAST,
-  analyze: (files: Record<string, string>) => MultiTypedAST,
+  analyze: Analyze,
   options: Test262CompileOptions,
 ): Graph {
-  const passing = (graph: Graph | undefined): Graph | undefined =>
-    graph?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, graph.ast, options)) ? undefined : graph;
+  // Rewrites replace text but keep the same keys. Keep the first spelling of a normalized path, as in the original scan.
+  const sourceKeys = new Map<string, string>();
+  for (const key of Object.keys(files)) {
+    const path = normalizeMultiFileName(key);
+    if (!sourceKeys.has(path)) sourceKeys.set(path, key);
+  }
+  const rewrite: Rewrite = (graph, editsOf) => {
+    const made = written(graph, sourceKeys, editsOf, analyze);
+    return made?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, made.ast, options)) ? undefined : made;
+  };
   const facts = factsOf(ast, options);
-  const asBefore: Graph = { files, ast, writtenOver: new Map() };
-  const plain = passing(written(asBefore, { ...facts, mayReplaceEval: false }, analyze));
-  const withoutEvals = () => passing(written(asBefore, undefined, analyze)) ?? asBefore;
-  if (!mayReplaceEval((plain ?? asBefore).ast)) return plain ?? withoutEvals();
-  if (!facts.isOnlyScript) return withoutEvals();
-  return passing(written(asBefore, { ...facts, mayReplaceEval: true }, analyze)) ?? withoutEvals();
+  const inlined = withInlinedEvals({ files, ast, writtenOver: new Map() }, facts, rewrite);
+  const { checker } = inlined.ast;
+  const formEdits = (source: ts.SourceFile): readonly TextEdit[] => [
+    // A function's frame starts before a class that is its first statement. The functions of other texts get none.
+    ...(facts.isOnlyScript && literalFunctionTexts(source).length === 0
+      ? callerFrameEdits(source, checkerOracleOf(checker))
+ : []),
+    ...autoAccessorEdits(source, checker),
+    ...classDeclarationEdits(source, checker),
+  ];
+  return rewrite(inlined, formEdits) ?? inlined;
+}
+
+/**
+ * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`). The texts join the program
+ * there, so the result says whether code may replace the global `eval`; then each call asks for it where it runs, if the
+ * program is one script.
+ */
+function withInlinedEvals(asBefore: Graph, facts: Omit<InlineEvalFacts, "mayReplaceEval">, rewrite: Rewrite): Graph {
+  const inlined = (mayReplaceEval: boolean) =>
+    rewrite(asBefore, (source) => inlinedEvalEdits(source, { ...facts, mayReplaceEval })) ?? asBefore;
+  const plain = inlined(false);
+  if (!mayReplaceEval(plain.ast)) return plain;
+  return facts.isOnlyScript ? inlined(true) : asBefore;
 }

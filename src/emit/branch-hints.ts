@@ -14,7 +14,7 @@ import { specializeTypedBranches, type TypedBranch } from "./typed-branches.js";
 import { outlineColdArms } from "./cold-arms.js";
 import { customName } from "./cold-arm-types.js";
 import { OP } from "./opcodes.js";
-import { staticBranchDirections } from "./static-branch-hints.js";
+import { referenceBranchDirection, staticBranchDirections } from "./static-branch-hints.js";
 import {
   BRANCH_HINT_SECTION,
   type BranchHint,
@@ -36,6 +36,8 @@ export interface WasmBranchProfile {
   readonly schema: "wasmgc-branch-hints-v1";
   readonly functions: readonly Sample[];
   readonly hotCalls?: readonly HotCall[];
+  /** Call offsets after cold arms have moved to helpers. */
+  readonly outlinedCalls?: readonly HotCall[];
   readonly typedBranches?: readonly TypedBranch[];
 }
 
@@ -51,9 +53,10 @@ function sections(bytes: Uint8Array) {
 export function inspectWasmCode(bytes: Uint8Array, branches = true) {
   const names = functionNames(standaloneModule(bytes, branches));
   const code = decodeCode(bytes, branches, names);
-  const functions = code.functions.filter(({ body }) => !isUncalledBody(body));
-  if (functions.some((f) => !f.name)) throw new Error("missing function name");
-  return { ...code, functions };
+  // Rewriters need every physical slot, including the unnamed trailing
+  // functions added for the inlining budget. Only profile samples omit them.
+  if (code.functions.some((f) => !f.name && !isUncalledBody(f.body))) throw new Error("missing function name");
+  return code;
 }
 
 function standaloneModule(bytes: Uint8Array, branches: boolean) {
@@ -140,6 +143,7 @@ function validateProfile(profile: WasmBranchProfile) {
   check(profile?.schema === "wasmgc-branch-hints-v1" && Array.isArray(profile.functions));
   for (const [sites, width] of [
     [profile.hotCalls, 3],
+    [profile.outlinedCalls, 3],
     [profile.typedBranches, 4],
   ] as const) {
     if (sites === undefined) continue;
@@ -241,16 +245,9 @@ export function applyWasmBranchProfile(
     : expanded;
   const target = typed === expanded ? inlined : inspectWasmCode(typed),
     targets = index(target.functions);
-  const masks = new Map<number, readonly number[]>();
-  if (profile.functions.some((f) => f.coldArms)) {
-    for (const [id, fn] of targets.exact) {
-      const mask = samples.exact.get(id)?.coldArms;
-      if (fn && mask?.some(Boolean)) masks.set(fn.j, mask);
-    }
-  }
-  const split = outlineColdArms(typed, target, masks);
+  const split = outlineProfiledArms(typed, target, samples.exact, targets.exact);
   const output = split ? inspectWasmCode(split.binary) : target;
-  return writeBranchHints(split?.binary ?? typed, output, ({ j }) => {
+  const directions = output.functions.map(({ j }) => {
     const fn = target.functions[j];
     if (!fn) return; // new helpers do not inherit hints from any caller
     const id = key(fn);
@@ -262,6 +259,27 @@ export function applyWasmBranchProfile(
     const source = samples.names.get(fn.name);
     if (source && targets.names.get(fn.name) === fn) return matchWindows(source, fn);
   });
+  if (split && profile.outlinedCalls?.length) {
+    const copied = new Map<number, Direction[]>();
+    const late = inlineHotCalls(split.binary, output, profile.outlinedCalls, { directions, copied });
+    if (late !== split.binary)
+      return writeBranchHints(late, inspectWasmCode(late), ({ j }) => copied.get(j) ?? directions[j]);
+  }
+  return writeBranchHints(split?.binary ?? typed, output, ({ j }) => directions[j]);
+}
+
+export function outlineProfiledArms(
+  binary: Uint8Array,
+  code: WasmCode,
+  samples: ReadonlyMap<string, Sample | null>,
+  targets = index(code.functions).exact,
+) {
+  const masks = new Map<number, readonly number[]>();
+  for (const [id, fn] of targets) {
+    const mask = samples.get(id)?.coldArms;
+    if (fn && mask?.some(Boolean)) masks.set(fn.j, mask);
+  }
+  return outlineColdArms(binary, code, masks);
 }
 
 const contextWindows = [12, 6, 3, 1] as const;
@@ -323,14 +341,21 @@ export function applyWasmBranchContexts(binary: Uint8Array, profile: WasmBranchC
 
 /** Hints for an optimized module without a trained profile. Imports and names do not matter. What the module already
  * says about a branch stays: the compiler knew it, or an earlier optimizer run left it. */
-export function applyStaticBranchHints(binary: Uint8Array) {
+export function applyStaticBranchHints(binary: Uint8Array, target: "linear" | "wasmgc" = "linear") {
   const mod = new WebAssembly.Module(Uint8Array.from(binary));
   const imported = WebAssembly.Module.imports(mod).filter(({ kind }) => kind === "function").length;
   const known = readBranchHints(mod);
   const plain = withoutBranchHints(binary);
   const directionsFor = (fn: WasmCode["functions"][number]): Direction[] => {
-    const guesses = staticBranchDirections(fn);
-    for (const { offset, usually } of known.get(imported + fn.j) ?? []) guesses[fn.offsets.indexOf(offset)] = usually;
+    const guesses =
+      target === "wasmgc"
+        ? centers(fn).map((i) => referenceBranchDirection(fn.opcodes, i))
+        : staticBranchDirections(fn);
+    const prior = known.get(imported + fn.j);
+    if (prior) {
+      const byOffset = new Map(prior.map(({ offset, usually }) => [offset, usually]));
+      return fn.offsets.map((offset, i) => byOffset.get(offset) ?? guesses[i]!);
+    }
     return guesses;
   };
   return writeBranchHints(plain, decodeCode(plain, true), directionsFor, imported);

@@ -55,30 +55,26 @@ it("uses the original matcher on a private sticky cursor, preserving captures an
   );
 }, 300_000);
 
+const observed = (setup: string) =>
+  `var trace=""; var separator=/a/; ${setup} var pieces="aA".split(separator); var out=trace+pieces.length;`;
+
 // (#7826) The protocol is checked at run time: an own property, or (#8150) a replaced RegExp.prototype.exec, which
-// clears the guard mark of %RegExp.prototype%, is the named site abort.
-it.each<[string, string]>([
-  [
-    'Object.defineProperty(separator, "flags",{get:function(){trace+="f";return "i";}});',
-    "String.prototype.split on a RegExp with an own property besides lastIndex",
-  ],
-  [
-    'Object.defineProperty(separator, "constructor",{get:function(){trace+="c";return undefined;}});',
-    "String.prototype.split on a RegExp with an own property besides lastIndex",
-  ],
-  [
-    'RegExp.prototype.exec = function(){trace+="e";return null;};',
-    "String.prototype.split on a RegExp with an own property besides lastIndex",
-  ],
-])(
-  "aborts split at run time where %s can be observed through the RegExp protocol",
-  async (setup, reason) => {
-    const source = `var trace=""; var separator=/a/; ${setup} var pieces="aA".split(separator); var out=trace+pieces.length;`;
-    expect(freshRealmOut(source)).toMatch(/^[fce]/);
-    await abortsAtRunTime(source, { ...runnerOptions(), deferTopLevelInit: true }, reason, freshRealmOut);
-  },
-  300_000,
+// clears the guard mark of %RegExp.prototype%. (#9774) Flags and an `exec` are then read, a constructor is the abort.
+it.each([
+  'Object.defineProperty(separator, "flags",{get:function(){trace+="f";return "i";}});',
+  'RegExp.prototype.exec = function(){trace+="e";return null;};',
+])("reads what %s makes observable through the RegExp protocol", { timeout: 300_000 }, async (setup) =>
+  agreesWithNode(observed(setup), true, runnerOptions(), freshRealmOut),
 );
+
+it("aborts split at run time where a constructor can be observed through the RegExp protocol", async () => {
+  await abortsAtRunTime(
+    observed('Object.defineProperty(separator, "constructor",{get:function(){trace+="c";return undefined;}});'),
+    { ...runnerOptions(), deferTopLevelInit: true },
+    "String.prototype.split on a RegExp with an own property besides lastIndex",
+    freshRealmOut,
+  );
+}, 300_000);
 
 it("calls a custom Symbol.split instead of stringifying the separator", async () => {
   const source = `

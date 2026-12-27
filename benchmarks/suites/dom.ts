@@ -1,71 +1,32 @@
 import type { BenchmarkDef } from "../harness.js";
+import { mockDocument, type MockElement } from "../page.js";
 
 /**
  * DOM benchmarks measure the boundary-crossing overhead for DOM operations.
  *
- * Since wasm cannot access the DOM directly, a Wasm lane needs a DOM
- * capability. The host-call lane that measured it ended with the JS-host
- * sunset; the GC-native lane is paused until the Prepared path has the DOM
- * capability (#8053), and records an explicit paused row meanwhile (#8054).
- * Linear memory has no DOM lane.
+ * WebAssembly cannot access the DOM directly, so a Wasm lane reaches its page
+ * through the one import of the IR path (#9449).
  *
  * Note: These benchmarks use mock DOM objects since Node.js has no real DOM.
- * The mock overhead is constant across strategies, so relative performance
- * is still meaningful for measuring boundary-crossing cost.
+ * All lanes use the same ones. The JavaScript lane calls them without any
+ * boundary, and only a Wasm lane keeps each element it has seen (`PageHost`).
  */
-
-// ---------------------------------------------------------------------------
-// Mock DOM for Node.js
-// ---------------------------------------------------------------------------
-
-class MockElement {
-  tagName: string;
-  textContent = "";
-  children: MockElement[] = [];
-  attributes: Record<string, string> = {};
-  classList: Set<string> = new Set();
-  style: Record<string, string> = {};
-
-  constructor(tag: string) {
-    this.tagName = tag;
-  }
-  setAttribute(name: string, value: string) {
-    this.attributes[name] = value;
-  }
-  getAttribute(name: string) {
-    return this.attributes[name] ?? null;
-  }
-  appendChild(child: MockElement) {
-    this.children.push(child);
-  }
-}
-
-class MockDocument {
-  createElement(tag: string): MockElement {
-    return new MockElement(tag);
-  }
-  querySelector(_sel: string): MockElement | null {
-    return new MockElement("div");
-  }
-}
-
-const mockDoc = new MockDocument();
 
 // ---------------------------------------------------------------------------
 // JS baselines
 // ---------------------------------------------------------------------------
 
 function createElements(): void {
-  const parent = mockDoc.createElement("div");
+  const parent = mockDocument.createElement("div");
   for (let i = 0; i < 1000; i++) {
-    const el = mockDoc.createElement("span");
+    const el = mockDocument.createElement("span");
     parent.appendChild(el);
   }
 }
 
 function setAttributes(): void {
   const elements: MockElement[] = [];
-  for (let i = 0; i < 1000; i++) elements.push(mockDoc.createElement("div"));
+  for (let i = 0; i < 1000; i++) elements.push(mockDocument.createElement("div"));
   for (const el of elements) {
     el.setAttribute("id", "test");
     el.setAttribute("class", "item");
@@ -78,7 +39,7 @@ function setAttributes(): void {
 function readAttributes(): number {
   const elements: MockElement[] = [];
   for (let i = 0; i < 1000; i++) {
-    const el = mockDoc.createElement("div");
+    const el = mockDocument.createElement("div");
     el.setAttribute("data-value", "test");
     elements.push(el);
   }
@@ -92,7 +53,7 @@ function readAttributes(): number {
 
 function modifyText(): void {
   for (let i = 0; i < 1000; i++) {
-    const el = mockDoc.createElement("span");
+    const el = mockDocument.createElement("span");
     el.textContent = "updated content";
   }
 }
@@ -126,8 +87,7 @@ export function run(): number {
   return 0;
 }`,
     js: createElements,
-    skip: ["linear-memory"],
-    pausedUntil: "#8053",
+    usesPage: true,
   },
   {
     name: "dom/set-attributes",
@@ -155,8 +115,7 @@ export function run(): number {
   return 0;
 }`,
     js: setAttributes,
-    skip: ["linear-memory"],
-    pausedUntil: "#8053",
+    usesPage: true,
   },
   {
     name: "dom/read-attributes",
@@ -184,8 +143,7 @@ export function run(): number {
   return count;
 }`,
     js: readAttributes,
-    skip: ["linear-memory"],
-    pausedUntil: "#8053",
+    usesPage: true,
   },
   {
     name: "dom/modify-text",
@@ -210,7 +168,6 @@ export function run(): number {
   return 0;
 }`,
     js: modifyText,
-    skip: ["linear-memory"],
-    pausedUntil: "#8053",
+    usesPage: true,
   },
 ];

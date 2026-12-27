@@ -6,7 +6,7 @@ import {
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { rangeErrorAnswer, realmCall, typeErrorThen, wrapperKindChain } from "./dynamic-realm-calls.js";
+import { namedKey, rangeErrorAnswer, realmCall, typeErrorThen, wrapperKindChain } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
@@ -75,6 +75,45 @@ const FORMAT: Readonly<Record<NativeNumberDecimalFormatMethod, NumberFormat>> = 
   toExponential: { lower: 0, extra: 1, finiteFirst: true, absent: "shortest" },
 };
 
+/** The locale `toLocaleString` writes for, which a call may name. */
+const LOCALE = "en-US";
+
+/**
+ * (#9242) The number whose ToString is `decimal` in {@link LOCALE}'s default format, for the method of `owner`: `value` is
+ * that number, or for a BigInt its sign. Another locale, or options, are the run-time abort by name.
+ */
+export function localeText(
+  b: ObjectStaticBuilders,
+  { instr, args }: Pick<BuiltinCall, "instr" | "args">,
+  owner: "Number" | "BigInt",
+  value: IrValueId,
+  decimal: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [locales, options] = args;
+  const abort: Arm = (r) => b.abort(instr, `${owner}.prototype.toLocaleString with a locale or options`, r);
+  const format: Arm = (r) => {
+    const text = b.fresh();
+    return [...decimal(text), realmCall("js.object.number-locale-text", [text, value], r)];
+  };
+  const ifAbsent =
+    (argument: IrValueId | undefined, then: Arm, otherwise: Arm): Arm =>
+    (r) => {
+      if (argument === undefined) return then(r);
+      const absent = b.holds(instr, argument, ["undefined"]);
+      if (absent.known !== undefined) return (absent.known ? then : otherwise)(r);
+      return [...absent.instrs, b.branch(absent.cond, then, otherwise, r, CARRIER)];
+    };
+  const withoutOptions = ifAbsent(options, format, abort);
+  const ifNamed: Arm = (r) => {
+    const { key, instrs } = namedKey(b, LOCALE);
+    const same = b.fresh();
+    const compare = b.intrinsic(instr, "js.value.strict_eq", [locales!, key], same);
+    return [...instrs, compare, b.branch(same, withoutOptions, abort, r, CARRIER)];
+  };
+  return ifAbsent(locales, withoutOptions, ifNamed)(result);
+}
+
 function formatDigits(
   b: ObjectStaticBuilders,
   { instr, args }: BuiltinCall,
@@ -89,8 +128,7 @@ function formatDigits(
       carried(text, r),
     ];
   };
-  // The standalone realm has no Intl. Its locale-independent number rendering uses the ordinary decimal text.
-  if (method === "toLocaleString") return decimal(result);
+  if (method === "toLocaleString") return localeText(b, { instr, args }, "Number", value, decimal, result);
   const { lower, extra, finiteFirst, absent } = FORMAT[method];
   const argument = args[0];
   const exactOrDecimal =

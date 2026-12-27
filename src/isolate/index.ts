@@ -39,6 +39,17 @@ export interface IsolateOptions {
 export interface IsolatedProgram {
   binary: Uint8Array;
   modules: IsolatedModule[];
+  /** The same program before it is joined, for a host that keeps every box a module of its own. */
+  parts: IsolatedPart[];
+}
+
+/** A module to instantiate behind those it imports from. The last one is the box with the entry file. */
+export interface IsolatedPart {
+  /** The module name under which others import what it exports. */
+  name: string;
+  binary: Uint8Array;
+  /** All that a host may give it. What the binary asks for does not count: its code can be hostile. */
+  imports: readonly BridgedFunction[];
 }
 
 export interface IsolatedModule extends ContainedModule {
@@ -81,24 +92,36 @@ export async function compileIsolated(
     }),
   );
   const served = boxes.flatMap(({ imports }) => imports.map(serving));
-  const objects = new Map([[CHANNEL, channelModule()], [BRIDGE, bridgeModule(unique(served))], ...compiled]);
+  const channel = channelModule();
+  const objects = new Map([[CHANNEL, channel], [BRIDGE, bridgeModule(unique(served))], ...compiled]);
 
   const linked = link(objects, { entry: main, validateIsolation: false });
   if (!linked.success) throw new Error(linked.errors.map(({ message }) => message).join("\n"));
   const layouts = new Map(linked.layout.map((layout) => [layout.name, layout]));
+  const allowed = ({ imports }: Box) => [...CHANNEL_CALLS, ...imports.map(serving).map(bridged)];
   const modules = linked.layout.map((layout) => {
-    const { name } = layout;
-    const calls = program.get(name)?.imports ?? [];
-    const targets = calls.map(serving).map(bridged);
-    const allowed = name === CHANNEL ? [] : name === BRIDGE ? served : [...CHANNEL_CALLS, ...targets];
-    return contain(layout, program.get(name), allowed, layouts, objects);
+    const box = program.get(layout.name);
+    const mayCall = box ? allowed(box) : layout.name === BRIDGE ? served : [];
+    return contain(layout, box, mayCall, layouts, objects);
   });
   const violations = checkContainment(linked.binary, modules, main);
   if (violations.length > 0) {
     const list = violations.map(({ module, where, target }) => `${module}: ${where} names ${target}`);
     throw new Error(`The boxes are not isolated:\n${list.join("\n")}`);
   }
-  return { binary: linked.binary, modules };
+  const parts = boxes.flatMap((box): IsolatedPart[] => {
+    const own = { name: box.name, binary: objects.get(box.name)!, imports: allowed(box) };
+    const calledHere = unique(served.filter(({ module }) => module === box.name));
+    // One bridge for each box: a bridge for all could only start behind the boxes that import it.
+    return calledHere.length === 0
+      ? [own]
+      : [own, { name: BRIDGE, binary: bridgeModule(calledHere), imports: calledHere }];
+  });
+  return {
+    binary: linked.binary,
+    modules,
+    parts: [{ name: CHANNEL, binary: channel, imports: [] }, ...parts],
+  };
 }
 
 /** The function that serves an import, by the module it is in and its name there. */

@@ -1,5 +1,8 @@
 # `node:fs` host-import ABI (one contract, swappable providers)
 
+> This is the direct compiler's `--no-ir --target wasi --link node:fs` contract.
+> For a command using the default compiler see [WASI file access](../standalone-io.md#process-and-nodefs).
+
 > Status: **pinned** (2026-06-23, #1772 Phase 0). Anchor members `readSync` /
 > `writeSync`. Companion to `plan/issues/1772-edgejs-node-wasi-shim-spike.md`
 > (`## Phase 0 — ABI`) and the landed shim work in #2631.

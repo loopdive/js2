@@ -5,17 +5,13 @@ import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
-import { isStoredBy } from "./clock.js";
 import type { KnownTypes } from "./known-types.js";
 import type { Type } from "./known.js";
-import type { AbstractObject } from "./objects.js";
+import { type AbstractObject, oneObject } from "./objects.js";
 
 /** The one object that `node` gives in every run of its code, where finding it does nothing else and never throws. */
 export function steadyObject(node: ts.Expression, known: KnownTypes): AbstractObject | undefined {
-  const { types, open } = known.expression(node);
-  const [object, ...others] = types;
-  const isOne = !open && others.length === 0 && typeof object === "object" && object.origin.isOnlyOne();
-  return isOne && isSilent(skipOuterExpressions(node), known) ? object : undefined;
+  return isSilent(skipOuterExpressions(node), known) ? oneObject(known.expression(node)) : undefined;
 }
 
 /**
@@ -26,7 +22,7 @@ export function onlyStored(read: ts.PropertyAccessExpression, known: KnownTypes)
   const object = steadyObject(read.expression, known);
   const moment = api.isIdentifier(read.name) ? object?.onlyStore(read.name.text) : undefined;
   if (moment === undefined) return undefined;
-  const statement = read.getSourceFile().statements.find((each) => isStoredBy(each, moment));
+  const statement = known.flow.clock.storingAt(moment);
   if (!statement || !api.isExpressionStatement(statement)) return undefined;
   const { expression: store } = statement;
   if (!api.isBinaryExpression(store) || store.operatorToken.kind !== api.SyntaxKind.EqualsToken) return undefined;

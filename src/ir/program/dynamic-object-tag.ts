@@ -47,7 +47,7 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { CARRIER, STRING, carried } from "./dynamic-value-types.js";
+import { STRING, carried } from "./dynamic-value-types.js";
 import { heldPrototype, primitiveBase } from "./dynamic-member-reads.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 

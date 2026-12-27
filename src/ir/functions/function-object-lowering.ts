@@ -45,6 +45,7 @@ import {
   IR_DYN_CALL_ARGUMENT_FN,
   IR_DYN_CALL_BOX_FN,
   IR_DYN_CALL_VALUE_FN,
+  NOT_A_FUNCTION,
 } from "../../shared/contracts/dynamic-call-helpers.js";
 import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import type { IrUnitId } from "../identity.js";
@@ -63,6 +64,7 @@ import {
 } from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
+import { guardedMemberRead, type GuardedKeyContext } from "../dynamic/guarded-keys.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
 import {
@@ -73,6 +75,7 @@ import {
 } from "./prepared-lane.js";
 import { functionSourceTextOf } from "./function-source-text.js";
 import { privateEntry } from "./private-entries.js";
+import { lowerRealmIntrinsicRead, throwRealmError } from "../realm/realm-intrinsics.js";
 import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
@@ -97,8 +100,7 @@ export function projectFunctionValueLoweringPlans(source: FunctionValueLoweringP
   };
 }
 
-export interface FunctionObjectLoweringHost {
-  readonly builder: IrFunctionBuilder;
+export interface FunctionObjectLoweringHost extends GuardedKeyContext {
   readonly funcName: string;
   readonly ownerUnitId: IrUnitId;
   readonly dynamicCarrierIsExternref: () => boolean;
@@ -128,6 +130,8 @@ export interface FunctionObjectLoweringHost {
   readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
   /** (#8948) Where instances of sealed constructors are made and reached, if the program has any. */
   readonly sealedSites: SealedSites | undefined;
+  /** (#9568) Whether nothing reaches the object that `expr` makes any more when the function around it ends. */
+  readonly makesTemporary: (expr: ts.NewExpression) => boolean;
 }
 
 /**
@@ -284,7 +288,7 @@ export function emitFunctionObjectInit(
   builder: IrFunctionBuilder,
   closure: IrValueId,
   fn: FunctionObjectSource,
-  resolver: Pick<IrFromAstResolver, "closureCodeStrictness"> | undefined,
+  resolver: Pick<IrFromAstResolver, "closureCodeStrictness" | "becomesText"> | undefined,
   name: FunctionObjectName = ownFunctionName(fn),
 ): void {
   const type = builder.typeOf(closure);
@@ -295,6 +299,10 @@ export function emitFunctionObjectInit(
   const object = builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature));
   const source = identity ? undefined : functionSourceTextOf(fn, name);
   const metadata = identity ?? source;
+  // (#9902) A text that nothing can read is null. Another initializer without one would cost a further test at every read
+  // of a function's properties (`pending-function-objects.ts`).
+  const isRead = identity !== undefined || resolver?.becomesText?.(fn) !== false;
+  const absent = irVal({ kind: "externref" });
   builder.emitCall(
     irIntrinsicFuncRef(
       identity ? "js.object.init-ascii-method" : source ? "js.object.init-source-function" : "js.object.init-function",
@@ -308,7 +316,13 @@ export function emitFunctionObjectInit(
       ),
       builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
-      ...(metadata ? [builder.emitCoerceToExternref(builder.emitStringConst(metadata))] : []),
+      ...(metadata
+        ? [
+            isRead
+              ? builder.emitCoerceToExternref(builder.emitStringConst(metadata))
+              : builder.emitConst({ kind: "null", ty: absent }, absent),
+          ]
+        : []),
     ],
     null,
   );
@@ -433,6 +447,12 @@ export function functionObjectDynamicValue(
     "operand-coercion-unsupported",
     `ir/from-ast: function member operand has no canonical carrier (${cx.funcName})`,
   );
+}
+
+/** (#9173) The callee of a call that reaches only functions of `signature`, each of which was made with it. */
+export function knownCallee(value: IrValueId, signature: IrClosureSignature, builder: IrFunctionBuilder): IrValueId {
+  const { kind } = builder.typeOf(value);
+  return kind === "closure" || kind === "callable" ? value : builder.emitCallableOf(value, signature);
 }
 
 /**
@@ -569,7 +589,11 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
   const lower = (argument: ts.Expression) =>
     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
   const args = expr.arguments ?? [];
-  if (!hasSpreadArgument(expr)) return cx.builder.emitDynConstruct(callee, args.map(lower));
+  if (!hasSpreadArgument(expr)) {
+    const made = cx.builder.emitDynConstruct(callee, args.map(lower));
+    if (cx.makesTemporary(expr)) cx.builder.emitObjectTemporary(made);
+    return made;
+  }
   if (!onPreparedDynamicLane(cx)) {
     throw new IrUnsupportedError(
       "constructor-arity-unsupported",
@@ -620,6 +644,7 @@ export function lowerSealedCall(expr: ts.CallExpression, cx: FunctionObjectLower
   return cx.sealedSites?.call(expr, cx.builder, {
     value: (source) => functionObjectDynamicValue(cx.lowerExpression(source), source, cx),
     readMethod: (key, receiver) => void namedMemberRead(cx.builder, receiver, key),
+    callFunction: (callee, args) => callWithoutThis(cx.builder, callee, args),
     throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
   });
 }
@@ -638,7 +663,20 @@ export function lowerDynamicInstanceOf(expr: ts.BinaryExpression, cx: FunctionOb
     );
   }
   if (!cx.sealedSites) return cx.builder.emitDynInstanceOf(value, target);
-  return cx.sealedSites.isInstanceOf(cx.builder, value, target, () => namedMemberRead(cx.builder, target, "prototype"));
+  return cx.sealedSites.instanceTest(expr, cx.builder, value, target, () =>
+    namedMemberRead(cx.builder, target, "prototype"),
+  );
+}
+
+/** The key of `access` as a dynamic value: the name it spells, or its expression evaluated. */
+export function dynamicMemberKey(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  if (ts.isPropertyAccessExpression(access))
+    return cx.builder.emitBox(cx.builder.emitStringConst(access.name.text), irDynamic(JS_TAG_IDS.String));
+  const { argumentExpression } = access;
+  return functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
 }
 
 /** The [[Get]] of `access` on `receiver`, a dynamic value already evaluated; an element access's key runs after it. */
@@ -650,9 +688,10 @@ export function dynamicMemberRead(
   const sealed = cx.sealedSites?.member(access);
   if (ts.isPropertyAccessExpression(access))
     return sealed ? sealed.readDynamic(cx.builder, receiver) : namedMemberRead(cx.builder, receiver, access.name.text);
-  const { argumentExpression } = access;
-  const key = functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
-  return sealed ? sealed.readDynamic(cx.builder, receiver, key) : cx.builder.emitDynMemberGet(receiver, key);
+  const key = dynamicMemberKey(access, cx);
+  return sealed
+    ? sealed.readDynamic(cx.builder, receiver, key)
+    : guardedMemberRead(receiver, access.argumentExpression, key, cx);
 }
 
 export function lowerFunctionObjectMemberCall(
@@ -797,22 +836,6 @@ export const callsGlobalValue = (read: IdentifierRead<unknown>, resolver: IrFrom
   ((read.kind === "global-object-property" || read.kind === "global-undefined") &&
     resolver?.createsFunctionValues?.() === true);
 
-const REALM_CALLABLES: ReadonlySet<string> = new Set(
-  NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) => (callable ? [id] : [])),
-);
-/** The typeof result of a realm intrinsic admitted as an identifier read: its catalog row's, callable or not. */
-export const realmIntrinsicTypeof = (id: string): "object" | "function" =>
-  REALM_CALLABLES.has(id) ? "function" : "object";
-
-/**
- * (#7354 G1) A read of the realm's built-in object `id` (`identifier-read.ts`): one front-end helper, which the
- * dynamic-value legalization writes as `js.object.intrinsic`.
- */
-export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder): IrValueId {
-  const tag = realmIntrinsicTypeof(id) === "object" ? JS_TAG_IDS.Object : JS_TAG_IDS.Function;
-  return builder.emitCall(irRuntimeFuncRef(realmIntrinsicHelper(id)), [], irDynamic(tag))!;
-}
-
 /** (#9345) The built-in `id` that `member` reads off the global object; (#8754) as a condition it is true, like every built-in. */
 export function lowerGlobalMember(member: ts.Expression, id: string, builder: IrFunctionBuilder): IrValueId {
   return asksOnlyTruth(member)
@@ -823,16 +846,6 @@ export function lowerGlobalMember(member: ts.Expression, id: string, builder: Ir
 /** GetValue throws the intrinsic ReferenceError even when the source shadows its name. */
 export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder): IrValueId {
   return throwRealmError("%ReferenceError%", name + " is not defined", builder);
-}
-
-/** Throws a fresh error of the realm's intrinsic constructor `id`, whatever the source binds its name to. */
-export function throwRealmError(id: string, message: string, builder: IrFunctionBuilder): IrValueId {
-  const ctor = lowerRealmIntrinsicRead(id, builder);
-  const error = builder.emitDynConstruct(ctor, [
-    builder.emitBox(builder.emitStringConst(message), irDynamic(JS_TAG_IDS.String)),
-  ]);
-  builder.emitThrow(builder.emitCoerceToExternref(error));
-  return builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 }
 
 /**
@@ -911,8 +924,6 @@ function hasRegExpLiteral(source: ts.SourceFile): boolean {
   regexpLiterals.set(source, found);
   return found;
 }
-
-const NOT_A_FUNCTION = "called value is not a function";
 
 /** The TypeError text for a callee that is null/undefined, and for any other non-callable value. */
 interface NotCallableMessages {
@@ -1080,6 +1091,15 @@ export function callFunctionObject(
   if (result === null) throw new Error("native closure call returned void");
   return result;
 }
+
+/** Calls it with undefined as `this`, and with dynamic values. */
+export const callWithoutThis = (builder: IrFunctionBuilder, callee: IrValueId, args: readonly IrValueId[]): IrValueId =>
+  callFunctionObject(
+    builder,
+    callee,
+    builder.emitDynUndefined(),
+    args.map((value) => builder.emitCoerceToExternref(value)),
+  );
 
 /** The same per-AST proof is required on expression and discarded call paths. */
 export function isPreparedFunctionObjectAccess(

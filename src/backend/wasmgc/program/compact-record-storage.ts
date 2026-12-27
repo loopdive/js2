@@ -137,6 +137,7 @@ export function recordType(parent: StructTypeDef, d: RecordLayout): StructTypeDe
   return {
     kind: "struct",
     name: "$CompactRecord",
+    role: "object",
     final: true,
     superTypeIdx: d.object,
     fields: [

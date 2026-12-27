@@ -2,11 +2,9 @@
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { IrFunction } from "../nodes.js";
-import { constantFold } from "../passes/constant-fold.js";
+import { cleanUp } from "../passes/clean-up.js";
 import { gvnFromEnv, recordLegacyGvnCountersOnce } from "../passes/gvn.js";
 import { createGvnCounters } from "../passes/gvn-core.js";
-import { deadCode } from "../passes/dead-code.js";
-import { simplifyCFG } from "../passes/simplify-cfg.js";
 import type { PreparedIrProgramProducerInput } from "./program.js";
 import {
   optimizePreparedIrProgramIr,
@@ -15,15 +13,9 @@ import {
 } from "./program-middleend-ir.js";
 import { readEnv } from "../../env.js";
 
-/** The existing hygiene round, shared by historical and whole-program integration. */
+/** The clean-up of the ordinary pipeline. */
 export function runHygienePasses(fn: IrFunction, registry?: AllocSiteRegistry): IrFunction {
-  let current = fn;
-  for (let iteration = 0; iteration < 10; iteration++) {
-    const next = simplifyCFG(deadCode(gvnFromEnv(constantFold(current, registry)), registry));
-    if (next === current) return current;
-    current = next;
-  }
-  return current;
+  return cleanUp(fn, { registry, reuseValues: gvnFromEnv });
 }
 
 /** Resolve legacy environment switches once, before entering typed preparation. */

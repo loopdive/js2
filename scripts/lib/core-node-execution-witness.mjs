@@ -73,6 +73,13 @@ export const CORE_NODE_EXECUTION_PROGRAMS = Object.freeze(
       args: [7],
       expected: 18,
     },
+    {
+      name: "text",
+      source:
+        "export function run(n: number): number { let text: string = ''; for (let i: number = 0; i < n; i++) text += 'ab'; return text.length; }",
+      args: [21],
+      expected: 42,
+    },
   ].map((row) => Object.freeze({ ...row, args: Object.freeze(row.args) })),
 );
 const OPTIONS = Object.freeze({ target: "standalone", optimize: false, experimentalIR: true, trackIrOutcomes: true });
@@ -824,7 +831,10 @@ export function validateCoreNodeExecution(
     );
     check(same(report.provenance.before, report.provenance.after), "source changed before/after production");
     check(report.provenance.before.sha256 === expectedSourceTreeSha256, "stale external source receipt");
-    check(report.errors?.length === 0 && report.programs?.length === 6, "incomplete/failed production programs");
+    check(
+      report.errors?.length === 0 && report.programs?.length === CORE_NODE_EXECUTION_PROGRAMS.length,
+      "incomplete/failed production programs",
+    );
     const observed = new Set(),
       windows = new Set();
     for (const [index, fixture] of CORE_NODE_EXECUTION_PROGRAMS.entries()) {

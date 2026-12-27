@@ -9,8 +9,6 @@ import { useCountsOf } from "../analysis/function-uses.js";
 import {
   asLabelId,
   asValueId,
-  mapArray,
-  mapNestedBuffers,
   type IrFunction,
   type IrInstr,
   type IrInstrForLoop,
@@ -18,10 +16,14 @@ import {
   type IrInstrIfStmt,
   type IrInstrWhileLoop,
   type IrLabelId,
+  type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
-import { irVal } from "../core/types.js";
+import { labelRangeOf } from "../core/labels.js";
+import { endsInLabeledExit, forEachBodyInstruction } from "../core/node-questions.js";
+import { NOTHING, choiceInSlot, labeledBlock, leave } from "../core/statements.js";
+import { asVal, irVal, isNumberVal } from "../core/types.js";
+import { rewriteBlocks } from "./rewriting.js";
 
 const I32 = irVal({ kind: "i32" });
 
@@ -45,46 +47,45 @@ interface Split {
   readonly open: Arm;
 }
 
-const NOTHING = { result: null, resultType: null } as const;
-
 export function branchOnOperands(fn: IrFunction): IrFunction {
   return fn.asyncPlan ? fn : new OperandBranches(fn).apply();
 }
 
 class OperandBranches {
-  private readonly useCounts: Map<IrValueId, number>;
+  private readonly useCounts: Uint32Array;
   private readonly constants = new Map<IrValueId, boolean>();
+  /** The values that an `if` or a loop tests, and what the arms give to one of them. */
+  private readonly tested = new Set<IrValueId>();
   private readonly effects = new Map<IrInstr, IrEffects>();
+  private readonly slots: IrSlotDef[];
   private valueCount: number;
-  private labelCount = 0;
+  private labelCount: number;
 
   constructor(private readonly fn: IrFunction) {
     this.valueCount = fn.valueCount;
+    this.labelCount = labelRangeOf(fn);
     this.useCounts = useCountsOf(fn);
+    this.slots = [...(fn.slots ?? [])];
+    const arms = new Map<IrValueId, readonly IrValueId[]>();
     forEachBodyInstruction(fn, (instr) => {
+      if (instr.kind === "if") arms.set(instr.result!, [instr.thenValue, instr.elseValue]);
       if (instr.kind === "const" && (instr.value.kind === "i32" || instr.value.kind === "bool"))
         this.constants.set(instr.result!, Boolean(instr.value.value));
-      this.labelCount = Math.max(this.labelCount, 1 + (labelOf(instr) ?? -1));
+      else if (instr.kind === "if" || instr.kind === "if.stmt") this.tested.add(instr.cond);
+      else if (instr.kind === "while.loop" || instr.kind === "for.loop") this.tested.add(instr.condValue);
     });
+    // Visits what it adds, too.
+    for (const value of this.tested) for (const arm of arms.get(value) ?? []) this.tested.add(arm);
   }
 
   apply(): IrFunction {
-    const blocks = mapArray(this.fn.blocks, (block) => {
-      const instrs = this.rewrite(block.instrs);
-      return instrs === block.instrs ? block : { ...block, instrs };
-    });
-    return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, valueCount: this.valueCount };
-  }
-
-  private readonly rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const out: IrInstr[] = [];
-    for (const each of buffer) {
-      const instr = mapNestedBuffers(each, this.rewrite);
+    const blocks = rewriteBlocks(this.fn, (instr, out) => {
       if (instr.kind === "if.stmt") this.branch(instr, out);
+      else if (instr.kind === "if" && this.isSplitChoice(instr, out)) this.branchIntoSlot(instr, out);
       else out.push(instr.kind === "while.loop" || instr.kind === "for.loop" ? this.withTestInBody(instr) : instr);
-    }
-    return out.length === buffer.length && out.every((instr, index) => instr === buffer[index]) ? buffer : out;
-  };
+    });
+    return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, slots: this.slots, valueCount: this.valueCount };
+  }
 
   /** The condition of a loop becomes tests in front of its body that leave the loop. */
   private withTestInBody(loop: Loop): Loop {
@@ -99,6 +100,22 @@ class OperandBranches {
     return { ...loop, cond: [always], condValue, body: [...body, ...loop.body] };
   }
 
+  /** Whether `choice` is a number or a boolean behind several operands. What something tests is a condition itself. */
+  private isSplitChoice(choice: IrInstrIf, out: readonly IrInstr[]): boolean {
+    const type = asVal(choice.resultType!);
+    if (!type || !isNumberVal(type) || this.tested.has(choice.result!) || endsInLabeledExit(choice)) return false;
+    return this.splitOf(choice.cond, out) !== undefined;
+  }
+
+  /** The arms of `choice` leave its result in a slot, so that each can stand behind several tests (#9191). */
+  private branchIntoSlot(choice: IrInstrIf, out: IrInstr[]): void {
+    const slotIndex = this.slots.length;
+    this.slots.push({ index: slotIndex, name: `choice${slotIndex}`, type: asVal(choice.resultType!)! });
+    const { statement, read } = choiceInSlot(choice, slotIndex);
+    this.branch(statement, out);
+    out.push(read);
+  }
+
   /** Adds `statement` to `out`, which computes its condition, as one instruction. */
   private branch(statement: IrInstrIfStmt, out: IrInstr[]): void {
     const split = this.splitOf(statement.cond, out);
@@ -108,7 +125,7 @@ class OperandBranches {
     }
     out.splice(out.lastIndexOf(split.branch), 1);
     const { operand, decidesWhen, outcome, decided, open } = split;
-    if (decided.value === operand) this.useCounts.set(operand, this.useCounts.get(operand)! - 1);
+    if (decided.value === operand) this.useCounts[operand]!--;
     // Both arms can go on with `shared`, and only the open one with `own`.
     const [shared, own] = outcome ? [statement.then, statement.else] : [statement.else, statement.then];
     const testBoth = (whenShared: readonly IrInstr[], whenOwn: readonly IrInstr[]): void => {
@@ -124,12 +141,12 @@ class OperandBranches {
     // Written once, `shared` runs behind both arms, and `own` jumps over it.
     const label = asLabelId(this.labelCount++);
     testBoth([], own.some(isJump) ? own : [...own, leave(label)]);
-    out.push({ kind: "labeled.block", label, body: [out.pop()!, ...shared], ...NOTHING });
+    out.push(labeledBlock(label, [out.pop()!, ...shared]));
   }
 
   /** How `condition`, which `buffer` computes for one use behind it, follows from its first operand. */
   private splitOf(condition: IrValueId, buffer: readonly IrInstr[]): Split | undefined {
-    const branch = this.useCounts.get(condition) === 1 ? movableBranch(condition, buffer, this.effects) : undefined;
+    const branch = this.useCounts[condition] === 1 ? movableBranch(condition, buffer, this.effects) : undefined;
     if (!branch) return undefined;
     const { cond: operand, thenValue, elseValue } = branch;
     const whenTrue = thenValue === operand ? true : this.constants.get(thenValue);
@@ -150,11 +167,3 @@ const armsOf = (isThen: boolean, one: readonly IrInstr[], other: readonly IrInst
   isThen ? { then: one, else: other } : { then: other, else: one };
 
 const isJump = ({ kind }: IrInstr): boolean => kind === "br.label";
-
-const leave = (label: IrLabelId): IrInstr => ({ kind: "br.label", label, mode: "break", ...NOTHING });
-
-function labelOf(instr: IrInstr): IrLabelId | undefined {
-  if ("loopLabel" in instr) return instr.loopLabel;
-  if (instr.kind === "switch") return instr.breakLabel;
-  return instr.kind === "labeled.block" ? instr.label : undefined;
-}

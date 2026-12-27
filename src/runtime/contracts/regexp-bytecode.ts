@@ -16,6 +16,8 @@
 
 /** (#9409) The largest `n` and `m` of `{n,m}`, which both pattern compilers expand into copies. */
 export const RE_MAX_REPEAT = 10_000;
+/** A count over the length of any string (`NATIVE_STRING_MAX_LENGTH`): no match repeats a node that takes input so often. */
+export const RE_UNREACHED_REPEAT = 1 << 29;
 
 /** Flags bitfield bit positions (mirrors the spec flag order). */
 export const RE_FLAG_G = 1;
@@ -118,9 +120,10 @@ export enum ReOp {
    *  `negated`=1). Word characters are `[0-9A-Za-z_]` (§22.2.2.6 IsWordChar,
    *  ASCII — Unicode case folding lands with the `u` flag in 2d). #1912. */
   WBOUND = 10,
-  /** `[BACKREF, groupIdx, caseInsensitive]` — match the text captured by group
+  /** `[BACKREF, groupIdx, bits]` — match the text captured by group
    *  `groupIdx` (§22.2.2.9 BackreferenceMatcher). An unset group matches the
-   *  empty string. `caseInsensitive`=1 compares ASCII-folded units. #1912. */
+   *  empty string. `BACKREF_FOLDS` compares ASCII-folded units (#1912),
+   *  `BACKREF_CODE_POINTS` (`u` mode) ends at no half of a pair (#9676). */
   BACKREF = 11,
   /** `[LOOKAROUND, subPc, flags]` — zero-width assertion (§22.2.2.4 Assertion
    *  `(?=) (?!) (?<=) (?<!)`). Runs the sub-program starting at instruction
@@ -153,6 +156,16 @@ export enum ReOp {
    *  #3652. */
   CPCLASS = 15,
 }
+
+/** LOOKAROUND operand b, bit 2. The complete assertion body preserves capture and progress slots. */
+export const LOOKAROUND_READ_ONLY = 4;
+/** Upper bits of a forward LOOKAROUND's flags. Zero means no first-unit filter.
+ * Low three residues always pass because they share the assertion flags. */
+export const LOOKAROUND_STARTS = ~7;
+
+/** The bits of a BACKREF's operand b. */
+export const BACKREF_FOLDS = 1;
+export const BACKREF_CODE_POINTS = 2;
 
 /**
  * (#2723) The opcodes the linear matcher executes (`src/codegen/regex/linear.ts` says why the others stay out). A

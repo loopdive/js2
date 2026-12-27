@@ -15,6 +15,7 @@ CURRENT_HARNESS_FILES=(
   "src/runtime.ts"
   "tests/test262-runner.ts"
   "tests/test262-shared.ts"
+  "tests/test262-recorder.ts"
   "tests/test262-vitest.test.ts"
   "scripts/compiler-pool.ts"
   "scripts/test262-worker.mjs"

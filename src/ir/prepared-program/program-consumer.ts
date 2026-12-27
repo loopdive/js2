@@ -139,7 +139,7 @@ import { emissionFailed } from "../program/errors.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
 import type { IrFuncRef, IrFunction, IrGlobalRef } from "../nodes.js";
-import { realmCopySlots } from "../../backend/wasmgc/program/realm-copies.js";
+import { attachRealmCopies } from "../../backend/wasmgc/program/realm-copies.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
@@ -926,7 +926,7 @@ function bindPhysicalAbi(
   context: NativeReconciliationContext & {
     readonly slots: ReadonlyMap<IrUnitId, FunctionReservation>;
     readonly vectorHelpers: ReturnType<typeof reserveNativeVectorHelpers>;
-    readonly classes: SealedClassTypes | undefined;
+    readonly classes: SealedClassTypes;
   },
 ): void {
   const { reservations, functionsByKey, globalsByKey, resourcesByBinding, slots, vectorHelpers, classes } = context;
@@ -962,7 +962,7 @@ function bindPhysicalAbi(
       index: reservations.physicalIndex(globalsByKey.get(global.referenceKey)!),
     });
   }
-  for (const [bindingId, index] of classes?.indices ?? []) abi.bindFinalIndex(bindingId, { space: "type", index });
+  for (const [bindingId, index] of classes.indices) abi.bindFinalIndex(bindingId, { space: "type", index });
   if (native) {
     const bound = new Set<IrBindingId>();
     for (const binding of [...native.bindings, ...(formatter?.bindings ?? []), ...plannedNativeCallBindings(plan)]) {
@@ -1018,7 +1018,7 @@ function physicalBodyResolver(
   stringTypes: NativeStringLiteralTypeReservations | undefined,
   exnTagIdx: number | undefined,
   sourceClosures: NativeSourceClosureEmission | undefined,
-  classes: SealedClassTypes | undefined,
+  classes: SealedClassTypes,
 ): IrLowerResolver {
   const { functionsByKey, globalsByKey, typesByKey, reservations } = context;
   // Resource validation authenticates this exact shared two-field layout.
@@ -1035,9 +1035,9 @@ function physicalBodyResolver(
       if (!reserved) emissionFailed(`global ${ref.name} (${ref.binding.kind}) was not reserved`);
       return reservations.physicalIndex(reserved);
     },
-    ...(classes && { resolveClassRecord: classes.resolveClassRecord }),
+    resolveClassRecord: classes.resolveClassRecord,
     resolveType: (ref) => {
-      if (classes && ref.binding.kind === "class") return classes.structOf(ref.binding.classId);
+      if (ref.binding.kind === "class") return classes.structOf(ref.binding.classId);
       const reserved = typesByKey.get(irTypeBindingKey(ref.binding));
       if (!reserved) emissionFailed(`type ${ref.name} was not reserved`);
       return reservations.physicalIndex(reserved);
@@ -1243,12 +1243,10 @@ function materializePhysicalProgram(
         {
           vectors: vectorTypes,
           vectorPlan: plan.vectors,
-          ...(record.sourceClosures.refCells.length
-            ? { refCells: reserveNativeRefCells(reservations, record.sourceClosures) }
-            : {}),
-          ...(stringTypes
-            ? { strings: { types: stringTypes, key: stringTypes.key, utf8Storage: stringTypes.utf8Storage } }
-            : {}),
+          ...(record.sourceClosures.refCells.length && {
+            refCells: reserveNativeRefCells(reservations, record.sourceClosures),
+          }),
+          strings: stringTypes && { types: stringTypes, key: stringTypes.key, utf8Storage: stringTypes.utf8Storage },
         },
         realm?.requests,
       )
@@ -1258,7 +1256,7 @@ function materializePhysicalProgram(
     stringTypes,
     native?.formatterScratch,
     reservations,
-    (classId) => classes!.structOf(classId),
+    (classId) => classes.structOf(classId),
     sourceClosures,
   );
 
@@ -1329,6 +1327,7 @@ function materializePhysicalProgram(
     reservations,
     module.types,
     plan.sealedClasses ?? [],
+    runtime.prepared.functions,
     stringTypes && { kind: "ref", typeIdx: stringTypes.layout.anyStrTypeIdx },
     (type) => vectorTypes && nativeVectorPhysicalType(vectorTypes, type),
   );
@@ -1372,7 +1371,8 @@ function materializePhysicalProgram(
     resourcesByBinding.set(helper.plan.bindingId, helper.function);
   }
   const leafStorage = reserveF64Leaves(plan, reconciliation, supportFunctions);
-  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions, role);
+  const vectorOf = (element: ValType) => resolveNativeVectorForElement(vectorTypes, element);
+  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions, vectorOf, role);
   const start = reserveProgramStart(plan, slots, physicalSignature, reservations, role);
   const { boundary } = start;
 
@@ -1381,7 +1381,6 @@ function materializePhysicalProgram(
   if (sourceClosures) bindNativeSourceClosureUnits(reservations, sourceClosures, slots);
   const exnTagIdx = exceptionTag === undefined ? undefined : reservations.physicalIndex(exceptionTag);
   fillPhysicalScalarResources(plan, reconciliation, leafStorage);
-  const resolveNumberBuffer = fillNumberBuffers(reservations, buffers);
 
   // 3. A's authoritative ABI over the program's entries, bound to the reserved indices.
   if (!abi) {
@@ -1404,7 +1403,7 @@ function materializePhysicalProgram(
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
       exceptionTag,
-      realmInventory?.proxies,
+      realmInventory,
     );
     const box = nativePack?.number?.booleanBoxes;
     const check = nativePack?.number?.dynamicValues?.toBoolean;
@@ -1413,15 +1412,14 @@ function materializePhysicalProgram(
   }
 
   // (#8781) The functions that run in their callee's realm, where the program makes realms.
-  const routed = runtime.prepared.functions.flatMap(({ unitId, realmOfParameter: callee }) =>
-    callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
-  );
-  if (realmInventory && record.nativeRealm)
-    module.realmCopies = realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed);
+  const { functions } = runtime.prepared;
+  const caller = invocationPack?.builtinCaller;
+  attachRealmCopies(module, reservations, realmInventory, record.nativeRealm, functions, slots, caller);
+  if (link !== undefined && module.realmCopies) emissionFailed("a library's realm has no copies");
 
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures, classes);
-  resolver.resolveNumberBuffer = resolveNumberBuffer;
+  resolver.resolveNumberBuffer = fillNumberBuffers(reservations, buffers);
   resolver.constantRealmIntrinsic = bindRealmReads(plan.nativeSourceObjects, record.nativeRealm, realmValues);
   const bodies = new Map<IrUnitId, IrFunction>(runtime.prepared.functions.map((fn) => [fn.unitId, fn] as const));
   if (formatterPack) {

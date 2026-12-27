@@ -25,24 +25,48 @@ import { proxyCall } from "./dynamic-proxy-invocation.js";
 import { heldStringStaticIds, stringStaticTests } from "./dynamic-string-statics.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
+import { wrapsFunction } from "./prototype-chain-links.js";
 
 /** The most arguments a built-in of `program` reads: `Object.defineProperty`'s three, `Atomics.wait`'s and `Reflect.set`'s four. */
 const builtinArguments = (program: LegalizationProgram): number =>
   holdsFamily(program, "atomics") || holdsFamily(program, "reflect") ? 4 : 3;
 
 /** The rungs of the built-ins a value of `program` may be. */
-const valueRungs = (program: LegalizationProgram): BuiltinRung[] =>
-  heldBuiltinRungs(program).filter((rung) => heldAsValue(program, rung));
+const valueRungs = (program: LegalizationProgram, rungs = heldBuiltinRungs(program)): BuiltinRung[] =>
+  rungs.filter((rung) => heldAsValue(program, rung));
+
+export interface SourceBuiltinCalls {
+  readonly rungs: readonly BuiltinRung[];
+  readonly nonConstructors: readonly string[];
+}
+
+/**
+ * (#9967) The source survey has finished before any body is legalized. Its realm families, names and catch policy
+ * determine these lists. Keep them for those bodies alone, in the same order. Each call still runs the tests with
+ * its own builder, operands and refusal site. In particular no emitted instructions or helper demand are shared.
+ */
+export function sourceBuiltinCalls(realm: () => LegalizationProgram): () => SourceBuiltinCalls {
+  let calls: SourceBuiltinCalls | undefined;
+  return () => {
+    if (calls) return calls;
+    const program = realm();
+    const rungs = heldBuiltinRungs(program);
+    return (calls = { rungs, nonConstructors: nonConstructors(program, rungs) });
+  };
+}
 
 /**
  * The built-in functions a value of `program` may be that the caller answers: Function.prototype's methods the source
  * reads as values, and {@link valueRungs}' but (#8142) the constructors among them. `new` of one is IsConstructor's
  * TypeError (`dynamicConstruct`), never the caller's [[Call]].
  */
-export const heldNonConstructors = (program: LegalizationProgram): readonly string[] => [
+export const heldNonConstructors = (program: LegalizationProgram): readonly string[] =>
+  program.sourceBuiltins?.().nonConstructors ?? nonConstructors(program, heldBuiltinRungs(program));
+
+const nonConstructors = (program: LegalizationProgram, rungs: readonly BuiltinRung[]): readonly string[] => [
   ...[
     ...functionMethodRungs(program).filter((rung) => heldAsValue(program, rung)),
-    ...valueRungs(program).filter((rung) => rung.constructible !== true),
+    ...valueRungs(program, rungs).filter((rung) => rung.constructible !== true),
   ].flatMap((rung) => rung.ids),
   ...heldStringStaticIds(program),
 ];
@@ -103,10 +127,17 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
   return builtinMethodChain(b, variadic, fixed, CARRIER)(instr.result!);
 }
 
-/** Whether the callee is a proxy, answering its [[Call]]. */
+/**
+ * Whether the callee is a proxy, answering its [[Call]], or a value of the proxy kind that is no function, whose answer is
+ * the TypeError. (#9756) A built-in that inherits from a proxy is of that kind too: the ladder answers it.
+ */
 function proxyTest(b: FunctionMethodBuilders, call: CallerCall): BuiltinMethodTest {
   const { instr, callee, receiver, argumentVector } = call;
   const cond = b.fresh();
-  const instrs = b.kindTest(instr, "proxy", callee, cond, BOOLEAN);
+  const notCallable: Arm = (r) => {
+    const callable = b.callable(instr, callee);
+    return [...callable.instrs, { kind: "unary", op: "i32.eqz", rand: callable.cond, result: r, resultType: BOOLEAN }];
+  };
+  const instrs = wrapsFunction(b, callee, cond, notCallable);
   return { instrs, cond, answer: proxyCall(b, instr, callee, receiver, argumentVector) };
 }

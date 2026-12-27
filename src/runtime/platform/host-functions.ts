@@ -2,10 +2,14 @@
 /** (#8920) What every environment needs to answer a finished closed program's questions with functions of the host. */
 import { commitDefinedFuncOrdinal, inLiveShiftRange, mintDefinedFunc } from "../../wasm/physical/function-handles.js";
 import { liveFunctionShifter } from "../../wasm/physical/live-function-shift.js";
-import type { FuncHandle, ValType } from "../../wasm/model/instructions.js";
+import type { HostStub } from "../../shared/contracts/host-stub.js";
+import type { FuncHandle, Instr, ValType } from "../../wasm/model/instructions.js";
 import { isDropped } from "../../wasm/physical/started-module.js";
-import type { FuncTypeDef, Import, WasmFunction } from "../../wasm/model/module-records.js";
+import type { FuncTypeDef, Import, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
+import { physicalTypeDefinition } from "../../wasm/physical/type-layout.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
+import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
+import { localGet } from "../wasmgc/values/emit-idioms.js";
 
 /** The export that starts a program whose instance does not. */
 export const START_UP = "__module_init";
@@ -31,12 +35,29 @@ export function openModule<M extends PhysicalModuleStorage>(program: M): M {
   };
 }
 
+type Signature = Pick<HostFunction, "params" | "results">;
+
+/** The signature of the function type `index`. A group of recursive types is one record with several of these indices. */
+export function signatureAt({ types }: Pick<PhysicalModuleStorage, "types">, index: number): FuncTypeDef {
+  const definition = physicalTypeDefinition(types, index);
+  if (definition?.kind !== "func") throw new Error(`host functions: type ${index} is not a function signature`);
+  return definition;
+}
+
+function addSignature({ types }: PhysicalModuleStorage, { params, results }: Signature): number {
+  types.push({ kind: "func", params: [...params], results: [...results] });
+  return types.reduce((count, type) => count + (type.kind === "rec" ? type.types.length : 1), -1);
+}
+
 /** Imports `hosts` into a module without imports, in front of its own functions: the first is function 0. */
 export function importHostFunctions(module: PhysicalModuleStorage, hosts: readonly HostFunction[]): Import[] {
-  const imports = hosts.map(({ module: from, name, params, results }): Import => {
-    const typeIdx = module.types.push({ kind: "func", params: [...params], results: [...results] }) - 1;
-    return { module: from, name, desc: { kind: "func", typeIdx } };
-  });
+  const imports = hosts.map(
+    ({ module: from, name, ...signature }): Import => ({
+      module: from,
+      name,
+      desc: { kind: "func", typeIdx: addSignature(module, signature) },
+    }),
+  );
   module.imports.push(...imports);
   const shift = liveFunctionShifter(0, hosts.length);
   const moved = (handle: FuncHandle): FuncHandle => (inLiveShiftRange(handle, 0) ? handle + hosts.length : handle);
@@ -55,14 +76,49 @@ export function importHostFunctions(module: PhysicalModuleStorage, hosts: readon
 export function defineFunction(
   module: PhysicalModuleStorage,
   name: string,
-  { params, results }: Pick<FuncTypeDef, "params" | "results">,
+  signature: Signature,
   { locals, body }: Pick<WasmFunction, "locals" | "body">,
 ): FuncHandle {
   const handle = mintDefinedFunc(module);
   commitDefinedFuncOrdinal(module, handle);
-  const typeIdx = module.types.push({ kind: "func", params, results }) - 1;
-  module.functions.push({ name, typeIdx, locals, body, exported: false });
+  module.functions.push({ name, typeIdx: addSignature(module, signature), locals, body, exported: false });
   return handle;
+}
+
+/** The mutable global `name`, added for the first who asks, and exported if the embedder needs it. */
+export function ensureGlobal(
+  { globals, exports }: PhysicalModuleStorage,
+  name: string,
+  type: ValType,
+  init: Instr,
+  isExported = false,
+): number {
+  const known = globals.findIndex((global) => global.name === name);
+  if (known >= 0) return known;
+  const index = globals.push({ name, type, mutable: true, init: [init] }) - 1;
+  if (isExported) exports.push({ name, desc: { kind: "global", index } });
+  return index;
+}
+
+/** The signature of an exported function, and the call of it with the parameters of a function that has the same. */
+export function forwardedCall(
+  module: PhysicalModuleStorage,
+  { desc }: WasmExport,
+): { readonly signature: Pick<FuncTypeDef, "params" | "results">; readonly call: Instr[] } {
+  const { functions, imports } = module;
+  const callee = functions[physicalFunctionIndex(module, desc.index) - imports.length]!;
+  const { params, results } = signatureAt(module, callee.typeIdx);
+  return {
+    signature: { params, results },
+    call: [...params.map((_, index) => localGet(index)), { op: "call", funcIdx: desc.index }],
+  };
+}
+
+/** The export behind a function that begins with `before`. */
+export function exportBehind(module: PhysicalModuleStorage, entry: WasmExport, before: Instr[]): WasmExport {
+  const { signature, call } = forwardedCall(module, entry);
+  const index = defineFunction(module, entry.name, signature, { locals: [], body: [...before, ...call] });
+  return { ...entry, desc: { kind: "func", index } };
 }
 
 /** Gives the program's own function at `position` another body; nothing where the program has no such function. */
@@ -72,6 +128,22 @@ export function replaceBody(
   code: Pick<WasmFunction, "locals" | "body">,
 ): void {
   if (position !== undefined) functions[position] = { ...functions[position]!, ...code };
+}
+
+/** Imports the host's functions into a module without imports, and makes each stub call its own. */
+export function connectHosts(module: PhysicalModuleStorage, stubs: readonly HostStub[]): void {
+  const places = stubs.map(({ name }) => position(module.functions, name)!);
+  const calls = stubs.map(({ host, from }, index): HostFunction => {
+    const { params, results } = signatureAt(module, module.functions[places[index]!]!.typeIdx);
+    return { module: from, name: host, params, results };
+  });
+  importHostFunctions(module, calls);
+  calls.forEach(({ params }, funcIdx) =>
+    replaceBody(module, places[funcIdx], {
+      locals: [],
+      body: [...params.map((_, index) => localGet(index)), { op: "call", funcIdx }],
+    }),
+  );
 }
 
 /** Where the one entry of that name is; undefined when there is none. */
@@ -93,7 +165,10 @@ export const contractPosition = ({ functions }: Functions, contract: string): nu
   position(functions, contract, (name) => name.endsWith(`:${contract}`));
 
 /** The same for a program that still uses that function. */
-export function askedPosition(program: PhysicalModuleStorage, contract: string): number | undefined {
+export function askedPosition(
+  program: { readonly functions: readonly Pick<WasmFunction<{ readonly op: string }>, "name" | "body">[] },
+  contract: string,
+): number | undefined {
   const at = contractPosition(program, contract);
   return at === undefined || isDropped(program.functions[at]!) ? undefined : at;
 }
