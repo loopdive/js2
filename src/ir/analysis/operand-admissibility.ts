@@ -16,6 +16,7 @@
 import type { UndefinedRead } from "../../checker/oracle.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import type { IrBinop } from "../core/nodes.js";
 import { isPrimitiveLiteral } from "../objects/descriptor-literal.js";
 
 /**
@@ -354,15 +355,23 @@ export function isNumericReaderOperator(op: ts.SyntaxKind): boolean {
   return isRelationalOperator(op) || isNumericArithmeticOperator(op) || isBitwiseOperator(op);
 }
 
+/** The `js.bit*` IrBinop of each bitwise operator token. */
+export const JS_BITWISE_BINOPS = {
+  [ts.SyntaxKind.AmpersandToken]: "js.bitand",
+  [ts.SyntaxKind.BarToken]: "js.bitor",
+  [ts.SyntaxKind.CaretToken]: "js.bitxor",
+  [ts.SyntaxKind.LessThanLessThanToken]: "js.shl",
+  [ts.SyntaxKind.GreaterThanGreaterThanToken]: "js.shr_s",
+  [ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken]: "js.shr_u",
+} as const satisfies Partial<Record<ts.SyntaxKind, IrBinop>>;
+
+/** The `js.bit*` IrBinop for a bitwise operator token, or null. */
+export function jsBitwiseBinop(k: ts.SyntaxKind): IrBinop | null {
+  return JS_BITWISE_BINOPS[k as keyof typeof JS_BITWISE_BINOPS] ?? null;
+}
+
 export function isBitwiseOperator(op: ts.SyntaxKind): boolean {
-  return (
-    op === ts.SyntaxKind.AmpersandToken ||
-    op === ts.SyntaxKind.BarToken ||
-    op === ts.SyntaxKind.CaretToken ||
-    op === ts.SyntaxKind.LessThanLessThanToken ||
-    op === ts.SyntaxKind.GreaterThanGreaterThanToken ||
-    op === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken
-  );
+  return jsBitwiseBinop(op) !== null;
 }
 
 /**
