@@ -51,7 +51,7 @@ export function branchOnOperands(fn: IrFunction): IrFunction {
 }
 
 class OperandBranches {
-  private readonly useCounts: ReturnType<typeof useCountsOf>;
+  private readonly useCounts: Uint32Array;
   private readonly constants = new Map<IrValueId, boolean>();
   private readonly effects = new Map<IrInstr, IrEffects>();
   private valueCount: number;
@@ -97,7 +97,7 @@ class OperandBranches {
     }
     out.splice(out.lastIndexOf(split.branch), 1);
     const { operand, decidesWhen, outcome, decided, open } = split;
-    if (decided.value === operand) this.useCounts.set(operand, this.useCounts.get(operand)! - 1);
+    if (decided.value === operand) this.useCounts[operand]!--;
     // Both arms can go on with `shared`, and only the open one with `own`.
     const [shared, own] = outcome ? [statement.then, statement.else] : [statement.else, statement.then];
     const testBoth = (whenShared: readonly IrInstr[], whenOwn: readonly IrInstr[]): void => {
@@ -118,7 +118,7 @@ class OperandBranches {
 
   /** How `condition`, which `buffer` computes for one use behind it, follows from its first operand. */
   private splitOf(condition: IrValueId, buffer: readonly IrInstr[]): Split | undefined {
-    const branch = this.useCounts.get(condition) === 1 ? movableBranch(condition, buffer, this.effects) : undefined;
+    const branch = this.useCounts[condition] === 1 ? movableBranch(condition, buffer, this.effects) : undefined;
     if (!branch) return undefined;
     const { cond: operand, thenValue, elseValue } = branch;
     const whenTrue = thenValue === operand ? true : this.constants.get(thenValue);

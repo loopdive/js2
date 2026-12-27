@@ -57,7 +57,7 @@ export function batchStringConcat(
 
   const flatten = (value: IrValueId, out: IrValueId[]): void => {
     const producer = defs.get(value);
-    if (immutableConcat(producer) && (uses.get(value) ?? 0) === 1) {
+    if (immutableConcat(producer) && uses[value] === 1) {
       flatten(producer.lhs, out);
       flatten(producer.rhs, out);
       return;
@@ -73,7 +73,7 @@ export function batchStringConcat(
       producer.result === null ||
       producer.storage !== undefined ||
       producer.materializer !== undefined ||
-      (uses.get(value) ?? 0) !== 1
+      uses[value] !== 1
     ) {
       return undefined;
     }
