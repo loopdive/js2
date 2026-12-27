@@ -27,7 +27,7 @@ program).
 
 ## Implementation Plan
 
-- `src/ir/program/single-value-iterations.ts` (new): a rewrite of a function in front of the legalization, next to
+- `src/ir/passes/single-value-iterations.ts` (new): a rewrite of a function in front of the legalization, called next to
   `copyInBlocks` and `guardNumberLoops`. An open of an iteration whose iterable is an array literal of one element, or a
   conditional with one as an arm, and where nothing else uses the array, becomes `IR_DYN_ITERATOR_OPEN_SINGLE(value,
   single)`. `yield*` is left out, because it passes the iterator's result objects on.
@@ -64,8 +64,8 @@ Not covered: a program whose loops do not run by the protocol (`iteratesByProtoc
 
 An agent with fresh context compared about 75 programs with Node on both backends. It found one fault: the test looked at the
 realm before it was initialized where such a loop is the first thing in a program that needs it. The test initializes it
-now, and two programs of the test file start that way. Its remarks on the structure are done: the open stands next to
+now, and two programs of the test file start that way. Its remarks on the structure are done: the open stands called next to
 the others, arms are changed by `withArmValues`, and the arms that hold a literal are decided once.
 
-Tests on 2026-12-27: this issue's 44, and 5,240 more around iteration, the realm and its frozen form. One of them fails here
+Tests on 2026-12-27: this issue's 44, and 5,355 more around iteration, the realm and its frozen form. One of them fails here
 and before the change: `issue-3518-runtime-producers-import-boundaries`, "loads the physical type …".

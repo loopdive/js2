@@ -13,13 +13,13 @@ import {
 import { useCountsOf } from "../analysis/function-uses.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { forEachInstr } from "../analysis/value-types.js";
-import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
-import { rewriteBlocks, withArmValues } from "../passes/rewriting.js";
-import { walksArraysAtOnce } from "./dynamic-iterator-record.js";
-import { ARRAY_LITERAL_HELPER, isRuntimeCall } from "./dynamic-realm-calls.js";
-import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, booleanConst } from "./dynamic-value-types.js";
+import { rewriteBlocks, withArmValues } from "./rewriting.js";
+import { walksArraysAtOnce } from "../program/dynamic-iterator-record.js";
+import { ARRAY_LITERAL_HELPER, isRuntimeCall } from "../program/dynamic-realm-calls.js";
+import type { LegalizationProgram } from "../program/dynamic-value-kinds.js";
+import { BOOLEAN, booleanConst } from "../program/dynamic-value-types.js";
 
 export function iterateSingleValues(fn: IrFunction, program: LegalizationProgram): IrFunction {
   return walksArraysAtOnce(program) ? new SingleValues(fn).apply() : fn;

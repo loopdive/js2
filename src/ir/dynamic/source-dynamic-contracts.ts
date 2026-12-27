@@ -66,7 +66,7 @@ import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js"
 import type { LibraryRole } from "../program/prepared-contracts.js";
 import { copyInBlocks } from "../program/block-copy-loops.js";
 import { guardNumberLoops } from "../program/guarded-number-loops.js";
-import { iterateSingleValues } from "../program/single-value-iterations.js";
+import { iterateSingleValues } from "../passes/single-value-iterations.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
