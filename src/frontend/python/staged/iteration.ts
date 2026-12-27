@@ -3,7 +3,6 @@
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
-import { keyName } from "./dicts.js";
 import type { Evaluator } from "./evaluator.js";
 import {
   Cells,
@@ -110,13 +109,14 @@ export const elementsOfView = ({ of, pick }: View): readonly Value[] =>
 function overEntries(run: Evaluator, object: DictObject, pick: View["pick"], at: Node) {
   const { kind, cells } = object;
   const keys = kind === "set" ? elementsOf(object, at) : object.inOrder();
+  const names = [...cells.keys()];
   return counting(run, `${kind}_iterator`, (index, node) => {
     if (cells.size !== keys.length)
       raise("RuntimeError", `${kind === "dict" ? "dictionary" : "Set"} changed size during iteration`, node);
     const key = keys[index];
     if (!key) return undefined;
-    const value = cells.get(keyName(key, node)) ?? refuse("a loop over changing keys is not supported", node);
-    return pick(key, value);
+    if (kind === "set") return key;
+    return pick(key, cells.get(names[index]!) ?? refuse("a loop over changing keys is not supported", node));
   });
 }
 
