@@ -20,11 +20,21 @@ function neverRunning(source: string): WithBody[] {
   return found;
 }
 
+const isDirective = (statement: ts.Statement): boolean =>
+  ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression);
+
+/** Behind the directives, which mean nothing after another statement. */
+function startOf(body: ts.Block): number {
+  const first = body.statements.findIndex((statement) => !isDirective(statement));
+  const directives = first < 0 ? body.statements : body.statements.slice(0, first);
+  return directives.at(-1)?.end ?? body.getStart() + 1;
+}
+
 /** `source` with a call of `mark` at the start of each of these functions. */
 function marked(source: string, functions: readonly WithBody[]): string {
   const inserts = functions.flatMap(({ body }, index): [number, string][] =>
     ts.isBlock(body)
-      ? [[body.getStart() + 1, `mark(${index});`]]
+      ? [[startOf(body), `;mark(${index});`]]
       : [
           [body.getStart(), `(mark(${index}),`],
           [body.end, ")"],

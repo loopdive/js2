@@ -37,6 +37,7 @@ import {
   type Key,
   SYMBOL,
   type Shape,
+  UNKNOWN_KEYS,
 } from "./objects.js";
 import { GLOBAL_OBJECT } from "./audit.js";
 import { ANY_FUNCTION, AnyFunctions } from "./built-ins/any-function.js";
@@ -45,7 +46,7 @@ import { type Call, PROMISE, type Row } from "./built-ins/calls.js";
 import { holdsNumbers, isBuffer } from "./built-ins/buffers-and-views.js";
 import { COLLECTIONS } from "./built-ins/collections.js";
 import { type Constructor, constructorAt } from "./built-ins/constructors.js";
-import { ERRORS } from "./built-ins/errors.js";
+import { ERROR_KINDS, ERRORS, fillThrown } from "./built-ins/errors.js";
 import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
 import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
@@ -88,14 +89,13 @@ const PARENTS: Readonly<Record<string, string>> = {
   "GeneratorFunction.prototype.prototype": "Iterator",
   "AsyncGeneratorFunction.prototype.prototype": "AsyncIterator",
 };
-const ERROR_OF_A_KIND = /^(?:Aggregate|Eval|Range|Reference|Syntax|Type|URI)Error$/;
 
 /** What the built-in object at `path` inherits from; undefined for the end of the chain. */
 function parentOf(path: string): string | undefined {
   if (path === "Object.prototype") return undefined;
   // These constructors inherit from another one, and their prototypes from that of the other.
   const [, name = "", suffix = ""] = /^(.*?)(\.prototype)?$/.exec(path)!;
-  if (ERROR_OF_A_KIND.test(name)) return `Error${suffix}`;
+  if (ERROR_KINDS.has(name)) return `Error${suffix}`;
   if (holdsNumbers(name)) return `%TypedArray%${suffix}`;
   const isFunction = isEngineFunction(path) || path.endsWith("Function.prototype");
   const owner = PARENTS[path] ?? (isFunction && path !== "Function.prototype" ? "Function" : "Object");
@@ -120,16 +120,6 @@ interface Generator {
   readonly sent: Cell;
   readonly isAsync: boolean;
 }
-
-const THROWN_BY_ENGINE = [
-  "TypeError",
-  "RangeError",
-  "ReferenceError",
-  "SyntaxError",
-  "URIError",
-  "AggregateError",
-  "SuppressedError",
-];
 
 const pathOf = (type: Type): unknown => (typeof type === "string" ? undefined : type.origin.at);
 
@@ -189,7 +179,8 @@ export class BuiltIns {
       name: "Function",
       prototype: this.prototype("Function"),
       inherent: (name) => (name === "name" ? STRING : name === "length" ? NUMBER : undefined),
-      inherentNames: ["name", "length"],
+      // V8 gives a sloppy function the first two itself.
+      inherentNames: ["arguments", "caller", "name", "length"],
     };
   }
 
@@ -203,15 +194,15 @@ export class BuiltIns {
   }
 
   array(at: ts.Node, ...elements: Known[]): Known {
-    return this.#arrayAs("array", at, elements);
+    return this.arrayAs("array", at, elements);
   }
 
   /** An entry of what a Map, an array or an object holds. */
   pair(at: ts.Node, key: Known, value: Known): Known {
-    return this.#arrayAs("pair", at, [key, value]);
+    return this.arrayAs("pair", at, [key, value]);
   }
 
-  #arrayAs(role: string, at: ts.Node, elements: readonly Known[]): Known {
+  arrayAs(role: string, at: ts.Node, elements: readonly Known[]): Known {
     const array = this.machine.objectAt(at, role, {
       name: ARRAY,
       prototype: this.prototype("Array"),
@@ -225,16 +216,12 @@ export class BuiltIns {
   error(at: ts.Node): Known {
     const error = this.machine.objectAt(at, "error", {
       name: "Error",
-      prototype: join(...THROWN_BY_ENGINE.map(this.prototype)),
+      prototype: join(...[...ERROR_KINDS].map(this.prototype)),
       inherent: (name) =>
         name in Error.prototype ? undefined : open("property of an error that the engine throws", at, From.given),
     });
     const made = only(error);
-    constructorAt("Error")!.fill!({ self: made, args: { listed: [] }, at, in: this });
-    // Those of an AggregateError and of a SuppressedError.
-    const caught = join(this.machine.thrown, made);
-    this.machine.define(made, "errors", this.#arrayAs("errors", at, [caught]));
-    for (const name of ["error", "suppressed"]) this.machine.define(made, name, caught);
+    fillThrown({ self: made, args: { listed: [] }, at, in: this });
     return made;
   }
 
@@ -282,8 +269,9 @@ export class BuiltIns {
     machine.list(others, "receiver of an iterator's method", at);
     for (const iterator of objectsOf(self)) {
       if (!this.#iterators.has(iterator)) continue;
-      if (method === "next") this.#iterators.get(iterator)?.sent.add(argument(args, 0));
-      else if (method === "return") iterator.elements.add(argument(args, 0));
+      // `yield*` hands also what ends the generator on to its iterator.
+      this.#iterators.get(iterator)?.sent.add(argument(args, 0));
+      if (method === "return") iterator.elements.add(argument(args, 0));
       machine.define(step, "value", iterator.elements);
     }
     if (method === "throw") machine.thrown.add(argument(args, 0));
@@ -304,7 +292,7 @@ export class BuiltIns {
   copy(from: Known, into: Known, at: ts.Node): void {
     this.machine.list(from, "copy of its properties", at);
     for (const object of objectsOf(from))
-      for (const key of object.names() ?? ([ANY] as const))
+      for (const key of object.names() ?? UNKNOWN_KEYS)
         this.machine.store(into, key, this.machine.read(only(object), key, at));
     if (objectsOf(from).some(isGlobalObject)) this.machine.store(into, ANY, open("copy of the global names", at));
     if (from.types.has("string")) this.machine.store(into, INDEX, STRING);
@@ -317,7 +305,7 @@ export class BuiltIns {
       if (seen.has(object)) continue;
       seen.add(object);
       object.list("use of all its properties", at);
-      for (const key of object.names() ?? ([ANY] as const))
+      for (const key of object.names() ?? UNKNOWN_KEYS)
         this.readAll(this.machine.read(only(object), key, at), at, seen);
     }
   }

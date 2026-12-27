@@ -6,13 +6,23 @@ import { ERROR_CAPTURE_STACK_TRACE } from "../../../runtime/contracts/realm-erro
 import type { ts } from "../../../ts-api.js";
 import { asOfArray } from "./engine-properties.js";
 import { join, type Known, NONE, objectsOf } from "./known.js";
-import { type AbstractObject, argument, type Arguments, argumentsFrom, Cell, type Key, SYMBOL } from "./objects.js";
+import {
+  type AbstractObject,
+  ANY,
+  argument,
+  type Arguments,
+  argumentsFrom,
+  Cell,
+  type Key,
+  SYMBOL,
+} from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { isFunction } from "./source-index.js";
 
 /** Methods that only a conversion calls without the file spelling it. */
 const CONVERTING: readonly string[] = ["toString", "toLocaleString", "valueOf"];
-export const CONVERSIONS: ReadonlySet<Key> = new Set(CONVERTING);
+/** With those that `toString` of an array and `toJSON` of a date call, and with any that the file stores unspelled. */
+export const CONVERSIONS: ReadonlySet<Key> = new Set([...CONVERTING, "join", "toISOString", ANY]);
 
 /** Properties of built-in objects that hold a number whatever is stored. */
 export const NUMBERS: ReadonlySet<Key> = new Set(["length", "lastIndex"]);
@@ -86,6 +96,8 @@ export class Conversions {
   readonly #addends: Cell;
   /** What built-ins get that can also convert what it holds. */
   readonly #unpacked: Cell;
+  /** The function that a bound one calls. */
+  readonly #targets = new Map<AbstractObject, Known>();
 
   constructor(private readonly flow: ProgramFlow) {
     this.#roots = new Cell(flow.growth);
@@ -97,6 +109,11 @@ export class Conversions {
   add(values: Known, builtIn?: string): void {
     this.#roots.add(values);
     if (builtIn !== undefined && !LEAVES_HELD.some((path) => path.test(builtIn))) this.#unpacked.add(values);
+  }
+
+  /** Each of the functions gives what `target` gives. */
+  answersAs(functions: Known, target: Known): void {
+    for (const object of objectsOf(functions)) this.#targets.set(object, target);
   }
 
   /** (#9117) The operands of `+`, which runs their own `toString` or `valueOf` and takes nothing else out of them. */
@@ -120,7 +137,7 @@ export class Conversions {
 
   /** What each of them holds and what its functions give is among them too. */
   #withHeld(found: Set<AbstractObject>): ReadonlySet<AbstractObject> {
-    return closure(found, (object) => join(object.held(), this.#resultsOf(object)));
+    return closure(found, (object) => join(object.held(), this.#targets.get(object) ?? this.#resultsOf(object)));
   }
 
   /** (#9902) The objects that become text, with those that others among them hold and take theirs from. */
@@ -146,7 +163,11 @@ export class Conversions {
   #resultsOf({ origin: { at } }: AbstractObject): Known {
     if (typeof at === "string" || !isFunction(at)) return NONE;
     const { contexts, functions } = this.flow;
-    const resultHere = (): Known => (functions.isReached(at) ? functions.activation(at).result : NONE);
+    const resultHere = (): Known => {
+      if (!functions.isReached(at)) return NONE;
+      const { result, yielded } = functions.activation(at);
+      return join(result, yielded);
+    };
     return join(...contexts.within(undefined, () => contexts.each(at, resultHere)));
   }
 }

@@ -72,6 +72,9 @@ export const UNSPELLED = {
 /** Symbols are not told apart. */
 export const SYMBOL = "@@symbol";
 
+/** What code can spell with a key that is any text or any symbol. */
+export const UNKNOWN_KEYS: readonly Key[] = [ANY, SYMBOL];
+
 /** Of all names, few start like a number, `NaN` and `Infinity` among them. */
 const STARTS_AS_NUMBER = /^[-0-9IN]/;
 /** The name of a property that a number spells. */
@@ -134,7 +137,7 @@ export interface Shape {
   readonly prototype?: Known;
   readonly code?: Code;
   readonly inherent?: Inherent;
-  /** The names of all of those properties, where they are few. */
+  /** Names that can be such properties, where the language gives only these. */
   readonly inherentNames?: readonly string[];
   /** What a key that the file does not spell can give of those properties. */
   readonly unspelled?: () => Known | undefined;
@@ -600,11 +603,11 @@ export class AbstractObject {
 
   /** The same for all names it has, also those that `for … in` leaves out: undefined where the language gives it many. */
   ownKeys(): ReadonlySet<Key> | undefined {
-    const { inherent, inherentNames = [] } = this.shape;
-    const isListed = !inherent || inherentNames.length > 0;
+    const { inherent, inherentNames } = this.shape;
+    const isListed = !inherent || inherentNames !== undefined;
     const isPlain = isListed && !this.isBuiltIn && !this.isIterable && isNothing(this.elements);
     const spelled = isPlain ? this.spelledKeys() : undefined;
-    return spelled && new Set([...spelled, ...inherentNames]);
+    return spelled && new Set([...spelled, ...(inherentNames ?? [])]);
   }
 
   #held(key: Key): readonly Cell[] {

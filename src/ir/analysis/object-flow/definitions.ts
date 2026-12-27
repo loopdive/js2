@@ -126,10 +126,7 @@ export class Definitions {
   member(target: Known, keys: readonly Key[], member: FunctionNode): void {
     const fn = this.function(member);
     const accessor = api.isGetAccessor(member) ? "get" : api.isSetAccessor(member) ? "set" : undefined;
-    if (accessor) {
-      for (const object of objectsOf(target)) for (const key of keys) object.define(accessor, key, fn);
-      if (target.open) this.evaluation.flow.outside.handOut(fn);
-    }
+    if (accessor) for (const key of keys) this.evaluation.flow.defineAccessor(target, key, accessor, fn);
     this.define(target, keys, accessor ? NONE : fn, accessor !== "set");
   }
 

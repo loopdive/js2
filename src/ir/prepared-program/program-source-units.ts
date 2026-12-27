@@ -182,12 +182,14 @@ export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit
   const family = nativeFamily?.functions.get(unit.id);
   if (family) nativeFamily!.assertCurrent(unit.id);
   // A native async family's or a certified Promise-delay's frame is planned around the bodies it holds.
-  const abortBodies = family || lowering.certifiedDelays.has(unit.id) ? undefined : lowering.abortBodies;
-  if (!abortBodies) return lowerUnitOnce(lowering, unit, family, undefined);
+  if (family || lowering.certifiedDelays.has(unit.id))
+    return lowerUnitOnce({ ...lowering, neverRuns: undefined }, unit, family, undefined);
+  const { abortBodies } = lowering;
+  if (!abortBodies) return lowerUnitOnce(lowering, unit, undefined, undefined);
   // A script's module-init has no declaration: a refusal no function inside it owns stays the program's.
   const declaration = identity.declarationByUnitId.get(unit.id);
   const result = abortBodies.lower(lowering.allocations, declaration, () =>
-    lowerUnitOnce(lowering, unit, family, abortBodies),
+    lowerUnitOnce(lowering, unit, undefined, abortBodies),
   );
   abortBodies.report(result.functions, sourceFunctionOf(identity, result.lowered.liftedUnitProvenance));
   return result;

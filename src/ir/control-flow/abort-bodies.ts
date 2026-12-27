@@ -2,8 +2,8 @@
 //
 // (#7354 U) Abort bodies. Under the `unlowerableBodies` policy of the Prepared producer, a function whose body the
 // path cannot lower gets a body that is the run-time abort, instead of the compile-time refusal of the whole program:
-// a program that never calls the function compiles and runs, one that calls it ends there. (#9943) A function that nothing
-// runs gets the same body under every policy, without a row here: no refusal is behind it.
+// a program that never calls the function compiles and runs, one that calls it ends there.
+// (#9943) A function that nothing runs gets the same body, without a row here (`hasAbortBody`).
 //
 // The abort is the `unreachable` terminator, a Wasm trap: no `catch` or `finally` of the program runs, so a program
 // that expects a throw cannot be satisfied by it. Entering the function ends the program, which is why the effects its

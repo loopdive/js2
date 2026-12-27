@@ -17,7 +17,7 @@ import {
   STRING,
 } from "../known.js";
 import type { Machine } from "../machine.js";
-import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key } from "../objects.js";
+import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key, UNKNOWN_KEYS } from "../objects.js";
 import { sharedIn } from "../provenance.js";
 import { asObject, type Call, first, type Row } from "./calls.js";
 
@@ -45,18 +45,12 @@ function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, 
   for (const object of machine.outside.changed(target, key))
     typeof key === "string" ? object.fix(key) : object.freeze();
   for (const accessor of ["get", "set"] as const)
-    define(machine, target, accessor, key, machine.read(descriptor, accessor, at));
-}
-
-function define({ outside }: Machine, target: Known, accessor: Accessor, key: Key, fn: Known): void {
-  for (const object of outside.changed(target, key)) object.define(accessor, key, present(fn));
-  // The language itself reads the properties of its own objects.
-  if (target.open || objectsOf(target).some(({ isBuiltIn }) => isBuiltIn)) outside.handOutLoose(present(fn));
+    machine.defineAccessor(target, key, accessor, present(machine.read(descriptor, accessor, at)));
 }
 
 function defineAll(call: Call, target: Known, descriptors: Known): void {
   for (const object of objectsOf(descriptors))
-    for (const key of object.names() ?? ([ANY] as const))
+    for (const key of object.names() ?? UNKNOWN_KEYS)
       defineProperty(call, target, key, call.in.machine.read(only(object), key, call.at));
   if (descriptors.open) defineProperty(call, target, ANY, openPart(descriptors));
 }
@@ -64,14 +58,17 @@ function defineAll(call: Call, target: Known, descriptors: Known): void {
 const defineOne =
   (path: string, result: (call: Call) => Known): Row =>
   (call) => {
-    forKeys(path, call, (key) => defineProperty(call, first(call), key, argument(call.args, 2)));
+    const { machine } = call.in;
+    forKeys(path, call, (key) => defineProperty(call, first(call), machine.ownKey(key), argument(call.args, 2)));
     return result(call);
   };
 
 const defineAccessor =
   (path: string, accessor: Accessor): Row =>
   (call) => {
-    for (const key of keysOf(path, call, 0)) define(call.in.machine, call.self, accessor, key, argument(call.args, 1));
+    const { machine } = call.in;
+    for (const key of keysOf(path, call, 0))
+      machine.defineAccessor(call.self, machine.ownKey(key), accessor, present(argument(call.args, 1)));
     return only("undefined");
   };
 
@@ -141,10 +138,12 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     // A function can be bound to itself.
     const run = (role: string, later: Arguments, go: (args: Arguments) => Known): Known =>
       builtIns.runs.run(role, { self: NONE, args: later, at, in: builtIns }, (call) => go(joined(call.args)));
-    return builtIns.function(at, "bound", {
+    const made = builtIns.function(at, "bound", {
       call: (_, later, from) => run("bound", later, (args) => machine.call(target, own, args, from)),
       construct: (_, later, from) => run("new bound", later, (args) => machine.construct(target, args, from)),
     });
+    machine.conversions.answersAs(made, target);
+    return made;
   },
   "Object.assign": (call) => {
     call.in.copy(argumentsFrom(call.args, 1), first(call), call.at);
@@ -195,13 +194,14 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Object.getOwnPropertyDescriptors": (call) => {
     const made = only(call.in.object(call.at, "descriptors"));
-    call.in.machine.define(made, ANY, descriptor(call, ownValues(call)));
+    for (const key of UNKNOWN_KEYS) call.in.machine.define(made, key, descriptor(call, property(call, key)));
     return made;
   },
   "Object.getPrototypeOf": getPrototype,
   "Object.setPrototypeOf": setPrototype(first),
   "Object.keys": names,
   "Object.getOwnPropertyNames": names,
+  "Object.getOwnPropertySymbols": (call) => call.in.array(call.at, only("symbol")),
   "Object.values": (call) => call.in.array(call.at, ownValues(call)),
   "Object.entries": (call) => call.in.array(call.at, call.in.pair(call.at, STRING, ownValues(call))),
   "Object.fromEntries": (call) => {

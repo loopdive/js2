@@ -34,14 +34,13 @@ import {
   STRING,
   type Type,
   UNDEFINED,
-  isNothing,
 } from "./known.js";
 import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
 import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { keysOfType, spelledKeys } from "./keys.js";
+import { givesPrototypeKey, keysOfType, spelledKeys } from "./keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
@@ -203,24 +202,18 @@ export class Evaluation {
     const texts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
     if (texts.length > 0) return texts;
     // (#9943) `modules[names(modules)[0]]`, as esbuild calls a CommonJS module.
-    const names = !unknown && node ? nameInList(node, this.valueHere, this.#isListPlain) : undefined;
+    const names = !unknown && node ? nameInList(node, this) : undefined;
     const ofType = (type: Type): readonly Key[] => (names && type === "string" ? [...names] : keysOfType(type));
     return unknown ? [ANY] : [...new Set([...types].flatMap(ofType))];
   }
 
-  /** Whether an array has nothing under an index past its end. */
-  readonly #isListPlain = (at: ts.Node): boolean =>
-    isNothing(this.flow.elements(this.flow.builtIns.prototype("Array"), at));
-
   nameKeys(name: ts.PropertyName): readonly Key[] {
-    // `["__proto__"]` is a property like any other.
-    if (api.isComputedPropertyName(name))
-      return this.keysOf(name.expression).map((key) => {
-        if (key !== "__proto__") return key;
-        this.flow.prototypeKeys.add(STRING);
-        return ANY;
-      });
-    return [api.isBigIntLiteral(name) ? ANY : name.text];
+    if (api.isBigIntLiteral(name)) return [ANY];
+    const keys = api.isComputedPropertyName(name) ? this.keysOf(name.expression) : [name.text];
+    // Only `{ __proto__: x }` and a pattern mean the prototype.
+    const isOwn =
+      api.isComputedPropertyName(name) || !(api.isPropertyAssignment(name.parent) || isBinding(name.parent));
+    return isOwn ? keys.map((key) => this.flow.ownKey(key)) : keys;
   }
 
   expression(outer: ts.Expression): Known {
@@ -280,7 +273,7 @@ export class Evaluation {
     if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
     if (api.isStringLiteralLike(node)) {
-      if (PROTO_KEY.test(node.text) && !isLookedAt(node)) this.flow.prototypeKeys.add(STRING);
+      if (givesPrototypeKey(node)) this.flow.usePrototypeKey();
       return STRING;
     }
     if (api.isRegularExpressionLiteral(node))
@@ -314,6 +307,7 @@ export class Evaluation {
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
     const parts = this.flow.builtIns.array(node.template, STRING, UNDEFINED);
     this.flow.define(parts, "raw", parts);
+    if (api.isStringLiteralLike(node.template)) this.expression(node.template);
     const spans = api.isTemplateExpression(node.template) ? node.template.templateSpans : [];
     const listed = [parts, ...spans.map(({ expression }) => this.expression(expression))];
     return this.#invoke(node.tag, { listed }, node);
@@ -543,15 +537,6 @@ export class Evaluation {
     }
     return BOOLEAN;
   }
-}
-
-/** The text is this key, or holds it as JSON does. */
-const PROTO_KEY = /^__proto__$|"__proto__"/;
-
-/** The place compares the text, or spells the key of a property with it. */
-function isLookedAt(text: ts.Expression): boolean {
-  const { parent } = outermostParenthesized(text);
-  return isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent);
 }
 
 const isNameDeclaration = (node: ts.Declaration): boolean =>

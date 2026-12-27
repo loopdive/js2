@@ -75,9 +75,18 @@ lose what the value carries, so that a function that runs looked dead:
 - `f() = 1`, which runs `f` before it throws
 - a built-in under a name that the language calls: `toJSON: Date.prototype.toJSON` calls the object's `toISOString`
 
-Not covered, as before: a key that the program only puts together while it runs (`"__pro" + "to__"`, or a part cut from a
-longer text) counts as any name but `__proto__`. Taking each text that merely contains the word for such a key made the
-analysis of Acorn give up, because of one error message. Keys in JSON texts are covered.
+- methods that the language calls by name, stored under a key that is not spelled: esbuild's and TypeScript's helpers
+  for class members do that with `toString` and `toJSON`
+- `join` and `toISOString`, which `toString` of an array and `toJSON` of a date call
+- `Error.prepareStackTrace`, also where it is set after the error was made, and the call sites that it gets
+- own properties and accessors with the name `__proto__`; symbols where a copy does not spell its keys
+- conversions of what bound functions and generators give, and of what a replaced `exec` gives
+
+Not covered, because it would cost much and only code written against the analysis does it:
+
+- a key `__proto__` that the program puts together or cuts out of a longer text. Taking each text that contains the word
+  for such a key made the analysis of Acorn give up, because of one error message. Keys in JSON texts are covered.
+- `f.arguments`, `getThis` and `getFunction` of a call site, and `(function () {}).constructor(text)`
 
 A trap in such a body has no row that explains it: it would be a fault of the analysis, not code that is missing.
 

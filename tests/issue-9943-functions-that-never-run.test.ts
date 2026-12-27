@@ -202,7 +202,30 @@ const RUNS: Record<string, readonly string[]> = {
 };
 
 /** Values that take a way of their own to the place that calls them. Each needs a program of its own. */
+/** Methods that the language calls by name, stored under a key that is not spelled, as transpiled classes do it. */
+const UNSPELLED: readonly string[] = [
+  `var def=(o,k,v)=>k in o?Object.defineProperty(o,k,{value:v}):o[k]=v;class C{constructor(){def(this,"toString",()=>{ran();return ""})}};""+new C`,
+  `function dp(t,p){for(var d of p)Object.defineProperty(t,d.key,d)};function P(){};dp(P.prototype,[{key:"toString",value(){ran();return ""}}]);""+new P`,
+  `var o={};o[["toJSON"][0]]=()=>ran();JSON.stringify([o])`,
+  `var o={[["valueOf"][0]](){ran();return 1}};o<2`,
+  `var o=Object.fromEntries([["toString",()=>{ran();return ""}]]);""+o`,
+];
+
 const CARRIED: readonly string[] = [
+  `class A extends Array{join(){ran()}};""+new A`,
+  `class D extends Date{toISOString(){ran()}};JSON.stringify({d:new D(0)})`,
+  `var e=new Error("x");Error.prepareStackTrace=()=>ran();e.stack`,
+  `Error.prepareStackTrace=(e,[c])=>c.toString().replace(/./,()=>ran());new Error("x").stack`,
+  `var it={[Symbol.iterator](){return {next(){return {done:false}},return(v){v();return {done:true}}}}};function*g(){yield* it};var x=g();x.next();x.return(()=>ran())`,
+  `var o={__proto__(){ran()}};for(const k of Object.keys(o))o[k]()`,
+  `({get __proto__(){ran()}}).__proto__`,
+  `function f(){};var o={arguments(){ran()}};for(const n of Object.getOwnPropertyNames(f))if(o[n])o[n]()`,
+  `Array.prototype.foo="m";var o={m(){ran()}};o[Object.keys({a:1})["foo"]]()`,
+  `var s=Symbol(),o={[s](){ran()}};o[Object.getOwnPropertySymbols(o)[0]]()`,
+  `var s=Symbol(),o={[s](){ran()}};Object.getOwnPropertyDescriptors(o)[s].value()`,
+  `"a".replace("a",(()=>({toString(){ran();return ""}})).bind())`,
+  `Object.fromEntries({*[Symbol.iterator](){yield [{toString(){ran();return "a"}},1]}})`,
+  `class R extends RegExp{exec(){return {0:{toString(){ran();return "a"}},index:0,length:1}}};"abc".replace(new R("a"),"x")`,
   `var o={toJSON:Date.prototype.toJSON,toISOString(){ran()}};JSON.stringify(o)`,
   `class C{toISOString(){ran()}};C.prototype.toJSON=Date.prototype.toJSON;JSON.stringify(new C)`,
   `var o={toString:Array.prototype.toString,join(){ran()}};""+o`,
@@ -243,7 +266,7 @@ describe("#9943 — functions that nothing runs", () => {
     SLOW,
   );
 
-  it.each([...CARRIED, ...Object.values(RUNS).flat()])("knows what runs in Node: %s", async (code) => {
+  it.each([...UNSPELLED, ...CARRIED, ...Object.values(RUNS).flat()])("knows what runs in Node: %s", async (code) => {
     const { wrong, calls } = await comparedWithNode(code);
     expect(wrong).toEqual([]);
     expect(calls).toBeGreaterThan(0);

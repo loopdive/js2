@@ -6,20 +6,23 @@ import {
   ERROR_PREPARE_STACK_TRACE,
   ERROR_STACK,
 } from "../../../../runtime/contracts/realm-error-family.js";
-import { join, type Known, STRING, UNDEFINED } from "../known.js";
+import { AFTER_THE_FILE } from "../clock.js";
+import { From, join, type Known, open, STRING, UNDEFINED } from "../known.js";
 import { argument } from "../objects.js";
 import { type Call, first, type Row } from "./calls.js";
 
-/** The `stack` of `holder` is a text, or what the function gives that the file has set to form it. */
+/** The constructors that inherit from `Error`. */
+export const ERROR_KINDS: ReadonlySet<string> = new Set(
+  ["Aggregate", "Eval", "Range", "Reference", "Suppressed", "Syntax", "Type", "URI"].map((kind) => `${kind}Error`),
+);
+
+/** The `stack` of `holder` is a text, or what the function gives that the file sets, also later, to form it. */
 function defineStack({ at, in: builtIns }: Call, holder: Known): void {
   const { machine } = builtIns;
   const errors = builtIns.global("Error")!;
-  const formed = machine.call(
-    machine.read(errors, ERROR_PREPARE_STACK_TRACE, at),
-    errors,
-    { listed: [holder, builtIns.array(at)] },
-    at,
-  );
+  const calls = builtIns.arrayAs("call sites", at, [open("call site", at, From.given)]);
+  const hook = machine.clock.at(AFTER_THE_FILE, () => machine.read(errors, ERROR_PREPARE_STACK_TRACE, at));
+  const formed = machine.call(hook, errors, { listed: [holder, calls] }, at);
   machine.define(holder, ERROR_STACK, join(STRING, formed));
 }
 
@@ -28,6 +31,15 @@ export function fillError(call: Call): void {
   machine.define(call.self, "message", STRING);
   machine.define(call.self, "cause", machine.read(argument(call.args, 1), "cause", call.at));
   defineStack(call, call.self);
+}
+
+/** An error that the engine throws, of any kind. */
+export function fillThrown(call: Call): void {
+  fillError(call);
+  const { machine } = call.in;
+  const caught = join(machine.thrown, call.self);
+  machine.define(call.self, "errors", call.in.arrayAs("errors", call.at, [caught]));
+  for (const name of ["error", "suppressed"]) machine.define(call.self, name, caught);
 }
 
 export const ERRORS: Record<string, Row> = {
