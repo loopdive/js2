@@ -14,7 +14,7 @@ import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../..
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import type { InlinedGuardSite } from "./inline-guarded-methods.js";
+import type { InlinedGuardSites } from "./inline-guarded-methods.js";
 import { MIN_TYPED_HITS, type preparedGuardedCallHeat } from "./call-target-profile.js";
 import { outlineInlinedGuardMisses } from "./outline-cursor-slice-miss.js";
 import {
@@ -328,12 +328,7 @@ function singleUseRisk(
 
 function selectProfiledMethods<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
->(
-  mod: M,
-  direct: Direct | undefined,
-  heat: ReturnType<typeof preparedGuardedCallHeat>,
-  authenticated?: WeakMap<NeutralInstr, InlinedGuardSite>,
-) {
+>(mod: M, direct: Direct | undefined, heat: ReturnType<typeof preparedGuardedCallHeat>, authenticated?: any) {
   const sources = mod.invocationContext?.sourceMethods;
   if (!heat?.size || !sources || mod.imports.length) return;
   const entries = indexPhysicalTypes(mod.types).entries;
@@ -586,12 +581,7 @@ function selectProfiledMethods<
 /** Profiles rank sites; only the compiler's existing closure-tag guard authorizes the hit. */
 export function inlineProfiledMethods<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
->(
-  mod: M,
-  direct: Direct | undefined,
-  heat: ReturnType<typeof preparedGuardedCallHeat>,
-  authenticated?: WeakMap<NeutralInstr, InlinedGuardSite>,
-): M {
+>(mod: M, direct: Direct | undefined, heat: ReturnType<typeof preparedGuardedCallHeat>, authenticated?: any): M {
   const selected = selectProfiledMethods(mod, direct, heat, authenticated);
   if (!selected) return mod;
   const { byCaller, signature } = selected;

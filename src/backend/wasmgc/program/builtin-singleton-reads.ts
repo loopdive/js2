@@ -225,11 +225,9 @@ export function readBuiltinsInPlace<M extends PhysicalModuleStorage<NeutralInstr
         const reader = isOfProgram || code.isMarked(row, "readsBuiltin") ? readerOf(row) : undefined;
         if (!reader || count >= maxSitesPerFunction) {
           if (!straightLine.has(code.name(row))) readiness = { isProven: provesRealm(row, start), test: undefined };
-          const before = Array.from(code.nestedIn(row));
-          const nested = before.map(rewrite);
-          const isSame = nested.every((inner, i) => inner === before[i]);
-          out.push(isSame ? row : { of: row, nested });
-          isChanged ||= !isSame;
+          const entry = code.withNested(row, rewrite);
+          out.push(entry);
+          isChanged ||= entry !== row;
           continue;
         }
         count++;

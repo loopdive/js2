@@ -12,7 +12,7 @@ import { isLocalAccess, walkInstructionDag, rewriteChildren, withBody } from "..
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { Packed } from "../../../wasm/physical/packed-code.js";
+import { type Packed, unpackModule } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 
@@ -39,7 +39,7 @@ import { specializeScopeScanGuards } from "./scope-scan-guards.js";
 import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
 import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
-import { inlineGuardedMethods, type InlinedGuardSite } from "./inline-guarded-methods.js";
+import { inlineGuardedMethods, type InlinedGuardSites } from "./inline-guarded-methods.js";
 import { specializeArrayReads } from "./array-reads.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -501,10 +501,10 @@ export function fusePropertyReads<
       arrayScan === undefined ? undefined : moved?.cursors.get(arrayScan),
     );
     const lowered = receivers?.lowerReads(outlined, fieldReaders) ?? outlined;
-    const switches = forwardI32SwitchCalls(lowered, moved?.direct, numberProjection);
-    const proven = inlineHeat && new WeakMap<NeutralInstr, InlinedGuardSite>();
+    const switches = forwardI32SwitchCalls(pack(lowered), moved?.direct, numberProjection);
+    const proven = inlineHeat && (new Map() as InlinedGuardSites);
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
-    const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
+    const inlined = inlineProfiledMethods(unpackModule(small) as unknown as M, moved?.direct, inlineHeat);
     const complete = specializeArrayReads(pack(outlineBuiltinArms(inlined, builtinIdentity)), layout, {
       get: slots.get,
       fused: helper,

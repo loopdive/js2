@@ -1,22 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { localSet } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { MIN_TYPED_HITS, type preparedGuardedCallHeat } from "./call-target-profile.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { openingBlock, type Packed, withLocals, withReplacedRows } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import {
-  guardedBridge,
-  remapReceiverLocals,
-  rewriteReceiverBody,
-  type passReceiverArguments,
-} from "./receiver-arguments.js";
+import { guardedBridge, type passReceiverArguments } from "./receiver-arguments.js";
 
 type Direct = NonNullable<ReturnType<typeof passReceiverArguments>>["direct"];
-export interface InlinedGuardSite {
+/** What is known about calls that no guard protects any longer, by their rows. */
+export type InlinedGuardSites = Map<number, InlinedGuardSite>;
+interface InlinedGuardSite {
   readonly source: number;
   /** Physical callee of an extended, profile-checked private wrapper. */
   readonly typedEntry?: number;
@@ -45,19 +42,19 @@ function straight(ops: NeutralInstr[]) {
 export function inlineGuardedMethods<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(
-  mod: M,
+  mod: Packed<M>,
   direct: Direct | undefined,
-  authenticated?: WeakMap<NeutralInstr, InlinedGuardSite>,
+  authenticated?: InlinedGuardSites,
   typedWrappers?: ReadonlyMap<number, number>,
   heat?: ReturnType<typeof preparedGuardedCallHeat>,
-): M {
+): Packed<M> {
   if (!direct?.size || mod.imports.length) return mod;
+  const { code } = mod;
   const types = indexPhysicalTypes(mod.types).entries;
   const target = (op: NeutralInstr | undefined) =>
     op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
   function candidate(index: number, entry: number, call: number) {
     const fn = mod.functions[index];
-    const hit = fn?.body[0];
     const sig = fn && types[fn.typeIdx]?.definition;
     if (
       !fn ||
@@ -66,85 +63,86 @@ export function inlineGuardedMethods<
       sig?.kind !== "func" ||
       sig.results.length !== 1 ||
       sig.params.length > 8 ||
-      sig.params.some((type) => type.kind !== "anyref" && type.kind !== "i32" && type.kind !== "ref_null") ||
-      hit?.op !== "block" ||
-      !guardedBridge(hit, types) ||
-      target(hit.body[call]) !== entry ||
-      hit.body.at(-1)?.op !== "return" ||
-      !straight(hit.body.slice(10, -1)) ||
-      !straight(fn.body.slice(1))
+      sig.params.some((type) => type.kind !== "anyref" && type.kind !== "i32" && type.kind !== "ref_null")
     )
       return;
-    const cost = hit.body.length + fn.body.length + sig.params.length;
+    const guard = openingBlock(code, fn.list);
+    if (!guard) return;
+    const hit = guard.block.body;
+    const miss = code.shallowOps(fn.list) as NeutralInstr[];
+    if (
+      !guardedBridge(guard.block, types) ||
+      target(hit[call]) !== entry ||
+      hit.at(-1)?.op !== "return" ||
+      !straight(hit.slice(10, -1)) ||
+      !straight(miss.slice(1))
+    )
+      return;
+    const cost = hit.length + miss.length + sig.params.length;
     if (cost > MAX_WRAPPER_COST) return;
-    // The guard's br_if 0 still leaves only the inner block. Its one
-    // successful return now exits the enclosing result block.
-    const body: NeutralInstr[] = [
-      { ...hit, body: [...hit.body.slice(0, -1), { op: "br", depth: 1 }] },
-      ...fn.body.slice(1),
-    ];
-    const tag = hit.body[7];
-    const dispatcher = target(fn.body.at(-1));
-    const miss = dispatcher === undefined ? undefined : mod.functions[dispatcher];
-    const missType = miss && types[miss.typeIdx]?.definition;
+    const tag = hit[7];
+    const dispatcher = target(miss.at(-1));
+    const slow = dispatcher === undefined ? undefined : mod.functions[dispatcher];
+    const missType = slow && types[slow.typeIdx]?.definition;
     const source = tag?.op === "i32.const" ? tag.value : undefined;
     const arity = missType?.kind === "func" ? missType.params.length - 2 : undefined;
-    return { body, cost, entry, params: sig.params, result: sig.results[0]!, uses: 0, call, source, arity };
+    return { fn, guard, cost, entry, params: sig.params, result: sig.results[0]!, uses: 0, call, source, arity };
   }
 
-  const plans = new Map<number, NonNullable<ReturnType<typeof candidate>>>();
+  /** `unit` is the method behind a typed wrapper. */
+  const plans = new Map<number, NonNullable<ReturnType<typeof candidate>> & { readonly unit?: string }>();
   for (const [index, { entry, call }] of direct) {
     const plan = candidate(index, entry, call);
     if (plan) plans.set(index, plan);
   }
   const sources = mod.invocationContext?.sourceMethods;
-  const typedUnits = new Map<number, string>();
   if (typedWrappers?.size && authenticated && sources && heat?.size) {
     const units = new Map(sources.targets.map((t) => [physicalFunctionIndex(mod, t.handle), t.unitId]));
     for (const [wrapper, entry] of typedWrappers) {
-      const hit = mod.functions[wrapper]?.body[0];
-      if (direct.has(wrapper) || hit?.op !== "block") continue;
+      const fn = mod.functions[wrapper];
+      const guard = fn && openingBlock(code, fn.list);
+      if (direct.has(wrapper) || !guard) continue;
       // Word forwarding can append additional operands after the adapter
       // was created. Require the exact registered hit just before return.
-      const plan = candidate(wrapper, entry, hit.body.length - 2);
+      const plan = candidate(wrapper, entry, guard.block.body.length - 2);
       if (!plan || plan.source === undefined || plan.arity === undefined) continue;
       const unit = units.get(plan.source);
       if (!unit) continue;
-      typedUnits.set(wrapper, unit);
-      plans.set(wrapper, plan);
+      plans.set(wrapper, { ...plan, unit });
     }
   }
   if (!plans.size) return mod;
 
   // Count and emit precisely the same copies. A cold or unprofiled use of
   // a typed bridge keeps its original call and consumes no expansion budget.
-  function eligible(op: NeutralInstr) {
-    const id = target(op);
-    if (id === undefined) return;
-    const plan = plans.get(id);
-    if (!plan) return;
-    const unit = typedUnits.get(id);
-    if (unit === undefined) return plan;
-    const profile = op.op === "call" && op.prototypeMethod ? op.callTargetProfile : undefined;
-    if (!profile) return;
-    const edge = heat?.get(profile.unitId)?.get(profile.value)?.get(unit);
+  function eligible(row: number) {
+    const callee = code.callee(row);
+    if (callee === undefined) return;
+    const plan = plans.get(physicalFunctionIndex(mod, callee));
+    if (plan?.unit === undefined) return plan;
+    const profile = methodProfile(row);
+    const edge = profile && heat?.get(profile.unitId)?.get(profile.value)?.get(plan.unit);
     if (edge?.inline && edge.inline.arity === plan.arity && edge.hits >= MIN_TYPED_HITS) return plan;
+  }
+  function methodProfile(row: number) {
+    const op = code.part(row);
+    return op?.op === "call" && op.prototypeMethod ? op.callTargetProfile : undefined;
   }
 
   // A shared arm emits a copy per incoming edge. Traverse only enough
-  // occurrences of each array to disqualify even exponentially shared sites.
+  // occurrences of each list to disqualify even exponentially shared sites.
   const callers = new Set<number>();
+  const mayHoldSite = code.holding((row) => !!eligible(row));
   for (const [index, fn] of mod.functions.entries()) {
-    const visits = new WeakMap<NeutralInstr[], number>();
-    const pending = [fn.body];
-    while (pending.length) {
-      const ops = pending.pop()!;
-      const count = visits.get(ops) ?? 0;
-      if (count > MAX_USES) continue;
-      visits.set(ops, count + 1);
-      for (const op of ops) {
-        walkChildren(op, (child) => pending.push(child));
-        const plan = eligible(op);
+    const visits = new Map<number, number>();
+    const pending = [fn.list];
+    for (let list = pending.pop(); list !== undefined; list = pending.pop()) {
+      const count = visits.get(list) ?? 0;
+      if (count > MAX_USES || !mayHoldSite(list)) continue;
+      visits.set(list, count + 1);
+      for (let row = code.start(list); row < code.end(list); row++) {
+        pending.push(...Array.from(code.nestedIn(row)));
+        const plan = eligible(row);
         if (!plan) continue;
         plan.uses++;
         callers.add(index);
@@ -156,53 +154,52 @@ export function inlineGuardedMethods<
   const remaining = [MAX_EXPANSION, MAX_TYPED_EXPANSION];
   for (const [index, plan] of plans) {
     const cost = plan.cost * plan.uses;
-    const lane = typedUnits.has(index) ? 1 : 0;
+    const lane = plan.unit === undefined ? 0 : 1;
     if (!plan.uses || plan.uses > MAX_USES || cost > remaining[lane]!) plans.delete(index);
     else remaining[lane] = remaining[lane]! - cost;
   }
   if (!plans.size) return mod;
+  // The guard's br_if 0 still leaves only the inner block. Its one
+  // successful return now exits the enclosing result block.
+  const bodies = new Map(
+    Array.from(plans.values(), (plan) => {
+      const [row, ...miss] = code.rowsOf(plan.fn.list) as [number, ...number[]];
+      const hit = code.add([...code.rowsOf(plan.guard.list).slice(0, -1), { op: "br", depth: 1 }]);
+      return [plan, code.add([{ of: row, nested: [hit] }, ...miss])];
+    }),
+  );
+  const isSought = code.holding((row) => !!eligible(row));
   const functions = [...mod.functions];
   for (const index of callers) {
     const fn = functions[index]!;
     const sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func" || direct.has(index)) continue;
     const locals = [...fn.locals];
-    const body = rewriteReceiverBody(fn.body, (op, _ops, _at, out) => {
-      const plan = eligible(op);
+    const list = withReplacedRows(code, fn.list, isSought, (row, out) => {
+      const plan = eligible(row);
       if (!plan) return false;
       // Operands are already evaluated. Pop them before entering the
       // block, preserving any earlier values on the caller's stack.
       const base = sig.params.length + locals.length;
       for (const type of plan.params) locals.push({ name: "methodArg" + locals.length, type });
       for (let i = plan.params.length - 1; i >= 0; i--) out.push(localSet(base + i));
-      const body = remapReceiverLocals(plan.body, (local) => base + local);
-      const hit = body[0];
-      if (
-        authenticated &&
-        op.op === "call" &&
-        op.prototypeMethod &&
-        op.callTargetProfile &&
-        hit?.op === "block" &&
-        plan.source !== undefined &&
-        plan.arity !== undefined
-      ) {
-        const originalCall = hit.body[plan.call];
-        if (originalCall?.op === "call") {
-          // A unique marker belongs to this always-dominated hit, not the original shared call.
-          const call = { ...originalCall };
-          body[0] = { ...hit, body: [...hit.body.slice(0, plan.call), call, ...hit.body.slice(plan.call + 1)] };
-          authenticated.set(call, {
-            source: plan.source,
-            arity: plan.arity,
-            profile: op.callTargetProfile,
-            ...(typedUnits.has(target(op)!) && { typedEntry: plan.entry }),
-          });
-        }
+      const body = withLocals(code, bodies.get(plan)!, (local) => base + local);
+      const { source, arity } = plan;
+      const profile = methodProfile(row);
+      if (authenticated && profile && source !== undefined && arity !== undefined) {
+        // This row is a call of its own, always behind the guard, not the wrapper's call.
+        authenticated.set(code.start(openingBlock(code, body)!.list) + plan.call, {
+          source,
+          arity,
+          profile,
+          ...(plan.unit !== undefined && { typedEntry: plan.entry }),
+        });
       }
-      out.push({ op: "block", blockType: { kind: "val", type: plan.result }, body });
+      const block: NeutralInstr = { op: "block", blockType: { kind: "val", type: plan.result }, body: [] };
+      out.push({ of: block, nested: [body] });
       return true;
     });
-    if (locals.length !== fn.locals.length) functions[index] = { ...fn, locals, body };
+    if (locals.length !== fn.locals.length) functions[index] = { ...fn, locals, list };
   }
   return { ...mod, functions };
 }

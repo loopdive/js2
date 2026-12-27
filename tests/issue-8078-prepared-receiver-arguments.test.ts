@@ -29,7 +29,15 @@ import {
   type PlainInstr,
   SMALL_INTEGER,
 } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, type NeutralModule, neutralModule, withNewBodies } from "./helpers/neutral-programs.js";
+import type { Packed } from "../src/wasm/physical/packed-code.js";
+import {
+  declines,
+  emitGc,
+  type NeutralModule,
+  neutralModule,
+  onColumns,
+  withNewBodies,
+} from "./helpers/neutral-programs.js";
 
 const layout: ReceiverArgumentLayout = { receiver: 0, receiverType: 1, field: 1, misses: 1, propMap: 0 };
 const { receiverType, propMap } = layout;
@@ -920,7 +928,8 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
     { name: "dynamicCaller", desc: { kind: "func", index: 4 } },
   );
   const proofs = new Map([[2, { entry: 1, call: 15, receiver: 2 }]]);
-  const rewritten = forwardI32SwitchCalls(mod, proofs, 0);
+  const forward = (packed: Packed<NeutralModule>) => forwardI32SwitchCalls(packed, proofs, 0);
+  const rewritten = onColumns(forward, mod);
   expect(rewritten.functions).toHaveLength(mod.functions.length + 2);
   const switchEntry = rewritten.functions.find((fn) => fn.name === "switch__switch_i32");
   expect(switchEntry?.body).toHaveLength(4);
@@ -946,7 +955,7 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
 
   const original = mod.functions[1]!.body;
   mod.functions[1]!.body = [...original.slice(0, -1), get(6), { op: "drop" }, original.at(-1)!];
-  expect(forwardI32SwitchCalls(mod, proofs, 0)).toBe(mod);
+  expect(declines(forward, mod)).toBe(true);
 });
 
 it("uses the trained method body without changing the existing guard or its argument evaluation", () => {

@@ -118,6 +118,10 @@ export class PackedCode {
   is(row: number, op: LoweredInstr["op"], word?: number): boolean {
     return this.name(row) === op && (word === undefined || this.word(row, 0) === word);
   }
+  isLocalAccess(row: number): boolean {
+    const name = this.name(row);
+    return name === "local.get" || name === "local.set" || name === "local.tee";
+  }
   /** Whether both rows load the same local. */
   sameLocal(row: number, other: number): boolean {
     return this.is(row, "local.get") && this.is(other, "local.get", this.word(row, 0));
@@ -340,6 +344,13 @@ export class PackedCode {
     return list;
   }
 
+  /** The row as it is, but with what `change` makes of the lists nested in it. */
+  withNested(row: number, change: (list: number) => number): CodeEntry {
+    const before = Array.from(this.nestedIn(row));
+    const nested = before.map(change);
+    return nested.every((list, at) => list === before[at]) ? row : { of: row, nested };
+  }
+
   /** Whether `test` holds for a row at or below a list. It answers for the code as it is when it is first asked. */
   holding(test: (row: number) => boolean): (list: number) => boolean {
     const known = new Map<number, boolean>();
@@ -437,6 +448,10 @@ export class PackedCode {
   shallow(row: number): LoweredInstr {
     return this.part(row) ?? this.#read(row, new Map());
   }
+  /** The instructions of `list`, each as {@link shallow} gives it. */
+  shallowOps(list: number): LoweredInstr[] {
+    return this.rowsOf(list).map((row) => this.shallow(row));
+  }
   /** A new instruction like the one in a row, with all that is nested in it. */
   instruction(row: number): Instr {
     return this.#read(row, new Map());
@@ -520,18 +535,65 @@ export function withChangedLists(
   change: (list: number, keep: (row: number) => CodeEntry) => readonly CodeEntry[],
 ): number {
   const changed = new Map<number, number>();
-  const keep = (row: number): CodeEntry => {
-    const nested = Array.from(code.nestedIn(row));
-    return nested.some((list) => changed.has(list))
-      ? { of: row, nested: nested.map((list) => changed.get(list) ?? list) }
-      : row;
-  };
+  const keep = (row: number) => code.withNested(row, (list) => changed.get(list) ?? list);
   for (const list of code.innerFirst(root)) {
     if (!isSought(list)) continue;
     const entries = change(list, keep);
     if (entries.some((entry) => typeof entry !== "number")) changed.set(list, code.add(entries));
   }
   return changed.get(root) ?? root;
+}
+
+/**
+ * `root` with other rows where `replace` writes some to `out` and answers true, in the order of the code: a list before
+ * what is nested in it, and a shared list where it is used first. Only lists for which `isSought` holds are read.
+ */
+export function withReplacedRows(
+  code: PackedCode,
+  root: number,
+  isSought: (list: number) => boolean,
+  replace: (row: number, out: CodeEntry[], start: number) => boolean,
+): number {
+  const rewritten = new Map<number, number>();
+  const rewrite = (list: number): number => {
+    const known = rewritten.get(list);
+    if (known !== undefined || !isSought(list)) return known ?? list;
+    const [start, end] = [code.start(list), code.end(list)];
+    const out: CodeEntry[] = [];
+    let isChanged = false;
+    for (let row = start; row < end; row++) {
+      if (replace(row, out, start)) {
+        isChanged = true;
+        continue;
+      }
+      const entry = code.withNested(row, rewrite);
+      out.push(entry);
+      isChanged ||= entry !== row;
+    }
+    const result = isChanged ? code.add(out) : list;
+    rewritten.set(list, result);
+    return result;
+  };
+  return rewrite(root);
+}
+
+/** The block at the beginning of `list`: the list in it, and its instructions, each as `shallow` gives it. */
+export function openingBlock(code: PackedCode, list: number) {
+  const row = code.start(list);
+  if (code.isEmpty(list) || !code.is(row, "block")) return undefined;
+  const [inner] = code.nestedIn(row) as Iterable<number>;
+  const block = { ...code.shallow(row), body: code.shallowOps(inner!) } as Extract<NeutralInstr, { op: "block" }>;
+  return { list: inner!, block };
+}
+
+/** A copy of `list`, and of what is nested in it, with other numbers of locals. */
+export function withLocals(code: PackedCode, list: number, numberOf: (local: number) => number): number {
+  const copies = new Map<number, number>();
+  const copy = code.copyOf(list, copies);
+  for (const inner of copies.values())
+    for (let row = code.start(inner); row < code.end(inner); row++)
+      if (code.isLocalAccess(row)) code.setWord(row, 0, numberOf(code.word(row, 0)));
+  return copy;
 }
 
 /** The functions with lists that no other function has: a list that one before has too is copied. */
