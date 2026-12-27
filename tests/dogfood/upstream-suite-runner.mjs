@@ -1327,7 +1327,7 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
       filesWithoutResultDetail: [],
     },
     compile: { modules: programs.length, succeeded: 0, validated: 0, durationMs: 0, binaryBytes: 0 },
-    results: { scored: 0, passed: 0, failed: 0, runtimeFailed: 0, tests: [] },
+    results: { scored: 0, executed: 0, passed: 0, failed: 0, runtimeFailed: 0, tests: [] },
   };
 
   for (const run of runs) {
@@ -1358,6 +1358,18 @@ export function summarizeUpstreamRuns({ name, pin, testFiles, selectedFiles, run
             : "failed";
       if (nativePassed) {
         report.results.scored++;
+        // A missing callback still counts against conformance. Only a
+        // corresponding boolean outcome in a valid module proves execution.
+        const { compile, wasm } = run.result;
+        if (
+          compile?.success &&
+          compile.validates &&
+          !wasm?.fatal &&
+          isSameTest &&
+          typeof wasm?.statuses?.[index] === "boolean"
+        ) {
+          report.results.executed++;
+        }
         if (status === "passed") report.results.passed++;
         else if (status === "runtime-failed") report.results.runtimeFailed++;
         else report.results.failed++;

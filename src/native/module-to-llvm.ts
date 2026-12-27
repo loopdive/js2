@@ -22,7 +22,7 @@ import {
 import { number, zero } from "./llvm-constants.js";
 import { CodeReader } from "./code-reader.js";
 import { walk } from "./immediates.js";
-import { libraryFor, RARELY, trap } from "./llvm-library.js";
+import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { throwingFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
 import { SHARED_BYTES, SHARED_BYTES_IMPORT } from "../shared/contracts/shared-bytes.js";
@@ -72,7 +72,7 @@ export function moduleToLlvm(bytes: Uint8Array, entries: NativeEntries = { names
     "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
     ...libraryFor(functions),
     functions,
-    '!0 = !{!"branch_weights", i32 1, i32 2000}',
+    ...BRANCH_WEIGHTS,
     "!1 = !{}",
     ...aliasScopes(module),
   ].join("\n")}\n`;
