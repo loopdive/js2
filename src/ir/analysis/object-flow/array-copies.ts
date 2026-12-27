@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9888) The code that makes an array of the elements of others: `...` in a literal, and the methods `map` and `slice`.
+// (#9888) The code that makes an array of the elements of others: `...` in a literal, and some methods (`array-methods.ts`).
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { type Known, objectsOf } from "./known.js";
@@ -12,16 +12,13 @@ export interface ArrayCopy {
   readonly taken: Known;
 }
 
-/** Whether the method makes another array of the elements, and changes nothing itself. */
-export const isCopying = (method: string | undefined): boolean => method === "map" || method === "slice";
-
 /** The arrays whose elements a literal or a call of such a method takes. */
 export const arraysTakenBy = (node: ArrayCopy["node"]): readonly ts.Expression[] =>
   api.isArrayLiteralExpression(node)
     ? node.elements.filter(api.isSpreadElement).map(({ expression }) => expression)
     : [(node.expression as ts.PropertyAccessExpression).expression];
 
-/** The arrays in `lacking`, which can have holes, and those that `slice` makes of them. A literal has no holes of others. */
+/** The arrays in `lacking`, which can have holes, and those that methods make of them. A literal has no holes of others. */
 export function withHoles(
   lacking: Iterable<AbstractObject>,
   copies: readonly ArrayCopy[],

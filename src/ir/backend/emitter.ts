@@ -145,6 +145,10 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitBufferGet?(array: number, packed: boolean, out: S): void;
   /** The array of a number buffer + i32 index + element value on stack -> in-place store. */
   emitBufferSet?(array: number, out: S): void;
+  /** (#10016) The array of a number buffer + i32 index + element value + i32 count on stack -> all elements stored. */
+  emitBufferFill?(array: number, out: S): void;
+  /** (#10016) The array and i32 index of the target + the ones of the source + i32 count on stack -> elements copied. */
+  emitBufferCopy?(array: number, source: number, out: S): void;
   /** (#9110) The array of a number buffer + i32 index + i32 value on stack -> count of `sequence.matches`. */
   emitBufferMatches?(array: number, relation: OrderRelation, direction: 1 | -1, out: S): void;
   /** The operands of a `memory.*` instruction on stack -> its result. Only a backend with a memory to address has it. */
