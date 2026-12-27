@@ -81,9 +81,22 @@
         <div id="figures"></div>
         <p>
           Both languages keep a list of numbers in the same form. Where neither side can notice, js2 hands it over
-          without a copy, so the warm time of the program goes into the calculation. In the last three rows the list
-          stays in Python. Pyodide is a complete Python with its standard library, where js2 compiles a part of the
-          language.
+          without a copy, so the warm time of the program goes into the calculation. In the last row the list stays in
+          Python.
+        </p>
+      </section>
+
+      <section>
+        <h2>Python in WebAssembly, compared</h2>
+        <p>
+          The same Python file, unchanged, in other ways to run Python in WebAssembly. The list and the loop over the
+          rounds are in Python too. All ran in Node on the machine of the figures above, not in your browser.
+        </p>
+        <div id="solutions"></div>
+        <p>
+          js2 and Waspy compile a part of Python and need type annotations. An exception that Python does not catch
+          reaches JavaScript as an error with js2, and stops the module without a message with Waspy, whose int has only
+          32 bits. The others bring a Python interpreter along and run far more of the language.
         </p>
       </section>
 
