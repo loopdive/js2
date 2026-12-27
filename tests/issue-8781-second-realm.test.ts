@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { inTwoRealms, OTHER, PRELUDE, stopOf } from "./helpers/two-realms.js";
+import { agreesInTwoRealms, inTwoRealms, OTHER, PRELUDE, stopOf } from "./helpers/two-realms.js";
 
 const SLOW = 300_000;
 /** The innermost frame of another realm's global object's stop. */
@@ -223,11 +223,23 @@ out += ";" + [other.last, Object.isExtensible(other), Object.isExtensible(global
   );
 
   it(
+    "lists the names of another realm's object that its realm holds in part (#9787)",
+    async () => {
+      // node 25 has no `Math.sumPrecise`.
+      const names = (object: string): string =>
+        `Object.getOwnPropertyNames(${object}).filter((name) => name !== "sumPrecise").sort().join()`;
+      await agreesInTwoRealms(
+        `other.Math.extra = 1; delete other.Math.sin; out = ${names("other.Math")} + ";" + ${names("Math")};`,
+      );
+    },
+    SLOW,
+  );
+
+  it(
     "stops where another realm's object may lack a key, and at a name the realm does not store",
     async () => {
       const stops: readonly (readonly [string, string])[] = [
         ["out = Object.keys(Object.assign({}, other)).length;", OTHER_GLOBAL_OBJECT],
-        ["out = Object.getOwnPropertyNames(other.Math).length;", "native-realm:builtins:unmodelled:%Math%:realm-1"],
         // (#8781) Names the source reads in a way the survey of member names misses are not stored.
         ["out = typeof other['Ma' + 'p'];", OTHER_GLOBAL_OBJECT],
         ["with (other) out = typeof Map;", OTHER_GLOBAL_OBJECT],

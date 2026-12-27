@@ -4,6 +4,7 @@ import * as nodeModule from "node:module";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
+import { ensureHeapFor } from "./cli-heap.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
@@ -470,6 +471,7 @@ try {
   console.error(`Error: cannot read input file ${inputPath}: ${reason}`);
   process.exit(1);
 }
+await ensureHeapFor(source);
 
 // #2603 — auto-enable Node API emulation when the source imports a `node:`
 // builtin (e.g. `import { readFile } from "node:fs"` / `require("node:path")`),

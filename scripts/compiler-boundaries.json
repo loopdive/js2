@@ -3927,6 +3927,14 @@
       "nextBoundary": "Move with src/cli.ts: the store contract it implements lies beside the stages of src/ir/function-objects."
     },
     {
+      "path": "src/cli-heap.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9989",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/cli-performance-report.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7375,6 +7383,14 @@
       "destination": "compiler",
       "owner": "3525-prepared-presentation",
       "nextBoundary": "Separate TypeScript/safe-mode frontend validation and diagnostic capture from source-free prepared output-profile association before compiler-layer activation."
+    },
+    {
+      "path": "src/benchmarks/native-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Follows src/native/build-executable.ts, whose executable it gives a main program of its own."
     },
     {
       "path": "src/benchmarks/prepared-compile.ts",
