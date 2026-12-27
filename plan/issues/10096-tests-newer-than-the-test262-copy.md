@@ -61,7 +61,9 @@ no test is named in the compiler.
 
 ## Result
 
-2026-12-27, this branch, the queue's runner on WasmGC, linear memory and native: @@RESULT@@
+2026-12-27, this branch, the queue's runner on WasmGC, linear memory and native: all 811
+files pass on each. Of the 299 files that the runtimes page listed as failing in staging, among the new files and in
+proposals, 207 pass; 64 of the others need ShadowRealm.
 
 A fresh review found three wrong answers, now fixed (`arguments` read by a parameter's expression, numbering systems of a
 tag whose region implies another script, the time that `\p{RGI_Emoji}` takes under `iv`) and duplicates, now one helper
@@ -74,5 +76,4 @@ What stays:
   object in its body, where the function should take its place: js2 has one binding for both.
 - In an arrow function with such a block, `arguments` is `undefined` before the block runs, as in V8. The specification
   has the outer function's object there.
-- ShadowRealm, re-exports of a source-phase import, and staging files that need a proxy as the prototype of an existing
-  object (pull request 9818).
+- ShadowRealm and re-exports of a source-phase import, both proposals.
