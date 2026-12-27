@@ -2,10 +2,8 @@
 //
 // (#9059) The objects that the globals of a started program lead to, in a form that can be written into a module.
 
-import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { PackedFunction, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { LiveCode } from "../../../wasm/physical/started-module.js";
 import { readsThrownValue } from "../../../shared/contracts/thrown-value-abi.js";
 import type { StateReader } from "./object-readers.js";
@@ -27,19 +25,19 @@ export interface StartedObject {
 /** What a program that has started can still use. */
 export interface StartedHeap {
   /** (#9181) Without the reader of thrown values where no `throw` is left. */
-  readonly exports: PhysicalModuleStorage["exports"];
+  readonly exports: PackedStorage["exports"];
   /** By global index. The other globals are not needed any more. */
   readonly globals: ReadonlyMap<number, StartedValue>;
   readonly objects: readonly StartedObject[];
   /** All functions of the program. The ones that were only for its start have no code. */
-  readonly functions: readonly WasmFunction<LoweredInstr>[];
+  readonly functions: readonly PackedFunction[];
 }
 
 /** Nothing when a slot holds what no code can make, or when there are more than `room` values. */
 export function readStartedHeap(
   reader: StateReader,
   types: ObjectTypes,
-  module: PhysicalModuleStorage<LoweredInstr>,
+  module: PackedStorage,
   room: number,
 ): StartedHeap | undefined {
   const globals = new Map<number, StartedValue>();

@@ -3,10 +3,9 @@
 // (#9059) A program's top-level code, run while compiling: the WasmGC counterpart of `linear/evaluated-startup.ts`. The
 // emitted module only makes the objects that are left.
 
-import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
-import { rewriteInstructions, withBody } from "../../../wasm/model/instruction-walk.js";
 import { withoutFinishedSetups } from "../../../wasm/physical/finished-setups.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { opNumber } from "../../../wasm/physical/operation-numbers.js";
+import type { PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { ConstantObjects } from "./constant-objects.js";
@@ -18,9 +17,11 @@ import { readStartedHeap, type StartedHeap } from "./started-heap.js";
 
 /** What one value of an object takes in the module, about. */
 const VALUE_BYTES = 3;
+const GLOBAL_GET = opNumber("global.get");
+const GLOBAL_SET = opNumber("global.set");
 
 /** `module` with its start already done, or `module` itself when it has none or it must stay at run time. */
-export function evaluateStartup<M extends PhysicalModuleStorage<LoweredInstr>>(module: M, start: StartModule): M {
+export function evaluateStartup<M extends PackedStorage>(module: M, start: StartModule): M {
   // The state of a table or a memory is not read.
   if (module.startFuncIdx === undefined || module.imports.length || module.tables.length || module.memories.length)
     return module;
@@ -40,11 +41,7 @@ export function evaluateStartup<M extends PhysicalModuleStorage<LoweredInstr>>(m
 }
 
 /** `module` that begins with the objects of `heap`, or nothing when no code can make them. */
-function withObjects<M extends PhysicalModuleStorage<LoweredInstr>>(
-  module: M,
-  heap: StartedHeap,
-  types: ObjectTypes,
-): M | undefined {
+function withObjects<M extends PackedStorage>(module: M, heap: StartedHeap, types: ObjectTypes): M | undefined {
   const order = creationOrder(heap, module.globals, types);
   if (!order) return undefined;
   const constants = new ConstantObjects(heap, module.globals, types);
@@ -56,11 +53,13 @@ function withObjects<M extends PhysicalModuleStorage<LoweredInstr>>(
     positions.set(index, position);
   }
 
-  const moved = withGlobalsAt(positions);
+  const { code } = module;
+  code.keepOnly(heap.functions.map(({ list }) => list));
+  moveGlobals(code, positions);
   const evaluated: M = {
     ...module,
     startFuncIdx: undefined,
-    functions: heap.functions.map((fn) => withBody(fn, moved(fn.body))),
+    functions: heap.functions,
     globals: constants.globals,
     exports: heap.exports.map(({ name, desc }) => ({
       name,
@@ -91,7 +90,10 @@ function withObjects<M extends PhysicalModuleStorage<LoweredInstr>>(
     ...evaluated,
     startFuncIdx: start,
     types: [...module.types, ...added.types],
-    functions: [...evaluated.functions, ...added.functions],
+    functions: [
+      ...evaluated.functions,
+      ...added.functions.map(({ body, ...fn }) => ({ ...fn, list: code.pack(body) })),
+    ],
     globals: [...evaluated.globals, ...added.globals],
     dataSegments: [...module.dataSegments, ...segments.map((bytes) => ({ offset: 0, bytes, passive: true }))],
   };
@@ -104,12 +106,9 @@ function isUsedTwice({ globals, objects }: StartedHeap, shared: ReadonlySet<numb
   return (object) => shared.has(object) || users[object]! > 1;
 }
 
-/** Rewrites code for a module that has its globals at `positions`. A list that two bodies share stays one. */
-function withGlobalsAt(positions: ReadonlyMap<number, number>): (body: LoweredInstr[]) => LoweredInstr[] {
-  return rewriteInstructions((body, at) => {
-    const instr = body[at]!;
-    return instr.op === "global.get" || instr.op === "global.set"
-      ? [{ ...instr, index: positions.get(instr.index)! }]
-      : undefined;
-  });
+/** Rewrites code for a module that has its globals at `positions`. */
+function moveGlobals({ op, first }: PackedCode, positions: ReadonlyMap<number, number>): void {
+  // Rows that no list has any more can name a global that is gone.
+  for (let row = 0; row < op.length; row++)
+    if (op[row] === GLOBAL_GET || op[row] === GLOBAL_SET) first[row] = positions.get(first[row]!) ?? -1;
 }

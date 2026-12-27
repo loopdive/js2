@@ -4,18 +4,22 @@
 // and a module that no longer has the code only the start needed.
 
 import type { FuncHandle, Instr } from "../model/instructions.js";
-import { rewriteChildren, walkChildren, walkInstructionDag } from "../model/instruction-walk.js";
 import type { GlobalDef, WasmFunction } from "../model/module-records.js";
-import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.js";
+import type { NeutralInstr } from "../model/neutral-instructions.js";
 import { canonicalTypes } from "./canonical-types.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
+import { opNumber } from "./operation-numbers.js";
+import type { PackedCode, PackedFunction, PackedStorage } from "./packed-code.js";
 import { indexPhysicalTypes } from "./type-layout.js";
 import { importCount, physicalFunctionIndex } from "./validate-module.js";
 
-/** Instantiates a module: its exports and its size in bytes, or nothing when it does not start. */
-export type StartModule = (
-  module: PhysicalModuleStorage<LoweredInstr>,
-) => { readonly exports: WebAssembly.Exports; readonly size: number } | undefined;
+/** The exports of an instance, and the size of its module in bytes. */
+export interface StartedModule {
+  readonly exports: WebAssembly.Exports;
+  readonly size: number;
+}
+/** Instantiates a module. Answers nothing when it does not start. */
+export type StartModule = (module: PackedStorage) => StartedModule | undefined;
 
 /** Instructions a start may take: about a second, at most a few. */
 const MAX_STEPS = 400_000_000n;
@@ -26,18 +30,25 @@ const ROOM = { least: 1 << 16, most: 1 << 20 };
 export const roomIn = (size: number): number => Math.min(ROOM.most, Math.max(ROOM.least, size / 3));
 
 /** Instructions whose operand on top is a number of elements or bytes, and the steps for that many. */
-const COUNTED: readonly { readonly ops: ReadonlySet<LoweredInstr["op"]>; readonly steps: readonly Instr[] }[] = [
+const COUNTED: readonly { readonly ops: ReadonlySet<number>; readonly steps: readonly Instr[] }[] = [
   // An element can take eight bytes that stay in use.
   {
-    ops: new Set(["sequence.new", "sequence.new_default"]),
+    ops: new Set([opNumber("array.new"), opNumber("array.new_default")]),
     steps: [{ op: "i64.const", value: 2n }, { op: "i64.shl" }],
   },
-  { ops: new Set(["sequence.copy", "sequence.fill"]), steps: [{ op: "i64.const", value: 3n }, { op: "i64.shr_u" }] },
-  { ops: new Set(["memory.copy", "memory.fill"]), steps: [{ op: "i64.const", value: 6n }, { op: "i64.shr_u" }] },
+  {
+    ops: new Set([opNumber("array.copy"), opNumber("array.fill")]),
+    steps: [{ op: "i64.const", value: 3n }, { op: "i64.shr_u" }],
+  },
+  {
+    ops: new Set([opNumber("memory.copy"), opNumber("memory.fill")]),
+    steps: [{ op: "i64.const", value: 6n }, { op: "i64.shr_u" }],
+  },
 ];
+const STOP: Instr = { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] };
 
-/** `module` with a limit on the steps it takes. */
-export function withStepLimit(module: PhysicalModuleStorage<LoweredInstr>): PhysicalModuleStorage<LoweredInstr> {
+/** `module` with a limit on the steps it takes, and with code of its own. */
+export function withStepLimit(module: PackedStorage): PackedStorage {
   const left = module.globals.length;
   const spend = (steps: readonly Instr[]): Instr[] => [
     { op: "global.get", index: left },
@@ -47,33 +58,34 @@ export function withStepLimit(module: PhysicalModuleStorage<LoweredInstr>): Phys
     { op: "global.get", index: left },
     { op: "i64.const", value: 0n },
     { op: "i64.lt_s" },
-    { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+    STOP,
   ];
-  /** Pays for one run of `body` in advance. A loop in it pays for its own passes. */
-  const payFor = (body: readonly LoweredInstr[]): Instr[] =>
-    spend([{ op: "i64.const", value: BigInt(1 + stepsOf(body)) }]);
-  const charges = COUNTED.map(
-    ({ steps }): WasmFunction => ({
-      name: "charge",
-      typeIdx: indexPhysicalTypes(module.types).entries.length,
-      locals: [],
-      body: [
-        ...spend([{ op: "local.get", index: 0 }, { op: "i64.extend_i32_u" }, ...steps]),
-        { op: "local.get", index: 0 },
-      ],
-      exported: false,
-    }),
-  );
-  const limited = (body: readonly LoweredInstr[]): LoweredInstr[] =>
-    body.flatMap((instr): LoweredInstr[] => {
-      const charge = COUNTED.findIndex(({ ops }) => ops.has(instr.op));
-      if (charge >= 0) return [{ op: "call", funcIdx: module.functions.length + charge }, instr];
-      const inner = rewriteChildren(instr, limited);
-      return [
-        instr.op === "loop" && inner.op === "loop" ? { ...inner, body: [...payFor(instr.body), ...inner.body] } : inner,
-      ];
+  const code = module.code.copy();
+  const steps = stepsOf(code);
+  /** The lists that pay for one run in advance: bodies, and those of loops, which pay for each pass. */
+  const paying = new Set(module.functions.map(({ list }) => list));
+  for (let list = 0; list < code.lists; list++)
+    for (let row = code.start(list); row < code.end(list); row++) {
+      const kept = code.kept(row);
+      if (kept?.instr.op === "loop") paying.add(kept.nested[0]!);
+    }
+  for (let list = 0; list < steps.length; list++)
+    code.replaceRows(list, (row) => {
+      const charge = COUNTED.findIndex(({ ops }) => ops.has(code.op[row]!));
+      return charge < 0
+        ? undefined
+        : [{ op: "call", funcIdx: module.functions.length + charge }, code.instruction(row)];
     });
-  const steps: GlobalDef = {
+  for (const list of paying) code.prepend(list, spend([{ op: "i64.const", value: BigInt(1 + steps[list]!) }]));
+  const typeIdx = indexPhysicalTypes(module.types).entries.length;
+  const charges = COUNTED.map(({ steps }): PackedFunction => {
+    const body: Instr[] = [
+      ...spend([{ op: "local.get", index: 0 }, { op: "i64.extend_i32_u" }, ...steps]),
+      { op: "local.get", index: 0 },
+    ];
+    return { name: "charge", typeIdx, locals: [], list: code.pack(body), exported: false };
+  });
+  const global: GlobalDef = {
     name: "steps",
     type: { kind: "i64" },
     mutable: true,
@@ -81,12 +93,10 @@ export function withStepLimit(module: PhysicalModuleStorage<LoweredInstr>): Phys
   };
   return {
     ...module,
+    code,
     types: [...module.types, { kind: "func", params: [{ kind: "i32" }], results: [{ kind: "i32" }] }],
-    functions: [
-      ...module.functions.map((fn) => ({ ...fn, body: [...payFor(fn.body), ...limited(fn.body)] })),
-      ...charges,
-    ],
-    globals: [...module.globals, steps],
+    functions: [...module.functions, ...charges],
+    globals: [...module.globals, global],
   };
 }
 
@@ -115,13 +125,22 @@ export function withEmptiedArray<M extends PhysicalModuleStorage<NeutralInstr>>(
   return { ...module, functions };
 }
 
-/** The steps of one run of a body, without those of its loops. */
-function stepsOf(body: readonly LoweredInstr[]): number {
-  let steps = body.length;
-  for (const instr of body) {
-    if (instr.op === "record.new" || instr.op === "sequence.new_fixed") steps += OBJECT_STEPS;
-    if (instr.op !== "loop") walkChildren(instr, (children) => void (steps += stepsOf(children)));
-  }
+const MAKES_OBJECT = new Set([opNumber("struct.new"), opNumber("array.new_fixed")]);
+
+/** Per list, the steps of one run of it, without those of its loops. */
+function stepsOf(code: PackedCode): readonly number[] {
+  const steps: number[] = [];
+  const stepsIn = (list: number): number => {
+    if (steps[list] !== undefined) return steps[list];
+    let sum = code.end(list) - code.start(list);
+    for (let row = code.start(list); row < code.end(list); row++) {
+      if (MAKES_OBJECT.has(code.op[row]!)) sum += OBJECT_STEPS;
+      const kept = code.kept(row);
+      if (kept && kept.instr.op !== "loop") for (const inner of kept.nested) sum += stepsIn(inner);
+    }
+    return (steps[list] = sum);
+  };
+  for (let list = 0; list < code.lists; list++) stepsIn(list);
   return steps;
 }
 
@@ -129,9 +148,18 @@ function stepsOf(body: readonly LoweredInstr[]): number {
 export const isDropped = ({ body }: Pick<WasmFunction<{ readonly op: string }>, "body">): boolean =>
   body.length === 1 && body[0]!.op === "unreachable";
 
+const [CALL, RETURN_CALL, FUNCTION, THROW] = [
+  opNumber("call"),
+  opNumber("return_call"),
+  opNumber("ref.func"),
+  opNumber("throw"),
+];
+const INDIRECT = [opNumber("call_indirect"), opNumber("return_call_indirect")];
+const GLOBAL = [opNumber("global.get"), opNumber("global.set")];
+
 /** The functions that can still run, found from the ones that something outside the code names. */
 export class LiveCode {
-  readonly #module: PhysicalModuleStorage<LoweredInstr>;
+  readonly #module: PackedStorage;
   readonly #useGlobal: (index: number) => void;
   readonly #functions = new Set<number>();
   readonly #pending: number[] = [];
@@ -142,7 +170,7 @@ export class LiveCode {
   #throws = false;
 
   /** `useGlobal` hears of the globals that this code names, each as often as it does. */
-  constructor(module: PhysicalModuleStorage<LoweredInstr>, useGlobal: (index: number) => void = () => {}) {
+  constructor(module: PackedStorage, useGlobal: (index: number) => void = () => {}) {
     this.#module = module;
     this.#useGlobal = useGlobal;
     this.#types = module.elements.length ? canonicalTypes(module.types, new Map(), { id: 0 }) : [];
@@ -164,14 +192,16 @@ export class LiveCode {
     this.#pending.push(index);
   }
 
-  look(code: readonly LoweredInstr[]): void {
-    walkInstructionDag(code, (instr) => {
-      if (instr.op === "throw") this.#throws = true;
-      if (instr.op === "call" || instr.op === "return_call" || instr.op === "ref.func") this.reach(instr.funcIdx);
-      if (instr.op === "function.value") this.reach(instr.function);
-      if (instr.op === "call_indirect" || instr.op === "return_call_indirect")
-        for (const target of this.#tables.get(this.#types[instr.typeIdx]!) ?? []) this.reach(target);
-      if (instr.op === "global.get" || instr.op === "global.set") this.#useGlobal(instr.index);
+  /** Looks at the code of a list. */
+  look(list: number): void {
+    const { code } = this.#module;
+    code.walk(list, (row) => {
+      const [op, operand] = [code.op[row]!, code.first[row]!];
+      if (op === THROW) this.#throws = true;
+      else if (op === CALL || op === RETURN_CALL || op === FUNCTION) this.reach(operand);
+      else if (GLOBAL.includes(op)) this.#useGlobal(operand);
+      else if (INDIRECT.includes(op))
+        for (const target of this.#tables.get(this.#types[operand]!) ?? []) this.reach(target);
     });
   }
 
@@ -179,14 +209,14 @@ export class LiveCode {
   next(): boolean {
     const index = this.#pending.pop();
     if (index === undefined) return false;
-    this.look(this.#module.functions[index]!.body);
+    this.look(this.#module.functions[index]!.list);
     return true;
   }
 
   /** A function that nothing can call any more keeps its index, but not its code. */
-  withoutOthers(): WasmFunction<LoweredInstr>[] {
-    return this.#module.functions.map((fn, index) =>
-      this.#functions.has(index) ? fn : { ...fn, locals: [], body: [{ op: "unreachable" }] },
-    );
+  withoutOthers(): PackedFunction[] {
+    const { code, functions } = this.#module;
+    const list = code.pack([{ op: "unreachable" }]);
+    return functions.map((fn, index) => (this.#functions.has(index) ? fn : { ...fn, locals: [], list }));
   }
 }

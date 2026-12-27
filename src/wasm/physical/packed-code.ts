@@ -20,6 +20,8 @@ import { opNumber } from "./operation-numbers.js";
 /** The number of an instruction that its row does not hold: `first` is its place in `kept`. */
 const KEPT = -1;
 
+const NO_LISTS: readonly number[] = [];
+
 /** What the row of an operation holds. `fields`: where the instruction, which can be an object operation, has it. */
 interface Shape {
   readonly op: Instr["op"];
@@ -58,11 +60,11 @@ export class PackedCode {
   /** The operands, or both halves of the only one. */
   first: Int32Array;
   second: Int32Array;
-  readonly #kept: LoweredInstr[] = [];
+  #kept: LoweredInstr[] = [];
   /** Per list, its first row and the row behind its last. */
-  readonly #start: number[] = [];
-  readonly #end: number[] = [];
-  readonly #nested: number[][] = [];
+  #start: number[] = [];
+  #end: number[] = [];
+  #nested: number[][] = [];
   readonly #lists = new Map<readonly LoweredInstr[], number>();
   readonly #positions: (SourcePos | undefined)[] | undefined;
   #rows = 0;
@@ -71,6 +73,16 @@ export class PackedCode {
   constructor(keepsPositions: boolean, room = 1 << 12) {
     this.#positions = keepsPositions ? [] : undefined;
     [this.op, this.first, this.second] = [claimWords(room), claimWords(room), claimWords(room)];
+  }
+
+  /** The same code without its positions, to change apart from this one. */
+  copy(): PackedCode {
+    const copy = new PackedCode(false, 0);
+    [copy.op, copy.first, copy.second] = [this.op.slice(), this.first.slice(), this.second.slice()];
+    [copy.#start, copy.#end] = [[...this.#start], [...this.#end]];
+    [copy.#kept, copy.#nested] = [[...this.#kept], [...this.#nested]];
+    copy.#rows = this.#rows;
+    return copy;
   }
 
   get lists(): number {
@@ -107,6 +119,43 @@ export class PackedCode {
     for (let at = 0; at < body.length; at++) this.#write(start + at, body[at]!);
     this.#end[list] = start + body.length;
     return list;
+  }
+
+  /**
+   * Visits the rows of `list` and of what is nested in it, in the order of `walkInstructionDag`: a list that several
+   * instructions share once, and none that is in `seen`.
+   */
+  walk(list: number, visit: (row: number) => void, seen: Set<number> = new Set()): void {
+    if (seen.has(list)) return;
+    seen.add(list);
+    /** The rest of the lists to visit, the next one last: a row and the end of its list. */
+    const waiting = [this.start(list), this.end(list)];
+    while (waiting.length) {
+      const end = waiting.pop()!;
+      let row = waiting.pop()!;
+      while (row < end) {
+        const nested = this.op[row] === KEPT ? this.#nested[this.first[row]!]! : NO_LISTS;
+        visit(row++);
+        if (!nested.length) continue;
+        waiting.push(row, end);
+        for (let at = nested.length - 1; at >= 0; at--) {
+          const inner = nested[at]!;
+          if (seen.has(inner)) continue;
+          seen.add(inner);
+          waiting.push(this.start(inner), this.end(inner));
+        }
+        break;
+      }
+    }
+  }
+
+  /** Empties every list that is neither in `roots` nor below them, so that a step that goes over all lists skips it. */
+  keepOnly(roots: Iterable<number>): void {
+    const seen = new Set<number>();
+    for (const list of roots) this.walk(list, () => {}, seen);
+    for (let list = 0; list < this.lists; list++) if (!seen.has(list)) this.#end[list] = this.start(list);
+    // Another body that is packed later starts from its own instructions.
+    this.#lists.clear();
   }
 
   #claimRows(count: number): number {
@@ -164,6 +213,16 @@ export class PackedCode {
     return kind === "i64" ? words.getBigInt64(0) : words.getFloat64(0);
   }
 
+  /** Puts `code` in front of `list`. */
+  prepend(list: number, code: readonly LoweredInstr[]): void {
+    const [from, to] = [this.start(list), this.end(list)];
+    let next = this.#claimRows(code.length + to - from);
+    this.#start[list] = next;
+    for (const instr of code) this.#write(next++, instr);
+    for (let row = from; row < to; row++) this.#copyRow(row, next++);
+    this.#end[list] = next;
+  }
+
   /** Puts `replacement(row)`, which gets its position, in the place of each row of `list` for which it answers something. */
   replaceRows(list: number, replacement: (row: number) => readonly LoweredInstr[] | undefined): void {
     const [from, to] = [this.start(list), this.end(list)];
@@ -202,6 +261,11 @@ export class PackedCode {
     return body;
   }
 
+  /** The instruction of a row without nested code. */
+  instruction(row: number): Instr {
+    return this.#read(row, new Map());
+  }
+
   #read(row: number, unpacked: Map<number, Instr[]>): Instr {
     const kept = this.kept(row);
     const position = this.position(row);
@@ -225,3 +289,24 @@ export type Packed<M extends PhysicalModuleStorage<LoweredInstr>> = Omit<M, "fun
   readonly code: PackedCode;
   readonly functions: PackedFunction[];
 };
+
+/** `keepsPositions`: whether a source map is wanted. */
+export function packModule<M extends PhysicalModuleStorage<LoweredInstr>>(
+  module: M,
+  keepsPositions: boolean,
+): Packed<M> {
+  const code = new PackedCode(keepsPositions);
+  const functions = module.functions.map(({ body, ...fn }) => ({ ...fn, list: code.pack(body) }));
+  return { ...module, code, functions };
+}
+
+export function unpackModule<M extends PhysicalModuleStorage<LoweredInstr>>(module: Packed<M>): M {
+  const { code, ...rest } = module;
+  const lists = new Map<number, Instr[]>();
+  const packed: readonly PackedFunction[] = module.functions;
+  const functions = packed.map(({ list, ...fn }) => ({ ...fn, body: code.unpack(list, lists) }));
+  return { ...rest, functions } as unknown as M;
+}
+
+/** What a step that works on the code as a whole may read of a module. */
+export type PackedStorage = Packed<PhysicalModuleStorage<LoweredInstr>>;

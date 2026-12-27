@@ -6,13 +6,12 @@
 //
 // Code that throws, traps or takes too long keeps its place at run time, where its failure belongs.
 
-import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
 import { constant } from "../../wasm/model/constants.js";
 import type { WasmExport } from "../../wasm/model/module-records.js";
 import { withoutFinishedSetups } from "../../wasm/physical/finished-setups.js";
-import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
+import type { PackedStorage } from "../../wasm/physical/packed-code.js";
 import { LiveCode, roomIn, type StartModule, withStepLimit } from "../../wasm/physical/started-module.js";
 import { nonZeroSegments, pagesOf } from "./memory-image.js";
 
@@ -30,11 +29,7 @@ export interface StartedProgram {
 const MAX_PAGES = 4096;
 
 /** `module` with its start already done, or `module` itself when it has none or it must stay at run time. */
-export function evaluateStartup<M extends PhysicalModuleStorage>(
-  module: M,
-  program: StartedProgram,
-  start: StartModule,
-): M {
+export function evaluateStartup<M extends PackedStorage>(module: M, program: StartedProgram, start: StartModule): M {
   if (module.startFuncIdx === undefined) return module;
   const started = start(observable(module));
   if (!started) return module;
@@ -54,14 +49,14 @@ export function evaluateStartup<M extends PhysicalModuleStorage>(
   });
 }
 
-function withoutUnreachableCode<M extends PhysicalModuleStorage>(module: M): M {
+function withoutUnreachableCode<M extends PackedStorage>(module: M): M {
   const live = new LiveCode(module);
   const publish = (exports: readonly WasmExport[]): void => {
     for (const { desc } of exports) if (desc.kind === "func") live.reach(desc.index);
     while (live.next());
   };
   const exports = module.exports.filter(({ name }) => !readsThrownValue(name));
-  for (const { init } of module.globals) live.look(init);
+  for (const { init } of module.globals) live.look(module.code.pack(init));
   publish(exports);
   if (live.throws) publish(module.exports);
   return { ...module, exports: live.throws ? module.exports : exports, functions: live.withoutOthers() };
@@ -71,7 +66,7 @@ const MEMORY = "memory";
 const globalExport = (index: number): string => `global ${index}`;
 
 /** `module` with its state exported, and with limits on what its start may take. */
-function observable(module: PhysicalModuleStorage): PhysicalModuleStorage<LoweredInstr> {
+function observable(module: PackedStorage): PackedStorage {
   const globals = module.globals.flatMap(({ mutable }, index): WasmExport[] =>
     mutable ? [{ name: globalExport(index), desc: { kind: "global", index } }] : [],
   );

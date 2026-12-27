@@ -35,6 +35,7 @@ import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
 import { PAGE_SIZE, pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
+import { type Packed, packModule } from "../../wasm/physical/packed-code.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
@@ -52,6 +53,8 @@ const MAX_PAGES = 1 << 16;
 interface LinearStart {
   /** Runs its top-level code now (#9024). */
   readonly start?: StartModule;
+  /** For a source map: whether the code of a program that is started keeps its positions. */
+  readonly keepsPositions?: boolean;
   /** See {@link StaticImage}. */
   readonly reserved?: number;
   /** Whether the host may call the program while a call of it waits for the host. */
@@ -64,8 +67,8 @@ interface LinearStart {
  */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
-  { start, reserved, nestedCalls = false }: LinearStart = {},
-): WithBodies<M, Instr> {
+  { start, keepsPositions = false, reserved, nestedCalls = false }: LinearStart = {},
+): WithBodies<M, Instr> | Packed<WithBodies<M, Instr>> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length)
     throw new Error("linear backend: a program with objects cannot have an import or a table");
@@ -73,7 +76,7 @@ export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr
   const first = own ? own.min * PAGE_SIZE : (reserved ?? FIRST_ADDRESS);
   const lowering = new ModuleLowering(program, nestedCalls, Math.max(first, sharedAreaEnd(program)));
   const lowered = { ...program, ...lowering.lower() };
-  return start ? evaluateStartup(lowered, lowering, start) : lowered;
+  return start ? evaluateStartup(packModule(lowered, keepsPositions), lowering, start) : lowered;
 }
 
 /** (#9566) The first address behind what the program shares with threads that help it. */
