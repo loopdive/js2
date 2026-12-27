@@ -1,0 +1,13 @@
+#output,
+#node-output {
+  max-height: 520px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#input + .actions {
+  align-items: center;
+  margin-top: 8px;
+}
+#written {
+  margin-top: 8px;
+}
