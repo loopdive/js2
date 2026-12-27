@@ -87,6 +87,7 @@ import {
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
+import { asProvenNumber } from "./functions/stores-into-proven.js";
 import { immutableReference, refuseFunctionTextAddition } from "./lowering/immutable-binding.js";
 import {
   lowerLiteralDynamicCodeSite,
@@ -3643,6 +3644,12 @@ function bindLocalName(
 function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst: boolean, cx: LowerCtx): void {
   const isLexical = (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
   const home = cx.moduleBindings?.get(name);
+  const content = cx.resolver?.sealedSites?.localStorage(d);
+  if (!home && !content && cx.resolver?.localHoldsLateNumbers?.(d)) {
+    // No read finds this zero.
+    bindLocalName(d, name, cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64), false, cx);
+    return;
+  }
   const isDynamicLet =
     isLexical &&
     !isConst &&
@@ -3677,7 +3684,6 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
   }
   const place = (initialize: () => void): void =>
     isInLoopOfOwnFunction(d) ? cx.builder.emitAtBlockHead(initialize) : initialize();
-  const content = cx.resolver?.sealedSites?.localStorage(d);
   if (content) cx.scope.set(name, declareEmptyLocal(cx.builder, name, content, place));
   else bindUndefinedDynamicSlot(name, place, cx);
 }
@@ -11876,7 +11882,8 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   if (ts.isIdentifier(value) && classifyIdentifierRead(value, cx).kind === "unresolvable-read")
     return lowerExpr(rhs, cx, irDynamic());
   const target = identifierWriteTarget(id, rhs, cx) ?? refuseUndeclaredWrite(id, cx);
-  return storeIdentifierWrite(id, target, { source: rhs, lower: (type) => lowerExpr(rhs, cx, type) }, cx);
+  const lower = (type: IrType): IrValueId => asProvenNumber(id, lowerExpr(rhs, cx, type), type, cx);
+  return storeIdentifierWrite(id, target, { source: rhs, lower }, cx);
 }
 
 /**
@@ -12272,11 +12279,9 @@ function lowerCompoundAssignment(
   // Desugar: read the slot (or, #3142, the module-binding global), lower the
   // RHS, apply the binop, write back.
   const lhs = read();
-  const rhsValue = lowerForToNumber(rhs, logicalType, cx);
+  const rhsValue = asProvenNumber(id, lowerForToNumber(rhs, logicalType, cx), logicalType, cx);
   const rhsType = cx.builder.typeOf(rhsValue);
-  // (#10009) A parameter that its function writes holds its number in a dynamic carrier.
-  const holdsNumber = rhsType.kind === "dynamic" && checkerOperandFamily(rhs, cx) === "number";
-  const rhsFamily = holdsNumber ? "number" : irOperandFamily(rhsType, rhs);
+  const rhsFamily = irOperandFamily(rhsType, rhs);
   // (#8941) As for `+`: a missing element is `undefined`, which adds NaN, but as a boolean it would add 0.
   const addsMissing =
     compoundOp === ts.SyntaxKind.PlusEqualsToken &&
@@ -12284,9 +12289,8 @@ function lowerCompoundAssignment(
     mayBeElementRead(rhs, additiveLaneOf(cx).leafReadsElement);
   if (addsMissing || !compoundWriteAdmissible(compoundOp, slotFamily, rhsFamily, toNumber)) {
     // (#3565) An RHS without a numeric carrier, as a generator can yield in `s += v`: a refusal, no contradiction.
-    throw new IrUnsupportedError(
+    demoteToLegacy(
       "compound-assign-unsupported",
-      "build",
       `ir/from-ast: compound assign RHS has no numeric carrier (got ${describeIrType(rhsType)}) in ${cx.funcName}`,
     );
   }

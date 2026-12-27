@@ -37,10 +37,7 @@ export class Joiner {
     if (isScalar(left)) {
       // A variable of a loop holds whatever value of its type the next pass brings.
       const own = left.kind === "dynamic" && this.pairs.find(({ variable }) => variable.name === left.name);
-      if (own && isScalar(right) && typeName(right) === left.type) {
-        this.follow(own, right, what, at);
-        return left;
-      }
+      if (own && isScalar(right) && typeName(right) === left.type) return this.follow(own, right);
     }
     if (isSame(left, right)) return left;
     if (isScalar(left) && isScalar(right) && typeName(left) === typeName(right)) return this.variable(left, right);
@@ -63,11 +60,12 @@ export class Joiner {
     for (const pair of this.pairs) pair.isFollowed = false;
   }
 
-  private follow(pair: Pair, next: Scalar, what: string, at: Node): void {
-    if (pair.isFollowed && !isSame(pair.right, next))
-      refuse(`${what} changes in a way that the compiler cannot follow`, at);
+  /** Values that were the same up to here share a variable. One that `next` tells apart gets its own. */
+  private follow(pair: Pair, next: Scalar): Scalar {
+    if (pair.isFollowed && !isSame(pair.right, next)) return this.variable(pair.left, next);
     pair.right = next;
     pair.isFollowed = true;
+    return pair.variable;
   }
 
   private variable(left: Scalar, right: Scalar): Scalar {
