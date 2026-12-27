@@ -159,6 +159,21 @@ describe("#9938 exact types first", () => {
     expect(askExactTypes(binary)).toBe(binary);
   });
 
+  it("leaves a module alone whose table is filled by expressions", () => {
+    const binary = fixture();
+    // One declared segment of `funcref` expressions: `ref.func 0`.
+    const segment = Uint8Array.of(SECTION.element, 7, 1, 7, 0x70, 1, 0xd2, 0, 0x0b);
+    const r = new Reader(binary);
+    r.skip(8);
+    while (binary[r.pos] !== SECTION.code) {
+      r.byte();
+      r.blob();
+    }
+    const more = new Uint8Array([...binary.subarray(0, r.pos), ...segment, ...binary.subarray(r.pos)]);
+    expect(WebAssembly.validate(more)).toBe(true);
+    expect(askExactTypes(more)).toBe(more);
+  });
+
   it("is for a fast WASI build", () => {
     const isOn = (target: string, prefer?: "compact") =>
       requestedOptimization({ optimize: 3, target, prefer })?.exactTypeTests;

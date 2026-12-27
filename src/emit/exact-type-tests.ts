@@ -70,6 +70,25 @@ function exportedFunctions(payload: Uint8Array | undefined): number[] | undefine
   return functions;
 }
 
+/** Whether the segments for tables only list functions: a segment of expressions could make objects as well. */
+function onlyListsFunctions(payload: Uint8Array | undefined): boolean {
+  if (!payload) return true;
+  const r = new Reader(payload);
+  for (let count = r.u32(); count--; ) {
+    const flags = r.u32();
+    if (flags & 4) return false;
+    if (!(flags & 1)) {
+      if (flags & 2) r.u32();
+      if (r.byte() !== OP.i32_const) return false;
+      r.sleb();
+      if (r.byte() !== OP.end) return false;
+    }
+    if (flags & 3) r.byte();
+    for (let functions = r.u32(); functions--; ) r.u32();
+  }
+  return true;
+}
+
 const isNumeric = ([type]: Uint8Array): boolean => type! >= TYPE.v128 && type! <= TYPE.i32;
 
 /** Where the code or the globals make an object, or ask for a type and give the answer for null as for any other. */
@@ -336,8 +355,8 @@ export function askExactTypes(binary: Uint8Array): Uint8Array {
 
 function withExactTypes(binary: Uint8Array, operand: Operand): Uint8Array {
   const sections = readSections(binary);
-  if (!canRewriteCode(sections)) return binary;
   const payloadOf = (id: number) => sections.find((section) => section.id === id)?.payload;
+  if (!canRewriteCode(sections) || !onlyListsFunctions(payloadOf(SECTION.element))) return binary;
   const [typeSection, functionSection, codeSection] = [SECTION.type, SECTION.function, SECTION.code].map(payloadOf);
   const imported = importedFunctions(payloadOf(SECTION.import));
   const exported = exportedFunctions(payloadOf(SECTION.export));

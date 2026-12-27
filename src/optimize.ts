@@ -30,6 +30,8 @@ import {
   type SourceMapV3,
 } from "./emit/sourcemap.js";
 import { withFullInliningBudget } from "./emit/inlining-budget.js";
+import { readCustomSections, withReplacedSection } from "./emit/wasm-sections.js";
+import { HELPERS_SECTION } from "./shared/contracts/loop-helpers-abi.js";
 import { emittedFunctionBodies } from "./wasm/code-immediates.js";
 import { mayContainUnsafeTryTable, reshapeUnsafeTryTables, restoreCustomSections } from "./optimize-try-table-shape.js";
 import type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
@@ -327,9 +329,26 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
     await withExactTypeTests(await optimizeRounds(binary, options), options),
     options,
   );
-  if (!result.optimized || !buildLimits(options.prefer).fillsInliningBudget) return result;
+  if (!result.optimized) return result;
+  if (!buildLimits(options.prefer).fillsInliningBudget) return withOptimizedHelpers(result, options);
   const enlarged = withFullInliningBudget(result.binary);
-  return withMovedCode(result, enlarged.binary, enlarged.moved);
+  return withOptimizedHelpers(withMovedCode(result, enlarged.binary, enlarged.moved), options);
+}
+
+/** (#9566) The module for threads that help lies in a custom section, which Binaryen leaves as it is. */
+async function withOptimizedHelpers(
+  result: OptimizeResult,
+  { level, prefer, timeoutMs }: OptimizeOptions,
+): Promise<OptimizeResult> {
+  const { binary } = result;
+  const helpers = readCustomSections(binary, "the optimized module").find(({ name }) => name === HELPERS_SECTION);
+  if (!helpers) return result;
+  const { binary: optimized, warning = result.warning } = await optimizeRounds(helpers.payload, {
+    level,
+    prefer,
+    timeoutMs,
+  });
+  return { ...result, binary: withReplacedSection(binary, helpers, optimized), warning };
 }
 
 /** The places of a source map would move, so a build with one stays as it is. */
@@ -337,8 +356,7 @@ async function withExactTypeTests(result: OptimizeResult, options: OptimizeOptio
   if (!options.exactTypeTests || !result.optimized || options.sourceMap) return result;
   try {
     const { askExactTypes } = await import("./emit/exact-type-tests.js");
-    const binary = askExactTypes(result.binary);
-    return validateEmittedBinary(binary).valid ? { ...result, binary } : result;
+    return { ...result, binary: askExactTypes(result.binary) };
   } catch {
     // Nobody asked for this, and a module that the decoder does not know is right without it.
     return result;

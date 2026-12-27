@@ -46,7 +46,7 @@ slower. The linear backend has no such checks and takes 1.0 to 1.4 times V8's ti
 - It runs in `optimizeBinaryAsync` behind Binaryen's rounds and before the branch hints. Ahead of Binaryen the gain is
   lost, because the larger functions are copied less often.
 - Only for `target: "wasi"`: V8 asks general questions quickly, and gets slower. Not for a compact build, not beside a
-  source map, and not for a module that takes or gives objects.
+  source map, and not for a module that takes or gives objects or fills a table by expressions.
 - Reuse: `codeImmediates` finds the instructions, `canRewriteCode` says which sections allow it.
   `src/emit/type-section.ts` becomes the one reader of a type section, and `cold-arm-types.ts` drops its own.
 
