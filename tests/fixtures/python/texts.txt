@@ -1,0 +1,47 @@
+['a,', 'b,c'] ['a', ' b,c'] ['a,', 'b,c'] ['a, b,c']
+'a, b,c' ', b,c' 'a, b,c' ('a', ',', ' b,c')
+A, B,C|A, B,C|A, b,c|A, B,C
+False False True False True True
+['Hello', 'World', 'again'] [' Hello\tWorld\r\nagain '] [' Hello\tWorld', 'again'] [' Hello\tWorld\r\n', 'again ']
+'Hello\tWorld\r\nagain' 'Hello\tWorld\r\nagain ' ' Hello  World\r\nagain ' (' Hello\tWorld\r\nagain ', '', '')
+ HELLO	WORLD
+AGAIN | Hello	World
+Again | hello	world
+again | hELLO	wORLD
+AGAIN 
+False False False False False True
+[] [''] [] []
+'' '' '' ('', '', '')
+|||
+False False False False True True
+['straße', 'ÄÖ', 'Σας'] ['straße ÄÖ Σας'] ['straße ÄÖ', 'Σας'] ['straße ÄÖ Σας']
+'straße ÄÖ Σας' 'straße ÄÖ Σας' 'straße ÄÖ Σας' ('straße ÄÖ Σας', '', '')
+STRASSE ÄÖ ΣΑΣ|Straße Äö Σας|Straße äö σας|STRASSE äö σΑΣ
+False False False False True False
+["'tis", '2²½', 'ªb'] ["'tis 2²½ ªb"] ["'tis 2²½", 'ªb'] ["'tis 2²½ ªb"]
+"'tis 2²½ ªb" "'tis 2²½ ªb" "'tis 2²½ ªb" ("'tis 2²½ ªb", '', '')
+'TIS 2²½ ªB|'Tis 2²½ ªb|'tis 2²½ ªb|'TIS 2²½ ªB
+False False True False True False
+a+b-c .a.b.c. 1 4
+3 1 -1 -1
+True True False
+*x** **xy* -007   7|7  |
+0, 1, 2 a-b-c 
+b a.b False True True
+['a', 'b', 'C'] ['a', 'b']
+substring not found
+empty separator
+* The well-known fox --
+  quick, brown and long-
+  legged -- jumps over a
+  "lazy" dog.  It does
+  so again and again.
+  Unbelievable!
+['The', 'well-known', 'fox -- [...]']
+['a.  b?  c'] ['abcdefgh', 'ij']
+The well-known fox -- quick, brown [...] The well-known fox…
+
+> first
+>   second
+
+> third
