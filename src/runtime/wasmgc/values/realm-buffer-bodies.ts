@@ -709,25 +709,36 @@ const ELEMENT_LAYOUTS: Readonly<Record<ViewElement, ElementLayout>> = {
   Float16: FLOAT16,
 };
 
-/** One arm per element type of `elements`, chosen by the selector `selector` pushes (its position in the list). */
+/** Arms for `elements` only, and `otherwise` for every other element type. */
+export interface SomeElements<T extends string = ViewElement> {
+  readonly elements: readonly T[];
+  readonly otherwise: NeutralInstr[];
+}
+/**
+ * One arm per element type of `elements`, chosen by the selector `selector` pushes (its position in the list), or
+ * only the arms that `some` names. The default is an arm for each, the last without a test.
+ */
 export const bySelector = <T extends string>(
   selector: NeutralInstr[],
   blockType: BlockType,
   elements: readonly T[],
   arm: (element: T) => NeutralInstr[],
+  some: SomeElements<T> = { elements: elements.slice(0, -1), otherwise: arm(elements.at(-1)!) },
 ): NeutralInstr[] =>
-  elements.reduceRight(
-    (otherwise: NeutralInstr[], element, index): NeutralInstr[] =>
-      index === elements.length - 1
-        ? arm(element)
-        : [...selector, i32(index), { op: "i32.eq" }, { op: "if", blockType, then: arm(element), else: otherwise }],
-    [],
+  some.elements.reduceRight(
+    (otherwise: NeutralInstr[], element): NeutralInstr[] => [
+      ...selector,
+      i32(elements.indexOf(element)),
+      { op: "i32.eq" },
+      { op: "if", blockType, then: arm(element), else: otherwise },
+    ],
+    some.otherwise,
   );
 /** {@link bySelector} over element types of Numbers, whose arm is given the type's layout. */
 export const byElement =
-  (selector: NeutralInstr[], blockType: BlockType, elements: readonly ViewElement[]) =>
+  (selector: NeutralInstr[], blockType: BlockType, elements: readonly ViewElement[], some?: SomeElements) =>
   (arm: (layout: ElementLayout) => NeutralInstr[]): NeutralInstr[] =>
-    bySelector(selector, blockType, elements, (element) => arm(ELEMENT_LAYOUTS[element]));
+    bySelector(selector, blockType, elements, (element) => arm(ELEMENT_LAYOUTS[element]), some);
 
 /** The log2 size of each element type of `elements`, two bits per selector. */
 export const packedElementSizes = (elements: readonly (keyof typeof ELEMENT_SIZE)[]): number =>
