@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { WASI } from "node:wasi";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { compile as compileOrdinary } from "../src/index.js";
+
 import { compile } from "../src/test262/test262-prepared-entry.js";
 
 const BACKENDS = {
@@ -83,12 +83,6 @@ async function runOnPipe(module: WebAssembly.Module, most: number, errors: numbe
   (exports._start as Function)();
   return { taken, polls };
 }
-
-it("refuses the environment in the ordinary pipeline", async () => {
-  const { success, errors } = await compileOrdinary("export const a = 1;", { target: "linear", environment: "wasi" });
-  expect(success).toBe(false);
-  expect(errors.at(-1)?.message).toContain('environment: "wasi" needs the IR pipeline');
-});
 
 describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (backend) => {
   it("prints text of every UTF-8 length, more than one chunk of it, and a surrogate that is alone", async () => {

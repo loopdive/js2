@@ -54,7 +54,7 @@ import {
   type Conversion,
   type conversionBuilders,
 } from "./dynamic-value-chains.js";
-import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { bindsFunctions, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { constantIndex, createIndex, hasBy, indexKey, whereIndex } from "./dynamic-index-operations.js";
 import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
@@ -349,9 +349,14 @@ function hasByKey(
       { kind: "unary", op: "ref.is_null", rand: unread, result: s, resultType: BOOLEAN },
     ];
   };
+  const present: Arm = (s) => [booleanConst(true, s)];
   const absent: Arm = (s) => [booleanConst(false, s)];
-  // A miss is certain unless a member the realm left out would answer the key, as for a read of it.
-  const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, s, BOOLEAN);
+  // A member that the realm left out answers the key too, where a read would find it. Of a bound function the realm
+  // does not know whether it inherits the Error constructor's keys (`unheldKeysOf`).
+  const mayBeInheritedByBound =
+    b.memberAccess.errors && bindsFunctions(b.program) && (known === undefined || V8_ERROR_KEYS.has(known));
+  const unheld = mayBeInheritedByBound ? refuse : present;
+  const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, unheld, s, BOOLEAN);
   const miss: Arm = (s) => {
     if (known !== undefined || !b.admitted.includes("symbol")) return named(s);
     // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
@@ -368,7 +373,7 @@ function hasByKey(
       );
     return [b.intrinsic(instr, "js.value.is_string", [key], string), b.branch(string, named, symbol, s, BOOLEAN)];
   };
-  return [...query, b.branch(found, (s) => [booleanConst(true, s)], miss, result, BOOLEAN)];
+  return [...query, b.branch(found, present, miss, result, BOOLEAN)];
 }
 
 /**

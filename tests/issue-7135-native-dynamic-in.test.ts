@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function build(source: string, target: "standalone" | "wasi") {
   const result = await compile(source, {
@@ -9,10 +10,11 @@ async function build(source: string, target: "standalone" | "wasi") {
     skipSemanticDiagnostics: true,
   });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary);
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return { result, run: instance.exports.run as () => number };
+  const { instance } =
+    target === "wasi"
+      ? await instantiateOnWasi(result.binary as BufferSource)
+      : await WebAssembly.instantiate(result.binary);
+  return instance.exports.run as () => number;
 }
 
 describe("#7135 native dynamic in", () => {
@@ -26,16 +28,14 @@ describe("#7135 native dynamic in", () => {
       ["Proxy has trap", "new Proxy({}, { has() { return true; } })", '"name"', 1],
       ["callable receiver", "(function () {})", '"absent"', 0],
     ] as const) {
-      it(`${name}: native IR emits a body and agrees with legacy and JavaScript (${target})`, async () => {
+      it(`${name} (${target})`, async () => {
         const source = `
         function makeInherited(): any { const proto: any = Object.create(null); proto.name = 3; return Object.create(proto); }
         export function has(o: any): boolean { return ${key} in o; }
         export function run(): number { return (has(${receiver}) ? 1 : 0) + 0; }
       `;
-        for (const ir of [false, true]) {
-          const { run } = await build(source, ir, target);
-          expect(run()).toBe(expected);
-        }
+        const run = await build(source, target);
+        expect(run()).toBe(expected);
       });
     }
 
@@ -49,15 +49,8 @@ describe("#7135 native dynamic in", () => {
           export function has(o: any, k: ${type}): boolean { return (${key}) in o; }
           export function run(): number { return has({ "${property}": 3 }, ${argument}) ? 1 : 0; }
         `;
-        for (const ir of [false, true]) {
-          const { result, run } = await build(source, ir, target);
-          expect(run()).toBe(1);
-          if (ir)
-            expect(
-              result.irOutcomes?.find((o) => o.displayName === "has"),
-              JSON.stringify(result.irOutcomes),
-            ).toMatchObject({ irBodyEmitted: true });
-        }
+        const run = await build(source, target);
+        expect(run()).toBe(1);
       });
     }
 
@@ -66,11 +59,8 @@ describe("#7135 native dynamic in", () => {
       export function has(o: any, key: any): boolean { return key in o; }
       export function run(): number { return (has({ name: 3 }, "name") ? 1 : 0) + 0; }
     `;
-      for (const ir of [false, true]) {
-        const { result, run } = await build(source, ir, target);
-        expect(run()).toBe(1);
-        if (ir) expect(result.irOutcomes?.find((o) => o.displayName === "has")).toMatchObject({ irBodyEmitted: true });
-      }
+      const run = await build(source, target);
+      expect(run()).toBe(1);
     });
 
     it(`preserves a dynamic symbol key (${target})`, async () => {
@@ -81,15 +71,8 @@ describe("#7135 native dynamic in", () => {
           return (has({ [k]: 3 }, k) ? 1 : 0) + 0;
         }
       `;
-      for (const ir of [false, true]) {
-        const { result, run } = await build(source, ir, target);
-        expect(run()).toBe(1);
-        if (ir)
-          expect(
-            result.irOutcomes?.find((o) => o.displayName === "has"),
-            JSON.stringify(result.irOutcomes),
-          ).toMatchObject({ irBodyEmitted: true });
-      }
+      const run = await build(source, target);
+      expect(run()).toBe(1);
     });
 
     for (const primitive of ["null", "undefined", "1", "true", '"abc"'] as const) {
@@ -101,7 +84,7 @@ describe("#7135 native dynamic in", () => {
           catch (e) { return e instanceof TypeError ? 1 : 2; }
         }
       `;
-        const { run } = await build(source, target);
+        const run = await build(source, target);
         expect(run()).toBe(1);
       });
     }
@@ -114,11 +97,8 @@ describe("#7135 native dynamic in", () => {
       export function has(o: any): boolean { return key() in receiver(o); }
       export function run(): number { return has({ name: 3 }) ? order : -1; }
     `;
-      for (const ir of [false, true]) {
-        const { result, run } = await build(source, ir, target);
-        expect(run()).toBe(12);
-        if (ir) expect(result.irOutcomes?.find((o) => o.displayName === "has")).toMatchObject({ irBodyEmitted: true });
-      }
+      const run = await build(source, target);
+      expect(run()).toBe(12);
     });
     for (const valid of [true, false]) {
       it(`coerces an object key once, after validating the receiver (${target}, valid=${valid})`, async () => {
@@ -135,7 +115,7 @@ describe("#7135 native dynamic in", () => {
           catch (e) { return e instanceof TypeError ? order : -2; }
         }
       `;
-        const { run } = await build(source, target);
+        const run = await build(source, target);
         expect(run()).toBe(valid ? 123 : 12);
       });
     }

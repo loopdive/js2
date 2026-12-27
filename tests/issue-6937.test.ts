@@ -61,7 +61,8 @@ describe("#6937 the goal of a file", () => {
   });
 
   it("module: functions are strict, as in Node", async () => {
-    await expect(inModule(R1_IMPLICIT_GLOBAL)).rejects.toThrow("setupEngine is not defined");
+    const inMain = "function main() { setupEngine = 1; }";
+    await expect(inModule(inMain)).rejects.toThrow("setupEngine is not defined");
     await expect(inModule(R2_SLOPPY_THIS)).rejects.toThrow(TypeError);
   });
 });

@@ -486,7 +486,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       const kind = ts.isBindingElement(declaration)
         ? undefined
         : primitiveKind(input.checker.getTypeAtLocation(declaration));
-      const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
+      const slot = kind === "number" ? "number" : kind !== "boolean" && values ? "value" : undefined;
       const modified = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
       if (modified && exportLeavesProgram(declaration, input) && !slot)
         gap(

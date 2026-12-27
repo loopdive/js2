@@ -53,7 +53,7 @@ function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
   const values = [...declared, ...inGlobal].filter(
     (statement) => !ts.isInterfaceDeclaration(statement) && !ts.isEnumDeclaration(statement),
   );
-  return new Set(declaredNames(values).filter((name) => !GLOBAL_VALUE_NAMES.has(name)));
+  return new Set(declaredNames(values).filter((name) => !GLOBAL_VALUE_NAMES.has(name) && !LIBRARY_GLOBALS.has(name)));
 }
 
 /** The names Node, Deno and Bun define beyond the ones the checker's library or {@link HOST_ONLY_GLOBAL_NAMES} has. */
