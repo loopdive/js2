@@ -146,7 +146,6 @@
       "status": "active",
       "roots": [
         "src/ir/analysis/contracts",
-        "src/ir/analysis/allocation-evidence",
         "src/ir/analysis/alloc-registry.ts",
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/memory-kinds.ts",
@@ -276,7 +275,6 @@
         "src/ir/analysis/nested-stackification.ts",
         "src/ir/analysis/contracts/linear-memory-layout.ts",
         "src/ir/analysis/backend-legality.ts",
-        "src/ir/analysis/allocation-evidence/effect-rules.ts",
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/number-homes.ts"
       ],
@@ -2228,6 +2226,10 @@
       "issue": 8896
     },
     {
+      "path": "src/ir/analysis/allocation-evidence/effect-rules.ts",
+      "issue": 10053
+    },
+    {
       "path": "src/ir/analysis/allocation-evidence/metadata.ts",
       "issue": 8896
     },
@@ -2775,6 +2777,14 @@
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/reach",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9859",
+      "nextBoundary": "What each npm package reaches (#9859): it resolves files, builds a TypeScript program of them and asks the object flow of src/ir/analysis, so it follows once those have their boundaries."
     },
     {
       "path": "src/regexp-compiler",
@@ -3581,6 +3591,14 @@
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
+      "path": "src/stdlib/web/stream-queue.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10057",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
       "path": "src/stdlib/web/streams.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3634,6 +3652,14 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "9351",
+      "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/web/writable-streams.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10057",
       "nextBoundary": "A part of the library of the web platform's classes (#9351), compiled into a program as its text; no compiler module imports it."
     },
     {
@@ -3734,6 +3760,26 @@
     },
     {
       "path": "src/ir/core/instruction-fields.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/operation.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/strings.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/arrays.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/sequence-loops.ts",
       "state": "clean",
       "layer": "ir-core"
     },
@@ -4255,6 +4301,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Pure source-entry planner; becomes clean once src/ts-api.ts leaves migration debt."
+    },
+    {
+      "path": "src/shared/lazily.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10065",
+      "nextBoundary": "It imports nothing; it moves with the checker, its only user."
     },
     {
       "path": "src/shared/js-source-file.ts",
@@ -7171,6 +7225,14 @@
       "layer": "foundation"
     },
     {
+      "path": "src/ir/analysis/borrowed-methods.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10031",
+      "nextBoundary": "Move the source-only borrowed-method guess to the frontend once the configured TypeScript facade is available inside that boundary."
+    },
+    {
       "path": "src/ir/analysis/prototype-method-targets.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9477,6 +9539,14 @@
       "layer": "foundation"
     },
     {
+      "path": "src/cli-build-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10100",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/cli-cache-directory.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9491,6 +9561,14 @@
       "destination": "compiler",
       "owner": "9580",
       "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/ir-option/build-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10100",
+      "nextBoundary": "Move with src/ir-option/compile.ts, whose results it keeps."
     },
     {
       "path": "src/ir-option/compiled-library-store.ts",

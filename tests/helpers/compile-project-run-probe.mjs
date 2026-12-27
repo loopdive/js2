@@ -7,6 +7,7 @@
 // this probe reports whether that function actually ran and what primitive it
 // returned.
 
+import { dirname } from "node:path";
 import { compileProject } from "../../src/index.ts";
 import { buildCompiledImports } from "../../src/runtime.ts";
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
@@ -18,8 +19,19 @@ if (!entry || !rawOptions) {
   throw new Error("usage: compile-project-run-probe.mjs <entry> <compile-options-json> [export-name]");
 }
 
-const options = JSON.parse(rawOptions);
-const result = await compileProject(entry, options);
+// The numeric Prepared boundary has no host imports and a separate initializer.
+async function compileObserved() {
+  const { profiledDriverProgram } = await import("../../scripts/lib/npm-compat-driver-program.mjs");
+  const { compilePreparedBenchmark } = await import("../../src/benchmarks/prepared-compile.ts");
+  const program = await profiledDriverProgram(dirname(entry), entry, exportName, []);
+  const build = await compilePreparedBenchmark(program, { target: "standalone" });
+  return build.ok
+    ? { success: true, binary: build.binary, errors: [] }
+    : { success: false, errors: [{ message: build.error }] };
+}
+
+const observed = process.argv[5] === "--observe-functions";
+const result = observed ? await compileObserved() : await compileProject(entry, JSON.parse(rawOptions));
 let valid = false;
 let validationError = null;
 let ran = false;
@@ -32,10 +44,12 @@ if (result.success) {
   try {
     const module = new WebAssembly.Module(result.binary);
     valid = true;
-    // The adapter binds dateNow only for programs that request the embedder clock.
-    const imports = buildCompiledImports(result, { dateNow: Date.now });
+    // A numeric Prepared driver has no adapter manifest or host imports.
+    // Regular projects still bind the capabilities declared by their adapter.
+    const imports = observed ? undefined : buildCompiledImports(result, { dateNow: Date.now });
     instance = await WebAssembly.instantiate(module, imports);
-    imports.setInstance(instance);
+    if (imports) imports.setInstance(instance);
+    else instance.exports.__module_init?.();
     const workload = instance.exports[exportName];
     if (typeof workload !== "function") {
       runtimeError = `compiled module does not export ${JSON.stringify(exportName)}`;

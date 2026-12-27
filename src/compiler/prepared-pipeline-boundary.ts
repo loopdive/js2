@@ -26,8 +26,9 @@ export interface PreparedFrontendRejectionObservation {
  * script tests. Product compiles leave it undefined and are covered by the real `ts.isExternalModule` indicator
  * inside the rule. (#6491 r3) Script goal is an EXPLICIT opt-in, never `!moduleGoal` — see the `scriptGoal` doc
  * comment in index.ts for why the negation is unsafe. (#6988) `false` also marks a synthetic-`export` Script.
+ * `isFunctionBody` is for a CommonJS file, which may `return` at its top level.
  */
-export function sourceEarlyErrors(sf: ts.SourceFile, options: CompileOptions): CompileError[] {
+export function sourceEarlyErrors(sf: ts.SourceFile, options: CompileOptions, isFunctionBody = false): CompileError[] {
   // (#8373) A realm library is a Module, whatever the program's goal.
   if (isLibrarySource(sf)) return detectEarlyErrors(sf, { moduleGoal: true });
   return detectEarlyErrors(sf, {
@@ -35,6 +36,7 @@ export function sourceEarlyErrors(sf: ts.SourceFile, options: CompileOptions): C
     moduleGoal: options.inferModuleStrictArguments === true && !isLiteralDynamicCodeFile(sf),
     scriptGoal: options.scriptGoal === true,
     scriptTopLevel: options.inferModuleStrictArguments === false,
+    isFunctionBody,
   });
 }
 

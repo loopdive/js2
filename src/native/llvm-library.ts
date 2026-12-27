@@ -61,3 +61,9 @@ export function trap(reason: Trap): string[] {
 }
 /** Weights for a branch whose first target is the rare one. */
 export const RARELY = "!prof !0";
+/** Weights for a branch whose first target is the usual one. */
+export const USUALLY = "!prof !3";
+export const BRANCH_WEIGHTS = [
+  '!0 = !{!"branch_weights", i32 1, i32 2000}',
+  '!3 = !{!"branch_weights", i32 2000, i32 1}',
+];
