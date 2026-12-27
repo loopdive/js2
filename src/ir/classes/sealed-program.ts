@@ -17,7 +17,7 @@ import { programTypes } from "../analysis/object-flow/whole-program.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
-import { irDynamic } from "../core/types.js";
+import { type IrClassShape, irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -39,6 +39,8 @@ import { sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
   readonly sites: SealedSites;
+  /** (#9872) The class of the growing arrays of numbers, where the program has proven arrays. */
+  readonly numberArrays: IrClassShape | undefined;
   /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
   bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
   /**
@@ -181,6 +183,7 @@ export function prepareSealedProgram(
   const everySites = [sites, ...allApart.map((body) => body.sites)];
   return {
     sites,
+    numberArrays: facts.arrays.exist ? shapes.arrayOf({ form: "growing", elements: "number" }).shape : undefined,
     bodiesOf: (fn) => byText.get(fn),
     withUnreached(unitId, lowered, allocations) {
       const made = new Set(lowered.lifted.map((fn) => fn.unitId));
