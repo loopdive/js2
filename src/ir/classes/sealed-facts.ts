@@ -147,7 +147,7 @@ const MOST_GENERAL = 4;
 const NONE_RUNS: Running = new Map();
 
 /** `isVector`: as for `provenArrays`. */
-export function sealedFacts(known: KnownTypes, isVector?: (allocation: ts.NewExpression) => boolean): SealedFacts {
+export function sealedFacts(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): SealedFacts {
   const arrays = provenArrays(known, isVector);
   const layouts = sealedLayouts(known, arrays);
   const places = placesIn(...known.sources);

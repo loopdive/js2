@@ -121,6 +121,7 @@ export function programObjectFacts(
   const own = new Set(ownSources(sourceFiles));
   const text = { becomesText: (fn: ts.Node) => !own.has(fn.getSourceFile()) || becomesText(fn) };
   if (!known.hasLayouts) return text;
+  // `provenTypes` asked the same with an older checker. Where the two disagree, `source-number-buffers.ts` takes the struct.
   let typedArrays: TypedArrayFlow | undefined;
   const isVector = (allocation: ts.NewExpression): boolean => {
     typedArrays ??= typedArraysOfCalls(checker, sourceFiles, callsInSight(checker, sourceFiles, entry));

@@ -5,7 +5,7 @@
 // otherwise handed from one place of the file to another. Nothing can tell such an array from its elements and its
 // length. It may have holes: a read then finds undefined, because no index is found on its prototypes. (#9151) The
 // elements are numbers, or any values whose types are known. (#10028) A typed array is one of these if it is only memory of
-// numbers (`typed-array-uses.ts`).
+// numbers (`number-memory-uses.ts`).
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isArrayMaker } from "./array-makers.js";
@@ -19,7 +19,7 @@ import { isNullish, isNumber, join, type Known, objectsOf, UNDEFINED } from "./k
 import { isOnlyInt32 } from "./numbers.js";
 import type { AbstractObject } from "./objects.js";
 import type { NumberBufferElement } from "../../core/number-buffers.js";
-import { TypedArrayUses } from "./typed-array-uses.js";
+import { NumberMemoryUses } from "./number-memory-uses.js";
 
 /** `number`: the elements are numbers, and undefined. (#9480) `int32`: they are nothing else, in a fixed array. */
 export type ElementKind = "int32" | "number" | "value";
@@ -47,10 +47,7 @@ export interface ProvenArrays {
 }
 
 /** `isVector`: (#10028) the typed array that the expression makes has a form already (`functions/typed-array-flow.ts`). */
-export function provenArrays(
-  known: KnownTypes,
-  isVector: (allocation: ts.NewExpression) => boolean = () => false,
-): ProvenArrays {
+export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): ProvenArrays {
   const { flow } = known;
   const isOrdinary = iteratesByIndex(flow);
   const makesArrays = copiesToArrays(flow);
@@ -61,28 +58,33 @@ export function provenArrays(
     return method;
   };
   const copierAt = (node: ts.Node) => (api.isCallExpression(node) ? methodAt(node) : undefined);
-  /** The arrays that a literal, `Array` or a call makes that an array of these can stand for. */
+  /** Whether it is a literal, an `Array` or a call that makes an array that one of these can stand for. */
   const isMaker = (at: ts.Node | string): at is ts.Expression =>
     isArrayMaker(at, known, isOrdinary) ||
     (typeof at !== "string" && api.isCallExpression(at) && isCopying(methodAt(at)));
+  const makerOf = ({ isIterable, isBuiltIn, isTypedArray, origin }: AbstractObject): ts.Expression | undefined => {
+    const { at } = origin;
+    if (!isIterable || isBuiltIn) return undefined;
+    if (isTypedArray) return isNew(at) ? at : undefined;
+    return isMaker(at) ? at : undefined;
+  };
   const madeAt = new Map<ts.Expression, AbstractObject[]>();
   const accepted = new Map<AbstractObject, ArrayKind>();
-  const typedArrays = new TypedArrayUses(known);
-  const kindAtFirst = (array: AbstractObject): ArrayKind | undefined => {
+  const typedArrays = new NumberMemoryUses(known, isVector);
+  const kindAtFirst = (array: AbstractObject, at: ts.Expression): ArrayKind | undefined => {
     if (array.isHandedOut || array.enumerated) return undefined;
-    if (!array.isTypedArray) {
-      const elements = kindHeldBy(array);
-      return elements && { elements, form: "growing" };
+    if (isNew(at) && array.isTypedArray) {
+      const elements = typedArrays.madeAt(at, isOrdinary);
+      return elements && { elements, form: "typed" };
     }
-    const elements = typedArrays.madeAt(array.origin.at, isOrdinary);
-    return elements && !isVector(array.origin.at as ts.NewExpression) ? { elements, form: "typed" } : undefined;
+    const elements = kindHeldBy(array);
+    return elements && { elements, form: "growing" };
   };
   for (const object of flow.objects()) {
-    const { at } = object.origin;
-    if (!object.isIterable || object.isBuiltIn || typeof at === "string") continue;
-    if (!(object.isTypedArray || isMaker(at)) || !isOnly(known.expression(at as ts.Expression), object)) continue;
-    madeAt.set(at as ts.Expression, [...(madeAt.get(at as ts.Expression) ?? []), object]);
-    const kind = kindAtFirst(object);
+    const at = makerOf(object);
+    if (!at || !isOnly(known.expression(at), object)) continue;
+    madeAt.set(at, [...(madeAt.get(at) ?? []), object]);
+    const kind = kindAtFirst(object, at);
     if (kind) accepted.set(object, kind);
   }
   const uses = new ArrayUses(known, isOrdinary, methodAt, typedArrays);
@@ -167,6 +169,7 @@ export function provenArrays(
 }
 
 /** A literal that shows how many elements it has. */
+const isNew = (at: ts.Node | string): at is ts.NewExpression => typeof at !== "string" && api.isNewExpression(at);
 const isPlainLiteral = (at: ts.Node | string): at is ts.ArrayLiteralExpression =>
   typeof at !== "string" && api.isArrayLiteralExpression(at) && !at.elements.some(api.isSpreadElement);
 

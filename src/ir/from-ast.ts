@@ -57,6 +57,7 @@ import {
   lowerPassedBuffer,
   type ElementKey,
   type NumberBufferLoweringHost,
+  toFloat,
 } from "./arrays/number-buffer-lowering.js";
 import { lowerNumberBufferWrite } from "./arrays/number-buffer-writes.js";
 import { elementsInTurn, numbersInTurn } from "./arrays/place-loops.js";
@@ -5438,10 +5439,7 @@ function lowerOrdinaryToPrimitiveObjectLiteral(expr: ts.ObjectLiteralExpression,
   );
 }
 
-/**
- * #2766 — whether `arr[i]` is proven in `[0, array.length)`: `detectCountedLoopSafeIndex` has recorded the two names on
- * the enclosing loop body's cx.
- */
+/** (#2766) Whether the loop around `arr[i]` proves it in bounds: `detectCountedLoopSafeIndex` has recorded the names. */
 function isProvenInBoundsIr(expr: ts.ElementAccessExpression, cx: LowerCtx): boolean {
   // (#10028) The names prove nothing where a function that the loop calls stores into them.
   const buffers = cx.resolver?.numberVectors?.buffers;
@@ -5829,9 +5827,10 @@ function lowerElementCompound(
 ): UpdatedValues {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== lhs)
     return withMutationSourceSite(cx, lhs, () => lowerElementCompound(lhs, token, rhs, cx));
-  const updated = (old: IrValueId, asNumber = (value: IrValueId) => value): IrValueId => {
+  const updated = (old: IrValueId, asNumber?: typeof toFloat): IrValueId => {
     // A synthetic `1` for `++` and `--`, which have no right side.
-    const step = rhs ? asNumber(lowerExpr(rhs, cx, IR_F64)) : cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64);
+    const operand = rhs ? lowerExpr(rhs, cx, IR_F64) : cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64);
+    const step = asNumber ? asNumber(operand, cx.builder) : operand;
     if (asVal(cx.builder.typeOf(step))?.kind !== "f64") {
       throw new IrUnsupportedError(
         "compound-assign-unsupported",
@@ -5841,7 +5840,7 @@ function lowerElementCompound(
     }
     return emitNumberBinary(compoundStepOperator(token), old, step, lhs, rhs, cx);
   };
-  const intoBuffer = lowerNumberBufferUpdate(lhs, numberBufferHost(cx), updated);
+  const intoBuffer = lowerNumberBufferUpdate(lhs, numberBufferHost(cx), (old) => updated(old, toFloat));
   if (intoBuffer !== undefined) return intoBuffer;
   if (lhs.questionDotToken) {
     throw new IrUnsupportedError(

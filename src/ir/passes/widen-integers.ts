@@ -73,6 +73,8 @@ class IntegerWidening {
     if (test && values.isWide(test.number)) {
       const { result, resultType, site } = instr;
       const { value, constant } = test.length;
+      // The branch computes the length of a vector.
+      if (instr.kind === "if") out.push(...instr.then.filter((each) => each.result !== instr.thenValue));
       const rhs =
         constant === undefined
           ? this.added.wide({ kind: "unary", op: "i64.extend_i32_u", rand: value }, instr, out)

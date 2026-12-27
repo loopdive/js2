@@ -13,8 +13,9 @@ import {
   type IrInstrUnary,
   type IrValueId,
 } from "../core/nodes.js";
+import { effectsOf, effectsOnlyRead } from "./effects.js";
 import { decidedComparisons } from "./slot-tests.js";
-import type { IrDefinitions } from "./value-ranges.js";
+import { definitionsOf, type IrDefinitions } from "./value-ranges.js";
 
 /** An i32 that is never negative, or a constant of either size. */
 export interface TestedLength {
@@ -40,7 +41,7 @@ export interface IndexTest {
 
 /**
  * The number that `instr` asks to be an index below `length`. A number that may be a fraction or NaN is asked to be an
- * integer first: `trunc(x) == x && i32(x) < length`. Only the access of an element asks so, and its test does nothing else.
+ * integer first: `trunc(x) == x && i32(x) < length`, an `if` whose branch only reads: it can run for a fraction too.
  */
 export function indexTestOf(instr: IrInstr, defs: IrDefinitions): IndexTest | undefined {
   if (instr.kind === "binary") {
@@ -50,14 +51,30 @@ export function indexTestOf(instr: IrInstr, defs: IrDefinitions): IndexTest | un
     return length && isConverted ? { number: index.rand, length } : undefined;
   }
   if (instr.kind !== "if" || instr.cond !== instr.elseValue) return undefined;
+  if (![...instr.then, ...instr.else].every((each) => effectsOnlyRead(effectsOf(each)))) return undefined;
   const [isInteger, isBelow] = [defs.get(instr.cond), defs.get(instr.thenValue)];
   const test = isBelow && indexTestOf(isBelow, defs);
-  // The length of a vector is computed within the branch, and what takes the place of the whole test cannot use it.
-  if (test?.length.constant === undefined || isInteger?.kind !== "binary" || isInteger.op !== "f64.eq")
-    return undefined;
+  if (!test || isInteger?.kind !== "binary" || isInteger.op !== "f64.eq") return undefined;
   const whole = defs.get(isInteger.lhs);
   const isSame = whole?.kind === "unary" && whole.op === "f64.trunc" && whole.rand === test.number;
   return isSame && isInteger.rhs === test.number ? test : undefined;
+}
+
+/** (#10028) What the function computes for such tests: their answers, what these compare, and the length. */
+export function valuesOfIndexTests(fn: IrFunction): ReadonlySet<IrValueId> {
+  const defs = definitionsOf(fn);
+  const found = new Set<IrValueId>();
+  for (const [answer, instr] of defs) {
+    const test = indexTestOf(instr, defs);
+    if (!test) continue;
+    const add = (value: IrValueId): void => {
+      if (value === test.number || found.has(value)) return;
+      found.add(value);
+      if (value !== test.length.value) directUses(defs.get(value)!).forEach(add);
+    };
+    add(answer);
+  }
+  return found;
 }
 
 export function indexConversionsOf(fn: IrFunction, defs: IrDefinitions): ReadonlySet<IrInstrUnary> {

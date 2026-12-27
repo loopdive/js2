@@ -10,7 +10,7 @@ import { type ArrayMethod, isChanging, isCopying, isVisiting } from "./array-met
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
-import type { TypedArrayUses } from "./typed-array-uses.js";
+import type { NumberMemoryUses } from "./number-memory-uses.js";
 import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
 export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -69,7 +69,7 @@ export class ArrayUses {
     /** Whether iterating an array reads one index after the other and runs no other code. */
     private readonly iteratesByIndex: boolean,
     private readonly methodAt: (call: ts.CallExpression) => ArrayMethod | undefined,
-    private readonly typedArrays: Pick<TypedArrayUses, "isAnswered">,
+    private readonly typedArrays: Pick<NumberMemoryUses, "isAnswered">,
   ) {
     const prototypes = objectsOf(known.flow.builtIns.prototype("Function"));
     this.#aboveFunctions = new Set(prototypes.flatMap((each) => [...each.chain()]));
@@ -128,7 +128,7 @@ export class ArrayUses {
     const { parent } = outer;
     if (hasTypedArray(value)) {
       if (this.typedArrays.isAnswered(outer, value)) this.receivers.push(value);
-      else if (!this.#isHandedOn(outer, parent) || this.#isTakenApart(parent)) this.#add(value);
+      else if (!this.#isHandedOn(outer, parent) || this.#isReadByMethod(parent)) this.#add(value);
       return;
     }
     const isReceiver =
@@ -264,7 +264,7 @@ export class ArrayUses {
   }
 
   /** (#10028) Whether it is the call of a method that does more with an array than to store it. */
-  #isTakenApart(call: ts.Node): boolean {
+  #isReadByMethod(call: ts.Node): boolean {
     const method = api.isCallExpression(call) ? this.methodAt(call) : undefined;
     return method !== undefined && method !== "push";
   }

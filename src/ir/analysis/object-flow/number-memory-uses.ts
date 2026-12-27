@@ -16,29 +16,32 @@ import {
 } from "../../dynamic/number-memory-allocations.js";
 import { isDiscardedValue } from "../i32-slots.js";
 import { isNumberCompoundAssignOperator } from "../operand-admissibility.js";
-import { keepsMembers } from "./array-prototypes.js";
+import { keepsTypedArrayMembers } from "./array-prototypes.js";
 import { type Access, isCallee, isNumberOrHole, isPlainStore, isSpelled, onlyBuiltIn } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, type Known, objectsOf } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 
 /** What the file does with typed arrays. */
-export class TypedArrayUses {
+export class NumberMemoryUses {
   /** The two arrays of each `set` statement. */
   readonly copies: (readonly [target: Known, source: Known])[] = [];
   /** Arrays of which a missing element is the key of a store, or of a read. It names the property "undefined". */
   readonly #stored = new Set<AbstractObject>();
   readonly #read = new Set<AbstractObject>();
 
-  constructor(private readonly known: KnownTypes) {}
+  constructor(
+    private readonly known: KnownTypes,
+    private readonly isVector: (allocation: ts.NewExpression) => boolean,
+  ) {}
 
-  /** What the elements are of the typed array that `node` makes, from a length or from a literal of numbers. */
-  madeAt(node: ts.Node | string, iteratesByIndex: boolean): NumberBufferElement | undefined {
-    if (typeof node === "string" || !api.isNewExpression(node)) return undefined;
-    const { allocator, source } = allocationIn(node) ?? {};
+  /** What the elements are of the typed array that `allocation` makes, from a length or from a literal of numbers. */
+  madeAt(allocation: ts.NewExpression, iteratesByIndex: boolean): NumberBufferElement | undefined {
+    const { allocator, source } = allocationIn(allocation) ?? {};
     const elements = allocator && TYPED_ARRAYS.get(allocator.text)?.[0];
-    if (!elements || !source || isView(source) || !isSpelled(allocator, allocator.text, this.known)) return undefined;
-    if (!keepsMembers(this.known.flow, allocator.text)) return undefined;
+    if (!elements || !source || isView(source) || this.isVector(allocation)) return undefined;
+    if (!isSpelled(allocator, allocator.text, this.known)) return undefined;
+    if (!keepsTypedArrayMembers(this.known.flow, allocator.text)) return undefined;
     const isMade = isTable(source)
       ? iteratesByIndex && source.elements.length <= MAX_TABLE_LENGTH && source.elements.every(this.#isNumeric)
       : this.#isNumeric(source);
@@ -47,7 +50,7 @@ export class TypedArrayUses {
 
   #isNumeric = (value: ts.Expression): boolean => {
     const { types, open } = this.known.expression(value);
-    return !open && !api.isSpreadElement(value) && [...types].every(isNumberOrHole);
+    return !open && !api.isSpreadElement(value) && !api.isOmittedExpression(value) && [...types].every(isNumberOrHole);
   };
 
   /** Arrays that may have that property where it is read. */

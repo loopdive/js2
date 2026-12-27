@@ -93,7 +93,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     allowJs: true,
   });
   const known = knownTypes(entryFile, checker, { isCompiled: true });
-  const facts = sealedFacts(known);
+  const facts = sealedFacts(known, () => false);
   const { contexts, functions } = known.flow;
   const isReached = (fn: ts.Node): boolean => contexts.each(fn, () => functions.isReached(fn)).some(Boolean);
   const constructorAt = (node: ts.Node, context: Context | undefined): SealedConstructor | undefined =>

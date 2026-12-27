@@ -10,13 +10,7 @@ import type { NumberMemory } from "../dynamic/source-number-buffers.js";
 import { irVal, type IrValueId } from "../nodes.js";
 import { emitThrowRangeErrorIf } from "../realm/throw-type-error.js";
 import { irTypedArrayNewSymbol } from "../vector-runtime.js";
-import {
-  asStored,
-  lowerStoredValue,
-  type NumberBufferLoweringHost,
-  toF64,
-  toNumber,
-} from "./number-buffer-lowering.js";
+import { asStored, lowerStoredValue, type NumberBufferLoweringHost, toFloat } from "./number-buffer-lowering.js";
 import { typedArrayAccess } from "./number-memory-access.js";
 import { I32, i32 } from "./place-loops.js";
 
@@ -58,7 +52,7 @@ function lowerLength(source: ts.Expression, memory: NumberMemory, host: NumberBu
   const { builder } = host;
   const longest = Math.floor(MAX_BYTE_LENGTH / BUFFER_LAYOUTS[memory.element].bytes);
   if (memory.length !== undefined && memory.length >= 0 && memory.length <= longest) return i32(builder, memory.length);
-  const length = builder.emitUnary("f64.trunc", toF64(toNumber(host.lowerValue(source), builder), builder), F64);
+  const length = builder.emitUnary("f64.trunc", toFloat(host.lowerValue(source), builder), F64);
   return lowerCheckedLength(length, { longest, message: "Invalid typed array length" }, builder);
 }
 

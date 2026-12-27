@@ -130,17 +130,17 @@ export function lowerNumberBufferStore(
   return assigned;
 }
 
-/** `access op= …`, `access++`: `update` answers the new value for the old one, and gives `asNumber` its operand. */
+/** `access op= …`, `access++`: `update` answers the new value for the old one. */
 export function lowerNumberBufferUpdate(
   access: ts.ElementAccessExpression,
   host: NumberBufferLoweringHost,
-  update: (old: IrValueId, asNumber: (value: IrValueId) => IrValueId) => IrValueId,
+  update: (old: IrValueId) => IrValueId,
 ): { readonly old: IrValueId; readonly updated: IrValueId } | undefined {
   const found = host.resolver?.numberVectors?.buffers.accessOf(access);
   if (!found) return undefined;
   const element = elementOf(access, found, host)();
   const old = element.read(NaN);
-  const updated = update(old, (value) => toF64(toNumber(value, host.builder), host.builder));
+  const updated = update(old);
   element.store(updated);
   return { old, updated };
 }
@@ -194,7 +194,7 @@ export function asStored(value: IrValueId, memory: NumberMemory, builder: IrFunc
 
 const isDynamic = (value: IrValueId, builder: IrFunctionBuilder): boolean => builder.typeOf(value).kind === "dynamic";
 /** An i32 or an f64. */
-export const toNumber = (value: IrValueId, builder: IrFunctionBuilder): IrValueId =>
+const toNumber = (value: IrValueId, builder: IrFunctionBuilder): IrValueId =>
   isDynamic(value, builder) ? builder.emitDynToNumber(value) : value;
 /** The number `value` is, or `missing` for the dynamic value `undefined`. */
 export const numberUnlessMissing = (
@@ -220,6 +220,10 @@ const toInt32 = (number: IrValueId, builder: IrFunctionBuilder): IrValueId =>
   isI32(number, builder) ? number : builder.emitBinary("js.bitor", number, i32(builder, 0), I32);
 export const toF64 = (number: IrValueId, builder: IrFunctionBuilder): IrValueId =>
   isI32(number, builder) ? builder.emitUnary("f64.convert_i32_s", number, F64) : number;
+
+/** The f64 that a number or the dynamic value converts to. */
+export const toFloat = (value: IrValueId, builder: IrFunctionBuilder): IrValueId =>
+  toF64(toNumber(value, builder), builder);
 
 /** (#8993) What an access finds and stores where there is no element: only a missing key names the property. */
 function missingOf(
@@ -260,20 +264,21 @@ function missingOf(
  */
 function elementOf(access: ts.ElementAccessExpression, found: NumberBufferAccess, host: NumberBufferLoweringHost) {
   const { builder } = host;
-  const memoryFor = reachMemory(access.expression, found.memory, host);
+  const openMemory = reachMemory(access.expression, found.memory, host);
   const key = host.lowerKey(access);
   const dynamic = (value: IrValueId) => (isDynamic(value, builder) ? value : boxed(builder, toF64(value, builder)));
-  const element = (stored?: IrValueId) => {
-    const elements = memoryFor((array) => {
+  const elementFor = (stored?: IrValueId) => {
+    const elements = openMemory((array) => {
       if (stored === undefined) builder.emitDynMemberGet(array, dynamic(key.key));
       else builder.emitDynMemberSet(array, dynamic(key.key), dynamic(stored), false);
     });
     return elementAt(elements, key, found, builder);
   };
-  if (found.memory.struct) return element;
-  // No null and no undefined: the tests of the key stand before the value that a store evaluates.
-  const known = element();
-  return () => known;
+  if (found.memory.struct) return elementFor;
+  // Neither null nor undefined. The tests of the key stand before the value that a store evaluates: (#10028) behind it
+  // they made a loop over an image 1.5 times as slow.
+  const element = elementFor();
+  return () => element;
 }
 
 function elementAt(
@@ -304,8 +309,9 @@ function elementAt(
     load,
     readMissing,
     readValue: (): IrValueId => {
-      // An integer costs less as the dynamic value than as a number that may be missing.
-      if (found.property || holdsIntegers(memory))
+      // An integer costs less as the dynamic value than as a number that may be missing. (#10028) But what a method reads
+      // of a struct is mostly calculated with, and threads divide no loop with dynamic values.
+      if (found.property || (holdsIntegers(memory) && !memory.struct))
         return whenInRange(() => boxed(builder, load()), readValue, irDynamic());
       const number = () => builder.emitQuietNumber(load());
       return fromContent(

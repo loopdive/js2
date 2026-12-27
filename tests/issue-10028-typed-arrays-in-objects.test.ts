@@ -287,6 +287,16 @@ const OTHERS: Readonly<Record<string, Case>> = {
       function test() { const m = new Memory(1); m.d[0] = 1; t(() => m.bytes[7] * 1000 + m.bytes[6]); return out.join(); }`,
     accesses: [0, 3],
   },
+  "made of a literal with a hole": {
+    source: `
+      class Memory { constructor() { this.d = new Float64Array([, 1.5]); this.bytes = new Uint8Array([4, , 1]); } }
+      function test() {
+        const m = new Memory();
+        t(() => m.d[0]); t(() => m.d[1] * 10 + m.d.length); t(() => m.bytes[0] * 100 + m.bytes[1] * 10 + m.bytes[2]);
+        return out.join();
+      }`,
+    accesses: [0, 5],
+  },
   "with a property that has no index": {
     source: `
       class Memory { constructor(n) { this.d = new Float64Array(n); } at(k) { return this.d[k]; } put(k, x) { this.d[k] = x; } }

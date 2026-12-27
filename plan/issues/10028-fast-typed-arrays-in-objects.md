@@ -46,7 +46,7 @@ arrays there (#9115). Typed arrays become a third form of those, and the code fo
 
 | Step | Where |
 |---|---|
-| A typed array is proven if it is only read, stored into, filled, copied and handed on | `proven-arrays.ts`, new `typed-array-uses.ts` beside it |
+| A typed array is proven if it is only read, stored into, filled, copied and handed on | `proven-arrays.ts`, new `number-memory-uses.ts` beside it |
 | It is a struct with one slot, the vector of #9091, so references, null, tests and results need nothing new | `sealed-shapes.ts`, new `classes/proven-typed-arrays.ts` |
 | What memory an expression holds is asked of the object flow too | `source-number-buffers.ts` |
 | Its elements, `length`, `fill` and `set` | existing: `number-buffer-lowering.ts`, `number-buffer-writes.ts` |
@@ -86,8 +86,12 @@ RESULTTABLE
   typed arrays alone.
 - A counted loop left out the test of an index although a function it calls stores another array into the variable:
   `isProvenInBoundsIr` asks the ranges for these arrays, not the names.
-- The length of a vector is no constant, so the test of an index that may be missing is not replaced as a whole
-  (`indexTestOf`): the length is computed inside of it.
+- The length of a vector is no constant: it is computed inside the test of an index that may be missing. Where an i64
+  takes the place of that whole test (`widen-integers.ts`), what its branch computes now comes with it.
+- An integer that a method reads was handed on as the dynamic value, and no loop with one is divided between threads. It
+  is a number that may be missing instead.
+- On linear memory a comparison and a `select` make every NaN of a float32 the canonical one, instead of ten
+  instructions on its bits.
 
 ### Not proven, and as slow as before
 
@@ -96,3 +100,4 @@ RESULTTABLE
   `fill` and `set`.
 - Views of a buffer, and arrays that a `Map` holds.
 - An array that is stored into and read under a key that may be undefined.
+- An array made of a literal with a hole, of an iterable, or of another array.

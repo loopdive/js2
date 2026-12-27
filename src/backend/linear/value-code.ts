@@ -5,8 +5,8 @@
 //
 // (#8427) A double is boxed without looking at it. That is sound because no NaN of a lowered program reads as a tagged
 // value: a constant's NaN has no payload, arithmetic yields the canonical NaN or passes an operand's payload on, the
-// instructions that make a NaN from foreign bits go through `canonicalNan`, and what a host passes to an exported
-// function goes through `hostNumber`.
+// instructions that make a NaN from foreign bits go through `canonicalNan` or `plainNan`, and what a host passes to an
+// exported function goes through `hostNumber`.
 
 import type { Instr } from "../../wasm/model/instructions.js";
 import type { RecordRole } from "../../wasm/model/record-roles.js";
@@ -166,3 +166,16 @@ export function canonicalNan(encoding: ValueEncoding, scratch: number): Instr[] 
   const boxed = [i64(JS_FLOAT64_ADDEND), op("i64.sub")];
   return [...positive, ...quiet, ...boxed, ...isNumber(encoding), when([get(scratch)], [i64(CANONICAL_NAN)], I64)];
 }
+
+/**
+ * (#10028) `[f64] -> [f64]`: every NaN becomes the canonical one, also those that read as no tagged value. That takes a
+ * comparison and a `select` instead of the ten instructions that look at the bits, in each read of a float32.
+ */
+export const plainNan = (scratch: number): Instr[] => [
+  tee(scratch),
+  { op: "f64.const", value: NaN },
+  get(scratch),
+  get(scratch),
+  op("f64.eq"),
+  op("select"),
+];

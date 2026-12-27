@@ -23,9 +23,10 @@
 //   - Callee body ≤ N instructions, both arms of structured branches included
 //     and constants not: a constant, boxed or not, becomes an operand. (#9114)
 //     Nor is an `if` counted that only calls for the general operation where a
-//     number test failed. N is 10. A callee of up to 16, or with a loop, is
-//     copied if it has at most 20 calls and calls no function itself, and only
-//     to calls with no loop beside them. The size budget below does count them.
+//     number test failed, or (#10028) what an access asks of its index. N is
+//     10. A callee of up to 16, or with a loop, is copied if it has at most 20
+//     calls and calls no function itself, and only to calls with no loop beside
+//     them. The size budget below does count them.
 //     The body is the one the callee has after its own calls were replaced,
 //     or if that cannot be copied its original one. Last comes the
 //     one for the known classes of the arguments (`instance-versions.ts`).
@@ -105,6 +106,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../nodes.js";
+import { valuesOfIndexTests } from "../analysis/index-conversions.js";
 import { directCallGraph, ofCallee } from "../analysis/known-callers.js";
 import { labelRangeOf, relabelled } from "../core/labels.js";
 import { isLoop, suspendsFunction } from "../core/node-questions.js";
@@ -486,7 +488,7 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
   if (callee.slots?.some(({ stringBuilder }) => stringBuilder)) return;
   const body = straightBody(callee) ?? (cfg ? planInlineCfg(callee, limit, renameInstrOperands) : undefined);
   if (!body) return;
-  const isFree = freeOperations();
+  const isFree = freeOperations(callee);
   let operations = 0;
   let size = 0;
   let supported = true;
@@ -508,55 +510,30 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
   return { source: callee, ...body, operations, size, hasLoop, callsFunctions, hasPredicate };
 }
 
-/** They change the type of a number and nothing else, and take one machine instruction each. */
-const WIDTH_CONVERSIONS: ReadonlySet<string> = new Set(["f32.demote_f64", "f64.promote_f32", "f64.convert_i32_s"]);
+/** They give a number another type, in one machine instruction each. */
+const NUMBER_CONVERSIONS: ReadonlySet<string> = new Set(["f32.demote_f64", "f64.promote_f32", "f64.convert_i32_s"]);
 
 /**
- * Asked for each instruction of a body in order: whether the limit leaves it out, as a constant, a change of a number's
- * type, the choice between numbers and a call, or (#10028) what an access of an element asks of the index.
+ * Asked for each instruction of a body of `callee` in order: whether the limit leaves it out, as a constant, a change of a
+ * number's type, the choice between numbers and a call, or (#10028) what the access of an element asks of the index.
  */
-function freeOperations(): (instr: IrInstr) => boolean {
+function freeOperations(callee: IrFunction): (instr: IrInstr) => boolean {
   const constants = new Set<IrValueId>();
   const numberTests = new Set<IrValueId>();
-  const isIndexTest = indexTests();
+  const indexTests = valuesOfIndexTests(callee);
   return (instr) => {
     if (instr.kind === "const" || (isNumberBox(instr) && constants.has(instr.args[0]!))) {
       constants.add(instr.result!);
       return true;
     }
-    if ((instr.kind === "unary" && WIDTH_CONVERSIONS.has(instr.op)) || isIndexTest(instr)) return true;
+    if (instr.kind === "unary" && NUMBER_CONVERSIONS.has(instr.op)) return true;
+    if (instr.result !== null && indexTests.has(instr.result)) return true;
     if (instr.kind === "intrinsic" && instr.id === "js.value.is_number") numberTests.add(instr.result!);
     return (
       instr.kind === "if" && numberTests.has(instr.cond) && instr.else.length === 1 && instr.else[0]!.kind === "call"
     );
   };
 }
-
-/** Whether an instruction is part of `trunc(key) == key && i32(key) < length`. */
-function indexTests(): (instr: IrInstr) => boolean {
-  /** The integers that are made of a key, and the answers to whether it is one. */
-  const integers = new Set<IrValueId>();
-  const lengths = new Set<IrValueId>();
-  const answers = new Set<IrValueId>();
-  const noted = (values: Set<IrValueId>, value: IrValueId | null): true => {
-    values.add(value!);
-    return true;
-  };
-  return (instr) => {
-    switch (instr.kind) {
-      case "unary":
-        return KEY_TO_INTEGER.has(instr.op) && noted(integers, instr.result);
-      case "vec.len":
-        return noted(lengths, instr.result);
-      case "binary":
-        if (instr.op === "f64.eq") return integers.has(instr.lhs) && noted(answers, instr.result);
-        return instr.op === "i32.lt_u" && lengths.has(instr.rhs);
-      default:
-        return instr.kind === "if" && instr.cond === instr.elseValue && answers.has(instr.cond);
-    }
-  };
-}
-const KEY_TO_INTEGER: ReadonlySet<string> = new Set(["i32.trunc_sat_f64_s", "f64.trunc"]);
 
 /** The body of a function of one block that returns at most one value. */
 function straightBody({
