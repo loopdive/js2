@@ -35,20 +35,28 @@ objects without a fixed layout.
 
 - `conditions.ts` (#9067) decides conditions by the values of their operands. New there: `instanceof` with the language's
   own `Function` is true for a function of the language that still inherits from `Function.prototype`. Never false.
-- `evaluation.ts`: in a compiled program only what is certain decides (#9999). A function of the language is, where the
-  code spells it by its own name (`isSpelled`), the name is not declared by the program, and its value
-  is that function and nothing else. A store, a deletion or a changed prototype anywhere in the program adds to the value,
-  and the condition is open again.
+- `evaluation.ts`: in a compiled program only what is certain decides (#9999). An object or a function of the language
+  is, where the code spells it (`spelledBuiltIn`), no scope of the program declares the name, and the value is that object
+  and nothing else. So `if (!Object.assign)` and `typeof Object.assign === "function"` are decided too. A store, a
+  deletion or a changed prototype anywhere in the program adds to the value, and the condition is open again.
+- An object of the language can also be reached by a key that the program does not spell. If such a key was read off
+  `Object`, nothing below it decides (`isFoundUnspelled`). From an ordinary object only `constructor` leads there: an
+  unspelled key can now be `constructor` where the program has that word as a text, as it can be `__proto__` (#9943).
 - Reuse: `isSpelled` and `onlyBuiltIn` move from `array-uses.ts` into `only-built-in.ts`, as they have users besides
-  arrays now. `isSpelled` takes a path of any length, for `Object.prototype.__defineGetter__`. `declarationOf` moves from
-  `known-types.ts` into the evaluation, which needs it too.
+  arrays now, and `isSpelled` becomes `spelledBuiltIn`, for paths of any length.
+
+Known limit: a program that builds the word "constructor" from pieces, or lists the names of a prototype, and then uses it
+to replace a function of the language whose absence it also tests, ends at that test.
 
 ## Result (2026-12-27, on the branch of #10050)
 
 Octane's Box2D, unchanged, gets layouts for 60 of 62 kinds of objects.
 
+A review with fresh context found two faults in the first version: a function in a block that has the name of a built-in,
+and `constructor` as an unspelled key. Both are fixed and in the tests.
+
 Acceptance:
 
-1. `tests/issue-10051-functions-of-the-language.test.ts`: the replacement has no code in the module; for 24 programs that
+1. `tests/issue-10051-functions-of-the-language.test.ts`: the replacement has no code in the module; for 34 programs that
    replace, delete or change one of the two, before the condition or by another function, the analysis keeps the branch.
 2. The speed guard's programs keep their speed.

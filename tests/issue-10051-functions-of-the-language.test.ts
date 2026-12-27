@@ -35,6 +35,16 @@ const OTHERWISE: readonly string[] = [
   `var Object={defineProperty:{}}`,
   `eval("Object"+".defineProperty=0")`,
   `(0,eval)("var Function"+"=Array")`,
+  `globalThis[["Function"][0]]=Array`,
+  `globalThis[["Object"][0]].defineProperty=0`,
+  `Object.setPrototypeOf(Object[["define"][0]+"Property"],null)`,
+  `if(1){function Object(){}}`,
+  `switch(1){case 1:function Function(){}}`,
+  `try{function Object(){}}catch(e){}`,
+  `({a:1})[["constructor"][0]].defineProperty=0`,
+  `delete ({})[["constructor"][0]].defineProperty`,
+  `var C=({})[["constructor"][0]];Object.defineProperty(C,"defineProperty",{value:0})`,
+  `for(var k in JSON.parse('{"constructor":1}'))({})[k].defineProperty=0`,
 ];
 
 describe("#10051 whether a function of the language is there", () => {
@@ -42,6 +52,9 @@ describe("#10051 whether a function of the language is there", () => {
     `!(${IS_THERE})`,
     `!(${IS_THERE}) && Object.prototype.__defineGetter__ instanceof Function`,
     `!(Array.prototype.push instanceof Function)`,
+    `!Object.defineProperty`,
+    `typeof Object.defineProperty !== "function"`,
+    `!(Object.prototype.hasOwnProperty && typeof Math === "object")`,
   ])("drops what replaces it: %s", async (condition) => {
     const result = await compiled(polyfill(condition), "wasmgc");
     expect(keepsText(result, "wasmgc", "unused")).toBe(false);

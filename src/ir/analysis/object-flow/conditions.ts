@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9067) Conditions that the types of their operands decide, such as `typeof module === "undefined"`. What only
-// another environment runs counts for nothing in an audit, (#9999) and in a compiled program where a name or a property
-// decides it that nothing declares or stores, (#10051) or a function of the language that nothing replaces.
+// another environment runs counts for nothing in an audit. (#9999, #10051) A compiled program runs in one environment:
+// there, only names and properties decide that are missing for certain, or that are of the language for certain.
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { typeofComparison } from "../../../shared/typeof-comparison.js";

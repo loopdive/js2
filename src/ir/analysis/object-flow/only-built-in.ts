@@ -13,17 +13,17 @@ export const onlyBuiltIn = ({ types, open }: Known): string | undefined => {
   return typeof type.origin.at === "string" ? type.origin.at : undefined;
 };
 
+/** What says that a name of the program can mean none of the language. */
+type Names = Pick<KnownTypes, "expression" | "isDeclaredSomewhere">;
+
 /**
- * Whether `node` spells the function `path` of the language, as in `Array.from`, by a name that the file does not declare.
+ * The path of the built-in object that `node` spells, as in `Array.from`, by a name that the program declares nowhere.
  * Reading it has no effect then, so nobody has to.
  */
-export function isSpelled(
-  node: ts.Expression,
-  path: string,
-  known: Pick<KnownTypes, "expression" | "declarationOf">,
-): boolean {
-  if (onlyBuiltIn(known.expression(node)) !== path) return false;
-  const [, owner, name] = /^(.*)\.(.*)$/.exec(path) ?? [];
-  if (owner === undefined) return api.isIdentifier(node) && node.text === path && !known.declarationOf(node);
-  return api.isPropertyAccessExpression(node) && node.name.text === name && isSpelled(node.expression, owner, known);
+export function spelledBuiltIn(node: ts.Expression, names: Names): string | undefined {
+  const path = onlyBuiltIn(names.expression(node));
+  const isPath = api.isPropertyAccessExpression(node)
+    ? path === `${spelledBuiltIn(node.expression, names)}.${node.name.text}`
+    : api.isIdentifier(node) && node.text === path && !names.isDeclaredSomewhere(path);
+  return isPath ? path : undefined;
 }

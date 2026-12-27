@@ -30,6 +30,8 @@ export interface KnownTypes {
   isInitialized(name: ts.Identifier): boolean;
   /** What the file declares the name with. */
   declarationOf(name: ts.Identifier): ts.Declaration | undefined;
+  /** Whether the program declares the name in any scope. */
+  isDeclaredSomewhere(name: string): boolean;
   /** Whether there is one binding of the declaration, which all code of the file can reach. */
   isAtTop(declaration: ts.Declaration): boolean;
 }
@@ -171,7 +173,11 @@ export function knownTypesWhile(
       };
       return join(...flow.contexts.each(node, declared).map((known) => known ?? NONE));
     },
-    declarationOf: evaluation.declarationOf,
+    declarationOf(name) {
+      const symbol = evaluation.symbolOf(name);
+      return symbol && evaluation.isOwn(symbol) ? symbol.valueDeclaration : undefined;
+    },
+    isDeclaredSomewhere: (name) => names.isDeclaredSomewhere(name),
     isAtTop: index.isAtTop,
     isInitialized: (name) => names.isInitialized(name),
     onlyValue(name) {

@@ -50,12 +50,15 @@ export function keysOfType(type: Type): readonly Key[] {
   }
 }
 
-/** `__proto__` itself, or in a JSON text. */
-const PROTOTYPE_KEY = /^__proto__$|"__proto__"/;
+/** The keys that lead from an ordinary object to one of the language. */
+const LEADING_KEYS = ["__proto__", "constructor"] as const;
+export type LeadingKey = (typeof LEADING_KEYS)[number];
 
-/** (#9943) Whether the text can be used as the key `__proto__` later, and not only be compared or spell one here. */
-export function givesPrototypeKey(text: ts.StringLiteralLike): boolean {
-  if (!PROTOTYPE_KEY.test(text.text)) return false;
+/** (#9943) Those that the text can be later, itself or as a JSON text, and that it does not only compare or spell here. */
+export function leadingKeysOf(text: ts.StringLiteralLike): readonly LeadingKey[] {
+  const keys = LEADING_KEYS.filter((key) => text.text === key || text.text.includes(`"${key}"`));
+  if (keys.length === 0) return keys;
   const { parent } = outermostParenthesized(text);
-  return !(isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent));
+  const isOnlyHere = isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent);
+  return isOnlyHere ? [] : keys;
 }

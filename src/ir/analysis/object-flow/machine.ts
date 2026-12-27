@@ -7,6 +7,7 @@ import type { Clock } from "./clock.js";
 import type { Conversions } from "./conversions.js";
 import type { Known } from "./known.js";
 import type { Growth } from "./facts.js";
+import type { LeadingKey } from "./keys.js";
 import type { AbstractObject, Accessor, Arguments, Cell, Key, Shape } from "./objects.js";
 import type { Outside } from "./outside.js";
 
@@ -32,6 +33,8 @@ export interface Machine {
   define(into: Known, key: Key, value: Known): void;
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known): void;
   ownKey(key: Key): Key;
+  /** Whether a key that the file does not spell can be this one. */
+  isGiven(key: LeadingKey): boolean;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void;

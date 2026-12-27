@@ -37,12 +37,12 @@ import {
   UNDEFINED,
 } from "./known.js";
 import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
-import { isSpelled, onlyBuiltIn } from "./only-built-in.js";
+import { spelledBuiltIn } from "./only-built-in.js";
 import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { givesPrototypeKey, keysOfType, spelledKeys } from "./keys.js";
+import { keysOfType, leadingKeysOf, spelledKeys } from "./keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
@@ -152,12 +152,6 @@ export class Evaluation {
   readonly symbolOf = (node: ts.Identifier): ts.Symbol | undefined => {
     const symbol = this.#resolved(node);
     return symbol && this.isOwn(symbol) ? symbol : (this.names.atTop(node.text) ?? symbol);
-  };
-
-  /** What of the program declares the name. */
-  readonly declarationOf = (name: ts.Identifier): ts.Declaration | undefined => {
-    const symbol = this.symbolOf(name);
-    return symbol && this.isOwn(symbol) ? symbol.valueDeclaration : undefined;
   };
 
   #resolved(node: ts.Identifier): ts.Symbol | undefined {
@@ -281,7 +275,7 @@ export class Evaluation {
     if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
     if (api.isStringLiteralLike(node)) {
-      if (givesPrototypeKey(node)) this.flow.usePrototypeKey();
+      for (const key of leadingKeysOf(node)) this.flow.giveKey(key);
       return STRING;
     }
     if (api.isRegularExpressionLiteral(node))
@@ -322,17 +316,22 @@ export class Evaluation {
 
   /**
    * (#9999) What decides in a compiled program. Without an audit, a value can also be undefined where the analysis does
-   * not say so, as all symbols are one key. So only what is nothing but undefined decides, (#10051) and a function of the
-   * language by its own name.
+   * not say so, as all symbols are one key. So only what is nothing but undefined decides, and (#10051) an object or a
+   * function of the language, as in `if (!Object.assign)`.
    */
-  readonly #certain = (node: ts.Expression): Known => {
-    if (this.#isAbsent(node)) return UNDEFINED;
-    const value = this.valueOf(node);
-    const path = onlyBuiltIn(value);
-    const isCertain =
-      path !== undefined && isSpelled(node, path, { expression: this.valueOf, declarationOf: this.declarationOf });
-    return isCertain ? value : open("value of a condition", node);
-  };
+  readonly #certain = (node: ts.Expression): Known =>
+    this.#isAbsent(node)
+      ? UNDEFINED
+      : this.#isOfLanguage(node)
+        ? this.valueOf(node)
+        : open("value of a condition", node);
+
+  /** Nothing can have replaced it, not even through an object that a key gave which the program does not spell. */
+  #isOfLanguage(node: ts.Expression): boolean {
+    const isDeclaredSomewhere = (name: string): boolean => this.names.isDeclaredSomewhere(name);
+    const path = spelledBuiltIn(node, { expression: this.valueOf, isDeclaredSomewhere });
+    return path !== undefined && !this.flow.builtIns.isFoundUnspelled(path);
+  }
 
   /** Whether a condition that was walked always holds, or never does. */
   decided(condition: ts.Expression): boolean | undefined {

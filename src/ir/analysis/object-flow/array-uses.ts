@@ -8,7 +8,7 @@ import { isAssignmentOperatorKind } from "../../bindings/assignment-statement-sh
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
-import { isSpelled, onlyBuiltIn } from "./only-built-in.js";
+import { onlyBuiltIn, spelledBuiltIn } from "./only-built-in.js";
 import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
 /** The methods that such an array answers. */
@@ -42,7 +42,7 @@ const isOwnCode = (value: Known): boolean =>
 export function askedForArray(call: ts.CallExpression, known: KnownTypes): ts.Expression | undefined {
   const [asked, ...others] = call.arguments;
   if (!asked || others.length > 0 || api.isSpreadElement(asked) || api.isOptionalChain(call)) return undefined;
-  return isSpelled(call.expression, "Array.isArray", known) ? asked : undefined;
+  return spelledBuiltIn(call.expression, known) === "Array.isArray" ? asked : undefined;
 }
 
 /** Whether every value is a function. */

@@ -13,6 +13,7 @@ import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
 import { Fact, Growth } from "./facts.js";
 import { Functions, HEIR } from "./functions.js";
+import type { LeadingKey } from "./keys.js";
 import {
   From,
   isNullish,
@@ -102,9 +103,9 @@ export class ProgramFlow implements Machine {
   readonly iterators = new Cell(this.growth);
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
-  /** (#9943) Whether the file has `__proto__` as a text or an own name, which a key it does not spell can then be. */
-  #hasPrototypeKey = false;
-  readonly #prototypeKey = new Fact(this.growth);
+  /** (#9943) Those that the file has as a text or an own name, which a key it does not spell can then be. */
+  readonly #givenKeys = new Set<LeadingKey>();
+  readonly #keyGiven = new Fact(this.growth);
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
@@ -181,20 +182,25 @@ export class ProgramFlow implements Machine {
   #canBePrototype(key: Key): boolean {
     if (key !== ANY) return false;
     if (this.audit) return this.audit.canLeadAway(key);
-    this.#prototypeKey.read();
-    return this.#hasPrototypeKey;
+    return this.isGiven("__proto__");
   }
 
-  usePrototypeKey(): void {
-    if (this.#hasPrototypeKey) return;
-    this.#hasPrototypeKey = true;
-    this.#prototypeKey.changed();
+  /** Whether a key that the file does not spell in the access can be this one. */
+  isGiven(key: LeadingKey): boolean {
+    this.#keyGiven.read();
+    return this.#givenKeys.has(key);
+  }
+
+  giveKey(key: LeadingKey): void {
+    if (this.#givenKeys.has(key)) return;
+    this.#givenKeys.add(key);
+    this.#keyGiven.changed();
   }
 
   /** The key of a property that an object gets itself: there `__proto__` is a name like any other. */
   ownKey(key: Key): Key {
     if (key !== "__proto__") return key;
-    this.usePrototypeKey();
+    this.giveKey(key);
     return ANY;
   }
 

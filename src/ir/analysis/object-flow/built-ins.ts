@@ -62,9 +62,6 @@ import type { Machine } from "./machine.js";
 const MAKES_ANOTHER =
   /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice|subarray)$|^(Shared)?ArrayBuffer\.prototype\.slice$|^Promise\.(?!prototype\.catch)/;
 
-/** What nearly every value has: an unknown key is taken to mean none of these properties. */
-const NOTHING_OF_ITS_OWN = /^Object\.prototype$/;
-
 /**
  * (#9878) They ask for keys, descriptors and prototypes, which runs no getter or setter of what they get. The rows of
  * those that take a descriptor read it themselves, and what `call` calls is a call of its own.
@@ -131,6 +128,7 @@ export class BuiltIns {
   readonly #reentered = new Set<ts.Node>();
   /** The paths of the objects that a key was read off that the source does not spell. */
   readonly #unspelled = new Set<string>();
+  readonly #unspelledFound: Fact;
   readonly #isReentered: Fact;
   readonly #anyFunctions = new AnyFunctions(this);
   /** The iterators, with the generator behind each that has one. */
@@ -155,6 +153,7 @@ export class BuiltIns {
     this.buffers = machine.cell();
     this.missing = machine.cell();
     this.#isReentered = new Fact(machine.growth);
+    this.#unspelledFound = new Fact(machine.growth);
     for (const [result, owners] of RESULTS)
       for (const [owner, names] of Object.entries(owners))
         for (const name of names.split(" ")) this.#rows.set(owner ? `${owner}.${name}` : name, result);
@@ -332,12 +331,12 @@ export class BuiltIns {
       isBuiltIn: true,
       inherent: (name) => this.#property(path, name),
       unspelled: () => {
-        this.#unspelled.add(path);
+        this.#findUnspelled(path);
         const { audit } = this.machine;
         if (audit) return audit.canLeadAway(ANY) ? this.anyProperty(path) : undefined;
-        return NOTHING_OF_ITS_OWN.test(path)
-          ? undefined
-          : open("built-in property under a key that is not spelled", this.source);
+        if (path !== "Object.prototype") return open("built-in property under a key that is not spelled", this.source);
+        // Nearly every value has these: an unknown key is taken to mean none of them, (#10051) but for the one that leads on.
+        return this.machine.isGiven("constructor") ? this.#property(path, "constructor") : undefined;
       },
     });
   }
@@ -400,6 +399,19 @@ export class BuiltIns {
         return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
       },
     };
+  }
+
+  #findUnspelled(path: string): void {
+    if (this.#unspelled.has(path)) return;
+    this.#unspelled.add(path);
+    this.#unspelledFound.changed();
+  }
+
+  /** (#10051) Whether a key that the source does not spell was read off an object that the path leads through. */
+  isFoundUnspelled(path: string): boolean {
+    this.#unspelledFound.read();
+    const names = path.split(".");
+    return names.some((_, length) => this.#unspelled.has(names.slice(0, length).join(".") || GLOBAL_OBJECT));
   }
 
   /** (#9999) Whether the method `name` of `owner` may run where the source does not say so. */
