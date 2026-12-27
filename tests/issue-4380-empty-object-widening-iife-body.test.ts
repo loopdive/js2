@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 
@@ -20,8 +21,8 @@ async function runStandalone(source: string): Promise<number> {
   );
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { probe(): number }).probe();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { probe(): number }).probe();
 }
 
 describe("#4380 — empty-object widening inside IIFEs", () => {

@@ -18,7 +18,6 @@ import {
   I32,
   INPUT,
   constant,
-  nullable,
   outcome,
   run,
 } from "./helpers/neutral-programs.js";

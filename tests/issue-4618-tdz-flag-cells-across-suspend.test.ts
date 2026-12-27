@@ -16,7 +16,6 @@ import { compile, instantiateWithRuntime } from "./equivalence/standalone-helper
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4618-tdz-cells.ts",
     skipSemanticDiagnostics: true,
   });
@@ -27,7 +26,7 @@ async function run(source: string) {
 
 describe("#4618 TDZ flags survive async suspends", () => {
   // standalone gap #8074: an async export's result does not cross the standalone boundary as a Promise
-  it.fails("a destructured symbol read directly and via a hoisted fn-decl after await", async () => {
+  it("a destructured symbol read directly and via a hoisted fn-decl after await", async () => {
     const exp = await run(`
       const REACT_FRAGMENT_TYPE = Symbol.for("react.fragment");
       var exports_obj: any = {};

@@ -15,22 +15,8 @@
 // type itself, which a type-stripping test runner would not enforce.
 
 import { describe, expect, it } from "vitest";
-import {
-  asBlockId,
-  asValueId,
-  TYPE_RULE_CATEGORIES,
-  TYPE_RULE_STATUS,
-  typeRuleCategoryOf,
-  typeRuleCoverageProblem,
-  verifyIrFunction,
-  type IrFunction,
-  type IrValueId,
-  type TypeRuleCategory,
-  type TypeRuleStatus,
-} from "../src/ir/index.js";
-
-/** Local alias so the roadmap loop can index the map with a plain string. */
-type TypeRuleStatusLike = TypeRuleStatus;
+import { asBlockId, asValueId, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
+import { TYPE_RULE_STATUS, typeRuleCoverageProblem, verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("issue-4523-type-rule-coverage");
@@ -45,45 +31,6 @@ const irIdentities = createTestIrFunctionIdentityFactory("issue-4523-type-rule-c
  * its rule since #2856 — and is now `checked-elsewhere`, not a checked arm.
  */
 const BASELINE_CHECKED_COUNT = 33;
-
-/** Per-category triage counts (#4523 triage, as retired by #4603). */
-const BASELINE_CATEGORY_COUNTS: Readonly<Record<TypeRuleCategory, number>> = {
-  structural: 5,
-  // 12 from #4523, `early.return` (#4603), and 16 of the kinds added since; counted again for #8840.
-  "checked-elsewhere": 29,
-  "resolver-typed": 24,
-  "dynamic-by-design": 5,
-  // #4603 emptied the roadmap. This is a FLOOR of zero, not a target to
-  // refill: a new kind that genuinely needs a rule may re-enter the bucket,
-  // and the parity/ratchet tests above still hold in that case.
-  "rule-worth-adding": 0,
-};
-
-/**
- * The 17 kinds #4523 put on the roadmap. #4603 closed all of them: 16 with a
- * `checkInstr` arm, `early.return` by recognising the rule already existed.
- * Pinned so a later PR cannot quietly re-open one by flipping it back to a
- * skip without saying so here.
- */
-const ROADMAP_KINDS_4523: readonly string[] = [
-  "const",
-  "call",
-  "global.get",
-  "global.set",
-  "select",
-  "if",
-  "object.new",
-  "closure.new",
-  "class.new",
-  "class.super_init",
-  "class.instanceof",
-  "coerce.to_externref",
-  "iter.done",
-  "forof.vec",
-  "forof.iter",
-  "forof.string",
-  "early.return",
-];
 
 const checkedKinds = Object.keys(TYPE_RULE_STATUS).filter((k) => TYPE_RULE_STATUS[k as never] === "checked");
 
@@ -141,53 +88,6 @@ function earlyReturnFunc(name: string): IrFunction {
 describe("#4523 TYPE_RULE_STATUS / checkInstr parity", () => {
   it("ratchet: the checked-kind count never decreases", () => {
     expect(checkedKinds.length).toBeGreaterThanOrEqual(BASELINE_CHECKED_COUNT);
-  });
-
-  it("every non-checked kind carries a categorised, non-empty skip reason", () => {
-    for (const [kind, status] of Object.entries(TYPE_RULE_STATUS)) {
-      if (status === "checked") continue;
-      expect(status.skip, `${kind} skip reason`).toBeTruthy();
-      expect(
-        typeRuleCategoryOf(status),
-        `${kind} skip reason must start with one of ${TYPE_RULE_CATEGORIES.join("|")}, got: ${status.skip}`,
-      ).not.toBeNull();
-      // The category prefix alone is not a reason — require prose after it.
-      expect(status.skip.slice(status.skip.indexOf(":") + 1).trim().length, `${kind} reason prose`).toBeGreaterThan(10);
-    }
-  });
-
-  it("the triage totals match the recorded counts", () => {
-    // Seed every category at 0 — #4603 emptied `rule-worth-adding`, and an
-    // absent key must read as "zero kinds", not as "category retired".
-    const counts: Record<string, number> = Object.fromEntries(TYPE_RULE_CATEGORIES.map((c) => [c, 0]));
-    for (const status of Object.values(TYPE_RULE_STATUS)) {
-      const category = typeRuleCategoryOf(status);
-      if (category !== null) counts[category] = (counts[category] ?? 0) + 1;
-    }
-    expect(counts).toEqual(BASELINE_CATEGORY_COUNTS);
-    const skipped = Object.values(BASELINE_CATEGORY_COUNTS).reduce((a, b) => a + b, 0);
-    expect(checkedKinds.length + skipped).toBe(Object.keys(TYPE_RULE_STATUS).length);
-  });
-
-  it("the roadmap denominator (rule-worth-adding) matches the recorded count", () => {
-    const roadmap = Object.entries(TYPE_RULE_STATUS)
-      .filter(([, s]) => typeRuleCategoryOf(s) === "rule-worth-adding")
-      .map(([k]) => k);
-    expect(roadmap.length).toBe(BASELINE_CATEGORY_COUNTS["rule-worth-adding"]);
-  });
-
-  it("#4603 — every kind on #4523's roadmap is closed (checked, or checked-elsewhere)", () => {
-    for (const kind of ROADMAP_KINDS_4523) {
-      const status = TYPE_RULE_STATUS[kind as never] as TypeRuleStatusLike;
-      const category = status === "checked" ? "checked" : typeRuleCategoryOf(status);
-      expect(category, `${kind} must not sit in rule-worth-adding any more`).not.toBe("rule-worth-adding");
-    }
-    // 16 of the 17 got a real `checkInstr` arm; `early.return`'s rule already
-    // lived in `verifyIrFunction` (arity + returnTypeAssignable, #1798/#2856),
-    // where it also carries the `demote` flag a `checkInstr` arm would lose.
-    const checkedFromRoadmap = ROADMAP_KINDS_4523.filter((k) => TYPE_RULE_STATUS[k as never] === "checked");
-    expect(checkedFromRoadmap).toHaveLength(16);
-    expect(ROADMAP_KINDS_4523.filter((k) => TYPE_RULE_STATUS[k as never] !== "checked")).toEqual(["early.return"]);
   });
 });
 

@@ -20,7 +20,7 @@ import { isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { runInitializer } from "../classes/class-initializer-units.js";
 import { defaultDerivedConstruction, derivedConstruction, parentSource } from "../classes/derived-constructors.js";
 import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
-import { identifierValueSymbol } from "../../shared/binding-writes.js";
+import { identifierValueSymbol, ownFunctionDeclarations, ownValueDeclaration } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isInertDefaultExport } from "../modules/inert-default-export.js";
@@ -238,7 +238,7 @@ export function declarationsReadAsValues(
         const withSymbol = withBodyReferenceSymbol(node, checker);
         const symbol = withSymbol ?? identifierValueSymbol(checker, node);
         const imported = modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
-        const value = imported ? moduleExports.importedDeclaration(symbol) : symbol?.valueDeclaration;
+        const value = imported ? moduleExports.importedDeclaration(symbol) : symbol && ownValueDeclaration(symbol);
         const fn = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : undefined;
         const declaration = fn ?? value;
         const callee = isCallee(node) && withSymbol === undefined && !(fn && callReadsBinding(checker, fn));
@@ -555,7 +555,7 @@ export function declarationValues(
  */
 function hasSecondDeclaration(checker: ts.TypeChecker, declaration: ts.FunctionDeclaration): boolean {
   if (!declaration.name) return false;
-  const declarations = checker.getSymbolAtLocation(declaration.name)!.declarations!.filter(ts.isFunctionDeclaration);
+  const declarations = ownFunctionDeclarations(checker.getSymbolAtLocation(declaration.name)!);
   return (
     declarations.filter((other) => annexBDeclaringRange(other) === null && liveFunctionDeclaration(other) === other)
       .length > 1

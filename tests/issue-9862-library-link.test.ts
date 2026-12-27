@@ -6,10 +6,11 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WEB_IMAGE } from "../src/compiler/library-image.js";
-import { compile, type CompileOptions, type CompileResult, instantiateLinkedProject } from "../src/index.js";
+import { compile, type CompileOptions, type CompileResult } from "../src/index.js";
 import { optimizedLibrary, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
 import { buildCompiledImports, instantiateBesideLibrary, wrapCompiledExports } from "../src/runtime.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
+import { instantiateProject } from "./helpers/instantiate-project.js";
 import { stdoutOf } from "./helpers/prepared-stdout.js";
 import { storedLibrary } from "./helpers/stored-library.js";
 
@@ -44,8 +45,6 @@ async function build(source: string, options: CompileOptions): Promise<CompileRe
 const importsOf = (result: CompileResult) =>
   buildCompiledImports(result, { dateNow: Date.now }) as unknown as WebAssembly.Imports;
 
-const start = async (result: CompileResult) => (await instantiateLinkedProject(result, importsOf(result))).instance;
-
 const PROGRAM = `const url = new URL("../b?q=1#h", "https://x.example/a/c");
 const seen = new Map([[url.href, [1, 2]]]);
 console.log(seen, url.searchParams.get("q"));
@@ -60,7 +59,7 @@ describe("libraryLink", { timeout: 240_000 }, () => {
     const result = await build(PROGRAM, { libraryLink });
     expect(asked).toEqual([WEB_IMAGE.text]);
     expect(result.libraryModule !== undefined).toBe(libraryLink === "dynamic");
-    const instance = await start(result);
+    const { instance } = await instantiateProject(result, importsOf(result));
     await vi.waitFor(() => expect(stdoutOf(instance.exports)).toBe(PRINTED), 5_000);
     const { greet } = wrapCompiledExports(result, instance) as { greet(name: string): unknown };
     expect(greet("you")).toEqual({ text: "hello you", at: ["x.example"] });
@@ -77,14 +76,14 @@ describe("libraryLink", { timeout: 240_000 }, () => {
     // A program names only what it uses, and holds only its own code.
     expect(second.binary.length).toBeLessThan(first.libraryModule!.binary.length / 15);
     const imports = importsOf(first);
-    expect(stdoutOf((await instantiateLinkedProject(first, imports)).instance.exports)).toBe("changed true\n");
-    expect(stdoutOf((await instantiateLinkedProject(second, imports)).instance.exports)).toBe("undefined\n");
+    expect(stdoutOf((await instantiateProject(first, imports)).instance.exports)).toBe("changed true\n");
+    expect(stdoutOf((await instantiateProject(second, imports)).instance.exports)).toBe("undefined\n");
     // A program that is started again starts with new built-ins too, and one that asks for the time gets it or no start.
     for (let run = 0; run < 2; run++) {
       const { instance } = await WebAssembly.instantiate(second.binary as BufferSource, second.importObject);
       expect(stdoutOf(instance.exports)).toBe("undefined\n");
     }
-    await expect(instantiateLinkedProject(first, { env: {} })).rejects.toThrow("__date_now");
+    await expect(instantiateProject(first, { env: {} })).rejects.toThrow("__date_now");
   });
 
   it("compiles whole where asked to, and says so where dynamic is not possible", async () => {
@@ -94,8 +93,6 @@ describe("libraryLink", { timeout: 240_000 }, () => {
     expect(none.libraryModule).toBeUndefined();
     expect(none.errors.map(({ message }) => message)).toEqual([expect.stringContaining("This program is one file")]);
     expect(asked).toEqual([]);
-    const direct = await compile(`export const one = 1;`, { ir: false, libraryLink: "dynamic" });
-    expect(direct.errors.map(({ message }) => message).join()).toContain("needs the IR path");
   });
 
   it("starts through the generated helper, which needs both files", async () => {

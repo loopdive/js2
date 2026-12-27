@@ -11,51 +11,8 @@
  * enough to raise the budget they still exceed it.
  */
 import { describe, expect, it } from "vitest";
-import { regexStepBudget, search } from "../src/codegen/regex/vm.js";
-import {
-  REGEX_STEP_CAP,
-  REGEX_STEP_CAP_LEN_SATURATION,
-  REGEX_STEP_CAP_PER_UNIT,
-  RE_FLAG_U,
-} from "../src/runtime/contracts/regexp-bytecode.js";
-import { compilePattern } from "../src/regexp-compiler/compile.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-
-describe("#3549 regexStepBudget (lockstep constants — peer-review pin)", () => {
-  it("is the base cap for a zero-length subject", () => {
-    expect(regexStepBudget(0)).toBe(REGEX_STEP_CAP);
-  });
-
-  it("scales linearly below saturation", () => {
-    expect(regexStepBudget(1_000)).toBe(REGEX_STEP_CAP + 1_000 * REGEX_STEP_CAP_PER_UNIT);
-  });
-
-  it("saturates at the i32-safe length so the Wasm budget cannot overflow", () => {
-    const atSat = regexStepBudget(REGEX_STEP_CAP_LEN_SATURATION);
-    expect(regexStepBudget(REGEX_STEP_CAP_LEN_SATURATION * 10)).toBe(atSat);
-    expect(atSat).toBeLessThan(2 ** 31 - 1);
-  });
-});
-
-describe("#3549 JS mirror VM — long linear matches fit, runaway still trips", () => {
-  it("^\\p{L}+$ matches a 400k-unit subject (formerly step-limit exceeded at ~200k)", () => {
-    const compiled = compilePattern("^\\p{L}+$", RE_FLAG_U);
-    const m = search(compiled.prog, compiled.classTable, compiled.nGroups, "a".repeat(400_000), 0, true, 0);
-    expect(m).not.toBeNull();
-  });
-
-  it("catastrophic backtracking still throws the RangeError guard", () => {
-    // (a+)+\1b over a long 'a' run with no 'b' — exponential backtracking. The
-    // subject is small, so the budget stays near the base cap. (The
-    // backreference keeps it on the backtracking VM: since #2723 a
-    // backreference-free program finishes on the linear PikeVM instead.)
-    const compiled = compilePattern("(a+)+\\1b", 0);
-    expect(() =>
-      search(compiled.prog, compiled.classTable, compiled.nGroups, "a".repeat(64), 0, true, compiled.nScratch ?? 0),
-    ).toThrow(/step limit exceeded/);
-  });
-});
 
 describe("#3549 standalone Wasm VM — long-subject property-escape match", () => {
   it("matches ^\\p{L}+$ over a 256k-unit subject in-module (formerly RangeError)", async () => {

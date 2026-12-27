@@ -2,11 +2,12 @@
 /** (#8980) The JavaScript form of a TypeScript program, with the way back to the places of its source. */
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import { hasStaticModifier } from "../codegen/ast-modifiers.js";
 import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
+import type { SourceEdits } from "../checker/source-edits.js";
+import { withSourceEdits } from "./source-edit-texts.js";
 import { type TypeErasure, typeErasure } from "./typescript-text/erase-types.js";
 import { type EditedText, editText, type Place, type TextEdit } from "./edited-text.js";
 
@@ -55,7 +56,9 @@ export interface JavaScriptProgram {
 export function runsAtStart(source: ts.SourceFile): boolean {
   const initializes = (member: ts.ClassElement): boolean =>
     ts.isClassStaticBlockDeclaration(member) ||
-    (ts.isPropertyDeclaration(member) && hasStaticModifier(member) && member.initializer !== undefined);
+    (ts.isPropertyDeclaration(member) &&
+      (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0 &&
+      member.initializer !== undefined);
   return (
     !source.isDeclarationFile &&
     (collectModuleInitPopulation(source).length > 0 ||
@@ -64,9 +67,10 @@ export function runsAtStart(source: ts.SourceFile): boolean {
 }
 
 /** The source as JavaScript, with a statement for a module that has none; every line that is left stays as it is. */
-function javaScriptText(source: ts.SourceFile, program: TypeErasure): EditedText {
+function javaScriptText(source: ts.SourceFile, program: TypeErasure, stores?: SourceEdits): EditedText {
   const isTypeScript = isTypeScriptName(source.fileName);
-  const edits: TextEdit[] = isTypeScript ? [...typeErasure(source, program)] : [];
+  const erasure: readonly TextEdit[] = isTypeScript ? typeErasure(source, program) : [];
+  const edits = isTypeScript && stores ? withSourceEdits(source, stores, erasure) : [...erasure];
   const startsNothing =
     !source.isDeclarationFile && ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
   if (startsNothing) edits.push([source.text.length, source.text.length, `\n${STARTUP_STATEMENT}`]);
@@ -77,6 +81,8 @@ export function javaScriptProgram(
   files: Readonly<Record<string, string>>,
   entry: string,
   ast: MultiTypedAST,
+  /** (#8930) What the stores into fixed-width number types convert. */
+  stores: ReadonlyMap<ts.SourceFile, SourceEdits>,
   resolutions?: ProjectModuleResolutions,
 ): JavaScriptProgram {
   const sources = new Map(ast.sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
@@ -98,7 +104,7 @@ export function javaScriptProgram(
       continue;
     }
     const outputName = outputOf(name);
-    const edited = javaScriptText(source, program);
+    const edited = javaScriptText(source, program, stores.get(source));
     output[outputName] = edited.text;
     if (edited.locate) placed.set(normalizeMultiFileName(outputName), { fileName: name, locate: edited.locate });
   }

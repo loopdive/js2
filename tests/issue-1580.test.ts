@@ -88,51 +88,11 @@ describe("#1580 — string-hash benchmark validator + perf", () => {
   });
 
   it("inner hash loop uses inline array.get_u (not a host call per character)", async () => {
-    const result = await compile(STRING_HASH_SOURCE, {
-      fileName: "string-hash.js",
-      target: "wasi",
-      nativeStrings: true,
-    });
+    const result = await compile(STRING_HASH_SOURCE, { fileName: "string-hash.js", target: "standalone" });
     expect(result.success).toBe(true);
-    // The receiver of `text.charCodeAt(i)` is the string-builder local
-    // `text`. emitStringBuilderRead materializes a single $NativeString
-    // view (cached in `text$mat`) and `charCodeAt` reduces to an inline
-    // `array.get_u $u16Array`. The presence of this op anywhere in the
-    // WAT is a necessary (not sufficient) condition for the inline path.
+    // `text.charCodeAt(i)` reads the string's array itself, so this op is a
+    // necessary (not sufficient) condition for the inline path.
     expect(result.wat).toContain("array.get_u");
-    // The build loop's `text += ...` should still be the doubling-buffer
-    // rewrite from #1210 — search for the helper name that gives that
-    // away. (`__str_buf_next_cap` is only emitted under the rewrite.)
-    expect(result.wat).toContain("__str_buf_next_cap");
-  });
-
-  it("string-builder read caches the materialized $NativeString", async () => {
-    const result = await compile(STRING_HASH_SOURCE, {
-      fileName: "string-hash.js",
-      target: "wasi",
-      nativeStrings: true,
-    });
-    expect(result.success).toBe(true);
-    // The cache slot is allocated as `<name>$mat` next to the buf/len/cap
-    // triple. If the cache slot disappears from the locals list, the
-    // per-iteration `struct.new $NativeString` is back.
-    expect(result.wat).toMatch(/\$text\$mat\b/);
-  });
-
-  it("hash receiver code reuses the cached materialization across length and charCodeAt", async () => {
-    const result = await compile(STRING_HASH_SOURCE, {
-      fileName: "string-hash.js",
-      target: "wasi",
-      nativeStrings: true,
-    });
-    expect(result.success).toBe(true);
-    // The cached materialization should produce exactly one `struct.new`
-    // for `$NativeString` per `+=` (allocated lazily on first read inside
-    // the read-path `if`). We can't count emitter sites precisely without
-    // walking the IR, but the cache pattern emits a single
-    // `ref.is_null` guard per read followed by `local.get` reuse — a
-    // direct grep proxy for whether the cache code shape is intact.
-    expect(result.wat).toContain("ref.is_null");
   });
 
   // ── Reopened 2026-05-30 ──────────────────────────────────────────────

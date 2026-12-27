@@ -285,7 +285,9 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       const text = builtinMethodName(node.text);
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       const named = VALUE_BUILTIN_NAMES.has(text) || (crossRealm && CONSTRUCTOR_NAMES.has(text));
-      if (!named || (!crossRealm && isCalledOrDefinedMember(node))) return;
+      // A call by an older name (`text.trimLeft()`) takes the method as a value: only the newer name has a direct call.
+      const isOlderName = text !== node.text;
+      if (!named || (!crossRealm && !isOlderName && isCalledOrDefinedMember(node))) return;
       if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
         bindings.add(text);
       else reads.add(text);

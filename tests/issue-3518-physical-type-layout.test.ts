@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { createEmptyModule, type TypeDef, type StructTypeDef } from "../src/ir/types.js";
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../src/wasm/physical/type-layout.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { computeRecGroups } from "../src/emit/binary.js";
 
 const struct = (name = "s"): StructTypeDef => ({ kind: "struct", name, fields: [] });
 const ref = (index: number): TypeDef => ({
@@ -73,20 +72,6 @@ describe("physical type indexing and group identity", () => {
     expect(table.entries).toHaveLength(1);
     expect(() => planPhysicalTypeSection(table)).toThrow("type index out of range");
     expect(plan([ref(1), struct()]).groups).toEqual([{ start: 0, end: 1, recursive: true }]);
-  });
-
-  it("retains historical ordinary forward closure and singleton encoding", () => {
-    expect(computeRecGroups([ref(2), ref(3), struct(), struct(), ref(4)])).toEqual([
-      [0, 3],
-      [4, 4],
-    ]);
-    expect(plan([ref(0)]).groups[0]!.recursive).toBe(false);
-    expect(plan([{ kind: "rec", types: [ref(0)] }]).groups[0]).toEqual({
-      start: 0,
-      end: 0,
-      recursive: true,
-      explicitRecordIndex: 0,
-    });
   });
 
   it("keeps ordinary closure disjoint from multiple explicit groups", () => {

@@ -5,18 +5,14 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { CompileOptions } from "../src/index.js";
 import { runWasiCommand } from "./helpers/wasi-command.js";
 
 vi.setConfig({ testTimeout: 120_000 });
 
 const folder = mkdtempSync(join(tmpdir(), "js2-9485-"));
-beforeAll(() => {
-  vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined);
-});
 afterAll(() => {
-  vi.unstubAllEnvs();
   rmSync(folder, { recursive: true, force: true });
 });
 

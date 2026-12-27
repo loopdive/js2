@@ -19,6 +19,7 @@
 // below PIN that: they assert the value is preserved, and separately that the
 // visibility answers are still the old ones. If a later slice changes those,
 // these tests should be updated deliberately, not deleted.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -37,8 +38,8 @@ async function run(src: string): Promise<number> {
   // instantiate in the real lane, and any assertion below would be vacuous.
   const mod = await WebAssembly.compile(r.binary);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports.test as () => number)();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance).test as () => number)();
 }
 
 describe("#4010 S1′ — defineProperty no longer clobbers an array expando's value", () => {

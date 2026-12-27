@@ -15,11 +15,7 @@ const SOURCE = `
 
 describe("#4368 — self-referential object-literal capture initialization", () => {
   it("writes the initialized object through the live capture cell", async () => {
-    const result = await compile(SOURCE, {
-      fileName: "self-capture.js",
-      skipSemanticDiagnostics: true,
-      experimentalIR: false,
-    });
+    const result = await compile(SOURCE, { fileName: "self-capture.js", skipSemanticDiagnostics: true });
 
     expect(result.success).toBe(true);
     await expect(WebAssembly.compile(result.binary)).resolves.toBeInstanceOf(WebAssembly.Module);

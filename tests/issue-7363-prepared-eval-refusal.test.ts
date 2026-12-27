@@ -33,7 +33,6 @@ const options = {
 /** (#9226) The rewritten call asks for the callee, which a write of `globalThis.eval` alone does not give a home. */
 const noCallee = (owner: string) => `ir/from-ast: identifier "eval" is not in scope in ${owner}`;
 const INVARIANT = "certified global eval lost an owning predicate";
-const refusal = (owner: string) => `ir/from-ast: eval statement has no eval provider in ${owner}`;
 const ordinaryCall = (owner: string) => `ir/from-ast: direct call to "eval" has no exact AST-site plan in ${owner}`;
 const EARLY_READ = "script var 'eval' binds the global's existing eval, which this path does not read through it";
 /** The call lowers as a call of the binding, (#9577) a run-time abort without a function value: the program compiles with no literal eval source. */
@@ -102,7 +101,7 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', ordinaryCall("f")],
     ["an object pattern var", 'eval("1");\nvar { eval } = { eval: 1 };', EARLY_READ],
     ["an array pattern var", 'eval("1");\nvar [eval] = [1];', EARLY_READ],
-    ["a hoisted top-level function", 'eval("1");\nfunction eval(v) { return v; }', ordinaryCall("<module-init>")],
+    ["a hoisted top-level function", 'eval("1");\nfunction eval(v) { return v; }', COMPILES],
     ["a hoisted local function", 'function f() { eval("1"); function eval(v) { return v; } }', COMPILES],
     ["a hoisted local var", 'function f() { eval("1"); var eval = 1; }', COMPILES],
     ["a block function, for its function", 'function f() { eval("1"); { function eval() {} } }', COMPILES],

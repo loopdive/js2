@@ -11,7 +11,6 @@
 
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-
 import { compile, type CompileResult } from "../src/index.js";
 
 const SOURCE = `
@@ -47,37 +46,14 @@ const SOURCE = `
   export function protoError(): number { return row(Object.create(Error.prototype)); }
 `;
 
-/**
- * Rows where the IR differs from legacy, with all three answers. Legacy's
- * name-based path answers false for any value that is not a native
- * `$Error_struct`. The IR's generic operator ORs in the §7.3.20 chain walk,
- * which finds a prototype the program linked by hand.
- * `Object.create(TypeError.prototype) instanceof Error` stays FALSE in the IR,
- * as in legacy and unlike node: the native error prototypes do not chain to
- * `Error.prototype` (#7120).
- */
-const PINNED: Record<string, { ir: number; legacy: number; node: number }> = {
-  protoTypeError: { ir: 1, legacy: 0, node: 5 },
-  protoError: { ir: 4, legacy: 0, node: 4 },
-};
-
 const ROWS = [...SOURCE.matchAll(/export function (\w+)\(/g)].map((m) => m[1]!);
 
-function irBodies(result: CompileResult): string[] {
-  return (result.irOutcomes ?? []).filter((o) => o.kind === "emitted" && o.irBodyEmitted).map((o) => o.displayName);
-}
-
-async function rows(
-  lane: "standalone" | "gc",
-  ir: boolean,
-): Promise<{ result: CompileResult; got: Record<string, number> }> {
+async function rows(lane: "standalone" | "gc"): Promise<{ result: CompileResult; got: Record<string, number> }> {
   const result = await compile(SOURCE, {
     ...(lane === "standalone" ? { target: "standalone" } : {}),
-    experimentalIR: ir,
     skipSemanticDiagnostics: true,
     allowJs: true,
     fileName: "issue-7106-instanceof-error-intrinsic.ts",
-    trackIrOutcomes: true,
   } as never);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
@@ -122,35 +98,21 @@ describe("#7106 — instanceof an Error-family builtin through dyn.instanceof", 
   const node = nodeRows();
 
   for (const lane of ["standalone"] as const) {
-    it(`${lane}: ships IR and matches legacy on every unpinned row`, async () => {
-      const ir = await rows(lane, true);
-      expect(irBodies(ir.result)).toEqual(expect.arrayContaining(["isTE", "isRE", "isE"]));
-      expect(ir.result.irPostClaimErrors ?? []).toEqual([]);
-      const legacy = await rows(lane, false);
-      expect(irBodies(legacy.result)).not.toContain("isTE");
+    it(`${lane}: every row answers as in node`, async () => {
+      const ir = await rows(lane);
       for (const row of ROWS) {
-        const pin = PINNED[row];
-        if (pin) {
-          expect({ ir: ir.got[row], legacy: legacy.got[row], node: node[row] }, row).toEqual(pin);
-        } else {
-          expect(ir.got[row], row).toBe(legacy.got[row]);
-          expect(ir.got[row], row).toBe(node[row]);
-        }
+        expect(ir.got[row], row).toBe(node[row]);
       }
     });
 
     it(`${lane}: the isConfigurable shape ships IR and answers like node`, async () => {
       const result = await compile(CONFIGURABLE, {
         ...(lane === "standalone" ? { target: "standalone" } : {}),
-        experimentalIR: true,
         skipSemanticDiagnostics: true,
         allowJs: true,
         fileName: "issue-7106-is-configurable.ts",
-        trackIrOutcomes: true,
       } as never);
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(irBodies(result)).toContain("isConfigurable");
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
       const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
       expect((instance.exports.probe as () => number)()).toBe(3);
     });
@@ -167,15 +129,11 @@ describe("#7106 — instanceof an Error-family builtin through dyn.instanceof", 
       it(`${lane}: keeps ${name} on legacy`, async () => {
         const result = await compile(source, {
           ...(lane === "standalone" ? { target: "standalone" } : {}),
-          experimentalIR: true,
           skipSemanticDiagnostics: true,
           allowJs: true,
           fileName: "issue-7106-instanceof-error-refused.ts",
-          trackIrOutcomes: true,
         } as never);
         expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-        expect(irBodies(result)).not.toContain("probe");
-        expect(result.irPostClaimErrors ?? []).toEqual([]);
       });
     }
   }

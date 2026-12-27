@@ -598,6 +598,7 @@ const OBJECT_FEATURES = Object.freeze([
   "js.object.own-enumerable-names",
   "js.object.own-symbols",
   "js.object.own-keys",
+  "js.object.try-own-values",
   "js.object.number-exponential-shortest",
   "js.object.number-locale-text",
   "js.object.call-getter",
@@ -950,6 +951,7 @@ const OBJECT_PROVIDER_IDS = Object.freeze([
   "native.js.object.own-enumerable-names",
   "native.js.object.own-symbols",
   "native.js.object.own-keys",
+  "native.js.object.try-own-values",
   "native.js.object.number-exponential-shortest",
   "native.js.object.number-locale-text",
   "native.js.object.call-getter",
@@ -1349,11 +1351,6 @@ export type RuntimeProviderImplementation =
       readonly kind: "native-managed";
       readonly service: "native-promise-runtime";
     };
-
-export type MathRuntimeProviderImplementation = Extract<
-  RuntimeProviderImplementation,
-  { readonly kind: "backend-op" | "backend-sequence" | "backend-composite" | "self-hosted" }
->;
 
 export type IntrinsicRuntimeProviderImplementation = Extract<
   RuntimeProviderImplementation,

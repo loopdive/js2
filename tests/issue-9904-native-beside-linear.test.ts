@@ -61,7 +61,7 @@ describe("#9904 the pool runs the native program behind the one for linear memor
   afterEach(() => pool?.shutdown());
 
   it("from the program that the first job compiled", { timeout: 120_000 }, async () => {
-    pool = new CompilerPool(1, "unified");
+    pool = new CompilerPool(1);
     await pool.ready();
     const options = {
       wholeProgram: { kind: "prepared-program-required", version: 1 } as const,
@@ -79,7 +79,7 @@ describe("#9904 the pool runs the native program behind the one for linear memor
   });
 
   it("and tells each job what the others need", async () => {
-    pool = new CompilerPool(1, "unified", join(import.meta.dirname, "fixtures", "compiler-pool-beside-worker.mjs"));
+    pool = new CompilerPool(1, join(import.meta.dirname, "fixtures", "compiler-pool-beside-worker.mjs"));
     await pool.ready();
     const seen = async (result: Promise<{ error?: string }>) => JSON.parse((await result).error!);
     const { standalone, linear, native } = pool.runTestBesideLinear("all", {}, 5_000, true);

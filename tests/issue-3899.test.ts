@@ -18,8 +18,9 @@
  * repeated-prefix haystacks where the first-code-unit skip has to fall into
  * the full compare and back out again.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
-import { compile, buildImports, instantiateWasm } from "../src/index.js";
+import { compile, buildImports } from "../src/index.js";
 
 /**
  * Compile one module whose exports are `f0..fN`, each returning a number, and
@@ -28,14 +29,14 @@ import { compile, buildImports, instantiateWasm } from "../src/index.js";
  */
 async function runProbes(bodies: string[]): Promise<number[]> {
   const source = bodies.map((b, i) => `export function f${i}(): number { ${b} }`).join("\n");
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) {
     throw new Error("compile failed: " + result.errors.map((e) => e.message).join("; "));
   }
   const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  const exports = instance.exports as Record<string, () => number>;
+  const exports = wrapCompiledExports(result, instance) as Record<string, () => number>;
   return bodies.map((_, i) => exports[`f${i}`]!() | 0);
 }
 

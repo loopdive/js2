@@ -67,7 +67,7 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
       )
         return false;
       counts ??= useCountsOf(fn);
-      if (counts.get(cast.result) !== 1 || counts.get(call.result) !== 1) return false;
+      if (counts[cast.result] !== 1 || counts[call.result] !== 1) return false;
       const copy = version(call.target.binding.unitId);
       if (!copy) return false;
       out.length -= 2;
