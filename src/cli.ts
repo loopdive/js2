@@ -239,6 +239,8 @@ Options:
                     'production' sets process.env.NODE_ENV="production" and
                     typeof process / typeof window to "undefined".
                     'development' sets process.env.NODE_ENV="development".
+  --check-types     Report the type errors of TypeScript files, as tsc does.
+                    Without it a wrong type behaves as in JavaScript.
   --skip-semantic-diagnostics
                     Skip TypeScript SEMANTIC checking (syntax errors still
                     fail). Intended for compiling plain JavaScript packages,
@@ -333,6 +335,7 @@ const defines: Record<string, string> = {};
 // `js2wasm <plain-js-package>` died at the diagnostic gate below on noise that
 // never reaches codegen.
 let skipSemanticDiagnostics = false;
+let checkTypes = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i]!;
@@ -367,6 +370,8 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     prefer = value;
+  } else if (arg === "--check-types") {
+    checkTypes = true;
   } else if (arg === "--skip-semantic-diagnostics") {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
@@ -669,6 +674,7 @@ const compileOptions = {
   ...(packageCacheDir ? { packageCacheDir } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
   ...(emitPerformanceReport ? {} : { performanceReport: false }),
+  ...(checkTypes ? { checkTypes } : {}),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
   ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),
