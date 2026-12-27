@@ -4,6 +4,7 @@
 import type ts from "typescript";
 import { isDeleteOperand, isStoreTarget, outermostParenthesized } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
+import { isValueBridgeName } from "../../../shared/contracts/value-bridge-abi.js";
 import { isAssignmentOperatorKind } from "../../bindings/assignment-statement-shape.js";
 import type { ArrayCopy } from "./array-copies.js";
 import { type ArrayMethod, isChanging, isCopying, isVisiting } from "./array-methods.js";
@@ -277,6 +278,8 @@ export class ArrayUses {
   /** Whether the call runs functions of the program and no others. */
   #runsOwnCode({ expression, arguments: args }: ts.CallExpression | ts.NewExpression): boolean {
     if (args?.some(api.isSpreadElement)) return false;
+    // The body of such a function never runs: the realm or the host gets the arguments (`realm/compiler-calls.ts`).
+    if (api.isIdentifier(expression) && isValueBridgeName(expression.text)) return false;
     if (expression.kind === api.SyntaxKind.SuperKeyword)
       return this.#derived(expression).every((fn) => this.#runsOwn(fn));
     const { types, open } = this.known.expression(expression);
