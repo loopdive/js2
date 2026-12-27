@@ -58,7 +58,7 @@ representation of this IR; the hygiene passes optimize _through_ them.
 - `deadCode` filters dead instrs inside buffers too; liveness was already
   deep-aware after #1922.
 - Both passes preserve the reference-equality "no change" contract so
-  `runHygienePasses`'s fixpoint still terminates by `===`.
+  `cleanUp`'s fixpoint still terminates by `===`.
 
 The block-arg/phi CFG machinery is **kept but frozen**: it is not deleted (the
 linear backend and dominance checks still reference the block model), but
