@@ -36,6 +36,15 @@ export interface NativeOptions {
   readonly compiler?: string;
   /** The folder of a release of wgpu-native, with `include` and `lib`, for a program that uses WebGPU. */
   readonly webgpu?: string;
+  readonly library?: NativeLibrary;
+}
+
+/** Functions that a program imports and this machine's code answers. */
+export interface NativeLibrary {
+  /** The module that they are imported from: `js2_<module>_<name>` is the function in C, which gets the memory first. */
+  readonly module: string;
+  /** Files and options for clang. */
+  readonly link: readonly string[];
 }
 
 /** The part in C that starts the module, and the exports it calls. */
@@ -68,7 +77,7 @@ function webgpuFlags(folder: string, system: string): string[] {
 export function buildExecutable(
   binary: Uint8Array,
   output: string,
-  { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu }: NativeOptions = {},
+  { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu, library }: NativeOptions = {},
   main: ProgramMain = COMMAND,
 ): { compiler: string } {
   if (existsSync(output) && statSync(output).isDirectory())
@@ -77,7 +86,7 @@ export function buildExecutable(
     );
   const compiler = findClang(wanted);
   const system = madeFor(compiler);
-  const text = moduleToLlvm(binary, main.entries, system);
+  const text = moduleToLlvm(binary, main.entries, system, library?.module);
   if (webgpu === undefined && text.includes("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   // Beside the result, so that it appears there finished or not at all.
@@ -89,7 +98,8 @@ export function buildExecutable(
     writeFileSync(program, text);
     writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, ...(webgpu ? [WEBGPU_RUNTIME_C] : []), main.text].join("\n"));
     const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu, system) : [])];
-    runClang(compiler, [...flags, program, runtime, "-o", unfinished, ...linkFlags(system)], cpu);
+    const inputs = [program, runtime, ...(library?.link ?? [])];
+    runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);
     renameSync(unfinished, output);
   } finally {
     rmSync(folder, { recursive: true, force: true });

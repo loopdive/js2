@@ -128,6 +128,11 @@ export interface OptimizeOptions {
   /** (#9938) For Wasmtime, to which a WASI command goes: ask for the exact type of an object before the general one. */
   exactTypeTests?: boolean;
   /**
+   * (#10178) No other js2 module gets objects of this one or gives it some, so its types may change: a field that nothing
+   * reads goes, and a type without objects too. A host only holds the references, which stay the same to it.
+   */
+  isWholeProgram?: boolean;
+  /**
    * Wall-clock limit for one `wasm-opt` CLI invocation, in ms (#6742).
    * Default 600000. A caller with its own budget (the npm-compat standalone
    * lane) passes what it can afford; a run that hits the limit reports
@@ -177,13 +182,14 @@ interface OptimizerRun {
   readonly shrinkLevel: number;
   /** {@link BuildLimits.copiedCallee}. */
   readonly copiedCallee: number;
+  readonly isWholeProgram: boolean;
 }
 
-function optimizerRun({ level = 3, prefer }: OptimizeOptions): OptimizerRun {
+function optimizerRun({ level = 3, prefer, isWholeProgram = false }: OptimizeOptions): OptimizerRun {
   const { shrinks, copiedCallee } = buildLimits(prefer);
   return shrinks
-    ? { option: "-Oz", optimizeLevel: 2, shrinkLevel: 2, copiedCallee }
-    : { option: `-O${level}`, optimizeLevel: level, shrinkLevel: 0, copiedCallee };
+    ? { option: "-Oz", optimizeLevel: 2, shrinkLevel: 2, copiedCallee, isWholeProgram }
+    : { option: `-O${level}`, optimizeLevel: level, shrinkLevel: 0, copiedCallee, isWholeProgram };
 }
 
 /**
@@ -191,11 +197,11 @@ function optimizerRun({ level = 3, prefer }: OptimizeOptions): OptimizerRun {
  * and `JS2WASM_INLINE_HINTS` may hold a limit already.
  */
 export function optimizerArgs(options: OptimizeOptions, others: readonly string[] = []): readonly string[] {
-  const { option, copiedCallee } = optimizerRun(options);
+  const { option, copiedCallee, isWholeProgram } = optimizerRun(options);
   const isBinaryenDefault = copiedCallee === buildLimits(undefined).copiedCallee;
   const limits = [...(isBinaryenDefault ? [] : [[COPIED_CALLEE_OPTION, copiedCallee] as const]), ENLARGED_CALLER];
   const free = limits.filter(([name]) => !others.some((other) => other.startsWith(name)));
-  return [option, ...free.map(([name, limit]) => `${name}=${limit}`)];
+  return [...(isWholeProgram ? ["--closed-world"] : []), option, ...free.map(([name, limit]) => `${name}=${limit}`)];
 }
 
 /** Result of {@link optimizeBinaryAsync}. */
@@ -579,10 +585,22 @@ async function getBinaryenModule(): Promise<any | null> {
   return _binaryenModulePromise;
 }
 
+/** Runs `run` with `settings`, each named as in Binaryen's `set…` and `get…`; an older version lacks some. */
+function withBinaryenSettings<T>(binaryen: any, settings: Readonly<Record<string, unknown>>, run: () => T): T {
+  const known = Object.entries(settings).filter(([name]) => binaryen[`set${name}`] && binaryen[`get${name}`]);
+  const before = known.map(([name]) => binaryen[`get${name}`]());
+  try {
+    for (const [name, value] of known) binaryen[`set${name}`](value);
+    return run();
+  } finally {
+    known.forEach(([name], index) => binaryen[`set${name}`](before[index]));
+  }
+}
+
 function optimizeWithBinaryenModule(
   binaryen: any,
   binary: Uint8Array,
-  { optimizeLevel, shrinkLevel, copiedCallee }: OptimizerRun,
+  { optimizeLevel, shrinkLevel, copiedCallee, isWholeProgram }: OptimizerRun,
   gc: boolean,
   referenceTypes: boolean,
   exceptionHandling: boolean,
@@ -600,11 +618,6 @@ function optimizeWithBinaryenModule(
   }
 
   try {
-    const previousOptimizeLevel =
-      typeof binaryen.getOptimizeLevel === "function" ? binaryen.getOptimizeLevel() : undefined;
-    const previousShrinkLevel = typeof binaryen.getShrinkLevel === "function" ? binaryen.getShrinkLevel() : undefined;
-    const previousDebugInfo = typeof binaryen.getDebugInfo === "function" ? binaryen.getDebugInfo() : undefined;
-
     // Set features on the module. #1580: enable the full superset js2wasm
     // can emit so wasm-opt doesn't bail on saturating-float-to-int,
     // tail-call, multivalue, typed-function-references, or strings. The
@@ -647,39 +660,20 @@ function optimizeWithBinaryenModule(
     }
     mod.setFeatures(features);
 
-    // Match the requested optimization level more closely than a bare optimize() call.
-    // Binaryen's npm API exposes global optimize/shrink settings that affect mod.optimize().
-    if (typeof binaryen.setOptimizeLevel === "function") {
-      binaryen.setOptimizeLevel(optimizeLevel >= 4 ? 3 : optimizeLevel);
-    }
-    if (typeof binaryen.setShrinkLevel === "function") {
-      binaryen.setShrinkLevel(optimizeLevel >= 4 ? 1 : shrinkLevel);
-    }
-    const previousCopiedCallee = binaryen.getFlexibleInlineMaxSize?.();
-    binaryen.setFlexibleInlineMaxSize?.(copiedCallee);
-    if (preserveNames && typeof binaryen.setDebugInfo === "function") {
-      binaryen.setDebugInfo(true);
-    }
-
-    try {
-      // Run optimization
+    // `optimize` follows settings that all modules share. The try_table reshape stays with the program (#7168).
+    const settings = {
+      OptimizeLevel: optimizeLevel >= 4 ? 3 : optimizeLevel,
+      ShrinkLevel: optimizeLevel >= 4 ? 1 : shrinkLevel,
+      FlexibleInlineMaxSize: copiedCallee,
+      ClosedWorld: isWholeProgram,
+      // Binaryen writes the name section only while this is set.
+      ...(preserveNames && { DebugInfo: true }),
+    };
+    return withBinaryenSettings(binaryen, settings, () => {
       mod.optimize();
       if (optimizeLevel >= 4) mod.optimize();
-      // Keep debug info enabled until emission, so Binaryen writes the name section.
-      // The try_table reshape remains confined to the CLI path (#7168).
       return { binary: new Uint8Array(mod.emitBinary()), optimized: true };
-    } finally {
-      if (previousCopiedCallee !== undefined) binaryen.setFlexibleInlineMaxSize(previousCopiedCallee);
-      if (typeof binaryen.setOptimizeLevel === "function" && previousOptimizeLevel !== undefined) {
-        binaryen.setOptimizeLevel(previousOptimizeLevel);
-      }
-      if (typeof binaryen.setShrinkLevel === "function" && previousShrinkLevel !== undefined) {
-        binaryen.setShrinkLevel(previousShrinkLevel);
-      }
-      if (typeof binaryen.setDebugInfo === "function" && previousDebugInfo !== undefined) {
-        binaryen.setDebugInfo(previousDebugInfo);
-      }
-    }
+    });
   } finally {
     mod.dispose();
   }

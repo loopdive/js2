@@ -588,6 +588,7 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
+    isWholeProgram: !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {

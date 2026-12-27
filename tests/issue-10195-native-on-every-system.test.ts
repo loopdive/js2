@@ -106,8 +106,8 @@ describe("#10195: whoever reads the output of a program goes away", { timeout: 1
         (br_if $again (i32.eqz (local.get $error))))
       (call $exit (local.get $error))`);
     running.stdout.once("data", () => running.stdout.destroy());
-    // Node's pipes are sockets on Linux and macOS, which may say ECONNRESET.
-    expect([15, 64]).toContain((await ended)[0]);
+    // Node's pipes are sockets on Linux and macOS, which say ECONNRESET or ENOTCONN.
+    expect([15, 53, 64]).toContain((await ended)[0]);
   });
 
   it("and a trap still ends the program", async () => {

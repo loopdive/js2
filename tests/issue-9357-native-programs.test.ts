@@ -216,7 +216,7 @@ describe("#9357: native programs", { timeout: 120_000 }, () => {
     ];
     const program = await build(`
       (type $none (func)) (table 2 funcref) (elem (i32.const 1) $deep) (tag $error) (global $g (mut i32) (i32.const 0))
-      (func $deep (param i32) (result i32) (i32.add (call $deep (i32.add (local.get 0) (i32.const 1))) (call $deep (i32.const 1))))
+      (func $deep (param i32) (result i32) (if (i32.eqz (local.get 0)) (then (return (i32.const 0)))) (i32.add (call $deep (i32.add (local.get 0) (i32.const 1))) (call $deep (i32.const 1))))
       (func (export "_start") (local $n i32) (local $zero i32)
         (local.set $n (call $count))
         ${traps.map(([code], i) => `(if (i32.eq (local.get $n) (i32.const ${i})) (then ${code}))`).join("\n")}

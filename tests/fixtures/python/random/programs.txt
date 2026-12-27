@@ -1,0 +1,395 @@
+import random
+random.seed(7)
+deck = list(range(10))
+random.shuffle(deck)
+print(deck)
+-->
+[8, 3, 1, 4, 7, 0, 9, 6, 2, 5]
+====
+import random
+random.seed(1)
+print(random.choices(["red", "black", "green"], [18, 18, 2], k=6))
+print(random.choices([1, 2, 3], k=4))
+-->
+['red', 'black', 'black', 'red', 'black', 'red']
+[2, 3, 1, 1]
+====
+import random
+random.seed(3)
+print(random.lognormvariate(0, 1), random.vonmisesvariate(0, 4), random.paretovariate(3), random.weibullvariate(1, 1.5))
+print(random.gammavariate(2, 1), random.gammavariate(0.5, 1))
+-->
+0.3729522352509821 0.32486361392682145 1.0228486323198962 0.056009689360319005
+1.0096012934630647 0.3180660915660309
+====
+import random
+random.seed(42)
+inside = 0
+n = 100000
+for _ in range(n):
+    x = random.random()
+    y = random.random()
+    if x * x + y * y <= 1:
+        inside += 1
+print("pi is about", 4 * inside / n)
+-->
+pi is about 3.13728
+====
+import random
+random.seed(5)
+secret = random.randint(1, 100)
+low, high = 1, 100
+tries = 0
+while True:
+    guess = (low + high) // 2
+    tries += 1
+    if guess == secret:
+        print(f"Found {guess} after {tries} tries")
+        break
+    elif guess < secret:
+        low = guess + 1
+    else:
+        high = guess - 1
+-->
+Found 80 after 7 tries
+====
+import random
+random.seed(11)
+def walk(steps):
+    x = y = 0
+    for _ in range(steps):
+        dx, dy = random.choice([(0, 1), (0, -1), (1, 0), (-1, 0)])
+        x += dx
+        y += dy
+    return x, y
+for i in range(5):
+    x, y = walk(20)
+    print(f"Walk {i}: ({x}, {y}), distance {abs(x) + abs(y)}")
+-->
+Walk 0: (-6, 2), distance 8
+Walk 1: (1, -1), distance 2
+Walk 2: (-4, 6), distance 10
+Walk 3: (-2, 0), distance 2
+Walk 4: (-1, 1), distance 2
+====
+import random
+random.seed(2)
+rolls = [random.randint(1, 6) for _ in range(20)]
+print(rolls, sum(rolls), max(rolls), sorted(rolls)[:5])
+for face in range(1, 7):
+    print(face, "*" * rolls.count(face))
+-->
+[1, 1, 1, 3, 2, 6, 6, 3, 3, 5, 2, 5, 1, 5, 6, 2, 4, 6, 4, 6] 72 6 [1, 1, 1, 1, 2]
+1 ****
+2 ***
+3 ***
+4 **
+5 ***
+6 *****
+====
+import random
+import string
+random.seed(9)
+print("".join(random.choice(string.ascii_letters + string.digits) for _ in range(12)))
+-->
+DNxril3RavGD
+====
+import random
+rng = random.Random(123)
+print(rng.randint(1, 1000), rng.random())
+-->
+54 0.2676771662174662
+====
+import random
+random.seed(4)
+def flip():
+    if random.random() < 0.5:
+        return "heads"
+    return "tails"
+print([flip() for _ in range(6)])
+-->
+['heads', 'heads', 'heads', 'heads', 'heads', 'heads']
+====
+import random
+random.seed(4)
+def rounds():
+    n = 0
+    while random.random() < 0.8:
+        n += 1
+    return n
+total = 0
+for _ in range(1000):
+    total += rounds()
+print(total / 1000)
+-->
+3.861
+====
+import random
+v = random.random()
+print(0 <= v < 1, len([random.randint(1, 3) for _ in range(5)]))
+-->
+True 5
+====
+import random
+random.seed(1)
+print(random.choices([1, 2, 3], k=4))
+-->
+[1, 3, 3, 1]
+====
+import random
+random.seed(1)
+heights = [round(random.gauss(170, 10), 1) for _ in range(5)]
+print(heights, round(sum(heights) / len(heights), 2))
+-->
+[182.9, 184.5, 170.7, 162.4, 159.1] 171.92
+====
+import random
+random.seed(1)
+names = ["Ada", "Bob", "Cy", "Di"]
+random.shuffle(names)
+for i, name in enumerate(names):
+    print(i + 1, name)
+print(", ".join(names))
+-->
+1 Di
+2 Ada
+3 Cy
+4 Bob
+Di, Ada, Cy, Bob
+====
+import random
+class Die:
+    def __init__(self, sides):
+        self.sides = sides
+    def roll(self):
+        return random.randint(1, self.sides)
+random.seed(8)
+dice = [Die(6), Die(20)]
+for _ in range(3):
+    print([d.roll() for d in dice])
+-->
+[2, 12]
+[4, 5]
+[2, 2]
+====
+import random
+random.seed(8)
+try:
+    random.randint(5, 1)
+except ValueError as e:
+    print(e)
+-->
+empty range in randrange(5, 2)
+====
+import random
+random.seed(8)
+cards = random.sample(range(1, 11), 10)
+print(cards)
+-->
+[4, 6, 7, 2, 8, 1, 5, 10, 3, 9]
+====
+import random
+random.seed(8)
+a = [random.randint(0, 99) for _ in range(12)]
+def bubble(a):
+    n = len(a)
+    for i in range(n):
+        swapped = False
+        for j in range(n - i - 1):
+            if a[j] > a[j + 1]:
+                a[j], a[j + 1] = a[j + 1], a[j]
+                swapped = True
+        if not swapped:
+            break
+    return a
+print(bubble(a))
+-->
+[5, 10, 16, 17, 24, 26, 29, 31, 47, 48, 64, 90]
+====
+import random
+random.seed(10)
+options = ["rock", "paper", "scissors"]
+beats = {"rock": "scissors", "paper": "rock", "scissors": "paper"}
+wins = 0
+for game in range(5):
+    me, you = random.choice(options), random.choice(options)
+    if me == you:
+        result = "draw"
+    elif beats[me] == you:
+        result = "win"
+        wins += 1
+    else:
+        result = "loss"
+    print(me, you, result)
+print(wins)
+-->
+scissors rock loss
+paper paper draw
+scissors rock loss
+rock paper loss
+paper paper draw
+0
+====
+import random
+random.seed(8)
+counts = {"heads": 0, "tails": 0}
+for _ in range(1000):
+    counts[random.choice(["heads", "tails"])] += 1
+print(counts)
+for side, count in counts.items():
+    print(f"{side}: {count / 10:.1f}%")
+-->
+{'heads': 493, 'tails': 507}
+heads: 49.3%
+tails: 50.7%
+====
+import random
+random.seed(8)
+rolls = [random.randint(1, 6) for _ in range(30)]
+evens = [r for r in rolls if r % 2 == 0]
+print(evens, len(evens), sum(1 for r in rolls if r == 6))
+print({i: r for i, r in enumerate(rolls[:3])})
+for a, b in zip(evens, ["x", "y", "z"]):
+    print(a, b)
+print([f"{i}:{r}" for i, r in enumerate(evens)][:3], max(evens), min(evens), sum(evens) / len(evens))
+print(any(r > 5 for r in rolls), " ".join(str(r) for r in evens))
+-->
+[2, 4, 2, 2, 6, 2, 2, 2, 4, 6, 4, 4, 4, 4, 4, 2, 4, 4, 2, 6] 20 3
+{0: 2, 1: 3, 2: 4}
+2 x
+4 y
+2 z
+['0:2', '1:4', '2:2'] 6 2 3.5
+True 2 4 2 2 6 2 2 2 4 6 4 4 4 4 4 2 4 4 2 6
+====
+import random
+random.seed(8)
+print(sum(1 for _ in range(1000) if random.random() < 0.5))
+print(sum(random.random() for _ in range(12)) - 6)
+-->
+500
+-0.37982708978358826
+====
+import random
+random.seed(8)
+counts = {n: 0 for n in range(2, 13)}
+for _ in range(500):
+    counts[random.randint(1, 6) + random.randint(1, 6)] += 1
+for total in counts:
+    print(total, "#" * (counts[total] // 5))
+-->
+2 ##
+3 #####
+4 #########
+5 ##########
+6 #############
+7 #################
+8 ##############
+9 ##########
+10 #########
+11 ######
+12 ##
+====
+import random
+random.seed(-5)
+print(random.random())
+random.seed(2**40)
+print(random.random(), random.getrandbits(53), random.randrange(0, 100, 7), random.randrange(2**45))
+-->
+0.6229016948897019
+0.1036394562812375 591458531380395 42 27281840923272
+====
+import random
+try:
+    random.choice([])
+except IndexError as e:
+    print(e)
+-->
+Cannot choose from an empty sequence
+====
+import random
+random.seed(1)
+m = [[random.randint(0, 9) for _ in range(3)] for _ in range(2)]
+for row in m:
+    print(row)
+-->
+[2, 9, 1]
+[4, 1, 7]
+====
+import random
+random.seed()
+print(random.random() < 1)
+-->
+True
+====
+import random
+random.seed(3)
+g = (x for x in range(3))
+print(list(g), list(g))
+r = [random.randint(1, 9) for _ in range(40)]
+h = (x * 2 for x in r)
+print(sum(h), sum(h), len({x for x in "abca"}))
+k = (x for x in [1, 2, 3])
+for x in k:
+    break
+print(x, list(k), list(k))
+-->
+[0, 1, 2] []
+416 0 3
+1 [2, 3] []
+====
+import random
+random.seed(3)
+a = [random.randint(1, 9) for _ in range(40)]
+n = 0
+for x in a:
+    a.sort()
+    n += x
+print(n)
+a.sort(reverse=True)
+a.append(3)
+b = a
+b.sort()
+print(a, b is a)
+-->
+211
+[1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 6, 6, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9] True
+====
+import random
+random.seed(3)
+a = [x for x in [random.randint(1, 9) for _ in range(40)] if x > 9]
+print(sum(a), ",".join(a), "x")
+print(max(a))
+-->
+0  x
+ValueError: max() iterable argument is empty
+====
+import random
+random.seed(3)
+def f():
+    while True:
+        print([1, 2, 3][random.randint(0, 4)])
+f()
+-->
+2
+IndexError: list index out of range
+====
+import random
+random.seed(3)
+print((1, 2, 3).index(random.randint(1, 3)))
+print((1, 2, 3).index(random.randint(5, 6)))
+-->
+0
+ValueError: tuple.index(x): x not in tuple
+====
+import random
+for s in (0, -1, True, 2**52, -(2**33)):
+    random.seed(s)
+    print(random.random(), random.randrange(10**12))
+-->
+0.8444218515250481 978212965548
+0.13436424411240122 884107995871
+0.13436424411240122 884107995871
+0.27314953530973973 332158673371
+0.011451121320907864 363722095654
+====

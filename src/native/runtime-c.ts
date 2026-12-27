@@ -69,7 +69,12 @@ COLD __attribute__((noreturn)) void trap(const char *reason) {
   write_error("\n");
   system_exit(134);
 }
-__attribute__((cold, noreturn)) void js2_trap(u32 reason) { trap(trap_reasons[reason]); }
+/* What a program does first when nothing catches its exception. */
+static void (*on_uncaught)(void);
+__attribute__((cold, noreturn)) void js2_trap(u32 reason) {
+  if (reason == UNCAUGHT && on_uncaught) on_uncaught();
+  trap(trap_reasons[reason]);
+}
 
 COLD void memory_reserve(memory *m) {
   m->base = memory_range(RESERVED);
@@ -104,6 +109,7 @@ static __attribute__((noinline)) void js2_prepare(int count, char **list) {
 /** One text for every system: clang picks its part. */
 export const RUNTIME_C = [
   `#define TRAP_REASONS ${TRAPS.map((reason) => JSON.stringify(reason)).join(", ")}`,
+  `#define UNCAUGHT ${TRAPS.indexOf("uncaught exception")}`,
   BEFORE,
   "#ifdef _WIN32",
   WINDOWS_C,

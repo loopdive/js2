@@ -12,7 +12,7 @@ import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { Fact } from "./facts.js";
-import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
+import { From, join, type Known, NONE, open, UNDEFINED, Reason } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSources, isBinding, isStoredByTopStatement } from "./source-index.js";
@@ -114,8 +114,7 @@ export class Names {
   read(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
     const declaration = symbol?.valueDeclaration;
     // The checker takes a name that holds what `require` gives for an import.
-    if (!symbol || !declaration)
-      return join(symbol ? this.#cell(symbol) : NONE, open("global or imported name", at, From.host));
+    if (!symbol || !declaration) return join(symbol ? this.#cell(symbol) : NONE, open(Reason.name, at, From.host));
     const first = this.#vars.get(symbol);
     const isBefore = first !== undefined && this.flow.clock.isBefore(first.declaration, at);
     const lexical = this.#lexical.get(symbol);
@@ -256,7 +255,7 @@ export class Names {
     const above = join(outside.anyObject, builtIns.prototype("Object"));
     const inherited = this.flow.stored(above, at.text, at, builtIns.globalObject(at));
     if (this.isCompiled && symbol === undefined && !this.suppliedGlobals.has(at.text)) return inherited;
-    return open("global or imported name", at, at.text === "require" ? From.loader : From.host);
+    return open(Reason.name, at, at.text === "require" ? From.loader : From.host);
   }
 
   isGlobalWritten(name: string): boolean {

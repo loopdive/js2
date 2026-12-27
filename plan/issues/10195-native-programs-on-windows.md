@@ -56,3 +56,5 @@ stays one text.
 - On Windows a program cannot take connections from a socket that it is started with, and WebGPU is refused by name.
 - Windows on ARM is not tested. The program that runs test262 natively (`observed-program.ts`)
   stays on Linux and macOS.
+- On ARM a function that calls itself and can never return runs forever instead of ending with "call stack exhausted":
+  LLVM sees that it never returns and keeps no return address on the stack. One that could return ends as on x64.
