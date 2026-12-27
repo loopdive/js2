@@ -19,14 +19,14 @@ js2 measured itself against test262 of July (`b363f29d3c`). The current one (`3b
 
 ## Measurement
 
-2026-12-27, main `04ad1b555`, the queue's runner on the IR path, WasmGC, the 811 files: 770 passed, 41 failed. 100 more
-files with the escaped keywords are among the 811; most of them passed only because their fields were never read.
+2026-12-27, main `04ad1b555`, the queue's runner on the IR path, WasmGC, the 811 files: 770 passed, 41 failed. The
+command line refuses 36 more, class elements with an escaped keyword as a name.
 
 | Files | Cause |
 |---|---|
-| 100 | TypeScript's parser refuses or misreads a class element whose name is a contextual keyword with an escape |
-| 11 | `\A`, `\z`, `\Z` in a RegExp (proposal, stage 4 tests) |
-| 5 | A Locale's collations are not those of Collator, its numbering systems are always `latn` |
+| 36 (command line) | TypeScript's parser refuses or misreads a class element whose name is a contextual keyword with an escape |
+| 8 | `\A`, `\z`, `\Z` in a RegExp (proposal, stage 4 tests) |
+| 2 | A Locale's collations are not those of Collator, its numbering systems are always `latn` |
 | 5 | A script whose direction CLDR does not know is `ltr` |
 | 6 | `byteLength` and `byteOffset` of a DataView out of bounds: 0 now, a TypeError before |
 | 4 | `lastIndex` inside a surrogate pair, flag `u` or `v` |
