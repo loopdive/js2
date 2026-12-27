@@ -3,13 +3,15 @@
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
+import { dictOf, enter } from "./dicts.js";
 import { raise } from "./errors.js";
-import { dictOf } from "./dicts.js";
 import { methodOfBuiltin } from "./methods.js";
 import { hasClass } from "./objects.js";
 import {
+  type Builtin,
   type ClassObject,
   type FunctionObject,
+  isType,
   type ModuleObject,
   NONE,
   type Super,
@@ -18,6 +20,17 @@ import {
   typeName,
   type Value,
 } from "./values.js";
+
+/** `dict.fromkeys` */
+const dictOfKeys = (run: Evaluator): Builtin => ({
+  kind: "builtin",
+  name: "fromkeys",
+  call: ({ values: [keys, value = NONE] }, at) => {
+    const dict = dictOf([]);
+    for (const key of run.iterate(keys!, at)) enter(dict, key, value, at);
+    return dict;
+  },
+});
 
 /** What `self.name` means for `found` in the class of `self`. */
 function bound(run: Evaluator, found: Value, self: Value, type: ClassObject, at: Node): Value {
@@ -45,6 +58,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       return found?.kind === "descriptor" && found.role !== "property" ? bound(run, found, object, object, at) : found;
     }
     case "builtin":
+      if (object.name === "dict" && name === "fromkeys") return dictOfKeys(run);
       return name === "__name__" ? str(object.name) : undefined;
     case "function":
       return object.cells.get(name) ?? ofFunction(object, name);
@@ -92,6 +106,22 @@ function ofFunction({ name: own, qualifiedName, scope }: FunctionObject, name: s
 
 const nameOf = (object: Value): string => (object.kind === "module" ? object.name : typeName(object));
 
+/** All attributes that Python's own types have, besides those with underscores around. */
+const OF_FLOAT = "as_integer_ratio conjugate imag is_integer real";
+const OF_INT = `${OF_FLOAT} bit_count bit_length denominator from_bytes numerator to_bytes`;
+const ATTRIBUTES: Readonly<Record<string, string>> = {
+  list: "append clear copy count extend index insert pop remove reverse sort",
+  tuple: "count index",
+  int: OF_INT,
+  bool: OF_INT,
+  float: `${OF_FLOAT} fromhex hex`,
+};
+
+const isInPython = (object: Value, name: string): boolean => {
+  const names = object.kind === "instance" ? undefined : ATTRIBUTES[typeName(object)];
+  return !names || names.split(" ").includes(name);
+};
+
 /** Whether it is known that there is no `name`. Python has more for its own types and modules than there are here. */
 function surelyLacks(object: Value, name: string): boolean {
   switch (object.kind) {
@@ -122,7 +152,7 @@ export function requirePresent(run: Evaluator, found: Value, at: Node): void {
 export function attributeIfAny(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
   const found = findAttribute(run, object, name, at);
   if (found) requirePresent(run, found, at);
-  if (!found && (!surelyLacks(object, name) || isInherited(name)))
+  if (!found && ((!surelyLacks(object, name) && isInPython(object, name)) || isInherited(name)))
     refuse(`'${nameOf(object)}.${name}' is not supported`, at);
   return found;
 }
@@ -174,7 +204,21 @@ export const isInstanceOf = (run: Evaluator, value: Value, type: Value, at: Node
         (typeName(value) === type.name ||
           (type.name === "dict" && value.kind === "dict") ||
           (type.name === "int" && typeName(value) === "bool") ||
-          (type.name === "type" && value.kind === "class"));
+          (type.name === "type" && (value.kind === "class" || (value.kind === "builtin" && isType(value)))) ||
+          (value.kind === "instance" && isSubclass(value.type, type)));
+
+/** A class of the library that extends one of Python's own types names that as `_extends`. */
+export const isSubclass = (type: ClassObject, wanted: Value): boolean =>
+  wanted.kind === "class"
+    ? type.order.includes(wanted)
+    : wanted.kind === "builtin" && type.order.some(({ cells }) => cells.get("_extends") === wanted);
+
+export function isSubclassOf(type: Value, wanted: Value, at: Node): boolean {
+  if (wanted.kind === "tuple") return wanted.items.some((each) => isSubclassOf(type, each, at));
+  if (type.kind === "class") return isSubclass(type, wanted);
+  if (type.kind !== "builtin" || !isType(type)) return raise("TypeError", "issubclass() arg 1 must be a class", at);
+  return type === wanted || (type.name === "bool" && wanted.kind === "builtin" && wanted.name === "int");
+}
 
 /** The metaclass can have an answer of its own. */
 function isKnownInstance(run: Evaluator, value: Value, type: ClassObject, at: Node): boolean {

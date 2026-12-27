@@ -287,6 +287,9 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Tensors and the operations that those files call, in Python: `torch/{tensors,operations}.ts`; the names around them: `torch/modules.ts` | compile time, down to addresses |
 | Kernels in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
 | Matrix products, softmax, GELU and layer norm: PyTorch's own C++ and XNNPACK, compiled by clang, in `torch/generated/`, written by `scripts/build-pytorch-kernels.mts` | the same Wasm module |
+| `numpy`: NumPy's own functions in Python and loops in C (`numpy/generated/sources.ts`, from `third_party/numpy`) on arrays of our own (`numpy/{arrays,shapes,indexing,reductions,creation,types,umath}.ts`) | compile time, down to addresses |
+| The rest of its C: `numpy/kernels.ts`, and the texts of arrays, `numpy/printing.ts` | the same Wasm module |
+| `numpy.random`: `numpy/random/` on NumPy's own distributions in C, with seeds and PCG64 in `numpy/random/kernels.ts` | compile time, and the same Wasm module |
 | The same kernels for the graphics processor: `torch/webgpu/`, in WGSL behind functions in C | the same Wasm module, shaders on the host's WebGPU |
 | The memory of the arrays, in C, for every library: `memory-kernels.ts` | the same Wasm module |
 
@@ -299,6 +302,16 @@ prints with CPython, up to the last digit of `log` and `exp`. Without a seed the
 `env.__random_bits`. Refused: a text, a float or `bytes` as the seed, `getstate`, `SystemRandom`, more than 53 bits at once
 (when the program runs), and a random one of several objects. A dict or a set cannot get a new key that only the run knows (`NotImplementedError`
 if only the run finds out), which `sample` needs for a few values of a long range.
+
+**Packages** ([#10094](../../../plan/issues/10094-python-packages.md)). `pnpm run python <file.py> --evaluate --packages <folder>` also
+finds modules in the folder that `pip` or `uv` installs into, such as `.venv/lib/python3.13/site-packages`. `imports.ts` has the rules. A module
+that is in none of the folders raises `ModuleNotFoundError`; one of Python's own that is missing here is refused where the program
+uses it. A part of a package in C counts as not installed.
+
+**What js2 cannot compile** ([#10103](../../../plan/issues/10103-python-interpreter-fallback.md)) runs in CPython's interpreter
+(`src/compiler/python-interpreter/`, [ADR-0026](../../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md)). `pnpm run
+python` says so each time, with the place and the reason; `--no-interpreter` refuses the program instead. `--store <folder>` keeps
+the loaded packages, so the next program with the same ones needs not load them.
 
 **PyTorch's own files** ([#9887](../../../plan/issues/9887-pytorch-own-python-files.md)) give `torch.nn` its modules,
 initialization, hooks, state and messages. They mention many operations that do not exist here. `_staged.absent` stands for
@@ -345,6 +358,11 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
   integers is Python's, that of others is refused.
 - `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
   when it runs.
+- Arrays of `numpy` hold `bool`, `int64` or `float64`, in rows (order `C`); others are refused, and so is what NumPy
+  would give as another type. NumPy's warnings are not printed.
+- `exp`, `sin`, `**` and the like can differ from NumPy's in the last bit, since it uses vector code of its own.
+  So can numbers drawn from distributions that use them; the bits underneath are the same for a seed.
+  Equal elements may come in another order from `argsort`, unless it is told to be stable.
 - `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - On linear memory, the objects of a program that uses arrays have 256 MB, since its arrays are what makes the memory grow.

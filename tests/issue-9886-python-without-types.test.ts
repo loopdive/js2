@@ -53,7 +53,7 @@ print(counts, twice("x"), name, __name__)
       2,
       5,
     ],
-    ["an unknown module", { "main.py": "from sockets import S\nS(1)" }, "main.py", 2, 1],
+    ["an unknown module", { "main.py": "from sockets import S\nS(1)" }, "main.py", 1, 1],
     ["no Python", { "main.py": "def f(a)\n    return a" }, "main.py", 1, 9],
   ] as const)("names the place of an error: %s", async (_, files, file, line, column) => {
     const { success, errors } = await compile(files, { target });

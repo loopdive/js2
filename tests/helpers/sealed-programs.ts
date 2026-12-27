@@ -30,8 +30,8 @@ const structs = {
   hasArrays: false,
 };
 const { sealedFacts } = facts;
-vi.spyOn(facts, "sealedFacts").mockImplementation((known, replacesBody) => {
-  const real = sealedFacts(known, replacesBody);
+vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody) => {
+  const real = sealedFacts(known, isVector, replacesBody);
   if (structs.claims === "none") return { ...real, constructors: [], areWorthStructs: false };
   // A program that would get few structs gets none (`sealed-program.ts`).
   const makers = real.areWorthStructs ? real.constructors : [];

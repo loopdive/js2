@@ -19,6 +19,7 @@ import {
   irVal,
   irVec,
 } from "../core/types.js";
+import { type NumberBufferElement, NUMBER_BUFFER_ELEMENTS, typedArrayType } from "../core/number-buffers.js";
 import { createDerivedIrClassId } from "../identity.js";
 import type { ArrayKind, ElementKind } from "../analysis/object-flow/proven-arrays.js";
 import type { Field, FieldType, SealedLayout } from "../analysis/object-flow/sealed-layouts.js";
@@ -171,6 +172,15 @@ function growingArrayShape(classId: IrClassId, element: IrType, header: IrClassS
   };
 }
 
+/** (#10028) A typed array: its memory, whose length never changes. */
+function typedArrayShape(classId: IrClassId, element: NumberBufferElement, header: IrClassShape): StructShape {
+  const type = typedArrayType({ element });
+  return {
+    shape: shapeOf(classId, "ProvenTypedArray", [HEADER, { name: ELEMENTS_SLOT, type }], header),
+    slots: new Map([[ELEMENTS_SLOT, { storage: { kind: "object", type } as const }]]),
+  };
+}
+
 /** A class whose struct exists once all are made. */
 interface Target {
   readonly classId: IrClassId;
@@ -200,8 +210,13 @@ export function sealedShapes(
     value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
     int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
   };
-  const arrayOf = (kind: ArrayKind): StructShape =>
-    kind.form === "fixed" ? fixedArrays[kind.elements] : growingArrays[kind.elements];
+  const typedArrays = new Map(
+    NUMBER_BUFFER_ELEMENTS.map((element, index) => [element, typedArrayShape(arrayId(5 + index), element, header)]),
+  );
+  const arrayOf = (kind: ArrayKind): StructShape => {
+    if (kind.form === "typed") return typedArrays.get(kind.elements)!;
+    return kind.form === "fixed" ? fixedArrays[kind.elements] : growingArrays[kind.elements];
+  };
 
   const families = sealedFamilies(facts);
   const classIds = new Map<SealedConstructor | SealedFamily, IrClassId>([

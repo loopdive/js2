@@ -5,7 +5,7 @@
  * them in one form.
  */
 import { ts } from "../../ts-api.js";
-import { isOneOfSeveral, tailCallsOf } from "../functions/function-returns.js";
+import { isOneOfSeveral, tailCallsOf } from "../../shared/function-returns.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { DYNAMIC, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";

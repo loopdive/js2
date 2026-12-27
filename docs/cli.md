@@ -119,7 +119,8 @@ optimizer on, the first `dynamic` build optimizes the library too, which takes s
 seconds, and keeps it in the cache directory. A program that needs no library, or more
 than one has, or one with WASI, linear memory, a source map, `--emit-wat`, `--regexp-link separate`,
 `--js-string-builtins`, `--freeze-built-ins`, `--guard-keys` or `--hide-time`, is
-compiled whole. With `dynamic`, a warning says so.
+compiled whole. With `dynamic`, a warning says so. Only `static` puts a WASI
+command that uses more of Node on a library (see `--cache-dir`).
 `--explain` and `--cpu-profile` always compile whole. Builds for development use
 `static` where you don't choose (see `--cache-dir`).
 
@@ -214,6 +215,22 @@ The choice never changes what the program computes. With the `compile()` API it 
 
 ```bash
 js2wasm add.ts --prefer compact
+```
+
+### `--optimizer llvm`
+
+With `--target linear`: LLVM optimizes the finished module, then `wasm-opt` does. The program is often
+faster and larger, and the build takes longer. Memory, exports and imports stay the same.
+
+It needs `clang` 18 or newer that can make WebAssembly (Debian and Ubuntu: `apt install clang`, macOS:
+`brew install llvm`; Apple's own clang cannot). The variable `CC` names another one. Without such a clang the
+build fails, as it does with `-O0`, `--prefer quick-build`, a source map or another target: LLVM is never left
+out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. `--cache-dir`
+keeps no finished program, because it does not know which clang made it. With the `compile()` API it is
+`{ target: "linear", optimizer: "llvm" }`, which also turns `optimize` on.
+
+```bash
+js2wasm app.js --target linear --optimizer llvm
 ```
 
 ## Target flags
@@ -490,7 +507,7 @@ js2wasm main.js --omit-function-source
 
 With `--target standalone`: a string that JavaScript passes to an export
 or gets from one is copied in one call, by the engine's own `wasm:js-string`
-functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`; Off by default, because the module then has two
+functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`. Off by default, because the module then has two
 imports and runs only in an engine that has these functions, such as Chrome 130 or
 Node 22.24. The third argument is needed (`instantiateWasm` passes it itself):
 
@@ -511,7 +528,7 @@ them, so keep secrets in another process. [What it does and what it does not](un
 
 ### `--native`
 
-Writes a program for the machine you are on, `<name>` without an extension, in place of the WebAssembly files:
+Writes a program for the machine you are on, `<name>` without an extension (`<name>.exe` on Windows), in place of the WebAssembly files:
 
 ```bash
 js2wasm app.js --native
@@ -519,12 +536,21 @@ js2wasm app.js --native
 ```
 
 It compiles for linear memory and gives LLVM's text form of the result to clang. Building needs clang 15
-or newer (`apt install clang`, or `xcode-select --install` on macOS); set `CC` for a certain one. The program needs
+or newer; set `CC` for a certain one. The program needs
 nothing: arguments, environment, standard input, files and timers work as in a WASI command
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
 directories.
 
-- Linux and macOS. It is tested on Linux x86-64.
+- Linux, macOS and Windows. It is tested on Linux and Windows with an x86-64 processor and on macOS with an ARM one.
+
+  | System | clang |
+  | --- | --- |
+  | Linux | `apt install clang` or the package of your distribution |
+  | macOS | `xcode-select --install` |
+  | Windows | `winget install LLVM.LLVM`, and the C++ tools of [Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) |
+
+- On Windows the program is `<name>.exe`, and it can be neither a server on a socket that it is started with nor use WebGPU. The names in
+  `process.env` have to be spelled as in the system there, so `Path`, and timers wait while a line is typed.
 - The program uses all instructions of the processor it is built on, among them wide vectors (AVX2, AVX-512), which clang
   uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
   `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
@@ -588,9 +614,14 @@ A program that imports modules of Node (`node:util`, `node:crypto` and the like)
 is linked to a fourth library, which holds them all and comes with the npm
 package only. Such a build takes about ten seconds instead of one to two
 minutes. The module has about 17 MB, and always asks its host for the time, a
-wake-up and random numbers. WASI commands get no library, nor does such a program
-whose first file neither imports nor exports anything, or that uses `Intl` or
-`Temporal` too.
+wake-up and random numbers. A program whose first file neither imports nor exports
+anything gets no such library, nor does one that uses `Intl` or `Temporal` too.
+
+A WASI command that needs more of Node than js2's own small `node:fs` and
+`node:process` is linked to a fifth library, with the modules that reach the
+system too (`node:http`, `node:net` and the like). Its module has about 23 MB and
+imports 33 functions of `wasi_snapshot_preview1`, also those that the program
+never calls. Other commands get no library, nor do those that import `node:vm`.
 
 `--emit-wat` compiles without a library. A program that needs more than a
 library holds is compiled as without the cache, and so is, with a warning, one
@@ -652,7 +683,8 @@ Useful for stripping development-only branches at compile time.
 ### `--check-types`
 
 Report the type errors of the TypeScript files, as `tsc` does; most of them then
-fail the compile. Without it an annotation is a hint: a wrong one does not stop
+fail the compile. It needs the package `typescript` in version 5.9 installed
+beside js2, which nothing else does. Without the flag an annotation is a hint: a wrong one does not stop
 the compile, and the program computes what its JavaScript would. Syntax errors
 always fail the compile.
 
@@ -663,8 +695,6 @@ such as `return text as any` in a function declared `number` gives `NaN`.
 ```bash
 js2wasm app.ts --check-types
 ```
-
-The legacy compiler (`--no-ir`) always checks types.
 
 ### `--skip-semantic-diagnostics`
 
