@@ -44,7 +44,7 @@ out what all code shares. It answers "does this file leave the globals alone", f
    `isHostName`; the checker of #9067 finds what it found.
 3. **Growth** (`reach-growth.ts`): a new entry, the first `unknown`, or any change of the code of a package that can reach anything
    already.
-4. **Command line** (`src/cli-package-reach.ts`): `--reach`, `--accept-reach <file>`, `--check-reach <file>`; the check runs
+4. **Command line** (`src/reach/command-line.ts`): `--reach`, `--accept-reach <file>`, `--check-reach <file>`; the check runs
    before the compile. `packageReach` and `reachGrowth` for JavaScript.
 
 Reused: `wrapperNames` for what a CommonJS file does with `require` and `module`, `resolvesToSourceBinding`, `isTested`,

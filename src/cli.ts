@@ -7,8 +7,8 @@ import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { ensureHeapFor } from "./cli-heap.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
-import { type ReachRequest, reachRequest, runReach } from "./cli-package-reach.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
+import { type ReachRequest, reachRequest, runReach } from "./reach/command-line.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
