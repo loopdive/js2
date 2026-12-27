@@ -3,6 +3,7 @@ import { dominanceOf } from "../analysis/dominance.js";
 import { preparedReturnedArguments } from "../analysis/prepared-call-effects.js";
 import { slotSsaOf, type SlotDef } from "../analysis/slot-ssa.js";
 import { irValueTypes } from "../analysis/value-types.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import {
   flatMapArray,
@@ -25,6 +26,7 @@ import {
   admittedKinds,
   carrierKindOf,
   KIND_ORDER,
+  madeFunctionKinds,
   madeObjectKinds,
   typeofCanAnswer,
   type CarrierKind,
@@ -144,8 +146,8 @@ interface FlowBody {
   readonly types: ValueTypes;
   readonly definitions: Definitions;
   readonly comparisons?: Comparisons;
-  /** What is known of a value made as an ordinary object. */
-  readonly madeObject?: Fact;
+  /** The facts of the values made as an ordinary object and as a function. */
+  readonly made?: { readonly object: Fact; readonly function: Fact };
   /** Value `v` of the body is the graph node `offset + v`. */
   readonly offset: number;
   /** The node that joins what the body returns. */
@@ -243,7 +245,7 @@ function slotNodes(graph: KindGraph, offset: number, fresh: () => number) {
 }
 
 /** What the definition alone says about a value. */
-function definedFact({ types, definitions, prepared, madeObject }: FlowBody, i: IrInstr): Fact | undefined {
+function definedFact({ types, definitions, prepared, made }: FlowBody, i: IrInstr): Fact | undefined {
   if (prepared) return preparedValueFact(i, definitions);
   const projected = functionValueOperand(i);
   const kind =
@@ -256,7 +258,7 @@ function definedFact({ types, definitions, prepared, madeObject }: FlowBody, i: 
           : i.kind === "dyn.undefined"
             ? "undefined"
             : undefined;
-  if (kind === "object") return madeObject;
+  if (kind === "object" || kind === "function") return made?.[kind];
   if (kind && kind !== "dynamic") return onlyKind[kind];
 }
 
@@ -356,14 +358,12 @@ export function knownKinds(
   comparisons?: Comparisons,
 ): KnownKinds {
   const graph = kindGraph(admittedKinds(program));
-  const madeObject = { kinds: madeObjectKinds(program) };
+  const made = { object: { kinds: madeObjectKinds(program) }, function: { kinds: madeFunctionKinds(program) } };
   // (#9722) `typeof` says nothing of the kind where a function may answer "undefined".
   const telling = program.objects.emulatesUndefined ? undefined : comparisons;
-  addKindFlow(graph, { fn, types, definitions, comparisons: telling, madeObject, offset: 0 });
+  addKindFlow(graph, { fn, types, definitions, comparisons: telling, made, offset: 0 });
   return graph.solve()(0);
 }
-
-export { valueDefinitions } from "../analysis/value-types.js";
 
 export const preparedCarrier = isPlainCarrier;
 
@@ -671,12 +671,6 @@ function preparedValueFact(i: IrInstr, definitions: Definitions): Fact | undefin
   }
 }
 
-function indexedValues(fn: IrFunction) {
-  const definitions = new Map<IrValueId, IrInstr>();
-  const types = irValueTypes(fn, definitions);
-  return { types, definitions };
-}
-
 export interface PreparedValues extends KnownKinds {
   readonly definitions: Definitions;
   readonly fn: IrFunction;
@@ -717,12 +711,13 @@ export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (v
   };
   for (const { fn, offset, returned, aliases } of bodies) {
     const prepared = { directReturn, aliases, fresh: () => next++ };
-    addKindFlow(graph, { fn, ...indexedValues(fn), offset, returned, prepared });
+    addKindFlow(graph, { fn, types: irValueTypes(fn), definitions: definitionsOf(fn), offset, returned, prepared });
   }
   const lookup = graph.solve();
   return bodies.map(({ fn, offset, aliases }) => {
     const facts = lookup(offset);
-    const { types, definitions } = indexedValues(fn);
+    const types = irValueTypes(fn);
+    const definitions = definitionsOf(fn);
     // Argument and return summaries need no branch or dominance information.
     let path: PreparedValues["path"] | undefined;
     return visit({
