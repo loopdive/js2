@@ -13,13 +13,12 @@ import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
 import { isInteger, textOfInteger } from "./objects/integers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
-import { partsOf } from "./type-parts.js";
 import { eachArm, isUnionValue } from "./unions.js";
 import { askDict, isDictValue, isView } from "./dictionaries.js";
 import { askSet, isSetValue } from "./sets.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
-import { isList, type ScalarType, STRING, type ValueType } from "./types.js";
+import { isList, type ScalarType, STRING, type ValueType, partsOf } from "./types.js";
 
 const REPR = ["__repr__"];
 const STR = ["__str__", ...REPR];

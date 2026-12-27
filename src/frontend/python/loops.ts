@@ -108,7 +108,7 @@ function forObject(body: PythonBody, iterable: PythonValue, at: Node, visit: Vis
     },
     () => visit(ownership.own(builder.emitSlotReadAs(found, I32))),
   );
-  body.objects!.requireSuccess(body);
+  body.runtime!.requireSuccess(body);
   ownership.clear(iterating);
 }
 
