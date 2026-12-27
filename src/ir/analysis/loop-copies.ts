@@ -18,16 +18,20 @@ import type { IrLoop } from "./slot-ssa.js";
 export class CopyBudget {
   private left = 400;
 
-  allows(loop: IrLoop): boolean {
-    return sizeOf(loop) <= this.left;
+  allows(size: number): boolean {
+    return size <= this.left;
   }
 
-  spend(loop: IrLoop): void {
-    this.left -= sizeOf(loop);
+  /** Spends `size`, if there is as much left. */
+  take(size: number): boolean {
+    if (!this.allows(size)) return false;
+    this.left -= size;
+    return true;
   }
 }
 
-function sizeOf(root: IrInstr): number {
+/** The instructions of `root`, itself and those inside of it included. */
+export function sizeOf(root: IrInstr): number {
   let size = 0;
   forEachInstrDeep(root, () => size++);
   return size;
@@ -40,10 +44,11 @@ export function withoutInstructions(loop: IrLoop, left: ReadonlySet<IrInstr>): I
   return mapNestedBuffers(loop, without) as IrLoop;
 }
 
-/** How far the labels of a copy are from those of the function, and its label for the way out. */
+/** How far the labels of a copy are from those of the function, and its labels for the way out of it and past it. */
 export interface CopyLabels {
   readonly offset: number;
   readonly exit: IrLabelId;
+  readonly skip: IrLabelId;
 }
 
 /** The labels of the function are below `range`, and those of the n-th copy between n and n + 1 times it. */
@@ -52,13 +57,13 @@ export class LabelRanges {
   private copies = 0;
 
   constructor(fn: IrFunction) {
-    // One more than the function has: a copy's own exit.
-    this.range = labelRangeOf(fn) + 1;
+    // Two more than the function has: a copy's own ones.
+    this.range = labelRangeOf(fn) + 2;
   }
 
   next(): CopyLabels {
     const offset = ++this.copies * this.range;
-    return { offset, exit: asLabelId(offset + this.range - 1) };
+    return { offset, exit: asLabelId(offset + this.range - 1), skip: asLabelId(offset + this.range - 2) };
   }
 }
 

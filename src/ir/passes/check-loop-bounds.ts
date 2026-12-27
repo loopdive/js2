@@ -15,7 +15,7 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { effectsOf } from "../analysis/effects.js";
 import { instructionsOf } from "../analysis/loop-constants.js";
-import { CopyBudget } from "../analysis/loop-copies.js";
+import { CopyBudget, sizeOf } from "../analysis/loop-copies.js";
 import { outlives } from "../analysis/loop-slots.js";
 import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa } from "../analysis/slot-ssa.js";
 import { savedConversions, unprovenBoundsOf, type UnprovenBounds } from "../analysis/unproven-bounds.js";
@@ -77,11 +77,7 @@ class LoopChoice {
       if (!chosen.some(({ loop }) => inside.has(loop))) chosen.push(candidate);
     }
     const budget = new CopyBudget();
-    return chosen.filter(({ loop }) => {
-      const fits = budget.allows(loop);
-      if (fits) budget.spend(loop);
-      return fits;
-    });
+    return chosen.filter(({ loop }) => budget.take(sizeOf(loop)));
   }
 
   /**
@@ -117,7 +113,7 @@ class LoopChoice {
   }
 
   private unprovenLoop(loop: IrLoop, isInTry: boolean): UnprovenLoop | undefined {
-    const unproven = new CopyBudget().allows(loop) ? unprovenBoundsOf(loop, this.ranges) : undefined;
+    const unproven = new CopyBudget().allows(sizeOf(loop)) ? unprovenBoundsOf(loop, this.ranges) : undefined;
     if (!unproven) return undefined;
     const inside = instructionsOf(loop);
     if (this.isUsedOutside(inside, unproven)) return undefined;

@@ -1,3 +1,4 @@
+# The Python file of the page with `measure.py`, both with type annotations. Only Waspy needs them.
 import math
 
 
@@ -42,4 +43,13 @@ def smooth(readings: list[float], width: int = 3) -> list[float]:
         if i >= width:
             total -= readings[i - width]
         result.append(total / min(i + 1, width))
+    return result
+
+def measure(rounds: int) -> float:
+    many: list[float] = []
+    for i in range(1000):
+        many.append(float(i * 7919 % 997))
+    result = 0.0
+    for _round in range(rounds):
+        result += summarize(many).mean + smooth(many, 5)[999]
     return result
