@@ -2,7 +2,7 @@
 /** (#9351) `AbortController` and `AbortSignal` (DOM Standard §3). */
 import { DOMException } from "./dom-exception.js";
 import { Event, EventTarget } from "./events.js";
-import { defineClass, OWN } from "./values.js";
+import { globalClass, OWN } from "./values.js";
 
 // (#9776) Taken while the library starts: the program may put its own in its place.
 const startTimer = setTimeout;
@@ -103,7 +103,7 @@ class AbortController {
   }
 }
 
-defineClass(AbortSignal);
-defineClass(AbortController);
+Object.defineProperty(globalThis, "AbortSignal", globalClass(AbortSignal));
+Object.defineProperty(globalThis, "AbortController", globalClass(AbortController));
 
 export { AbortController, AbortSignal };

@@ -37,11 +37,12 @@ export const holdsBuiltins = (source: ts.SourceFile): boolean => isCompiledAhead
 /** Every question below answers `source` as `library`'s from here on. */
 export function markLibrarySource(source: ts.SourceFile, library: RealmLibrary): void {
   librarySources.set(source, library);
-  // (#9178) The checker asks for the proven types, which reads the parts, before the libraries are marked.
-  partsOf = new WeakMap();
 }
 
 export const isLibrarySource = (source: ts.SourceFile): boolean => librarySources.has(source);
+
+/** (#10137) Whether `source` is a library's with that proof. */
+export const leavesBuiltIns = (source: ts.SourceFile): boolean => librarySources.get(source)?.leavesBuiltIns === true;
 
 /** The names the libraries among `sources` define on the global object before the program runs. */
 export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly string[] => [
@@ -56,7 +57,7 @@ export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boole
 export const standsApart = (source: ts.SourceFile): boolean => isLibrarySource(source) || isRealmCodeFile(source);
 
 type Sources = readonly ts.SourceFile[];
-let partsOf = new WeakMap<Sources, readonly Sources[]>();
+const partsOf = new WeakMap<Sources, readonly Sources[]>();
 
 /**
  * (#10175) Whether `source` is the Script beside a program's modules with the code for other realms. It is sloppy code,

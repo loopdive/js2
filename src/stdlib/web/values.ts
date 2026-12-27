@@ -27,10 +27,8 @@ export function pairsOf(init: object, notPair: string): [unknown, unknown][] {
   });
 }
 
-/** Defines a global that no enumeration shows. */
-export function defineGlobal(name: string, value: unknown): void {
-  Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
-}
+/** A global that no enumeration shows. */
+export const globalValue = (value: unknown): PropertyDescriptor => ({ value, writable: true, configurable: true });
 
 /** Makes the members of a class enumerable, as Web IDL has them. */
 export function exposeMembers(prototype: object): void {
@@ -38,8 +36,11 @@ export function exposeMembers(prototype: object): void {
     if (key !== "constructor") Object.defineProperty(prototype, key, { enumerable: true });
 }
 
-/** Defines a class of the web platform: a global that no enumeration shows, its members enumerable. */
-export function defineClass(value: { readonly name: string; readonly prototype: object }, entries = false): void {
+/** Shows an enumeration the members of a class of the web platform, and gives the class as such a global. */
+export function globalClass(
+  value: { readonly name: string; readonly prototype: object },
+  entries = false,
+): PropertyDescriptor {
   const { name, prototype } = value;
   exposeMembers(prototype);
   Object.defineProperty(prototype, Symbol.toStringTag, { value: name, configurable: true });
@@ -49,7 +50,7 @@ export function defineClass(value: { readonly name: string; readonly prototype: 
       writable: true,
       configurable: true,
     });
-  defineGlobal(name, value);
+  return globalValue(value);
 }
 
 /** The bytes an ArrayBuffer, a SharedArrayBuffer or a view holds; `undefined` for any other value. */
