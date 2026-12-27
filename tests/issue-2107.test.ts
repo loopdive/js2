@@ -28,13 +28,16 @@ import { compile } from "../src/index.js";
  * value flows through the runtime helper rather than being statically resolved.
  */
 
+// A command reads its clock and arguments when it starts; none of these programs needs an answer.
+const WASI_PRINTS_NOTHING = { wasi_snapshot_preview1: new Proxy({}, { get: () => () => 0 }) };
+
 async function runStandalone(src: string, target: "standalone" | "wasi"): Promise<number> {
   const r = await compile(src, { target });
   expect(
     r.success,
     `compile failed (${target}):\n${(r.errors ?? []).map((e) => `  L${e.line}: ${e.message}`).join("\n")}`,
   ).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, { env: {} });
+  const { instance } = await WebAssembly.instantiate(r.binary, WASI_PRINTS_NOTHING);
   return (instance.exports as Record<string, (...a: unknown[]) => number>).test();
 }
 
@@ -146,19 +149,8 @@ describe("#2107 standalone typeof conformance over canonical tags", () => {
           function pick(i: number): string | undefined { return i > 0 ? "hi" : undefined; }
           export function test(): number { return (pick(0) === null) ? 1 : 0; }
         `;
-        const saved = process.env.JS2WASM_UNDEF_SINGLETON;
-        try {
-          process.env.JS2WASM_UNDEF_SINGLETON = "0";
-          // JS says 0.
-          expect(await runStandalone(src, target)).toBe(0);
-        } finally {
-          if (saved === undefined) {
-            // biome-ignore lint/performance/noDelete: only `delete` truly unsets an env var
-            delete process.env.JS2WASM_UNDEF_SINGLETON;
-          } else {
-            process.env.JS2WASM_UNDEF_SINGLETON = saved;
-          }
-        }
+        // JS says 0.
+        expect(await runStandalone(src, target)).toBe(0);
       });
 
       // Positive control, and the whole point of #4258's diagnosis: a

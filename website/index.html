@@ -467,10 +467,18 @@
         --t262-trend-text-muted: var(--fg-faint);
       }
 
+      /* Below the navigation while the benchmarks scroll by. */
+      benchmark-targets {
+        position: sticky;
+        top: 76px;
+        z-index: 10;
+        width: fit-content;
+        margin: 40px auto 0;
+      }
       .speed-groups {
         display: grid;
         gap: 40px;
-        margin-top: 48px;
+        margin-top: 32px;
       }
       .speed-groups article:has(> benchmark-speeds[hidden]) {
         display: none;
@@ -1734,11 +1742,13 @@
 
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const s = "hello";
 const n = 42;
 const b = true;
-const x = null;</pre
+const x = null;
+console.log(s, n, b, x); // hello 42 true null
+console.log(typeof s, typeof x); // string object</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -1761,11 +1771,11 @@ const x = null;</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
-const sum = a + b;
-const eq = x === y;
-const ok = a &gt; 0 &amp;&amp; b &gt; 0;
-const bits = n | 0xFF;</pre
+                    <pre data-snippet="example.js">
+const a = 5, b = 3;
+console.log(a + b, a % b); // 8 2
+console.log(a === b, a &gt; 0 &amp;&amp; b &gt; 0); // false true
+console.log(a | 0xff, a &lt;&lt; 1); // 255 10</pre
                     >
                     <pre class="wat">
 (func $example (param f64 f64)
@@ -1786,9 +1796,10 @@ const bits = n | 0xFF;</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
-typeof x === "string";
-obj instanceof Array;</pre
+                    <pre data-snippet="example.js">
+const x = "text", list = [];
+console.log(typeof x === "string"); // true
+console.log(list instanceof Array); // true</pre
                     >
                     <pre class="wat">
 ;; typeof x === "string"
@@ -1806,9 +1817,10 @@ ref.test (ref $String)
 
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const obj = { a: 1, b: 2 };
-delete obj.b;</pre
+delete obj.b;
+console.log("b" in obj, obj.b); // false undefined</pre
                     >
                     <pre class="wat">
 ;; delete obj.b
@@ -1825,7 +1837,10 @@ struct.set $Obj $b</pre
 
                   <details>
                     <summary></summary>
-                    <pre>const x = (1, 2, 3); // x === 3</pre>
+                    <pre data-snippet="example.js">
+const x = (1, 2, 3);
+console.log(x); // 3</pre
+                    >
                     <pre class="wat">
 f64.const 1
 drop
@@ -1842,10 +1857,11 @@ f64.const 3</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 outer: for (let i = 0; i &lt; 3; i++) {
   for (let j = 0; j &lt; 3; j++) {
     if (j === 1) continue outer;
+    console.log(i, j);
   }
 }</pre
                     >
@@ -1869,9 +1885,10 @@ outer: for (let i = 0; i &lt; 3; i++) {
 
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
+const obj = { a: 1, b: 2 };
 for (const key in obj) {
-  console.log(key);
+  console.log(key, obj[key]);
 }</pre
                     >
                     <pre class="wat">
@@ -1889,10 +1906,11 @@ local.set $keys
 
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 function legacy() {
   return arguments.length;
 }
+console.log(legacy(1, 2, 3)); // 3
 // prefer rest params: (...args)</pre
                     >
                     <div class="feat-explain">
@@ -1909,9 +1927,10 @@ function legacy() {
                   </span>
                   <details>
                     <summary></summary>
-                    <pre>
-eval("1 + 2");    // constant: parsed and spliced at compile time
-eval(readLine()); // dynamic: runs on the embedded interpreter</pre
+                    <pre data-snippet="example.js">
+console.log(eval("1 + 2")); // 3
+const source = ["2", "3"].join(" * ");
+console.log(eval(source)); // 6</pre
                     >
                     <div class="feat-explain">
                       A compile-time-constant source string is parsed and spliced inline, so it costs nothing at
@@ -1931,8 +1950,13 @@ eval(readLine()); // dynamic: runs on the embedded interpreter</pre
                   <span class="feat-desc">Dynamic scope extension</span>
                   <details>
                     <summary></summary>
-                    <pre>with (obj) { x; }</pre>
-                    <div class="feat-explain">Disallowed in strict mode. All modules run strict.</div>
+                    <pre data-snippet="example.js">
+const obj = { x: 1 };
+with (obj) {
+  console.log(x); // 1
+}</pre
+                    >
+                    <div class="feat-explain">Sloppy mode only. Strict mode and modules forbid it.</div>
                   </details>
                 </div>
               </div>
@@ -1947,10 +1971,12 @@ eval(readLine()); // dynamic: runs on the embedded interpreter</pre
                   <span class="feat-desc">Block-scoped and function-scoped variable declarations</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 let count = 1;
 const name = "hello";
-var legacy = true;</pre
+var legacy = true;
+count += 1;
+console.log(count, name, legacy); // 2 hello true</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -1975,12 +2001,13 @@ var legacy = true;</pre
                   <span class="feat-desc">Named functions, expressions, and lexical closures</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 function greet(name) {
   return "Hi " + name;
 }
 
-const add = (a, b) =&gt; a + b;</pre
+const add = (a, b) =&gt; a + b;
+console.log(greet("Ada"), add(2, 3)); // Hi Ada 5</pre
                     >
                     <pre class="wat">
 (func $greet (param (ref null $str))
@@ -2001,15 +2028,16 @@ const add = (a, b) =&gt; a + b;</pre
                   <span class="feat-desc">Branching, loops, and switch statements</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
+const x = -4;
 if (x &gt; 0) {
-  handle();
+  console.log("positive");
 } else {
-  fallback();
+  console.log("not positive");
 }
 
-for (let i = 0; i &lt; 10; i++) {
-  process(i);
+for (let i = 0; i &lt; 3; i++) {
+  console.log(i);
 }</pre
                     >
                     <pre class="wat">
@@ -2030,13 +2058,13 @@ for (let i = 0; i &lt; 10; i++) {
                   <span class="feat-desc">Exception handling with optional finally block</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 try {
-  riskyOp();
+  JSON.parse("{");
 } catch (e) {
-  handle(e);
+  console.log(e.name); // SyntaxError
 } finally {
-  cleanup();
+  console.log("done"); // done
 }</pre
                     >
                     <pre class="wat">
@@ -2056,7 +2084,17 @@ try {
                   <span class="feat-desc">Throw custom and built-in error objects</span>
                   <details>
                     <summary></summary>
-                    <pre>throw new Error("something went wrong");</pre>
+                    <pre data-snippet="example.js">
+function check(n) {
+  if (n &lt; 0) throw new Error("something went wrong");
+  return n;
+}
+try {
+  check(-1);
+} catch (e) {
+  console.log(e.message); // something went wrong
+}</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   i32.const 1
@@ -2072,12 +2110,13 @@ try {
                   <span class="feat-desc">Literals, property access, methods, and shorthand syntax</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const obj = {
   name: "js2wasm",
   version: 1,
   greet() { return this.name; }
-};</pre
+};
+console.log(obj.greet(), obj.version); // js2wasm 1</pre
                     >
                     <pre class="wat">
 (type $obj (struct
@@ -2099,10 +2138,10 @@ const obj = {
                   <span class="feat-desc">String methods, concatenation, and manipulation</span>
                   <details>
                     <summary></summary>
-                    <pre>
-"hello".toUpperCase();   // "HELLO"
-"a,b,c".split(",");
-"hello".slice(1, 3);      // "el"</pre
+                    <pre data-snippet="example.js">
+console.log("hello".toUpperCase()); // HELLO
+console.log("a,b,c".split(",").length); // 3
+console.log("hello".slice(1, 3)); // el</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2122,10 +2161,10 @@ const obj = {
                   <span class="feat-desc">Math operations, parseInt, Number methods</span>
                   <details>
                     <summary></summary>
-                    <pre>
-Math.max(1, 2);
-parseInt("42");
-(3.14).toFixed(1);</pre
+                    <pre data-snippet="example.js">
+console.log(Math.max(1, 2)); // 2
+console.log(parseInt("42")); // 42
+console.log((3.14).toFixed(1)); // 3.1</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2146,9 +2185,10 @@ parseInt("42");
                   <span class="feat-desc">Parse and stringify JSON data</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const obj = JSON.parse('{"a": 1}');
-const str = JSON.stringify({ a: 1 });</pre
+console.log(obj.a); // 1
+console.log(JSON.stringify({ a: 1 })); // {"a":1}</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2167,9 +2207,12 @@ const str = JSON.stringify({ a: 1 });</pre
                   <span class="feat-desc">Error, TypeError, RangeError, SyntaxError and more</span>
                   <details>
                     <summary></summary>
-                    <pre>
-throw new TypeError("expected string");
-throw new RangeError("out of bounds");</pre
+                    <pre data-snippet="example.js">
+try {
+  throw new TypeError("expected string");
+} catch (e) {
+  console.log(e.name, e instanceof Error); // TypeError true
+}</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2189,12 +2232,11 @@ throw new RangeError("out of bounds");</pre
                   <span class="feat-desc">Array methods and iteration helpers</span>
                   <details>
                     <summary></summary>
-                    <pre>
-const doubled = [1, 2,
-  3].map(x =&gt; x * 2);
-const sum = arr.reduce((a,
-  b) =&gt; a + b, 0);
-const found = arr.find(x =&gt; x &gt; 5);</pre
+                    <pre data-snippet="example.js">
+const arr = [1, 2, 3];
+console.log(arr.map(x =&gt; x * 2).join()); // 2,4,6
+console.log(arr.reduce((a, b) =&gt; a + b, 0)); // 6
+console.log(arr.find(x =&gt; x &gt; 1)); // 2</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2215,9 +2257,9 @@ const found = arr.find(x =&gt; x &gt; 5);</pre
                   <span class="feat-desc">Pattern matching and string search</span>
                   <details>
                     <summary></summary>
-                    <pre>
-/hello/i.test("Hello World");
-"abc123".match(/\d+/);</pre
+                    <pre data-snippet="example.js">
+console.log(/hello/i.test("Hello World")); // true
+console.log("abc123".match(/\d+/)[0]); // 123</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2236,12 +2278,14 @@ const found = arr.find(x =&gt; x &gt; 5);</pre
                   <span class="feat-desc">Getter and setter property definitions</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const obj = {
   _v: 0,
   get value() { return this._v; },
   set value(v) { this._v = v; }
-};</pre
+};
+obj.value = 7;
+console.log(obj.value); // 7</pre
                     >
                     <pre class="wat">
 (func $get_value (param (ref null $obj))
@@ -2266,13 +2310,15 @@ const obj = {
                   <span class="feat-desc">Full property descriptor configuration</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
+const obj = {};
 Object.defineProperty(obj, "x", {
+  value: 1,
   enumerable: false,
   writable: false
-});</pre
+});
+console.log(obj.x, Object.keys(obj).length); // 1 0</pre
                     >
-                    <div class="feat-explain">Property descriptor system not yet fully emitted in Wasm structs.</div>
                   </details>
                 </div>
               </div>
@@ -2287,10 +2333,11 @@ Object.defineProperty(obj, "x", {
                   <span class="feat-desc">Concise function syntax with lexical this</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const add = (a, b) =&gt; a + b;
 const square = x =&gt; x * x;
-const greet = () =&gt; "hello";</pre
+const greet = () =&gt; "hello";
+console.log(add(2, 3), square(4), greet()); // 5 16 hello</pre
                     >
                     <pre class="wat">
 (func $add (param f64 f64)
@@ -2316,7 +2363,10 @@ const greet = () =&gt; "hello";</pre
                   <span class="feat-desc">String interpolation with backtick syntax</span>
                   <details>
                     <summary></summary>
-                    <pre>const msg = `Hello ${name}, you are ${age}!`;</pre>
+                    <pre data-snippet="example.js">
+const user = "Ada", age = 36;
+console.log(`Hello ${user}, you are ${age}!`); // Hello Ada, you are 36!</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   string.const "Hello "
@@ -2333,10 +2383,12 @@ const greet = () =&gt; "hello";</pre
                   <span class="feat-desc">Extract values from arrays and objects</span>
                   <details>
                     <summary></summary>
-                    <pre>
-const { name, age } = person;
-const [first, ...rest] = items;
-const { a: x = 0 } = opts;</pre
+                    <pre data-snippet="example.js">
+const person = { city: "Paris", age: 36 };
+const { city, age } = person;
+const [first, ...rest] = [1, 2, 3];
+const { a: x = 0 } = {};
+console.log(city, age, first, rest.length, x); // Paris 36 1 2 0</pre
                     >
                     <pre class="wat">
 ;; typed object → direct struct ...
@@ -2354,10 +2406,13 @@ const { a: x = 0 } = opts;</pre
                   <span class="feat-desc">Expand iterables and collect arguments</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
+const a = [1, 2], b = [3];
 const merged = [...a, ...b];
-const clone = { ...original };
-function sum(...args) { }</pre
+function sum(...args) {
+  return args.reduce((x, y) =&gt; x + y, 0);
+}
+console.log(merged.join(), sum(...merged)); // 1,2,3 6</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2374,7 +2429,13 @@ function sum(...args) { }</pre
                   <span class="feat-desc">Fallback values for function parameters</span>
                   <details>
                     <summary></summary>
-                    <pre>function greet(name = "world") { }</pre>
+                    <pre data-snippet="example.js">
+function greet(name = "world") {
+  return "hello " + name;
+}
+console.log(greet()); // hello world
+console.log(greet("Ada")); // hello Ada</pre
+                    >
                     <pre class="wat">
 (func $greet (param externref)
     (result externref)
@@ -2394,9 +2455,10 @@ function sum(...args) { }</pre
                   <span class="feat-desc">Dynamic property keys in object literals</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const key = "id";
-const obj = { [key]: 42 };</pre
+const obj = { [key]: 42 };
+console.log(obj.id); // 42</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2413,7 +2475,11 @@ const obj = { [key]: 42 };</pre
                   <span class="feat-desc">Iterate over iterable objects</span>
                   <details>
                     <summary></summary>
-                    <pre>for (const item of iterable) { }</pre>
+                    <pre data-snippet="example.js">
+for (const item of ["a", "b", "c"]) {
+  console.log(item);
+}</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   ;; for (const x of arr)
@@ -2437,12 +2503,13 @@ const obj = { [key]: 42 };</pre
                   <span class="feat-desc">Pausable functions that produce sequences</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 function* range(n) {
   for (let i = 0; i &lt; n; i++) {
     yield i;
   }
-}</pre
+}
+console.log([...range(4)].join()); // 0,1,2,3</pre
                     >
                     <pre class="wat">
 (func $range (param f64)
@@ -2473,7 +2540,7 @@ function* range(n) {
                   <span class="feat-desc">Class declarations with inheritance</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 class Animal {
   constructor(name) {
     this.name = name;
@@ -2483,7 +2550,8 @@ class Animal {
   }
 }
 
-class Dog extends Animal { }</pre
+class Dog extends Animal { }
+console.log(new Dog("Rex").speak()); // Rex speaks</pre
                     >
                     <pre class="wat">
 (type $Animal (struct
@@ -2510,12 +2578,13 @@ class Dog extends Animal { }</pre
                   <span class="feat-desc">Key-value and unique-value collections</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const m = new Map();
 m.set("key", 42);
+console.log(m.get("key")); // 42
 
 const s = new Set([1, 2, 3]);
-s.has(2); // true</pre
+console.log(s.has(2), s.size); // true 3</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2536,9 +2605,10 @@ s.has(2); // true</pre
                   <span class="feat-desc">Unique, immutable primitive identifiers</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const id = Symbol("id");
-obj[id] = 42;</pre
+const obj = { [id]: 42 };
+console.log(obj[id], id.description); // 42 id</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2564,10 +2634,11 @@ obj[id] = 42;</pre
                   <span class="feat-desc">Binary data buffers and typed views</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const buf = new ArrayBuffer(16);
 const view = new Int32Array(buf);
-view[0] = 42;</pre
+view[0] = 42;
+console.log(view.length, new Uint8Array(buf)[0]); // 4 42</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2589,9 +2660,9 @@ view[0] = 42;</pre
                   <span class="feat-desc">ES module system for code organization</span>
                   <details>
                     <summary></summary>
-                    <pre>
-import { foo } from "./mod";
-export function bar() { return 1; }</pre
+                    <pre data-snippet="example.js">
+export function bar() { return 1; }
+console.log(bar()); // 1</pre
                     >
                     <pre class="wat">
 (func $bar (export "bar")
@@ -2608,14 +2679,14 @@ export function bar() { return 1; }</pre
                   <span class="feat-desc">Object behavior interception and reflection</span>
                   <details>
                     <summary></summary>
-                    <pre>
-Reflect.get(obj, "k");      // works
-new Proxy(t, handler);      // trap dispatch not yet</pre
+                    <pre data-snippet="example.js">
+const target = { k: 1 };
+console.log(Reflect.get(target, "k")); // 1
+const doubled = new Proxy(target, {
+  get: (object, key) =&gt; object[key] * 2
+});
+console.log(doubled.k); // 2</pre
                     >
-                    <div class="feat-explain">
-                      Reflect is largely supported. Proxy trap interception needs runtime dispatch, so handler traps
-                      don't compile ahead of time yet.
-                    </div>
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/Promise">
@@ -2624,7 +2695,12 @@ new Proxy(t, handler);      // trap dispatch not yet</pre
                   <span class="feat-desc">Promise chaining and error handling</span>
                   <details>
                     <summary></summary>
-                    <pre>Promise.resolve(1).then(v => v + 1);</pre>
+                    <pre data-snippet="example.js">
+Promise.resolve(1)
+  .then(v =&gt; v + 1)
+  .then(v =&gt; console.log(v)) // 2
+  .finally(() =&gt; console.log("done")); // done</pre
+                    >
                     <div class="feat-explain">
                       Promise construction, Promise.resolve/all/race and chained .then/.catch/.finally callbacks all run
                       on a Wasm-native microtask queue — a standalone build of this compiles to a module with no imports
@@ -2644,9 +2720,14 @@ new Proxy(t, handler);      // trap dispatch not yet</pre
                   <span class="feat-desc">Asynchronous functions with synchronous-style syntax</span>
                   <details>
                     <summary></summary>
-                    <pre>
-await fetchValue();          // works on a JS host
-await import("./module");    // dynamic import not yet</pre
+                    <pre data-snippet="example.js">
+async function load() {
+  return 42;
+}
+async function show() {
+  console.log(await load()); // 42
+}
+show();</pre
                     >
                     <pre class="wat">
 (func $fetchData (result f64)
@@ -2663,12 +2744,12 @@ await import("./module");    // dynamic import not yet</pre
                   <span class="feat-desc">Extract entries or values from objects</span>
                   <details>
                     <summary></summary>
-                    <pre>
-Object.entries({ a: 1, b: 2 });
-// [["a", 1], ["b", 2]]
-
-Object.values({ x: 10 });
-// [10]</pre
+                    <pre data-snippet="example.js">
+const obj = { a: 1, b: 2 };
+for (const [key, value] of Object.entries(obj)) {
+  console.log(key, value);
+}
+console.log(Object.values(obj).join()); // 1,2</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2686,8 +2767,12 @@ Object.values({ x: 10 });
                   <span class="feat-desc">Shared memory and atomic operations</span>
                   <details>
                     <summary></summary>
-                    <pre>new SharedArrayBuffer(1024);</pre>
-                    <div class="feat-explain">Requires shared Wasm linear memory.</div>
+                    <pre data-snippet="example.js">
+const shared = new SharedArrayBuffer(1024);
+const counts = new Int32Array(shared);
+Atomics.add(counts, 0, 5);
+console.log(Atomics.load(counts, 0)); // 5</pre
+                    >
                   </details>
                 </div>
               </div>
@@ -2699,10 +2784,11 @@ Object.values({ x: 10 });
                   <span class="feat-desc">Object spread in literals and rest in destructuring</span>
                   <details>
                     <summary></summary>
-                    <pre>
-const clone = { ...original,
-  extra: 1 };
-const { a, ...rest } = obj;</pre
+                    <pre data-snippet="example.js">
+const original = { a: 1, b: 2 };
+const clone = { ...original, extra: 3 };
+const { a, ...rest } = clone;
+console.log(a, JSON.stringify(rest)); // 1 {"b":2,"extra":3}</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2723,7 +2809,18 @@ const { a, ...rest } = obj;</pre
                   <span class="feat-desc">Iterate over async data sources</span>
                   <details>
                     <summary></summary>
-                    <pre>for await (const chunk of stream) { }</pre>
+                    <pre data-snippet="example.js">
+async function* stream() {
+  yield "one";
+  yield "two";
+}
+async function read() {
+  for await (const chunk of stream()) {
+    console.log(chunk);
+  }
+}
+read();</pre
+                    >
                     <pre class="wat">
 (func $process (param externref)
   local.get 0
@@ -2747,7 +2844,12 @@ const { a, ...rest } = obj;</pre
                   <span class="feat-desc">Safe property access on nullable values</span>
                   <details>
                     <summary></summary>
-                    <pre>const name = user?.profile?.name;</pre>
+                    <pre data-snippet="example.js">
+const user = { profile: { name: "Ada" } };
+const guest = {};
+console.log(user?.profile?.name); // Ada
+console.log(guest?.profile?.name); // undefined</pre
+                    >
                     <pre class="wat">
 (func $test (param externref)
     (result externref)
@@ -2766,7 +2868,11 @@ const { a, ...rest } = obj;</pre
                   <span class="feat-desc">Default values for null or undefined</span>
                   <details>
                     <summary></summary>
-                    <pre>const val = input ?? "default";</pre>
+                    <pre data-snippet="example.js">
+const input = null;
+console.log(input ?? "default"); // default
+console.log(0 ?? "default"); // 0</pre
+                    >
                     <pre class="wat">
 (func $test (param f64)
     (result f64)
@@ -2784,7 +2890,10 @@ const { a, ...rest } = obj;</pre
                   <span class="feat-desc">Universal global object reference</span>
                   <details>
                     <summary></summary>
-                    <pre>globalThis.console;</pre>
+                    <pre data-snippet="example.js">
+console.log(typeof globalThis); // object
+console.log(globalThis.Math === Math); // true</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   call $__get_globalThis
@@ -2799,9 +2908,10 @@ const { a, ...rest } = obj;</pre
                   <span class="feat-desc">Arbitrary precision integer arithmetic</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const big = 9007199254740993n;
-const sum = big + 1n;</pre
+console.log(String(big + 1n)); // 9007199254740994
+console.log(String(2n ** 100n)); // 1267650600228229401496703205376</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2836,7 +2946,11 @@ const sum = big + 1n;</pre
                   <span class="feat-desc">Weak references and GC callbacks</span>
                   <details>
                     <summary></summary>
-                    <pre>const r = new WeakRef(obj); // constructs; deref()/cleanup need host GC</pre>
+                    <pre data-snippet="example.js">
+const obj = { a: 1 };
+const r = new WeakRef(obj);
+console.log(r.deref() === obj); // true</pre
+                    >
                     <div class="feat-explain">
                       Constructors and the basic API compile. GC-observable behavior (deref timing, FinalizationRegistry
                       callbacks) depends on host GC hooks not yet exposed by standard WasmGC.
@@ -2852,12 +2966,15 @@ const sum = big + 1n;</pre
                   <span class="feat-desc">Declarative field syntax in classes</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 class Counter {
   count = 0;
   #secret = 42;
   static instances = 0;
-}</pre
+  reveal() { return this.#secret; }
+}
+const c = new Counter();
+console.log(c.count, c.reveal(), Counter.instances); // 0 42 0</pre
                     >
                     <pre class="wat">
 (type $Counter (struct
@@ -2878,7 +2995,11 @@ class Counter {
                   <span class="feat-desc">Chain errors with a cause property</span>
                   <details>
                     <summary></summary>
-                    <pre>throw new Error("fail", { cause: origErr });</pre>
+                    <pre data-snippet="example.js">
+const root = new Error("disk full");
+const error = new Error("save failed", { cause: root });
+console.log(error.cause.message); // disk full</pre
+                    >
                     <pre class="wat">
 (func $fail
   i32.const 1
@@ -2897,9 +3018,9 @@ class Counter {
                   <span class="feat-desc">Relative indexing with negative support</span>
                   <details>
                     <summary></summary>
-                    <pre>
-[1, 2, 3].at(-1);  // 3
-"hello".at(0);      // "h"</pre
+                    <pre data-snippet="example.js">
+console.log([1, 2, 3].at(-1)); // 3
+console.log("hello".at(0)); // h</pre
                     >
                     <pre class="wat">
 (func $__module_init
@@ -2919,11 +3040,11 @@ class Counter {
 
                   <details>
                     <summary></summary>
-                    <pre>
-const data = await fetch(url);
+                    <pre data-snippet="example.js">
+const data = await Promise.resolve(42);
+console.log(data); // 42
 export { data };</pre
                     >
-                    <div class="feat-explain">Requires a module-level async execution model.</div>
                   </details>
                 </div>
               </div>
@@ -2936,7 +3057,10 @@ export { data };</pre
 
                   <details>
                     <summary></summary>
-                    <pre>[1, 2, 3].includes(2); // true</pre>
+                    <pre data-snippet="example.js">
+console.log([1, 2, 3].includes(2)); // true
+console.log([1, 2, 3].includes(5)); // false</pre
+                    >
                     <pre class="wat">
 ;; linear scan over WasmGC array
 local.get $arr
@@ -2957,7 +3081,7 @@ struct.get $Vec $data
 
                   <details>
                     <summary></summary>
-                    <pre>const sq = 2 ** 10; // 1024</pre>
+                    <pre data-snippet="example.js">console.log(2 ** 10); // 1024</pre>
                     <pre class="wat">
 f64.const 2
 f64.const 10
@@ -2975,9 +3099,12 @@ call $Math.pow</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
-try { riskyOp(); }
-catch { handleError(); }</pre
+                    <pre data-snippet="example.js">
+try {
+  JSON.parse("{");
+} catch {
+  console.log("not JSON"); // not JSON
+}</pre
                     >
                     <pre class="wat">
 (try
@@ -2998,13 +3125,10 @@ catch { handleError(); }</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
-[[1, 2], [3]].flat();
-// → [1, 2, 3]</pre
+                    <pre data-snippet="example.js">
+console.log([[1, 2], [3]].flat().join()); // 1,2,3
+console.log([1, 2].flatMap(x =&gt; [x, x * 10]).join()); // 1,10,2,20</pre
                     >
-                    <div class="feat-explain">
-                      Basic flat() works via host import. Deep flattening and flatMap partial.
-                    </div>
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/Object/fromEntries">
@@ -3015,12 +3139,12 @@ catch { handleError(); }</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const obj = Object.fromEntries(
   [["a", 1], ["b", 2]]
-);</pre
+);
+console.log(JSON.stringify(obj)); // {"a":1,"b":2}</pre
                     >
-                    <div class="feat-explain">Uses host import to construct object from entries array.</div>
                   </details>
                 </div>
               </div>
@@ -3037,12 +3161,11 @@ const obj = Object.fromEntries(
 
                   <details>
                     <summary></summary>
-                    <pre>
-[1, 2, 3,
-  2].findLast(x =&gt; x === 2);
-// → 2 (last match)</pre
+                    <pre data-snippet="example.js">
+const list = [1, 2, 3, 2];
+console.log(list.findLast(x =&gt; x &lt; 3)); // 2
+console.log(list.findLastIndex(x =&gt; x === 2)); // 3</pre
                     >
-                    <div class="feat-explain">Iterates WasmGC array from end. Callback via host import.</div>
                   </details>
                 </div>
                 <div
@@ -3056,9 +3179,11 @@ const obj = Object.fromEntries(
 
                   <details>
                     <summary></summary>
-                    <pre>
-const sorted = arr.toSorted();
-const rev = arr.toReversed();</pre
+                    <pre data-snippet="example.js">
+const arr = [3, 1, 2];
+console.log(arr.toSorted().join()); // 1,2,3
+console.log(arr.toReversed().join()); // 2,1,3
+console.log(arr.join()); // 3,1,2</pre
                     >
                     <div class="feat-explain">
                       Immutable array operations require allocating and copying into a new array.
@@ -3072,9 +3197,9 @@ const rev = arr.toReversed();</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 #!/usr/bin/env node
-console.log("hello");</pre
+console.log("hello"); // hello</pre
                     >
                     <pre class="wat">
 ;; hashbang stripped at parse time
@@ -3093,11 +3218,11 @@ console.log("hello");</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
-const { promise, resolve, reject }
-  = Promise.withResolvers();</pre
+                    <pre data-snippet="example.js">
+const { promise, resolve } = Promise.withResolvers();
+promise.then(v =&gt; console.log(v)); // ready
+resolve("ready");</pre
                     >
-                    <div class="feat-explain">Static Promise helper; the standalone path needs a host import.</div>
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/ArrayBuffer/prototype/resize">
@@ -3108,12 +3233,11 @@ const { promise, resolve, reject }
 
                   <details>
                     <summary></summary>
-                    <pre>
-const buf = new ArrayBuffer(8,
-  { maxByteLength: 16 });
-buf.resize(16);</pre
+                    <pre data-snippet="example.js">
+const buf = new ArrayBuffer(8, { maxByteLength: 16 });
+buf.resize(16);
+console.log(buf.byteLength, buf.resizable); // 16 true</pre
                     >
-                    <div class="feat-explain">Growable buffers require linear-memory integration.</div>
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/RegExp/unicodeSets">
@@ -3123,10 +3247,10 @@ buf.resize(16);</pre
 
                   <details>
                     <summary></summary>
-                    <pre>/[\p{Letter}--[a-z]]/v.test("A");</pre>
-                    <div class="feat-explain">
-                      Unicode set notation in character classes. Requires updated regex host.
-                    </div>
+                    <pre data-snippet="example.js">
+const upper = /[\p{Letter}--[a-z]]/v;
+console.log(upper.test("A"), upper.test("a")); // true false</pre
+                    >
                   </details>
                 </div>
               </div>
@@ -3142,10 +3266,11 @@ buf.resize(16);</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 const a = new Set([1, 2, 3]);
 const b = new Set([2, 3, 4]);
-a.union(b); // {1,2,3,4}</pre
+console.log([...a.union(b)].join()); // 1,2,3,4
+console.log([...a.difference(b)].join()); // 1</pre
                     >
                     <div class="feat-explain">
                       ES2025 Set methods, compiled natively — no host import is involved, and a standalone build emits a
@@ -3161,13 +3286,11 @@ a.union(b); // {1,2,3,4}</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 function* nums() { yield 1; yield 2; yield 3; }
-nums().filter(x =&gt; x &gt; 1)
-      .take(1)
-      .toArray();</pre
+const found = nums().filter(x =&gt; x &gt; 1).take(1).toArray();
+console.log(found.join()); // 2</pre
                     >
-                    <div class="feat-explain">Lazy iterator protocol. Requires iterator helper host imports.</div>
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/RegExp/named-groups">
@@ -3177,11 +3300,10 @@ nums().filter(x =&gt; x &gt; 1)
 
                   <details>
                     <summary></summary>
-                    <pre>
-/(?&lt;v&gt;a)|(?&lt;v&gt;b)/.exec("b");
-// v === "b"</pre
+                    <pre data-snippet="example.js">
+const match = /(?&lt;v&gt;a)|(?&lt;v&gt;b)/.exec("b");
+console.log(match.groups.v); // b</pre
                     >
-                    <div class="feat-explain">Same named group in alternatives. Requires regex engine update.</div>
                   </details>
                 </div>
               </div>
@@ -3194,9 +3316,9 @@ nums().filter(x =&gt; x &gt; 1)
 
                   <details>
                     <summary></summary>
-                    <pre>
-Error.isError(new TypeError("boom")); // true
-Error.isError({ name: "TypeError" }); // false</pre
+                    <pre data-snippet="example.js">
+console.log(Error.isError(new TypeError("boom"))); // true
+console.log(Error.isError({ name: "TypeError" })); // false</pre
                     >
                     <div class="feat-explain">
                       Brand check, not a shape check — a plain object that looks like an error is rejected.
@@ -3210,9 +3332,11 @@ Error.isError({ name: "TypeError" }); // false</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
-const counts = new Map&lt;string, number&gt;();
-counts.getOrInsert("a", 0);</pre
+                    <pre data-snippet="example.js">
+const counts = new Map();
+console.log(counts.getOrInsert("a", 0)); // 0
+counts.set("a", 5);
+console.log(counts.getOrInsert("a", 0)); // 5</pre
                     >
                     <div class="feat-explain">Replaces the has/get/set dance with a single lookup.</div>
                   </details>
@@ -3225,11 +3349,14 @@ counts.getOrInsert("a", 0);</pre
 
                   <details>
                     <summary></summary>
-                    <pre>const rows = await Array.fromAsync(stream); // not yet</pre>
-                    <div class="feat-explain">
-                      Compiles, but the returned promise resolves to an empty array — async iteration drain is not wired
-                      up.
-                    </div>
+                    <pre data-snippet="example.js">
+async function* stream() {
+  yield 1;
+  yield 2;
+}
+Array.fromAsync(stream())
+  .then(rows =&gt; console.log(rows.join())); // 1,2</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="">
@@ -3239,12 +3366,10 @@ counts.getOrInsert("a", 0);</pre
 
                   <details>
                     <summary></summary>
-                    <pre>const total = Math.sumPrecise([0.1, 0.2, 0.3]); // not yet</pre>
-                    <div class="feat-explain">
-                      Compiles, but throws
-                      <code>sumPrecise is not a function</code>
-                      — the runtime helper is not implemented.
-                    </div>
+                    <pre data-snippet="example.js">
+console.log(Math.sumPrecise([0.1, 0.2, 0.3])); // 0.6
+console.log(0.1 + 0.2 + 0.3); // 0.6000000000000001</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="">
@@ -3255,10 +3380,11 @@ counts.getOrInsert("a", 0);</pre
 
                   <details>
                     <summary></summary>
-                    <pre>const all = Iterator.concat(a.values(), b.values()).toArray(); // not yet</pre>
-                    <div class="feat-explain">
-                      Compiles, but yields an empty sequence — Iterator.concat is not implemented in the runtime.
-                    </div>
+                    <pre data-snippet="example.js">
+const a = [1, 2], b = [3];
+const all = Iterator.concat(a.values(), b.values());
+console.log(all.toArray().join()); // 1,2,3</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -3271,12 +3397,11 @@ counts.getOrInsert("a", 0);</pre
 
                   <details>
                     <summary></summary>
-                    <pre>const bytes = Uint8Array.fromBase64("SGVsbG8="); // not yet</pre>
-                    <div class="feat-explain">
-                      Compiles, but throws
-                      <code>fromBase64 is not a function</code>
-                      — the codec is not reachable at runtime.
-                    </div>
+                    <pre data-snippet="example.js">
+const bytes = Uint8Array.fromBase64("SGVsbG8=");
+console.log(bytes.length, bytes[0]); // 5 72
+console.log(bytes.toBase64()); // SGVsbG8=</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="">
@@ -3286,8 +3411,10 @@ counts.getOrInsert("a", 0);</pre
 
                   <details>
                     <summary></summary>
-                    <pre>const big = JSON.rawJSON("12345678901234567890"); // not yet</pre>
-                    <div class="feat-explain">Compiles, but JSON.stringify of a rawJSON box returns undefined.</div>
+                    <pre data-snippet="example.js">
+const big = JSON.rawJSON("12345678901234567890");
+console.log(JSON.stringify({ big })); // {"big":12345678901234567890}</pre
+                    >
                   </details>
                 </div>
               </div>
@@ -3303,9 +3430,10 @@ counts.getOrInsert("a", 0);</pre
                   <span class="feat-desc">Function-scoped variable declarations hoisted to top</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 console.log(x); // undefined
-var x = 5;</pre
+var x = 5;
+console.log(x); // 5</pre
                     >
                     <pre class="wat">
 ;; var hoisted to function scope
@@ -3324,12 +3452,13 @@ local.set $x</pre
                   <span class="feat-desc">Reference to currently executing function</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 function f() {
   return arguments.callee;
-}</pre
+}
+console.log(f() === f); // true</pre
                     >
-                    <div class="feat-explain">Forbidden in strict mode. All modules run strict.</div>
+                    <div class="feat-explain">Sloppy mode only. Strict mode and modules forbid it.</div>
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="annexB/language/expressions/object/__proto__">
@@ -3338,7 +3467,12 @@ function f() {
                   <span class="feat-desc">Legacy prototype chain manipulation</span>
                   <details>
                     <summary></summary>
-                    <pre>obj.__proto__ = parent;</pre>
+                    <pre data-snippet="example.js">
+const parent = { greeting: "hi" };
+const obj = {};
+obj.__proto__ = parent;
+console.log(obj.greeting); // hi</pre
+                    >
                     <div class="feat-explain">
                       For dynamic prototype assignment, use Object.create() or class extends.
                     </div>
@@ -3350,8 +3484,8 @@ function f() {
                   <span class="feat-desc">Deprecated substring extraction</span>
                   <details>
                     <summary></summary>
-                    <pre>
-"hello".substr(1, 3); // "ell"
+                    <pre data-snippet="example.js">
+console.log("hello".substr(1, 3)); // ell
 // use .slice() or .substring()</pre
                     >
                     <div class="feat-explain">Deprecated. Use .slice() which is fully supported.</div>
@@ -3363,9 +3497,9 @@ function f() {
                   <span class="feat-desc">Legacy octal number syntax</span>
                   <details>
                     <summary></summary>
-                    <pre>
-const n = 0777;
-const ok = 0o777;</pre
+                    <pre data-snippet="example.js">
+const ok = 0o777;
+console.log(ok, 0777); // 511 511</pre
                     >
                     <div class="feat-explain">Legacy octal forbidden in strict mode. ES2015 0o prefix works.</div>
                   </details>
@@ -3376,8 +3510,8 @@ const ok = 0o777;</pre
                   <span class="feat-desc">Deprecated string encoding globals</span>
                   <details>
                     <summary></summary>
-                    <pre>
-escape("hello world");
+                    <pre data-snippet="example.js">
+console.log(escape("hello world")); // hello%20world
 // use encodeURIComponent()</pre
                     >
                     <div class="feat-explain">Deprecated globals. Use encodeURIComponent / decodeURIComponent.</div>
@@ -3389,12 +3523,16 @@ escape("hello world");
                   <span class="feat-desc">Access calling function reference</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 function f() {
   return f.caller;
-}</pre
+}
+function g() {
+  return f();
+}
+console.log(g() === g); // true</pre
                     >
-                    <div class="feat-explain">Forbidden in strict mode. Not available in Wasm.</div>
+                    <div class="feat-explain">Sloppy mode only. Strict mode and modules forbid it.</div>
                   </details>
                 </div>
                 <div
@@ -3406,9 +3544,9 @@ function f() {
                   <span class="feat-desc">Deprecated HTML wrapper string methods</span>
                   <details>
                     <summary></summary>
-                    <pre>
-"text".bold();   // deprecated
-"text".anchor("name");</pre
+                    <pre data-snippet="example.js">
+console.log("text".bold()); // &lt;b&gt;text&lt;/b&gt;
+console.log("text".anchor("name")); // &lt;a name="name"&gt;text&lt;/a&gt;</pre
                     >
                     <div class="feat-explain">Deprecated Annex B legacy HTML-wrapper string methods.</div>
                   </details>
@@ -3419,9 +3557,9 @@ function f() {
                   <span class="feat-desc">Legacy RegExp match result globals</span>
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
 /(\d+)/.exec("abc123");
-RegExp.$1; // "123" — deprecated</pre
+console.log(RegExp.$1); // 123</pre
                     >
                     <div class="feat-explain">Legacy static properties. Use match result array instead.</div>
                   </details>
@@ -3436,12 +3574,10 @@ RegExp.$1; // "123" — deprecated</pre
 
                   <details>
                     <summary></summary>
-                    <pre>
-const now = Temporal.Now.instant();
-const date = Temporal.PlainDate
-  .from("2026-04-06");</pre
+                    <pre data-snippet="example.js">
+const date = Temporal.PlainDate.from("2026-04-06");
+console.log(date.add({ days: 30 }).toString()); // 2026-05-06</pre
                     >
-                    <div class="feat-explain">Stage 3 proposal. Large API surface — not yet in scope.</div>
                   </details>
                 </div>
                 <div class="feat-row">
@@ -3451,13 +3587,14 @@ const date = Temporal.PlainDate
 
                   <details>
                     <summary></summary>
-                    <pre>
+                    <pre data-snippet="example.js">
+function logged(value, { name }) {
+  console.log("defined", name); // defined Greeter
+}
 @logged
-class MyClass {
-  @bound method() { }
-}</pre
+class Greeter { }
+new Greeter();</pre
                     >
-                    <div class="feat-explain">Stage 3 proposal. Requires compile-time decorator application.</div>
                   </details>
                 </div>
                 <div class="feat-row">
@@ -3498,7 +3635,12 @@ match (value) {
             <strong>Warm</strong>
             (red) is the speed once the program has run often enough for V8 to optimize it.
           </p>
+          <p>
+            js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear
+            memory, or to a native executable.
+          </p>
         </div>
+        <benchmark-targets></benchmark-targets>
 
         <div class="speed-groups">
           <article id="acorn-speed">
@@ -3572,14 +3714,14 @@ match (value) {
               <span>JavaScript</span>
               <span class="how-step-size" id="how-fib-js-size">(0.1 KB gzipped)</span>
             </h3>
-            <pre class="how-code js">
+            <pre class="how-code js" data-snippet="app.js">
 function fibonacci(n) {
   if (n &lt;= 1) return n;
   return fibonacci(n - 1)
        + fibonacci(n - 2);
 }
 
-export function run() {
+export function main() {
   return fibonacci(10);
 }</pre
             >
@@ -3615,7 +3757,7 @@ export function run() {
       f64.add
       return)))
 
-(func $run (export "run") (result f64)
+(func $main (export "main") (result f64)
   f64.const 10
   call $fibonacci)</pre
             >
@@ -3856,6 +3998,7 @@ export function run() {
     </footer>
 
     <script type="module" src="./components/site-nav.js"></script>
+    <script type="module" src="./playground/snippets.ts"></script>
     <script type="module" src="./components/t262-charts.js"></script>
     <script type="module" src="./components/benchmark-speeds.js"></script>
     <script src="./components/trend-chart.js"></script>
@@ -4396,7 +4539,8 @@ export function run() {
 
       // Toggle details on row click
       document.querySelectorAll(".feat-row").forEach((row) => {
-        row.addEventListener("click", () => {
+        row.addEventListener("click", ({ target }) => {
+          if (target.closest(".snippet")) return;
           const d = row.querySelector("details");
           if (d) d.toggleAttribute("open");
         });

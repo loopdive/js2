@@ -2,7 +2,7 @@
 //
 // (#9387) `crypto.getRandomValues` and `crypto.randomUUID` take their bits from the host's secure generator, and from
 // nowhere else.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { createRandomHost } from "../src/runtime/random-host.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
@@ -12,9 +12,7 @@ import { runWasiModule } from "./helpers/wasi-command.js";
 // A program with `crypto` takes 40 to 60 s to compile.
 vi.setConfig({ testTimeout: 400_000 });
 
-beforeEach(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
 afterEach(() => {
-  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 

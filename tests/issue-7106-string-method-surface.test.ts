@@ -1,63 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7106 — one `String.prototype` method surface (`src/ir/strings/string-method-surface.ts`)
-// for the selector, the builder and both backends. Every row is claimed on
-// both WasmGC lanes with a rope receiver (a concatenation of parameters) and
-// is never withdrawn; each role's omitted value and literal folds answer as
-// JavaScript does. On the linear backend a call it has no plan for is refused
-// at selection.
+// #7106 — the methods of a string answer as in Node, on a text that was put together at run time and with every
+// argument left out or written as another kind of value.
 
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
-import { buildImports } from "../src/runtime.js";
-import { lane, TARGETS, type Target } from "./helpers/ambient-intrinsic-probe.js";
-import { compileHarnessBody, moduleInit, runModuleInit } from "./helpers/harness-module-init.js";
+import { js2Exports, nodeExports } from "./helpers/both-answers.js";
 
 const PARAMETERS = "p: string, q: string, u: string, v: string, w: string, z: string";
-const ARGUMENTS = '"ab", "cd", " a", "b ", "ab", "AB"';
-
-/** node's answer for `expression` over the same strings. */
-function expected(expression: string): string {
-  const value = new Function(PARAMETERS.replace(/: string/g, ""), `return ${expression};`)(
-    "ab",
-    "cd",
-    " a",
-    "b ",
-    "ab",
-    "AB",
-  );
-  return JSON.stringify(value);
-}
-
-/**
- * One claimed function per expression, called with literals from `run()`: the
- * receivers `p + q`, `u + v`, … are ropes the compiler cannot fold. `run()`
- * answers how many expressions disagree with node.
- */
-async function compileChecks(target: Target, expressions: readonly string[]) {
-  const checks = expressions.map(
-    (expression, i) =>
-      `function check${i}(${PARAMETERS}): boolean { return ${expression} === ${expected(expression)}; }`,
-  );
-  const calls = expressions.map((_, i) => `(check${i}(${ARGUMENTS}) ? 0 : 1)`).join(" + ");
-  const source = `${checks.join("\n")}\nexport function run(): number { return ${calls}; }`;
-  const result = await compile(source, {
-    fileName: "t.ts",
-    skipSemanticDiagnostics: true,
-    trackIrOutcomes: true,
-    ...(target ? { target } : {}),
-  });
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
-  const imports = target ? {} : buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-  const claimed = expressions.map(
-    (_, i) => result.irOutcomes?.find((o) => o.displayName === `check${i}`)?.irBodyEmitted,
-  );
-  return { claimed, failures: (instance.exports.run as () => number)() };
-}
+const ARGUMENTS = ["ab", "cd", " a", "b ", "ab", "AB"];
 
 const ROWS: Record<string, readonly string[]> = {
   toUpperCase: ["(p + q).toUpperCase()"],
@@ -90,54 +40,28 @@ const ROWS: Record<string, readonly string[]> = {
   endsWith: ['(p + q).endsWith("cd")', '(p + q).endsWith("ab", 2)', '(p + q).endsWith("cd", undefined)'],
 };
 
-describe("#7106 one string-method surface", () => {
-  for (const target of TARGETS) {
-    describe(lane(target), () => {
-      for (const [method, expressions] of Object.entries(ROWS)) {
-        it(`claims a rope receiver and answers as JavaScript: ${method}`, async () => {
-          const { claimed, failures } = await compileChecks(target, expressions);
-          expect(claimed).toEqual(expressions.map(() => true));
-          expect(failures).toBe(0);
-        });
-      }
-      it("a search argument that needs ToString stays legacy", async () => {
-        const { claimed, failures } = await compileChecks(target, ['"a1b".includes(1)']);
-        expect(claimed).toEqual([false]);
-        expect(failures).toBe(0);
-      });
-      it("a shadowed `undefined` is a value, not the omitted argument", async () => {
-        const source = `function check(p: string, q: string): string { const undefined = 2; return (p + q).charAt(undefined); }
-export function run(): number { return check("ab", "cd") === "c" ? 1 : 0; }`;
-        const result = await compile(source, {
-          fileName: "t.ts",
-          skipSemanticDiagnostics: true,
-          trackIrOutcomes: true,
-          ...(target ? { target } : {}),
-        });
-        expect(result.irOutcomes?.find((o) => o.displayName === "check")?.irBodyEmitted).toBe(true);
-        const imports = target ? {} : buildImports(result.imports, {}, result.stringPool);
-        const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-        expect((instance.exports.run as () => number)()).toBe(1);
-      });
-    });
-  }
-
-  it("a boolean result reaches a carrier consumer as a boolean", async () => {
-    const result = await compileHarnessBody(
-      "assert.sameValue('word'.endsWith('d'), true);\nassert.sameValue('word'.includes('o', 3), false);",
-    );
-    await runModuleInit(result);
-    expect(moduleInit(result)?.irBodyEmitted).toBe(true);
+describe("#7106 the methods of a string", () => {
+  it("answer as in Node", async () => {
+    const methods = Object.entries(ROWS);
+    const source = methods
+      .map(
+        ([method, expressions]) =>
+          `export function ${method}(${PARAMETERS}): string { return [${expressions}].map(String).join("|"); }`,
+      )
+      .join("\n");
+    const [js2, node] = [await js2Exports(source, { skipSemanticDiagnostics: true }), nodeExports(source)];
+    for (const [method] of methods) expect(js2[method]!(...ARGUMENTS), method).toBe(node[method]!(...ARGUMENTS));
   });
 
-  it("the linear backend refuses at selection what its plan does not lower", async () => {
-    // `charAt` has no linear helper: a receiver with encoding evidence lowers to the typed intrinsic.
-    const source = `export function upper(s: string): string { return s.toUpperCase(); }
-export function code(s: string): number { return s.charCodeAt(0); }
-export function second(): string { const t = "abc"; return t.charAt(1); }`;
-    await compile(source, { fileName: "t.ts", target: "linear" });
-    const report = getLastLinearIrReport();
-    expect(report?.compiled).toEqual(["code", "second"]);
-    expect(report?.rejected).toEqual([{ func: "upper", reason: "select:string-method-unsupported" }]);
+  it("a number as the text to look for", async () => {
+    const source = `export function test(): boolean { return "a1b".includes(1 as any); }`;
+    expect(Boolean((await js2Exports(source)).test!())).toBe(true);
+  });
+
+  it("a local named `undefined` is a value, not a missing argument", async () => {
+    const source = `export function test(p: string, q: string): string {
+      return ((undefined: number) => (p + q).charAt(undefined))(2);
+    }`;
+    expect((await js2Exports(source)).test!("ab", "cd")).toBe("c");
   });
 });

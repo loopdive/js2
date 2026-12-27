@@ -6,18 +6,11 @@
 // write-back.
 
 import { describe, expect, it } from "vitest";
-
-import {
-  AllocSiteRegistry,
-  IrFunctionBuilder,
-  analyzeEscape,
-  irImportFuncRef,
-  irVal,
-  irVec,
-  type IrObjectShape,
-  type IrType,
-  type IrValueId,
-} from "../../src/ir/index.js";
+import { AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
+import { IrFunctionBuilder } from "../../src/ir/builder.js";
+import { analyzeEscape } from "../../src/ir/analysis/escape.js";
+import { irImportFuncRef } from "../../src/ir/callable-bindings.js";
+import { irVal, irVec, type IrObjectShape, type IrType, type IrValueId } from "../../src/ir/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("ir/escape-analysis");
@@ -150,7 +143,6 @@ describe("#747 — escape analysis", () => {
 
   // Each row builds one way an object can leave that the analysis of 2026-05 called `local`.
   const NESTED: IrObjectShape = { fields: [{ name: "o", type: OBJ_TYPE }] };
-  const EXTERNREF: IrType = irVal({ kind: "externref" });
   const cond = (b: IrFunctionBuilder) => b.emitConst({ kind: "bool", value: true }, irVal({ kind: "i32" }));
   it.each<[string, (b: IrFunctionBuilder, o: IrValueId) => IrValueId[], string]>([
     ["a field of a new object", (b, o) => [b.emitObjectNew(NESTED, [o])], "stored"],

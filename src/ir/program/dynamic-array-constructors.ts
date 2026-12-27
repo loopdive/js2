@@ -16,14 +16,14 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { createIndex } from "./dynamic-index-operations.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { emptyArray, setLength } from "./dynamic-array-like.js";
+import { emptyArray, setLength, unlessAppendedAtOnce } from "./dynamic-array-like.js";
 import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { sharedCall } from "./shared-function-family.js";
 import { APPEND_ITERATED_HELPER } from "./to-primitive-variants.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { forEachIterated } from "./dynamic-iterated-values.js";
+import { type AtOnce, forEachIterated } from "./dynamic-iterated-values.js";
 import { namedKey, realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
-import { CARRIER, F64, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, F64, numberConst, sum } from "./dynamic-value-types.js";
 import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 
@@ -116,13 +116,23 @@ export const spreadArrayElements = (b: ObjectStaticBuilders, instr: LiteralCall)
 export function appendIterated(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {
   const [array, index, iterable] = instr.args as [IrValueId, IrValueId, IrValueId];
   const slot = b.slot("array spread index", INDEX);
+  const step = (value: IrValueId): IrInstr[] => {
+    const [current, next] = [b.fresh(), b.fresh()];
+    return [readSlot(slot, current), ...append(b, array, current, value, next), writeSlot(slot, next)];
+  };
+  const atOnce: AtOnce = (source, end, steps) => {
+    const [from, next] = [b.fresh(), b.fresh()];
+    return [
+      numberConst(0, from),
+      ...unlessAppendedAtOnce(b, { source, from, to: end, target: array, at: index }, steps, [
+        sum(index, end, next),
+        writeSlot(slot, next),
+      ]),
+    ];
+  };
   return [
     writeSlot(slot, index),
-    ...forEachIterated(b, instr, iterable, "array spread", (value) => {
-      const current = b.fresh(),
-        next = b.fresh();
-      return [readSlot(slot, current), ...append(b, array, current, value, next), writeSlot(slot, next)];
-    }),
+    ...forEachIterated(b, instr, iterable, "array spread", step, atOnce),
     readSlot(slot, instr.result!),
   ];
 }

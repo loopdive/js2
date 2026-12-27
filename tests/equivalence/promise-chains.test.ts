@@ -1,29 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm, evaluateAsJs } from "./standalone-helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
-/**
- * Promise/async tests for equivalence.
- *
- * The js2wasm compiler compiles async functions synchronously:
- * - `await` is identity (pass-through)
- * - async functions return their value directly, not wrapped in a Promise
- * - Promise.resolve/reject are not runtime JS promises in Wasm
- *
- * So these tests verify the synchronous async compilation pattern matches
- * the expected numeric results, comparing Wasm output vs JS evaluation.
- */
+/** What async functions resolve to, asked through an exported async function. */
 describe("Promise / async equivalence", () => {
   it("async function returning literal", async () => {
     const src = `
       async function getValue(): Promise<number> { return 42; }
-      export function main(): number {
-        return getValue() as any as number;
+      export async function main(): Promise<number> {
+        return await getValue();
       }
     `;
     const wasm = await compileToWasm(src);
-    // In JS, getValue() returns a Promise, but main() casts it
-    // In Wasm, async is synchronous so getValue() returns 42 directly
-    expect(wasm.main()).toBe(42);
+    await expect(wasm.main()).resolves.toBe(42);
   });
 
   it("async function with parameters", async () => {
@@ -31,12 +19,12 @@ describe("Promise / async equivalence", () => {
       async function add(a: number, b: number): Promise<number> {
         return a + b;
       }
-      export function main(): number {
-        return add(17, 25) as any as number;
+      export async function main(): Promise<number> {
+        return await add(17, 25);
       }
     `;
     const wasm = await compileToWasm(src);
-    expect(wasm.main()).toBe(42);
+    await expect(wasm.main()).resolves.toBe(42);
   });
 
   it("await of a suspending call resolves through a real Promise (#1796 CPS)", async () => {
@@ -88,25 +76,25 @@ describe("Promise / async equivalence", () => {
         if (x > hi) return hi;
         return x;
       }
-      export function test1(): number { return clamp(5, 0, 10) as any as number; }
-      export function test2(): number { return clamp(-3, 0, 10) as any as number; }
-      export function test3(): number { return clamp(15, 0, 10) as any as number; }
+      export async function test1(): Promise<number> { return await clamp(5, 0, 10); }
+      export async function test2(): Promise<number> { return await clamp(-3, 0, 10); }
+      export async function test3(): Promise<number> { return await clamp(15, 0, 10); }
     `;
     const wasm = await compileToWasm(src);
-    expect(wasm.test1()).toBe(5);
-    expect(wasm.test2()).toBe(0);
-    expect(wasm.test3()).toBe(10);
+    await expect(wasm.test1()).resolves.toBe(5);
+    await expect(wasm.test2()).resolves.toBe(0);
+    await expect(wasm.test3()).resolves.toBe(10);
   });
 
   it("async arrow function", async () => {
     const src = `
       const double = async (x: number): Promise<number> => x * 2;
-      export function main(): number {
-        return double(21) as any as number;
+      export async function main(): Promise<number> {
+        return await double(21);
       }
     `;
     const wasm = await compileToWasm(src);
-    expect(wasm.main()).toBe(42);
+    await expect(wasm.main()).resolves.toBe(42);
   });
 
   it("nested async calls resolve through a real Promise (#1796 CPS)", async () => {
@@ -138,11 +126,11 @@ describe("Promise / async equivalence", () => {
         }
         return total;
       }
-      export function main(): number {
-        return sumTo(10) as any as number;
+      export async function main(): Promise<number> {
+        return await sumTo(10);
       }
     `;
     const wasm = await compileToWasm(src);
-    expect(wasm.main()).toBe(55);
+    await expect(wasm.main()).resolves.toBe(55);
   });
 });

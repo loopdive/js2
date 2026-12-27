@@ -287,17 +287,20 @@ describe("#6712 exact manifest helper", () => {
     }
   });
 
-  it("keeps the legacy category walk unchanged while an explicit manifest adds Intl", () => {
+  it("walks every category, and an explicit manifest alone", () => {
     const fixture = makeCorpusFixture();
     try {
       for (const key of selectionEnv) unsetSelectionEnv(key);
       const defaultSelection = runner.discoverTest262TestFiles({ test262Root: fixture.corpusRoot });
-      expect(defaultSelection.map((entry) => entry.relPath)).toEqual([
+      expect(defaultSelection.map((entry) => entry.relPath).sort()).toEqual([
+        "test/annexB/language/function-code/function-redeclaration-block.js",
+        "test/intl402/Locale/escape.js",
+        "test/intl402/Locale/ordinary.js",
         "test/language/expressions/ordinary.js",
         "test/language/import/import-defer/deferred.js",
         "test/language/module-code/namespace/self.js",
         "test/language/module-code/namespace/with-fixture.js",
-        "test/annexB/language/function-code/function-redeclaration-block.js",
+        "test/staging/proposal.js",
       ]);
 
       process.env.TEST262_EXACT_MANIFEST_FILE = fixture.manifest;
@@ -539,7 +542,7 @@ describe("#6712 completeness and wrapper wiring", () => {
   it("executable wrapper preflight rejects ambiguous or missing exact inputs before it acquires a run lock", () => {
     const baseEnv = {
       ...process.env,
-      TEST262_TARGET: "gc",
+      TEST262_TARGET: "standalone",
       TEST262_PATH_FILTER: "",
       TEST262_PATH_FILTER_FILE: "",
     };

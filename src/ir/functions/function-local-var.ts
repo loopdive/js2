@@ -3,17 +3,9 @@
 // #3783 — proof for the function-local `var` subset that the IR can represent
 // with its existing lexical local/slot model.
 
-import { isNonReferenceName } from "../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { opensVarScope, parametersOf } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-
-function nodeIsWithin(node: ts.Node, region: ts.Node): boolean {
-  for (let current: ts.Node | undefined = node; current; current = current.parent) {
-    if (current === region) return true;
-  }
-  return false;
-}
 
 function addBindingNames(name: ts.BindingName, counts: Map<string, number>): void {
   if (ts.isIdentifier(name)) {
@@ -94,78 +86,4 @@ export function isRepeatedVarBinding(declaration: ts.VariableDeclaration, name: 
     cache.set(owner, names);
   }
   return names.has(name);
-}
-
-/**
- * Certify the narrow `var` subset whose observable scope is already
- * representable by IR locals.
- *
- * A plain declaration is modeled in its enclosing block; a C-style for-head
- * is modeled in the ForStatement. Every reference must follow the initializer
- * and remain inside that region. Duplicate bindings and nested-function
- * captures are refused, which excludes hoisting/redeclaration behavior instead
- * of approximating it.
- */
-export function collectIrSafeVarDeclarationLists(
-  fn: ts.FunctionLikeDeclaration,
-  parameterNames: ReadonlySet<string>,
-): ReadonlySet<ts.VariableDeclarationList> {
-  if (!fn.body || !ts.isBlock(fn.body)) return new Set();
-  const body = fn.body;
-  const { bindingCounts, varDeclarations, containsForOf } = collectBindings(body, parameterNames);
-  // A `for...of` over a generator that is later withdrawn for ABI parity can
-  // leave its newly claimed caller without a compatible IR element carrier.
-  // Keep that cross-unit interaction outside this first `var` slice; ordinary
-  // C-style loops and `for...in` remain eligible.
-  if (containsForOf) return new Set();
-
-  const safeDeclarations = new Set<ts.VariableDeclaration>();
-  for (const declaration of varDeclarations) {
-    if (!ts.isIdentifier(declaration.name)) continue;
-    // (#7106 Stage 4) An uninitialized `var x;` statement (assert.throws'
-    // `var expectedName, actualName;`) is held to the same reference rules;
-    // a for-head `var` without an initializer stays out.
-    if (!declaration.initializer && !ts.isVariableStatement(declaration.parent.parent)) continue;
-    const name = declaration.name.text;
-    if (bindingCounts.get(name) !== 1) continue;
-
-    const list = declaration.parent;
-    if (!ts.isVariableDeclarationList(list)) continue;
-    const owner = list.parent;
-    const region =
-      ts.isForStatement(owner) && owner.initializer === list
-        ? owner
-        : ts.isVariableStatement(owner) && ts.isBlock(owner.parent)
-          ? owner.parent
-          : undefined;
-    if (!region) continue;
-
-    let safe = true;
-    const scanReferences = (node: ts.Node, insideNestedFunction = false): void => {
-      if (!safe) return;
-      const nested = insideNestedFunction || (node !== body && opensVarScope(node));
-      if (ts.isIdentifier(node) && node.text === name && !isNonReferenceName(node)) {
-        if (nested || node.getStart() < declaration.end || !nodeIsWithin(node, region)) {
-          safe = false;
-          return;
-        }
-      }
-      forEachChild(node, (child) => scanReferences(child, nested));
-    };
-    scanReferences(body);
-    if (safe) safeDeclarations.add(declaration);
-  }
-
-  const safeLists = new Set<ts.VariableDeclarationList>();
-  for (const declaration of varDeclarations) {
-    const list = declaration.parent;
-    if (
-      ts.isVariableDeclarationList(list) &&
-      list.declarations.length > 0 &&
-      list.declarations.every((candidate) => safeDeclarations.has(candidate))
-    ) {
-      safeLists.add(list);
-    }
-  }
-  return safeLists;
 }

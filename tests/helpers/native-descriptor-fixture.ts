@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { createEmptyModule } from "../../src/ir/types.js";
-import { emitBinary } from "../../src/emit/binary.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
-import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
+import type { ValType } from "../../src/wasm/model/instructions.js";
 import { prepareWholeIrProgram } from "../../src/ir/prepared-program/program-preparation.js";
 import { encodePreparedIrProgram, decodePreparedIrProgram } from "../../src/ir/prepared-program/program-codec.js";
 import { sourceInput } from "./typed-program-fixtures.js";
-import { fillBigIntOperands, reserveBigIntOperands, type BigIntOperand } from "./native-bigint-carrier-fixture.js";
+import { type BigIntOperand } from "./native-bigint-carrier-fixture.js";
 import { deriveNativeObjectAccessRequirements } from "../../src/ir/program/native-object-access-requirements.js";
 import { deriveNativeValueResourcePlan } from "../../src/ir/program/native-value-resources.js";
 import {
@@ -25,7 +24,6 @@ import {
 import {
   reserveNativeStringLiteralResources,
   fillNativeStringLiteralResources,
-  requireNativeStringLiteral,
 } from "../../src/backend/wasmgc/resources/native-string-literals.js";
 import {
   reserveNativeStringFlattenResources,
@@ -67,7 +65,6 @@ import {
   fillNativeErrorResources,
 } from "../../src/backend/wasmgc/resources/native-errors.js";
 import { reserveNativeClosureResources } from "../../src/backend/wasmgc/resources/native-closures.js";
-import { buildBuiltinClosureValueInstrs } from "../../src/runtime/wasmgc/values/closure-layouts.js";
 import {
   NATIVE_OBJECT_DESCRIPTOR_LITERALS,
   declareNativeObjectDescriptorResources,
@@ -274,121 +271,4 @@ export interface DescriptorRuntime extends Record<BigIntOperand, () => object> {
   closure(): object;
   closureValue(value: unknown): number;
   exception: WebAssembly.Tag;
-}
-/** Execute genuine installed resources; observer wrappers grant no consumer/source acceptance. */
-export function descriptorRuntime(offset = false): DescriptorRuntime {
-  const f = descriptorFixture(offset),
-    { tx } = f;
-  const bigintOperands = reserveBigIntOperands(tx);
-  const signatures: Record<string, { params: ValType[]; results: ValType[] }> = {
-    key: { params: [], results: [ext] },
-    other: { params: [], results: [ext] },
-    missing: { params: [], results: [ext] },
-    undefinedValue: { params: [], results: [ext] },
-    boxBoolean: { params: [i32], results: [ext] },
-    entry: { params: [ext, ext], results: [i32, ext, ext, ext] },
-    has: { params: [ext, ext], results: [i32] },
-    objectFlags: { params: [ext, i32], results: [] },
-    closure: { params: [], results: [ext] },
-    closureValue: { params: [ext], results: [f64] },
-  };
-  const observers = Object.fromEntries(
-    Object.entries(signatures).map(([name, signature]) => [
-      name,
-      tx.reserveFunction("observer:" + name, name, signature),
-    ]),
-  );
-  const getter = f.closures.signatures[0]!.binding;
-  const lifted = tx.reserveFunction("observer:lifted", "lifted", {
-    params: [{ kind: "ref", typeIdx: f.closures.root.typeIndex }],
-    results: [f64],
-  });
-  completeDescriptorFixture(f);
-  fillBigIntOperands(tx, f.bigints, bigintOperands);
-  tx.fillFunction(lifted, { locals: [], body: [{ op: "f64.const", value: 7 }] });
-  tx.declareFunctionReference(lifted);
-  const fill = (name: string, body: Instr[]) => tx.fillFunction(observers[name]!, { locals: [], body });
-  for (const [role, text] of [
-    ["key", "value"],
-    ["other", "other"],
-    ["missing", "missing"],
-  ] as const) {
-    const ref = requireNativeStringLiteral(tx, f.strings, text);
-    fill(role, [
-      ref.kind === "global"
-        ? { op: "global.get", index: tx.physicalIndex(ref.global) }
-        : { op: "call", funcIdx: ref.function.handle },
-      { op: "extern.convert_any" },
-    ]);
-  }
-  fill("undefinedValue", [
-    { op: "global.get", index: tx.physicalIndex(f.values.globals.undefined) },
-    { op: "extern.convert_any" },
-  ]);
-  fill("boxBoolean", [
-    { op: "local.get", index: 0 },
-    { op: "struct.new", typeIdx: f.values.types.boxedBoolean.typeIndex },
-    { op: "extern.convert_any" },
-  ]);
-  const object = (): Instr[] => [
-    { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: f.layouts.object.typeIndex },
-  ];
-  const entry = (): Instr[] => [
-    ...object(),
-    { op: "local.get", index: 1 },
-    { op: "call", funcIdx: f.lookup.findOwn.handle },
-    { op: "ref.as_non_null" },
-  ];
-  fill(
-    "entry",
-    [2, 1, 4, 5].flatMap((fieldIdx): Instr[] => [
-      ...entry(),
-      { op: "struct.get", typeIdx: f.layouts.propEntry.typeIndex, fieldIdx },
-      ...(fieldIdx === 2 ? [] : [{ op: "extern.convert_any" } as Instr]),
-    ]),
-  );
-  fill("has", [...object(), { op: "local.get", index: 1 }, { op: "call", funcIdx: f.lookup.has.handle }]);
-  fill("objectFlags", [
-    ...object(),
-    { op: "local.get", index: 1 },
-    { op: "struct.set", typeIdx: f.layouts.object.typeIndex, fieldIdx: 4 },
-  ]);
-  fill("closure", [
-    ...buildBuiltinClosureValueInstrs(getter.type.typeIndex, lifted.handle, 0, false),
-    { op: "extern.convert_any" },
-  ]);
-  const closure = (): Instr[] => [
-    { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: f.closures.root.typeIndex },
-  ];
-  fill("closureValue", [
-    ...closure(),
-    ...closure(),
-    { op: "struct.get", typeIdx: f.closures.root.typeIndex, fieldIdx: 0 },
-    { op: "ref.cast", typeIdx: getter.liftedFuncTypeIndex },
-    { op: "call_ref", typeIdx: getter.liftedFuncTypeIndex },
-  ]);
-  const exports = {
-    ...observers,
-    ...bigintOperands,
-    ...f.pack,
-    create: f.storage.createNull,
-    createDefault: f.storage.createDefault,
-    boxNumber: f.values.functions.boxNumber,
-    unboxNumber: f.values.functions.unboxNumber,
-    boxBigInt: f.bigints.box,
-    readBigInt: f.bigints.read,
-    isBigInt: f.bigints.isBigInt,
-    sameValue: f.sameValue.sameValue,
-    exception: f.exception,
-  };
-  for (const [name, token] of Object.entries(exports)) tx.defineExport("export:" + name, name, token);
-  tx.seal();
-  const module = new WebAssembly.Module(emitBinary(f.module) as BufferSource);
-  if (WebAssembly.Module.imports(module).length)
-    throw Error("descriptor resource execution unexpectedly imports providers");
-  return new WebAssembly.Instance(module).exports as unknown as DescriptorRuntime;
 }

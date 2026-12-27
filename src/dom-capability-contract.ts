@@ -161,8 +161,6 @@ export const DOM_STRING_CHAR_PHYSICAL_BASE = "$dc";
 /** Optional exact arity-zero dispatcher published only for DOM interaction. */
 export const DOM_CALLBACK_DISPATCH_EXPORT = "__\0js2_dom_callback_dispatch";
 export const DOM_CALLBACK_DISPATCH_PHYSICAL_BASE = "$dd";
-/** Private trailing carrier field whose singleton value authenticates DOM callbacks. */
-export const DOM_CALLBACK_AUTHORITY_FIELD = "$domCallbackAuthority";
 export const DOM_STRING_MANIFEST_EXPORT = "__\0js2_dom_string_manifest";
 export const DOM_STRING_MANIFEST_PHYSICAL_BASE = "$dx";
 export const DOM_STRING_MARKER_EXPORT = "__\0js2_dom_string_marker";

@@ -51,7 +51,6 @@ async function runStandaloneLane(result, durationMs) {
     validates: true,
     durationMs,
     binaryBytes: result.binary.length,
-    linkPlan: result.linkPlan ?? null,
     errors: [],
     target: "standalone",
   };
@@ -142,7 +141,6 @@ async function main() {
         durationMs,
         binaryBytes: 0,
         errors: result.errors ?? [],
-        linkPlan: result.linkPlan ?? null,
       },
       wasm: null,
     });
@@ -158,7 +156,6 @@ async function main() {
         validates: false,
         durationMs,
         binaryBytes: result.binary.length,
-        linkPlan: result.linkPlan ?? null,
         errors: [],
         validationError: errorText(error),
       },

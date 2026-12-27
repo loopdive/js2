@@ -8,14 +8,14 @@
 // is a row, never an omission.
 //
 //   pnpm run benchmark:octane:fetch
-//   pnpm run benchmark:octane [-- --only richards,deltablue] [--lanes node,gc]
+//   pnpm run benchmark:octane [-- --only richards,deltablue] [--lanes node,ir]
 //                             [--reps N] [--timeout SEC] [--run-timeout SEC]
 //                             [--out path] [--tamper]
 //
 // --reps     fixed reps for every lane (default: calibrated on node so one
 //            octane_run(reps) call takes ≥ 50 ms, then the SAME reps on all lanes)
 // --timeout      compile + instantiate budget per row, seconds (default 900 —
-//                box2d standalone compiles for ~4.5 min on a loaded 4-vCPU box)
+//                mandreel compiles for minutes)
 // --run-timeout  budget for the measured run once the worker reports READY
 //                (default 180; a lane that cannot finish node-calibrated reps
 //                in that time is a `skipped: timeout (run)` row, with its
@@ -34,8 +34,7 @@ import { READY_MARKER, ROW_MARKER, SAMPLES } from "./common.mjs";
 import { ensureOctaneSources, MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ALL_LANES = ["node", "gc", "standalone", "ir", "linear", "porffor"];
-const JS2_LANES = new Set(["gc", "standalone", "ir", "linear"]);
+const ALL_LANES = ["node", "ir", "porffor"];
 
 function parseArgs(argv) {
   const get = (name) => {
@@ -62,8 +61,8 @@ function parseArgs(argv) {
 
 /** Spawn one worker; resolve to its row (or a synthesized failure row). */
 function runWorker(bench, lane, opts, reps) {
-  const script = JS2_LANES.has(lane) ? "worker-js2.mjs" : `worker-${lane}.mjs`;
-  const nodeArgs = JS2_LANES.has(lane) ? ["--max-old-space-size=8192", "--import", "tsx"] : [];
+  const script = lane === "ir" ? "worker-js2.mjs" : `worker-${lane}.mjs`;
+  const nodeArgs = lane === "ir" ? ["--max-old-space-size=8192", "--import", "tsx"] : [];
   const workerArgs = ["--bench", bench, "--lane", lane, "--reps", reps == null ? "auto" : String(reps)];
   if (opts.tamper) workerArgs.push("--tamper");
   const t0 = Date.now();
@@ -247,9 +246,7 @@ const report = {
   machine: machineInfo(),
   lanes: {
     node: { engine: `node ${process.version}`, how: "driver as a plain script in a fresh node process" },
-    gc: { js2: pkg.version, options: "compile(src, { allowJs, skipSemanticDiagnostics, validate:false })" },
-    standalone: { js2: pkg.version, options: "+ target: standalone (zero imports asserted)" },
-    linear: { js2: pkg.version, options: "+ target: linear" },
+    ir: { js2: pkg.version, options: "target: standalone (zero imports asserted)" },
     porffor: porfforAvailable
       ? { available: true, dir: porfforDir }
       : { available: false, reason: `porffor not installed (no ${join(porfforDir, "porf")})` },
@@ -268,7 +265,7 @@ const report = {
       "N=5 timed calls instead of one window",
       "multi-benchmark suites (crypto, earley-boyer) score from the arithmetic mean µs over both parts, Octane uses the geomean",
       "latency sub-scores (splay) not measured",
-      "js2 lanes are timed from the host around the exported call",
+      "the js2 lane is timed from the host around the exported call",
     ],
     timeoutSec: opts.timeoutSec,
     runTimeoutSec: opts.runTimeoutSec,

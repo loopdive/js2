@@ -1,24 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import {
   asBlockId,
   asValueId,
-  createDerivedIrUnitId,
-  irImportFuncRef,
-  irIntrinsicFuncRef,
-  irRuntimeFuncRef,
-  irSupportFuncRef,
-  irUnitFuncRef,
   irVal,
   type IrFuncRef,
   type IrFunction,
   type IrInstr,
   type IrType,
-  type IrUnitId,
   type IrValueId,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { createDerivedIrUnitId, type IrUnitId } from "../src/ir/identity.js";
+import {
+  irImportFuncRef,
+  irIntrinsicFuncRef,
+  irRuntimeFuncRef,
+  irSupportFuncRef,
+  irUnitFuncRef,
+} from "../src/ir/callable-bindings.js";
 import { monomorphize } from "../src/ir/passes/monomorphize.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
