@@ -62,7 +62,7 @@ ignored.
 
 ## Result
 
-- About 15,300 lines of `src` less, and about 5,000 lines of tests that only tested them.
+- About 15,300 lines of `src` less, and about 6,000 lines of tests that only tested them.
 - A program's bytes do not change: `scripts/prepared-byte-identity.mts` gives the same for all proving programs.
 - A Boolean that a module answers is `true` for 1 and `false` for 0. The check for any other number is gone, because no
   module can answer one.
