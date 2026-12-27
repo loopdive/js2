@@ -2,6 +2,7 @@
 /** Values of a known type as objects and back. A number or a text is copied, so it is another object each time. */
 import type { IrValueId } from "../../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "../body.js";
+import { isInstance } from "../classes.js";
 import { PythonCompileError, refuse } from "../diagnostics.js";
 import { isOptional, isOptionalValue, mapped } from "../optionals.js";
 import type { Node } from "../syntax.js";
@@ -34,7 +35,7 @@ const isCopied = (type: ValueType): boolean =>
 
 /** The value as an object. */
 export function boxed(body: PythonBody, value: PythonValue, at: Node): PythonValue {
-  const { type, source } = value;
+  const { type, source, place } = value;
   const objects =
     (isInt(type) ? body.runtime : body.objects) ?? refuse("an object in a generator is not supported yet", at);
   if (type === OBJECT) return value;
@@ -45,6 +46,7 @@ export function boxed(body: PythonBody, value: PythonValue, at: Node): PythonVal
   const { knowledge } = objects;
   if (isAny(type) && knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;
   // A copy would not see what changes the original, so what holds it has to hold an object from the start.
+  if (place && !isInstance(type)) return knowledge.openTypes(place, 1)![0]!.decide(OBJECT);
   const isNew =
     source?.kind === "name"
       ? body.holdObject(source.name)

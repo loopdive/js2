@@ -16,6 +16,7 @@ import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } fr
 import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
+import { callSpecial } from "./special-methods.js";
 import type { ComparisonOperator, Expression, Node, OrderComparison } from "./syntax.js";
 import { boxed, requireIdentity } from "./objects/conversions.js";
 import { comparedExactly, isNumber } from "./objects/integers.js";
@@ -254,7 +255,7 @@ function ordered(
   const [asked, other] = operator === "<" ? [left, right] : [right, left];
   if (!isPresent(body, asked))
     body.rarely(body.builder.emitRefIsNull(asked.id), () => raiseNoOrder(body, operator, left, right, at));
-  return body.call(method, [present(body, asked), other], at)!.id;
+  return callSpecial(body, method, [present(body, asked), other], at).id;
 }
 
 /** Raise what Python raises for `left operator right` between values without an order. */

@@ -358,6 +358,11 @@ empty literal needs a declaration, nor in a union or with None: a `list[int | No
 garbage collector tells nobody when a container dies, so the integers beyond 2^53 − 1 in it are never freed. One whose
 place in a list another value takes is.
 
+All instances of a class have one layout, so a parameter of `__init__` and a field without a declared type have one type for the whole
+program ([#10177](../../../plan/issues/10177-python-classes-without-types.md)): the one that all values have in common that come to this
+place (`places.ts`), such as `int | None`. If nothing but an object can be all of them, or if an operation needs one, the
+field holds an object. What a field holds is released when another value takes its place, but not when the instance dies.
+
 What is still not proven is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
 [ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a variable that gets values of two types,
 a parameter that gets such a value or whose function has too many versions, a dictionary of mixed values, and what any operation on those gives. CPython's C code does the
@@ -380,13 +385,13 @@ functions of Python's library keep one version for each combination of types and
 | `prelude.ts` | texts and errors on their way across, in Python |
 | `library.ts` | what a program takes from `third_party/cpython/objects.wasm`, or from `integers.wasm` if it has integers and no other objects ([#10166](../../../plan/issues/10166-python-small-integer-library.md)) |
 
-Not supported yet: objects in fields, in generators, in lists with a declared type and as arguments of the library's
+Not supported yet: objects in generators, in lists with a declared type and as arguments of the library's
 functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
 two underscores in front, `hash`, the linear backend.
 
 The module's own code and functions with all their types keep the bound of `int`. In a version of a function, what
 operators, `sum()`, `int()` and `round()` give can have any length, and so can the variables that nobody declared and what
-containers hold. Bounded are fields, what `range()` counts, `math.floor()` and the arguments of the library's other functions:
+containers and fields without a declared type hold. Bounded are what `range()` counts, `math.floor()` and the arguments of the library's other functions:
 beyond the bound they raise `OverflowError`.
 
 Where it differs from CPython:

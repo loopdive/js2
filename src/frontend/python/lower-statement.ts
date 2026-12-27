@@ -34,7 +34,17 @@ import type {
   Statement,
   StatementOf,
 } from "./syntax.js";
-import { isForeignField, isPattern, objectTargetOf, store, type Target, targetOf, targetType } from "./targets.js";
+import { expectedFor } from "./places.js";
+import {
+  isForeignField,
+  isPattern,
+  objectTargetOf,
+  openField,
+  store,
+  type Target,
+  targetOf,
+  targetType,
+} from "./targets.js";
 import { INTEGER, isList, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
 import { resultTypes, UNFINISHED } from "./versions.js";
@@ -326,6 +336,8 @@ function valueFor(body: PythonBody, target: Expression, value: Expression): Pyth
   const known = targetType(body, target);
   if (target.kind === "name" && (body.canChangeType(target.name) || (body.objects && body.isInferred(target.name))))
     return lowerExpression(body, value, known);
+  const open = openField(body, target);
+  if (open) return lowerExpression(body, value, expectedFor(body, value, open.type));
   if (!known) return lowerExpression(body, value);
   return typedOr(
     body,

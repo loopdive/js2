@@ -9,12 +9,13 @@ import { canBeTooLong, combined } from "./bits.js";
 import type { Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, type LibraryModule, print } from "./builtins.js";
 import { isInstance, methodName } from "./classes.js";
+import { commonType } from "./common-types.js";
 import { comparison } from "./comparisons.js";
 import { comprehension, isGenerator } from "./comprehensions.js";
 import { indexed, indexType, joined, sliced, truth } from "./containers.js";
 import { textConstant, truthConstant } from "./constants.js";
 import { isListValue, newList } from "./lists.js";
-import { commonType, isLiteral, lowerDict, lowerList, MAX_ELEMENTS, typeOfOther, typeWithin } from "./literals.js";
+import { isLiteral, lowerDict, lowerList, MAX_ELEMENTS, typeOfOther, typeWithin } from "./literals.js";
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, callInstance, decided } from "./generic.js";
@@ -65,6 +66,7 @@ import {
   type ExpressionOf,
   type Node,
 } from "./syntax.js";
+import { expectedFor, placed } from "./places.js";
 import { textOf } from "./texts.js";
 import { match } from "./open-types.js";
 import { nameOfType } from "./type-names.js";
@@ -403,7 +405,7 @@ function chosen(
   };
   const then = arm(whenTrue);
   const otherwise = arm(() => whenFalse(then.value.type));
-  const type = commonType(body, [then.value.type, otherwise.value.type], false)!;
+  const type = commonType(body.module, [then.value.type, otherwise.value.type], false)!;
   const [ifTrue, ifFalse] = [then, otherwise].map(({ value, instructions }): Arm => {
     if (value.type === type) return { value, instructions };
     const held = arm(() => adapted(body, value, type));
@@ -556,8 +558,12 @@ function argumentsOf(
 ): readonly PythonValue[] {
   const wanted = definition.parameters.slice(given);
   return boundArguments(name, wanted, at, (value, index) => {
-    const what = `the argument '${wanted[index]!.name}' of ${name}()`;
-    return lowerAs(body, value, parameters[given + index]!, what, !!definition.foreign);
+    const type = parameters[given + index]!;
+    const parameter = wanted[index]!;
+    // An `__init__` without types: any other function has versions for them.
+    if (!parameter.annotation)
+      return placed(body, lowerExpression(body, value, expectedFor(body, value, type)), type, parameter);
+    return lowerAs(body, value, type, `the argument '${parameter.name}' of ${name}()`, !!definition.foreign);
   });
 }
 

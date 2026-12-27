@@ -12,10 +12,12 @@ import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
 import { isInteger, textOfInteger } from "./objects/integers.js";
+import { isOpen } from "./open-types.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { eachArm, isUnionValue } from "./unions.js";
 import { askDict, isDictValue, isView } from "./dictionaries.js";
 import { askSet, isSetValue } from "./sets.js";
+import { callSpecial } from "./special-methods.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { isList, type ScalarType, STRING, type ValueType, partsOf } from "./types.js";
@@ -41,6 +43,7 @@ function textBy(methods: readonly string[], body: PythonBody, value: PythonValue
   if (isDictValue(value)) return askDict(body, "_text", [value], at).id;
   if (isSetValue(value)) return askSet(body, "_text", [value], at).id;
   if (isView(type)) return refuse(`the text of a ${type} is not supported`, at);
+  if (isOpen(type)) return refuse("nothing tells the type of this value yet", at);
   if (isIterator(type)) return refuse("the text of an iterator is its address, no text to rely on", at);
   if (!isList(type)) return SCALAR_TEXTS[type as ScalarType](body, value);
   requireText(body, type.element, at);
@@ -83,7 +86,7 @@ function textMethod(type: InstanceType, names: readonly string[], at: Node): Pyt
 }
 
 function instanceText(body: PythonBody, value: InstanceValue, method: PythonFunction, at: Node): IrValueId {
-  const text = (): IrValueId => body.call(method, [present(body, value)], at)!.id;
+  const text = (): IrValueId => callSpecial(body, method, [present(body, value)], at).id;
   const none = (): IrValueId => body.builder.emitStringConst("None");
   return isPresent(body, value) ? text() : body.choose("str", isNotNone(body, value), text, none).id;
 }

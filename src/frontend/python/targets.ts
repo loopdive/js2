@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What an assignment can write: a variable, an element of a list, a field of an instance. */
 import type { PythonBody, PythonValue } from "./body.js";
-import { isInstance } from "./classes.js";
+import { type InstanceType, isInstance } from "./classes.js";
 import { isDict } from "./dictionaries.js";
 import { indexed, indexType, storeElement, unpacked } from "./containers.js";
 import { refuse } from "./diagnostics.js";
@@ -10,8 +10,9 @@ import { boxed } from "./objects/conversions.js";
 import { typedOr } from "./objects/fallback.js";
 import { shortInteger } from "./objects/integers.js";
 import { item, setItem, unpacked as partsOfObject } from "./objects/operations.js";
+import { foundAt, hasOpenPlaces, placed } from "./places.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
-import { isList, OBJECT, shortType, type ValueType } from "./types.js";
+import { isList, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
 
 /** A target whose parts are evaluated. */
@@ -44,7 +45,11 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
           read: () => body.value(target),
           write: (value) => {
             const { initialization, self } = own;
-            if (!initialization.type.knows(name)) initialization.type.defineField(name, shortType(value.type), target);
+            const { type } = initialization;
+            if (!type.knows(name)) {
+              if (!hasOpenPlaces(type.module)) type.defineField(name, value.type, target);
+              else type.defineOpenField(name, foundAt(type.module, target) ?? value.type, target);
+            }
             storeField(body, self, name, value, target);
             body.bind(initialization.keyOf(name));
           },
@@ -69,9 +74,25 @@ export function objectTargetOf(body: PythonBody, target: Expression): Target {
 }
 
 function storeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Expression): void {
-  const type = isInstance(object.type) ? object.type.field(name) : undefined;
-  const short = type === "int" ? shortInteger(body, value) : value;
-  writeField(body, object, name, type ? adapted(body, short, type) : value, at);
+  writeField(body, object, name, fieldValue(body, object.type, name, value), at);
+}
+
+function fieldValue(body: PythonBody, owner: ValueType, name: string, value: PythonValue): PythonValue {
+  const type = isInstance(owner) ? owner.field(name) : undefined;
+  if (!type) return value;
+  const place = (owner as InstanceType).placeOf(name);
+  if (place) return placed(body, value, type, place);
+  return adapted(body, type === "int" ? shortInteger(body, value) : value, type);
+}
+
+/** What a field can hold that the program does not declare; undefined for another target. */
+export function openField(body: PythonBody, target: Expression): { readonly type: ValueType | undefined } | undefined {
+  if (target.kind !== "attribute" || !hasOpenPlaces(body.module)) return undefined;
+  const { initialization } = body.unfinished(target.object) ?? {};
+  if (initialization && !initialization.type.knows(target.name)) return { type: foundAt(body.module, target) };
+  const owner = targetType(body, target.object);
+  const isOpen = owner && isInstance(owner) && owner.field(target.name) && owner.placeOf(target.name);
+  return isOpen ? { type: owner.field(target.name) } : undefined;
 }
 
 /** The type of what `target` holds, without evaluating it; undefined if that is not known yet. */

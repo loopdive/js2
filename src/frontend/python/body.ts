@@ -50,6 +50,8 @@ export interface PythonValue {
   readonly literal?: number | string;
   /** What it is the value of, in a program that can have objects. */
   readonly source?: Expression;
+  /** The place of an instance (`places.ts`) that it comes from. */
+  readonly place?: Node;
   /** For a value that can be None or of several types: those that it surely is not of. */
   readonly isNot?: readonly string[];
 }
@@ -248,7 +250,11 @@ export class PythonBody {
     if (place.kind === "value") return place.value;
     const { type } = place;
     if (place.kind === "slot") return this.readSlot(type, place.slot);
-    const id = this.builder.emitGlobalGet(place.ref, sharedStorage(type));
+    return this.shared(type, this.builder.emitGlobalGet(place.ref, sharedStorage(type)));
+  }
+
+  /** The value `id` from a place that other code can change. */
+  shared(type: ValueType, id: IrValueId): PythonValue {
     return isCounted(type) ? this.ownership.retained(id, type) : this.fromStorage(type, id);
   }
 
@@ -307,7 +313,7 @@ export class PythonBody {
    */
   intoStorage(value: PythonValue, storage: IrType): IrValueId {
     const { type, id } = value;
-    if (type === INTEGER) return this.ownership.claim(value);
+    if (isCounted(type)) return this.ownership.claim(value);
     if (type === "bool" && asVal(storage)?.kind === "f64") return this.builder.emitUnary("f64.convert_i32_s", id, F64);
     return asVal(storage)?.kind === "externref" ? this.builder.emitCoerceToExternref(id) : id;
   }
