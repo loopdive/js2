@@ -3,7 +3,7 @@ import { appendFileSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const budgetBytes = 18 * 1024 * 1024;
-const files = ["README.md", "LICENSE", "package.json", "jsr.json"];
+const files = ["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "package.json", "jsr.json"];
 const directories = ["dist"];
 
 while (directories.length > 0) {

@@ -63,6 +63,7 @@ describe("release authority and package evidence", () => {
     expect(workflow.match(/id-token: write/g)).toHaveLength(1);
     const preview = job("preview");
     expect(preview).toContain("inputs.dry-run == 'true'");
+    expect(preview).toContain("pnpm run prepublishOnly");
     expect(preview).toContain("npm pack --dry-run");
     for (const name of ["verify-version", "preview", "publish-github-release"]) {
       expect(job(name)).not.toMatch(/id-token: write|permissions: \*registry|npm publish|jsr@.* publish|\*archive/);
@@ -84,7 +85,7 @@ describe("release authority and package evidence", () => {
 
   it("fingerprints published JSR inputs independently of unused files", () => {
     const dir = fixture();
-    for (const file of ["README.md", "LICENSE"]) writeFileSync(join(dir, file), file);
+    for (const file of ["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"]) writeFileSync(join(dir, file), file);
     mkdirSync(join(dir, "dist"));
     const script = fileURLToPath(new URL("../scripts/check-jsr-package-budget.mjs", import.meta.url));
     const summary = join(dir, "summary");
@@ -101,6 +102,9 @@ describe("release authority and package evidence", () => {
     writeFileSync(join(dir, "dist/ignore.map"), "unused");
     expect(digest()).toBe(before);
     writeFileSync(join(dir, "dist/index.js"), "export const v=2");
-    expect(digest()).not.toBe(before);
+    const updated = digest();
+    expect(updated).not.toBe(before);
+    writeFileSync(join(dir, "THIRD_PARTY_NOTICES.md"), "updated notices");
+    expect(digest()).not.toBe(updated);
   });
 });

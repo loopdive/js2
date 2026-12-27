@@ -115,7 +115,7 @@ jobs:
       - name: Preview npm archives
         if: inputs.target != 'jsr'
         run: |
-          pnpm run build
+          pnpm run prepublishOnly
           npm pack --dry-run
           (cd packages/js2wasm && npm pack --dry-run)
       - &jsr-build
