@@ -451,7 +451,7 @@ export class BuiltIns {
   }
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
-    this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at);
+    this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at, path);
   }
 
   /** A typed array does what an array does, where no table has another row for it. */

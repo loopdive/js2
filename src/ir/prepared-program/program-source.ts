@@ -1388,7 +1388,7 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const { sealedFacts, temporaryConstructions } = programObjectFacts(sourceFiles, input, moduleExports);
+    const { sealedFacts, ...unitFacts } = programObjectFacts(sourceFiles, input, moduleExports);
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
@@ -1543,7 +1543,7 @@ function prepareInitializedSources(
       globalByDeclaration,
       postStartupUnits,
       sealed,
-      temporaryConstructions,
+      ...unitFacts,
       moduleInitStatements,
       instantiatingUnit: instantiatingUnit(startup, identity, moduleExports),
       moduleExports,
