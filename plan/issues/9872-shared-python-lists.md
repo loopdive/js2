@@ -94,3 +94,10 @@ statement that it does not know counts as keeping the list.
 
 The demo page is rebuilt with it (`scripts/python-import/build.mts`, 2026-12-26). The µs per warm round on it: 9.0 on both
 backends, 14.4 for TypeScript alone, 5.6 for JavaScript in V8, 119 for CPython 3.14.6 and 254 for Pyodide.
+
+## Repairs after a merge, 2026-12-27
+
+Main now has generators, iterators as values, assignments to several targets and functions of imported modules. Each of them
+could keep or change a list that crossed the border without a copy, so `ownership.ts` names the functions of the language that
+are done with a list when they return, allows the lazy ones only where a loop or such a function uses them up, and counts a
+list as kept where a generator, a lambda or an inner function reads it.

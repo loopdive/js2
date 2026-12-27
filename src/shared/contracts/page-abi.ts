@@ -78,7 +78,7 @@ export const TAG = {
   list: 9,
   /** The number of an object of the page. */
   object: 10,
-  /** The same, and the name of its method follows. */
+  /** The same, and the name of its method follows. In a call request the object is the declaring prototype. */
   method: 11,
   /** The number of a promise of the page. */
   promise: 12,
@@ -201,7 +201,14 @@ export type PageRequest =
   | readonly [operation: "global", object: number, member: string]
   | readonly [operation: "get", object: number, member: string]
   | readonly [operation: "set", object: number, member: string, value: Wire]
-  | readonly [operation: "call" | "new", object: number, member: string, ...args: readonly Wire[]]
+  | readonly [operation: "new", object: number, member: string, ...args: readonly Wire[]]
+  /** A method selected on a page prototype retains that holder independently of the call receiver. */
+  | readonly [
+      operation: "call",
+      object: number,
+      member: string | { readonly o: number; readonly m: string },
+      ...args: readonly Wire[],
+    ]
   /** Whether the value is an instance of the member, a class. */
   | readonly [operation: "instance", object: number, member: string, value: Wire]
   /** The functions of the program that a promise calls once it is settled. */
@@ -214,7 +221,8 @@ export type PageRequest =
   | readonly [operation: "throw", object: number, member: string, value: Wire]
   /**
    * What a program with names that it only knows at run time asks about one: whether the object has the member, whether
-   * it takes a value for it, and whether it lists the member as its own.
+   * it takes a value for it, and the kind of own member. For "owns", undefined means absent, a boolean means
+   * an own data member's enumerability, and [enumerable, hasGetter, hasSetter] describes an own accessor.
    */
   | readonly [operation: "has" | "takes" | "owns", object: number, member: string]
   /** `isCovered`: the program had a value of its own there, which hid the page's. */

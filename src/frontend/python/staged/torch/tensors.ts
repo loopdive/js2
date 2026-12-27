@@ -2,8 +2,9 @@
 /** `torch`: tensors and the functions on them that the programs use, in Python on the kernels. */
 export const TENSORS = `# \`is\` holds for two numbers that are surely the same: constants, or the same variable of the program that is left. It
 # is decided at compile time, where \`==\` can become code.
-import _kernels as _k
+import _kernels
 import _staged
+import _webgpu
 
 float32 = "torch.float32"
 float = float32
@@ -13,21 +14,68 @@ bool = "torch.bool"
 
 
 @_staged.value
+class device:
+    def __init__(self, type, index=None):
+        if isinstance(type, _Device):
+            self.type, self.index = type.type, type.index
+            return
+        self.type, *number = type.split(":")
+        known = self.type == "cpu" or self.type == _staged.accelerator()
+        assert known, f"there is no device '{self.type}' here: torch.accelerator says whether there is one besides the CPU"
+        self.index = int(number[0]) if number else index
+        assert self.index is None or self.index == 0, "there is one device of each type"
+
+    def __eq__(self, other):
+        return isinstance(other, _Device) and self.type == other.type and self.index == other.index
+
+    def __ne__(self, other):
+        return not self == other
+
+    def __str__(self):
+        return self.type if self.index is None else f"{self.type}:{self.index}"
+
+    def __repr__(self):
+        return f"device(type='{self.type}')" if self.index is None else f"device(type='{self.type}', index={self.index})"
+
+
+# Under this name also where a parameter is called \`device\`.
+_Device = device
+_CPU = device("cpu")
+
+
+def _placed(wanted):
+    """The device of a tensor that is wanted on a device with this name, or on the usual one."""
+    if wanted is None:
+        return _CPU
+    kind = wanted.type if isinstance(wanted, _Device) else _Device(wanted).type
+    return _CPU if kind == "cpu" else _Device(kind, 0)
+
+
+def _kernels_of(first, *others):
+    """The kernels of the device that has the tensors."""
+    for other in others:
+        if other.device != first.device:
+            raise RuntimeError(
+                f"Expected all tensors to be on the same device, but found at least two devices, {first.device} and {other.device}!"
+            )
+    return _webgpu if first.device.type == "webgpu" else _kernels
+
+
+@_staged.value
 class Tensor:
     """Elements of four bytes each at an address: single floats, or integers for the other types."""
 
-    def __init__(self, shape, dtype, address, strides=None, storage=None):
+    def __init__(self, shape, dtype, address, strides=None, storage=None, device=_CPU):
         self.shape = _staged.size(tuple(shape))
         self.dtype = dtype
+        self.device = device
         self._address = address
         self._strides = _strides_of(self.shape) if strides is None else tuple(strides)
         # The same for all tensors that share elements.
         self._storage = address if storage is None else storage
 
-    device = "cpu"
-
     def _view(self, shape, strides, address=None):
-        return Tensor(shape, self.dtype, self._address if address is None else address, strides, self._storage)
+        return Tensor(shape, self.dtype, self._address if address is None else address, strides, self._storage, self.device)
 
     def size(self, dim=None):
         return self.shape if dim is None else self.shape[dim]
@@ -47,7 +95,7 @@ class Tensor:
     def contiguous(self):
         if self.is_contiguous():
             return self
-        made = _empty(self.shape, self.dtype)
+        made = _empty(self.shape, self.dtype, self.device)
         made.copy_(self)
         return made
 
@@ -61,21 +109,21 @@ class Tensor:
         return self.contiguous()._address
 
     def clone(self):
-        made = _empty(self.shape, self.dtype)
+        made = _empty(self.shape, self.dtype, self.device)
         made.copy_(self)
         return made
 
     def copy_(self, source):
         assert source.dtype == self.dtype, "a conversion between types is not supported"
-        source = source._expanded(self.shape)
-        _k.copy(self._address, source._address, *_four(self.shape, 1), *_four(self._strides), *_four(source._strides))
+        source = source.to(self.device)._expanded(self.shape)
+        _kernels_of(self).copy(self._address, source._address, *_four(self.shape, 1), *_four(self._strides), *_four(source._strides))
         return self
 
     def fill_(self, value):
         if self.dtype == float32:
-            _k.fill(self._address, value, *_four(self.shape, 1), *_four(self._strides))
+            _kernels_of(self).fill(self._address, value, *_four(self.shape, 1), *_four(self._strides))
         else:
-            _k.fill_int(self._address, int(value), *_four(self.shape, 1), *_four(self._strides))
+            _kernels_of(self).fill_int(self._address, int(value), *_four(self.shape, 1), *_four(self._strides))
         return self
 
     def _expanded(self, shape):
@@ -186,7 +234,8 @@ class Tensor:
         assert mask.dtype == bool and not isinstance(value, Tensor), "this mask or value is not supported"
         assert self.dtype == float32 or not isinstance(value, _staged.float), "integers with a float are not supported"
         mask = mask._expanded(self.shape)
-        fill = _k.fill_where if self.dtype == float32 else _k.fill_int_where
+        kernels = _kernels_of(self, mask)
+        fill = kernels.fill_where if self.dtype == float32 else kernels.fill_int_where
         fill(self._address, mask._address, value, *_four(self.shape, 1), *_four(self._strides), *_four(mask._strides))
 
     def masked_fill(self, mask, value):
@@ -199,16 +248,16 @@ class Tensor:
         if not isinstance(other, Tensor):
             number = other
             assert self.dtype == float32 or not isinstance(number, _staged.float), "integers with a float are not supported"
-            other = _empty((1,), self.dtype)
+            other = _empty((1,), self.dtype, self.device)
             other.fill_(number)
         assert self.dtype == other.dtype, "tensors of two types are not supported"
         assert self.dtype != bool or operator >= 4, "arithmetic on truth values is not supported"
         if self.dtype != float32:
             operator += 16
         shape = _broadcast(self.shape, other.shape)
-        made = _empty(shape, dtype or self.dtype)
+        made = _empty(shape, dtype or self.dtype, self.device)
         one, two = self._expanded(shape), other._expanded(shape)
-        _k.combine(
+        _kernels_of(self, other).combine(
             operator, made._address, one._address, two._address,
             *_four(shape, 1), *_four(one._strides), *_four(two._strides),
         )
@@ -285,25 +334,53 @@ class Tensor:
         return self._number()
 
     def _number(self):
+        if self.device != _CPU:
+            return self.cpu()._number()
         if self.dtype == float32:
-            return _k.load(self._address)
-        number = _k.load_int(self._address)
+            return _kernels.load(self._address)
+        number = _kernels.load_int(self._address)
         return number != 0 if self.dtype == bool else number
 
     def tolist(self):
+        if self.device != _CPU:
+            return self.cpu().tolist()
         if len(self.shape) == 0:
             return self._number()
         if len(self.shape) == 1:
             size, stride = self.shape[0], self._strides[0]
-            return [Tensor((), self.dtype, self._address + 4 * (index * stride))._number() for index in _staged.indices(size)]
+            return [self._view((), (), self._address + 4 * (index * stride))._number() for index in _staged.indices(size)]
         return [self[index].tolist() for index in range(self.shape[0])]
 
-    def to(self, target, non_blocking=False):
-        _require_known(target, self.dtype)
-        return self
+    def to(self, *targets, device=None, dtype=None, non_blocking=False):
+        for target in targets:
+            if isinstance(target, Tensor):
+                device, dtype = target.device, target.dtype
+            elif isinstance(target, str) and target.startswith("torch."):
+                dtype = target
+            else:
+                device = target
+        assert dtype is None or dtype == self.dtype, "a conversion between types is not supported"
+        place = self.device if device is None else _placed(device)
+        return self if place == self.device else self._copy_on(place)
+
+    def _copy_on(self, place):
+        """A copy on a device that is not its own. One of the two is the CPU."""
+        source = self.contiguous()
+        made = _empty(self.shape, self.dtype, place)
+        if place != _CPU:
+            _webgpu.upload(made._address, source._address, self.numel())
+        elif _webgpu.download(made._address, source._address, self.numel()) == 0:
+            raise IndexError("index out of range in self")
+        return made
+
+    def _move(self, target):
+        """Become the copy on that device, for all who have this tensor."""
+        copy = self.to(target)
+        self.device, self._address, self._storage = copy.device, copy._address, copy._storage
+        self._strides = copy._strides
 
     def cpu(self):
-        return self
+        return self.to(_CPU)
 
     def detach(self):
         return self._view(self.shape, self._strides)
@@ -313,12 +390,7 @@ class Tensor:
         if self.dtype == long:
             return self
         copy = self.clone()
-        return Tensor(self.shape, long, copy._address)
-
-
-def _require_known(target, dtype):
-    """Everything is on the CPU, and tensors keep their type."""
-    assert target == "cpu" or target == dtype, "another device or type is not supported"
+        return Tensor(self.shape, long, copy._address, device=self.device)
 
 
 def _has(items, wanted):
@@ -357,8 +429,9 @@ def _four(values, missing=0):
     return [missing] * (4 - len(values)) + list(values)
 
 
-def _empty(shape, dtype=float32):
-    return Tensor(shape, dtype, _k.allocate(_staged.product(shape)))
+def _empty(shape, dtype=float32, place=_CPU):
+    allocate = _kernels.allocate if place == _CPU else _webgpu.allocate
+    return Tensor(shape, dtype, allocate(_staged.product(shape)), device=place)
 
 
 def _broadcast(one, two):
@@ -389,15 +462,15 @@ def _shape(size):
 
 
 def empty(*size, dtype=None, device=None):
-    return _empty(_shape(size), dtype or float32)
+    return _empty(_shape(size), dtype or float32, _placed(device))
 
 
 def zeros(*size, dtype=None, device=None):
-    return empty(*size, dtype=dtype).fill_(0.0)
+    return empty(*size, dtype=dtype, device=device).fill_(0.0)
 
 
 def ones(*size, dtype=None, device=None):
-    return empty(*size, dtype=dtype).fill_(1.0)
+    return empty(*size, dtype=dtype, device=device).fill_(1.0)
 
 
 def arange(start, end=None, dtype=None, device=None):
@@ -405,8 +478,8 @@ def arange(start, end=None, dtype=None, device=None):
         start, end = 0, start
     assert dtype is None or dtype == long, "arange of floats is not supported"
     assert end >= start, "arange downwards is not supported"
-    made = _empty((end - start,), long)
-    _k.count(made._address, start, end - start)
+    made = _empty((end - start,), long, _placed(device))
+    _kernels_of(made).count(made._address, start, end - start)
     return made
 
 
@@ -424,19 +497,19 @@ def tensor(data, dtype=None, device=None):
     made = _empty(shape, kind)
     if kind == float32:
         for index, value in enumerate(rows):
-            _k.store(made._address + 4 * index, value)
-        return made
+            _kernels.store(made._address + 4 * index, value)
+        return made.to(_placed(device))
     assert not has_float, "a tensor of integers from floats is not supported"
     for index, value in enumerate(rows):
         assert -2147483648 <= value <= 2147483647, "integers have 32 bits here"
-        _k.store_int(made._address + 4 * index, value)
-    return made
+        _kernels.store_int(made._address + 4 * index, value)
+    return made.to(_placed(device))
 
 
 def tril(input):
     made = input.clone()
     rows, columns = made.shape
-    _k.lower_triangle(made._address, rows, columns)
+    _kernels_of(made).lower_triangle(made._address, rows, columns)
     return made
 
 
@@ -447,8 +520,9 @@ def cat(tensors, dim=0):
     for one in tensors:
         assert len(one.shape) == len(shape), "the tensors need the same number of dimensions"
         assert all(axis == dim or one.shape[axis] == shape[axis] for axis in range(len(shape))), "the sizes of the tensors do not match"
+    _kernels_of(*tensors)
     shape[dim] = sum([one.shape[dim] for one in tensors])
-    made = _empty(shape, first.dtype)
+    made = _empty(shape, first.dtype, first.device)
     start = 0
     for one in tensors:
         made._narrow(dim, start, one.shape[dim]).copy_(one)
@@ -460,33 +534,38 @@ def matmul(one, two):
     *batch, rows, inner = one.shape
     *others, wanted, columns = two.shape
     assert inner == wanted, "the sizes of the matrices do not fit"
+    kernels = _kernels_of(one, two)
+    made = _empty((*batch, rows, columns), float32, one.device)
     if len(others) == 0:
-        made = _empty((*batch, rows, columns))
-        _k.matmul(made._address, one._floats(), two._floats(), _staged.product((*batch, rows)), inner, columns)
+        kernels.matmul(made._address, one._floats(), two._floats(), _staged.product((*batch, rows)), inner, columns)
         return made
     assert len(batch) == len(others) and all(a == b for a, b in zip(batch, others)), "matrices with different batches are not supported"
-    made = _empty((*batch, rows, columns))
     count = _staged.product(batch)
-    _k.matmul_batch(made._address, one._floats(), two._floats(), count, rows, inner, columns)
+    kernels.matmul_batch(made._address, one._floats(), two._floats(), count, rows, inner, columns)
     return made
 
 
 def topk(input, k, dim=-1):
     assert dim is -1 or dim is len(input.shape) - 1, "only the last dimension is supported"
+    if input.device != _CPU:
+        return tuple([found.to(input.device) for found in topk(input.cpu(), k, dim)])
     n = input.shape[-1]
     assert k <= n, "selected index k out of range"
     rows = _staged.product(input.shape[:-1])
     values = _empty((*input.shape[:-1], k))
     indices = _empty((*input.shape[:-1], k), long)
-    _k.topk(values._address, indices._address, input._floats(), rows, n, k)
+    _kernels.topk(values._address, indices._address, input._floats(), rows, n, k)
     return values, indices
 
 
 def multinomial(input, num_samples, replacement=False):
     assert num_samples is 1, "multinomial takes one sample here"
+    if input.device != _CPU:
+        # With the random numbers of the CPU, so that a program gives the same on both.
+        return multinomial(input.cpu(), num_samples).to(input.device)
     rows, n = input.shape
     made = _empty((rows, 1), long)
-    problem = _k.multinomial(made._address, input._floats(), rows, n)
+    problem = _kernels.multinomial(made._address, input._floats(), rows, n)
     if problem == 1:
         raise RuntimeError("probability tensor contains either \`inf\`, \`nan\` or element < 0")
     if problem == 2:
@@ -505,12 +584,12 @@ def argmax(input, dim=None, keepdim=False):
 def exp(input):
     assert input.dtype == float32, "integers are not supported here"
     made = input.clone()
-    _k.exponentials(made._address, made.numel())
+    _kernels_of(made).exponentials(made._address, made.numel())
     return made
 
 
 def manual_seed(seed):
-    _k.manual_seed(seed)
+    _kernels.manual_seed(seed)
 
 
 class no_grad:
@@ -528,21 +607,29 @@ inference_mode = no_grad
 
 
 def _begin_loop():
-    return _k.mark()
+    """Where the memory of each device ends."""
+    return _kernels.mark(), _webgpu.mark() if _staged.accelerator() else None
 
 
-def _settle(start, tensors):
+def _settle(starts, tensors):
     """Move the tensors that go on to the start of a loop's memory, and give the rest back."""
     tensors = [one.contiguous() for one in tensors]
     if len(tensors) > 1:
         # One may lie where another one goes to.
         tensors = [one.clone() for one in tensors]
+    end, accelerator_end = starts
     settled = []
-    end = start
     for one in tensors:
-        _k.move(end, one._address, one.numel())
-        settled.append(Tensor(one.shape, one.dtype, end))
-        end = end + 4 * one.numel()
-    _k.reset(end)
+        kernels = _kernels_of(one)
+        to = end if kernels is _kernels else accelerator_end
+        kernels.move(to, one._address, one.numel())
+        settled.append(Tensor(one.shape, one.dtype, to, device=one.device))
+        if kernels is _kernels:
+            end = to + 4 * one.numel()
+        else:
+            accelerator_end = to + 4 * one.numel()
+    _kernels.reset(end)
+    if accelerator_end is not None:
+        _webgpu.reset(accelerator_end)
     return settled
 `;

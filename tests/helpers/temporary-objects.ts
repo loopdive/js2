@@ -6,10 +6,13 @@ import { analyzeMultiSource } from "../../src/checker/index.js";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.js";
 import { temporaries } from "../../src/ir/analysis/object-flow/temporaries.js";
 
-/** `D` with two fields, and what the program does with one. `run` sums up what it finds. */
+/**
+ * `D` with two fields, and what the program does with one. `run` sums up what it finds. `other` compares its objects,
+ * since one whose fields only are read is not made (#9936).
+ */
 export const program = (code: string): string => `
 function D(a, b) { this.a = a; this.b = b; }
-function other() { var d = new D(1000, 2000); return d.a + d.b; }
+function other() { var d = new D(1000, 2000), e = new D(3000, 4000); return d === e ? 0 : d.a + e.b; }
 function sum(d) { return d ? d.a * 10 + d.b : 0; }
 ${code}
 export function run() { var found = test(); other(); other(); return found; }`;
