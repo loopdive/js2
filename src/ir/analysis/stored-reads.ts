@@ -2,18 +2,24 @@
 import { IN_BOUNDS, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 
+/** The writes to a location that holds every value of its type as it is. */
+type AnsweringWrite = Extract<IrInstr, { readonly kind: "global.set" | "refcell.set" | "vec.set" }>;
+
+export const mayAnswerRead = (instr: IrInstr): instr is AnsweringWrite =>
+  instr.kind === "global.set" || instr.kind === "refcell.set" || instr.kind === "vec.set";
+
 export interface StoredRead {
   readonly read: IrInstr;
   readonly value: IrValueId;
 }
 
 /**
- * The read that `write` answers: right behind it, it sees the stored value. Only for a location that holds every value
- * of its type as it is; an element may be stored in fewer bits than it has as a value. The fields of `read` stand in
- * the order the builder gives them, because its key is compared with that of a built one.
+ * The read that `write` answers: right behind it, it sees the stored value. An element may be stored in fewer bits than
+ * it has as a value, and answers none then. The fields of `read` stand in the order the builder gives them, because its
+ * key is compared with that of a built one.
  */
 export function readAnsweredBy(
-  write: IrInstr,
+  write: AnsweringWrite,
   typeOf: (value: IrValueId) => IrType | undefined,
 ): StoredRead | undefined {
   switch (write.kind) {
@@ -42,7 +48,5 @@ export function readAnsweredBy(
       };
       return { read, value: write.newValue };
     }
-    default:
-      return undefined;
   }
 }
