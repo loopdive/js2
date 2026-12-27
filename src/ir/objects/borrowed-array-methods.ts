@@ -7,30 +7,14 @@
  * By spelling, so a method that reaches its call another way (through a parameter, `Function.prototype.call.bind`) is
  * missed; its call on a string then throws the error for code that is not supported.
  */
-import { namedValue, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { methodRead, methodTaken } from "../analysis/borrowed-methods.js";
 import { BUILTIN_RUNG_NAMES } from "../program/builtin-prototype-keys.js";
-import { literalFieldName } from "./literal-field-name.js";
 
 const ARRAY_METHODS: ReadonlySet<string> = new Set(BUILTIN_RUNG_NAMES.array);
 
-const isMember = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
-  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
-
-const takesArrayMethod = (value: ts.Expression): boolean => {
-  const node = skipOuterExpressions(value);
-  return isMember(node) && ARRAY_METHODS.has(literalFieldName(node) ?? "");
-};
-
-/** The variable that takes an Array method at `node`, by a pattern, a declaration or an assignment. */
-function methodTaker(node: ts.Node): ts.Identifier | undefined {
-  if (ts.isBindingElement(node)) {
-    const key = node.propertyName ?? node.name;
-    return ts.isIdentifier(node.name) && ts.isIdentifier(key) && ARRAY_METHODS.has(key.text) ? node.name : undefined;
-  }
-  const [name, value] = namedValue(node) ?? [];
-  return value && takesArrayMethod(value) ? name : undefined;
-}
+const isArrayMethod = (name: string | undefined): boolean => name !== undefined && ARRAY_METHODS.has(name);
 
 /** The callee and the receiver of `node` where it is `f.call(receiver, …)` or `f.apply(receiver, …)`. */
 function borrowedCall(node: ts.Node): readonly [callee: ts.Expression, receiver: ts.Expression] | undefined {
@@ -50,11 +34,11 @@ export function borrowsArrayMethodForString(
   const takers = new Set<string>();
   const calledOnString = new Set<string>();
   const visit = (node: ts.Node): boolean => {
-    const taker = methodTaker(node);
-    if (taker) takers.add(taker.text);
+    const [variable, method] = methodTaken(node) ?? [];
+    if (variable !== undefined && isArrayMethod(method)) takers.add(variable);
     const [callee, receiver] = borrowedCall(node) ?? [];
     if (callee && receiver && mayBeString(receiver)) {
-      if (takesArrayMethod(callee)) return true;
+      if (isArrayMethod(methodRead(callee))) return true;
       if (ts.isIdentifier(callee)) calledOnString.add(callee.text);
     }
     return ts.forEachChild(node, visit) ?? false;

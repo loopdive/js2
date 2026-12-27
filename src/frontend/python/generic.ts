@@ -16,6 +16,7 @@ import type { PythonModule } from "./module.js";
 import { eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
 import { valuesOf } from "./names.js";
 import type { Expression, ExpressionOf, FunctionDefinition, Node, Statement, StatementOf } from "./syntax.js";
+import { holdsObjects } from "./type-parts.js";
 import { keyOf, ReferenceType, type ValueType } from "./types.js";
 
 /** What a parameter always is in the function made for a call. */
@@ -89,6 +90,8 @@ export function callInstance(
   }
   const types = args.map((arg) => ("id" in arg ? arg.type : arg));
   const values = args.filter((arg) => "id" in arg);
+  if (values.some(({ type }) => holdsObjects(type)))
+    refuse(`an object of an unknown type as an argument of ${definition.name}() is not supported yet`, at);
   try {
     return body.call(module.instance(definition, types), values, at);
   } catch (error) {

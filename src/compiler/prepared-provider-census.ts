@@ -13,6 +13,7 @@ import type {
   PreparedIrProgram,
 } from "../ir/prepared-program/program.js";
 import {
+  emittedCellTypeIndices,
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
@@ -585,13 +586,17 @@ export function runtimeCensus(
       ? { native: { types: vectors.types, globals: new Set() } }
       : {};
   // (#7354 O1) The realm's types and globals are native setup slots too: its completion check authenticated them.
-  const classes = sealedClassTypes(emission);
-  const union = (owned: ReadonlySet<number>, borrowed: ReadonlySet<number> | undefined) =>
-    new Set([...owned, ...(borrowed ?? [])]);
   return {
     native: {
-      types: union(union(union(union(native.slots.types, realm?.types), frames.types), vectors.types), classes),
-      globals: union(native.slots.globals, realm?.globals),
+      types: new Set([
+        ...native.slots.types,
+        ...(realm?.types ?? []),
+        ...frames.types,
+        ...vectors.types,
+        ...sealedClassTypes(emission),
+        ...emittedCellTypeIndices(emission),
+      ]),
+      globals: new Set([...native.slots.globals, ...(realm?.globals ?? [])]),
     },
   };
 }

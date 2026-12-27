@@ -4,7 +4,7 @@
  * from outside of the program tests each object and has the general property access behind the test. For such a call
  * only the reads of the struct are left, which `inline-small.ts` then finds small enough to copy.
  */
-import { usesOf } from "../analysis/function-uses.js";
+import { instructionsUsing } from "../analysis/function-uses.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import type { IrFunction, IrInstrCall, IrValueId } from "../core/nodes.js";
@@ -17,11 +17,10 @@ export class InstanceVersions {
   /** `callee` without the tests that the objects of `call` answer, or undefined where there are none. */
   of(caller: IrFunction, call: IrInstrCall, callee: IrFunction): IrFunction | undefined {
     const known = new Map<IrValueId, KnownClass>();
+    const usersOf = instructionsUsing(callee);
     let key = "";
     for (const [index, { value }] of callee.params.entries()) {
-      const isTested = usesOf(callee)
-        .users.get(value)
-        ?.some(({ kind }) => kind === "class.instanceof");
+      const isTested = usersOf(value).some(({ kind }) => kind === "class.instanceof");
       const given = isTested && knownClassOf(call.args[index]!, definitionsOf(caller), irValueTypes(caller));
       if (!given) continue;
       known.set(value, given);

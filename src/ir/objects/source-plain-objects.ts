@@ -330,6 +330,9 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       // realm's %Array.prototype.values% and its iterator's `next` through the built-in caller, as `Symbol.split` of this
       // realm calls the `exec` of a species' RegExp of another.
       if (crossRealm) for (const name of CALLED_BY_BUILTINS) reads.add(name);
+      // (#10058) A Date of another realm has that realm's @@toPrimitive, which the lookup finds and a comparison with this
+      // realm's Date.prototype does not.
+      if (crossRealm && families.has("date")) families.add("symbol");
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);
         if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);
@@ -481,6 +484,13 @@ function spelledFacts() {
 }
 
 const isIterationKind = (name: string): boolean => ITERATION_KINDS.some((kind) => kind === name);
+
+/** The name or string may be the key of a built-in's member: it names no variable, nor a key of the program's own. */
+const mayNameBuiltinMember = (
+  node: ts.Node,
+  declaresMember: ProgramLane["declaresMember"],
+): node is ts.Identifier | ts.StringLiteralLike =>
+  isNameOrText(node) && !namesOnlyVariable(node) && !namesOwnKey(node, declaresMember);
 
 /** What `programObjects` reads of the program's lane, each documented there. */
 export interface ProgramLane {
@@ -938,12 +948,7 @@ export function programObjects(
       namesArrayIterationKind ||=
         isIterationKind(member) && !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
     }
-    if (
-      isNameOrText(node) &&
-      !namesOnlyVariable(node) &&
-      !isFoldedTagName(node) &&
-      !namesOwnKey(node, lane.declaresMember)
-    ) {
+    if (mayNameBuiltinMember(node, lane.declaresMember) && !isFoldedTagName(node)) {
       methodNames.noteNode(node);
       if (!conversionPresenceKeys?.has(node)) methods.note(node);
     }
@@ -969,7 +974,8 @@ export function programObjects(
   if (rootless || derivedClasses || methods.reads(PROTO_KEY)) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
-  reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
+  // A fresh realm's global object also supplies its own eval.
+  reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject || methods.crossRealm);
   iteratorKey = (iterates && reserveTrappedIteration(realmFamilies, computedRead, methods)) || iteratorKey;
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
     argumentsObjects,
