@@ -29,6 +29,8 @@ const CONTRACTS = [
   ["js.object.create-type-error", [REF], [REF]],
   // (#7350 B3e) its RangeError twin, Number.prototype.toString's radix outside 2–36
   ["js.object.create-range-error", [REF], [REF]],
+  // (#10075) the error of another language, its name and message
+  ["js.object.create-raised-error", [REF, REF], [REF]],
   // (#7354 O3) OrdinarySet, its original receiver beside the object, as Get's
   ["js.object.set", [REF, REF, REF, REF], [BOOL]],
   ["js.object.set-primitive", [REF, REF, REF, REF], [BOOL]],

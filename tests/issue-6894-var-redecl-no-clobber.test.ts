@@ -44,7 +44,6 @@ async function runScript(lane: Lane, source: string): Promise<string> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     deferTopLevelInit: true,
-    hostBridge: "always",
     ...(lane === "regime" ? { semanticProviders: "native-first" as const } : { target: "standalone" as const }),
   });
   expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);

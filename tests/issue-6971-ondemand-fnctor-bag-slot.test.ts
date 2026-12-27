@@ -16,6 +16,7 @@
  * Standalone-only by construction (`appendInstanceBagSlot` returns on a
  * non-standalone context), so the host lane is byte-identical.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -41,10 +42,10 @@ async function build(src: string, emitWat = false) {
 
 async function run(src: string): Promise<unknown> {
   const r = await build(src);
-  const { instance } = await WebAssembly.instantiate(r.binary!, {});
-  const init = instance.exports.__module_init as (() => void) | undefined;
+  const { instance } = await WebAssembly.instantiate(r.binary!, r.importObject);
+  const init = wrapCompiledExports(r, instance).__module_init as (() => void) | undefined;
   if (typeof init === "function") init();
-  return (instance.exports.test as () => unknown)();
+  return (wrapCompiledExports(r, instance).test as () => unknown)();
 }
 
 describe("#6971 — on-demand fnctor instances carry an intrinsic $bag", () => {

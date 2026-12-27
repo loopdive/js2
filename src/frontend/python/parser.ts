@@ -62,7 +62,6 @@ class StatementParser extends ExpressionParser {
     try: (at) => this.guarded(at),
     global: (at) => this.outerNames("global", at),
     nonlocal: (at) => this.outerNames("nonlocal", at),
-    import: (at) => this.simple(this.importedModule(at)),
     assert: (at) => {
       const condition = this.expression();
       return this.simple({
@@ -85,7 +84,7 @@ class StatementParser extends ExpressionParser {
 
   program(): readonly Statement[] {
     const statements: Statement[] = [];
-    while (!this.atA("end")) statements.push(this.statement());
+    while (!this.atA("end")) this.appendStatement(statements);
     const start = isDocstring(statements[0]) ? 1 : 0;
     const late = statements.find(({ kind }, index) => kind === "future" && index !== start);
     if (late) refuse("this import has to be the first statement of the file", late);
@@ -125,23 +124,31 @@ class StatementParser extends ExpressionParser {
     return { kind: "with", items, body: this.statements(), ...at };
   }
 
-  private importedModule(at: Node): Statement {
-    const module = this.moduleName();
-    if (this.at(",")) refuse("an import of several modules in one statement is not supported", at);
-    return { kind: "import", module, ...(this.accept("as") && { local: this.name() }), ...at };
+  /** Each clause of an import loads a module and binds its name before the next clause runs. */
+  private appendStatement(items: Statement[], className?: string): void {
+    let { position } = this.token;
+    if (this.accept("import")) {
+      for (;;) {
+        const module = this.dottedName();
+        items.push({ kind: "import", module, ...(this.accept("as") && { local: this.name() }), position });
+        if (!this.accept(",")) break;
+        position = this.token.position;
+      }
+      this.simple(undefined);
+    } else if (className && this.accept("def")) items.push(this.definition({ position }, className));
+    else items.push(this.statement());
   }
 
-  private moduleName(): string {
-    let dots = "";
-    while (this.at(".") || this.at("...")) dots += this.take().text;
-    if (dots && this.at("import")) return dots;
+  private dottedName(): string {
     const names = [this.name()];
     while (this.accept(".")) names.push(this.name());
-    return dots + names.join(".");
+    return names.join(".");
   }
 
   private importedNames(at: Node): Statement {
-    const module = this.moduleName();
+    let dots = "";
+    while (this.at(".") || this.at("...")) dots += this.take().text;
+    const module = dots && this.at("import") ? dots : dots + this.dottedName();
     this.expect("import");
     if (this.accept("*")) return { kind: "from", module, names: [{ name: "*", local: "*", ...at }], ...at };
     const imported = () => {
@@ -202,21 +209,24 @@ class StatementParser extends ExpressionParser {
     };
   }
 
-  /** A loop's else suite inherits the enclosing context, as do the arms of an if. */
-  private statements(inLoop = this.inLoop, item = () => this.statement()): readonly Statement[] {
+  /**
+   * A suite after a colon. Direct definitions in the class `className` are methods. The else suite of a loop inherits
+   * the enclosing context, as do the arms of an if.
+   */
+  private statements(inLoop = this.inLoop, className?: string): readonly Statement[] {
     this.expect(":");
     const outer = this.inLoop;
     this.inLoop = inLoop;
     const items: Statement[] = [];
     if (!this.atA("newline")) {
       // The statements on the line of the colon, which can go on behind a line break.
-      do items.push(item());
+      do this.appendStatement(items, className);
       while (this.last.kind !== "newline");
     } else {
       this.take();
       const start = this.take();
       if (start.kind !== "indent") refuse("expected an indented block", start);
-      while (!this.atA("dedent")) items.push(item());
+      while (!this.atA("dedent")) this.appendStatement(items, className);
       this.take();
     }
     this.inLoop = outer;
@@ -303,10 +313,7 @@ class StatementParser extends ExpressionParser {
           metaclass = this.expression();
           return [];
         }).flat();
-    const body = this.statements(false, () => {
-      const { position } = this.token;
-      return this.accept("def") ? this.definition({ position }, name) : this.statement();
-    });
+    const body = this.statements(false, name);
     const fields = body.flatMap((statement): Declaration[] =>
       statement.kind === "declaration" && statement.target.kind === "name"
         ? [{ name: statement.target.name, annotation: statement.annotation, position: statement.position }]

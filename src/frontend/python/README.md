@@ -57,7 +57,7 @@ classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c)
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`; from `math`
 `sqrt`, `floor`, `sin`, `cos`, `tan`, `atan`, `atan2`, `pi`, `tau`, `e`, `inf`, `nan` (the angle functions are those of js2's own math
 library, so their last digit can differ from CPython's, which takes them from the operating system);
-generators, list comprehensions, slices without a step, all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
+generators, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, empty tuples, closures, and everything else.
 
@@ -65,7 +65,8 @@ An `else` after `for` or `while` runs when the loop finishes normally, even
 after zero iterations. A `break` skips that loop's `else`.
 
 Types come from the annotations of parameters and results and from the first
-assignment of a variable or field, and do not change after that.
+assignment of a variable or field, and do not change after that. A file that TypeScript imports can
+[leave the annotations out](#an-imported-file-without-annotations).
 
 ## Classes
 
@@ -98,7 +99,8 @@ whose answer is known from the types decides at compile time, and the code that 
 where the annotation says `C | int` without `None` ends the program at once.
 
 The values that a list or a dictionary is written with can be of several types: `[1, "a", None]` is a `list[int | str | None]`, and lists in a list have one
-type for all of them (`literals.ts`). None or an empty literal without another value beside it counts as `Any`.
+type for all of them (`literals.ts`). None or an empty literal without another value beside it counts as `Any`. This and the empty literals of the next sections are
+as they are here without the option `objects`; with it, the program tells the type ("Values without a known type").
 
 ## Texts
 
@@ -205,7 +207,7 @@ import { mean, Point } from "./stats.py";
 
 Both languages end up in one Wasm module ([#9504](../../../plan/issues/9504-python-import.md)). `imported/` turns the
 file into a TypeScript module with its public functions, classes and variables, typed by Python's annotations, so
-TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the legacy compiler refuses `.py` files.
+TypeScript checks the calls. js2 then compiles it like any other module.
 
 | Python         | TypeScript          | At the border                                         |
 | -------------- | ------------------- | ----------------------------------------------------- |
@@ -226,6 +228,21 @@ accessors of the class, `JSON.stringify`, `Object.keys` and spread see none of t
 or class has `$_` in front. Python does not see that a TypeScript class derived from a Python class overrides a method.
 Only relative paths name a Python file, and `define` leaves its text alone. Not supported yet: keyword arguments and
 callbacks.
+
+### An imported file without annotations
+
+`annotating/` ([#10063](../../../plan/issues/10063-python-without-annotations.md)) gives the parameters, results and
+empty lists of an imported file the annotations that it leaves out, before the translation. The code tells them: a
+default, an operand, an index, an argument of another function of the file, a field or method that only one class has.
+
+- A number that no code asks to be whole is a `float`, as every number of TypeScript is one. An index, an `int` as default
+  or beside a `return 1` makes it an `int`, which refuses 2.5 with a `TypeError`.
+- What the code leaves open is refused with the line and needs an annotation: `a + b` can add numbers or texts, and what
+  only a loop over texts uses can be a list of texts or one text.
+- One function has one type. Calls with an `int` here and a `float` there are refused.
+
+A wrong guess cannot give a wrong answer: the translation checks every annotation against the code, and the border checks
+every value of TypeScript.
 
 ## Using TypeScript from an imported Python file
 
@@ -285,6 +302,9 @@ plain function. The generated file holds the code of those functions and of all 
 `__pytorch_*`, and `src/link/compiled-functions.ts` puts those that a program reaches into its module, with the same
 memory and stack. They are compiled with Wasm's SIMD.
 
+**Kernels outside** ([#9920](../../../plan/issues/9920-python-host-kernels.md)). With `hostKernels: true` the host calculates matrix
+products, softmax, GELU and layer norm on the program's memory, as `examples/python-wasmtime-host/` does with PyTorch.
+
 **Devices** ([#9883](../../../plan/issues/9883-torch-webgpu.md)). With the option `accelerator: "webgpu"`,
 `torch.accelerator` finds one, and tensors that the program moves there are calculated there. Reading a result
 (`.item()`, `.tolist()`, `.cpu()`) waits for it; nothing else does. Such a program needs a host with WebGPU:
@@ -318,10 +338,75 @@ A program that starts with a Python file and has no other files than Python take
 frontend refuses it ([#9886](../../../plan/issues/9886-python-without-types-in-the-playground.md)), as in the
 playground. Without kernels, `imported/` takes the residual program like any typed one, for both backends; with them,
 `compileWithKernels` does. If both ways refuse a program, the message is that of the evaluation, which knows more of the
-language. A Python file that TypeScript imports needs types: its callers are not known to it.
+language. A Python file that TypeScript imports is not evaluated: its callers are not known to it.
 
 `--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with
 `return`, `break` or `continue` that only the run knows.
+
+## Values without a known type
+
+With the option `objects` (`pnpm run python` sets it, `--typed` leaves it out), the compiler finds types that the program
+does not write. A function with a parameter or a result without a type gets one version for each combination of types that the program
+calls it with, at most 8 ([#10087](../../../plan/issues/10087-python-types-from-calls.md)). `versions.ts` makes them, in the way
+of `generic.ts` for Python's library, and an attempt that is thrown away finds the type of the result. In a version, or
+where a value starts as an integer without a bound, `INTEGER` is an integer of any length: a number up to ±(2^53 − 1), else
+a NaN with the address of CPython's integer in it (`objects/integers.ts`). A function without types that nobody calls
+is not translated, so its errors are not reported.
+
+A list, a dictionary or a set that starts empty has the type of what the program first puts into it
+([#10150](../../../plan/issues/10150-python-types-of-empty-containers.md)). `open-types.ts` gives it an `OpenType` until two types meet and
+one of them says what is open in the other (`match`). In the same way a list, a dictionary, a set or a tuple holds integers of any length as
+soon as the program puts one into any container of the same type, also where that type is declared. Not in a generator, where an
+empty literal needs a declaration, nor in a union or with None: a `list[int | None]` refuses an integer without a bound. Known limit: Wasm's
+garbage collector tells nobody when a container dies, so the integers beyond 2^53 − 1 in it are never freed. One whose
+place in a list another value takes is.
+
+What is still not proven is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
+[ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a variable that gets values of two types,
+a parameter that gets such a value or whose function has too many versions, a dictionary of mixed values, and what any operation on those gives. CPython's C code does the
+operation. The types come first: `typedOr` in `fallback.ts` asks the translation above for each expression and each
+target, and only what that refuses works on objects. A program that it takes as a whole has the same bytes with and
+without the option. `Any` is the type above with its few known arms, until the program puts something else into one. The
+functions of Python's library keep one version for each combination of types and take no object. `objects/` has:
+
+| File | |
+| --- | --- |
+| `fallback.ts` | types first, else objects |
+| `knowledge.ts` | which variables and expressions have to be objects. Something new starts the translation of the function again, and then that of the program |
+| `integers.ts` | integers of any length |
+| `runtime.ts` | calls of the library, and the constants of the program |
+| `ownership.ts` | who releases which reference |
+| `conversions.ts` | from a value of a known type to an object and back |
+| `expressions.ts`, `displays.ts`, `operations.ts` | the expressions, the literals and comprehensions, and the operations |
+| `dynamic.ts` | the operations that `any.ts` asks for |
+| `names.ts` | the built-in functions and types |
+| `prelude.ts` | texts and errors on their way across, in Python |
+| `library.ts` | what a program takes from `third_party/cpython/objects.wasm` |
+
+Not supported yet: objects in fields, in generators, in lists with a declared type and as arguments of the library's
+functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
+two underscores in front, `hash`, the linear backend.
+
+The module's own code and functions with all their types keep the bound of `int`. In a version of a function, what
+operators, `sum()`, `int()` and `round()` give can have any length, and so can the variables that nobody declared and what
+containers hold. Bounded are fields, what `range()` counts, `math.floor()` and the arguments of the library's other functions:
+beyond the bound they raise `OverflowError`.
+
+Where it differs from CPython:
+
+- An object given to a declared type has to be of exactly that type. An `int` where a `float` is declared raises
+  `TypeError`, for otherwise `2` would print as `2.0`. A text given to a `str` cannot have characters beyond U+FFFF or
+  halves of a surrogate pair.
+- A number or a text of a known type is a new object each time it becomes one. `is` between them is refused, but behind a
+  call it answers `False` for what was one variable, and a NaN is not found in the list it was put into.
+- Complex numbers, `list[int]` as a value, codecs other than UTF-8, ASCII and Latin-1, and divisions of integers with
+  thousands of digits raise `NotImplementedError`.
+- Endless recursion and lists nested thousands deep end with the engine's own stack error.
+- An index beyond ±(2^53 − 1) raises `IndexError` with the text that CPython has for one beyond 2^63.
+- Some messages are worded differently, and none ends with "Did you mean".
+- An exception that is caught leaves objects in the memory: those of the statement that it came from, and the variables of
+  every function that it ends.
+- In `x.name(…)` the arguments are evaluated before the method is looked up, which shows where `x` has no such method.
 
 ## Python's library
 
@@ -332,13 +417,20 @@ code that is thrown away (`inference.ts`). An argument that is None or the name 
 `key is None` is decided by the compiler, and `key(x)` is a direct call. An `object()` that stands for a missing value is None under
 another name. A variable can get a value of another type outside of loops and `try`, and a `try` around `len(x)` goes one way at compile time.
 
-A module gives its functions and other names for them (`bisect = bisect_right`); the rest of its own code does not run. A
+An import can load several modules in order, as in `import colorsys, math`. Evaluation also accepts an alias
+on each clause. The typed frontend reads functions, aliases such as `bisect = bisect_right`, and floating-point
+constants written as literals or ratios of two float literals with a nonzero denominator. It skips other module code. A
 refusal inside of a function stands at the call. These names win over a file of the program with the same name.
 
 | Module   | Supported                                                                             | Refused                                          |
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
+| `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
 | `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: iterators of several types in one list |
+
+To measure syntax support, run `node --import tsx tests/dogfood/python-stdlib-parse.mjs /path/to/Python-3.13.18/Lib`.
+The JSON lists each accepted file and the first diagnostic for each refusal. It excludes the test trees and bundled
+packages. A file can parse while its dependencies, initialization or function calls still need support.
 
 ## Modules
 
@@ -347,7 +439,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 `containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
 `annotations.ts`, `builtins.ts`, `runtime-calls.ts`; exceptions: `raising.ts`, `handlers.ts`, `exception-values.ts`,
 `exceptions.ts`; loops: `loops.ts`, `comprehensions.ts`, `iterators.ts`, `iteration.ts`, `iterables.ts`, `generators.ts`; state: `body.ts`, `variables.ts`, `known.ts` with `narrowing.ts`, `initialization.ts`, `names.ts`,
-`module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
+`module.ts`; missing annotations: `annotating/`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
 TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).

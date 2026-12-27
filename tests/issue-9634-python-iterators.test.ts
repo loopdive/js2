@@ -24,7 +24,6 @@ it("refuses what it would not run as Python does", () => {
     "print((x for x in [1]))": /a generator expression is only supported in a call/,
     "next([1])": /next takes an iterator/,
     "print(sum(['a']))": /'\+=?' between int and str/,
-    "print([1, 2][::2])": /a step in a slice/,
     "zip([1], strict=True)": /has no parameter 'strict'/,
     "for x in 5:\n    pass": /a loop over int is not supported/,
   };

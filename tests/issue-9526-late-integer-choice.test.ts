@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { slotSsaOf, type SlotDef } from "../src/ir/analysis/slot-ssa.js";
-import { asValueId, type IrFunction, type IrInstr } from "../src/ir/index.js";
+import { asValueId, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { fn, inTry, jump, num, read, switchOn, whileLoop, write } from "./helpers/slot-ir.js";
 

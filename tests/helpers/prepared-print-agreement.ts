@@ -22,7 +22,7 @@ const printing = (body: string): string => body.replace(/^(\s*"use strict";)?/, 
  * The lines node prints for `body`, after `prelude`, once its jobs have run. A realm of its own, because the compiler
  * trusts no check it has made once a program has changed the prototypes of the realm it runs in.
  */
-async function nodeLines(body: string, prelude: string): Promise<string[]> {
+export async function nodeLines(body: string, prelude = ""): Promise<string[]> {
   const lines: string[] = [];
   runInNewContext(prelude + body, { print: (value: unknown) => lines.push(String(value)) });
   await new Promise((resolve) => setTimeout(resolve, 0));

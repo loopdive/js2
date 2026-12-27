@@ -31,7 +31,7 @@ async function standalone(source: string): Promise<Exports> {
   expect(result.success, result.errors.map((e) => e.message).join("; ")).toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary, {});
   (instance.exports as { __module_init?: () => void }).__module_init?.();
-  return instance.exports as unknown as Exports;
+  return wrapCompiledExports(result, instance) as Exports;
 }
 
 const GET_OPTIONS = `

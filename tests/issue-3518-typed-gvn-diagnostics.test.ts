@@ -121,45 +121,6 @@ describe("typed GVN transaction diagnostics", () => {
     expect(result.stderr).toBe("[ir-gvn] functions=2 merged=1 poisoned=1\n");
   });
 
-  it("legacy finally accounting preserves partial statistics and the thrown object", () => {
-    const result = child(
-      prelude +
-        `
-      const { gvn } = await import('./src/ir/passes/gvn.ts');
-      const sentinel = Object.freeze({ failure: 'original' });
-      let caught; try { gvn(throwingDuplicate(sentinel)); } catch (error) { caught = error; }
-      assert.equal(caught, sentinel);
-    `,
-      "1",
-    );
-    expect(result.stderr).toBe("[ir-gvn] functions=0 merged=1 poisoned=0\n");
-  });
-
-  it.each(["1", "off"])("retains legacy import-time debug=%s despite later environment reversal", (debug) => {
-    const result = child(
-      prelude +
-        `
-      const { gvn } = await import('./src/ir/passes/gvn.ts');
-      process.env.JS2WASM_IR_GVN_DEBUG = ${JSON.stringify(debug === "1" ? "off" : "1")};
-      gvn(duplicateFunction());
-    `,
-      debug,
-    );
-    expect(result.stderr).toBe(debug === "1" ? "[ir-gvn] functions=1 merged=1 poisoned=0\n" : "");
-  });
-
-  it("does not print historical debug output when only unmerged functions ran", () => {
-    const result = child(
-      `
-      import { identityFunction } from './tests/helpers/typed-middleend-fixtures.ts';
-      const { gvn } = await import('./src/ir/passes/gvn.ts');
-      gvn(identityFunction());
-    `,
-      "1",
-    );
-    expect(result.stderr).toBe("");
-  });
-
   it("resolved imports and execution install no exit handler and never load legacy GVN", () => {
     const result = child(
       `

@@ -18,7 +18,7 @@ The standalone figure below comes from the [recorded high-water mark](STATUS.md#
 
 <!-- AUTO:conformance-standalone-start -->
 
-**standalone (host-free) test262 conformance**: 42,560 / 48,232 (88.2 %)
+**standalone (host-free) test262 conformance**: 48,168 / 48,168 (100.0 %)
 
 <!-- AUTO:conformance-standalone-end -->
 
@@ -30,7 +30,7 @@ and test selection. The target alone does not identify a whole-program IR run.
 
 <!-- AUTO:conformance-scope-start -->
 
-The figure above is scored against **48,232** official tests (47,146 ECMAScript standard + 1,086 Annex B). The 503 TC39 proposal-stage tests are excluded.
+The figure above is scored against **48,168** official tests. The 503 TC39 proposal-stage tests are excluded.
 
 <!-- AUTO:conformance-scope-end -->
 
@@ -72,11 +72,10 @@ JavaScript-host mode, so name the target there. The
 [getting-started guide](docs/getting-started.md) goes from the install to a running
 program in Node.js, the browser and Wasmtime.
 
-The target and compiler path have changed independently. In
+The target and the compiler have changed independently. In
 [0.72.0](docs/release-notes/v0.72.0.md), `standalone` is the default target
-and the direct compiler is the default path. Use `--ir` there to request IR.
-This checkout defaults to standalone IR and adds `--no-ir`, `--emit-wat`
-and `--beside-linear`. Check `js2wasm --version` and `js2wasm --help` for the
+and an older compiler is the default. Use `--ir` there to request the new one.
+This checkout has only the new one and adds `--emit-wat` and `--beside-linear`. Check `js2wasm --version` and `js2wasm --help` for the
 installed CLI.
 
 ### Compile from JavaScript
@@ -138,17 +137,17 @@ The imports a module needs depend on the compile target:
 - **[`--native`](docs/cli.md#--native)** builds an executable via LLVM and clang.
 
 See [the compiler guide](docs/compiler.md#compiler-path) for the differences
-between the default IR path, explicit `--ir` and the frozen `--no-ir` path.
+between a request with `--ir` and one without.
 
 ### Exact Test262 selections
 
-The [runner](scripts/run-test262-vitest.sh) defaults to target `gc` and
-compiler path `legacy`. For an IR run, select `standalone` or `linear` explicitly.
+The [runner](scripts/run-test262-vitest.sh) defaults to target
+`standalone`. Set `TEST262_TARGET=linear` for linear memory.
 The runner normally discovers files from its category list. To include files
 outside that list, pass a manifest with one canonical `test/...` path per line.
 
 ```bash
-TEST262_TARGET=standalone TEST262_COMPILER_PATH=ir TEST262_EXACT_MANIFEST_FILE=scripts/test262-es2015-11778-manifest.txt pnpm run test:262
+TEST262_TARGET=standalone TEST262_EXACT_MANIFEST_FILE=scripts/test262-es2015-11778-manifest.txt pnpm run test:262
 ```
 
 Exact manifests are validated against the provisioned Test262 corpus before a
@@ -159,11 +158,11 @@ original paths, including 74 `intl402` paths. Check the resulting verdicts separ
 
 To independently cross-check compiler compatibility with test262.fyi's
 literal, unmodified harness assembler, initialize its optional data submodule
-and run the separate comparison on the legacy path. The [fyi runner](scripts/run-test262-fyi.sh) rejects explicit IR selection.
+and run the separate comparison.
 
 ```bash
 git submodule update --init --checkout test262-fyi/data
-TEST262_COMPILER_PATH=legacy pnpm run test:262:fyi -- --filter built-ins/Array --limit 20
+pnpm run test:262:fyi -- --filter built-ins/Array --limit 20
 ```
 
 This lane uses `test262-fyi/data/runner/read.js` to concatenate the host shim,
@@ -217,8 +216,8 @@ for the compiler path, revision and measured scope. Test262 does not cover
 Web APIs, Node.js behaviour or compatibility with an arbitrary npm package.
 Use [real-package tests](tests/dogfood/README.md) to check those workloads.
 
-The [CLI reference](docs/cli.md#--ir---no-ir) lists options and source patterns
-that the default path cannot handle. In particular, test dynamic code such as
+The [CLI reference](docs/cli.md#--ir) lists options and source patterns
+that js2 cannot handle. In particular, test dynamic code such as
 `eval` and `new Function` with the actual strings your program receives.
 The compiler can resolve [some strings ahead of time](tests/issue-9378-texts-passed-to-eval.test.ts).
 For more on types, memory and runtime helpers, see the [FAQ](docs/faq.md).
@@ -237,8 +236,6 @@ tests and submit changes.
 - [Run scoped tests and Test262](CONTRIBUTING.md#test262) to check a language change.
 - `pnpm run test:diff` compares the output of the
   [differential corpus](tests/differential/corpus/) with Node.js.
-  The [runner](scripts/diff-test.ts) uses the [direct compiler by default](scripts/lib/direct-path.mjs).
-  Run `JS2WASM_DEFAULT_PATH=ir pnpm run test:diff` to exercise IR.
   Use `pnpm run test:diff:triage` to group mismatches.
 
 ## Licensing

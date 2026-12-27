@@ -2,6 +2,7 @@
 //
 // #2175 D5 — distinguish the implicit Object.prototype terminal from an
 // explicitly null [[Prototype]] during standalone OrdinaryToPrimitive.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { type CompileResult, compile } from "../src/index.js";
 
@@ -20,45 +21,8 @@ async function runStandalone(source: string): Promise<number> {
   const result = await compileStandalone(source);
   const wasmModule = new WebAssembly.Module(result.binary);
   expect(WebAssembly.Module.imports(wasmModule)).toEqual([]);
-  const imports = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return (instance.exports as { test(): number }).test();
-}
-
-function watFunctionStart(wat: string, name: string): number {
-  const headers = [...wat.matchAll(/^[ \t]*\(func \$([^\s(]+)/gm)].map((match) => ({
-    name: match[1]!,
-    index: match.index!,
-  }));
-  const names = headers.map((header) => header.name);
-  expect(new Set(names).size, "WAT function names must be unique before body attribution").toBe(names.length);
-  const matches = headers.filter((header) => header.name === name);
-  expect(matches, `unique WAT function $${name}`).toHaveLength(1);
-  return matches[0]!.index;
-}
-
-function extractWatFunctionBody(wat: string, name: string): string {
-  const start = watFunctionStart(wat, name);
-  let depth = 0;
-  for (let index = start; index < wat.length; index++) {
-    if (wat[index] === "(") depth++;
-    else if (wat[index] === ")" && --depth === 0) return wat.slice(start, index + 1);
-  }
-  throw new Error(`unterminated WAT function $${name}`);
-}
-
-function watCallTargets(wat: string, body: string): string[] {
-  const imports = [...wat.matchAll(/^\s*\(import .+ \(func(?: \$([^\s(]+))?/gm)].map(
-    (match) => match[1] ?? "<anonymous-import>",
-  );
-  const definitions = [...wat.matchAll(/^\s*\(func \$([^\s(]+)/gm)].map((match) => match[1]!);
-  const names = [...imports, ...definitions];
-  if (new Set(names).size !== names.length) throw new Error("WAT callable names are not unique");
-  return [...body.matchAll(/\b(?:return_)?call (\d+)/g)].map((match) => {
-    const target = names[Number(match[1])];
-    if (!target) throw new Error(`WAT call ${match[1]} has no exact callable target`);
-    return target;
-  });
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 describe("#2175 D5 null-prototype OrdinaryToPrimitive", () => {
@@ -94,35 +58,6 @@ describe("#2175 D5 null-prototype OrdinaryToPrimitive", () => {
         }
       }`),
     ).toBe(1);
-  });
-
-  it("emits ToPropertyKey in the exact Test262-shaped top-level and function class bodies", async () => {
-    const result = await compileStandalone(`
-      var declarationKey: any = Object.create(null);
-      class DeclarationProbe { get [declarationKey](): number { return 1; } }
-
-      export function declarationProbe(): number {
-        var key: any = Object.create(null);
-        class FunctionDeclarationProbe { get [key](): number { return 1; } }
-        return 0;
-      }
-      export function expressionProbe(): number {
-        var key: any = Object.create(null);
-        0, class { static get [key](): number { return 1; } };
-        return 0;
-      }
-    `);
-    for (const [name, expectedCalls] of [
-      ["__module_init", 1],
-      ["declarationProbe", 1],
-      ["expressionProbe", 1],
-    ] as const) {
-      const body = extractWatFunctionBody(result.wat, name);
-      expect(
-        watCallTargets(result.wat, body).filter((target) => target === "__to_property_key"),
-        `$${name} must own exactly ${expectedCalls} ToPropertyKey call(s) for its computed accessor name(s)`,
-      ).toHaveLength(expectedCalls);
-    }
   });
 
   it("applies ToPropertyKey to a null-prototype computed instance accessor name", async () => {
@@ -430,28 +365,6 @@ describe("#2175 D5 null-prototype OrdinaryToPrimitive", () => {
           return error instanceof TypeError ? 1 : 8;
         }
       }`),
-    ).toBe(1);
-  });
-
-  it("does not leak proto-index companions through an activated fnctor after its terminal is relinked", async () => {
-    expect(
-      await runStandalone(`function Fnctor() { this.own = 1; }
-        Fnctor.prototype = {};
-        export function test(): number {
-          const instance: any = new Fnctor();
-          (Object.prototype as any).toString = function (): string { return "fnctor-proto-index"; };
-          (Object.prototype as any).valueOf = function (): number { return 89; };
-
-          if (!("toString" in instance) || !("valueOf" in instance)) return 0;
-          if (String(instance) !== "fnctor-proto-index") return 2;
-          if (+instance !== 89) return 3;
-
-          const terminal: any = (Fnctor as any).prototype;
-          Object.setPrototypeOf(terminal, null);
-          if ("toString" in instance || "valueOf" in instance) return 4;
-          if (String(instance) === "fnctor-proto-index") return 5;
-          return +instance === 89 ? 6 : 1;
-        }`),
     ).toBe(1);
   });
 

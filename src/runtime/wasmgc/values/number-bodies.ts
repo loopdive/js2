@@ -8,43 +8,39 @@ export type NativeNumberStringConversion =
   | { readonly kind: "native-string"; readonly anyStringTypeIdx: number; readonly toNumber: FuncHandle }
   | { readonly kind: "absent"; readonly evidence: "selected-primitive-only" };
 
-/** Parameter 0 is f64; local 1 retains the donor's signed-i31 candidate. */
+/** Parameter 0 is f64; local 1 is the integer it may be. */
 export function buildBoxNumberLocals(): LocalDef[] {
   return [{ name: "$i31_temp", type: { kind: "i32" } }];
 }
 
-// 3. __box_number(f64) -> externref
-// (#3673) i31 fast path: an integral value in the signed-31-bit range is
-// encoded as an UNBOXED `(ref i31)` — no allocation. Every consumer that
-// discriminates boxed numbers carries a matching i31 arm. Excluded: -0
-// (i31 cannot carry the sign — `1/x` and Object.is would lose it), NaN and
-// infinities (fail the trunc round-trip), and values outside [-2^30, 2^30-1]
-// (fail the shl/shr round-trip).
+/** 2^52 + 2^51. Added to an f64 within an i32, it leaves that rounded to an integer in the low 32 bits of the sum. */
+const LOW_BITS_HOLD_INTEGER = 0x18000000000000;
+
+/**
+ * 3. `__box_number`(f64) -> externref. (#3673) An integer from -2^30 to 2^30 - 1 is an unboxed `(ref i31)`, without an
+ * allocation; every consumer that tells boxed Numbers apart has an arm for it. Any other Number is a record.
+ * The integer's f64 is compared with the operand by its bits, so -0, whose sign an i31 cannot hold, NaN and every
+ * fraction fail the one comparison. (#10054) The addition takes the place of `i32.trunc_sat_f64_s`, whose handling of
+ * operands outside an i32 cost up to a fifth of a loop that stores Numbers.
+ */
 export function buildBoxNumberBody(boxNumStructIdx: number): NeutralInstr[] {
   return [
     { op: "local.get", index: 0 },
-    { op: "i32.trunc_sat_f64_s" },
+    { op: "f64.const", value: LOW_BITS_HOLD_INTEGER },
+    { op: "f64.add" },
+    { op: "i64.reinterpret_f64" },
+    { op: "i32.wrap_i64" },
     { op: "local.tee", index: 1 },
     { op: "f64.convert_i32_s" },
-    { op: "local.get", index: 0 },
-    { op: "f64.eq" }, // integral (and clamp-free) round-trip
-    { op: "local.get", index: 1 },
-    { op: "i32.const", value: 1 },
-    { op: "i32.shl" },
-    { op: "i32.const", value: 1 },
-    { op: "i32.shr_s" },
-    { op: "local.get", index: 1 },
-    { op: "i32.eq" }, // fits signed 31 bits
-    { op: "i32.and" },
-    { op: "local.get", index: 1 },
-    { op: "i32.const", value: 0 },
-    { op: "i32.ne" },
+    { op: "i64.reinterpret_f64" },
     { op: "local.get", index: 0 },
     { op: "i64.reinterpret_f64" },
-    { op: "i64.const", value: 0n },
-    { op: "i64.lt_s" },
-    { op: "i32.eqz" },
-    { op: "i32.or" }, // t != 0 || sign bit clear (rejects -0 only)
+    { op: "i64.eq" },
+    { op: "local.get", index: 1 },
+    { op: "i32.const", value: 0x40000000 },
+    { op: "i32.add" },
+    { op: "i32.const", value: -0x80000000 },
+    { op: "i32.lt_u" }, // fits signed 31 bits
     { op: "i32.and" },
     {
       op: "if",
@@ -146,22 +142,6 @@ function otherValueToNumber(boxBoolStructIdx: number, strings: NativeNumberStrin
       : []),
     // not a recognized boxed number → NaN (matches Number(opaque))
     { op: "f64.const", value: NaN },
-  ];
-}
-
-// 4. __unbox_number(externref) -> f64
-//    Local 1 is an anyref temp used to ref.test then ref.cast without
-//    re-evaluating the parameter (which is fine — it's a local.get —
-//    but the temp shape mirrors the spec'd structure for symmetry).
-export function buildUnboxNumberBody(
-  boxNumStructIdx: number,
-  boxBoolStructIdx: number,
-  strings: NativeNumberStringConversion,
-): NeutralInstr[] {
-  return [
-    ...returnNullElseSetAny(),
-    ...returnNumberCarriers(boxNumStructIdx, () => [{ op: "local.get", index: 1 }]),
-    ...otherValueToNumber(boxBoolStructIdx, strings),
   ];
 }
 

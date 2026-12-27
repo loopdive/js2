@@ -1,15 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 describe("#1028 — TypedArray.prototype.toLocaleString element access", () => {
   async function run(src: string): Promise<any> {
     const r = await compile(src, { fileName: "test.ts" });
     if (!r.success) throw new Error(`CE: ${r.errors[0]?.message}`);
     const imports = buildImports(r.imports, undefined, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, imports);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     (imports as any).setExports?.(instance.exports);
-    return (instance.exports as any).test?.();
+    return (wrapCompiledExports(r, instance) as any).test?.();
   }
 
   it("Int8Array.toLocaleString() returns a non-null string", async () => {

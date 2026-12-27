@@ -48,25 +48,12 @@ describe("#3904 x #9449 — dom/* benchmarks run on their page", () => {
 });
 
 describe("#3904 — a failed strategy is recorded, not silently dropped", () => {
-  /** A def the Prepared path refuses: it uses `document` and names no page. */
+  /** A def the compiler refuses. */
   const broken: BenchmarkDef = {
     name: "probe/broken",
     iterations: 2,
     warmup: 1,
-    source: `
-declare class Document {
-  createElement(tag: string): Element;
-}
-declare class Element {
-  appendChild(child: Element): void;
-}
-declare const document: Document;
-
-export function run(): number {
-  const parent = document.createElement("div");
-  parent.appendChild(document.createElement("span"));
-  return 0;
-}`,
+    source: "const x = 1; const x = 2; export function run(): number { return x; }",
     js: () => {},
     skip: ["linear-memory"],
   };
@@ -81,7 +68,7 @@ export function run(): number {
     expect(failed.status).toBe("failed");
     expect(failed.failedPhase).toBe("setup");
     // (#8054) The row carries the Prepared path's refusal, not a generic "compile failed".
-    expect(failed.error).toMatch(/^abort-body: 1 abort body\(ies\): run: /);
+    expect(failed.error).toContain("refused: ir/from-ast: redeclaration of 'x'");
     expect(failed.compilerPath).toBe("prepared-ir");
     expect(isMeasured(failed)).toBe(false);
     // Placeholder timings must be zero so no consumer mistakes them for data.
@@ -118,7 +105,7 @@ export function run(): number {
       },
     ];
     const md = generateMarkdown(rows);
-    expect(md).toContain("| b | 5.00ms | FAILED | — | js |");
+    expect(md).toContain("| b | 5.00ms | FAILED | — | — | js |");
     expect(md).toContain("## Failed strategies");
     expect(md).toContain("| b | gc-native | setup | boom |");
     // The failed lane must not produce a speedup number.

@@ -28,8 +28,9 @@ import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
 import { suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
-import { LIBRARY_FILE, moduleFile } from "../shared/contracts/node-library-files.js";
-import { hasNodeGlobals, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
+import { vmModule } from "./vm-module.js";
+import { LIBRARY_FILE, moduleFile, VM_FILE } from "../shared/contracts/node-library-files.js";
+import { hasNodeGlobals, importsVm, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
 
 /** What a file takes of a module. */
 interface Taking {
@@ -45,7 +46,7 @@ interface Taking {
   readonly typeOnly: boolean;
 }
 
-interface NodeImport extends Taking {
+export interface NodeImport extends Taking {
   readonly source: ts.SourceFile;
   /** The name in the import; for a file that reads the module, or a member of it, as a global the import to add. */
   readonly place: ts.StringLiteral | string;
@@ -105,7 +106,7 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, options
     if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
-    const id = shippedModule(specifier.text, options.provided !== undefined);
+    const id = importsVm(specifier.text) ? "vm" : shippedModule(specifier.text, options.provided !== undefined);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
     const members = uses.get(specifier.text)!;
@@ -237,15 +238,28 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   if (taken.size === 0) return program;
   const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
   const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
+  // A self-contained module supplies its own exports and needs no Node loader.
+  const standalone = (id: string, text: string) => {
+    files[moduleFile(id)] = text;
+    uses.delete(id);
+    taken.delete(id);
+  };
   const http = uses.get(HTTP);
   if (http && isLeanEnough(http, uses.keys(), program.files)) {
-    uses.delete(HTTP);
     const hasNodesBuffer = uses.has("buffer") || readsBuffers(program.files);
     if (hasNodesBuffer)
       take("buffer", { members: new Set(["Buffer"]), names: ["Buffer"], whole: false, typeOnly: false });
     Object.assign(files, leanHttpFiles(library, hasNodesBuffer));
-    files[moduleFile(HTTP)] = leanHttpModule(new Set([...http, ...taken.get(HTTP)!.names]));
-    taken.delete(HTTP);
+    standalone(HTTP, leanHttpModule(new Set([...http, ...taken.get(HTTP)!.names])));
+  }
+  if (taken.has("vm")) {
+    const vm = taken.get("vm")!.typeOnly ? "export {};" : vmModule(imports, VM_FILE);
+    if (typeof vm !== "string") {
+      if (!options.unsupported) throw new Error(vm.what);
+      options.unsupported(vm.what, vm.at);
+      return program;
+    }
+    standalone("vm", vm);
   }
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
   if (uses.size > 0) {

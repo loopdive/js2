@@ -5,7 +5,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { type CompileOptions, compile } from "../src/index.js";
 import { runWasiCommand } from "./helpers/wasi-command.js";
 
@@ -13,13 +13,7 @@ import { runWasiCommand } from "./helpers/wasi-command.js";
 vi.setConfig({ testTimeout: 120_000 });
 
 const folder = mkdtempSync(join(tmpdir(), "js2-9287-"));
-beforeAll(() => {
-  vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-  rmSync(folder, { recursive: true, force: true });
-});
+afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
 const INPUT = "first line\nzweite Zeile: é€😀\n";
 const run = (source: string, stdin: string | Uint8Array = "", options: CompileOptions = {}) =>
@@ -154,7 +148,7 @@ describe("#9287 the library on linear memory", () => {
 
 async function lacks(source: string, target?: "wasi"): Promise<string[]> {
   const { errors } = await compile(source, { target });
-  return errors.map(({ message }) => /^The IR path does not support (.*?) yet\./.exec(message)?.[1] ?? message);
+  return errors.map(({ message }) => /^js2 does not support (.*?) yet\./.exec(message)?.[1] ?? message);
 }
 
 describe("#9287 what a command does not have", () => {

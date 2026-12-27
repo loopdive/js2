@@ -4,18 +4,23 @@ import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { askAny, hasAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { elementAt, withinLength } from "./containers.js";
+import { derived } from "./derived.js";
 import { dictIterator } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { type Bound, meet } from "./known.js";
 import { advance, current, elementOf, isIteratorValue } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { listOfTuple } from "./literals.js";
+import { boxed } from "./objects/conversions.js";
+import { typedOr } from "./objects/fallback.js";
+import { iterator, next } from "./objects/operations.js";
+import { i32 } from "./objects/runtime.js";
 import { setIterator } from "./sets.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isTupleValue } from "./tuples.js";
-import { F64, I32, irTypeOf } from "./types.js";
+import { F64, I32, irTypeOf, OBJECT } from "./types.js";
 
-/** Emits the code for one value. */
+/** Emits the code for one value, which gets the reference if that is an object, and that behind the last one. */
 interface Iteration {
   visit(value: PythonValue): void;
   otherwise: (() => void) | undefined;
@@ -33,13 +38,21 @@ export function forEach(
   const [turned] = callOf(body, iterable, "reversed")?.args ?? [];
   const falling = turned && callOf(body, turned, "range");
   if (range || (falling && falling.args.length < 3)) forRange(body, (range ?? falling)!, !range, iteration);
-  else if (iterable.kind === "set") forValues(body, body.value({ ...iterable, isIterated: true }), iterable, iteration);
-  else forValues(body, body.value(iterated(iterable)), iterable, iteration);
+  else {
+    const asWritten =
+      iterable.kind === "set" ? derived(iterable, (set) => ({ ...set, isIterated: true })) : iterated(iterable);
+    forValues(
+      body,
+      body.ownership.within(() => body.value(asWritten)),
+      iterable,
+      iteration,
+    );
+  }
 }
 
 /** What stands for `iterable` where only its values matter: those of a tuple can be of several types, as in a list. */
 export const iterated = (iterable: Expression): Expression =>
-  iterable.kind === "tuple" ? { ...iterable, kind: "list" } : iterable;
+  iterable.kind === "tuple" ? derived(iterable, (tuple): Expression => ({ ...tuple, kind: "list" })) : iterable;
 
 /** `value` as something with places or an iterator, if it can give values one after the other. */
 export function iterableOf(body: PythonBody, value: PythonValue, at: Node): PythonValue {
@@ -49,26 +62,74 @@ export function iterableOf(body: PythonBody, value: PythonValue, at: Node): Pyth
 }
 
 function forValues(body: PythonBody, given: PythonValue, at: Node, iteration: Iteration): void {
-  const values = iterableOf(body, given, at);
-  if (!elementOf(values.type)) refuse(`a loop over ${values.type} is not supported`, at);
+  if (given.type === OBJECT) {
+    forObject(body, given, at, iteration);
+    return;
+  }
+  const values = typedOr(
+    body,
+    at,
+    () => {
+      const found = iterableOf(body, given, at);
+      return elementOf(found.type) ? found : refuse(`a loop over ${found.type} is not supported`, at);
+    },
+    () => body.ownership.within(() => boxed(body, given, at)),
+  );
+  if (values.type === OBJECT) {
+    forObject(body, values, at, iteration);
+    return;
+  }
+  // What an element is needed as, its container has to hold.
+  const visit = (value: PythonValue): void => iteration.visit({ ...value, source: given.source });
   if (isIteratorValue(values)) {
     whileLoop(
       body,
       body.bound,
       () => advance(body, values).id,
-      () => iteration.visit(current(body, values)),
+      () => visit(current(body, values)),
       iteration.otherwise,
     );
     return;
   }
   const { builder } = body;
-  counted(body, iteration, {
-    kind: "i32",
-    start: builder.emitConst({ kind: "i32", value: 0 }, I32),
-    goesOn: (place) => withinLength(body, values, place),
-    next: (place) => builder.emitBinary("i32.add", place, builder.emitConst({ kind: "i32", value: 1 }, I32), I32),
-    value: (place) => elementAt(body, values, place),
-  });
+  counted(
+    body,
+    { ...iteration, visit },
+    {
+      kind: "i32",
+      start: builder.emitConst({ kind: "i32", value: 0 }, I32),
+      goesOn: (place) => withinLength(body, values, place),
+      next: (place) => builder.emitBinary("i32.add", place, builder.emitConst({ kind: "i32", value: 1 }, I32), I32),
+      value: (place) => elementAt(body, values, place),
+    },
+  );
+}
+
+/** A loop over what only CPython knows how to iterate. The caller has a reference to `iterable`, which goes to the loop. */
+function forObject(body: PythonBody, iterable: PythonValue, at: Node, { visit, otherwise }: Iteration): void {
+  const { builder, ownership } = body;
+  const { line, column } = at.position;
+  const iterating = ownership.slotOf(`for@${line}:${column}`, OBJECT);
+  ownership.within(() => ownership.write(iterating, iterator(body, ownership.own(iterable.id))));
+  const found = builder.declareSlot("for$next", { kind: "i32" });
+  whileLoop(
+    body,
+    body.bound,
+    () => {
+      const element = next(body, builder.emitSlotReadAs(iterating, I32));
+      builder.emitSlotWrite(found, element);
+      return builder.emitBinary("i32.ne", element, i32(body, 0), irTypeOf("bool"));
+    },
+    () => visit(ownership.own(builder.emitSlotReadAs(found, I32))),
+    // The iterator can also have ended with an error.
+    otherwise &&
+      (() => {
+        body.runtime!.requireSuccess(body);
+        otherwise();
+      }),
+  );
+  body.runtime!.requireSuccess(body);
+  ownership.clear(iterating);
 }
 
 /** Only exhaustion reaches else. Jumps within else belong to the enclosing loop. */
@@ -105,7 +166,7 @@ export function whileLoop(
   const { builder } = body;
   let condValue!: IrValueId;
   const cond = builder.collectBodyInstrs(() => {
-    condValue = condition();
+    condValue = body.ownership.within(condition);
   });
   loop(body, after, otherwise, (loopLabel) =>
     builder.emitWhileLoop({ cond, condValue, body: builder.collectBodyInstrs(lower), loopLabel }),
