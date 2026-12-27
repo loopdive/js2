@@ -2,7 +2,8 @@
 //
 // (#8838) Which fields of each instruction kind hold SSA operands and which hold nested instruction buffers, once and
 // as data. The walks in `nodes.ts` and the IR text read it. The types below derive both sets from the declarations in
-// `nodes.ts`, so a kind, an operand or a buffer that is missing here is a compile error.
+// `nodes.ts`, so a missing kind and a wrong field are compile errors; in a
+// described operation, so is a missing field.
 
 import type { IrInstr, IrValueId } from "./nodes.js";
 import { ARRAY_OPERATIONS } from "./operations/arrays.js";
@@ -133,24 +134,10 @@ const IR_INSTR_FIELDS = {
   "async.throw": { operands: ["reason"] },
 } as const satisfies { readonly [K in IrInstrKind]: K extends DescribedKind ? Operation<K> : InstrFields<K> };
 
-/** `kind.field` for each operand or buffer that a kind declares and its row leaves out. */
-type Listed<K extends IrInstrKind> = {
-  [P in "operands" | "buffers"]: (typeof IR_INSTR_FIELDS)[K] extends { readonly [Q in P]: readonly (infer F)[] }
-    ? F
-    : never;
-}["operands" | "buffers"];
-type UnlistedField = {
-  [K in Exclude<IrInstrKind, DescribedKind>]: `${K}.${Exclude<OperandField<K> | BufferField<K>, Listed<K>> & string}`;
-}[Exclude<IrInstrKind, DescribedKind>];
-/** Fails to compile, naming the field, when a row is incomplete. */
-type AssertNever<T extends never> = T;
-export type IrInstrFieldsAreComplete = AssertNever<UnlistedField>;
-
 type BufferListField = {
   [K in IrInstrKind]: { [F in BufferField<K>]: IrInstrOf<K>[F] extends BufferList ? F : never }[BufferField<K>];
 }[IrInstrKind];
 const BUFFER_LIST = "bodies" satisfies BufferListField;
-export type BufferListsAreComplete = AssertNever<Exclude<BufferListField, typeof BUFFER_LIST>>;
 
 /** Whether a field holds one buffer per clause. The name decides: an empty list looks like an empty buffer. */
 export const isBufferList = (name: string, _value: BufferValue): _value is BufferList => name === BUFFER_LIST;

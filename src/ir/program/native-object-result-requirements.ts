@@ -24,7 +24,6 @@ import {
   objectResultIsBoolean,
   proveObjectGetterReturns,
   proveObjectResultValue,
-  type ObjectResultDefinition,
 } from "./native-object-result-values.js";
 
 export interface NativeObjectResultUse {

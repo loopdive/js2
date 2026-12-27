@@ -13,8 +13,7 @@
 // pass over every loop driver touched by the shiftLoopDepths / blockLoop /
 // compileLoopBodyWithShadows dedups — by compiling AND running each shape.
 import { describe, expect, it } from "vitest";
-
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 async function run(src: string): Promise<number> {
   const exports = await compileAndInstantiate(src);

@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { hashProbeAdvanceInstrs, hashProbeInitInstrs } from "../src/codegen-linear/emit-idioms.js";
 import { counterLoopInstrs } from "../src/runtime/wasmgc/values/emit-idioms.js";
 
 /**
@@ -22,25 +21,6 @@ import { counterLoopInstrs } from "../src/runtime/wasmgc/values/emit-idioms.js";
  *     code when such a program compiles — that keeps the proof non-vacuous).
  */
 describe("#3105 emit-idioms (linear) — hash-probe advance", () => {
-  it("hashProbeAdvanceInstrs returns the exact idx=(idx+1)%cap sequence", () => {
-    expect(hashProbeAdvanceInstrs(5, 3)).toEqual([
-      { op: "local.get", index: 5 },
-      { op: "i32.const", value: 1 },
-      { op: "i32.add" },
-      { op: "local.get", index: 3 },
-      { op: "i32.rem_u" },
-      { op: "local.set", index: 5 },
-    ]);
-  });
-
-  it("threads distinct idx/cap locals through unchanged (6 instrs, no extra ops)", () => {
-    const seq = hashProbeAdvanceInstrs(9, 2);
-    expect(seq).toHaveLength(6);
-    expect(seq[0]).toEqual({ op: "local.get", index: 9 }); // read idx
-    expect(seq[3]).toEqual({ op: "local.get", index: 2 }); // read cap
-    expect(seq[5]).toEqual({ op: "local.set", index: 9 }); // store idx
-  });
-
   it("Map/Set program compiles + runs under the linear backend, deterministically", async () => {
     const source = `
       export function run(): number {
@@ -86,34 +66,6 @@ describe("#3105 emit-idioms (linear) — hash-probe advance", () => {
     const r2 = await compile(source, { target: "linear" });
     const { instance: i2 } = await WebAssembly.instantiate(r2.binary, {});
     expect((i2.exports as { run(): number }).run()).toBe(ret);
-  });
-});
-
-/**
- * #3105 slice 2 — hash-probe INIT (`idx = hash % cap`, the head of every
- * open-addressing probe loop). Lifted out of the same 10 sites in
- * `src/codegen-linear/runtime.ts` (string/numeric Map & Set) into
- * `hashProbeInitInstrs`. Byte-identity across the corpus (including the
- * `linear` target) is proved by `scripts/prove-emit-identity.mjs`; the Map/Set
- * program above exercises the init path at each loop head, keeping the proof
- * non-vacuous.
- */
-describe("#3105 emit-idioms (linear) — hash-probe init", () => {
-  it("hashProbeInitInstrs returns the exact idx=hash%cap sequence", () => {
-    expect(hashProbeInitInstrs(4, 3, 5)).toEqual([
-      { op: "local.get", index: 4 },
-      { op: "local.get", index: 3 },
-      { op: "i32.rem_u" },
-      { op: "local.set", index: 5 },
-    ]);
-  });
-
-  it("threads distinct hash/cap/idx locals through unchanged (4 instrs, no extra ops)", () => {
-    const seq = hashProbeInitInstrs(9, 2, 7);
-    expect(seq).toHaveLength(4);
-    expect(seq[0]).toEqual({ op: "local.get", index: 9 }); // read hash
-    expect(seq[1]).toEqual({ op: "local.get", index: 2 }); // read cap
-    expect(seq[3]).toEqual({ op: "local.set", index: 7 }); // store idx
   });
 });
 

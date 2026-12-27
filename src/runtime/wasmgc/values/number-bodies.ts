@@ -149,22 +149,6 @@ function otherValueToNumber(boxBoolStructIdx: number, strings: NativeNumberStrin
   ];
 }
 
-// 4. __unbox_number(externref) -> f64
-//    Local 1 is an anyref temp used to ref.test then ref.cast without
-//    re-evaluating the parameter (which is fine — it's a local.get —
-//    but the temp shape mirrors the spec'd structure for symmetry).
-export function buildUnboxNumberBody(
-  boxNumStructIdx: number,
-  boxBoolStructIdx: number,
-  strings: NativeNumberStringConversion,
-): NeutralInstr[] {
-  return [
-    ...returnNullElseSetAny(),
-    ...returnNumberCarriers(boxNumStructIdx, () => [{ op: "local.get", index: 1 }]),
-    ...otherValueToNumber(boxBoolStructIdx, strings),
-  ];
-}
-
 /**
  * (#8515) `__unbox_number` of the Prepared path: a Number's two carriers here, any other value through `rest`
  * ({@link buildUnboxOtherValueBody}). An engine inlines a callee only while the caller's size allows it, so the

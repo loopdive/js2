@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10053) The rows of the operations on strings and arrays, and what their readers make of them. */
 import { describe, expect, it } from "vitest";
-import { allocationEvidenceEffect } from "../src/ir/analysis/allocation-evidence/effect-rules.js";
 import { verifyIrBackendLegality } from "../src/ir/analysis/backend-legality.js";
 import { ownEffectsOf, stateSlotsOf } from "../src/ir/analysis/effects.js";
 import { addressedMemory, type IrMemory } from "../src/ir/analysis/memory-kinds.js";
@@ -184,15 +183,3 @@ it("#10053 finds a slot that the function lacks", () => {
   const loop = { ...sample("forof.string", null), strSlot: 1 } as DescribedInstr;
   expect(problems(loop, [])).toEqual(["forof.string strSlot 1 out of bounds (function has 1 slots)"]);
 });
-
-it.each(["vec.len", "vec.get", "vec.set"] as const)(
-  "#10053 the allocation evidence agrees with the row of %s",
-  (kind) => {
-    const instr: IrInstr = sample(kind, null);
-    const evidence = allocationEvidenceEffect(instr);
-    const known = evidence.kind === "effects" ? evidence.ownership : [];
-    const uses = operandUses(instr).map(({ value, fate }) => ({ value, op: fate === "stored" ? "escape" : fate }));
-    expect(known.length).toBeGreaterThan(0);
-    for (const event of known) expect(uses).toContainEqual(event);
-  },
-);

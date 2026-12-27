@@ -7,21 +7,12 @@
  *
  * The other operand is now converted with ToString (numbers via the host-free
  * Ryū formatter, booleans/null/undefined via literals) before `__str_concat`;
- * string `s += v` takes the same path. An operand the linear representation
- * cannot stringify (an object) is a hard compile error, never a fall-through.
+ * string `s += v` takes the same path.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-const ORIGINAL_LINEAR_IR = process.env.JS2WASM_LINEAR_IR;
-
-afterEach(() => {
-  if (ORIGINAL_LINEAR_IR === undefined) Reflect.deleteProperty(process.env, "JS2WASM_LINEAR_IR");
-  else process.env.JS2WASM_LINEAR_IR = ORIGINAL_LINEAR_IR;
-});
-
-async function runLinear(body: string, overlay: boolean): Promise<number> {
-  process.env.JS2WASM_LINEAR_IR = overlay ? "1" : "0";
+async function runLinear(body: string): Promise<number> {
   const r = await compile(`export function f(): number { ${body} }`, { fileName: "test.ts", target: "linear" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(r.binary)).toBe(true);
@@ -64,22 +55,13 @@ const ROWS: ReadonlyArray<readonly [string, string, number]> = [
 ];
 
 describe("#6778 linear mixed string `+`", () => {
-  for (const overlay of [false, true]) {
-    describe(`JS2WASM_LINEAR_IR=${overlay ? 1 : 0}`, () => {
-      for (const [label, body, expected] of ROWS) {
-        it(`${label} -> ${expected}`, async () => {
-          expect(await runLinear(body, overlay)).toBe(expected);
-        });
-      }
+  for (const [label, body, expected] of ROWS) {
+    it(`${label} -> ${expected}`, async () => {
+      expect(await runLinear(body)).toBe(expected);
     });
   }
 
-  it("refuses an object operand with a codegen error instead of an invalid binary", async () => {
-    const r = await compile(`export function f(): number { const o = { a: 1 }; const s = "x" + o; return s.length; }`, {
-      fileName: "test.ts",
-      target: "linear",
-    });
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join("\n")).toMatch(/cannot convert an operand of type .* to a string/);
+  it("of an object asks its toString", async () => {
+    expect(await runLinear(`const o = { a: 1 }; const s = "x" + o; return s.length;`)).toBe("x[object Object]".length);
   });
 });

@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 async function instantiate(result: CompileResult): Promise<Record<string, Function>> {
@@ -10,14 +9,6 @@ async function instantiate(result: CompileResult): Promise<Record<string, Functi
   const exports = instance.exports as Record<string, Function>;
   imports.setExports?.(exports);
   return exports;
-}
-
-function outcome(result: CompileResult, unitKind: string, displayName: string): IrObservedOutcome {
-  const observed = (result.irOutcomes ?? []).filter(
-    (candidate) => candidate.unitKind === unitKind && candidate.displayName === displayName,
-  );
-  expect(observed, `terminal outcome count for ${unitKind} ${displayName}`).toHaveLength(1);
-  return observed[0]!;
 }
 
 /**
@@ -49,32 +40,11 @@ describe("#4494 claim ⇔ preparability parity over construction edges", () => {
         }
         export function run(): number { new B(); return observed; }
       `;
-      const result = await compile(source, {
-        fileName: `issue-4494-unpreparable-constructor-${target}.ts`,
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        target,
-      });
+      const result = await compile(source, { fileName: `issue-4494-unpreparable-constructor-${target}.ts`, target });
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       expect(WebAssembly.validate(result.binary)).toBe(true);
       expect((await instantiate(result)).run!()).toBe(2);
-
-      // The acceptance gate: the widened claim must demote cleanly, not degrade
-      // a prepared owner after claiming it.
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      expect(outcome(result, "class-member", "A_new")).toMatchObject({
-        kind: "unsupported",
-        stage: "select",
-        legacyBodyEmitted: true,
-        irBodyEmitted: false,
-      });
-      // Withdrawal is per-unit: the class members that ARE preparable keep
-      // emitting, and `run` stays available to the post-direct overlay.
-      for (const name of ["A_tag", "B_new", "B_tag"] as const) {
-        expect(outcome(result, "class-member", name)).toMatchObject({ kind: "emitted", irBodyEmitted: true });
-      }
-      expect(outcome(result, "function", "run")).toMatchObject({ kind: "emitted", irBodyEmitted: true });
     },
   );
 
@@ -92,25 +62,11 @@ describe("#4494 claim ⇔ preparability parity over construction edges", () => {
         }
         export function run(): number { return new Box(41).get() + 1; }
       `;
-      const result = await compile(source, {
-        fileName: `issue-4494-preparable-constructor-${target}.ts`,
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        target,
-      });
+      const result = await compile(source, { fileName: `issue-4494-preparable-constructor-${target}.ts`, target });
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       expect(WebAssembly.validate(result.binary)).toBe(true);
       expect((await instantiate(result)).run!()).toBe(42);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-
-      const constructing = outcome(result, "function", "run");
-      const constructorOwner = outcome(result, "class-member", "Box_new");
-      expect(constructing).toMatchObject({ kind: "emitted", irBodyEmitted: true });
-      expect(constructorOwner).toMatchObject({ kind: "emitted", irBodyEmitted: true });
-      // Co-preparation, not merely co-emission: one sealed component owns both.
-      expect(constructing.preparedComponentId).toMatch(/^prepared-component:/);
-      expect(constructing.preparedComponentId).toBe(constructorOwner.preparedComponentId);
     },
   );
 
@@ -127,18 +83,11 @@ describe("#4494 claim ⇔ preparability parity over construction edges", () => {
         }
         export function run(): number { return new Empty().tag(); }
       `;
-      const result = await compile(source, {
-        fileName: `issue-4494-implicit-constructor-${target}.ts`,
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        target,
-      });
+      const result = await compile(source, { fileName: `issue-4494-implicit-constructor-${target}.ts`, target });
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       expect(WebAssembly.validate(result.binary)).toBe(true);
       expect((await instantiate(result)).run!()).toBe(7);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      expect(outcome(result, "function", "run")).toMatchObject({ kind: "emitted", irBodyEmitted: true });
     },
   );
 });

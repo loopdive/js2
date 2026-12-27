@@ -11,19 +11,11 @@
 //     whose id was retired out from under it (pass-discipline drift).
 
 import { describe, expect, it } from "vitest";
-
-import {
-  AllocSiteRegistry,
-  IrFunctionBuilder,
-  assertAllocProvenance,
-  assertFinalAllocProvenance,
-  asAllocSiteId,
-  irVal,
-  verifyAllocProvenance,
-  type IrFunction,
-  type IrType,
-  type IrValueId,
-} from "../../src/ir/index.js";
+import { AllocSiteRegistry } from "../../src/ir/analysis/alloc-registry.js";
+import { IrFunctionBuilder } from "../../src/ir/builder.js";
+import { verifyAllocProvenance } from "../../src/ir/analysis/alloc-verification.js";
+import { asAllocSiteId, type IrFunction } from "../../src/ir/core/nodes.js";
+import { irVal, type IrType } from "../../src/ir/core/types.js";
 import { deadCode } from "../../src/ir/passes/dead-code.js";
 import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js";
 
@@ -86,63 +78,6 @@ describe("#1586 — alloc provenance", () => {
     const errors = verifyAllocProvenance(fn, reg);
     expect(errors.length).toBeGreaterThan(0);
     expect(errors[0]!.message).toMatch(/stale provenance|retired/);
-  });
-
-  it("the throwing producer preserves a stable typed invariant code", () => {
-    const original = process.env.IR_VERIFY_ALLOC;
-    process.env.IR_VERIFY_ALLOC = "1";
-    try {
-      const reg = new AllocSiteRegistry();
-      const b = new IrFunctionBuilder(identities.next("f"), [{ kind: "string" }], false, reg);
-      b.openBlock();
-      const s = b.emitStringConst("hi");
-      b.terminate({ kind: "return", values: [s] });
-      const fn = b.finish();
-      const strInstr = fn.blocks[0]!.instrs.find((instr) => instr.kind === "string.const")!;
-      reg.retire(strInstr.alloc!);
-
-      try {
-        assertAllocProvenance(fn, reg);
-        throw new Error("expected assertAllocProvenance to throw");
-      } catch (error) {
-        expect(error).toMatchObject({
-          name: "IrInvariantError",
-          kind: "invariant",
-          code: "allocation-provenance-failure",
-          stage: "verify",
-        });
-      }
-    } finally {
-      if (original === undefined) Reflect.deleteProperty(process.env, "IR_VERIFY_ALLOC");
-      else process.env.IR_VERIFY_ALLOC = original;
-    }
-  });
-
-  it("keeps intermediate assertions optional while the final assertion is required", () => {
-    const original = process.env.IR_VERIFY_ALLOC;
-    Reflect.deleteProperty(process.env, "IR_VERIFY_ALLOC");
-    try {
-      const reg = new AllocSiteRegistry();
-      const b = new IrFunctionBuilder(identities.next("f"), [{ kind: "string" }], false, reg);
-      b.openBlock();
-      const s = b.emitStringConst("final");
-      b.terminate({ kind: "return", values: [s] });
-      const fn = b.finish();
-      const strInstr = fn.blocks[0]!.instrs.find((instr) => instr.kind === "string.const")!;
-      reg.retire(strInstr.alloc!);
-
-      expect(() => assertAllocProvenance(fn, reg)).not.toThrow();
-      expect(() => assertFinalAllocProvenance(fn, reg)).toThrowError(
-        expect.objectContaining({
-          name: "IrInvariantError",
-          code: "allocation-provenance-failure",
-          stage: "verify",
-        }),
-      );
-    } finally {
-      if (original === undefined) Reflect.deleteProperty(process.env, "IR_VERIFY_ALLOC");
-      else process.env.IR_VERIFY_ALLOC = original;
-    }
   });
 
   it("checker flags an allocation instr missing its id entirely", () => {

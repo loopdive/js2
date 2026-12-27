@@ -11,7 +11,7 @@
 
 import { describe, it, expect } from "vitest";
 import type { IrInstr, IrValueId } from "../src/ir/nodes.js";
-import { effectsOf, effectsArePure, effectsConflict, isSideEffecting } from "../src/ir/effects.js";
+import { effectsOf, effectsArePure, effectsConflict, isSideEffecting } from "../src/ir/analysis/effects.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 import { checkForged, NEVER } from "./helpers/forged-schedule.js";

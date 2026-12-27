@@ -5,9 +5,7 @@
 //
 // These tests verify the shim infrastructure is correctly wired:
 // 1. Default mode (typescript@5): basic compile works, no warnings.
-// 2. Import attributes (`with { type: "json" }`) parse without error and emit
-//    a single one-line warning, NOT a throw.
-// 3. The `tsRuntime` named export reflects the JS2WASM_TS7 env var: under TS7
+// 2. The `tsRuntime` named export reflects the JS2WASM_TS7 env var: under TS7
 //    it loads a synthesized TS7 namespace (from `typescript7/*`)
 //    that throws on the entry-points still tracked in #1029.
 //
@@ -20,7 +18,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
 describe("#1288 ts-api shim (TS5 default mode)", () => {
@@ -30,24 +28,6 @@ describe("#1288 ts-api shim (TS5 default mode)", () => {
     expect(r.success).toBe(true);
     if (r.success) {
       expect(r.binary.byteLength).toBeGreaterThan(0);
-    }
-  });
-
-  it('silently skips import attributes (`with { type: "json" }`) — warns, does not throw', async () => {
-    // TS 5.3+ parses import attributes natively. js2wasm doesn't resolve JSON
-    // imports; it should warn once and continue producing valid Wasm output.
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const src = `import data from "./data.json" with { type: "json" };
-export function answer(): number { return 42; }`;
-      const r = await compile(src, { fileName: "with-attrs.ts" });
-      expect(r.success).toBe(true);
-      // The compiler should have emitted at least one warn referencing #1288.
-      const calls = warn.mock.calls.map((args) => String(args[0] ?? ""));
-      const has1288 = calls.some((s) => s.includes("#1288") && s.includes("Import attributes"));
-      expect(has1288).toBe(true);
-    } finally {
-      warn.mockRestore();
     }
   });
 });

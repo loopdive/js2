@@ -405,7 +405,7 @@ the full f64 contract; a counted-native provider without this proof is invalid.
 
 ## Effect classification (D3.5 — published, derived)
 
-The per-kind classification lives in code at `src/ir/effects.ts`
+The per-kind classification lives in code at `src/ir/analysis/effects.ts`
 (`effectsOf`) and is part of this contract. Facets:
 
 | facet                                   | meaning                                                                 |

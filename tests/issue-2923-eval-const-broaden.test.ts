@@ -18,6 +18,7 @@
 // path (host eval; the Tier-2 interpreter #2928 handles them standalone later).
 //
 // Pure AOT — no host imports in the lifted standalone modules.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -27,8 +28,8 @@ async function runStandalone(src: string): Promise<number> {
   // A lifted eval body must not leak the dynamic `__extern_eval` host import.
   expect((r.imports ?? []).map((i) => i.name)).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 /**

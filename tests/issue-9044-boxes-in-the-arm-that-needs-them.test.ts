@@ -2,7 +2,8 @@
 //
 // #9044 — the box of a number moves into the one arm of an `if` that has all its uses.
 import { describe, expect, it } from "vitest";
-import { asBlockId, asValueId, irVal, verifyIrFunction, type IrFunction, type IrInstr } from "../src/ir/index.js";
+import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { sinkBoxedNumbers } from "../src/ir/passes/sink-boxed-numbers.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

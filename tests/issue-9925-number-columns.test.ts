@@ -11,7 +11,7 @@ import {
   type IrType,
   type IrUnitId,
   type IrValueId,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
 import { Kind, Op } from "../src/ir/packed/codes.js";
 import { dropInstruction } from "../src/ir/packed/edits.js";
 import { NumberLists } from "../src/ir/packed/number-lists.js";

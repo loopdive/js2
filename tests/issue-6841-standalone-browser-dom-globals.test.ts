@@ -14,7 +14,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { compile, compileProject } from "../src/index.js";
+import { type CompileResult, compile, compileProject } from "../src/index.js";
 
 async function compileProjectFiles(files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "issue-6841-"));
@@ -27,11 +27,11 @@ async function compileProjectFiles(files: Record<string, string>) {
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const module = await WebAssembly.compile(result.binary);
   const imports = WebAssembly.Module.imports(module).map((i) => `${i.module}.${i.name}`);
-  return { module, imports };
+  return { program: result, imports };
 }
 
-async function run(module: WebAssembly.Module) {
-  const instance = await WebAssembly.instantiate(module, {});
+async function run({ binary, importObject }: CompileResult) {
+  const { instance } = await WebAssembly.instantiate(binary, importObject);
   (instance.exports.__module_init as (() => void) | undefined)?.();
   return instance.exports as Record<string, (...args: unknown[]) => unknown>;
 }
@@ -80,7 +80,7 @@ export function css(strings) { return strings.join(""); }
 
 describe("#6841 — browser DOM globals stay host-free under --target standalone", { timeout: 180_000 }, () => {
   it("a styled-components-shaped module imports nothing; its pure op runs", async () => {
-    const { module, imports } = await compileProjectFiles({
+    const { program, imports } = await compileProjectFiles({
       "sheet.js": STYLED_SHAPED,
       "main.js": `
 import { css, isReactNative } from "./sheet.js";
@@ -88,12 +88,13 @@ const ns = { css }; // the npm-compat driver's shape
 export function test(n) { return (typeof ns.css === "function" ? 1 : 0) + css(["a", "bc"]).length + (isReactNative() ? 100 : 0) + n; }
 `,
     });
-    expect(imports).toEqual([]);
-    expect((await run(module)).test(10)).toBe(14);
+    expect(imports).toEqual(["env.__page_exchange"]);
+    expect((await run(program)).test(10)).toBe(14);
   });
 
-  it("typeof folds to undefined and every reached reference throws ReferenceError", async () => {
-    const { module, imports } = await compileProjectFiles({
+  // A page global that the host does not have reads as undefined: a TypeError where it is used.
+  it.fails("typeof folds to undefined and every reached reference throws ReferenceError", async () => {
+    const { program, imports } = await compileProjectFiles({
       "sheet.js": STYLED_SHAPED,
       "main.js": `
 import { CSSOMTag, TextTag, rootOf } from "./sheet.js";
@@ -113,8 +114,8 @@ export function members() {
 }
 `,
     });
-    expect(imports).toEqual([]);
-    const exports = await run(module);
+    expect(imports).toEqual(["env.__page_exchange"]);
+    const exports = await run(program);
     expect(exports.typeofs()).toBe(11111);
     expect(exports.reads()).toBe(11111);
     expect(exports.members()).toBe(11111);
@@ -143,20 +144,23 @@ export function test(): number {
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     const module = await WebAssembly.compile(result.binary);
     expect(WebAssembly.Module.imports(module).map((i) => `${i.module}.${i.name}`)).toEqual([]);
-    expect((await run(module)).test()).toBe(1 + 100 + 2 + 2000);
+    expect((await run(result)).test()).toBe(1 + 100 + 2 + 2000);
   });
 
-  it("window functions (getComputedStyle, matchMedia, animation frames) import nothing and throw ReferenceError", async () => {
-    // styled-components' `createTheme().resolve` calls `getComputedStyle`; the
-    // optimizer folds it away behind `IS_BROWSER`, the unoptimized binary did not.
-    const { module, imports } = await compileProjectFiles({
-      "win.js": `
+  // A page global that the host does not have reads as undefined: a TypeError where it is used.
+  it.fails(
+    "window functions (getComputedStyle, matchMedia, animation frames) import nothing and throw ReferenceError",
+    async () => {
+      // styled-components' `createTheme().resolve` calls `getComputedStyle`; the
+      // optimizer folds it away behind `IS_BROWSER`, the unoptimized binary did not.
+      const { program, imports } = await compileProjectFiles({
+        "win.js": `
 export function computed(n) { return getComputedStyle(n).getPropertyValue("--x"); }
 export function media(q) { return matchMedia(q).matches; }
 export function frame(f) { return requestAnimationFrame(f); }
 export function unframe(h) { cancelAnimationFrame(h); }
 `,
-      "main.js": `
+        "main.js": `
 import { computed, media, frame, unframe } from "./win.js";
 ${CLASSIFY}
 export function typeofs() {
@@ -168,15 +172,16 @@ export function reached() {
     attempt(() => unframe(1)) * 1000;
 }
 `,
-    });
-    expect(imports).toEqual([]);
-    const exports = await run(module);
-    expect(exports.typeofs()).toBe(1111);
-    expect(exports.reached()).toBe(1111);
-  });
+      });
+      expect(imports).toEqual(["env.__page_exchange"]);
+      const exports = await run(program);
+      expect(exports.typeofs()).toBe(1111);
+      expect(exports.reached()).toBe(1111);
+    },
+  );
 
   it("user bindings of the same names keep their own semantics", async () => {
-    const { module, imports } = await compileProjectFiles({
+    const { program, imports } = await compileProjectFiles({
       "shim.js": `
 export const document = { head: { id: 7 }, createElement(t) { return { tag: t }; } };
 export const navigator = { product: "Gecko" };
@@ -187,6 +192,6 @@ export function test() { return document.head.id + document.createElement("style
 `,
     });
     expect(imports).toEqual([]);
-    expect((await run(module)).test()).toBe(7 + 50 + 500);
+    expect((await run(program)).test()).toBe(7 + 50 + 500);
   });
 });

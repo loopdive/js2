@@ -55,7 +55,7 @@ address of `memory.load`, passed the verifier.
 | 5 | calls, control flow, iterators, generators, async | 300 |
 
 Counted without comments at 75e15c83f1, without the builder (1,370 lines) and without `implicitSupportRequirement`, which
-goes with #8896. Estimate for all five groups together: about 1,000 lines less, most of them in group 3 and the builder.
+goes with #8896. Estimate for all five groups together: 700 to 1,000 lines less, most of them in group 3 and the builder.
 After group 5 the switches of the readers and `TYPE_RULE_STATUS` are gone.
 
 **What else can come from a row**
@@ -85,8 +85,9 @@ add a build step and generated files to save lines that the readers no longer ha
 - Per instruction, 16,000 of them: type check 22.6 ms instead of 18.2 to 21.7; ownership 2.3 instead of 6.2; effects 2.4
   instead of 1.2 to 1.5.
 - Still not checked, as before: that the operands of the text operations are texts, and the result of `memory.load`.
-- The allocation evidence (#6920) had been the source for three rows of `operandUses`. The rows are the source now. #8896
-  removes its other readers and the test of that link (AR07); what is left of `effect-rules.ts` then goes with the merge.
+- The allocation evidence (#6920) had been the source for three rows of `operandUses`. The rows are the source now. After
+  #8896 its last reader, `encoding.ts`, asked only for kinds that it does nothing with anyway, so `effect-rules.ts` is gone.
+- After the merge of #8896 and #9747 at 4ad5cc8e44: 107 lines less in `src/`, comments and the shared part included.
 
 ## Review (fresh context, 2026-12-27)
 

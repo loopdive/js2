@@ -5,16 +5,6 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import * as core from "../src/ir/core/nodes.js";
 import * as old from "../src/ir/nodes.js";
-import {
-  asAsyncStateId,
-  assertPreparedIrAsyncRuntimeCurrent,
-  canonicalPromiseAbi,
-  createIrAsyncPlan,
-  serializeIrAsyncPlan,
-  type PreparedIrAsyncRuntime,
-  type PreparedIrFunction,
-  type PreparedIrModule,
-} from "../src/ir/async-plan.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -52,35 +42,6 @@ const asyncNames = [
   "IrAsyncCompleteTerminator",
   "IrAsyncTerminator",
   "IrAsyncPlan",
-] as const;
-const dialectNames = [
-  "IrInstrAwait",
-  "IrInstrAsyncReturn",
-  "IrInstrAsyncThrow",
-  "IrInstrDynTruthy",
-  "IrInstrDynToNumber",
-  "IrInstrDynEq",
-  "IrInstrDynMemberGet",
-  "IrInstrDynMemberSet",
-  "IrInstrGenPush",
-  "IrInstrIterNew",
-  "IrInstrIterNext",
-  "IrInstrIterDone",
-  "IrInstrIterValue",
-  "IrInstrIterReturn",
-  "IrInstrForOfIter",
-  "IrInstrGenEpilogue",
-  "IrInstrGenYieldStar",
-  "IrInstrGenSetReturn",
-  "IrInstrExternNew",
-  "IrInstrExternCall",
-  "IrInstrExternProp",
-  "IrInstrExternPropSet",
-  "IrInstrRegExpLiteral",
-  "IrInstrStringRepeat",
-  "IrInstrStringCharAt",
-  "IrInstrStringCharCodeAt",
-  "IrInstrForOfString",
 ] as const;
 const identities = createTestIrFunctionIdentityFactory("core-nodes-seam");
 const value = core.asValueId;
@@ -318,56 +279,6 @@ describe("complete canonical IR node seam", () => {
     }
   });
 
-  it("preserves a nonempty semantic plan and legacy optional prepared attachment without authenticating the placeholder", () => {
-    const identity = identities.next("asyncRead"),
-      input = value(0);
-    const plan = createIrAsyncPlan({
-      schemaVersion: 1,
-      ownerUnitId: identity.unitId,
-      kind: "async-function",
-      abi: canonicalPromiseAbi(f64),
-      entry: asAsyncStateId(0),
-      params: [{ value: input, type: f64 }],
-      values: [{ value: input, type: f64 }],
-      spills: [],
-      handlers: [],
-      states: [{ id: asAsyncStateId(0), body: [], terminator: { kind: "resolve", value: input } }],
-      runtimeIntents: ["promise.capability.create", "promise.settle.fulfill"],
-    });
-    const semantic: core.IrFunction = {
-      ...identity,
-      params: [{ value: input, type: f64, name: "input" }],
-      resultTypes: [f64],
-      blocks: [
-        {
-          id: core.asBlockId(0),
-          blockArgs: [],
-          blockArgTypes: [],
-          instrs: [],
-          terminator: { kind: "return", values: [input] },
-        },
-      ],
-      exported: true,
-      valueCount: 1,
-      funcKind: "async",
-      asyncPlan: plan,
-    };
-    const snapshot = serializeIrAsyncPlan(plan);
-    const runtime: PreparedIrAsyncRuntime = { kind: "standalone-native-wasmgc", adapters: [], states: plan.states };
-    const prepared: PreparedIrFunction = { ...semantic, asyncRuntime: runtime };
-    const module: PreparedIrModule = { functions: [prepared] };
-    const oldModule: old.IrModule = module;
-    expect(oldModule.functions[0]).toBe(prepared);
-    expect(oldModule.functions[0].asyncRuntime).toBe(runtime);
-    expect(prepared.asyncPlan).toBe(plan);
-    expect(runtime.states).toBe(plan.states);
-    expect(serializeIrAsyncPlan(plan)).toBe(snapshot);
-    expect(() => assertPreparedIrAsyncRuntimeCurrent(identity.unitId, identity.name, plan, runtime)).toThrow(
-      "exact semantic plan owner",
-    );
-    expect(semantic).not.toHaveProperty("asyncRuntime");
-  });
-
   it("keeps actual prepared aliases and canonical type joins precise under the TypeScript checker", () => {
     const required = [
       "src/ir/core/intrinsic-vocabulary.ts",
@@ -382,8 +293,6 @@ describe("complete canonical IR node seam", () => {
       "import type * as Old from '../src/ir/nodes.js';",
       "import type * as Async from '../src/ir/async-plan.js';",
       "import type * as SemanticAsync from '../src/ir/core/async-plan.js';",
-      "import type * as Dialect from '../src/ir/dialect/js.js';",
-      "import type * as CoreDialect from '../src/ir/core/dialect/js.js';",
       "type Equal<A,B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;",
       "type Check<T extends true> = T;",
       "type FunctionAlias = Check<Equal<Old.IrFunction, Async.PreparedIrFunction>>;",
@@ -393,9 +302,6 @@ describe("complete canonical IR node seam", () => {
       "type Attachment = Check<Equal<Old.IrFunction['asyncRuntime'], Async.PreparedIrAsyncRuntime | undefined>>;",
       ...asyncNames.map(
         (name) => "type Async_" + name + " = Check<Equal<Async." + name + ", SemanticAsync." + name + ">>;",
-      ),
-      ...dialectNames.map(
-        (name) => "type Dialect_" + name + " = Check<Equal<Dialect." + name + ", CoreDialect." + name + ">>;",
       ),
       "declare let semantic: Core.IrFunction; declare let prepared: Old.IrFunction;",
       "semantic = prepared; prepared = semantic;", // Optional attachment still permits legacy fixtures.

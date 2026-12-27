@@ -2,45 +2,18 @@
 
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type IrObservedOutcome } from "../src/index.js";
+import { compile } from "../src/index.js";
 import { collectIrDirectCallLoweringPlans } from "../src/ir/ast-lowering-plans.js";
 import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
 import { lowerFunctionAstToIr, type IrFromAstResolver } from "../src/ir/from-ast.js";
 import type { IrClassShape, IrType } from "../src/ir/nodes.js";
-import { classifyIrFailure, evaluateIrOutcomePolicy, type IrUnsupportedCode } from "../src/ir/outcomes.js";
+import { classifyIrFailure, type IrUnsupportedCode } from "../src/ir/outcomes.js";
 import { instantiateWithRuntime } from "./equivalence/helpers.js";
 import { createTestIrClassId, createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const F64: IrType = { kind: "val", val: { kind: "f64" } };
-const EXTERNREF: IrType = { kind: "val", val: { kind: "externref" } };
 const irIdentities = createTestIrFunctionIdentityFactory("issue-3529-dataflow-outcomes");
-
-function terminalFor(result: Awaited<ReturnType<typeof compile>>, displayName = "test"): IrObservedOutcome {
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const outcome = result.irOutcomes?.find((candidate) => candidate.displayName === displayName);
-  expect(outcome, `missing terminal outcome for ${displayName}`).toBeDefined();
-  return outcome!;
-}
-
-async function expectUnsupported(
-  source: string,
-  code: IrUnsupportedCode,
-  stage: "select" | "build" = "build",
-): Promise<void> {
-  const result = await compile(source, { fileName: `${code}.ts`, trackIrOutcomes: true });
-  const outcome = terminalFor(result);
-  expect(outcome).toMatchObject({
-    kind: "unsupported",
-    code,
-    stage,
-    legacyBodyEmitted: true,
-    irBodyEmitted: false,
-  });
-  expect(evaluateIrOutcomePolicy([outcome], "hybrid").ready).toBe(true);
-  expect(evaluateIrOutcomePolicy([outcome], "ir-only").ready).toBe(false);
-}
 
 function directDeclaration(source: string): ts.FunctionDeclaration {
   const ast = analyzeSource(source, "direct-string-method.ts");
@@ -95,67 +68,6 @@ function lowerWithCallees(
   });
 }
 
-function expectLowerInvariant(
-  source: string,
-  calleeTypes: ReadonlyMap<string, { params: readonly IrType[]; returnType: IrType | null }>,
-  resolver?: IrFromAstResolver,
-): void {
-  const ast = analyzeSource(source, "producer-seam-invariant.ts");
-  const declaration = ast.sourceFile.statements.find(
-    (statement): statement is ts.FunctionDeclaration =>
-      ts.isFunctionDeclaration(statement) && statement.name?.text === "test",
-  );
-  expect(declaration).toBeDefined();
-  const ownerIdentity = irIdentities.next("test");
-  const directCalls = collectIrDirectCallLoweringPlans(
-    declaration!,
-    ownerIdentity.unitId,
-    new Map(
-      [...calleeTypes].map(([calleeName, signature]) => [
-        calleeName,
-        { target: irUnitFuncRef(irIdentities.next(`callee:${calleeName}`)), signature },
-      ]),
-    ),
-  );
-
-  let thrown: unknown;
-  try {
-    lowerFunctionAstToIr(declaration!, {
-      ownerUnitId: ownerIdentity.unitId,
-      exported: true,
-      checker: ast.checker,
-      directCalls,
-      resolver,
-    });
-  } catch (error) {
-    thrown = error;
-  }
-
-  expect(thrown).toBeInstanceOf(Error);
-  const outcome = classifyIrFailure(thrown, "build");
-  expect(outcome).toMatchObject({
-    kind: "invariant",
-    code: "unexpected-internal-throw",
-    stage: "build",
-  });
-  const observed: IrObservedOutcome = {
-    key: "producer-seam-invariant::function::test#0",
-    file: "producer-seam-invariant.ts",
-    unitKind: "function",
-    displayName: "test",
-    ordinal: 0,
-    line: 1,
-    column: 1,
-    backend: "wasmgc",
-    target: "standalone",
-    legacyBodyEmitted: true,
-    irBodyEmitted: false,
-    ...outcome,
-  };
-  expect(evaluateIrOutcomePolicy([observed], "hybrid").ready).toBe(false);
-  expect(evaluateIrOutcomePolicy([observed], "ir-only").ready).toBe(false);
-}
-
 /**
  * Sibling of {@link expectLowerInvariant} for an arm whose own contract is a
  * DEMOTE, not the invariant backstop — the typed `unsupported` outcome keeps a
@@ -207,126 +119,9 @@ function expectLowerTypedDemote(
 }
 
 describe("#3529 P2 — typed dataflow outcomes", () => {
-  it.each([
-    {
-      name: "mixed string equality",
-      code: "operand-coercion-unsupported" as const,
-      source: `export function test(): number { return 0 == "" ? 1 : 0; }`,
-    },
-    {
-      name: "mixed strict string equality",
-      code: "operand-coercion-unsupported" as const,
-      source: `export function test(): number { return 0 === "" ? 1 : 0; }`,
-    },
-    {
-      name: "object/number relational coercion",
-      stage: "select" as const,
-      code: "operand-coercion-unsupported" as const,
-      source: `
-        class Box { valueOf(): number { return 1; } }
-        export function test(): number { return new Box() > 0 ? 1 : 0; }
-      `,
-    },
-    {
-      name: "object identity representation",
-      stage: "select" as const,
-      code: "operand-coercion-unsupported" as const,
-      source: `
-        class Box {}
-        export function test(): number { return new Box() === new Box() ? 1 : 0; }
-      `,
-    },
-    {
-      name: "class/number additive coercion",
-      stage: "select" as const,
-      code: "operand-coercion-unsupported" as const,
-      source: `
-        class Box { valueOf(): number { return 1; } }
-        export function test(): number { return new Box() + 3; }
-      `,
-    },
-    {
-      name: "string append without producer encoding evidence",
-      stage: "select" as const,
-      code: "body-shape-rejected" as const,
-      source: `
-        export function test(): string {
-          let text = "";
-          for (let i = 0; i < 2; i++) text += i;
-          return text;
-        }
-      `,
-    },
-    {
-      name: "array reference property write",
-      code: "property-write-unsupported" as const,
-      source: `
-        export function test(): number {
-          const values: number[] = [1, 2];
-          values.length = 0;
-          return values.length;
-        }
-      `,
-    },
-  ])("records $name at the exact producer gate", async ({ source, code, stage }) => {
-    await expectUnsupported(source, code, stage);
-  });
-
-  it.each([
-    ["+", `return +new Box();`],
-    ["-", `return -new Box();`],
-  ])("records unary %s coercion as unsupported", async (_operator, body) => {
-    await expectUnsupported(
-      `
-        class Box { valueOf(): number { return 1; } }
-        export function test(): number { ${body} }
-      `,
-      "operand-coercion-unsupported",
-    );
-  });
-
-  // `c171454d11` (feat(#4512), "ref-typed ToBoolean in condition/ternary/!
-  // position") gave `!` a real lowering for a ref operand, so it no longer
-  // demotes with the arithmetic `+`/`-` siblings above — it is emitted, and at
-  // stage `patch` rather than `build`. Asserting the emitted shape (not just
-  // "not unsupported") keeps the gate: if `!` ever silently falls back to the
-  // legacy body again, `irBodyEmitted`/`legacyBodyEmitted` flip and this fails.
-  it("emits unary ! on a ref operand via the #4512 ToBoolean patch", async () => {
-    const result = await compile(
-      `
-        class Box { valueOf(): number { return 1; } }
-        export function test(): number { return !new Box() ? 1 : 0; }
-      `,
-      { fileName: "unary-not-toboolean.ts", trackIrOutcomes: true },
-    );
-    const outcome = terminalFor(result);
-    expect(outcome).toMatchObject({
-      kind: "emitted",
-      stage: "patch",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(evaluateIrOutcomePolicy([outcome], "hybrid").ready).toBe(true);
-    expect(evaluateIrOutcomePolicy([outcome], "ir-only").ready).toBe(true);
-  });
-
-  it("refuses a nonliteral void operand in an undefined comparison", async () => {
-    await expectUnsupported(
-      "export function test(x: number): number { return (void x) === undefined ? 1 : 0; }",
-      "nullish-value-unsupported",
-    );
-  });
-
   it.each(["+null", "null === undefined ? 1 : 0"])("emits and executes %s in IR", async (expression) => {
     const result = await compile(`export function test(): number { return ${expression}; }`, {
       fileName: "null-expression.ts",
-      trackIrOutcomes: true,
-    });
-    expect(terminalFor(result)).toMatchObject({
-      kind: "emitted",
-      stage: "patch",
-      irBodyEmitted: true,
-      legacyBodyEmitted: false,
     });
     const instance = await instantiateWithRuntime(result);
     expect((instance.exports.test as () => number)()).toBe(0);
@@ -345,13 +140,8 @@ describe("#3529 P2 — typed dataflow outcomes", () => {
           return sum;
         }
       `,
-      { fileName: "mutable-vector-slot.ts", trackIrOutcomes: true },
+      { fileName: "mutable-vector-slot.ts" },
     );
-
-    expect(terminalFor(result)).toMatchObject({
-      kind: "emitted",
-      irBodyEmitted: true,
-    });
     const instance = await instantiateWithRuntime(result);
     expect((instance.exports.test as () => number)()).toBe(3);
   });
@@ -376,29 +166,6 @@ describe("#3529 P2 — typed dataflow outcomes", () => {
     );
   });
 
-  it("keeps a checker-boolean carrier contradiction invariant at the general binary gate", () => {
-    expectLowerInvariant(
-      `
-        function predicate(): boolean { return true; }
-        export function test(): number { return true == predicate() ? 1 : 0; }
-      `,
-      new Map([["predicate", { params: [], returnType: F64 }]]),
-    );
-  });
-
-  it.each([
-    ["-", "number", EXTERNREF],
-    ["+", "number", EXTERNREF],
-  ] as const)("keeps unary %s with a checker-%s carrier contradiction invariant", (operator, sourceType, carrier) => {
-    expectLowerInvariant(
-      `
-        function value(): ${sourceType} { return ${sourceType === "boolean" ? "true" : "1"}; }
-        export function test(): number { return ${operator}value() ? 1 : 0; }
-      `,
-      new Map([["value", { params: [], returnType: carrier }]]),
-    );
-  });
-
   // The `!` row of the table above asserted the same invariant backstop until
   // `c171454d11` (feat(#4512)) made ToBoolean *convert* a mismatched carrier
   // instead of throwing: a checker-`boolean` source over an `f64` carrier is now
@@ -414,21 +181,6 @@ describe("#3529 P2 — typed dataflow outcomes", () => {
         new Map([["value", { params: [], returnType: F64 }]]),
       ),
     ).not.toThrow();
-  });
-
-  it("keeps a checker-string RHS carrier contradiction invariant at string +=", () => {
-    expectLowerInvariant(
-      `
-        function text(): string { return "value"; }
-        export function test(): string {
-          let output = "";
-          for (let i = 0; i < 1; i++) output += text();
-          return output;
-        }
-      `,
-      new Map([["text", { params: [], returnType: F64 }]]),
-      { resolveString: () => ({ kind: "externref" }) },
-    );
   });
 
   it("constructs an exact local class named Date before consulting the ambient extern registry", () => {

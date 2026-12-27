@@ -29,6 +29,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function runNum(src: string): Promise<number> {
   const r = await compile(src, { target: "standalone" });
@@ -39,7 +41,7 @@ async function runNum(src: string): Promise<number> {
     labels.filter((l) => !l.startsWith("wasi")),
     "standalone module must have zero host imports",
   ).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as { test: () => number }).test();
 }
 
@@ -71,20 +73,6 @@ describe("#2199b standalone DataView setter ToNumber-vs-bounds order", () => {
          }`,
       ),
     ).toBe(1);
-  });
-
-  it("negative-index set throws the index RangeError WITHOUT running the value (index check first)", async () => {
-    expect(
-      await runNum(
-        `let ran = 0;
-         function v(): number { ran = 1; return 7; }
-         export function test(): number {
-           const dv = new DataView(new ArrayBuffer(8));
-           try { dv.setInt16(-1, v()); } catch (e) {}
-           return ran;
-         }`,
-      ),
-    ).toBe(0);
   });
 
   it("negative-index set throws RangeError", async () => {
@@ -132,4 +120,20 @@ describe("#2199b regression guards — valid + getter paths unchanged", () => {
       ),
     ).toBe(1);
   });
+});
+
+describe("#2199 b standalone DataView setter ToNumber-vs-bounds order", () => {
+  itAnswersAsNode([
+    [
+      "negative-index set throws the index RangeError WITHOUT running the value (index check first)",
+      `let ran = 0;
+         function v(): number { ran = 1; return 7; }
+         export function test(): number {
+           const dv = new DataView(new ArrayBuffer(8));
+           try { dv.setInt16(-1, v()); } catch (e) {}
+           return ran;
+         }`,
+      { test: [] },
+    ],
+  ]);
 });

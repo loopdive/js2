@@ -9,9 +9,7 @@
  * helper-bearing `Iterator.prototype` surface.
  */
 import { describe, expect, it } from "vitest";
-
-import { HOST_IMPORT_ALLOWLIST } from "../src/codegen/host-import-allowlist.js";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 async function makeCompiledGenerator(): Promise<IterableIterator<number>> {
   const exports = await compileAndInstantiate(`
@@ -54,18 +52,5 @@ describe("#1665 generator iterator bridge", () => {
       expect(typeof compilerIteratorPrototype.map).toBe("function");
       expect(hostIterator?.prototype).toBe(compilerIteratorPrototype);
     }
-  });
-
-  it("tracks generator host-scheduler imports under #1665, not the stale #1376 IR gate", () => {
-    const generatorEntries = HOST_IMPORT_ALLOWLIST.filter(
-      (entry) =>
-        entry.name === "__gen_" || entry.name === "__create_generator" || entry.name === "__create_async_generator",
-    );
-
-    expect(generatorEntries.map((entry) => [entry.name, entry.trackingIssue])).toEqual([
-      ["__gen_", 1665],
-      ["__create_generator", 1665],
-      ["__create_async_generator", 1665],
-    ]);
   });
 });

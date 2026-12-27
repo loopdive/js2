@@ -5,12 +5,7 @@
 // whose semantics differ between sloppy and strict mode MUST keep it, and the
 // upstream flag gating must be untouched.
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  assembleLinkedHarness,
-  assembleNativeHarness,
-  assembleOriginalHarness,
-  findStrictSensitiveConstruct,
-} from "./test262-original-harness.js";
+import { assembleOriginalHarness, findStrictSensitiveConstruct } from "./test262-original-harness.js";
 
 const NEUTRAL = `var a = [1, 2, 3];\nfunction sum(xs) { var t = 0; for (var i = 0; i < xs.length; i++) t += xs[i]; return t; }\nassert.sameValue(sum(a), 6);\n`;
 
@@ -21,13 +16,11 @@ describe("#6463 strict-rerun elision", () => {
     process.env.TEST262_STRICT_RERUN = savedEnv ?? "";
   });
 
-  it("skips the rerun for a strict-neutral body, in all three assemblers", () => {
-    for (const assemble of [assembleOriginalHarness, assembleNativeHarness, assembleLinkedHarness]) {
-      const a = assemble(NEUTRAL, { flags: [], includes: [] });
-      expect(a.strictRerun).toBeUndefined();
-      expect(a.strictRerunSkipped).toBe("strict-neutral");
-      expect(a.primary.strict).toBe(false);
-    }
+  it("skips the rerun for a strict-neutral body", () => {
+    const a = assembleOriginalHarness(NEUTRAL, { flags: [], includes: [] });
+    expect(a.strictRerun).toBeUndefined();
+    expect(a.strictRerunSkipped).toBe("strict-neutral");
+    expect(a.primary.strict).toBe(false);
   });
 
   it("keeps the rerun for every strict-sensitive construct", () => {

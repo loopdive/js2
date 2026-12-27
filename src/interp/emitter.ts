@@ -1347,9 +1347,8 @@ class FunctionEmitter {
    *
    * Physical slots are never popped, only logically released via `loopTop`.
    * Slot REUSE must NOT use an index-store (`this.loops[i] = ctx`): that store
-   * is a silent no-op under the provider self-compile (follow-up 1 in
-   * `plan/issues/2200-annexb-block-level-function-hoisting.md` — only the FULL
-   * `build-runtime-eval-provider.mjs` build reproduces it), leaving the stale
+   * is a silent no-op when the compiler compiles the interpreter (follow-up 1 in
+   * `plan/issues/2200-annexb-block-level-function-hoisting.md`), leaving the stale
    * popped scope visible to `scopeBindsName`/`findLoop` and the new ctx
    * invisible. Mutate the resident slot's fields in place — ALL FOUR, a partial
    * write reproduces the bug shape — and return THE SLOT, since callers patch
