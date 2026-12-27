@@ -60,6 +60,11 @@ export function settleAfterCall(exports: Exports): void {
 class ValueBridge {
   private pending: PendingPromise[] = [];
 
+  private pollQueued = false;
+
+  // One past the largest live watch handle in modules with a numbered value table.
+  private retained = 0;
+
   private depth = 0;
 
   private readonly texts: TextTransfer;
@@ -319,34 +324,52 @@ class ValueBridge {
   private promise(handle: Handle): Promise<unknown> {
     const state = this.invoke("watch", handle);
     return new Promise((resolve, reject) => {
-      this.pending.push({ state, resolve, reject });
+      this.keep({ state, resolve, reject });
     });
+  }
+
+  private keep(entry: PendingPromise): void {
+    this.pending.push(entry);
+    if (typeof entry.state === "number") this.retained = Math.max(this.retained, entry.state + 1);
   }
 
   /** A module that names its values by number forgets them after a call, up to the last one a promise waits for. */
   private release(): void {
     const release = this.exports[VALUES_END];
     if (!release) return;
-    const kept = this.pending.map(({ state }) => (state as number) + 1);
-    release(Math.max(0, ...kept));
+    release(this.retained);
   }
 
   /** Runs the promise jobs that a call left and looks at the promises JavaScript waits for; shows what was printed. */
   checkpoint(): void {
-    scheduleNativeMicrotaskCheckpoint(this.exports);
+    scheduleNativeMicrotaskCheckpoint(this.exports, this.afterDrain);
     const jobs = this.exports[RUN_JOBS];
     if (jobs) this.run(jobs);
     printConsoleOutput(this.exports);
-    if (this.pending.length > 0) queueMicrotask(() => this.withValues(() => this.settle()));
+    if (!this.pending.length || this.pollQueued) return;
+    this.pollQueued = true;
+    queueMicrotask(() => {
+      this.pollQueued = false;
+      this.withValues(() => this.settle());
+    });
   }
+
+  // A native drain after the observation point can settle more watches.
+  // Empty drains must not each rescan the same open promises.
+  private readonly afterDrain = (): void => {
+    if (!this.pollQueued && this.pending.length) this.withValues(() => this.settle());
+  };
 
   private settle(): void {
     const waiting = this.pending;
     this.pending = [];
+    this.retained = 0;
+    let unresolved = 0;
     for (const entry of waiting) {
       const done = this.invoke("watch_done", entry.state) as number;
       if (done === 0) {
-        this.pending.push(entry);
+        this.keep(entry);
+        unresolved++;
         continue;
       }
       try {
@@ -357,7 +380,7 @@ class ValueBridge {
       }
     }
     // A settled promise can hold another one, which nothing has looked at yet.
-    if (this.pending.some((entry) => !waiting.includes(entry))) this.checkpoint();
+    if (this.pending.length > unresolved) this.checkpoint();
   }
 }
 
