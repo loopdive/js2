@@ -4,8 +4,8 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NODE_COMMAND_LIBRARY } from "../src/compiler/node-image.js";
 import { nodeCommandImageText } from "../src/compiler/node-image-text.js";
-import { decodeLibrary } from "../src/compiler/program-library.js";
-import { type CompileOptions, compile } from "../src/index.js";
+import { type CompiledLibrary, decodeLibrary, encodeLibrary } from "../src/compiler/program-library.js";
+import { type CompileOptions, compile, compileMulti } from "../src/index.js";
 import { useLibraryStore } from "../src/ir-option/compiled-library-store.js";
 import { joinNodeModules } from "../src/node-library/module-files.js";
 import { wholeModules } from "../src/node-library/library-text.js";
@@ -70,6 +70,43 @@ describe("a WASI command that needs Node's own library", { timeout: 240_000 }, (
     });
   });
 
+  it("starts `Math.random` anew in each run, on the library and off it", async () => {
+    const onLibrary = await build(`import { sep } from "node:path"; console.log(sep, Math.random());`);
+    const plain = await build(`console.log(Math.random());`);
+    expect(questions).toEqual([NODE_COMMAND_LIBRARY]);
+    for (const binary of [onLibrary, plain])
+      expect((await runWasiModule(binary)).out).not.toBe((await runWasiModule(binary)).out);
+  });
+
+  it("holds several files, one before the library, and functions with names of the library's own", async () => {
+    const files = {
+      "first.js": `globalThis.first = "first"; export const __stdout_flush = () => "flushed";`,
+      "own.js": `import { join } from "node:path"; export const own = (name) => join("own", name);`,
+      "main.js": `import { __stdout_flush } from "./first.js"; import { basename } from "node:path"; import { own } from "./own.js";
+        function __write_bytes(text) { return text + "!"; }
+        /** @param {number} a @param {number} b */ export function add(a, b) { return a + b; }
+        console.log(first, __stdout_flush(), __write_bytes(own(basename("/a/b"))), add(1, 2));`,
+    };
+    const result = await compileMulti(files, "main.js", { ir: true, target: "wasi" });
+    expect(result.errors).toEqual([]);
+    expect(questions).toEqual([NODE_COMMAND_LIBRARY]);
+    expect(await runWasiModule(result.binary)).toMatchObject({ out: "first flushed own/b! 3\n", status: 0 });
+  });
+
+  it("is compiled with the modules of a command without a library where it does not fit", async () => {
+    const source = `import { join } from "node:path"; console.log(join("a", "b"));`;
+    const options: CompileOptions = { ir: true, fileName: "input.js", target: "wasi" };
+    const ofAnotherHost = encodeLibrary({ ...decodeLibrary(compiled), host: "embedder" });
+    useLibraryStore({ read: () => ofAnotherHost, write: () => expect.unreachable("a build of the library") });
+    const result = await compile(source, options);
+    const message = expect.stringContaining("asks the system, and the compiled library its embedder") as string;
+    expect(result.errors).toEqual([expect.objectContaining({ severity: "warning", file: "input.js", message })]);
+    useLibraryStore(undefined);
+    await setImmediate();
+    expect(result.binary).toEqual((await compile(source, options)).binary);
+    expect((await runWasiModule(result.binary)).out).toBe("a/b\n");
+  });
+
   it("ends as Node's `process` says, with what it has printed", async () => {
     const binary = await build(`import process from "node:process";
       process.on("exit", (code) => console.log("exit", code));
@@ -96,11 +133,13 @@ describe("a WASI command that needs Node's own library", { timeout: 240_000 }, (
 
   it("is not on it where a test may put a clock in place of `Date`", () => {
     const onLibrary = (text: string) =>
-      joinNodeModules({ files: { "a.js": text } }, { provided: () => undefined, hasCompiledLibrary: () => true })
-        .onCompiledLibrary;
+      joinNodeModules(
+        { files: { "a.js": text } },
+        { provided: () => undefined, compiledLibrary: () => ({}) as CompiledLibrary },
+      ).onCompiledLibrary;
     expect(onLibrary(`import { mock } from "node:test"; mock.timers.enable();`)).toBeUndefined();
-    expect(onLibrary(`import { test } from "node:test"; test("a", () => {});`)).toEqual({ setsUpProcess: true });
-    expect(onLibrary(`import { sep } from "node:path"; const timers = 1;`)).toEqual({ setsUpProcess: false });
+    expect(onLibrary(`import { test } from "node:test"; test("a", () => {});`)).toMatchObject({ setsUpProcess: true });
+    expect(onLibrary(`import { sep } from "node:path"; const timers = 1;`)).toMatchObject({ setsUpProcess: false });
   });
 
   it("asks for no library that cannot do what an option asks", async () => {

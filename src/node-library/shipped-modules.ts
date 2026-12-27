@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { ProvidedModule } from "./provided-modules.js";
 
 /** Node's modules that a program can import, by the names their import has without `node:`. */
@@ -64,10 +65,10 @@ export interface NodeImportOptions {
    */
   readonly provided?: (specifier: string) => ProvidedModule | undefined;
   /**
-   * (#10012) Whether a compiled library with all modules is there for the command. Asked where it takes more than its
-   * environment has: then it takes all of them from there.
+   * (#10012) The compiled library with all modules for the command, if there is one. Asked where the command takes more
+   * than its environment has: then it takes all of them from there.
    */
-  readonly hasCompiledLibrary?: () => boolean;
+  readonly compiledLibrary?: () => CompiledLibrary | undefined;
 }
 
 /** Whether a program has the globals of Node that no other environment has. */

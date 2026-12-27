@@ -1,7 +1,8 @@
 ---
 id: 10012
 title: "WASI commands are put on a compiled library with Node's modules too"
-status: in-progress
+status: done
+completed: 2026-12-27
 assignee: ttraenkler/claude-node-path
 created: 2026-12-27
 updated: 2026-12-27
@@ -45,12 +46,48 @@ host's functions in their place. The same holds for the calls of WASI.
 | Filling the slots is one function for both hosts | `fillSlots` in `src/runtime/platform/host-functions.ts`, taken from `embedder/host-services.ts` |
 | Whom a library's programs ask is one value (`none`, `embedder`, `system`) instead of a flag, checked when a program is put on it | `LibraryHost` in `src/compiler/program-library.ts` |
 | Every module of Node, and `process`, which each program sets up only if it uses it | `nodeCommandImageText` in `src/compiler/node-image-text.ts` |
-| Whether a command is on the library is decided before its modules are joined, because then all of them come from Node's library, also those that js2 has a small version of | `joinNodeModules`, option `hasCompiledLibrary` |
-| The one compile on Node's library, for both hosts | `compileOnNode` in `src/ir-option/on-stored-image.ts` |
+| Whether a command is on the library is decided before its modules are joined, because then all of them come from Node's library, also those that js2 has a small version of | `joinNodeModules`, option `compiledLibrary` |
+| What a compile on Node's library has, for both hosts | `onNode` in `src/ir-option/on-stored-image.ts` |
 
-A program that does not fit is compiled as before, with a warning (#9294).
+A program that does not fit is compiled as before, with a warning (#9294): its modules are joined anew without the library,
+because the whole ones it was given for the library would double its size and its compile time.
 
 Quality: the command module stays the one description of a command, with the calls it imports as its only new parameter; no
 second way to put a program on a library. A command that is on no library, and every other program, stays byte-identical.
 
 Acceptance: programs with `node:fs`, `node:http`, `node:zlib` and `node:process` print on the library what they print in Node.
+
+## Result
+
+2026-12-27 on main `106191a692d` with #10020, Node 22, a 4-core cloud container. The library of all modules compiles in 407 s with
+11.1 GB of memory (643 s beside other work); it has 66.4 MB, 3.3 MB as shipped (Brotli). Compile times of one program, two at once:
+
+| A command with | without the library | on it |
+|---|---|---|
+| a small server (`http`) | 72 s, 4.0 MB | 13 s, 23.4 MB |
+| `fs`, `path`, `process`, timers | 191 s | 7 s |
+| `fs/promises` and streams | 217 s | 7 s |
+| `zlib` | 221 s, 13.2 MB | 9 s, 23.3 MB |
+| `http` with an agent and pipes | 215 s | 7 s |
+
+On this library the programs of the tests of #9511 (`fs`), #9533 (timers, `os`, `async_hooks`), #9576 (`net`, `http`), #9626
+(`process`), #9689 (`crypto`), #9696 (`tty`) and #9701 (`zlib`) print what they print in Node 25. The 805 proving programs and ten commands
+without the library keep their bytes. `tests/issue-10012-wasi-commands-on-node-library.test.ts` uses a library of `path` and
+`process` without its streams, because `fs` is behind those and compiles for minutes.
+
+The full `http` now says of a client from outside that it is `127.0.0.1`, as js2's lean one does: it said `undefined`, and WASI
+does not tell.
+
+`Math.random` gave the same numbers in every run of a command, also off the library: the command looked for the generator's
+state by a name that the IR path does not use. It starts from the host's entropy again, so commands with `Math.random` change
+their bytes.
+
+Not covered:
+
+- A program of `node:test` with the word `timers` in it: `mock.timers` writes `globalThis.Date`, which a compiled realm refuses (#8551).
+- A program that also needs `Intl` (`toLocaleString("en-US")`) is compiled as before after a first try, with a warning, until the library holds that.
+- A server that would get js2's lean `http` gets Node's here, and with it an error of Node 24.24 itself: after a text whose bytes
+  reach the high-water mark and whose characters do not, `drain` never comes if the client reads slowly. Node 22 and 25 do not
+  have it.
+- `hideTime`, `freezeBuiltIns`, `guardKeys`, `sourceMap`, `webgpu` and `jsStringBuiltins` get no library (#9294).
+- A program on the library carries all of it and imports every call of WASI that a command can make (#9366).

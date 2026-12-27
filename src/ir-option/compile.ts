@@ -37,7 +37,9 @@ import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
-import { CommandLibrary, compileOnStoredImage, type OnImage } from "./on-stored-image.js";
+import { NODE_COMMAND_LIBRARY } from "../compiler/node-image.js";
+import { storedLibrary } from "./compiled-library-store.js";
+import { compileOnStoredImage, onCommandLibrary, type OnImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
@@ -290,7 +292,7 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
 
 /**
  * Whether an image has what the options ask: it holds neither frozen built-ins, guarded keys nor a time that stands
- * still, has no library beside it, and leaves a program neither the host's strings, a source map nor linear memory.
+ * still, and leaves a program neither the host's strings, a source map, WebGPU nor linear memory.
  */
 const fitsStoredImage = (options: CompileOptions): boolean =>
   !options.freezeBuiltIns &&
@@ -348,9 +350,14 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
 
 /**
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
- * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
+ * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached. `mayBeOnLibrary`:
+ * whether a command can take Node's modules from the compiled library.
  */
-export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+export async function compileOnIrPath(
+  given: IrPathProgram,
+  options: CompileOptions,
+  mayBeOnLibrary = true,
+): Promise<CompileResult> {
   rejectRemovedOptions(options);
   const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
   const { files, locate: undefine } = definedProgram(provided.files, options.define);
@@ -374,11 +381,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   }
   const isCommand = isWasiCommand(options);
   const fitsImage = !usesSes && fitsStoredImage(options);
-  const commandLibrary = new CommandLibrary(fitsImage);
   const program = await withNodeModules(python.program, {
     isForNode: options.platform === "node",
     provided: isCommand ? providedModule : undefined,
-    hasCompiledLibrary: isCommand ? commandLibrary.isThere : undefined,
+    compiledLibrary: isCommand && fitsImage && mayBeOnLibrary ? () => storedLibrary(NODE_COMMAND_LIBRARY) : undefined,
   });
   const duplicate = duplicateSource(program.files);
   if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
@@ -456,8 +462,16 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
   const fitsNone = !fitsImage || isCommand || page !== undefined;
-  const { result, warnings: libraryWarnings } = program.onCompiledLibrary
-    ? await commandLibrary.compile(ast, compileWith, program.onCompiledLibrary.setsUpProcess)
+  const command = program.onCompiledLibrary && (await compileWith(onCommandLibrary(program.onCompiledLibrary)));
+  if (command?.success === false) {
+    // The modules it has now are the whole ones. Without the library it gets only what it uses of them.
+    const compiled = await compileOnIrPath(given, options, false);
+    if (!compiled.success) return compiled;
+    const warning = undefine(entryRow(program.entry, command.errors[0]!.message, "warning"));
+    return { ...compiled, errors: [...compiled.errors, warning] };
+  }
+  const { result, warnings: libraryWarnings } = command
+    ? { result: command, warnings: [] }
     : await compileOnStoredImage(ast, fitsNone, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);

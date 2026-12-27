@@ -149,7 +149,7 @@ class CommandModule {
     ] = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT, AGENT_REST, HOST_FLUSH, HOST_EXIT, HOST_STATUS, HOST_RANDOM].map(
       (contract) => contractPosition(module, contract),
     );
-    this.#randomState = position(globals, MATH_RANDOM_STATE);
+    this.#randomState = position(globals, MATH_RANDOM_STATE, (name) => name.endsWith(MATH_RANDOM_STATE));
     this.#prints = position(module.functions, PREPARE) !== undefined;
     if (module.tags.length > 1) throw new Error("wasi command: the program must throw all its values with one tag");
     const [tag] = module.tags;
@@ -359,9 +359,13 @@ class CommandModule {
     ];
   }
 
-  /** Where the library of the program has the entry `name` of a command. In any other module only the program may use the name. */
+  /**
+   * Where the library of the program has the entry `name` of a command. It stands before all of the program, which may use
+   * the name too.
+   */
   #ofLibrary(entries: readonly { readonly name: string }[], name: string): number | undefined {
-    return this.slots && position(entries, name);
+    const at = this.slots ? entries.findIndex((entry) => entry.name === name) : -1;
+    return at < 0 ? undefined : at;
   }
 
   #functionOfLibrary(name: string): FuncHandle | undefined {

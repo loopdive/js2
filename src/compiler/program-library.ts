@@ -28,13 +28,10 @@ export interface CompiledLibrary {
   readonly links: LibraryLinks;
   /** What programs for linear memory take instead of the module. Without it, the library is for WasmGC only. */
   readonly bodies?: LibraryBodies;
-  /**
-   * How many of its slots its functions ask (`withHostSlots`). Without it, the library has none, and is for programs that
-   * ask no host.
-   */
+  /** Whom its functions ask for what a program does not know. Its programs ask the same. */
+  readonly host: LibraryHost;
+  /** How many of the slots for the embedder its functions ask (`withHostSlots`). */
   readonly slots?: number;
-  /** (#10012) Whether it is for WASI commands. Its programs ask the system by all the slots of such a library. */
-  readonly isForCommands?: boolean;
   /** How many of them at most a program asks, where the one who supplies the library knows. */
   readonly neededSlots?: number;
   /**
@@ -51,7 +48,7 @@ const SECTION_NAME = "js2.library";
 const FORMAT = 6;
 
 /** Whom its programs may ask: whoever embeds them for the time, or the system of a WASI command. */
-type LibraryHost = "none" | "embedder" | "system";
+export type LibraryHost = "none" | "embedder" | "system";
 
 export const hostFor = (environment: CompileEnvironment, { hostServices }: { hostServices?: boolean }): LibraryHost =>
   environment === "wasi" ? "system" : hostServices ? "embedder" : "none";
@@ -77,21 +74,18 @@ export function presentLibrary(
       prefix,
       module: emitBinary(finished),
       links,
+      host,
       bodies: besideLinear ? LibraryBodies.of(program) : undefined,
     };
-  const isForCommands = host === "system";
-  const { module: slotted, slots } = isForCommands
-    ? { module: withCommandSlots(finished), slots: COMMAND_SLOTS }
-    : withHostSlots(finished, new Set(links.functions.flat()));
-  const first = slotsBefore({ slots, isForCommands });
-  return { prefix: withEntriesOf(slotted, first, prefix), module: emitBinary(slotted), links, slots, isForCommands };
+  const { module: slotted, slots } =
+    host === "system"
+      ? { module: withCommandSlots(finished), slots: undefined }
+      : withHostSlots(finished, new Set(links.functions.flat()));
+  return { prefix: withEntriesOf(slotted, FIRST[host], prefix), module: emitBinary(slotted), links, host, slots };
 }
 
-/** How many functions of the library's module are slots. */
-const slotsBefore = ({ slots, isForCommands }: Pick<CompiledLibrary, "slots" | "isForCommands">): number => {
-  if (slots === undefined) return 0;
-  return isForCommands ? COMMAND_SLOTS : HOST_SLOTS;
-};
+/** How many functions of a library's module are slots, before its own. */
+const FIRST: Readonly<Record<LibraryHost, number>> = { none: 0, embedder: HOST_SLOTS, system: COMMAND_SLOTS };
 
 const countOf = ({ resources }: PhysicalModulePrefix, kind: PrefixResource["kind"]): number =>
   resources.filter((resource) => resource.kind === kind).length;
@@ -130,25 +124,21 @@ export interface ProgramOnLibrary {
  * have the same one.
  */
 export function putOnLibrary(program: WasmModule, library: CompiledLibrary, host: LibraryHost): ProgramOnLibrary {
-  const { links, onlyReached, slots, neededSlots = HOST_SLOTS } = library;
-  const libraryHost = hostOf(library);
-  if (host !== libraryHost)
-    throw new Error(`the program asks ${ASKED[host]}, and the compiled library ${ASKED[libraryHost]}`);
+  const { links, onlyReached, slots = 0, neededSlots = HOST_SLOTS } = library;
+  if (host !== library.host)
+    throw new Error(`the program asks ${ASKED[host]}, and the compiled library ${ASKED[library.host]}`);
   const reached = onlyReached ? reachedFunctions(program, links) : undefined;
-  if (slots === undefined) return { module: program, library, reached };
+  if (host === "none") return { module: program, library, reached };
   const module = host === "system" ? onCommandSlots(program) : onHostSlots(program, Math.min(slots, neededSlots));
   return { module, library, reached };
 }
 
-const ASKED = { embedder: "its embedder for the time", system: "the system", none: "no host" } as const;
-
-const hostOf = ({ slots, isForCommands }: CompiledLibrary): LibraryHost =>
-  slots === undefined ? "none" : isForCommands ? "system" : "embedder";
+const ASKED = { none: "no host", embedder: "its embedder for the time", system: "the system" } as const;
 
 /** The module of a program on `library`: the library's entries, and after them the program's. */
 export function emitOnLibrary({ module: program, library, reached }: ProgramOnLibrary): Uint8Array {
-  const { prefix, module } = library;
-  const first = slotsBefore(library);
+  const { prefix, module, host } = library;
+  const first = FIRST[host];
   const imported = program.imports.length;
   const end = first + countOf(prefix, "function");
   const kept = reached && new Set([...Array(first).keys(), ...[...reached].map((position) => first + position)]);
@@ -176,8 +166,8 @@ const HEAD = /^(\d+) ([0-9a-f]+)\n/;
 
 const digestOf = (module: Uint8Array, text: string): string => bytesDigest(module) + fnv1a64(text);
 
-export function encodeLibrary({ prefix, module, links, slots, isForCommands, bodies }: CompiledLibrary): Uint8Array {
-  const text = [JSON.stringify({ prefix, links, slots, isForCommands }), ...(bodies ? [bodies.text] : [])].join("\n");
+export function encodeLibrary({ prefix, module, links, host, slots, bodies }: CompiledLibrary): Uint8Array {
+  const text = [JSON.stringify({ prefix, links, host, slots }), ...(bodies ? [bodies.text] : [])].join("\n");
   const record = `${FORMAT} ${digestOf(module, text)}\n${text}`;
   return withCustomSection(module, SECTION_NAME, new TextEncoder().encode(record));
 }
@@ -195,7 +185,7 @@ export function decodeLibrary(stored: Uint8Array): CompiledLibrary {
   if (digest !== digestOf(module, text)) throw new Error("the compiled library is damaged");
   const [prefix, bodies] = text.split("\n");
   return {
-    ...(JSON.parse(prefix!) as Pick<CompiledLibrary, "prefix" | "links" | "slots" | "isForCommands">),
+    ...(JSON.parse(prefix!) as Pick<CompiledLibrary, "prefix" | "links" | "host" | "slots">),
     module,
     bodies: bodies === undefined ? undefined : new LibraryBodies(bodies),
   };

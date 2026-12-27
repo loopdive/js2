@@ -5,10 +5,11 @@ import { holdsNodeLibrary } from "../compiler/console-library.js";
 import { mayPrintObjects } from "../compiler/console-uses.js";
 import { DEFERRING_GLOBALS, LIBRARY_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
 import { CONSOLE_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
-import { filesOnImage, NODE_COMMAND_LIBRARY, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
+import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
 import { obtainableGlobals, spelledNames } from "../compiler/run-time-names.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import type { CompileError, CompileResult } from "../index.js";
+import type { ProgramFiles } from "../node-library/module-files.js";
 import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { compiledLibrary, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
@@ -52,18 +53,25 @@ const slowerBuild = ({ entryFile }: MultiTypedAST, message: string): CompileErro
   { message, line: 1, column: 1, severity: "warning", file: entryFile.fileName },
 ];
 
+/** What the compile of a program on Node's `library` has, and what `parts` say of it. */
+const onNode = (library: CompiledLibrary, parts: Pick<OnImage, "files" | "waits">): OnImage => ({
+  ...parts,
+  realmLibraries: [NODE_ON_IMAGE],
+  libraryImages: [{ source: NODE_IMAGE, load: () => library }],
+  needsImage: true,
+});
+
+/** (#10012) The same for a command whose modules of Node are the library's. It waits for its timers itself. */
+export const onCommandLibrary = ({ library, setsUpProcess }: NonNullable<ProgramFiles["onCompiledLibrary"]>): OnImage =>
+  onNode(library, { files: filesOnImage(setsUpProcess) });
+
 /** (#9294) On Node's library, where the store has it: to compile that takes minutes and more memory than a process has. */
 async function compileOnNode(
   ast: MultiTypedAST,
   compileWith: CompileWith,
-  { library, ...parts }: { readonly library: CompiledLibrary } & Pick<OnImage, "files" | "waits">,
+  library: CompiledLibrary,
 ): Promise<QuickCompile> {
-  const quick = await compileWith({
-    ...parts,
-    realmLibraries: [NODE_ON_IMAGE],
-    libraryImages: [{ source: NODE_IMAGE, load: () => library }],
-    needsImage: true,
-  });
+  const quick = await compileWith(onNode(library, { files: filesOnImage(), waits: true }));
   if (quick.success) return { result: quick, warnings: [] };
   const result = await compileWith({});
   // What the program's own fault is, that compile says too.
@@ -101,29 +109,11 @@ export async function compileOnStoredImage(
     if (holdsNodeLibrary(ast)) {
       // What wakes a program is exported by its entry, which makes a module of a script.
       const library = ts.isExternalModule(ast.entryFile) ? storedLibrary(NODE_LIBRARY) : undefined;
-      if (library) return compileOnNode(ast, compileWith, { library, files: filesOnImage(), waits: true });
+      if (library) return compileOnNode(ast, compileWith, library);
       return { result: await compileWith({}), warnings: [] };
     }
     const source = imageFor(ast);
     if (source) return compileOn(source, ast, compileWith);
   }
   return { result: await compileWith({}), warnings: [] };
-}
-
-/** (#10012) Node's library for WASI commands. It is read once for a compile, and only where a program needs it. */
-export class CommandLibrary {
-  #library: CompiledLibrary | undefined;
-
-  /** `isFitting`: whether the options of the program allow one. */
-  constructor(private readonly isFitting: boolean) {}
-
-  readonly isThere = (): boolean => {
-    if (this.isFitting) this.#library ??= storedLibrary(NODE_COMMAND_LIBRARY);
-    return this.#library !== undefined;
-  };
-
-  /** The compile of a command whose modules of Node are the library's. It waits for its timers itself. */
-  compile(ast: MultiTypedAST, compileWith: CompileWith, setsUpProcess: boolean): Promise<QuickCompile> {
-    return compileOnNode(ast, compileWith, { library: this.#library!, files: filesOnImage(setsUpProcess) });
-  }
 }

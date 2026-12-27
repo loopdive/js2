@@ -23,7 +23,7 @@ export function useLibraryStore(next: LibraryStore | undefined): void {
 function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined {
   try {
     const library = compiled && decodeLibrary(compiled);
-    return library?.slots === undefined ? undefined : library;
+    return library?.host === "none" ? undefined : library;
   } catch {
     return undefined;
   }
