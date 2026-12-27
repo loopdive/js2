@@ -11,6 +11,7 @@ import { isIterator } from "./iterators.js";
 import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
+import { isInteger, textOfInteger } from "./objects/integers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { partsOf } from "./type-parts.js";
 import { eachArm, isUnionValue } from "./unions.js";
@@ -30,6 +31,7 @@ export const reprOf = (body: PythonBody, value: PythonValue, at: Node): IrValueI
 /** `methods`: those that can give an instance its text, the first choice first. */
 function textBy(methods: readonly string[], body: PythonBody, value: PythonValue, at: Node): IrValueId {
   const { type } = value;
+  if (isInteger(value)) return textOfInteger(body, value, at);
   if (isInstance(type)) return instanceText(body, { ...value, type }, textMethod(type, methods, at), at);
   const inner = (inside: PythonValue): IrValueId =>
     inside.type === "str" && methods === STR ? inside.id : textBy(methods, body, inside, at);

@@ -102,6 +102,7 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.create-with-prototype": CREATES,
   "js.object.create-type-error": CREATES,
   "js.object.create-range-error": CREATES,
+  "js.object.create-raised-error": CREATES,
   // A RangeError for what is no array length.
   "js.object.create-array": { ...CREATES, throws: true },
   "js.object.create-wrapper": CREATES,
