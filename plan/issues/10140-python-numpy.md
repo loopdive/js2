@@ -33,6 +33,7 @@ The step after #10120 towards `transformers`, which imports NumPy first of all.
 
 Acceptance criteria:
 
+- [x] `tests/issue-10120-python-extensions.test.ts` covers packages in C++, their exceptions and `/dev/null`.
 - [x] NumPy, unchanged, prints what it prints in regular Python.
 - [x] The same command builds packages with setuptools and with Meson.
 - [x] An exception in C++ is not silent.
