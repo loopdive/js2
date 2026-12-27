@@ -43,3 +43,31 @@ Extend that pass; no second pass that copies loops.
 - The loops of `tests/issue-10111-array-loops.test.ts` answer like Node: positions that are no integers, are negative or
   behind the end, holes, null, one array under two names, stores that a later read of the same pass sees.
 - Code quality: one pass and one analysis for all copies of this kind; no new kind of loop copy.
+
+## Results
+
+Milliseconds per run (minimum), WasmGC, Node 22, 2026-12-27, Octane's programs, main f044b0e13f without and with this change:
+
+| Program | main | branch |
+| --- | --- | --- |
+| navier-stokes | 7.41 | 4.68 |
+| crypto | 5.27 | 5.17 |
+| deltablue, richards, raytrace, splay, regexp, earley-boyer | | no difference beyond the noise |
+
+Modules grow by at most 6 % (navier-stokes: 218,549 to 231,565 bytes), and most stay the same.
+
+Checked: 25 kinds of loops and 60 random ones in `tests/issue-10111-array-loops.test.ts`; about 700 more random loops once,
+all against Node; the loops of #9479.
+
+Left out: a loop that stores in one arm of an `if` that is as usual as the other, and one that makes objects.
+
+## Review by a fresh agent
+
+| Finding | Result |
+| --- | --- |
+| `b[k] = a[k] + (a.length & 1)` did not compile: a steady answer that the copy tests was used in front of its test | fixed, tested |
+| Memory guard of the steady steps, values of steps with tests, conditions and objects without a test | tests added |
+| Two tests of #9479 on sums that are no carry were gone | one is back; the other loop has a copy now, for its position |
+| `usualTurnsIn` did too much, header out of date | split into `carried-slots.ts`, `usual-arms.ts` and `work-behind-tests.ts` |
+| Two ways to choose where a failed test goes; `writesSlot` repeated the effects; two calls for one budget | one `Place`; `effectsOf`; `take` |
+| Steady steps of the condition stand in front twice | stays: a later pass removes the second ones, said in the code |

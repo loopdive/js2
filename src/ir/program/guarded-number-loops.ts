@@ -66,11 +66,10 @@ export function guardNumberLoops(fn: IrFunction, allocations: AllocSiteRegistry)
       const plan = isIrLoop(instr) ? planOf(instr) : undefined;
       if (
         !plan ||
-        !budget.allows(sizeOf(plan.loop)) ||
-        loopsIn(instr).some((inner) => gainOf(planOf(inner)) > gainOf(plan))
+        loopsIn(instr).some((inner) => gainOf(planOf(inner)) > gainOf(plan)) ||
+        !budget.take(sizeOf(plan.loop))
       )
         return mapNestedBuffers(instr, (nested) => rewrite(nested, planOf));
-      budget.spend(sizeOf(plan.loop));
       if (!plan.arrays) return copies.guarded(plan);
       // Where an element is no Number, the variables may still be.
       return copies.startingOver(plan, plan.arrays, () => rewrite([plan.loop], withoutElements));

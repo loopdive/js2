@@ -20,7 +20,7 @@ function withHoles(list) { var a = numbers(list); a[a.length + 2] = 9; return a;
 interface Case {
   readonly loop: string;
   readonly calls: readonly string[];
-  /** Its usual turns need a number that the turn has stored, or it stores in an arm that is as usual as the other. */
+  /** A test needs what the turn has stored, an arm as usual as the other stores something, or the turn makes an object. */
   readonly hasNoCopy?: true;
 }
 
@@ -100,6 +100,24 @@ const LOOPS: Readonly<Record<string, Case>> = {
     loop: "for (; i < a.length; i++) { a[i] = a[i] * 2 + b[0]; b[j] = a.length; }",
     calls: [USUAL, `numbers([]), ${B}, 0, 0, 0`, `numbers([1, 2]), numbers([]), 0, 0, 0`],
   },
+  "a length of which only the low bits count": {
+    loop: "for (var k = 0; k < n; k++) { b[j] = a[i] + (a.length & 1) * 10 + a[(a.length - 1) & k]; i++; j++; }",
+    calls: EVERYWHERE,
+  },
+  "a loop in the loop": {
+    loop: "for (var k = 0; k < n; k++) { for (var m = 0; m < 2; m++) a[i + m] = b[j] + m; i++; j = k & 3; }",
+    calls: EVERYWHERE,
+  },
+  "an object made in each turn": {
+    loop: "var o; for (var k = 0; k < n; k++) { o = { at: a[i] }; b[j] = o.at; i++; j++; } if (o) b[0] = o.at + 1;",
+    calls: EVERYWHERE,
+    hasNoCopy: true,
+  },
+  "a condition that asks what it has stored": {
+    loop: "for (var k = 0; b[j] = a[i] + 1, b[j] < 6 && k < n; k++) { i++; j++; }",
+    calls: EVERYWHERE,
+    hasNoCopy: true,
+  },
   "a condition with reads in an arm": {
     loop: "while (i < n && (a[i] > 0 || b[i] > 4) && a[i] < 7) { b[j++] = a[i++] + 1; } b[0] = j;",
     calls: [...EVERYWHERE, `${A}, ${B}, 6, 2, 0`],
@@ -128,11 +146,12 @@ const sourceOf = (
 ): string => `${SHOW}\n${cases.map((each, i) => programOf(each, `loop${i}`)).join("\n")}
 function test() { return [${cases.map((_, i) => `p_loop${i}()`).join()}].join("\\n"); }`;
 
-/** How many of the loops have a copy. */
-function copiesIn(cases: readonly Case[]): number {
+/** The loops without a copy. */
+function withoutCopy(cases: readonly Case[]): readonly string[] {
   const ir = annotateIr("main.js", `${sourceOf(cases)}\nexport function start() { return test().length; }`);
   const loops = ir.split(/^function loop\d+/m).slice(1);
-  return loops.filter((each) => each.slice(0, each.indexOf("\nfunction call_")).includes("#turn")).length;
+  const hasCopy = loops.map((each) => each.slice(0, each.indexOf("\nfunction call_")).includes("#turn"));
+  return cases.filter((_, i) => !hasCopy[i]).map(({ loop }) => loop);
 }
 
 async function agree(cases: readonly Case[]): Promise<void> {
@@ -151,9 +170,17 @@ function randomLoops(count: number, seed: number): Case[] {
     return (state >>> 8) % n;
   };
   const pick = <T>(of: readonly T[]): T => of[below(of.length)]!;
-  const key = () => pick(["i", "j", "k", "i + 1", "j - 1", "i + j", "(x | 0)", "(x & 3)", "++i", "j++", "i * 2"]);
+  const key = () =>
+    pick(["i", "j", "k", "i + 1", "j - 1", "i + j", "(x | 0)", "(x & 3)", "(a.length - 1 & k)", "++i", "j++", "i * 2"]);
   const term = () =>
-    pick([() => `a[${key()}]`, () => `b[${key()}]`, () => "x", () => "k", () => pick(["0.5", "2", "-1"])])();
+    pick([
+      () => `a[${key()}]`,
+      () => `b[${key()}]`,
+      () => "x",
+      () => "k",
+      () => "(b.length & 3)",
+      () => pick(["0.5", "2", "-1"]),
+    ])();
   const sum = () => `${term()} ${pick(["+", "-", "*"])} ${term()}`;
   const store = () => `${pick(["a", "b"])}[${key()}] ${pick(["=", "=", "+=", "-="])} ${sum()};`;
   const step = () => `x = ${sum()};`;
@@ -168,8 +195,14 @@ function randomLoops(count: number, seed: number): Case[] {
   return Array.from({ length: count }, () => {
     const head = pick(["for (var k = 0; k < n; k++)", "for (var k = n; k-- > 0; )", "for (var k = 1; k <= n; ++k)"]);
     return {
-      loop: `var x = ${pick(["0", "1.5", "a[0]"])}; ${head} { ${Array.from({ length: 1 + below(4) }, statement).join(" ")} } b[0] = x;`,
-      calls: [USUAL, `${A}, ${B}, ${below(9)}, ${below(4) - 1}, ${below(9) - 1}`, "SAME, 5, 1, 2"],
+      loop: `var x = ${pick(["0", "1.5", "a[0]"])}; ${head} { ${Array.from({ length: 1 + below(5) }, statement).join(" ")} } b[0] = x;`,
+      calls: [
+        USUAL,
+        `${A}, ${B}, ${below(9)}, ${below(4) - 1}, ${below(9) - 1}`,
+        "SAME, 5, 1, 2",
+        "SAME, 7, 0, 7",
+        `withHoles([1, 3e9, 4]), ${A}, 6, 0, 1`,
+      ],
     };
   });
 }
@@ -180,16 +213,29 @@ describe("#10111 loops over plain arrays", { timeout: 240_000 }, () => {
   });
 
   it("gives a copy to the loops that can have one", () => {
-    const [without, others] = [true, undefined].map((which) =>
-      Object.values(LOOPS).filter((each) => each.hasNoCopy === which),
-    );
-    expect([copiesIn(without!), copiesIn(others!)]).toEqual([0, others!.length]);
+    const loops = Object.values(LOOPS);
+    expect(withoutCopy(loops)).toEqual(loops.filter((each) => each.hasNoCopy).map(({ loop }) => loop));
   });
 
   it("agrees in random loops", async () => {
     const loops = randomLoops(60, 10111);
-    expect(copiesIn(loops)).toBeGreaterThan(15);
+    expect(withoutCopy(loops).length).toBeLessThan(45);
     await agree(loops);
+  });
+
+  it.each([
+    ["a number", "o.d[i] = o.e[k] * o.s; o.s = o.d[i] + 1;"],
+    ["an array", "o.d[i] = o.e[k] + k; if (k == 2) o.d = o.e;"],
+  ])("reads %s again that a turn puts into a field", async (_, turn) => {
+    const source = `function Pair() {
+        this.d = new Array(); this.e = new Array(); this.s = 1;
+        for (var i = 0; i < 8; i++) { this.d[i] = i / 2; this.e[i] = 8 - i; }
+      }
+      function mix(o, n, i) { for (var k = 0; k < n; k++) { ${turn} i++; } return i; }
+      function all(list) { var s = ""; for (var i = 0; i < list.length; i++) s += list[i] + ","; return s; }
+      function test() { var o = new Pair(), i = mix(o, 6, 1); return [i, o.s, all(o.d), all(o.e)].join("|"); }`;
+    expect(annotateIr("main.js", `${source}\nexport function start() { return test().length; }`)).toContain("k#turn");
+    expect((await run(source)).answer).toBe(engineAnswerOf(source));
   });
 
   it("asks what does not change once, and has no call and no f64 index in a turn", () => {

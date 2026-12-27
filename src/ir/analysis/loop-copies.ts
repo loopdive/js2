@@ -20,8 +20,11 @@ export class CopyBudget {
     return size <= this.left;
   }
 
-  spend(size: number): void {
+  /** Spends `size`, if there is as much left. */
+  take(size: number): boolean {
+    if (!this.allows(size)) return false;
     this.left -= size;
+    return true;
   }
 }
 
