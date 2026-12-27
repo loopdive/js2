@@ -4,11 +4,14 @@ import { refuse } from "../diagnostics.js";
 import type { Annotation, Definition, Expression, FunctionDefinition, Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
+import { appendLater, listWith } from "./lists.js";
+import { overValues } from "./loops.js";
 import {
   type Arguments,
   Cells,
-  type Dynamic,
   isScalar,
+  type LaterList,
+  ListObject,
   ModuleObject,
   NONE,
   type ScalarType,
@@ -55,15 +58,21 @@ function called(
     if (value) args.push(argument(run, value, parameter.annotation!, what, at));
     else if (!parameter.standard) raise("TypeError", `${name}() missing the argument '${parameter.name}'`, at);
   });
-  const call = residual.call(residual.foreignName(module, name), args);
-  const type = returns && returns.kind !== "none" ? typeText(returns) : undefined;
-  if (type) return residual.hold(isKnownType(type) ? type : refuse(`${name}() returns ${type}`, at), call);
+  const call = residual.callIn(module, name, args, `${module.replaceAll(".", "_")}_${name}`);
+  if (returns && returns.kind !== "none") {
+    if (isScalarType(returns)) return residual.hold(returns.name, call);
+    if (returns.kind === "list" && isScalarType(returns.element))
+      return new ListObject(residual.holdList(returns.element.name, call));
+    refuse(`${name}() returns ${typeText(returns)}`, at);
+  }
   residual.emit({ kind: "expression", value: call });
   return NONE;
 }
 
-const KNOWN_TYPES: ReadonlySet<string> = new Set("int float bool str list[int] list[float] list[str]".split(" "));
-const isKnownType = (type: string): type is Dynamic["type"] => KNOWN_TYPES.has(type);
+const SCALAR_TYPES: ReadonlySet<string> = new Set(["int", "float", "bool", "str"]);
+type ScalarAnnotation = Annotation & { readonly kind: "name"; readonly name: ScalarType };
+const isScalarType = (annotation: Annotation): annotation is ScalarAnnotation =>
+  annotation.kind === "name" && SCALAR_TYPES.has(annotation.name);
 
 function typeText(annotation: Annotation): string {
   if (annotation.kind === "name") return annotation.name;
@@ -74,20 +83,33 @@ function typeText(annotation: Annotation): string {
 function argument(run: Evaluator, value: Value, wanted: Annotation, what: string, at: Node): Expression {
   const { residual } = run;
   const type = typeText(wanted);
-  if (value.kind === "dynamic" && value.type === type) return residual.of(value);
-  if (isScalar(value) && isKnownType(type)) {
-    const own = typeName(value) as ScalarType;
+  if (isScalar(value)) {
+    const own = typeName(value);
     if (own === type) return residual.of(value);
     if (own === "int" && type === "float")
       return value.kind === "int"
         ? residual.of({ ...value, kind: "float" })
         : residual.call("float", [residual.of(value)]);
   }
+  if (wanted.kind === "list" && value.kind === "list" && !value.known && isScalarType(wanted.element))
+    return residual.of(laterList(run, value, wanted.element, what, at));
   if (wanted.kind === "list" && (value.kind === "list" || value.kind === "tuple" || value.kind === "range")) {
     const elements = run.iterate(value, at).map((item) => argument(run, item, wanted.element, what, at));
-    // The list may have lists in it, which are no type of a variable elsewhere.
-    return residual.of(residual.hold("list[int]", residual.make({ kind: "list", elements }), wanted));
+    return residual.holdAs(wanted, residual.make({ kind: "list", elements }));
   }
   const hint = value.kind === "instance" && value.type.find("tolist") ? ": tolist() makes one" : "";
-  return refuse(`${what} has to be ${type}, not ${value.kind === "dynamic" ? value.type : typeName(value)}${hint}`, at);
+  return refuse(`${what} has to be ${type}, not ${typeName(value)}${hint}`, at);
+}
+
+/** `list`, whose items only the run knows, with items of the type `wanted`. */
+function laterList(run: Evaluator, list: ListObject, wanted: ScalarAnnotation, what: string, at: Node): LaterList {
+  const content = list.content as LaterList;
+  if (content.element === wanted.name) return content;
+  const { residual } = run;
+  const made = residual.holdList(wanted.name, listWith(residual, []));
+  overValues(run, list, at, (item) => {
+    appendLater(run, made, residual.hold(wanted.name, argument(run, item, wanted, what, at)), at);
+    return undefined;
+  });
+  return made;
 }

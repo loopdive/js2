@@ -1017,3 +1017,32 @@ next(me)
 (True, [2, 3])
 
 ====
+import random; random.seed(42)
+-->
+
+====
+random.random(), random.randint(1, 100), random.choice(["a", "b", "c"])
+-->
+(0.6394267984578837, 4, 'c')
+
+====
+numbers = list(range(10)); random.shuffle(numbers); numbers
+-->
+[7, 6, 2, 9, 0, 5, 1, 8, 3, 4]
+
+====
+random.sample(range(1000), 5), random.gauss(0, 1), random.getrandbits(40)
+-->
+([32, 30, 95, 223, 238], -0.2317928608380212, 786833016361)
+
+====
+numbers.extend(numbers); numbers.insert(-1, 77); numbers, (1, 2, 1).count(1)
+-->
+([7, 6, 2, 9, 0, 5, 1, 8, 3, 4, 7, 6, 2, 9, 0, 5, 1, 8, 3, 77, 4], 2)
+
+====
+[*reversed(numbers)]
+-->
+[4, 77, 3, 8, 1, 5, 0, 9, 2, 6, 7, 4, 3, 8, 1, 5, 0, 9, 2, 6, 7]
+
+====

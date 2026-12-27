@@ -131,8 +131,8 @@ continuous; S9 after #3030's serializer exists.
 
 ## S4 — ModuleAssembler design (RATIFIED, Fable 2026-07-04)
 
-The interface body lives in `src/ir/backend/contract.ts` (part 5) with the
-invariants A1–A7 inline. This section records the design rationale and the
+The interface was in `src/ir/backend/contract.ts` until 2026-12-27 (#10186), when its only implementation, the Porffor
+trial, was removed. Its text and the invariants A1–A7 are at the end of this section. This section records the design rationale and the
 convergence map — the WHY, so the S5 implementer and the #2710 waves don't
 re-litigate it.
 
@@ -220,6 +220,113 @@ the existing `ctx.mod` (byte-identity gated via
 assembler (`src/ir/backend/contract-conformance.ts`) — including the
 headline property: a handle minted before a late import resolves correctly
 after it, with zero fixup.
+
+### Invariants and interface
+
+- **A1** Handles are minted once, never renumbered, never reused. A handle is
+  the identity of the entity for the whole compile.
+- **A2** Two-phase declare/define: `declareFunc` mints the handle BEFORE the
+  body exists; `defineFunc` binds the definition exactly once, possibly
+  after arbitrary nested emission (other declares/defines in between).
+  This is the proven mint/push protocol of src/codegen/func-space.ts
+  (#1916 S3). Declared-but-never-defined handles fail loudly at
+  finalize, never silently mis-emit.
+- **A3** Imports may be registered AT ANY TIME before finalize — a late
+  import is FREE. No shift pass exists in this contract; late-import
+  index shifting is a transitional implementation detail of the
+  WasmGC adapter that #2710 slice 4 deletes.
+- **A4** Index assignment happens EXACTLY ONCE, inside `finalize()`, after
+  all registration + DCE churn (today's `indexSpaceFrozen = true`
+  point in generateModule). `finalize` is single-shot; any mutation
+  after it throws.
+- **A5** Caching a handle is always safe. Caching a resolved index anywhere
+  outside the emit phase is a contract violation (the #2078 /
+  `__gen_eager_mode` class). The branded handle types (#2710 slice 1)
+  make positional arithmetic on a handle a compile error once flipped
+  to real brands.
+- **A6** Structural binding → handle lookup is the assembler's. IR refs
+  (`IrFuncRef`/`IrGlobalRef`/`IrTypeRef`, #3030 D3.2) resolve by their
+  closed binding payloads; compatibility names are diagnostics/public
+  labels only. Today's `ctx.funcMap` / `moduleGlobals` / `typeNames`
+  become explicit legacy views over that one authority.
+- **A7** Dead-code elimination marks handles dead; `finalize` skips dead
+  handles when assigning indices. Nothing ever renumbers instructions
+  (DCE's remove-and-renumber remap is subsumed — #2710 slice 4d).
+
+```ts
+export interface ModuleAssembler<FuncDefT = WasmFunction, GlobalDefT = GlobalDef, TypeDefT = TypeDef> {
+  readonly backend: IrBackendKind;
+
+  // ---- function index space ---------------------------------------------
+  /**
+   * Mint the stable handle for a defined function under `name` (A1/A2/A6).
+   * MUST be paired with exactly one later `defineFunc` for the handle.
+   * Convergence: `mintDefinedFunc` (src/codegen/func-space.ts).
+   */
+  declareFunc(name: string): FuncHandle;
+  /**
+   * Bind the definition for a previously declared handle (A2). Throws on a
+   * double-define or an undeclared handle. Convergence: `pushDefinedFunc`.
+   */
+  defineFunc(handle: FuncHandle, def: FuncDefT): void;
+  /**
+   * Register a function import and mint its handle. Legal at ANY point
+   * before `finalize` (A3) — this is the member that retires
+   * `addUnionImports`/`addStringImports`/`ensureLateImport`'s shift regime.
+   * `name` is the in-module symbolic name (one namespace with defined
+   * functions, A6).
+   */
+  importFunc(module: string, field: string, typeHandle: TypeHandle, name: string): FuncHandle;
+  /** Explicit legacy-name adapter; structural IrFuncRef resolution must not call this. */
+  lookupFunc(name: string): FuncHandle | undefined;
+
+  // ---- global index space -------------------------------------------------
+  /** Mint the stable handle for a defined global (A1/A2/A6). */
+  declareGlobal(name: string): GlobalHandle;
+  /** Bind the definition for a previously declared global handle (A2). */
+  defineGlobal(handle: GlobalHandle, def: GlobalDefT): void;
+  /**
+   * Register a global import (e.g. host string constants) and mint its
+   * handle. Legal at any time before finalize (A3) — retires
+   * `fixupModuleGlobalIndices` + its ~25 cached-field chases (#2710 4a).
+   */
+  importGlobal(module: string, field: string, type: ValType, mutable: boolean, name: string): GlobalHandle;
+  /** Explicit legacy-name adapter; structural IrGlobalRef resolution must not call this. */
+  lookupGlobal(name: string): GlobalHandle | undefined;
+
+  // ---- type index space ---------------------------------------------------
+  /**
+   * Intern a type definition, returning the handle of the structurally
+   * canonical entry (dedup is the assembler's — one entry per distinct
+   * definition; layout-handle memoization stays with the LayoutResolver).
+   * `name` (optional) additionally registers a compatibility handle label.
+   */
+  internType(def: TypeDefT, name?: string): TypeHandle;
+  /** Explicit legacy-name adapter; structural IrTypeRef resolution must not call this. */
+  lookupType(name: string): TypeHandle | undefined;
+
+  // ---- module records -------------------------------------------------------
+  /** Record a function export by handle (never by index). */
+  exportFunc(exportName: string, handle: FuncHandle): void;
+  /** Record a global export by handle. */
+  exportGlobal(exportName: string, handle: GlobalHandle): void;
+  /** Record the start function by handle. */
+  setStart(handle: FuncHandle): void;
+
+  // ---- the single index authority (A4) --------------------------------------
+  /**
+   * Freeze the module: verify every declared handle is defined (A2), skip
+   * dead handles (A7), compute the canonical layout (imports in
+   * registration order first, then live defined entries in define order —
+   * reproducing today's final layout exactly, per the #2710 flip
+   * preconditions), and return the ONE `handle → final index` authority.
+   * Single-shot: a second call, or any mutation afterwards, throws.
+   * Convergence: `resolveLayout` (src/emit/resolve-layout.ts) is the live
+   * seam this contract's finalize is built on.
+   */
+  finalize(): ModuleLayout;
+}
+```
 
 ## Per-slice implementation specs (re-grounded 2026-07-12, fable-arch)
 

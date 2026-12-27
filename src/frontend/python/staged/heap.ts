@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Every write to a changeable object of the evaluated program, so that the evaluation can take it back or compare. */
 import type { Node } from "../syntax.js";
-import { Cells, type ListObject, tuple, type Unclear, type Value } from "./values.js";
-
-type Stored = Value | Unclear;
+import { Cells, type ListObject, type Stored, tuple, type Value } from "./values.js";
 
 interface Write {
   readonly cells: Cells;
@@ -41,9 +39,9 @@ export class Heap {
     store(cells, name, value);
   }
 
-  /** `make` changes the elements of `list`. */
+  /** `make` changes the items of `list`, which are known. */
   change(list: ListObject, make: (items: Value[]) => void): void {
-    const items = [...list.items];
+    const items = [...list.known!];
     make(items);
     this.set(list.cells, "items", tuple(items));
   }

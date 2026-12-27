@@ -129,7 +129,7 @@ export class Crossing {
     } else if (value.kind === "list") {
       const { inside } = layout as LayoutOf<"list">;
       const add = this.program[`${OWN}add${layout.id}`]!;
-      for (const item of value.items) add(place, this.into(inside, item));
+      for (const item of value.known!) add(place, this.into(inside, item));
     } else {
       const { key, value: held } = layout as LayoutOf<"dict">;
       for (const [name, each] of value.entries())
@@ -174,7 +174,7 @@ export class Crossing {
     const { layout, place } = this.places.get(value)!;
     if (value.kind === "list") {
       const { inside } = layout as LayoutOf<"list">;
-      const { items } = value;
+      const items = value.known!;
       const get = this.program[`${OWN}get${layout.id}`]!;
       const now = Array.from({ length: this.run(layout, "len#", place) }, (_, index) =>
         this.outOf(inside, get(place, index, this.placeOf(items[index])), items[index]),

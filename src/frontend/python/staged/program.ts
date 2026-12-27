@@ -4,17 +4,19 @@
  * the configuration and the calls between modules. It is Python in the types that `code.ts` translates.
  */
 import { parsePython } from "../parser.js";
-import { refuse } from "../diagnostics.js";
+import { PythonCompileError, refuse } from "../diagnostics.js";
+import { libraryCode as typedCode, RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
-import { builtins, mathModule } from "./builtins.js";
-import { Raised } from "./errors.js";
+import { builtins } from "./builtins.js";
+import { Ended, Raised } from "./errors.js";
 import { Evaluator, type Live, positional } from "./evaluator.js";
 import { type FindForeign, foreignModule } from "./foreign.js";
 import { libraryWith } from "./libraries.js";
+import { mathModule } from "./math.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
-import { type Accelerator, kernelModule, stagedModule } from "./support.js";
+import { type Accelerator, KERNELS, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
@@ -51,13 +53,16 @@ export interface Evaluation {
 
 export const START: Node = { position: { line: 1, column: 1 } };
 
-/** With `live` the code runs for good while it is evaluated, and leaves no program. */
-export function evaluation(
-  find: FindModule,
-  accelerator?: Accelerator,
-  live?: Live,
-  findForeign?: FindForeign,
-): Evaluation {
+interface Setting {
+  readonly find: FindModule;
+  readonly accelerator?: Accelerator;
+  readonly findForeign?: FindForeign;
+  /** The code runs for good while it is evaluated, and leaves no program. */
+  readonly live?: Live;
+  readonly hasLaterLists?: boolean;
+}
+
+export function evaluation({ find, accelerator, findForeign, live, hasLaterLists = false }: Setting): Evaluation {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
 
@@ -92,7 +97,7 @@ export function evaluation(
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
     const definitionOf = own ? undefined : findForeign?.(name);
     if (!own && !definitionOf && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
-    if (!own && live) return refuse(`the module '${name}' is not supported`, at);
+    if (!own && live && !run.isInLibrary) return refuse(`the module '${name}' is not supported`, at);
     const module = own
       ? load(name, own, library !== undefined, at)
       : definitionOf
@@ -104,8 +109,18 @@ export function evaluation(
     return module;
   };
 
+  /** A session runs the code that a compiled program calls. */
+  const twister = (host: Live): ModuleObject => {
+    const { module, scope } = open("_twister", "_twister", true);
+    const name = "_random_bits";
+    module.cells.set(name, { kind: "builtin", name, call: (_, at) => host.kernel(name, at) });
+    run.inFile(scope, START, () => runStatements(run, scope, typedCode(RANDOM_MODULE)!));
+    return module;
+  };
+
   const names = builtins(() => run);
   const run: Evaluator = new Evaluator(
+    hasLaterLists,
     names,
     importModule,
     ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
@@ -122,6 +137,7 @@ export function evaluation(
     "_webgpu",
     kernelModule("webgpu_", () => run, kernels),
   );
+  modules.set("_twister", live ? twister(live) : typedModule(RANDOM_MODULE, () => run));
   modules.set(
     "_staged",
     stagedModule(() => run, accelerator),
@@ -138,20 +154,36 @@ export function evaluation(
   return { run, names, kernels, open, load };
 }
 
+/** Lists of the residual program lose what the evaluation knows of their items, so a program that needs it does without. */
 export function residualProgram(
   main: SourceFile,
   find: FindModule,
   accelerator?: Accelerator,
   findForeign?: FindForeign,
 ): ResidualProgram {
-  const { run, kernels, load } = evaluation(find, accelerator, undefined, findForeign);
+  const setting = { find, accelerator, findForeign };
+  try {
+    return evaluatedWith(main, { ...setting, hasLaterLists: true });
+  } catch (error) {
+    if (!(error instanceof PythonCompileError)) throw error;
+    try {
+      return evaluatedWith(main, setting);
+    } catch (second) {
+      // The first one knows more of what the program does.
+      throw second instanceof PythonCompileError ? error : second;
+    }
+  }
+}
+
+function evaluatedWith(main: SourceFile, setting: Setting): ResidualProgram {
+  const { run, kernels, load } = evaluation(setting);
   try {
     load("__main__", main, false, START);
   } catch (error) {
-    if (!(error instanceof Raised)) throw error;
-    run.raiseLater(error);
+    if (error instanceof Raised) run.raiseLater(error);
+    else if (!(error instanceof Ended)) throw error;
   }
-  return { statements: run.residual.program(), kernels, callsKernels: run.residual.kernels.size > 0 };
+  return { statements: run.residual.program(), kernels, callsKernels: run.residual.uses(KERNELS) };
 }
 
 const parsed = new Map<string, readonly Statement[]>();

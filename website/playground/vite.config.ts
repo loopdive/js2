@@ -79,6 +79,7 @@ export default defineConfig(async () => {
           notebook: resolve(websiteRoot, "demos/notebook/index.html"),
           operatingSystem: resolve(websiteRoot, "demos/operating-system/index.html"),
           pythonScene: resolve(websiteRoot, "demos/python-scene/index.html"),
+          pythonImport: resolve(websiteRoot, "demos/python-import/index.html"),
         },
         output: {
           manualChunks(id) {
