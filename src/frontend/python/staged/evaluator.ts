@@ -4,13 +4,15 @@ import { PythonCompileError, type PythonPosition, refuse } from "../diagnostics.
 import { RAISED } from "../exceptions.js";
 import type { Node } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
-import { branched } from "./branches.js";
+import { branched, Joiner } from "./branches.js";
+import { returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { isException } from "./exceptions.js";
 import { bindArguments } from "./functions.js";
 import { generatorOf } from "./generators.js";
 import { Heap } from "./heap.js";
 import { elementsOfView, iteratorOf, valuesOf } from "./iteration.js";
+import { itemsOf } from "./lists.js";
 import { hasClass, objectClass, typeClass } from "./objects.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
@@ -24,7 +26,6 @@ import {
   type FunctionObject,
   Instance,
   type ModuleObject,
-  NONE,
   type Scalar,
   str,
   tuple,
@@ -78,6 +79,8 @@ export class Evaluator {
   isInLibrary = false;
 
   constructor(
+    /** Whether a list whose length only the run knows can become one of the residual program. */
+    readonly hasLaterLists: boolean,
     readonly builtins: ReadonlyMap<string, Value>,
     /** The module `name`, which runs when it is first asked for. */
     readonly importModule: (name: string, at: Node) => ModuleObject,
@@ -150,8 +153,7 @@ export class Evaluator {
       const scope = new Scope(bindArguments(callee, args, at), outer, outer.module, running);
       if (callee.facts.isGenerator)
         return generatorOf(this, scope, body, (node, step) => this.within(callee, node, step));
-      const end = runStatements(this, scope, body);
-      return typeof end === "object" ? end.value : NONE;
+      return returned(new Joiner(this), runStatements(this, scope, body), at);
     });
   }
 
@@ -181,8 +183,8 @@ export class Evaluator {
       case "tuple":
         return value.items;
       case "list":
-        // A session changes the elements in place.
-        return this.live ? [...value.items] : value.items;
+        // A session changes the items in place.
+        return this.live ? [...itemsOf(value, at)] : itemsOf(value, at);
       case "str":
         return [...value.value].map(str);
       case "dict":

@@ -52,6 +52,9 @@ export function calculatedNow(
   return float(quotient !== 0 ? Math.round(quotient) : withSign(0, left / right));
 }
 
+/** `1 << 53`, which CPython's library uses. */
+const MOST = 2n ** 53n;
+
 function combined(operator: BitOperator, one: NumberConstant, two: NumberConstant, at: Node): Constant {
   if (one.kind === "float" || two.kind === "float")
     return raise("TypeError", `unsupported operand type(s) for ${operator}: '${one.kind}' and '${two.kind}'`, at);
@@ -67,7 +70,9 @@ function combined(operator: BitOperator, one: NumberConstant, two: NumberConstan
     ">>": () => left >> right,
   }[operator]();
   const isTruth = !shift && one.kind === "bool" && two.kind === "bool";
-  return isTruth ? { kind: "bool", value: value !== 0n } : exact(Number(value), at);
+  if (isTruth) return { kind: "bool", value: value !== 0n };
+  // Unlike a sum, it surely is no rounded one.
+  return value === MOST ? int(Number(MOST)) : exact(Number(value), at);
 }
 
 /** As the prelude raises them: for floats, and for integers. */
