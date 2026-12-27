@@ -7,6 +7,7 @@
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
+import type { Activation } from "../analysis/object-flow/functions.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
@@ -188,8 +189,10 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   const uses = generalUses(known, privateNames);
   const receivesObject = (fn: ts.Node): boolean => {
     if (!known.covers(fn)) return false;
-    const selves = contexts.each(fn, () => (functions.isReached(fn) ? functions.activation(fn).self : only()));
-    return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));
+    const calls = contexts.each(fn, () => (functions.isReached(fn) ? functions.activation(fn) : undefined));
+    const isObject = ({ self: { types, open }, isBoxed }: Activation): boolean =>
+      !open && !isBoxed && [...types].every((type) => typeof type !== "string");
+    return calls.every((call) => !call || isObject(call));
   };
   const code = { receivesObject, privateNames };
   const constructors = new SealedConstructors(

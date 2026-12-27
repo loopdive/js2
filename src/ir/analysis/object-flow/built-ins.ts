@@ -20,6 +20,7 @@ import {
   only,
   open,
   openPart,
+  PROTOTYPE_OWNERS,
   ownObjects,
   STRING,
   type Type,
@@ -437,6 +438,16 @@ export class BuiltIns {
       isIterable,
       element,
     });
+  }
+
+  /** The object that stands for a primitive of the type where only an object will do. */
+  boxed(type: string, at: ts.Node): Known {
+    const owner = PROTOTYPE_OWNERS[type]!;
+    const made = constructorAt(owner);
+    if (!made) return open(`object for a ${type}`, at, From.given);
+    const box = only(this.make(owner, at));
+    this.#fill(made, { self: box, args: { listed: [] }, at, in: this });
+    return box;
   }
 
   #fill({ fill }: Constructor, call: Call): Known {
