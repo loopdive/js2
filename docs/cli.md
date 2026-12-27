@@ -78,7 +78,7 @@ the web platform's classes such as `URL` and `Response`. `--library-link=<m>` al
 |-------|-------|------|----------------------|
 | `whole-program` (default) | Compiles and optimizes the libraries with the program. | One, the smallest in total. | The fastest. |
 | `static` | Puts a library that was compiled before into the module. | One, 2 to 5 MB. | Slower. |
-| `dynamic` | Writes that library beside the program. | A small one per program, and one library of 2 to 3 MB for all of them. | As `static`. |
+| `dynamic` | Writes that library beside the program. | A small one per program, and one library, often of 2 to 3 MB, for all of them. | As `static`. |
 
 ```sh
 js2wasm example.ts --library-link dynamic -o dist
@@ -88,8 +88,9 @@ This writes `example.wasm` and `js2-library-<digest>.wasm`. The digest names the
 library, so a program never starts on another one than its own. The optimizer
 settings are not part of the name: builds with other settings write other bytes
 under it, which work with all of these programs.
-Programs built by the same js2 name the same file (one library prints objects, the
-other one also has the timers and web classes), so a page or a server loads and
+Programs built by the same js2 name the same file where they need the same library
+(there is one for printing objects, one that also has timers and web classes, and so
+on), so a page or a server loads and
 compiles it once. Each program gets an instance of its own: what one does to
 `Array.prototype` no other program sees.
 
@@ -104,11 +105,10 @@ const { instance } = await instantiateFromUrl("./dist/example.wasm");
 compiler API, pass `libraryLink: "dynamic"` to `compile` and give the result, which has
 the library as `libraryModule`, to `instantiateLinkedProject(result)`.
 
-The npm package brings these libraries, and a third of 17 MB for programs that import
-modules of Node. With the optimizer on, the first `dynamic`
-build optimizes the library too, which takes some seconds, and keeps it in the cache
-directory (`--cache-dir`). A program that needs no library, or one with `Temporal`,
-`Intl`, WASI, linear memory, a source map, `--emit-wat`, `--regexp-link separate`,
+The npm package brings these libraries; `--cache-dir` says what each has. With the
+optimizer on, the first `dynamic` build optimizes the library too, which takes some
+seconds, and keeps it in the cache directory. A program that needs no library, or more
+than one has, or one with WASI, linear memory, a source map, `--emit-wat`, `--regexp-link separate`,
 `--js-string-builtins`, `--freeze-built-ins`, `--guard-keys` or `--hide-time`, is
 compiled whole. With `dynamic`, a warning says so.
 `--explain` and `--cpu-profile` always compile whole. Builds for development use

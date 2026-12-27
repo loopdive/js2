@@ -8,11 +8,11 @@ import { CONSOLE_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/l
 import { FILES_ON_IMAGE, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
 import { obtainableGlobals, spelledNames } from "../compiler/run-time-names.js";
 import type { CompileError, CompileResult } from "../index.js";
-import type { LibraryLink } from "../shared/contracts/library-link.js";
 import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { compiledLibrary, ensureLibraryStore, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
+import type { LibraryLink } from "../shared/contracts/library-link.js";
 
 /** The globals whose library no image holds. */
 const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.includes(name));
@@ -88,10 +88,9 @@ async function compileOn(
 
 /**
  * (#9263) The compile of a program with a compiled image of libraries, where there is a library store and the program
- * may print objects, (#9828) need a class of the web platform or (#9294) import a module of Node. A program that needs
- * more than that, by the names it uses or as `fitsNone` says, is compiled as ever. (#9862) A program is on an image
- * without a store too if `libraryLink` asks for that, and on none if it asks for the whole program. The result stays the
- * object the compiler made: what is known about it (`requiredPreparedUnsupportedCode`) hangs on that.
+ * may print objects, (#9828) need a class of the web platform or (#9294) import a module of Node. A program that needs more than that, by the
+ * names it uses or as `fitsNone` says, is compiled as ever. The result stays the object the compiler made: what is known
+ * about it (`requiredPreparedUnsupportedCode`) hangs on that.
  */
 export async function compileOnStoredImage(
   ast: MultiTypedAST,
@@ -99,6 +98,7 @@ export async function compileOnStoredImage(
   libraryLink: LibraryLink | undefined,
   compileWith: CompileWith,
 ): Promise<QuickCompile> {
+  // (#9862) Who asks for a link gets it without a store too.
   if (!fitsNone && libraryLink !== "whole-program") {
     if (libraryLink) ensureLibraryStore();
     if (hasLibraryStore()) {

@@ -4,9 +4,9 @@
 // carries the whole of it and of the runtime.
 
 import { type CompiledLibrary, decodeLibrary } from "../compiler/program-library.js";
+import { compileRealmLibrary } from "../test262/compile-realm-library.js";
 import { type OptimizeOptions, optimizeBinaryAsync } from "../optimize.js";
 import type { LibraryModule } from "../shared/contracts/library-link.js";
-import { compileRealmLibrary } from "../test262/compile-realm-library.js";
 
 /** Compiled libraries by the texts they come from, or a name (`NODE_LIBRARY`). A store may forget. */
 export interface LibraryStore {
