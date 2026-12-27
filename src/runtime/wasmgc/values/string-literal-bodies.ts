@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { fnv1a64 } from "../../../shared/contracts/text-digest.js";
 import { madeOnceBody } from "./made-once-body.js";
 import {
   NATIVE_STR_FIELD_DATA,
@@ -62,6 +63,13 @@ export function planNativeStringLiteral(
   };
 }
 
+/**
+ * The end of a key: the text, or for a long one its beginning and its digest, because a compiled library stores its keys.
+ * What is before the text tells the two apart, so no text has the key of another.
+ */
+const textKey = (value: string): string =>
+  value.length <= 80 ? `:${value}` : `-digest:${value.length}:${fnv1a64(value)}:${value.slice(0, 40)}`;
+
 /** The same canonical selection without physical layout coordinates. */
 export function selectNativeStringLiteral(
   utf8Storage: boolean,
@@ -73,16 +81,20 @@ export function selectNativeStringLiteral(
   if (utf8 && utf8Encode(value).length <= ARRAY_NEW_FIXED_MAX) {
     return {
       kind: "global",
-      key: `u8:${value}`,
+      key: `u8${textKey(value)}`,
       encoding: "utf8",
     };
   }
   if (value.length > ARRAY_NEW_FIXED_MAX) {
-    return { kind: "callable", key: `__strlit_materialize:u16:${value}`, chunks: splitOversizedNativeLiteral(value) };
+    return {
+      kind: "callable",
+      key: `__strlit_materialize:u16${textKey(value)}`,
+      chunks: splitOversizedNativeLiteral(value),
+    };
   }
   return {
     kind: "global",
-    key: `u16:${value}`,
+    key: `u16${textKey(value)}`,
     encoding: "wtf16",
   };
 }

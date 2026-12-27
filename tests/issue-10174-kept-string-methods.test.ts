@@ -81,7 +81,7 @@ it("#10174 asks the syntax about a library, which the flow leaves out", () => {
   const isKept = (library: string): boolean => {
     const source = parse("library.js", library);
     markLibrarySource(source, { name: "library", globals: [], members: [] });
-    return stringMethodsAreKept([source, own], () => false, true);
+    return stringMethodsAreKept([source, own], () => false, { keepsStringMethods: true });
   };
   expect(isKept("function a() {}")).toBe(true);
   expect(isKept("String.prototype.trim = a;")).toBe(false);

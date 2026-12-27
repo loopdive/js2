@@ -45,11 +45,10 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { appliedOperator, isToNumericOperator, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
+import { isToNumericBinary, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
 import { stringMemberReadLowerable } from "../capability.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
-import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
@@ -68,7 +67,7 @@ import {
   type SourceDynamicLocals,
   sourceDynamicLocals,
 } from "./source-dynamic-locals.js";
-import { memberIsRealms, stringMethodsAreKept } from "../realm/pristine-prototypes.js";
+import { memberIsRealms, type OwnCode, stringMethodsAreKept } from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
@@ -99,13 +98,14 @@ interface StringMethodFacts {
   readonly memberIsRealms: (name: string) => boolean;
 }
 
+/** (#10092) `freezesBuiltIns`: only the libraries among the sources run before the realm's objects are frozen. */
 const stringMethodFacts = (
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
   dynamicCarrier: boolean,
-  isKept: boolean | undefined,
+  own: OwnCode,
 ): StringMethodFacts => ({
-  stringMethodsArePristine: () => dynamicCarrier && stringMethodsAreKept(sourceFiles, isNumber, isKept),
+  stringMethodsArePristine: () => dynamicCarrier && stringMethodsAreKept(sourceFiles, isNumber, own),
   memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isNumber)),
 });
 
@@ -151,11 +151,10 @@ type RealmCalls = RealmGlobals & {
   readonly preparedTypedConversionCall: (call: ts.CallExpression) => boolean;
 };
 
-interface ProgramKnowledge {
+interface ProgramKnowledge extends OwnCode {
   readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
   readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals">;
-  readonly keepsStringMethods?: ProgramObjectFacts["keepsStringMethods"];
   /** The native async family resumes each frame with the value's own type. */
   readonly awaitsTyped?: boolean;
 }
@@ -167,7 +166,7 @@ const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts, keepsStringMethods, awaitsTyped }: ProgramKnowledge,
+  { checker, oracle, sealedFacts, awaitsTyped, ...own }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -401,9 +400,7 @@ function provenanceWith(
   // (#8378) A numeric operator answers a BigInt where its operands may be one; any other operator's answer is what the
   // checker types it.
   const operatorCarries = (node: ts.BinaryExpression): boolean =>
-    isToNumericOperator(appliedOperator(node.operatorToken.kind))
-      ? mayAnswerBigInt(node.left, node.right)
-      : typedDynamic(node);
+    isToNumericBinary(node) ? mayAnswerBigInt(node.left, node.right) : typedDynamic(node);
   const carries: Carries = (expression) => walk(expression, "may-carry");
   const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
     const writes = preparedOtherWrites(checker, name);
@@ -457,7 +454,7 @@ function provenanceWith(
     lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
-    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, keepsStringMethods),
+    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, own),
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
     ...objectAccess,

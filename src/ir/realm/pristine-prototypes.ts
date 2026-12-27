@@ -124,20 +124,23 @@ export function prototypesArePristine(
   );
 }
 
-/**
- * (#10174) Whether every method of a string is the realm's. The syntax answers first. `isKept` is what the flow over the
- * program's own files answers, which follows a value under a computed key or out of a function; it takes no part in
- * the realm's libraries, and does not see code that is made of a text.
- */
+/** Why the program's own files change no method of a string, whatever their syntax says. */
+export interface OwnCode {
+  /** (#9262) The realm's built-ins are frozen before the program's own code runs. */
+  readonly freezesBuiltIns?: boolean;
+  /** (#10174) `ProgramObjectFacts.keepsStringMethods`: the flow follows values through computed keys and calls. */
+  readonly keepsStringMethods?: boolean;
+}
+
+/** Whether every method of a string is the realm's. The flow does not see code that is made of a text. */
 export function stringMethodsAreKept(
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
-  isKept = false,
+  { freezesBuiltIns = false, keepsStringMethods = false }: OwnCode,
 ): boolean {
-  if (prototypesArePristine("String", sourceFiles, isNumber)) return true;
-  if (!isKept) return false;
-  const isMadeOfText = ownSources(sourceFiles).some(sourceRunsDynamicCode);
-  return !isMadeOfText && prototypesArePristine("String", sourcesOfLibraries(sourceFiles), isNumber);
+  const isHarmless =
+    freezesBuiltIns || (keepsStringMethods && !ownSources(sourceFiles).some((file) => sourceRunsDynamicCode(file)));
+  return prototypesArePristine("String", isHarmless ? sourcesOfLibraries(sourceFiles) : sourceFiles, isNumber);
 }
 
 /**
