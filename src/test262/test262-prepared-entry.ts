@@ -40,6 +40,7 @@ import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inline
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import { linkError } from "./prepared-module-linking.js";
+import { sameBytes } from "./same-bytes.js";
 import {
   preparedFrontendRejectionObservation,
   runPreparedIrPipelinePresentation,
@@ -278,7 +279,6 @@ function typedArrayGetter<T>(key: PropertyKey): (view: object) => T {
 const typedArrayTag = typedArrayGetter<string | undefined>(Symbol.toStringTag);
 const typedArrayBuffer = typedArrayGetter<ArrayBufferLike>("buffer");
 const typedArrayOffset = typedArrayGetter<number>("byteOffset");
-const typedArrayLength = typedArrayGetter<number>("length");
 const arrayBufferMode = Function.prototype.call.bind(
   (Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable") ??
     Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength"))!.get!,
@@ -333,12 +333,6 @@ function observeResult(value: object): readonly DataRow[] {
   };
   visit(value);
   return rows;
-}
-function sameBytes(view: Uint8Array, bytes: Uint8Array): boolean {
-  const length = typedArrayLength(bytes);
-  if (typedArrayLength(view) !== length) return false;
-  for (let index = 0; index < length; index++) if (view[index] !== bytes[index]) return false;
-  return true;
 }
 function unchanged(rows: readonly DataRow[]): boolean {
   for (const row of rows) {

@@ -10,10 +10,10 @@ import { forEach } from "./loops.js";
 import { namesIn } from "./names.js";
 import { factsWhere } from "./narrowing.js";
 import type { ComprehensionClause, Expression, ExpressionOf } from "./syntax.js";
+import { lengthened } from "./open-types.js";
 import { isSet, newSet, runSet, type SetType } from "./sets.js";
 import { store } from "./targets.js";
-import { holdsObjects } from "./type-parts.js";
-import { EXTERNREF, I32, irTypeOf, listOf, type ListType, type ValueType } from "./types.js";
+import { EXTERNREF, I32, irTypeOf, listOf, type ListType, type ValueType, holdsObjects } from "./types.js";
 
 type Comprehension = ExpressionOf<"comprehension">;
 
@@ -56,6 +56,9 @@ export function eachOf(
 export function comprehension(body: PythonBody, at: Comprehension, expected?: ValueType): PythonValue {
   const { result, key, element, clauses } = at;
   const { builder } = body;
+  /** `type` is what the elements have, unless the program says it. */
+  const given = <T extends ListType | DictType | SetType>(type: T): T =>
+    expected ? type : lengthened(body.module, type, at);
   // The type of the result is known once its elements are translated.
   const slot = builder.declareSlot("$result", { kind: "externref" });
   let type: ListType | DictType | SetType | undefined;
@@ -71,9 +74,10 @@ export function comprehension(body: PythonBody, at: Comprehension, expected?: Va
       const value = body.value(element, ofValue ?? (expected && elementOf(expected)));
       if ([place, value].some((each) => each && holdsObjects(each.type)))
         refuse("a comprehension with values of an unknown type needs objects", at);
-      if (place) setItem(body, made(module.dictOf(place.type, value.type, at)), place, value, element);
-      else if (result === "set") runSet(body, "add", [made(module.setOf("set", value.type, at)), value], element);
-      else append(body, made(listOf(value.type)), value, element);
+      if (place) setItem(body, made(given(module.dictOf(place.type, value.type, at))), place, value, element);
+      else if (result === "set")
+        runSet(body, "add", [made(given(module.setOf("set", value.type, at))), value], element);
+      else append(body, made(given(listOf(value.type))), value, element);
     }),
   );
   if (!type) return refuse("no code gets to the element", at);

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9991) The values of a compact record in the order of its keys, without the property table that listing them would
-// make first. A shape holds no index key (`compact-record-shapes.ts`), and every field is an enumerable data property,
-// so the order of the slots is the order of `Object.values`.
+// (#9991, #10078) The keys or the values of a compact record in the order of its keys, without the property table that
+// listing them would make first. A shape holds no index key (`compact-record-shapes.ts`), and every field is an
+// enumerable data property, so the order of the slots is the order of `Object.keys` and `Object.values`.
 import {
   i32Const as n,
   localGet as get,
@@ -13,21 +13,23 @@ import {
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { loadValue, type RecordLayout, recordSlots } from "./compact-record-storage.js";
+import { loadValue, readKey, type RecordLayout, recordSlots } from "./compact-record-storage.js";
+import type { RecordField } from "./receiver-layout-bodies.js";
 import { guardLiveRecord } from "./record-table-reads.js";
 
-/** `fn` answers a sequence of the values of an object, or null (`plain-own-values.ts`). */
-export function listRecordValues(
+/** `fn` answers a sequence of what is `listed` of an object, or null (`plain-own-lists.ts`). */
+export function listRecordFields(
   fn: WasmFunction<NeutralInstr>,
   { params, results: [sequence] }: FuncTypeDef,
   d: RecordLayout,
+  listed: RecordField,
 ): WasmFunction<NeutralInstr> {
-  if (sequence?.kind !== "ref_null") throw new Error("compact records: a list of values has no sequence");
+  if (sequence?.kind !== "ref_null") throw new Error("compact records: a list of own properties has no sequence");
   const elements = sequence.typeIdx;
   const owner = params.length + fn.locals.length;
   const list = owner + 1;
   const count: NeutralInstr[] = [get(owner), recordGet(d.object, O.count)];
-  const values: NeutralInstr = {
+  const fields: NeutralInstr = {
     op: "block",
     blockType: { kind: "empty" },
     body: recordSlots.flatMap((i): NeutralInstr[] => [
@@ -37,7 +39,7 @@ export function listRecordValues(
       { op: "br_if", depth: 0 },
       get(list),
       n(i),
-      ...loadValue(d, owner, i),
+      ...(listed === "keys" ? [get(owner), ...readKey(d, i)] : loadValue(d, owner, i)),
       { op: "sequence.set", type: elements },
     ]),
   };
@@ -46,7 +48,7 @@ export function listRecordValues(
     locals: [
       ...fn.locals,
       { name: "record", type: nullableRef(d.record) },
-      { name: "values", type: nullableRef(elements) },
+      { name: "listed", type: nullableRef(elements) },
     ],
     body: [
       {
@@ -57,7 +59,7 @@ export function listRecordValues(
           ...count,
           { op: "sequence.new_default", type: elements },
           set(list),
-          values,
+          fields,
           get(list),
           { op: "return" },
         ],
