@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { watFunction } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
 const HEAD = `var out = "";
@@ -49,4 +51,15 @@ var a = all(1, 2); put(a.length + "," + a[1]); var b = all(), c = all(3, 4, 5); 
 ];
 describe("published arguments", () => {
   it.each(ROWS)("%s", async (_, source) => agreesWithNode(HEAD + source, false, runnerOptions(), freshRealmOut), SLOW);
+  it(
+    "gives the count to the functions as an operand, also where one makes several such calls",
+    async () => {
+      const source = `${HEAD}function long(a) { var s = ""; for (var i = 0; i < 20; i++) { s += arguments[i % 3]; if (s.length > 30) s = s.slice(1) + a; } return s + arguments.length; }
+put(long(1, 2)); put(long(3)); put(long(1, 2, 3, 4)); (function () { put(long(5) + arguments.length + long(6, 7)); })(8, 9);`;
+      await agreesWithNode(source, false, runnerOptions(), freshRealmOut);
+      const { wat } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+      expect(watFunction(wat!, "__closure_arguments_length")).toMatch(/^\s*\(func \S+ \(param i32 eqref\)/);
+    },
+    SLOW,
+  );
 });

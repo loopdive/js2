@@ -142,6 +142,8 @@ export function planInvocationContext(
   };
   let need = incoming();
   const published = new Map<number, Set<NeutralInstr>>();
+  /** What a publishing function calls with the state that it got itself. */
+  const passes = new Map<number, Set<number>>();
   for (const f of publishing) {
     const { body } = mod.functions[f]!;
     const calls = publishedCalls(body, slots.globals, (i) => {
@@ -159,11 +161,16 @@ export function planInvocationContext(
   if (privateMask & PUBLISHED && published.size) {
     // The callee's state comes from this function, not from its callers.
     for (const known of callers) for (const f of published.keys()) known.delete(f);
-    for (const [f, calls] of published)
+    for (const [f, calls] of published) {
+      const others = new Set<number>();
+      passes.set(f, others);
       walkInstructionDag(mod.functions[f]!.body, (i) => {
         const callee = target(i);
-        if (callee >= 0) edge(callee, f, calls.has(i) ? 7 & ~PUBLISHED : 7);
+        if (callee < 0) return;
+        edge(callee, f, calls.has(i) ? 7 & ~PUBLISHED : 7);
+        if (!calls.has(i)) others.add(callee);
       });
+    }
     need = incoming();
   }
   // The argument-count reader resets the caller's marker and vector after a
@@ -172,16 +179,19 @@ export function planInvocationContext(
   // when every use goes through an owning adapter and nothing following the
   // call can read the prior values. Other publications remain ambient.
   if (consumers.size > 0 && privateMask & 6) {
+    const passesOn = (callee: number, caller: number) => passes.get(caller)?.has(callee) ?? true;
+    const users = [...directUsers].filter((f) => [...consumers].some((c) => callers[c]!.has(f) && passesOn(c, f)));
     if (
       [...consumers].some((f) => address.has(f) || external.has(f)) ||
-      [...directUsers].some((f) => external.has(f) || scoped.has(f))
+      users.some((f) => external.has(f) || scoped.has(f))
     )
       privateMask &= 1;
     // A function without an adapter of its own leaves the effect to its callers.
-    const resetting = new Set(directUsers);
+    const resetting = new Set(users);
     const owners = new Set<number>();
     for (const callee of resetting)
-      for (const caller of callers[callee]!.keys()) (ownedBodies.has(caller) ? owners : resetting).add(caller);
+      for (const caller of callers[callee]!.keys())
+        if (passesOn(callee, caller)) (ownedBodies.has(caller) ? owners : resetting).add(caller);
     const read = (i: NeutralInstr) => {
       if (i.op === "global.get") {
         const field = slots.globals.indexOf(i.index);
@@ -192,7 +202,9 @@ export function planInvocationContext(
     for (const f of [...owners, ...resetting]) {
       if (f >= n || !(privateMask & 6)) continue;
       const body = ownedBodies.get(f) ?? mod.functions[f]!.body;
-      privateMask &= ~(6 & usesAfterCall(body, (i) => resetting.has(target(i)), read));
+      const own = published.get(f);
+      const consumes = (i: NeutralInstr) => resetting.has(target(i)) && !own?.has(i);
+      privateMask &= ~(6 & usesAfterCall(body, consumes, (i) => (own?.has(i) ? 0 : read(i))));
     }
   }
   const semanticTypeMasks = identities.map((_, t) => need[family(t)]! & privateMask);
