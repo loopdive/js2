@@ -46,7 +46,6 @@
         "src/index.ts",
         "src/cli.ts",
         "src/compiler.ts",
-        "src/compiler/linear-options.ts",
         "src/ir-option/",
         "src/target-profile.ts",
         "src/runtime.ts",
