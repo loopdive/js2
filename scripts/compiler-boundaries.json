@@ -178,6 +178,7 @@
         "src/ir/packed/places.ts",
         "src/ir/packed/read-function.ts",
         "src/ir/packed/reading.ts",
+        "src/ir/packed/row-effects.ts",
         "src/ir/packed/unpack-function.ts",
         "src/ir/packed/value-numbers.ts",
         "src/ir/analysis/function-contents.ts",

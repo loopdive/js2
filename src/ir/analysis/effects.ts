@@ -72,20 +72,22 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
   if (hit) return hit;
   const fx = ownEffectsOf(instr);
   forEachNestedBuffer(instr, (body) => {
-    for (const sub of body) {
-      const s = effectsOf(sub, cache);
-      fx.reads = joinMemory(fx.reads, s.reads);
-      fx.writes = joinMemory(fx.writes, s.writes);
-      fx.control ||= s.control;
-      fx.throws ||= s.throws;
-      fx.creates ||= s.creates;
-      fx.allSlots ||= s.allSlots;
-      for (const x of s.readSlots) fx.readSlots.add(x);
-      for (const x of s.writeSlots) fx.writeSlots.add(x);
-    }
+    for (const sub of body) addEffects(fx, effectsOf(sub, cache));
   });
   cache.set(instr, fx);
   return fx;
+}
+
+/** `into` stands for `more` as well from now on. */
+export function addEffects(into: IrEffects, more: IrEffects): void {
+  into.reads = joinMemory(into.reads, more.reads);
+  into.writes = joinMemory(into.writes, more.writes);
+  into.control ||= more.control;
+  into.throws ||= more.throws;
+  into.creates ||= more.creates;
+  into.allSlots ||= more.allSlots;
+  for (const slot of more.readSlots) into.readSlots.add(slot);
+  for (const slot of more.writeSlots) into.writeSlots.add(slot);
 }
 
 /**
