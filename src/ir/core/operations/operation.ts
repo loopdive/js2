@@ -76,7 +76,7 @@ type MemoryOf<K extends IrInstrKind> = MemoryRule<
   FieldOf<K, string>
 >;
 
-export type IrPartialBackend = "linear" | "bytecode" | "porffor";
+export type IrPartialBackend = "linear";
 
 export type Operation<K extends IrInstrKind = IrInstrKind> = {
   /** In evaluation order. */

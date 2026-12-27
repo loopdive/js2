@@ -45,7 +45,7 @@ const inPoint = { shape: POINT, parentShape: POINT, methodName: "m", memberKind:
 const inParser = { shape: PARSER, result: 9, resultType: parser };
 
 const G = "source|22:ir-binding:v1:global:g";
-const EVERY = "linear,bytecode,porffor";
+const EVERY = "linear";
 const RUNS = "reads any; writes any";
 
 describeRows<
@@ -53,8 +53,8 @@ describeRows<
 >("#10141", {
   "global.get": [`reads global ${G}; ${EVERY}`, "-", global],
   "global.set": [`opaque; writes global ${G}; ${EVERY}`, "-,none", global],
-  "slot.read": ["reads slot 0; linear,porffor", "-", { slotIndex: 0 }],
-  "slot.write": ["carried; writes slot 0; linear,porffor", "-,none", { slotIndex: 0 }],
+  "slot.read": ["reads slot 0; linear", "-", { slotIndex: 0 }],
+  "slot.write": ["carried; writes slot 0; linear", "-,none", { slotIndex: 0 }],
   "object.new": [`stored; creates; ${EVERY}`, "-,-", { shape: { fields: [{ name: "a", type: f64 }] } }],
   "object.get": [`read; reads field a; ${EVERY}`, "-,-", { name: "a" }],
   "object.set": [`write,stored; writes field a; ${EVERY}`, "-,-,none", { name: "a" }],

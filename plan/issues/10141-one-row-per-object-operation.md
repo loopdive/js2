@@ -45,7 +45,7 @@ look at a shape.
 
 - 805 of 805 programs give the same bytes, or the same refusal, as before.
 - 20,940 samples of the 29 kinds with right and wrong types, shapes, lists, slots and results: effects, slots,
-  `operandUses`, the answers of the four backends and the order of the kinds are the same. The verifier accepts nothing that
+  `operandUses`, the answers of the backends and the order of the kinds are the same. The verifier accepts nothing that
   it refused.
 - It now also refuses a result of `object.set`, `class.set`, `refcell.set`, `global.set`, `slot.write`, `extern.propSet`,
   `class.super_init` and `object.temporary`, a missing result of `class.instanceof` or one that is no Wasm value, and a

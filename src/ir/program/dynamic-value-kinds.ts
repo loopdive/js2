@@ -329,6 +329,8 @@ export interface ProgramObjects {
    */
   readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
+  /** (#10059) The realm survey reaches a weak collection constructor. Map and Set alone need no private list. */
+  readonly weakCollections?: true;
   /**
    * The constructors whose prototype the program can obtain (and change), by reading it or from an object ToObject
    * makes of a primitive.
