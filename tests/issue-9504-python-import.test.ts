@@ -269,7 +269,10 @@ def text() -> str:
 describe("what the compiler reports", () => {
   it("checks the calls against Python's annotations", async () => {
     const main = `import { mean, _hidden, calls } from "./stats.py";\nmean("a"); mean();`;
-    const { errors } = await compileMulti({ "main.ts": main, "stats.py": STATS }, "main.ts", { ir: true });
+    const { errors } = await compileMulti({ "main.ts": main, "stats.py": STATS }, "main.ts", {
+      ir: true,
+      checkTypes: true,
+    });
     expect(errors.map(({ code, line }) => `${line}: ${code}`)).toEqual(["1: 2305", "1: 2305", "2: 2345", "2: 2554"]);
   });
 

@@ -119,6 +119,11 @@
       "path": "tests/issue-9559-test262-worker-bundle.test.ts",
       "guards": "the npm package builds: the test262 worker bundles and holds no copy of the compiler",
       "broken_by": "#9316 made scripts/test262-native-drain.mjs read src/shared/contracts/native-output.ts, and `pnpm run build`, which the publish workflow runs, stopped with an error for a day without a red check. Under 1 s"
+    },
+    {
+      "path": "tests/issue-9504-python-import.test.ts",
+      "guards": "TypeScript calls into an imported Python file: values, exceptions, instances and start order on both backends, and the type errors of a wrong call with `checkTypes`",
+      "broken_by": "#9870 made type errors optional, and this file, which no pull request touched, was red on main until #10026. About 45 s (2026-12-27, 4 cores)"
     }
   ]
 }

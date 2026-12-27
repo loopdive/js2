@@ -40,8 +40,9 @@ The pull request of #8896 could not carry the fix: a change of this workflow or 
   - `real-world-node-deno`: compiling Node's own `crypto` needs 2.5 GB, more than a test process has. Programs that
     read `process`, `Buffer` or `Deno` are refused by name, and compile with `ir: true`; the file now checks both.
   - `issue-7025-standalone-react-harness`: says what `document` does today without a page.
-  - Four files expected a type error to stop a compile; since #9870 that needs `checkTypes`:
-    `typescript-diagnostic-failures`, `js-default-inferred-param-ts2345`, `issue-2616`, `issue-6794-cli`.
+  - Five files expected a type error to stop a compile; since #9870 that needs `checkTypes`:
+    `typescript-diagnostic-failures`, `js-default-inferred-param-ts2345`, `issue-2616`, `issue-6794-cli`, `issue-9504-python-import`. The
+    last one joins `tests/guard-suite.json`, so that the queue runs it.
 
 Acceptance: the workflow's run on this pull request gets past its preparation in all 12 parts, and the tests of the two
 scripts pass (`tests/issue-7014.test.ts`, `tests/issue-7014-integrity.test.ts`,
