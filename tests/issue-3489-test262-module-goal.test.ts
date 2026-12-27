@@ -119,7 +119,7 @@ describe("#3489 Test262 module-goal classification", () => {
     "compiles literal assembly %i as a script, strict: %s",
     async (index, strict) => {
       const record = literalRecords[index]!;
-    await yieldToRpc();
+      await yieldToRpc();
       const result = await compile(`${strict ? '"use strict";\n' : ""}${record.contents}`, {
         allowJs: true,
         fileName: record.file,
