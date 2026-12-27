@@ -5,7 +5,7 @@
  */
 import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
 import { irValueTypes } from "../analysis/value-types.js";
-import { isA } from "../core/node-questions.js";
+import { isA, isView } from "../core/node-questions.js";
 import type { IrFunction, IrValueId } from "../core/nodes.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import { rewriteBlocks } from "./rewriting.js";
@@ -28,8 +28,7 @@ export function knownClassOf(
 ): KnownClass | undefined {
   const made = definitions.get(value);
   if (made?.kind === "class.new") return { shape: made.shape, exact: true };
-  const isCarrier = made?.kind === "coerce.to_externref" || made?.kind === "coerce.from_externref";
-  const carried = isCarrier ? knownClassOf(made.value, definitions, types, parameters) : parameters?.get(value);
+  const carried = isView(made) ? knownClassOf(made.value, definitions, types, parameters) : parameters?.get(value);
   const type = types.get(value);
   return carried ?? (type?.kind === "class" ? { shape: type.shape, exact: false } : undefined);
 }

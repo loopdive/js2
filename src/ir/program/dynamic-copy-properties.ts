@@ -21,10 +21,10 @@ import type { ValueStep } from "./dynamic-iterator-protocol.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { toObjectOrThrow } from "./dynamic-object-constructors.js";
 import { isOneOfKeys, ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, objectKinds, propertyKeyKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, nullConst, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
 import { positions, stringLength } from "./string-positions.js";
 
@@ -35,16 +35,39 @@ type Store = (key: IrValueId, value: IrValueId) => IrInstr[];
 /**
  * `COPY_DATA_PROPERTIES_HELPER(target, source, ...excluded)`: CopyDataProperties onto the realm object `target`,
  * without the keys `excluded` (the values an object pattern read before its rest element, compared as property keys).
- * (#10000) Where all are wanted, the realm may copy them at once.
+ * (#10000) The realm copies them at once where it can.
  */
 export function dynamicCopyDataProperties(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [target, source, ...excluded] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
-  const steps = copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys", excluded }, (key, value) =>
-    createDataProperty(b, target, key, value),
+  const filter = keyFilter(b, instr, excluded);
+  const steps = copyOwnEnumerable(
+    b,
+    instr,
+    source,
+    { keys: "js.object.own-keys", unlessExcluded: filter.unlessExcluded },
+    (key, value) => createDataProperty(b, target, key, value),
   );
-  if (excluded.length > 0 || forcesMiss()) return steps;
+  const names = b.fresh();
+  return [
+    ...filter.instrs,
+    ...(excluded.length === 0 ? [nullConst(names)] : vectorOf(b, filter.names, names)),
+    ...unlessDoneByRealm(b, "js.object.try-copy-own", [source, target, names], steps),
+  ];
+}
+
+/**
+ * `steps`, unless the realm did the same at once: it answers false before it does anything these steps would not do
+ * again in the same order.
+ */
+function unlessDoneByRealm(
+  b: ObjectStaticBuilders,
+  attempt: "js.object.try-copy-own" | "js.object.try-assign-own",
+  args: IrValueId[],
+  steps: IrInstr[],
+): IrInstr[] {
+  if (forcesMiss()) return steps;
   const done = b.fresh();
-  return [realmCall("js.object.try-copy-own", [source, target], done), statementIf(done, [], steps)];
+  return [realmCall(attempt, args, done), statementIf(done, [], steps)];
 }
 
 /**
@@ -62,11 +85,16 @@ export function objectAssign(
   const to = b.fresh();
   b.kinds.learn(to, objectKinds(b.admitted));
   const assign = (source: IrValueId): IrInstr[] =>
-    copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys" }, (key, value) =>
-      computedMemberAccess(
-        b.memberAccess,
-        { instr, recv: to, key, mode: { kind: "write", value, failure: "throw" } },
-        b.fresh(),
+    unlessDoneByRealm(
+      b,
+      "js.object.try-assign-own",
+      [source, to],
+      copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys" }, (key, value) =>
+        computedMemberAccess(
+          b.memberAccess,
+          { instr, recv: to, key, mode: { kind: "write", value, failure: "throw" } },
+          b.fresh(),
+        ),
       ),
     );
   const [one, count] = [b.fresh(), b.fresh()];
@@ -113,7 +141,7 @@ export function objectPropertyList(
     (r) => typeErrorAnswer(b, instr, TO_OBJECT, r),
     (held) => {
       const listed = list((store) => copyOwnEnumerable(b, instr, value, { keys: "js.object.own-names", held }, store));
-      return name === "values" ? unlessAnsweredByRealm(b, "js.object.try-own-values", value, listed) : listed;
+      return unlessAnsweredByRealm(b, `js.object.try-own-${name}`, value, listed);
     },
     result,
     CARRIER,
@@ -171,57 +199,52 @@ function forEachCodeUnit(b: ObjectStaticBuilders, instr: IrInstr, value: IrValue
   ];
 }
 
-/** What a walk reads: the list of keys, those it leaves out, and the kinds its source may be. */
+/** What a walk reads: the list of keys, what runs a step unless its key is left out, and the kinds its source has. */
 interface Walk {
   readonly keys: OwnKeyListContract;
-  readonly excluded?: readonly IrValueId[];
+  readonly unlessExcluded?: (key: IrValueId, step: IrInstr[]) => IrInstr[];
   readonly held?: readonly CarrierKind[];
 }
 
 /**
- * The walk: `source`'s own `keys` once, in order, and `store` for each enumerable one that is none of `excluded`. A
+ * The walk: `source`'s own `keys` once, in order, and `store` for each enumerable one that is not left out. A
  * string needs no String object: its enumerable own properties are its code units.
  */
 function copyOwnEnumerable(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   source: IrValueId,
-  { keys: contract, excluded = [], held = b.kinds.kindsOf(source) }: Walk,
+  { keys: contract, unlessExcluded = (_, step) => step, held = b.kinds.kindsOf(source) }: Walk,
   store: Store,
 ): IrInstr[] {
   const [isString, from] = [b.fresh(), b.fresh()];
-  const filter = keyFilter(b, instr, excluded);
   const others = held.filter((kind) => kind !== "string");
   const visit = (key: IrValueId): IrInstr[] => {
     b.kinds.learn(key, propertyKeyKinds(b.admitted));
-    return filter.unlessExcluded(key, storeIfEnumerable(b, instr, from, key, store));
+    return unlessExcluded(key, storeIfEnumerable(b, instr, from, key, store));
   };
   const ofObject = (): IrInstr[] => [
     ...copySource(b, instr, source, others, from),
     ...forEachKey(b, instr, "copied key", copySourceKeys(b, instr, from, contract), visit),
   ];
   const ofString = (): IrInstr[] =>
-    forEachCodeUnit(b, instr, source, (key, unit) => filter.unlessExcluded(key, store(key, unit)));
-  if (others.length === held.length) return [...filter.instrs, ...ofObject()];
-  if (others.length === 0) return [...filter.instrs, ...ofString()];
-  return [
-    ...filter.instrs,
-    ...b.kindTest(instr, "string", source, isString),
-    statementIf(isString, ofString(), ofObject()),
-  ];
+    forEachCodeUnit(b, instr, source, (key, unit) => unlessExcluded(key, store(key, unit)));
+  if (others.length === held.length) return ofObject();
+  if (others.length === 0) return ofString();
+  return [...b.kindTest(instr, "string", source, isString), statementIf(isString, ofString(), ofObject())];
 }
 
-/** The property keys of `excluded`, converted once, and a step that runs only for a key that is none of them. */
+/** The property keys of `excluded`, converted once into `names` by `instrs`, and a step that runs only for a key that is none of them. */
 function keyFilter(b: ObjectStaticBuilders, instr: IrInstr, excluded: readonly IrValueId[]) {
   const names = excluded.map(() => b.fresh());
   names.forEach((name) => b.kinds.learn(name, propertyKeyKinds(b.admitted)));
   return {
+    names,
     instrs: excluded.flatMap((value, position) => toPropertyKey(b, instr, value, names[position]!)),
     unlessExcluded: (key: IrValueId, step: IrInstr[]): IrInstr[] => {
+      if (names.length === 0) return step;
       const skipped = b.fresh();
-      return names.length === 0
-        ? step
-        : [...isOneOfKeys(b, instr, key, names)(skipped), statementIf(skipped, [], step)];
+      return [...isOneOfKeys(b, instr, key, names)(skipped), statementIf(skipped, [], step)];
     },
   };
 }

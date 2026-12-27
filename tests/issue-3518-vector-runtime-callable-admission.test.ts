@@ -141,9 +141,9 @@ function explicit(functions: readonly IrFunction[], policy = POLICY) {
 }
 
 describe("complete canonical vector identity relocation", () => {
-  it("forwards the ten runtime objects of the canonical module through the compatibility facade", () => {
+  it("forwards the eleven runtime objects of the canonical module through the compatibility facade", () => {
     expect(Object.keys(compatibility).sort()).toEqual(Object.keys(canonical).sort());
-    expect(Object.keys(canonical)).toHaveLength(10);
+    expect(Object.keys(canonical)).toHaveLength(11);
     for (const key of Object.keys(canonical) as (keyof typeof canonical)[])
       expect(compatibility[key]).toBe(canonical[key]);
   });
@@ -342,8 +342,10 @@ describe("exact vector provider and explicit independent manifest demand", () =>
       "append.f64": "__ir_vec_append_f64",
       // (#8537) the methods of a number vector that touch a range of it
       "slice.f64": "__ir_vec_slice_f64",
+      "slice.externref": "__ir_vec_slice_externref",
       "fill.f64": "__ir_vec_fill_f64",
       "reverse.f64": "__ir_vec_reverse_f64",
+      "fill.externref": "__ir_vec_fill_externref",
       // (#9091) the zeros of a typed array
       "new-typed.i8": "__ir_typed_array_new_i8",
       "new-typed.i16": "__ir_typed_array_new_i16",

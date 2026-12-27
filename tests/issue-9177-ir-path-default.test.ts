@@ -89,11 +89,11 @@ describe("#9177 the IR path is the default", () => {
       `export { x } from "elsewhere"; export function f(): number { return 1; }`,
       `the module "elsewhere"`,
     ],
-    ["a property of globalThis", "export function f(): number { return globalThis.Buffer ? 1 : 2; }", "'Buffer'"],
+    ["a property of globalThis", "export function f(): number { return globalThis.process ? 1 : 2; }", "'process'"],
     [
       "a use its `typeof` does not guard",
-      "const has = typeof Buffer; export function f(): string { Buffer.from('x'); return has; }",
-      "'Buffer'",
+      "const has = typeof process; export function f(): string { process(1); return has; }",
+      "'process'",
     ],
     [
       "a declared function",
@@ -120,11 +120,7 @@ describe("#9177 the IR path is the default", () => {
       "export const f = (cb: () => number): number => cb();",
       "the export 'f', which takes or returns more than data,",
     ],
-    [
-      "a property of a cast globalThis",
-      "export function f(): void { (globalThis as any).Buffer.from('x'); }",
-      "'Buffer'",
-    ],
+    ["a property of a cast globalThis", "export function f(): void { (globalThis as any).process(1); }", "'process'"],
     [
       "a module of import()",
       `export async function f(): Promise<number> { await import("elsewhere"); return 1; }`,
@@ -156,8 +152,8 @@ describe("#9177 the IR path is the default", () => {
 
   it("names the place of each need, in its own file and once", async () => {
     const files = {
-      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Notification.requestPermission();\n}`,
-      "./later.ts": "export const later = (): void => {\n  Buffer.from('a');\n  Buffer.from('b');\n};",
+      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Buffer.from('x');\n}`,
+      "./later.ts": "export const later = (): void => {\n  process(1);\n  process(2);\n};",
     };
     const { errors } = await compileMulti(files, "./main.ts");
     expect(errors.map(({ file, line, column, severity }) => [file, line, column, severity])).toEqual([
@@ -174,7 +170,7 @@ describe("#9177 the IR path is the default", () => {
   it("names a file on disk by its full path, for a type error too", async () => {
     const at = "/work/main.ts";
     for (const source of ["export const f = (): unknown => Buffer;", "export const f = (): number => 'x';"])
-      expect((await compile(source, { fileName: at })).errors).toMatchObject([{ file: at, line: 1 }]);
+      expect((await compile(source, { fileName: at, checkTypes: true })).errors).toMatchObject([{ file: at, line: 1 }]);
   });
 
   it("compiles the rest of such a program for who names the path", async () => {
@@ -230,7 +226,8 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it("reports an error in the program as one", async () => {
-    const result = await compile(`export function f(): number { const a: number = "x"; return a; }`);
+    const source = `export function f(): number { const a: number = "x"; return a; }`;
+    const result = await compile(source, { checkTypes: true });
     expect(result.success).toBe(false);
     expect(result.errors[0]!.message).toContain("not assignable");
   });

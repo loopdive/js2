@@ -66,7 +66,7 @@ describe("#2616 — present non-callable Proxy trap → TypeError", () => {
   });
 
   it("a non-Proxy bad assignment is still a hard TS error (scope guard)", async () => {
-    const r = await compile(`const bad: (x: number) => number = {};`, { fileName: "t.ts" });
+    const r = await compile(`const bad: (x: number) => number = {};`, { fileName: "t.ts", checkTypes: true });
     expect(r.success).toBe(false);
   });
 });

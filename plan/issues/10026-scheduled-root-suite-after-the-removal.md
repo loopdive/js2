@@ -39,6 +39,8 @@ The pull request of #8896 could not carry the fix: a change of this workflow or 
   - `issue-5194-es2015-typedarray-set-r2` ran 50 test262 files that CI's test262 job runs anyway. Its own programs stay.
   - `real-world-node-deno`: compiling Node's own `crypto` needs 2.5 GB, more than a test process has.
   - `issue-7025-standalone-react-harness`: says what `document` does today without a page.
+  - Four files expected a type error to stop a compile; since #9870 that needs `checkTypes`:
+    `typescript-diagnostic-failures`, `js-default-inferred-param-ts2345`, `issue-2616`, `issue-6794-cli`.
 
 Acceptance: the workflow's run on this pull request gets past its preparation in all 12 parts, and the tests of the two
 scripts pass (`tests/issue-7014.test.ts`, `tests/issue-7014-integrity.test.ts`,

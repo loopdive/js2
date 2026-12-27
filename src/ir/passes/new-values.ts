@@ -7,6 +7,7 @@ import {
   type IrInstrBinary,
   type IrInstrBufferValue,
   type IrInstrCall,
+  type IrInstrClassInstanceOf,
   type IrInstrConst,
   type IrInstrIf,
   type IrInstrIntrinsic,
@@ -28,6 +29,7 @@ export type Computation =
   | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
   | Pick<IrInstrBufferValue, "kind" | "buffer">
   | Pick<IrInstrCall, "kind" | "target" | "args">
+  | Pick<IrInstrClassInstanceOf, "kind" | "value" | "targetShape">
   | Pick<IrInstrConst, "kind" | "value">
   | Pick<IrInstrIf, "kind" | "cond" | "then" | "thenValue" | "else" | "elseValue">
   | Pick<IrInstrSelect, "kind" | "condition" | "whenTrue" | "whenFalse">

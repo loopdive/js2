@@ -10,7 +10,7 @@ describe("TypeScript incompatibility diagnostics", () => {
           return value;
         }
       `,
-      { fileName: "test.ts" },
+      { fileName: "test.ts", checkTypes: true },
     );
 
     expect(result.success).toBe(false);
@@ -28,7 +28,7 @@ describe("TypeScript incompatibility diagnostics", () => {
           return takesNumber("hello");
         }
       `,
-      { fileName: "test.ts" },
+      { fileName: "test.ts", checkTypes: true },
     );
 
     expect(result.success).toBe(false);
@@ -52,7 +52,7 @@ describe("TypeScript incompatibility diagnostics", () => {
         `,
       },
       "./main.ts",
-      { fileName: "main.ts" },
+      { fileName: "main.ts", checkTypes: true },
     );
 
     expect(result.success).toBe(false);
@@ -60,7 +60,7 @@ describe("TypeScript incompatibility diagnostics", () => {
   });
 
   it("fails incremental compilation on hard TS type mismatches", async () => {
-    const compiler = createIncrementalCompiler({ fileName: "test.ts" });
+    const compiler = createIncrementalCompiler({ fileName: "test.ts", checkTypes: true });
     try {
       const result = await compiler.compile(`
         export function main(): number {

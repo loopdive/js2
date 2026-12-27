@@ -213,6 +213,9 @@ TypeScript checks the calls. js2 then compiles it like any other module.
 | `None`         | `null`              | `undefined` means None too                            |
 | an exception   | an `Error`          | with Python's name and message                        |
 
+A list of numbers is only copied where somebody could tell: not one that Python just reads, and not a new one that Python
+returns and keeps no reference to ([#9872](../../../plan/issues/9872-shared-python-lists.md)).
+
 A value of another type throws a `TypeError`. A variable is exported with the value it has after the module has started.
 Not exported are names with `_` in front, variables that a function changes (`global`), and those that may have no value
 then, such as one that only a loop assigns; a function that needs such a variable is refused. Because fields are
@@ -258,13 +261,19 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | --- | --- |
 | Evaluation: `evaluator.ts`, `expressions.ts`, `statements.ts`, `classes.ts`, `builtins.ts`, `methods.ts` | compile time |
 | Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
-| `torch`, in Python: `torch/{tensors,modules,functions,initialization}.ts` | compile time, down to addresses |
+| `torch.nn`: PyTorch's own files, unchanged, in `torch/generated/`, written by `scripts/build-pytorch-files.mts` | compile time |
+| Tensors and the operations that those files call, in Python: `torch/{tensors,operations}.ts`; the names around them: `torch/modules.ts` | compile time, down to addresses |
 | Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
 | The same kernels for the graphics processor: `torch/webgpu/`, in WGSL behind functions in C | the same Wasm module, shaders on the host's WebGPU |
 | The memory of the arrays, in C, for every library: `memory-kernels.ts` | the same Wasm module |
 
 `libraries.ts` lists the libraries: their modules in Python, and the kernels in C that `_kernels` gives them. Only the
 C of libraries that the program imports is read. `standard/` has the modules of Python's own library.
+
+**PyTorch's own files** ([#9887](../../../plan/issues/9887-pytorch-own-python-files.md)) give `torch.nn` its modules,
+initialization, hooks, state and messages. They mention many operations that do not exist here. `_staged.absent` stands for
+such a name: PyTorch's files may hold it, calling it is refused, and so is a program that names it. To add a module of
+`torch.nn`, write the operations below it in `torch/operations.ts` and, if needed, its file's name in the script.
 
 **Devices** ([#9883](../../../plan/issues/9883-torch-webgpu.md)). With the option `accelerator: "webgpu"`,
 `torch.accelerator` finds one, and tensors that the program moves there are calculated there. Reading a result
@@ -273,6 +282,11 @@ C of libraries that the program imports is read. `standard/` has the modules of 
 `cross_entropy` go through the CPU, random numbers are always the CPU's, and an index outside of the vocabulary is
 raised when the next result is read. The numbers are as close to PyTorch's as `torch.testing.assert_close` asks for.
 A result that has to be infinite or NaN can be another number, since WGSL promises neither.
+
+`compile` has the same as `webgpu: true` for a Python program
+([#9890](../../../plan/issues/9890-pytorch-with-webgpu-in-the-playground.md)). A program that uses the device then asks for
+the capability `webgpu-kernels`; the playground provides it and shows what was printed whenever the program waits.
+`time` asks the host for its clocks. It measures what is left to do at run time, not what the compiler has done.
 
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
@@ -284,6 +298,7 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
 - `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
   when it runs.
+- `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - A program that calls kernels compiles for the WasmGC backend only.
 

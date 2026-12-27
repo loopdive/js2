@@ -66,7 +66,7 @@ import {
 import { makeIrIdentityModuleBindingResolver } from "../modules/module-bindings.js";
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "../runtime/contracts/prepared.js";
-import type { IrType } from "../core/types.js";
+import type { IrClassShape, IrType } from "../core/types.js";
 import { freezePreparedIrRuntimeValue } from "../program/data.js";
 import { classifyIrFailure } from "../outcomes.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
@@ -852,6 +852,8 @@ export interface IrProgramSourcePreparation {
   readonly callables: readonly IrProgramCallableBindingRecord[];
   readonly globals: readonly TypedIrProgramGlobal[];
   readonly allocations: AllocSiteRegistry;
+  /** (#9872) The class of the arrays that hold nothing but numbers, for the code that `joinSources` adds. */
+  readonly numberArrays?: IrClassShape;
 }
 
 /** Read only an explicitly selected own data field; never evaluate a getter. */
@@ -1595,6 +1597,7 @@ function prepareInitializedSources(
       callables: callGraph.records,
       globals: dynamic.globals,
       allocations,
+      numberArrays: sealed?.numberArrays,
     };
     if (sourceMap !== undefined) assertPreparedSourceMap(prepared);
     return prepared;
