@@ -24,7 +24,7 @@ import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
-import type { FunctionPlace } from "../functions/function-places.js";
+import { isFunctionPlace } from "../functions/function-places.js";
 import { planSourceGoal } from "../functions/this-binding.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
@@ -177,10 +177,8 @@ export function prepareSealedProgram(
   };
   const shapes = sealedShapes(facts, unitOf);
   const arrayType = arrayTypes(numberVectors);
-  const numbersAt = (place: ts.Node | undefined): IrType | undefined => {
-    const isPlace = place && (api.isParameter(place) || api.isFunctionDeclaration(place));
-    return isPlace ? arrayType(place as FunctionPlace) : undefined;
-  };
+  const numbersAt = (place: ts.Node | undefined): IrType | undefined =>
+    place && isFunctionPlace(place) ? arrayType(place) : undefined;
   const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator, numbersAt);
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies);
   const sites = sitesOf(facts);

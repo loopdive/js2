@@ -12,6 +12,9 @@ import { returnedExpressions } from "./function-body-shape.js";
 /** A parameter, or a function for its result. */
 export type FunctionPlace = ts.ParameterDeclaration | NamedFunction;
 
+export const isFunctionPlace = (node: ts.Node): node is FunctionPlace =>
+  ts.isParameter(node) || (ts.isFunctionDeclaration(node) && node.name !== undefined && node.body !== undefined);
+
 export interface FunctionPlaces {
   /** The function whose result the call is. */
   readonly calleeOf: (call: ts.CallExpression) => NamedFunction | undefined;

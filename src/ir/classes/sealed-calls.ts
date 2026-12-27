@@ -119,7 +119,7 @@ export interface SealedCallSource {
   /** The dynamic value of an expression. */
   value(source: ts.Expression): IrValueId;
   /** The array that goes to a parameter of the kind `numbers`, in its own form. */
-  numbers(source: ts.Expression): IrValueId;
+  numbers(source: ts.Expression, type: IrType): IrValueId;
   /** The [[Get]] of the method on null or undefined, which throws. */
   readMethod(key: string, receiver: IrValueId): void;
   /** Calls the function object with undefined as `this`. */
@@ -190,7 +190,10 @@ export function sealedCallLowering(
     const given =
       known.args === "own"
         ? own!.parameters
-        : known.args.map((arg, index) => source[parameters[index]?.kind === "numbers" ? "numbers" : "value"](arg));
+        : known.args.map((arg, index) => {
+            const storage = parameters[index];
+            return storage?.kind === "numbers" ? source.numbers(arg, storage.type) : source.value(arg);
+          });
     const run = ({ callable }: SealedTarget): IrValueId => {
       const result = runBody(builder, bodies.get(callable)!, self, given);
       if (known.after) runBody(builder, bodies.get(known.after)!, self, []);

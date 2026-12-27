@@ -108,12 +108,33 @@ describe("#9609 calls of functions by their names", { timeout: 240_000 }, () => 
       `function make() { return new Float64Array(4); } function fill(a, v) { a[1] = v; return a; }
       function test() { return "" + fill(make(), 2.5)[1] + fill(new Uint8Array(2), 258)[1]; }`,
     ],
+    [
+      "takes an empty one",
+      ["fill", "length"],
+      `function length(a, b) { return a.length + b.length; }
+      function fill(a, n) { if (n === 0) return a; a.push(n); return fill(a, n - 1); }
+      function test() { return "" + length([1], []) + length([], [1, 2]) + fill([], 5).length; }`,
+    ],
   ])("runs one that %s of the arrays of numbers", async (_, named, source) => {
     for (const target of ["standalone", "linear"]) {
       const program = `${source} var p = new P(1); ${POINT}`;
       expect((await run(program, "real", { target })).answer).toBe(engineAnswerOf(program));
       expect(namedCalls().filter((name) => name !== "test" && name !== "u")).toEqual(named);
     }
+  });
+
+  // The engine has no proper tail calls (§15.10).
+  it.each([
+    ["an instance", "n === 0 ? p : f(p, n - 1)", "new P(4)", ".v"],
+    ["an instance behind `&&`", "p && (n === 0 ? p : f(p, n - 1))", "new P(4)", ".v"],
+    ["an instance or null", "n === 0 ? p : (n < 0 ? null : f(p, n - 1))", "new P(4)", ".v"],
+    ["an array of numbers", "n === 0 ? p : f(p, n - 1)", "[3, 4]", "[1]"],
+    ["a method's instance", "n === 0 ? p : p.again(n - 1)", "new P(4)", ".v"],
+  ])("gives up the frame of a call whose result is %s among several values", async (_, result, given, read) => {
+    const source = `"use strict"; ${POINT} P.prototype.again = function (n) { return n === 0 ? this : f(this, n - 1); };
+      var q = new P(1); function f(p, n) { return ${result}; } function test() { return "" + f(${given}, 100000)${read}; }`;
+    for (const target of ["standalone", "linear"]) expect((await run(source, "real", { target })).answer).toBe("4");
+    expect(namedCalls()).toContain("f");
   });
 
   it.each(["map((x) => x)", "filter((x) => x)", "slice(0)", "concat([3])"])(
