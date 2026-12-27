@@ -245,8 +245,8 @@ function __npmCompatPackageOperation(input) {
     nativeOperation: (namespace, input) => (typeof namespace.css === "function" ? 1 : 0) + input.length,
   }),
   moment: SPEC({
-    sampleOp: "moment(date).format('YYYY-MM-DD').length",
-    importPath: "package/moment.js",
+    sampleOp: "moment(date).format('YYYY-MM-DD').length (ESM)",
+    importPath: "package/dist/moment.js",
     staticInput: "2020-01-02",
     dynamicInput: (_staticInput, seed) => (seed % 2 ? "2021-02-03" : "2020-01-02"),
     dynamicSource: '(seed % 2) ? "2021-02-03" : "2020-01-02"',
