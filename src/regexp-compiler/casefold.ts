@@ -13,7 +13,7 @@
  * emitted matcher holds no table. A pattern that is made at run time is folded
  * by the same table there (#9492, `case-images.ts` of the run-time compiler).
  */
-import { CASE_PAIR_RUNS } from "../shared/contracts/standalone-case-tables.js";
+import { CASE_PAIR_RUNS, UNICODE_CASE_PAIR_RUNS } from "../shared/contracts/standalone-case-tables.js";
 
 type Ranges = Array<[number, number]>;
 
@@ -38,16 +38,11 @@ function* images([lo, hi]: [number, number], start: number, end: number, stride:
     if (unit >= lo && unit <= hi) yield [unit + distance, unit + distance] as [number, number];
 }
 
-/**
- * Expand a class's inclusive ranges with every legacy-canonicalization case
- * partner of any member, then coalesce (so `[À-Ý]/i` also matches `à-ý`,
- * `[Σ]/i` also matches `σ`/`ς`, …). Folding happens BEFORE the CLASS op
- * applies negation, so `[^a]/i` correctly excludes both `a` and `A`.
- */
-export function foldClassRangesLegacy(ranges: Ranges): Ranges {
+/** `ranges` with every partner that a row of `runs` gives one of their characters, sorted and merged. */
+function withPartners(ranges: Ranges, runs: readonly number[]): Ranges {
   const folded = [...ranges];
-  for (let row = 0; row < CASE_PAIR_RUNS.length; row += 4) {
-    const [start, count, stride, distance] = CASE_PAIR_RUNS.slice(row, row + 4) as [number, number, number, number];
+  for (let row = 0; row < runs.length; row += 4) {
+    const [start, count, stride, distance] = runs.slice(row, row + 4) as [number, number, number, number];
     const end = start + (count - 1) * stride;
     for (const range of ranges)
       folded.push(
@@ -56,4 +51,24 @@ export function foldClassRangesLegacy(ranges: Ranges): Ranges {
       );
   }
   return coalesce(folded);
+}
+
+/**
+ * Expand a class's inclusive ranges with every legacy-canonicalization case
+ * partner of any member, then coalesce (so `[À-Ý]/i` also matches `à-ý`,
+ * `[Σ]/i` also matches `σ`/`ς`, …). Folding happens BEFORE the CLASS op
+ * applies negation, so `[^a]/i` correctly excludes both `a` and `A`.
+ */
+export const foldClassRangesLegacy = (ranges: Ranges): Ranges => withPartners(ranges, CASE_PAIR_RUNS);
+
+const ALL_PAIR_RUNS = [...CASE_PAIR_RUNS, ...UNICODE_CASE_PAIR_RUNS];
+/** (#10096) The same under `u` and `v`: every character with the simple case folding of a member. */
+export const foldClassRangesUnicode = (ranges: Ranges): Ranges => withPartners(ranges, ALL_PAIR_RUNS);
+
+const leastOfFolds = new Map<number, number>();
+/** The least of the characters with the simple case folding of `cp`. */
+export function leastOfFold(cp: number): number {
+  let least = leastOfFolds.get(cp);
+  if (least === undefined) leastOfFolds.set(cp, (least = foldClassRangesUnicode([[cp, cp]])[0]![0]));
+  return least;
 }

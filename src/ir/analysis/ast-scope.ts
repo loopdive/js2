@@ -925,6 +925,9 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
       );
   };
   forEachChild(fn, (child) => visit(child, false));
+  // (#10096) `{ function arguments() {} }` assigns the function to the entry's binding (B.3.3.1).
+  if (annexBBlockFunctions(fn).some((entry) => entry.writesVar && entry.declaration.name.text === "arguments"))
+    rebinds = initializesArguments = true;
   // (#7717) Positions are tracked for literal keys only, and only a declaration maps a written position to its
   // parameter; (#8229) a class member's frame maps none and keeps the written position to itself. A nested declaration
   // can use the entry frame only for bounded reads (#9874). Its literal reads stay "indexed" so the caller plans

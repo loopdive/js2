@@ -3,7 +3,7 @@ test/intl402/ListFormat/instance/extensibility.js
 test/language/expressions/arrow-function/syntax/early-errors/arrowparameters-cover-no-duplicates-rest.js
 test/language/statements/class/dstr/meth-dflt-ary-ptrn-rest-init-id.js
 test/language/statements/for/dstr/const-ary-ptrn-rest-init-id.js
-test/annexB/built-ins/String/prototype/substr/surrogate-pairs.js
+test/built-ins/String/prototype/substr/surrogate-pairs.js
 test/annexB/language/eval-code/direct/func-if-decl-else-decl-a-eval-func-existing-var-update.js
 test/built-ins/Array/prototype/filter/15.4.4.20-9-4.js
 test/built-ins/Function/15.3.5.4_2-66gs.js

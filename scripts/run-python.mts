@@ -4,9 +4,10 @@
  * A value without a known type is an object of CPython; `--typed` refuses it.
  * With `--evaluate` it needs no types and can import `torch`, files beside it (#9550) and the Python packages that
  * `--packages <folder>` holds, such as `.venv/lib/python3.13/site-packages` (#10094). `--host-kernels` leaves the heavy
- * calculations to a host such as `examples/python-wasmtime-host/` (#9920): it writes the program and does not run it.
- * A program that js2 cannot compile runs in CPython's interpreter, and the command says so. `--no-interpreter` and
- * `--typed` refuse it instead. `--store <folder>` keeps the loaded packages for the next time (#10103).
+ * calculations to a host such as `examples/python-wasmtime-host/` (#9920). `--native <program>` writes a program for this
+ * machine (#9928), which does those with the PyTorch of the interpreter that `--native-torch` names.
+ * A program that js2 cannot compile runs in CPython's interpreter, and the command says so. `--no-interpreter`,
+ * `--typed` and `--native` refuse it instead. `--store <folder>` keeps the loaded packages for the next time (#10103).
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,13 +24,18 @@ import { moduleFinder } from "../src/compiler/python-files.js";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
 import { PythonCompileError } from "../src/frontend/python/diagnostics.js";
 import { ObjectLibrary } from "../src/frontend/python/objects/library.js";
+import { buildExecutable } from "../src/native/build-executable.js";
+import { PYTHON_MAIN } from "../src/native/python-c.js";
+import { withTorch } from "./native-torch/library.mjs";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    backend: { type: "string", default: "wasmgc" },
+    backend: { type: "string" },
     evaluate: { type: "boolean" },
     "host-kernels": { type: "boolean" },
+    native: { type: "string" },
+    "native-torch": { type: "string" },
     "no-interpreter": { type: "boolean" },
     out: { type: "string" },
     packages: { type: "string", multiple: true, default: [] },
@@ -37,15 +43,18 @@ const { values, positionals } = parseArgs({
     typed: { type: "boolean" },
   },
 });
-const { backend, evaluate, out, packages, store, typed } = values;
-const { "host-kernels": hostKernels, "no-interpreter": withoutInterpreter } = values;
+const { evaluate, native, out, packages, store, typed, "native-torch": torch } = values;
+const hostKernels = values["host-kernels"] || torch !== undefined;
+const backend = values.backend ?? (native ? "linear" : "wasmgc");
+const withoutInterpreter = values["no-interpreter"] || typed || native !== undefined;
 const [file] = positionals;
-const isBackend = backend === "wasmgc" || (backend === "linear" && !evaluate);
-if (!file || !isBackend || (hostKernels && !(evaluate && out))) {
+const isBackend = backend === "linear" || (backend === "wasmgc" && !native);
+if (!file || !isBackend || (hostKernels && !(evaluate && (torch ? native : out && !native)))) {
   console.error(
-    "usage: run-python.mts <file.py> [--evaluate | --backend wasmgc|linear] [--packages <folder>]\n" +
-      "         [--typed | --no-interpreter | --store <folder>] [--out <file.wasm>]\n" +
-      "       run-python.mts <file.py> --evaluate --host-kernels [--packages <folder>] --out <file.wasm>",
+    "usage: run-python.mts <file.py> [--evaluate | --typed | --no-interpreter] [--backend wasmgc|linear] [--out <file.wasm>]\n" +
+      "       run-python.mts <file.py> --evaluate --host-kernels --out <file.wasm>\n" +
+      "       run-python.mts <file.py> --native <program> [--evaluate [--native-torch <python>]]\n" +
+      "       with --evaluate or the interpreter: [--packages <folder>], any number of times; [--store <folder>]",
   );
   process.exit(2);
 }
@@ -98,7 +107,7 @@ const text = readFileSync(file, "utf8");
 
 const compiled = (): Uint8Array =>
   evaluate
-    ? compileEvaluatedPython({ name: file, text }, moduleOf, { hostKernels })
+    ? compileEvaluatedPython({ name: file, text }, moduleOf, { hostKernels, backend })
     : compilePython(text, { backend, fileName: file, objects: typed || backend === "linear" ? undefined : library() });
 
 async function interpreted(refusal: PythonCompileError): Promise<Uint8Array> {
@@ -112,7 +121,7 @@ async function moduleOfProgram(): Promise<Uint8Array> {
   try {
     return compiled();
   } catch (error) {
-    if (!(error instanceof PythonCompileError) || typed || withoutInterpreter) throw error;
+    if (!(error instanceof PythonCompileError) || withoutInterpreter) throw error;
     return interpreted(error);
   }
 }
@@ -120,7 +129,9 @@ async function moduleOfProgram(): Promise<Uint8Array> {
 try {
   const module = await moduleOfProgram();
   if (out) writeFileSync(out, module);
-  if (!hostKernels) {
+  if (native && torch) withTorch(torch, (linked) => buildExecutable(module, native, { library: linked }, PYTHON_MAIN));
+  else if (native) buildExecutable(module, native, {}, PYTHON_MAIN);
+  else if (!hostKernels) {
     const { output, error, errorOutput } = await runPython(module);
     process.stdout.write(output);
     if (errorOutput) process.stderr.write(errorOutput);
