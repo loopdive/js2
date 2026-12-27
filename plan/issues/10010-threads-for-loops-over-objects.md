@@ -80,12 +80,16 @@ Measured 2026-12-27 on this branch: Node 25.9, four virtual cores, `optimize: 3`
 
 | Program | V8 | js2, option off | option on, no helper | 3 helpers |
 |---|--:|--:|--:|--:|
-| Mandelbrot set, size, place and depth in an object | 11.3 | 10.4 | 10.4 | 3.2 |
-| A lit ball, a scene with objects in fields and getters | 2.9 | 4.3 | 4.3 | 2.0 |
+| Mandelbrot set, size, place and depth in an object | 11.1 | 10.1 | 10.1 | 3.1 |
+| A lit ball, a scene with objects in fields and getters | 2.9 | 4.3 | 4.3 | 1.9 |
 
 Checked:
 
-- RANDOM
+- 409 random programs with 3,272 functions, whose loops read fields, getters and methods of two classes, one below the
+  other, of objects in their fields, of a module variable and sometimes of `undefined` or an object of a third class, also
+  in choices that build on each other. In 1,722 of the functions a loop was divided, and those ran again with a real helper.
+  No wrong answer. The last 90 of them ran on the final code. Without the question for the class, 7 of 17 such programs stop
+  with a trap.
 - The first of these programs found a crash of the compiler: a condition that lost a read inside it counted as computed
   outside the loop.
 - With the option off, none of the changed code runs, except `isView`, which is the old test under a name.
