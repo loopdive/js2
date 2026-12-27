@@ -2,13 +2,14 @@
 /** Python's statements as IR. */
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
+import { RAISED_MARK } from "../../shared/contracts/native-output.js";
 import { requireBound, requireMembers, requireSignature } from "./annotations.js";
 import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
 import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
 import { elementAt, joined, lengthOf, truth, withinLength } from "./containers.js";
 import { refuse } from "./diagnostics.js";
-import { EXCEPTIONS, RAISED_MARK } from "./exceptions.js";
+import { EXCEPTIONS } from "./exceptions.js";
 import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lower-expression.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { boxed } from "./objects/conversions.js";

@@ -2,7 +2,7 @@
 /** Python's expressions as IR. */
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import { builtin, LIBRARY, print } from "./builtins.js";
+import { builtin, LIBRARY, type LibraryModule, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { callListMethod, indexed, isListMethod, joined, newList, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
@@ -186,6 +186,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       (type) => lowerExpression(body, at.whenFalse, type),
     ),
   attribute: (body, at) => {
+    const constant = memberOfLibrary(body, at, ({ constants }) => constants);
+    if (constant !== undefined) return { type: "float", id: floatConstant(body, constant) };
     const own = body.unfinished(at.object);
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
     const object = own?.self ?? lowerExpression(body, at.object);
@@ -410,19 +412,30 @@ function argumentsOf(
 export const isOwnName = (body: PythonBody, name: string): boolean =>
   body.isVariable(name) || body.module.function(name) !== undefined || body.module.class(name) !== undefined;
 
+/** What `math.name` stands for in `membersOf` that module; undefined where the object is no module of the library. */
+function memberOfLibrary<Member>(
+  body: PythonBody,
+  { object, name, position }: ExpressionOf<"attribute">,
+  membersOf: (library: LibraryModule) => Readonly<Record<string, Member>>,
+): Member | undefined {
+  if (object.kind !== "name" || !body.module.imports.has(object.name) || isOwnName(body, object.name)) return undefined;
+  body.useOfModule(object.name, object);
+  const members = membersOf(LIBRARY[object.name]!);
+  return Object.hasOwn(members, name) ? members[name] : refuse(`${object.name}.${name} is not supported`, { position });
+}
+
 function lowerAttributeCall(
   body: PythonBody,
   at: ExpressionOf<"call">,
-  { object, name }: ExpressionOf<"attribute">,
+  callee: ExpressionOf<"attribute">,
 ): PythonValue | undefined {
+  const { object, name } = callee;
   const args = (expected?: ValueType): PythonValue[] => at.args.map((arg) => lowerExpression(body, arg, expected));
-  if (object.kind === "name" && body.module.imports.has(object.name) && !isOwnName(body, object.name)) {
-    body.useOfModule(object.name, object);
+  const libraryFunction = memberOfLibrary(body, callee, ({ functions }) => functions);
+  if (libraryFunction) {
     requireNoKeywords(at);
-    const library = LIBRARY[object.name]!;
-    if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);
     const numbers = args().map((arg) => (arg.type === OBJECT ? numberOfObject(body, arg) : arg));
-    return library[name]!.lower(body, numbers, at);
+    return libraryFunction.lower(body, numbers, at);
   }
   const receiver = lowerExpression(body, object);
   if (!isInstanceValue(receiver)) {

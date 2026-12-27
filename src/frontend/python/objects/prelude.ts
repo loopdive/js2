@@ -2,8 +2,8 @@
 /** The part of the prelude (`../prelude.ts`) for programs with objects of CPython, and the functions it is written with. */
 import { irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
 import type { IrValueId } from "../../../ir/core/nodes.js";
+import { RAISED_MARK } from "../../../shared/contracts/native-output.js";
 import type { PythonBody, PythonValue } from "../body.js";
-import { RAISED_MARK } from "../exceptions.js";
 import { EXTERNREF, F64, I32, OBJECT, STRING } from "../types.js";
 import { i32 } from "./runtime.js";
 

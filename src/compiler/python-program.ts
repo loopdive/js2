@@ -4,12 +4,11 @@
  * programs. The module exports the program's functions of numbers. `runPython` starts one as its host.
  */
 import { emitBinary } from "../emit/binary.js";
-import { RAISED_MARK } from "../frontend/python/exceptions.js";
 import type { ObjectLibrary } from "../frontend/python/objects/library.js";
 import type { FindModule, SourceFile } from "../frontend/python/staged/program.js";
 import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";
-import { printedText } from "../shared/contracts/native-output.js";
+import { printedText, reportedText } from "../shared/contracts/native-output.js";
 import { joinLibrary } from "./joined-library.js";
 import { compileSourceProgram, type SourceBackend } from "./source-program.js";
 
@@ -64,10 +63,9 @@ export function outcomeOf(exports: PythonRun["exports"], call: () => unknown): P
     call();
   } catch (thrown) {
     if (!(thrown instanceof WebAssembly.Exception)) throw thrown;
-    const text = printed();
-    const end = text.lastIndexOf(RAISED_MARK);
-    const start = end - Number(text.slice(end + RAISED_MARK.length));
-    return { output: text.slice(0, start), error: text.slice(start, end) };
+    const report = reportedText(printed());
+    if (!report) throw thrown;
+    return report;
   }
   return { output: printed(), error: undefined };
 }
