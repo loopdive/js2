@@ -18,7 +18,7 @@ const read = (path: string): string => readFileSync(new URL(path, FIXTURES), "ut
 const model = { name: "model.py", text: read("nanogpt/model.py") };
 
 const compiled = (text: string, accelerator?: Accelerator) =>
-  compileEvaluatedPython({ name: "main.py", text }, (name) => (name === "model" ? model : undefined), accelerator);
+  compileEvaluatedPython({ name: "main.py", text }, (name) => (name === "model" ? model : undefined), { accelerator });
 
 /** Leaves the program a tensor whose values it has not when it is compiled. */
 const ON_GPU = `import torch

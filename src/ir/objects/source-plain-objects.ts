@@ -138,6 +138,7 @@ import {
   isNativeNumberDecimalFormatMethod,
   isStringHtmlMethod,
   REGEXP_COMPILE_METHOD,
+  REGEXP_ACCESSORS,
   REGEXP_EXEC_METHOD,
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
@@ -233,6 +234,8 @@ function methodNameSurvey(families: Set<RealmFamily>) {
   let rawJson = false;
   let recompilesRegExp = false;
   const ofRegExp = new Set<string>();
+  const ofRegExpSteps = new Set<WellKnownSymbolName>();
+  let shadowsRegExp = false;
   const regexpLegacy = regexpLegacySurvey();
   const iteratorTexts = new Set<string>();
   return {
@@ -245,10 +248,15 @@ function methodNameSurvey(families: Set<RealmFamily>) {
     recompilesRegExp: () => recompilesRegExp,
     /** The String methods that make a RegExp of their argument, and `exec`. */
     ofRegExp,
+    /** (#9774) The symbols of the RegExp methods whose steps `replace`, `replaceAll` and `split` may run. */
+    ofRegExpSteps,
+    /** (#9774) Whether a RegExp may have an `exec` or a flag of the program's ({@link shadowsRegExpProtocol}). */
+    shadowsRegExp: () => shadowsRegExp,
     /** {@link note} of a name in the source, whose place tells more. */
     noteNode(node: ts.Identifier | ts.StringLiteralLike) {
       this.note(node.text);
       regexpLegacy.note(node);
+      shadowsRegExp ||= shadowsRegExpProtocol(node);
       if (ts.isStringLiteralLike(node) && isGatedIteratorName(node.text)) iteratorTexts.add(node.text);
     },
     note(name: string) {
@@ -257,7 +265,11 @@ function methodNameSurvey(families: Set<RealmFamily>) {
       rawJson ||= name === "rawJSON";
       recompilesRegExp ||= name === REGEXP_COMPILE_METHOD;
       if (REGEXP_STRING_METHODS.has(name) || name === REGEXP_EXEC_METHOD) ofRegExp.add(name);
-      if (name === "split") families.add("array"); // (#8500) its answer
+      if (takesReplacement(name)) ofRegExpSteps.add("replace");
+      if (name === "split") {
+        ofRegExpSteps.add(name);
+        families.add("array"); // (#8500) its answer
+      }
       if (accessesBigIntElement(name)) families.add("bigint");
       if (name === "getPrototypeOf") families.add("object"); // (#8523) its answer may be the root
       if (name === "waitAsync") families.add("promise"); // (#8846) its answer's `value`
@@ -980,6 +992,7 @@ export function programObjects(
   const symbols = reachableSymbols(sourceFiles, { namesSymbol, readsGlobal, realmFamilies });
   const mayCallOnString = callsStringMethods || namesPatternMethod(memberNames) || wrappers.has("String");
   reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, symbols);
+  const reachable = holdRegExpProtocol(realmFamilies, methodNames, methodValues, symbols);
   // (#8411) Again, for a RegExp String iterator's `next` read as a value. The first call cannot wait until its family is
   // reserved: a `valueOf` it adds holds the String wrapper, which may reserve the RegExp family above.
   if (realmFamilies.has("regexpStringIterator"))
@@ -1025,7 +1038,7 @@ export function programObjects(
       linksFresh: functionPrototypes.linksFresh(derivedClasses),
     }),
     ...entryFacts(sourceFiles, identifiers, realmFamilies, lane),
-    reachableSymbols: symbols,
+    reachableSymbols: reachable,
     ...symbolKeyFacts(symbolKeys, realmFamilies.has("symbol") && realmFamilies.has("date")),
     ...newTargets.held(methodNames.ofPrototypes.has("bind")),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
@@ -1220,6 +1233,41 @@ function holdSetProtocol(
   realmFamilies.add("collectionIterator");
   // `Set.prototype.keys` is `values`.
   for (const name of ["has", "keys", "values"]) methodValues.add(name);
+}
+
+/** The properties that RegExpExec, @@replace and @@split read off a RegExp. */
+const REGEXP_PROTOCOL: ReadonlySet<string> = new Set([
+  REGEXP_EXEC_METHOD,
+  ...REGEXP_ACCESSORS.filter((name) => name !== "source"),
+]);
+
+/**
+ * Whether `node` is the name of one of the {@link REGEXP_PROTOCOL} where a program writes or deletes a member of an
+ * object, or the key of a call like `Object.defineProperty(o, "exec", …)`. A parser's `this.flags = flags` is none:
+ * `this` is a RegExp in the methods of its heirs alone, which have their own checks (`unlessSubclassMade`).
+ */
+function shadowsRegExpProtocol(node: ts.Identifier | ts.StringLiteralLike): boolean {
+  if (!REGEXP_PROTOCOL.has(node.text)) return false;
+  const { parent } = node;
+  if (ts.isCallExpression(parent)) return ts.isStringLiteralLike(node) && parent.arguments[1] === node;
+  if (!ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent)) return false;
+  if (memberKeyOf(parent) !== node || parent.expression.kind === ts.SyntaxKind.ThisKeyword) return false;
+  return occurrenceIsWriteTarget(parent);
+}
+
+/**
+ * (#9774) `symbols` ({@link reachableSymbols}) with @@replace and @@split where the program calls them on a
+ * RegExp whose `exec` or flags may be its own: the realm's matcher reads neither, the steps of these methods do.
+ */
+function holdRegExpProtocol(
+  realmFamilies: ReadonlySet<RealmFamily>,
+  { ofRegExpSteps, shadowsRegExp }: ReturnType<typeof methodNameSurvey>,
+  methodValues: Set<string>,
+  symbols: ReadonlySet<WellKnownSymbolName>,
+): ReadonlySet<WellKnownSymbolName> {
+  if (!shadowsRegExp() || !realmFamilies.has("regexp") || ofRegExpSteps.size === 0) return symbols;
+  methodValues.add(REGEXP_EXEC_METHOD);
+  return new Set([...symbols, ...ofRegExpSteps]);
 }
 
 /**
