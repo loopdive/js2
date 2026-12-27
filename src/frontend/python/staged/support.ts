@@ -138,6 +138,8 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
         int(constants),
       );
     },
+    /** Of two whole numbers where the first is a multiple of the second. */
+    quotient: ({ values: [all, part] }, at) => calculated(run().residual, "//", all as Scalar, part as Scalar, at)!,
     /** 0, 1, 2 and so on: a list of the program that is left where the number is known only there. */
     indices: ({ values: [count] }, at) => {
       const { residual } = run();

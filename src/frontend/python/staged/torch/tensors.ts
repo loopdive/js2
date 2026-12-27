@@ -5,6 +5,7 @@ export const TENSORS = `# \`is\` holds for two numbers that are surely the same:
 import _kernels
 import _staged
 import _webgpu
+from torch._gradients import backward, enable_grad, is_grad_enabled, is_recorded, no_grad, recorded, require_unrecorded
 
 
 @_staged.value
@@ -96,13 +97,9 @@ def _kernels_of(first, *others):
 class Tensor:
     """Elements of four bytes each at an address: single floats, or integers for the other types."""
 
-    requires_grad = False
-    is_leaf = True
     is_meta = False
     _is_param = False
     _is_buffer = False
-    grad = None
-    grad_fn = None
 
     def __new__(cls, shape, dtype, address, strides=None, storage=None, device=_CPU):
         self = object.__new__(cls)
@@ -113,6 +110,10 @@ class Tensor:
         self._strides = _strides_of(self.shape) if strides is None else tuple(strides)
         # The same for all tensors that share elements.
         self._storage = address if storage is None else storage
+        self.requires_grad, self.is_leaf = False, True
+        self.grad = self.grad_fn = None
+        # Of an integer that is the sum of another tensor and a known number: the address of that tensor, and the number.
+        self._sum_of = None
         return self
 
     @staticmethod
@@ -163,8 +164,8 @@ class Tensor:
         if self.is_contiguous():
             return self
         made = _empty(self.shape, self.dtype, self.device)
-        made.copy_(self)
-        return made
+        made._put(self)
+        return recorded(made, (self,), lambda gradient: (gradient,))
 
     def _floats(self):
         """The address of its elements, one behind the other."""
@@ -177,10 +178,15 @@ class Tensor:
 
     def clone(self):
         made = _empty(self.shape, self.dtype, self.device)
-        made.copy_(self)
-        return made
+        made._put(self)
+        return recorded(made, (self,), lambda gradient: (gradient,))
 
     def copy_(self, source):
+        require_unrecorded(self)
+        assert not is_recorded(source), "gradients do not go through copy_"
+        return self._put(source)
+
+    def _put(self, source):
         assert source.dtype == self.dtype, "a conversion between types is not supported"
         source = source.to(self.device)._expanded(self.shape)
         _kernels_of(self).copy(self._address, source._address, *_four(self.shape, 1), *_four(self._strides), *_four(source._strides))
@@ -194,7 +200,15 @@ class Tensor:
         return self
 
     def zero_(self):
+        require_unrecorded(self)
         return self.fill_(0)
+
+    def backward(self, gradient=None):
+        if gradient is None:
+            if self.numel() is not 1:
+                raise RuntimeError("grad can be implicitly created only for scalar outputs")
+            gradient = _empty(self.shape, self.dtype, self.device).fill_(1.0)
+        backward(self, gradient)
 
     def _all(self):
         """The address of its elements for random numbers, if nothing else lies between them."""
@@ -211,6 +225,9 @@ class Tensor:
         assert generator is None, "a generator is not supported"
         _kernels.normal(self._all(), self.numel(), mean, std)
         return self
+
+    def argmax(self, dim=None, keepdim=False):
+        return argmax(self, dim, keepdim)
 
     def softmax(self, dim, dtype=None):
         return softmax(self, dim, dtype)
@@ -237,7 +254,7 @@ class Tensor:
         assert _staged.product(shape) == total, "the shape does not fit the number of elements"
         strides = _strides_for(self.shape, self._strides, shape)
         assert strides is not None, "view needs a tensor whose elements lie together: use reshape or contiguous"
-        return self._view(shape, strides)
+        return recorded(self._view(shape, strides), (self,), lambda gradient: (gradient.reshape(self.shape),))
 
     def reshape(self, *shape):
         return self.contiguous().view(*shape)
@@ -246,7 +263,19 @@ class Tensor:
         order = list(range(len(self.shape)))
         one, two = order[one], order[two]
         order[one], order[two] = two, one
-        return self._view([self.shape[axis] for axis in order], [self._strides[axis] for axis in order])
+        made = self._view([self.shape[axis] for axis in order], [self._strides[axis] for axis in order])
+        return recorded(made, (self,), lambda gradient: (gradient.transpose(one, two),))
+
+    def unsqueeze(self, dim):
+        dim = range(len(self.shape) + 1)[dim]
+        return self.view(*self.shape[:dim], 1, *self.shape[dim:])
+
+    def squeeze(self, dim):
+        dim = range(len(self.shape))[dim]
+        return self.view(*self.shape[:dim], *self.shape[dim + 1:]) if self.shape[dim] is 1 else self
+
+    def flatten(self, start_dim=0):
+        return self.reshape(*self.shape[:start_dim], -1)
 
     def t(self):
         assert len(self.shape) <= 2, "only a tensor of two dimensions can be transposed this way"
@@ -259,7 +288,14 @@ class Tensor:
     def _narrow(self, dim, start, length):
         shape = list(self.shape)
         shape[dim] = length
-        return self._view(shape, self._strides, self._address + 4 * (start * self._strides[dim]))
+        made = self._view(shape, self._strides, self._address + 4 * (start * self._strides[dim]))
+        return recorded(made, (self,), lambda gradient: (self._zeros_but(gradient, lambda all: all._narrow(dim, start, length)),))
+
+    def _zeros_but(self, part, place):
+        """The gradient of this tensor from that of the part that \`place\` finds."""
+        made = _empty(self.shape, self.dtype, self.device).fill_(0.0)
+        place(made)._put(part)
+        return made
 
     def split(self, size, dim=0):
         dim = range(len(self.shape))[dim]
@@ -268,6 +304,9 @@ class Tensor:
 
     def __len__(self):
         return self.shape[0]
+
+    def __iter__(self):
+        return iter([self[index] for index in range(self.shape[0])])
 
     def _at(self, index):
         """The view that an index of integers, slices, None and \`...\` stands for."""
@@ -291,8 +330,7 @@ class Tensor:
                 start, length, keeps = _index(one[0], size), 1, True
             elif isinstance(one, slice):
                 assert one.step is None or one.step is 1, "a slice with a step is not supported"
-                start = _bound(one.start, size, 0)
-                length = max(_bound(one.stop, size, size) - start, 0)
+                start, length = _part(one, size)
                 keeps = True
             else:
                 assert one is not True and one is not False, "an index that is a truth value is not supported"
@@ -303,12 +341,34 @@ class Tensor:
                 strides.append(stride)
         return self._view(shape + list(self.shape[axis:]), strides + list(self._strides[axis:]), address)
 
+    def _rows_at(self, indices):
+        """The rows that a tensor of indices names."""
+        table = self.contiguous()
+        size = _staged.product(self.shape[1:])
+        made = _empty((*indices.shape, *self.shape[1:]), self.dtype, self.device)
+        kernels = _kernels_of(self, indices)
+        if kernels.embedding(made._address, indices._integers(), table._address, indices.numel(), self.shape[0], size) == 0:
+            raise IndexError("index is out of bounds for dimension 0")
+        return recorded(made, (self,), lambda gradient: (self._from_rows(indices, gradient),))
+
+    def _from_rows(self, indices, gradient):
+        """The gradient of this tensor from that of the rows."""
+        made = _empty(self.shape, self.dtype, self.device)
+        _kernels_of(self).embedding_gradient(
+            made._address, indices._integers(), gradient._floats(),
+            indices.numel(), self.shape[0], _staged.product(self.shape[1:]),
+        )
+        return made
+
     def __getitem__(self, index):
-        found = self._at(index)
+        if isinstance(index, Tensor) and len(index.shape) > 0:
+            return self._rows_at(index)
+        found = recorded(self._at(index), (self,), lambda gradient: (self._zeros_but(gradient, lambda all: all._at(index)),))
         copies = any(isinstance(one, list) for one in (index if isinstance(index, tuple) else (index,)))
         return found.clone() if copies else found
 
     def __setitem__(self, index, value):
+        require_unrecorded(self)
         if isinstance(index, Tensor):
             assert index.dtype == bool, "an assignment through a tensor of indices is not supported"
             assert index.shape == self.shape, "a mask needs the shape of the tensor"
@@ -328,9 +388,10 @@ class Tensor:
         fill(self._address, mask._address, value, *_four(self.shape, 1), *_four(self._strides), *_four(mask._strides))
 
     def masked_fill(self, mask, value):
-        made = self.clone()
+        made = _empty(self.shape, self.dtype, self.device)
+        made._put(self)
         made._fill_where(mask, value)
-        return made
+        return recorded(made, (self,), lambda gradient: (gradient.masked_fill(mask, 0.0),))
 
     def _with(self, other, operator, dtype=None):
         """\`operator\` of the elements of both; a number stands for a tensor of that number."""
@@ -352,27 +413,124 @@ class Tensor:
         )
         return made
 
+    def _recorded_with(self, other, operator, slopes):
+        """\`slopes\` gives the gradients for both before they are summed over what was broadcast."""
+        made = self._with(other, operator)
+        others = other if isinstance(other, Tensor) else None
+
+        def gradients(gradient):
+            one, two = slopes(gradient)
+            return (
+                one()._summed_to(self.shape) if self.requires_grad else None,
+                two()._summed_to(other.shape) if others is not None and other.requires_grad else None,
+            )
+
+        return recorded(made, (self, others), gradients)
+
+    def _summed_to(self, shape):
+        """The sums over all dimensions that a tensor of that shape was repeated along."""
+        missing = len(self.shape) - len(shape)
+        axes = [axis for axis, size in enumerate(self.shape) if axis < missing or shape[axis - missing] is 1 and size is not 1]
+        return self.sum(axes, keepdim=True).view(tuple(shape)) if len(axes) > 0 else self
+
+    def sum(self, dim=None, keepdim=False, dtype=None):
+        assert self.dtype == float32 and dtype is None, "only sums of floats are supported"
+        dimensions = range(len(self.shape))
+        axes = list(dimensions) if dim is None else [dimensions[axis] for axis in (dim if isinstance(dim, (tuple, list)) else (dim,))]
+        rest = [axis for axis in dimensions if axis not in axes]
+        shape = [self.shape[axis] for axis in rest]
+        made = _empty(shape, float32, self.device)
+        _kernels_of(self).sum(
+            made._address, self._address, *_four(shape, 1), *_four([self._strides[axis] for axis in rest]),
+            *_four([self.shape[axis] for axis in axes], 1), *_four([self._strides[axis] for axis in axes]),
+        )
+        kept = [1 if axis in axes else size for axis, size in enumerate(self.shape)]
+        recorded(made, (self,), lambda gradient: (gradient.reshape(tuple(kept))._expanded(self.shape),))
+        return made.view(tuple(kept)) if keepdim else made
+
+    def mean(self, dim=None, keepdim=False):
+        total = self.sum(dim, keepdim)
+        return total / _staged.quotient(self.numel(), total.numel())
+
+    def _mapped(self, kind, slope, extra=0.0):
+        """A function of each element, whose number is that of the kernel. \`slope\` gives its derivative from the result."""
+        made = _empty(self.shape, float32, self.device)
+        source = self.contiguous()._address if kind == 6 else self._floats()
+        _kernels_of(self).map(kind, made._address, source, self.numel(), extra)
+        return recorded(made, (self,), lambda gradient: (gradient * slope(made.detach()),))
+
+    def log(self):
+        return self._mapped(0, lambda _: 1.0 / self.detach())
+
+    def sqrt(self):
+        return self._mapped(1, lambda made: 0.5 / made)
+
+    def tanh(self):
+        return self._mapped(2, lambda made: 1.0 - made * made)
+
+    def sigmoid(self):
+        return self._mapped(3, lambda made: made * (1.0 - made))
+
+    def sin(self):
+        return self._mapped(4, lambda _: self.detach().cos())
+
+    def cos(self):
+        return self._mapped(5, lambda _: -self.detach().sin())
+
+    def abs(self):
+        return self._mapped(8, lambda _: (self.detach() > 0).float() - (self.detach() < 0).float())
+
+    def exp(self):
+        return exp(self)
+
+    def relu(self):
+        return relu(self)
+
+    def __pow__(self, exponent):
+        assert not isinstance(exponent, Tensor), "a tensor as an exponent is not supported"
+        if exponent is 2:
+            return self * self
+        return self._mapped(7, lambda _: exponent * self.detach() ** (exponent - 1), exponent)
+
+    def square(self):
+        return self * self
+
     def __add__(self, other):
-        return self._with(other, 0)
+        if self.dtype == long and len(self.shape) == 0 and isinstance(other, int):
+            made = self._with(other, 0)._view((), ())
+            address, number = self._sum_of or (self._address, 0)
+            made._sum_of = (address, number + other)
+            return made
+        return self._recorded_with(other, 0, lambda gradient: (lambda: gradient, lambda: gradient))
 
     __radd__ = __add__
 
     def __sub__(self, other):
-        return self._with(other, 1)
+        return self._recorded_with(other, 1, lambda gradient: (lambda: gradient, lambda: -gradient))
 
     def __rsub__(self, other):
         return -self + other
 
     def __mul__(self, other):
-        return self._with(other, 2)
+        return self._recorded_with(other, 2, lambda gradient: (lambda: gradient * _detached(other), lambda: gradient * self.detach()))
 
     __rmul__ = __mul__
 
     def __truediv__(self, other):
         assert self.dtype == float32, "a division of integers is not supported"
-        return self._with(other, 3)
+        return self._recorded_with(
+            other, 3,
+            lambda gradient: (
+                lambda: gradient / _detached(other),
+                lambda: -gradient * self.detach() / (_detached(other) * _detached(other)),
+            ),
+        )
+
+    def __rtruediv__(self, other):
+        return _empty((1,), self.dtype, self.device).fill_(other) / self
 
     def _become(self, other, result):
+        require_unrecorded(self)
         shares = isinstance(other, Tensor) and other._storage is self._storage and other is not self
         assert not shares, "a change of a tensor by a part of itself is not supported"
         return self.copy_(result)
@@ -448,13 +606,13 @@ class Tensor:
 
     def _copy_on(self, place):
         """A copy on a device that is not its own. One of the two is the CPU."""
-        source = self.contiguous()
+        source = self.detach().contiguous()
         made = _empty(self.shape, self.dtype, place)
         if place != _CPU:
             _webgpu.upload(made._address, source._address, self.numel())
         elif _webgpu.download(made._address, source._address, self.numel()) == 0:
             raise IndexError("index out of range in self")
-        return made
+        return recorded(made, (self,), lambda gradient: (gradient.to(self.device),))
 
     def cpu(self):
         return self.to(_CPU)
@@ -463,8 +621,7 @@ class Tensor:
         return self._view(self.shape, self._strides)
 
     def float(self):
-        assert self.dtype == float32, "a conversion to floats is not supported"
-        return self
+        return self if self.dtype == float32 else self._mapped(6, None)
 
     def long(self):
         assert self.dtype != float32, "a conversion to integers is not supported"
@@ -476,6 +633,10 @@ class Tensor:
 
 for _name in "__hash__ char cuda double get_device half int short".split():
     setattr(Tensor, _name, _staged.absent("torch.Tensor." + _name))
+
+
+def _detached(value):
+    return value.detach() if isinstance(value, Tensor) else value
 
 
 def _parse_to(*targets, device=None, dtype=None, non_blocking=False, memory_format=None):
@@ -561,7 +722,22 @@ def _index(index, size):
     return place
 
 
+def _part(bounds, size):
+    """The start and the length of what a slice takes of a dimension."""
+    start, stop = bounds.start, bounds.stop
+    if isinstance(start, Tensor) and isinstance(stop, Tensor):
+        (one, before), (two, behind) = [bound._sum_of or (bound._address, 0) for bound in (start, stop)]
+        if one is two:
+            start = start.item()
+            assert 0 <= start and start + behind - before <= size, "a slice that goes over the end of a tensor is not supported"
+            return start, behind - before
+    start = _bound(start, size, 0)
+    return start, max(_bound(stop, size, size) - start, 0)
+
+
 def _bound(bound, size, otherwise):
+    if isinstance(bound, Tensor):
+        bound = bound.item()
     if bound is None:
         return otherwise
     return max(bound + size, 0) if bound < 0 else min(bound, size)
@@ -635,24 +811,43 @@ def cat(tensors, dim=0):
     made = _empty(shape, first.dtype, first.device)
     start = 0
     for one in tensors:
-        made._narrow(dim, start, one.shape[dim]).copy_(one)
+        made._narrow(dim, start, one.shape[dim])._put(one)
         start = start + one.shape[dim]
-    return made
+    sizes = [one.shape[dim] for one in tensors]
+
+    def gradients(gradient):
+        starts = [sum(sizes[:place]) for place in range(len(sizes))]
+        return [gradient._narrow(dim, start, size) for start, size in zip(starts, sizes)]
+
+    return recorded(made, tuple(tensors), gradients)
+
+
+def stack(tensors, dim=0):
+    return cat([one.unsqueeze(dim) for one in tensors], dim)
 
 
 def matmul(one, two):
     *batch, rows, inner = one.shape
     *others, wanted, columns = two.shape
     assert inner == wanted, "the sizes of the matrices do not fit"
+
+    def gradients(gradient):
+        to_one = matmul(gradient, two.detach().transpose(-2, -1)) if one.requires_grad else None
+        if not two.requires_grad:
+            return to_one, None
+        if len(others) == 0:
+            return to_one, matmul(one.detach().reshape(-1, inner).t(), gradient.reshape(-1, columns))
+        return to_one, matmul(one.detach().transpose(-2, -1), gradient)
+
     kernels = _kernels_of(one, two)
     made = _empty((*batch, rows, columns), float32, one.device)
     if len(others) == 0:
         kernels.matmul(made._address, one._floats(), two._floats(), _staged.product((*batch, rows)), inner, columns)
-        return made
+        return recorded(made, (one, two), gradients)
     assert len(batch) == len(others) and all(a == b for a, b in zip(batch, others)), "matrices with different batches are not supported"
     count = _staged.product(batch)
     kernels.matmul_batch(made._address, one._floats(), two._floats(), count, rows, inner, columns)
-    return made
+    return recorded(made, (one, two), gradients)
 
 
 def topk(input, k, dim=-1):
@@ -693,24 +888,66 @@ def argmax(input, dim=None, keepdim=False):
 
 def exp(input):
     assert input.dtype == float32, "integers are not supported here"
-    made = input.clone()
+    made = input.detach().clone()
     _kernels_of(made).exponentials(made._address, made.numel())
-    return made
+    return recorded(made, (input,), lambda gradient: (gradient * made.detach(),))
+
+
+def tanh(input):
+    return input.tanh()
+
+
+def sigmoid(input):
+    return input.sigmoid()
+
+
+def sin(input):
+    return input.sin()
+
+
+def cos(input):
+    return input.cos()
+
+
+def log(input):
+    return input.log()
+
+
+def sqrt(input):
+    return input.sqrt()
+
+
+def square(input):
+    return input.square()
+
+
+def mean(input, dim=None, keepdim=False):
+    return input.mean(dim, keepdim)
+
+
+def linspace(start, end, steps, device=None):
+    return arange(steps, device=device).float() * ((end - start) / (steps - 1)) + start
+
+
+def rand(*size, device=None):
+    return empty(*size).uniform_().to(_placed(device))
+
+
+def randn(*size, device=None):
+    return empty(*size).normal_().to(_placed(device))
+
+
+def randint(low, high, size=None, device=None):
+    if size is None:
+        low, high, size = 0, low, high
+    assert high > low, "random_ expects 'from' to be less than 'to'"
+    made = _empty(size, long)
+    _kernels.random_integers(made._address, made.numel(), low, high - low)
+    return made.to(_placed(device))
 
 
 def manual_seed(seed):
     _kernels.manual_seed(seed)
-
-
-class no_grad:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return None
-
-    def __call__(self, function):
-        return function
 
 
 inference_mode = no_grad
