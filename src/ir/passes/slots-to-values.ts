@@ -27,17 +27,18 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
-import { asVal, irTypeEquals, type IrType } from "../core/types.js";
+import { asVal, irTypeEquals, isNumberVal, type IrType } from "../core/types.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
 import {
+  addBufferInFront,
   appendTo,
+  changeFunction,
   changeInstruction,
+  dropInstruction,
   renameOperands,
   rewriteInstructions,
-  setBuffers,
-  setSlots,
 } from "../packed/edits.js";
-import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import type { PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { headOf } from "../packed/unpack-function.js";
 
@@ -89,9 +90,7 @@ function numberSlots(fn: IrFunction): Map<number, NumberSlot> {
   return found;
 }
 
-const NUMBERS: ReadonlySet<string> = new Set(["i32", "i64", "f64"]);
-
-const isNumberSlot = ({ type, stringBuilder }: IrSlotDef): boolean => !stringBuilder && NUMBERS.has(type.kind);
+const isNumberSlot = ({ type, stringBuilder }: IrSlotDef): boolean => !stringBuilder && isNumberVal(type);
 
 class NumberSlot {
   readonly reads: IrValueId[] = [];
@@ -170,7 +169,7 @@ class SlotRewrite {
     rewriteInstructions(packed, (instr, out) => this.rewrite(instr, out));
     for (let block = 0; block < packed.blockCount; block++)
       renameOperands(packed, packed.blockUses[block]!, packed.blockUseCount[block]!, rename);
-    if (this.slots.size === packed.fn.slots!.length) setSlots(packed, undefined);
+    if (this.slots.size === packed.fn.slots!.length) changeFunction(packed, { slots: undefined });
   }
 
   private findSingleValues(): void {
@@ -240,7 +239,10 @@ class SlotRewrite {
   private rewrite(instr: number, out: BufferWriter): void {
     const { packed } = this;
     const source = packed.sources[instr]!;
-    if ((source.kind === "slot.read" || source.kind === "slot.write") && this.slots.has(source.slotIndex)) return;
+    if ((source.kind === "slot.read" || source.kind === "slot.write") && this.slots.has(source.slotIndex)) {
+      dropInstruction(packed, instr, undefined);
+      return;
+    }
     renameOperands(packed, packed.uses[instr]!, packed.useCount[instr]!, this.rename);
     out.add(instr);
     const join = this.joinOf.get(source);
@@ -260,7 +262,7 @@ class SlotRewrite {
     const { packed } = this;
     const loop = headOf(packed, instr) as IrLoop;
     const carried = (input: 0 | 1): IrValueId[] => params.map(({ merge }) => this.valueOf(merge.inputs[input]!));
-    if (!loop.params) setBuffers(packed, instr, [NONE, ...packed.buffersOf(instr)]);
+    if (!loop.params) addBufferInFront(packed, instr);
     changeInstruction(packed, instr, {
       ...loop,
       params: loop.params ?? [],

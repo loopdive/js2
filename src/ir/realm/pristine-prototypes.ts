@@ -5,10 +5,11 @@
  * other `push`. `String`: every method of a string is the realm's. `Object` belongs to it because a getter there that
  * is read off `String.prototype` sees that prototype as `this`.
  *
- * A prototype is changed through a value that is it. The sources hand one out only by naming it
+ * A prototype is changed through a value that is it. A strict comparison never hands its operands on.
+ * Other uses can hand one out by naming it
  * (`sourceMayPatchPrototype`), through a reflective name (`x.constructor`, `x.__proto__`, `Reflect`), through the
  * global object, from code no source holds, or by a computed read whose key evaluates to such a name. The last is
- * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it. Every use
+ * asked of every computed read: its key's values are known and name none, or a numeric key or a truth test rules out escape. Every use
  * of the constructor is one that hands it to no code of the program: a member read off it is a static of the realm that
  * the program does not write, since any other one, called there or as a getter, sees the constructor as its `this`.
  *
@@ -33,8 +34,12 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { ts } from "../../ts-api.js";
+import { outermostParenthesized } from "../../shared/binding-writes.js";
+import { localVarStores } from "../analysis/ast-scope.js";
+import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { keyValues } from "../objects/key-values.js";
-import { memberWrites } from "./realm-member-writes.js";
+import { computedReadKey } from "./realm-member-writes.js";
+import { isStrictEqualityOperand } from "../analysis/condition-position.js";
 
 /** The constructors whose prototypes matter, with their statics. A method of `Function.prototype` sees each as `this`. */
 const REALM_STATICS: Readonly<Record<"Array" | "Function" | "Object" | "String", readonly string[]>> = {
@@ -44,6 +49,36 @@ const REALM_STATICS: Readonly<Record<"Array" | "Function" | "Object" | "String",
   String: NATIVE_STRING_STATICS,
 };
 
+/** A var starts as undefined. Neither it nor a numeric store can name a reflective property.
+ * A destructuring store can read an inherited property or use a custom iterator. */
+function hasOnlyNumericStores(key: ts.Expression): boolean {
+  return (
+    ts.isIdentifier(key) &&
+    localVarStores(key)?.every(({ node, write }) => {
+      if (write?.kind === "numeric") return true;
+      if (write?.kind !== "value" || !ts.isNumericLiteral(write.expr)) return false;
+      return ts.isVariableDeclaration(node)
+        ? node.name === write.target
+        : ts.isBinaryExpression(node) && node.left === write.target;
+    }) === true
+  );
+}
+
+/** A prototype, constructor or writer is truthy. On the left of && it can never be the value passed on.
+ * The computed read, its key and any getter still run. Only the result's route to the rest of the program ends here. */
+function onlyTestsMember(key: ts.Expression): boolean {
+  const read = key.parent;
+  if (!ts.isElementAccessExpression(read) || read.argumentExpression !== key) return false;
+  const use = outermostParenthesized(read);
+  const parent = use.parent;
+  return (
+    asksOnlyTruth(use) ||
+    (ts.isBinaryExpression(parent) &&
+      parent.left === use &&
+      parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+  );
+}
+
 export function prototypesArePristine(
   intrinsic: "Array" | "String",
   sourceFiles: readonly ts.SourceFile[],
@@ -51,20 +86,21 @@ export function prototypesArePristine(
 ): boolean {
   const programFiles = sourceFiles.filter((file) => !isValueBridgeFile(file.fileName));
   const readsPrototype = (key: ts.Expression): boolean => {
+    if (onlyTestsMember(key)) return false;
     const values = keyValues(key);
     return values === undefined
-      ? !isNumber(key)
+      ? !isNumber(key) && !hasOnlyNumericStores(key)
       : [...values].some(
           (value) =>
             typeof value === "string" && (mayReadGlobalBindingWriter(value) || Object.hasOwn(REALM_STATICS, value)),
         );
   };
   const handsOutPrototype = (node: ts.Node): boolean => {
-    let found = false;
-    memberWrites(node, (write) => {
-      found ||= "computedKey" in write && readsPrototype(write.computedKey);
-    });
-    return found || ts.forEachChild(node, handsOutPrototype) === true;
+    const key = computedReadKey(node);
+    // The key and getter still run. Only the result of this read cannot escape.
+    if (key && !(ts.isElementAccessExpression(node) && isStrictEqualityOperand(node)) && readsPrototype(key))
+      return true;
+    return ts.forEachChild(node, handsOutPrototype) === true;
   };
   const isRealmStatic = (owner: keyof typeof REALM_STATICS, member: string | undefined): boolean =>
     member !== undefined &&

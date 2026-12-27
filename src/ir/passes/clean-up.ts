@@ -6,7 +6,7 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { IrFunction } from "../nodes.js";
 import { onPacked } from "../packed/reading.js";
 import type { PackedFunction } from "../packed/packed-function.js";
-import { foldConstants, type DecidedBranches, type ProgramAnswers } from "./constant-fold.js";
+import { foldConstants, type DecidedBranches } from "./constant-fold.js";
 import { dropDeadCode } from "./dead-code.js";
 import { joinBlocks } from "./simplify-cfg.js";
 
@@ -22,17 +22,21 @@ export interface CleanUpChoices {
 const MAX_ROUNDS = 10;
 
 /**
- * `fn` after as many rounds as change something, up to a limit. The same reference if none does. With `answers`, only a
- * function that they change is cleaned up, in the same reading.
+ * `fn` after as many rounds as change something, up to a limit. The same reference if none does. With `change`, only a
+ * function that it changes is cleaned up, in the same reading.
  */
-export function cleanUp(fn: IrFunction, choices: CleanUpChoices = {}, answers?: ProgramAnswers): IrFunction {
+export function cleanUp(
+  fn: IrFunction,
+  choices: CleanUpChoices = {},
+  change?: (packed: PackedFunction) => boolean,
+): IrFunction {
   const { finished } = choices;
-  if (answers === undefined && finished?.has(fn)) return fn;
+  if (!change && finished?.has(fn)) return fn;
   let rounds = MAX_ROUNDS;
   const clean = onPacked(fn, (packed) => {
-    if (answers !== undefined && !foldConstants(packed, { ...choices, answers })) return false;
+    if (change && !change(packed)) return false;
     rounds = cleanUpRounds(packed, choices);
-    return answers !== undefined || rounds > 0;
+    return change !== undefined || rounds > 0;
   });
   if (rounds < MAX_ROUNDS) finished?.add(clean);
   return clean;

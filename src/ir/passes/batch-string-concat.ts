@@ -15,7 +15,7 @@ import {
   type IrInstrStringConst,
   type IrValueId,
 } from "../nodes.js";
-import { changeInstruction } from "../packed/edits.js";
+import { changeFunction, changeInstruction } from "../packed/edits.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { irStringConcatManySymbol } from "../string-runtime.js";
 import { rewriteBuffer } from "./rewriting.js";
@@ -51,7 +51,7 @@ export function batchStringConcat(
       const after = batches.rewritten(before);
       if (after !== before) changeInstruction(packed, instr, after);
     }
-    if (fn.asyncPlan) packed.fn = { ...packed.fn, asyncPlan: withBatches(fn.asyncPlan, batches) };
+    if (fn.asyncPlan) changeFunction(packed, { asyncPlan: withBatches(fn.asyncPlan, batches) });
     return true;
   });
 }
@@ -122,9 +122,9 @@ class Batches {
   rewritten(instr: IrInstr): IrInstr {
     if (instr.result === null) return instr;
     if (instr.kind === "string.const") return this.#literal(instr, instr.result);
-    const batch = immutableConcat(instr) ? this.#roots.get(instr.result) : undefined;
-    if (batch === undefined) return instr;
-    if (typeof batch !== "string" && batch.length === 2) return { ...instr, lhs: batch[0]!, rhs: batch[1]! } as IrInstr;
+    const batch = this.#roots.get(instr.result);
+    if (batch === undefined || !immutableConcat(instr)) return instr;
+    if (typeof batch !== "string" && batch.length === 2) return { ...instr, lhs: batch[0]!, rhs: batch[1]! };
     const { result, resultType, site, alloc } = instr;
     const answer = { result, resultType, ...(site && { site }), ...(alloc !== undefined && { alloc }) };
     if (typeof batch === "string") return { kind: "string.const", value: batch, ...answer };
@@ -141,7 +141,7 @@ class Batches {
   }
 
   #plan(root: IrInstrStringConcat, result: IrValueId, maxArity: number): void {
-    const leaves = [...this.#leavesOf(root.lhs), ...this.#leavesOf(root.rhs)];
+    const leaves = this.#leavesOf(root);
     const { parts, runs } = this.#coalesced(leaves);
     // The host backend can import every observed arity. Native strings use fixed helpers whose current contract stops
     // at eight operands; keep a larger tree pairwise instead of creating an intrinsic the backend cannot materialize
@@ -159,11 +159,16 @@ class Batches {
     if (root.alloc !== undefined) this.#aliasTo(root.alloc, run, run.members);
   }
 
-  *#leavesOf(value: IrValueId): Iterable<IrValueId> {
-    const producer = this.strings.definitions.get(value);
-    if (!immutableConcat(producer) || this.uses[value] !== 1) return yield value;
-    yield* this.#leavesOf(producer.lhs);
-    yield* this.#leavesOf(producer.rhs);
+  /** From left to right. A sum in a program can be thousands of parts deep, so the walk keeps a list of its own. */
+  #leavesOf(root: IrInstrStringConcat): readonly IrValueId[] {
+    const leaves: IrValueId[] = [];
+    const pending = [root.rhs, root.lhs];
+    for (let value = pending.pop(); value !== undefined; value = pending.pop()) {
+      const producer = this.strings.definitions.get(value);
+      if (immutableConcat(producer) && this.uses[value] === 1) pending.push(producer.rhs, producer.lhs);
+      else leaves.push(value);
+    }
+    return leaves;
   }
 
   /** `leaves` with one part for each run of literals. */

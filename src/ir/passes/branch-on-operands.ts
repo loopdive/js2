@@ -16,12 +16,13 @@ import {
   type IrInstrIfStmt,
   type IrInstrWhileLoop,
   type IrLabelId,
+  type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
 import { labelRangeOf } from "../core/labels.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
-import { NOTHING, labeledBlock, leave } from "../core/statements.js";
-import { irVal } from "../core/types.js";
+import { endsInLabeledExit, forEachBodyInstruction } from "../core/node-questions.js";
+import { NOTHING, choiceInSlot, labeledBlock, leave } from "../core/statements.js";
+import { asVal, irVal, isNumberVal } from "../core/types.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 const I32 = irVal({ kind: "i32" });
@@ -53,7 +54,10 @@ export function branchOnOperands(fn: IrFunction): IrFunction {
 class OperandBranches {
   private readonly useCounts: Uint32Array;
   private readonly constants = new Map<IrValueId, boolean>();
+  /** The values that an `if` or a loop tests, and what the arms give to one of them. */
+  private readonly tested = new Set<IrValueId>();
   private readonly effects = new Map<IrInstr, IrEffects>();
+  private readonly slots: IrSlotDef[];
   private valueCount: number;
   private labelCount: number;
 
@@ -61,18 +65,26 @@ class OperandBranches {
     this.valueCount = fn.valueCount;
     this.labelCount = labelRangeOf(fn);
     this.useCounts = useCountsOf(fn);
+    this.slots = [...(fn.slots ?? [])];
+    const arms = new Map<IrValueId, readonly IrValueId[]>();
     forEachBodyInstruction(fn, (instr) => {
+      if (instr.kind === "if") arms.set(instr.result!, [instr.thenValue, instr.elseValue]);
       if (instr.kind === "const" && (instr.value.kind === "i32" || instr.value.kind === "bool"))
         this.constants.set(instr.result!, Boolean(instr.value.value));
+      else if (instr.kind === "if" || instr.kind === "if.stmt") this.tested.add(instr.cond);
+      else if (instr.kind === "while.loop" || instr.kind === "for.loop") this.tested.add(instr.condValue);
     });
+    // Visits what it adds, too.
+    for (const value of this.tested) for (const arm of arms.get(value) ?? []) this.tested.add(arm);
   }
 
   apply(): IrFunction {
     const blocks = rewriteBlocks(this.fn, (instr, out) => {
       if (instr.kind === "if.stmt") this.branch(instr, out);
+      else if (instr.kind === "if" && this.isSplitChoice(instr, out)) this.branchIntoSlot(instr, out);
       else out.push(instr.kind === "while.loop" || instr.kind === "for.loop" ? this.withTestInBody(instr) : instr);
     });
-    return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, valueCount: this.valueCount };
+    return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, slots: this.slots, valueCount: this.valueCount };
   }
 
   /** The condition of a loop becomes tests in front of its body that leave the loop. */
@@ -86,6 +98,22 @@ class OperandBranches {
     const condValue = asValueId(this.valueCount++);
     const always: IrInstr = { kind: "const", value: { kind: "i32", value: 1 }, result: condValue, resultType: I32 };
     return { ...loop, cond: [always], condValue, body: [...body, ...loop.body] };
+  }
+
+  /** Whether `choice` is a number or a boolean behind several operands. What something tests is a condition itself. */
+  private isSplitChoice(choice: IrInstrIf, out: readonly IrInstr[]): boolean {
+    const type = asVal(choice.resultType!);
+    if (!type || !isNumberVal(type) || this.tested.has(choice.result!) || endsInLabeledExit(choice)) return false;
+    return this.splitOf(choice.cond, out) !== undefined;
+  }
+
+  /** The arms of `choice` leave its result in a slot, so that each can stand behind several tests (#9191). */
+  private branchIntoSlot(choice: IrInstrIf, out: IrInstr[]): void {
+    const slotIndex = this.slots.length;
+    this.slots.push({ index: slotIndex, name: `choice${slotIndex}`, type: asVal(choice.resultType!)! });
+    const { statement, read } = choiceInSlot(choice, slotIndex);
+    this.branch(statement, out);
+    out.push(read);
   }
 
   /** Adds `statement` to `out`, which computes its condition, as one instruction. */

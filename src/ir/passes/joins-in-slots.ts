@@ -4,11 +4,9 @@ import { isNumberReader } from "../analysis/tested-numbers.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { endsInLabeledExit, forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import type { IrFunction, IrInstrIf, IrSlotDef, IrValueId } from "../core/nodes.js";
-import { NOTHING } from "../core/statements.js";
-import { appendTo, changeInstruction, rewriteInstructions, setSlots } from "../packed/edits.js";
-import { readInstruction } from "../packed/read-function.js";
+import { choiceInSlot, writeSlot } from "../core/statements.js";
+import { appendTo, changeFunction, changeInstruction, rewriteInstructions } from "../packed/edits.js";
 import { onPacked } from "../packed/reading.js";
-import { headOf } from "../packed/unpack-function.js";
 
 /**
  * V8 compiles a function with thousands of locals and branches in time and memory that grow with their product. A
@@ -64,27 +62,19 @@ function inSlots(fn: IrFunction, values: ReadonlySet<IrValueId>) {
   const assigned = onPacked(fn, (packed) => {
     rewriteInstructions(packed, (instr, out) => {
       out.add(instr);
-      const join = headOf(packed, instr);
+      const join = packed.sources[instr]!;
       if (join.kind !== "if" || !values.has(join.result!)) return;
-      const { cond, then, else: otherwise, rare, result, resultType, site } = join;
       const slotIndex = slots.length;
       slots.push({ index: slotIndex, name: `join${slotIndex}`, type: { kind: "externref" } });
-      slotOf.set(result!, slotIndex);
+      slotOf.set(join.result!, slotIndex);
+      const { statement, read } = choiceInSlot(join, slotIndex);
       [join.thenValue, join.elseValue].forEach((value, arm) =>
-        appendTo(packed, packed.buffers[instr]! + arm, [{ kind: "slot.write", slotIndex, value, ...NOTHING, site }]),
+        appendTo(packed, packed.buffers[instr]! + arm, [{ ...writeSlot(slotIndex, value), site: join.site }]),
       );
-      changeInstruction(packed, instr, {
-        kind: "if.stmt",
-        cond,
-        then,
-        else: otherwise,
-        ...(rare && { rare }),
-        ...NOTHING,
-        site,
-      });
-      out.add(readInstruction(packed, { kind: "slot.read", slotIndex, result, resultType, site }));
+      changeInstruction(packed, instr, statement);
+      out.push(read);
     });
-    setSlots(packed, slots);
+    changeFunction(packed, { slots });
     return true;
   });
   return { fn: assigned, slotOf };

@@ -7,7 +7,9 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { unlessRevoked } from "./dynamic-proxy.js";
 import { argumentOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
+import { linksFunctionsToProxies } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
+import { byLink } from "./prototype-chain-links.js";
 import { byProxy } from "./proxy-dispatch.js";
 import { targetOf } from "./proxy-target-checks.js";
 
@@ -35,7 +37,9 @@ export function defaultPrototypeFunction(
   const ofProxy = (proxy: IrValueId): Arm => {
     const target = b.fresh();
     const forward: Arm = (r) => [...targetOf(proxy)(target), ...ofTarget(target)(r)];
-    return unlessRevoked(b, call, proxy, "construct", () => forward, CARRIER);
+    const ofTargets = unlessRevoked(b, call, proxy, "construct", () => forward, CARRIER);
+    // (#9756) A function that inherits from a proxy has its own realm.
+    return linksFunctionsToProxies(b.program) ? byLink(b, proxy, () => ofFunction, ofTargets, CARRIER) : ofTargets;
   };
   return byProxy(b, call, fn, ofProxy, () => ofFunction, CARRIER)(call.result!);
 }

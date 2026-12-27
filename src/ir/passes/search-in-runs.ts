@@ -11,38 +11,34 @@ import { MATCHED_ELEMENTS } from "../../wasm/model/neutral-instructions.js";
 import { searchLoopOf, type SearchBound, type SearchLoop } from "../analysis/search-loops.js";
 import { isIrLoop } from "../analysis/slot-ssa.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
-import { forEachInstr } from "../analysis/value-types.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import type { IrBinop, IrFunction, IrInstr, IrUnop, IrValueId } from "../core/nodes.js";
+import { NOTHING } from "../core/statements.js";
 import { irVal } from "../core/types.js";
 import { appendTo } from "../packed/edits.js";
 import { onPacked } from "../packed/reading.js";
-import { type Computation, NewValues } from "./new-values.js";
+import { type Computation, type NewValues, PackedNewValues } from "./new-values.js";
 
 type NumberKind = "i32" | "i64" | "f64";
 
 const KINDS = { int32: "i32", int64: "i64", f64: "f64" } as const;
-const NOTHING = { result: null, resultType: null } as const;
 
 export function searchInRuns(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
   const defs = definitionsOf(fn);
-  const added = new NewValues(fn.valueCount);
-  /** What each loop does behind the step of its counter. */
-  const steps = new Map<IrInstr, readonly IrInstr[]>();
-  forEachInstr(fn, (loop) => {
-    const search = isIrLoop(loop) ? searchLoopOf(loop, defs) : undefined;
-    if (search && search.buffer.length >= MATCHED_ELEMENTS) steps.set(loop, new RunSteps(search, loop, added).code());
-  });
-  if (steps.size === 0) return fn;
   return onPacked(fn, (packed) => {
+    const added = new PackedNewValues(packed);
+    let changed = false;
     for (const instr of packed.inOrder()) {
-      const code = steps.get(packed.sources[instr]!);
+      const loop = packed.sources[instr]!;
+      const search = isIrLoop(loop) ? searchLoopOf(loop, defs) : undefined;
+      if (!search || search.buffer.length < MATCHED_ELEMENTS) continue;
       // The last buffer of a loop is its update, or its body if it has none.
-      if (code) appendTo(packed, packed.buffers[instr]! + packed.bufferCount[instr]! - 1, code);
+      const last = packed.buffers[instr]! + packed.bufferCount[instr]! - 1;
+      appendTo(packed, last, new RunSteps(search, loop, added).code());
+      changed = true;
     }
-    packed.valueCount = added.valueCount;
-    return true;
+    return changed;
   });
 }
 

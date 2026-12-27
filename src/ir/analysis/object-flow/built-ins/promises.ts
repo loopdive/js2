@@ -37,7 +37,7 @@ export const PROMISES: Record<string, Row> = {
     });
     const made = only(builtIns.object(at, "with resolvers"));
     for (const [name, value] of Object.entries({ promise, resolve: resolve!, reject: reject! }))
-      builtIns.machine.store(made, name, value);
+      builtIns.machine.define(made, name, value);
     return made;
   },
   "Promise.reject": (call) => {
