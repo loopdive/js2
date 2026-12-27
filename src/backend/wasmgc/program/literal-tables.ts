@@ -16,7 +16,7 @@ import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { CodeEntry, Packed, PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalName } from "./literal-property-key.js";
 import {
   freshDefinitions,
@@ -288,10 +288,7 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
   program: ReadonlySet<number>,
 ): Packed<M> {
   const { code } = mod;
-  const calls = (row: number, target: number | undefined) => {
-    const callee = target === undefined ? undefined : code.callee(row);
-    return callee !== undefined && physicalFunctionIndex(mod, callee) === target;
-  };
+  const calls = rowCallMatcher(mod, code);
   const maker = d.literal === undefined ? [] : code.rowsOf(mod.functions[d.literal]!.list);
   const [prototype, cast, make] = maker;
   const literal =

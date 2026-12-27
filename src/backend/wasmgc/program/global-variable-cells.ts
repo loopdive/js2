@@ -20,7 +20,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { operandStart } from "./operand-start.js";
+import { operandStart, stackEffect } from "./operand-start.js";
 import { literalLocals } from "./receiver-helper-sites.js";
 
 export interface GlobalVariableSlots {
@@ -79,7 +79,7 @@ function accessFinder(mod: PhysicalModuleStorage<NeutralInstr>, slots: GlobalVar
       const reads = isCall(ops[call]!, slots.get);
       if (!reads && !(slots.set !== undefined && isCall(ops[call]!, slots.set))) return undefined;
       if (globalOf(ops[call - 1]) !== slots.object) return undefined;
-      const valueStart = reads ? call - 1 : operandStart(mod, types, ops, call - 1);
+      const valueStart = reads ? call - 1 : operandStart((at) => stackEffect(mod, types, ops[at]!), 0, call - 1);
       if (valueStart === undefined) return undefined;
       const name = globalOf(ops[valueStart - 1]);
       if (name === undefined || !names.has(name)) return undefined;

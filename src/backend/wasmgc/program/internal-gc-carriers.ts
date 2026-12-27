@@ -31,7 +31,7 @@ import { carryRealmState } from "./realm-state.js";
 import { carryLocalReferenceFacts } from "./local-reference-facts.js";
 import { populateLiteralTables } from "./literal-tables.js";
 import { postponeFunctionObjects } from "./pending-function-objects.js";
-import { planBuiltinSingletonReads, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
+import { markBuiltinReads, readBuiltinsInPlace, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
 
 type ClosedProjection = JavaScriptReadModule & {
   invocationContext?: InvocationContextSlots;
@@ -72,11 +72,9 @@ function runPasses<M extends ClosedProjection>(
     return pack(profileOwnDataReads(unpackModule<M>(complete), profiling));
   }
   const targetProfile = preparedCallTargets(mod.types);
-  const singletonReads = planBuiltinSingletonReads(mod);
   const realm = registeredBuiltinRealm(mod.types);
-  /** Puts the module in columns, with the steps that come before the shape of the descriptors changes. */
-  const packPopulated = (module: M) => {
-    const reads = pack(singletonReads?.(module) ?? module);
+  const populate = (module: Packed<M>) => {
+    const reads = realm ? readBuiltinsInPlace(module, realm) : module;
     return realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
   };
   const finish = (literals: Packed<M>) => {
@@ -91,8 +89,9 @@ function runPasses<M extends ClosedProjection>(
   };
   const projected = fusePropertyReads(
     mod,
-    liftInvocationContext(closed, targetProfile),
-    packPopulated,
+    liftInvocationContext(realm ? markBuiltinReads(closed, realm) : closed, targetProfile),
+    pack,
+    populate,
     training,
     (fused, onProject) =>
       outlineRelationalMissArms(

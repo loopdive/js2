@@ -112,14 +112,14 @@ async function compileReader() {
       (exports.__module_init as () => void)();
       expect((exports["run" + mode] as () => number)(), "mode " + mode).toBe(expected);
     }
-    const [original, closed, , , finalize] = call;
+    const [original, closed, , , , finalize] = call;
     // Each observation changes a copy of the module before its reads are fused, so the fusion judges that change.
     return (change: (mod: WasmModule) => void) => {
       const mod = structuredClone(closed) as NeutralModule;
       change(mod as unknown as WasmModule);
       // The types of the fused code fit together again only behind the steps for values and methods.
       const fused = projectMethodSubtypes(
-        propertyReads.fusePropertyReads(original, mod, inColumns, undefined, finalize),
+        propertyReads.fusePropertyReads(original, mod, inColumns, (packed) => packed, undefined, finalize),
       );
       return inGcForm(unpackModule(fused)) as unknown as WasmModule;
     };

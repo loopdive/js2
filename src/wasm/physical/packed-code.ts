@@ -118,6 +118,10 @@ export class PackedCode {
   is(row: number, op: LoweredInstr["op"], word?: number): boolean {
     return this.name(row) === op && (word === undefined || this.word(row, 0) === word);
   }
+  /** Whether both rows load the same local. */
+  sameLocal(row: number, other: number): boolean {
+    return this.is(row, "local.get") && this.is(other, "local.get", this.word(row, 0));
+  }
   /** An operand that is a word, also of a kept row. Of an operand that can be missing and is, it answers `undefined`. */
   word(row: number, at: 0 | 1): number {
     const part = this.part(row);
@@ -502,6 +506,32 @@ export function innerFirstLists({ code, functions }: PackedStorage): Set<number>
   const lists = new Set<number>();
   for (const { list } of functions) code.innerFirst(list, lists);
   return lists;
+}
+
+/**
+ * `root` with other rows in the lists for which `isSought` holds, inner lists first. What changes becomes a new list, so
+ * another function with the same lists keeps them. `change` gives the entries of a list, where `keep(row)` is a row
+ * as it is, but with the new lists nested in it.
+ */
+export function withChangedLists(
+  code: PackedCode,
+  root: number,
+  isSought: (list: number) => boolean,
+  change: (list: number, keep: (row: number) => CodeEntry) => readonly CodeEntry[],
+): number {
+  const changed = new Map<number, number>();
+  const keep = (row: number): CodeEntry => {
+    const nested = Array.from(code.nestedIn(row));
+    return nested.some((list) => changed.has(list))
+      ? { of: row, nested: nested.map((list) => changed.get(list) ?? list) }
+      : row;
+  };
+  for (const list of code.innerFirst(root)) {
+    if (!isSought(list)) continue;
+    const entries = change(list, keep);
+    if (entries.some((entry) => typeof entry !== "number")) changed.set(list, code.add(entries));
+  }
+  return changed.get(root) ?? root;
 }
 
 /** The functions with lists that no other function has: a list that one before has too is copied. */

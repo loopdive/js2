@@ -89,5 +89,5 @@ export function wideKeyWriter(
 export const placedWrite = ({ index }: GeneralAccess, withPlace: number): PlacedAccess => ({
   index,
   withPlace,
-  keyOf: (ops, i, setKey) => setKey(ops, i),
+  keyOf: (_, setKey) => setKey,
 });

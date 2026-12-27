@@ -17,6 +17,7 @@ import {
   SMALL_INTEGER,
 } from "../model/neutral-instructions.js";
 import type { TypeDef, FuncTypeDef, ImportDesc, WasmExport } from "../model/module-records.js";
+import type { PackedCode } from "./packed-code.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { STABLE_FUNC_BASE } from "./function-handles.js";
 import { indexPhysicalTypes, physicalTypeDefinition, planPhysicalTypeSection } from "./type-layout.js";
@@ -191,6 +192,14 @@ export function directCallMatcher(module: PhysicalModuleStorage<unknown>) {
   return (op: NeutralInstr | undefined, target: number): op is Extract<NeutralInstr, { op: "call" }> =>
     op?.op === "call" && physicalFunctionIndex(module, op.funcIdx) === target;
 }
+
+/** Whether a row of `code` calls the function `target`, if there is one. */
+export const rowCallMatcher =
+  (module: FunctionSpace, code: PackedCode) =>
+  (row: number, target: number | undefined): boolean => {
+    const callee = target === undefined ? undefined : code.callee(row);
+    return callee !== undefined && physicalFunctionIndex(module, callee) === target;
+  };
 
 /** Every object operation names a declared type of its kind. */
 function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: LoweredInstr): void {

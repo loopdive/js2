@@ -283,7 +283,8 @@ export function fusePropertyReads<
 >(
   original: M,
   lifted: M,
-  packPopulated: (module: M) => Packed<M>,
+  pack: (module: M) => Packed<M>,
+  populate: (module: Packed<M>) => Packed<M>,
   training?: PropertyReadTrainingRequest<Packed<M>>,
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
   compactRecordParentCache = false,
@@ -296,7 +297,7 @@ export function fusePropertyReads<
     return project(profileOwnDataReads(module, { ...training, fingerprint }, sites));
   };
   const prepared = preparePropertyReads(original, lifted, !!training, finalize);
-  if (prepared.kind === "complete") return finish(prepared.complete, packPopulated);
+  if (prepared.kind === "complete") return finish(prepared.complete, (module) => populate(pack(module)));
   const { slots, helper, emitted, objectTest, receiverReads, fast, getter, owners } = prepared;
   let layout: NativeReceiverSlots | undefined = prepared.layout;
   const getters = [slots.get, helper, ...(slots.probes ?? [])];
@@ -504,13 +505,13 @@ export function fusePropertyReads<
     const proven = inlineHeat && new WeakMap<NeutralInstr, InlinedGuardSite>();
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    const complete = specializeArrayReads(outlineBuiltinArms(inlined, builtinIdentity), layout, {
+    const complete = specializeArrayReads(pack(outlineBuiltinArms(inlined, builtinIdentity)), layout, {
       get: slots.get,
       fused: helper,
     });
     // Place keys after matching general operations. Populate every literal table
     // before changing the descriptor shape, including for the training fingerprint.
-    const filled = packPopulated(recorded.placeKeys?.(complete) ?? complete);
+    const filled = populate(recorded.placeKeys?.(complete) ?? complete);
     return layout && inlineHeat?.size ? liveDataKeys(filled, layout.propEntry, layout.hashedString) : filled;
   };
   const sites = profiledHelpers &&

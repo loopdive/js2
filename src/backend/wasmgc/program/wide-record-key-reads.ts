@@ -5,7 +5,6 @@ import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/e
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardLiveRecord } from "./record-table-reads.js";
-import { sameLocal } from "./operand-start.js";
 import { block, hashedKey, readBody } from "./wide-record-access.js";
 import { loadWideValue, type WideLayout } from "./wide-record-layout.js";
 import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
@@ -54,8 +53,9 @@ export function wideKeyReader(
 export const placedRead = ({ kind, index }: GeneralRead, withPlace: number): PlacedAccess => ({
   index,
   withPlace,
-  keyOf(ops, i) {
-    const [object, key, last] = [ops[i - 3], ops[i - 2], ops[i - 1]];
-    return (kind === "fused" ? last?.op === "i32.const" : sameLocal(object, last)) ? key : undefined;
+  keyOf: (code) => (row, start) => {
+    const [object, key, last] = [row - 3, row - 2, row - 1];
+    if (kind === "fused") return key >= start && code.is(last, "i32.const") ? key : undefined;
+    return object >= start && code.sameLocal(object, last) ? key : undefined;
   },
 });

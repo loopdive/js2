@@ -3,6 +3,7 @@ import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-ins
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { numericSignature } from "../../../wasm/physical/numeric-signatures.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import type { PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { TypedStorage } from "./closed-projection.js";
@@ -81,38 +82,34 @@ export function stackEffect(mod: TypedStorage, types: Types, op: LoweredInstr): 
 }
 
 /**
- * The position in `ops` where the code begins that computes the last value on the stack before the position `end`;
- * undefined where an instruction in between is none that this function knows.
+ * Where the code begins that computes the last value on the stack before `end`, of instructions from `start` on that have
+ * the effect `effectAt`; undefined where one in between is none that {@link stackEffect} knows.
  */
 export function operandStart(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  types: Types,
-  ops: readonly NeutralInstr[],
+  effectAt: (at: number) => StackEffect | undefined,
+  start: number,
   end: number,
 ): number | undefined {
   let missing = 1;
-  for (let i = end - 1; i >= 0; i--) {
-    const effect = stackEffect(mod, types, ops[i]!);
+  for (let at = end - 1; at >= start; at--) {
+    const effect = effectAt(at);
     if (!effect || effect[1] > missing) return undefined;
     missing += effect[0] - effect[1];
-    if (missing === 0) return i;
+    if (missing === 0) return at;
   }
   return undefined;
 }
 
-export const sameLocal = (a: NeutralInstr | undefined, b: NeutralInstr | undefined): boolean =>
+const sameLocal = (a: NeutralInstr | undefined, b: NeutralInstr | undefined): boolean =>
   a?.op === "local.get" && b?.op === "local.get" && a.index === b.index;
 
-/** The key of the assignment at `call` whose receiver is the object itself. */
-export type SetSites = (ops: readonly NeutralInstr[], call: number) => NeutralInstr | undefined;
-
-/** Finds the keys of the calls (object, key, value, receiver) in `mod`. */
-export function setKeys(mod: PhysicalModuleStorage<NeutralInstr>): SetSites {
+/** Finds the keys of the calls (object, key, value, receiver) in `mod` whose receiver is the object itself. */
+export function setKeys(mod: PhysicalModuleStorage<NeutralInstr>) {
   const types = indexPhysicalTypes(mod.types).entries;
-  return (ops, call) => {
+  return (ops: readonly NeutralInstr[], call: number): NeutralInstr | undefined => {
     const receiver = ops[call - 1];
     if (receiver?.op !== "local.get") return;
-    const value = operandStart(mod, types, ops, call - 1);
+    const value = operandStart((at) => stackEffect(mod, types, ops[at]!), 0, call - 1);
     if (value === undefined || !sameLocal(ops[value - 2], receiver)) return;
     // The value can give the local another object than the one on the stack.
     let written = false;
@@ -120,5 +117,24 @@ export function setKeys(mod: PhysicalModuleStorage<NeutralInstr>): SetSites {
       written ||= (op.op === "local.set" || op.op === "local.tee") && op.index === receiver.index;
     });
     return written ? undefined : ops[value - 1];
+  };
+}
+
+/** The row of the key of the call in `row`, which stands in a list that begins with the row `start`. */
+export type KeyRow = (row: number, start: number) => number | undefined;
+
+/** {@link setKeys} for code in columns. */
+export function setKeyRows(mod: PackedStorage): KeyRow {
+  const { code } = mod;
+  const types = indexPhysicalTypes(mod.types).entries;
+  return (row, start) => {
+    if (row === start || !code.is(row - 1, "local.get")) return;
+    const receiver = code.word(row - 1, 0);
+    const value = operandStart((at) => stackEffect(mod, types, code.shallow(at)), start, row - 1);
+    if (value === undefined || value - 2 < start || !code.is(value - 2, "local.get", receiver)) return;
+    const writes = (at: number) => code.is(at, "local.set", receiver) || code.is(at, "local.tee", receiver);
+    for (let at = value; at < row - 1; at++)
+      if (writes(at) || code.nestedIn(at).some((list) => code.some(list, writes))) return;
+    return value - 1;
   };
 }

@@ -43,7 +43,7 @@ const KNOWLEDGE = {
   "local.set": { marks: ["nativeInvocationResult"] },
   return: { marks: ["properTail"] },
   call: {
-    marks: ["keptByArgument"],
+    marks: ["keptByArgument", "readsBuiltin"],
     apart: ["prototypeMethod", "sharedMethodArity", "truthProfile", "callTargetProfile"],
   },
 } as const satisfies { readonly [Op in Listed["op"]]?: NeutralOperands<FieldIn<Op>> };

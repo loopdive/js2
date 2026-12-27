@@ -277,7 +277,7 @@ function directReads(
     for (const id of [guard, normalize]) mod.functions[id]!.body = [{ op: "unreachable" }];
   }
   propertyReads.registerPropertyReadSlots(mod.types, mode === "bare" ? { get, receiverLayout } : slots);
-  const result = unpackModule<NeutralModule>(propertyReads.fusePropertyReads(mod, mod, inColumns));
+  const result = unpackModule<NeutralModule>(propertyReads.fusePropertyReads(mod, mod, inColumns, (packed) => packed));
   expect(result.functions.some((fn) => fn.name === "__bind_layout")).toBe(mixed);
   expect(result.functions.some((fn) => fn.name === "__get_with_property_read_base")).toBe(mixed);
   return observedReads(inGcForm(result), get);
