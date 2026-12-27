@@ -30,7 +30,7 @@ static void report_raised(void) {
   fflush(stdout);
   write_units(stderr, mark - length, mark);
   putc('\n', stderr);
-  _exit(1);
+  system_exit(1);
 }
 
 int main(int argc, char **argv) {

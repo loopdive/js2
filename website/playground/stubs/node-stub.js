@@ -3,7 +3,10 @@
 export function execFileSync() {
   throw new Error("execFileSync() is not available in browser builds");
 }
+export function spawnSync() {
+  throw new Error("spawnSync() is not available in browser builds");
+}
 export function tmpdir() {
   return "/tmp";
 }
-export default { execFileSync, tmpdir };
+export default { execFileSync, spawnSync, tmpdir };

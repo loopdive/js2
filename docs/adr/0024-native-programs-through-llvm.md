@@ -54,6 +54,8 @@ it has about 10 MB, and `--native-webgpu` names the user's copy.
   space for each memory. LLVM leaves out a load whose value nobody uses, so such a load does not stop the program.
 - An exception is a value in a global that calls test. Leaving out all the tests saved at most 5 % in one of the programs,
   so LLVM's own unwinding, whose throws are slow, is not worth it.
+- Windows gets the functions of POSIX that the runtime uses, so that system calls exist once (#10195). Its tail calls hand
+  arguments behind the fourth over in variables, because LLVM cannot make them there otherwise.
 
 ## Alternatives rejected
 

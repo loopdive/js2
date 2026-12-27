@@ -23,8 +23,8 @@ export interface LlvmVariable {
  */
 type Linkage = "internal" | "hidden" | "weak hidden";
 
-export const defineFunction = ({ head, body }: LlvmFunction, linkage: Linkage): string =>
-  `define ${linkage} ${head} nounwind {\n${body}\n}`;
+export const defineFunction = ({ head, body }: LlvmFunction, linkage: Linkage, attributes = "nounwind"): string =>
+  `define ${linkage} ${head} ${attributes} {\n${body}\n}`;
 
 export const declareFunction = ({ head }: LlvmFunction): string => `declare hidden ${head} nounwind`;
 

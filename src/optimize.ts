@@ -16,7 +16,7 @@
  */
 
 import { inlineHintArgs } from "./inline-hints.js";
-import { buildLimits, type BuildPreference } from "./shared/contracts/build-preference.js";
+import { buildLimits, type BuildPreference, type ModuleOptimizer } from "./shared/contracts/build-preference.js";
 import {
   BINARYEN_BASE_FEATURE_FLAGS,
   BINARYEN_COMPACT_IMPORTS_DISABLE_FLAG,
@@ -151,14 +151,16 @@ const COPIED_CALLEE_OPTION = "--flexible-inline-max-function-size";
  */
 const ENLARGED_CALLER = ["--inline-max-combined-binary-size", 200_000] as const;
 
-/** What the compile options ask of Binaryen: nothing without a level or a preference, or for a quick build. */
+/** What the compile options ask of the optimizers: nothing without a level or another wish, or for a quick build. */
 export function requestedOptimization({
   prefer,
-  optimize = prefer !== undefined,
+  optimizer,
+  optimize = prefer !== undefined || optimizer !== undefined,
   target,
 }: {
   readonly optimize?: boolean | 1 | 2 | 3 | 4;
   readonly prefer?: BuildPreference;
+  readonly optimizer?: ModuleOptimizer;
   readonly target?: string;
 }): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints" | "exactTypeTests"> | undefined {
   const { optimizes, shrinks } = buildLimits(prefer);
