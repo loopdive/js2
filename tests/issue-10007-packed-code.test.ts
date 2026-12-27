@@ -170,4 +170,26 @@ describe("#10007 code in columns", () => {
     const start = code.start(list);
     expect([0, 1, 2].map((at) => code.callee(start + at))).toEqual([3, 4, undefined]);
   });
+
+  it("holds what two words cannot say once for all instructions that say the same", () => {
+    const i32 = { kind: "i32" } as const;
+    const nested = (line: number): Instr[] => [
+      { op: "if", blockType: { kind: "val", type: i32 }, then: [{ op: "nop" }], else: [], rare: "then" },
+      { op: "if", blockType: { kind: "val", type: i32 }, then: [], [SOURCE_POS]: at(line) },
+      {
+        op: "try_table",
+        blockType: { kind: "empty" },
+        catches: [{ kind: "catch", tagIdx: 1, depth: 2 }],
+        body: [{ op: "br_table", targets: [line], defaultDepth: 0 }],
+      },
+    ];
+    const body = [...nested(1), ...nested(2)];
+    const { code, list, read } = packedOnce(body);
+    expect(read()).toEqual(body);
+    expect(read()[4]![SOURCE_POS]).toEqual(at(2));
+    const parts = Array.from(body, (_, row) => code.kept(code.start(list) + row)!.instr);
+    expect(parts.slice(3)).toEqual(parts.slice(0, 3));
+    expect(parts.slice(3).every((part, row) => part === parts[row])).toBe(true);
+    expect(new Set(parts).size).toBe(3);
+  });
 });

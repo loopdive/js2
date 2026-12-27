@@ -5,7 +5,7 @@ import type { PackedCode, PackedStorage } from "./packed-code.js";
 /** Whether `body` can hold what `withoutScans` rewrites. Few functions do. */
 const mayChange = (code: PackedCode, body: number): boolean =>
   code.some(body, (row) => {
-    const instr = code.kept(row)?.instr;
+    const instr = code.part(row);
     return instr?.op === "sequence.scan" || hasRareArm(instr);
   });
 

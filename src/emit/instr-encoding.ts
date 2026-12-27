@@ -84,8 +84,10 @@ export class CodeWriter {
     for (let row = code.start(list); row < end; row++) {
       before?.(row);
       const kept = code.kept(row);
-      if (kept) encodeKept(kept.instr, (at) => this.write(kept.nested[at]!), enc);
-      else writeOperation(encodingOf(code.op[row]!), (at) => code.operand(row, at), enc);
+      if (kept) {
+        const write = (at: number) => this.write(kept.nested[at]!);
+        encodeKept(kept.instr, { write, isEmpty: (at) => code.isEmpty(kept.nested[at]!) }, enc);
+      } else writeOperation(encodingOf(code.op[row]!), (at) => code.operand(row, at), enc);
     }
   }
 }
@@ -96,27 +98,33 @@ export function encodeInstr(instr: LoweredInstr, enc: WasmEncoder): void {
   new CodeWriter(code, enc).write(code.pack([instr]));
 }
 
-/** Encodes an instruction that its row does not hold. `encodeNested` writes one of its lists. */
-function encodeKept(instr: LoweredInstr, encodeNested: (at: number) => void, enc: WasmEncoder): void {
+/** The lists of an instruction, in the order of `walkChildren`. */
+interface NestedLists {
+  write(at: number): void;
+  isEmpty(at: number): boolean;
+}
+
+/** Encodes an instruction that its row does not hold, from its fixed part. */
+function encodeKept(instr: LoweredInstr, nested: NestedLists, enc: WasmEncoder): void {
   switch (instr.op) {
     case "block":
     case "loop":
       enc.byte(OP[instr.op]);
       encodeBlockType(instr.blockType, enc);
-      encodeNested(0);
+      nested.write(0);
       enc.byte(OP.end);
       break;
     case "if": {
       if (instr.rare) enc.branchHints.push({ offset: enc.length, usually: instr.rare === "else" ? 1 : 0 });
       enc.byte(OP.if);
       encodeBlockType(instr.blockType, enc);
-      encodeNested(0);
-      const hasElse = instr.else && instr.else.length > 0;
+      nested.write(0);
+      const hasElse = instr.else && !nested.isEmpty(1);
       const needsElse = hasElse || instr.blockType.kind === "val";
       if (needsElse) {
         enc.byte(OP.else);
         if (hasElse) {
-          encodeNested(1);
+          nested.write(1);
         } else {
           // Valued if with no else — emit unreachable to satisfy validator
           enc.byte(OP.unreachable);
@@ -145,24 +153,24 @@ function encodeKept(instr: LoweredInstr, encodeNested: (at: number) => void, enc
             break;
         }
       }
-      encodeNested(0);
+      nested.write(0);
       enc.byte(OP.end);
       break;
     }
     case "try": {
       enc.byte(OP.try);
       encodeBlockType(instr.blockType, enc);
-      encodeNested(0);
+      nested.write(0);
       // Encode catch clauses (catch $tag)
       for (const [at, { tagIdx }] of instr.catches.entries()) {
         enc.byte(OP.catch);
         writeTag(tagIdx, enc);
-        encodeNested(1 + at);
+        nested.write(1 + at);
       }
       // Encode catch_all clause
       if (instr.catchAll) {
         enc.byte(OP.catch_all);
-        encodeNested(1 + instr.catches.length);
+        nested.write(1 + instr.catches.length);
       }
       enc.byte(OP.end);
       break;

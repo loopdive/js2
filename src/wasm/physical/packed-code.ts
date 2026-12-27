@@ -8,7 +8,7 @@
 // `code-columns.ts` only describes object operations that stay instruction objects, for the passes before. This is the
 // code itself: it takes over those passes one by one, from the last to the first (#9963).
 
-import { claimWords, withRoomFor, withRows } from "../../shared/contracts/word-memory.js";
+import { claimWords, NO_WORDS, withRoomFor, withRows } from "../../shared/contracts/word-memory.js";
 import { isStructured, type OperandKind, operandsOf } from "../model/instruction-operands.js";
 import { nests, replaceChildren, walkChildren } from "../model/instruction-walk.js";
 import { type Instr, SOURCE_POS, type SourcePos } from "../model/instructions.js";
@@ -16,13 +16,18 @@ import type { WasmFunction } from "../model/module-records.js";
 import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.js";
 import { isVaried, neutralOperandsOf } from "../model/neutral-operands.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
+import { FixedParts } from "./fixed-parts.js";
 import { GC_FORMS, gcInstruction } from "./neutral-to-gc.js";
 import { opName, opNumber } from "./operation-numbers.js";
 
-/** The number of an instruction that its row does not hold: `first` is its place in `kept`. */
+/**
+ * The number of an instruction that its two words do not hold: `first` is the number of its fixed part, `second` the
+ * place in `#nested` of how many lists it has and of their numbers.
+ */
 const KEPT = -1;
 
-const NO_LISTS: readonly number[] = [];
+/** Stands for a place in `#nested`. */
+const NO_NESTED = -1;
 const CALL = opNumber("call");
 
 /** Whether rows name object operations as such, or as the GC instructions that they are for WasmGC. */
@@ -103,12 +108,14 @@ export class PackedCode {
   /** The operands, or both halves of the only one. */
   first: Int32Array;
   second: Int32Array;
-  #kept: LoweredInstr[] = [];
+  #parts = new FixedParts();
   /** Per list, its first row and the row behind its last. */
-  #start: number[] = [];
-  #end: number[] = [];
-  #nested: number[][] = [];
-  readonly #lists = new Map<readonly LoweredInstr[], number>();
+  #start: Int32Array;
+  #end: Int32Array;
+  #lists = 0;
+  #nested: Int32Array;
+  #nestedWords = 0;
+  readonly #listOf = new Map<readonly LoweredInstr[], number>();
   readonly #positions: (SourcePos | undefined)[] | undefined;
   #rows = 0;
   #form: CodeForm;
@@ -120,20 +127,22 @@ export class PackedCode {
     this.#shapes = SHAPES[form];
     this.#positions = keepsPositions ? [] : undefined;
     [this.op, this.first, this.second] = [claimWords(room), claimWords(room), claimWords(room)];
+    [this.#start, this.#end, this.#nested] = [claimWords(room), claimWords(room), claimWords(room)];
   }
 
   /** The same code without its positions, to change apart from this one. */
   copy(): PackedCode {
     const copy = new PackedCode(false, this.#form, 0);
     [copy.op, copy.first, copy.second] = withRows([this.op, this.first, this.second], this.op.length);
-    [copy.#start, copy.#end] = [[...this.#start], [...this.#end]];
-    [copy.#kept, copy.#nested] = [[...this.#kept], [...this.#nested]];
-    copy.#rows = this.#rows;
+    [copy.#start, copy.#end] = withRows([this.#start, this.#end], this.#start.length);
+    [copy.#nested] = withRows([this.#nested], this.#nested.length);
+    [copy.#rows, copy.#lists, copy.#nestedWords] = [this.#rows, this.#lists, this.#nestedWords];
+    copy.#parts = this.#parts;
     return copy;
   }
 
   get lists(): number {
-    return this.#start.length;
+    return this.#lists;
   }
   start(list: number): number {
     return this.#start[list]!;
@@ -142,16 +151,25 @@ export class PackedCode {
     return this.#end[list]!;
   }
 
-  /** The instruction of a row that the columns do not hold, with the lists nested in it, in the order of `walkChildren`. */
-  kept(row: number): { readonly instr: LoweredInstr; readonly nested: readonly number[] } | undefined {
-    if (this.op[row] !== KEPT) return undefined;
-    return { instr: this.#kept[this.first[row]!]!, nested: this.#nested[this.first[row]!]! };
+  /** The fixed part of an instruction that its row does not hold: the instruction with empty lists. */
+  part(row: number): LoweredInstr | undefined {
+    return this.op[row] === KEPT ? this.#parts.at(this.first[row]!) : undefined;
+  }
+  /** The {@link part} of a row with the lists nested in it, in the order of `walkChildren`. */
+  kept(row: number): { readonly instr: LoweredInstr; readonly nested: Int32Array } | undefined {
+    const instr = this.part(row);
+    if (!instr) return undefined;
+    const place = this.second[row]!;
+    return { instr, nested: this.#nested.subarray(place + 1, place + 1 + this.#nested[place]!) };
+  }
+  isEmpty(list: number): boolean {
+    return this.start(list) === this.end(list);
   }
 
   /** The function that a `call` names. */
   callee(row: number): number | undefined {
     if (this.op[row] === CALL) return this.first[row];
-    const kept = this.op[row] === KEPT ? this.#kept[this.first[row]!]! : undefined;
+    const kept = this.part(row);
     return kept?.op === "call" ? kept.funcIdx : undefined;
   }
 
@@ -161,14 +179,13 @@ export class PackedCode {
 
   /** The list of `body`. A buffer that several instructions share is there once. */
   pack(body: readonly LoweredInstr[]): number {
-    const known = this.#lists.get(body);
+    const known = this.#listOf.get(body);
     if (known !== undefined) {
       if (this.#end[known]! < 0) throw new Error("Codegen error: cyclic instruction-array graph cannot be emitted");
       return known;
     }
-    const list = this.#start.push(this.#rows) - 1;
-    this.#end.push(-1);
-    this.#lists.set(body, list);
+    const list = this.#addList(this.#rows, -1);
+    this.#listOf.set(body, list);
     const start = this.#claimRows(body.length);
     for (let at = 0; at < body.length; at++) this.#write(start + at, body[at]!);
     this.#end[list] = start + body.length;
@@ -195,12 +212,12 @@ export class PackedCode {
       const end = waiting.pop()!;
       let row = waiting.pop()!;
       while (row < end) {
-        const nested = this.op[row] === KEPT ? this.#nested[this.first[row]!]! : NO_LISTS;
+        const nested = this.op[row] === KEPT ? this.second[row]! : NO_NESTED;
         if (test(row++)) return true;
-        if (!nested.length) continue;
+        if (nested === NO_NESTED || !this.#nested[nested]) continue;
         waiting.push(row, end);
-        for (let at = nested.length - 1; at >= 0; at--) {
-          const inner = nested[at]!;
+        for (let at = nested + this.#nested[nested]!; at > nested; at--) {
+          const inner = this.#nested[at]!;
           if (seen.has(inner)) continue;
           seen.add(inner);
           waiting.push(this.start(inner), this.end(inner));
@@ -215,7 +232,7 @@ export class PackedCode {
   innerFirst(root: number, found: Set<number> = new Set()): Set<number> {
     if (found.has(root)) return found;
     for (let row = this.end(root) - 1; row >= this.start(root); row--) {
-      const nested = this.kept(row)?.nested ?? NO_LISTS;
+      const nested = this.kept(row)?.nested ?? NO_WORDS;
       for (let at = nested.length - 1; at >= 0; at--) this.innerFirst(nested[at]!, found);
     }
     return found.add(root);
@@ -230,11 +247,18 @@ export class PackedCode {
       isKept[list] = 1;
       const end = this.end(list);
       for (let row = this.start(list); row < end; row++)
-        if (this.op[row] === KEPT) waiting.push(...this.#nested[this.first[row]!]!);
+        for (const inner of this.kept(row)?.nested ?? NO_WORDS) waiting.push(inner);
     }
     for (let list = 0; list < this.lists; list++) if (!isKept[list]) this.#end[list] = this.start(list);
     // Another body that is packed later starts from its own instructions.
-    this.#lists.clear();
+    this.#listOf.clear();
+  }
+
+  #addList(start: number, end: number): number {
+    const list = this.#lists++;
+    [this.#start, this.#end] = withRoomFor([this.#start, this.#end], this.#lists);
+    [this.#start[list], this.#end[list]] = [start, end];
+    return list;
   }
 
   #claimRows(count: number): number {
@@ -258,13 +282,18 @@ export class PackedCode {
     const kept = form === "neutral" ? written : gcInstruction(written);
     const nested: number[] = [];
     walkChildren(kept, (child) => void nested.push(this.pack(child)));
-    this.#keep(row, kept, nested);
+    this.#keep(row, this.#parts.numberOf(kept), nested);
   }
 
-  #keep(row: number, instr: LoweredInstr, nested: number[]): void {
+  #keep(row: number, part: number, nested: ArrayLike<number>): void {
     this.op[row] = KEPT;
-    this.first[row] = this.#kept.push(instr) - 1;
-    this.#nested.push(nested);
+    this.first[row] = part;
+    const place = this.#nestedWords;
+    this.#nestedWords += 1 + nested.length;
+    [this.#nested] = withRoomFor([this.#nested], this.#nestedWords);
+    this.#nested[place] = nested.length;
+    this.#nested.set(nested, place + 1);
+    this.second[row] = place;
   }
 
   /**
@@ -346,19 +375,16 @@ export class PackedCode {
     if (known !== undefined) return known;
     const [from, to] = [this.start(list), this.end(list)];
     const start = this.#claimRows(to - from);
-    const copy = this.#start.push(start) - 1;
-    this.#end.push(start + to - from);
+    const copy = this.#addList(start, start + to - from);
     copies.set(list, copy);
     for (let row = from; row < to; row++) {
       const at = start + row - from;
       this.#copyRow(row, at);
       const kept = this.kept(row);
-      if (kept)
-        this.#keep(
-          at,
-          kept.instr,
-          kept.nested.map((inner) => this.copyOf(inner, copies)),
-        );
+      if (!kept) continue;
+      // Copying a nested list can move the columns.
+      const nested = Array.from(kept.nested, (inner) => this.copyOf(inner, copies));
+      this.#keep(at, this.first[row]!, nested);
     }
     return copy;
   }
@@ -370,7 +396,7 @@ export class PackedCode {
     const others = new Map<number, LoweredInstr>();
     for (let list = 0; list < this.lists; list++)
       for (let row = this.start(list); row < this.end(list); row++) {
-        const kept = this.kept(row)?.instr;
+        const kept = this.part(row);
         if (kept) {
           if (!isStructured(kept.op)) others.set(row, kept);
           continue;
