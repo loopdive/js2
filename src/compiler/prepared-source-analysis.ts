@@ -44,7 +44,7 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}): AnalyzeOpti
     },
     // (#9554) What a value of a JavaScript file is does not come from TypeScript's inference. Like that, the flow takes
     // the built-ins for unchanged, also where another module could change them.
-    findTypes: (source, checker, entry) => foundTypes(flowOver(source, checker, entry)),
+    findTypes: (source, checker, entry) => foundTypes(flowOver(source, checker, entry), checker),
     // (#9018) So a program with a wrong type does what its JavaScript does.
     typesAreHints: true,
     // (#8467) A standalone realm has no host's globals, so its program's checker sees none.

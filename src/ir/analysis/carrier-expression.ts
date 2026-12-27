@@ -165,6 +165,13 @@ export function yieldsRight(e: ts.Expression): e is ts.BinaryExpression {
   return op === ts.SyntaxKind.CommaToken || op === ts.SyntaxKind.EqualsToken;
 }
 
+/** The operands that `node` hands on as its value, adds up, or chooses between; none for any other expression. */
+export function handedOnOperands(node: ts.Expression): readonly ts.Expression[] {
+  if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse];
+  if (yieldsRight(node)) return [node.right];
+  return yieldsOperandOrSum(node) ? [node.left, node.right] : [];
+}
+
 /** The expressions one of which gives `value`, under its operators that pass an operand on; else `value` itself. */
 export function answeringOperands(value: ts.Expression): readonly ts.Expression[] {
   const node = skipOuterExpressions(value);
