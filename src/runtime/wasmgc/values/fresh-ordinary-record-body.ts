@@ -10,7 +10,7 @@ import {
 import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, PLAIN_MARKS } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 import { blockLoop, i32Const as num, ifEmpty, increment, localGet as get, localSet as set } from "./emit-idioms.js";
 
@@ -41,7 +41,7 @@ export function guardOrdinaryObject(
   d: Pick<Lookup, "objectType" | "stringWrapperType">,
   receiver: number,
   fail: NeutralInstr = failIf,
-  allowed: number = flags.nullPrototype,
+  allowed: number = PLAIN_MARKS,
 ): NeutralInstr[] {
   return [
     ...(d.stringWrapperType === undefined
@@ -60,8 +60,6 @@ interface ParentWalk {
   readonly fail: (depth: number) => NeutralInstr;
   /** Another test, an i32, for the object at the end of the chain than its mark. */
   readonly endsAt?: readonly NeutralInstr[];
-  /** Flags a parent may have ({@link guardOrdinaryObject}). */
-  readonly allowed?: number;
   /** Runs for each parent, which is in `cursor` then, two blocks deep. */
   readonly body: readonly NeutralInstr[];
 }
@@ -70,7 +68,7 @@ interface ParentWalk {
 export function eachOrdinaryParent(
   d: Pick<Lookup, "objectType" | "stringWrapperType">,
   { cursor, next }: { readonly cursor: number; readonly next: number },
-  { fail, endsAt, allowed, body }: ParentWalk,
+  { fail, endsAt, body }: ParentWalk,
 ): NeutralInstr {
   return blockLoop<NeutralInstr>([
     ...field(d, cursor, OBJECT_FIELD.proto),
@@ -87,7 +85,7 @@ export function eachOrdinaryParent(
     ]),
     get(next),
     set(cursor),
-    ...guardOrdinaryObject(d, cursor, fail(2), allowed),
+    ...guardOrdinaryObject(d, cursor, fail(2)),
     ...body,
     { op: "br", depth: 0 },
   ]);
@@ -222,7 +220,7 @@ export function buildFreshOrdinaryRecordDefinition(
       { op: "value.to_object" },
       { op: "object.as", type: d.objectType },
       set(object),
-      ...guardOrdinaryObject(d, object),
+      ...guardOrdinaryObject(d, object, failIf, flags.nullPrototype),
       ...field(d, object, OBJECT_FIELD.count),
       ...field(d, object, OBJECT_FIELD.tombstones),
       { op: "i32.or" },

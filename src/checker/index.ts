@@ -19,7 +19,9 @@ import { withDeclaredTypes } from "./declared-types.js";
 import { nodePartOf } from "./node-library.js";
 import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
+import { lazily } from "../shared/lazily.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
+import { boundNames } from "./binder-names.js";
 import { type FindTypes, flowChecker } from "./flow-checker.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { withoutTypeHints } from "./type-hints.js";
@@ -1113,8 +1115,10 @@ export interface MultiTypedAST {
   sourceFiles: ts.SourceFile[];
   /** The entry source file */
   entryFile: ts.SourceFile;
-  checker: ts.TypeChecker;
-  program: ts.Program;
+  /** What the names mean. It knows no proven type, so it is there before the program is analyzed for them. */
+  readonly names: ts.TypeChecker;
+  readonly checker: ts.TypeChecker;
+  readonly program: ts.Program;
   diagnostics: ts.Diagnostic[];
   syntacticDiagnostics: readonly ts.Diagnostic[];
   /** (#8930) Where the source uses a fixed-width number type that cannot be given to it. */
@@ -1257,13 +1261,28 @@ export function analyzeMultiSource(
         ?.resolvedFileName,
   );
 
-  const proven = analyzeOptions?.provenTypes?.(program, userSourceFiles, entrySourceFile) ?? [];
-  const declared = withDeclaredTypes(program, compilerHost, proven);
+  // The proof is a large part of an analysis, and one that only chooses the texts to compile never asks for it.
+  const declared = lazily(() =>
+    withDeclaredTypes(
+      program,
+      compilerHost,
+      analyzeOptions?.provenTypes?.(program, userSourceFiles, entrySourceFile) ?? [],
+    ),
+  );
+  const names = lazily(() => boundNames(program));
+  const checker = lazily(() => flowChecker(declared(), entrySourceFile, analyzeOptions?.findTypes));
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,
-    checker: flowChecker(declared, entrySourceFile, analyzeOptions?.findTypes),
-    program: declared,
+    get names() {
+      return names();
+    },
+    get checker() {
+      return checker();
+    },
+    get program() {
+      return declared();
+    },
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
     fixedWidthRefusals,
