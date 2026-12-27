@@ -408,41 +408,45 @@ test("one full_run dispatch runs what the daily schedule runs (#7551)", async ()
   );
   assert.match(workflow, /\n {6}full_run:\n {8}description:/);
 });
-test("one dispatch measures the whole corpus on WasmGC and in linear memory, each as its own measurement (#9668)", async () => {
+test("one dispatch measures the whole corpus on WasmGC, in linear memory and natively, each as its own measurement (#9668, #9904)", async () => {
   const dispatch = { COMPILER_PATH: "ir", LINEAR_MEMORY: "true", QUEUE_RUN: "42", QUEUE_INPUTS: "true" };
   const { selected, outputs } = await planMeasurement("workflow_dispatch", 1, { ...dispatch, MEASUREMENT: "true" });
   const cell = { compilerPath: "ir", scope: "full", edition: "", chunks: 256 };
   assert.deepEqual(selected.cells, [
     { ...cell, target: "standalone" },
     { ...cell, target: "linear" },
+    { ...cell, target: "native" },
   ]);
   // The queue measures WasmGC only, so none of its rows are reused.
   assert.deepEqual([outputs.linear, outputs.reuse_run, outputs.max_parallel], ["1", "", "100"]);
-  assert.deepEqual(artifacts(outputs), [IR_ARTIFACTS.full, IR_ARTIFACTS.linear]);
-  const [wasmgc, linear] = JSON.parse(outputs.lanes);
+  assert.deepEqual(artifacts(outputs), [IR_ARTIFACTS.full, IR_ARTIFACTS.linear, IR_ARTIFACTS.native]);
   // The site looks for the one job with the bare name.
-  assert.equal(wasmgc.suffix, "");
-  assert.notEqual(linear.suffix, "");
+  const suffixes = JSON.parse(outputs.lanes).map(({ suffix }) => suffix);
+  assert.equal(suffixes[0], "");
+  assert.equal(new Set(suffixes).size, 3);
   await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true" }), /daily run/);
   // No other run measures it.
   for (const event of ["schedule", "merge_group", "push"])
     assert.equal((await planMeasurement(event, 1, { LINEAR_MEMORY: "true" })).outputs.linear, "");
 });
-test("a shard uploads the rows of both lanes, and each merge job reads its own (#9668)", async () => {
+test("a shard uploads the rows of all lanes, and each merge job reads its own (#9668)", async () => {
   const { outputs } = await planMeasurement("workflow_dispatch", 1, {
     MEASUREMENT: "true",
     COMPILER_PATH: "ir",
     LINEAR_MEMORY: "true",
   });
-  const [wasmgc, linear] = JSON.parse(outputs.lanes);
+  const [wasmgc, ...others] = JSON.parse(outputs.lanes);
   assert.match(workflow, new RegExp(`result_prefix: ${wasmgc.results}\n`));
-  // tests/test262-shared.ts names the second lane's files.
-  assert.equal(linear.results, `${wasmgc.results}-linear`);
-  assert.match(workflow, /TEST262_BESIDE_LINEAR: \$\{\{ needs\.compiler-path-measurement-plan\.outputs\.linear \}\}/);
+  for (const { target, results } of others) {
+    // tests/test262-shared.ts names these lanes' files.
+    assert.equal(results, `${wasmgc.results}-${target}`);
+    const switched = `TEST262_BESIDE_${target.toUpperCase()}: \${{ needs.compiler-path-measurement-plan.outputs.linear }}`;
+    assert.ok(workflow.includes(switched), switched);
+    // The first prefix with `-results-` behind it does not match their files.
+    assert.ok(!`${results}-results-`.startsWith(`${wasmgc.results}-results-`));
+  }
   const uploads = workflow.split("${{ matrix.target.result_prefix }}*-results-${{ env.RUN_TIMESTAMP }}").length - 1;
   assert.equal(uploads, 4);
-  // The first prefix with `-results-` behind it does not match the second lane's files.
-  assert.ok(!`${linear.results}-results-`.startsWith(`${wasmgc.results}-results-`));
 });
 test("a queue check measures what the queue does, and nothing else asks for it (#9498)", async () => {
   const check = {
@@ -748,6 +752,7 @@ function retrieveMeasurements(artifacts, report = allCompileErrors, options = {}
               [IR_ARTIFACTS.full]: artifacts,
               [IR_ARTIFACTS.edition]: options.editionArtifacts,
               [IR_ARTIFACTS.linear]: options.linearArtifacts,
+              [IR_ARTIFACTS.native]: options.nativeArtifacts,
             }[new URLSearchParams(query).get("name")] ?? [],
         });
       if (path.endsWith("/jobs")) {
@@ -865,26 +870,27 @@ test("Pages publishes the latest IR editions and rebuilds their history across r
   );
   assert.ok(history.runs.every((run) => run.runId === "42" && run.sourceSha === "source"));
 });
-test("Pages publishes the linear measurement under its own directory, apart from WasmGC (#9211)", () => {
-  const lane = "benchmarks/results/ir/linear";
-  const linear = { ...allCompileErrors, mode: { target: "linear" } };
-  const options = {
-    linearArtifacts: [mainArtifact(500)],
-    editionFiles: () => ({ "test262-standalone-editions.json": { editions: rawEditions } }),
-  };
-  const { files } = retrieveMeasurements([], linear, options);
-  const published = (file) => JSON.parse(files.get(`${lane}/${file}`));
-  assert.equal(published("test262-standalone-ir-status.json").state, "measured");
-  assert.equal(published("test262-standalone-ir-report.json").mode.target, "linear");
-  assert.deepEqual(published("test262-standalone-editions.json").editions, rawEditions);
-  assert.equal(published("runs/standalone-index.json").runs.length, 1);
-  assert.ok(!files.has("benchmarks/results/test262-standalone-ir-report.json"));
-  // A WasmGC report under the linear name is no linear figure, and does not fail the deploy.
-  const swapped = retrieveMeasurements([], allCompileErrors, options);
-  assert.match(swapped.warnings[0], /does not match its actual source run/);
-  assert.equal(JSON.parse(swapped.files.get(`${lane}/test262-standalone-ir-status.json`)).state, "unavailable");
-  assert.ok(!swapped.files.has(`${lane}/test262-standalone-ir-report.json`));
-});
+for (const target of ["linear", "native"])
+  test(`Pages publishes the ${target} measurement under its own directory, apart from WasmGC (#9211, #9904)`, () => {
+    const lane = `benchmarks/results/ir/${target}`;
+    const measured = { ...allCompileErrors, mode: { target } };
+    const options = {
+      [`${target}Artifacts`]: [mainArtifact(500)],
+      editionFiles: () => ({ "test262-standalone-editions.json": { editions: rawEditions } }),
+    };
+    const { files } = retrieveMeasurements([], measured, options);
+    const published = (file) => JSON.parse(files.get(`${lane}/${file}`));
+    assert.equal(published("test262-standalone-ir-status.json").state, "measured");
+    assert.equal(published("test262-standalone-ir-report.json").mode.target, target);
+    assert.deepEqual(published("test262-standalone-editions.json").editions, rawEditions);
+    assert.equal(published("runs/standalone-index.json").runs.length, 1);
+    assert.ok(!files.has("benchmarks/results/test262-standalone-ir-report.json"));
+    // A WasmGC report under the other name is no figure of that target, and does not fail the deploy.
+    const swapped = retrieveMeasurements([], allCompileErrors, options);
+    assert.match(swapped.warnings[0], /does not match its actual source run/);
+    assert.equal(JSON.parse(swapped.files.get(`${lane}/test262-standalone-ir-status.json`)).state, "unavailable");
+    assert.ok(!swapped.files.has(`${lane}/test262-standalone-ir-report.json`));
+  });
 test("artifacts of which none is published leave a warning, not only an unmeasured page (#9507)", () => {
   const { files, warnings } = retrieveMeasurements([], allCompileErrors, {
     linearArtifacts: [mainArtifact(500), mainArtifact(501)],
@@ -896,11 +902,18 @@ test("artifacts of which none is published leave a warning, not only an unmeasur
     "unavailable",
   );
 });
-test("linear files deploy only under the linear identity (#9211)", () => {
-  const linear = { ...standalone, mode: { target: "linear" } };
-  check({ "ir/linear/test262-standalone-ir-report.json": linear, "ir/linear/test262-file-editions.json": linear });
-  check({ "ir/linear/test262-standalone-ir-report.json": standalone }, true);
-  check({ "test262-standalone-ir-report.json": linear }, true);
+test("linear and native files deploy only under their own identity (#9211, #9904)", () => {
+  for (const target of ["linear", "native"]) {
+    const own = { ...standalone, mode: { target } };
+    check({
+      [`ir/${target}/test262-standalone-ir-report.json`]: own,
+      [`ir/${target}/test262-file-editions.json`]: own,
+    });
+    check({ [`ir/${target}/test262-standalone-ir-report.json`]: standalone }, true);
+    check({ "test262-standalone-ir-report.json": own }, true);
+  }
+  const native = { ...standalone, mode: { target: "native" } };
+  check({ "ir/linear/test262-standalone-ir-report.json": native }, true);
 });
 test("Pages keeps one IR measurement per day, the newest", () => {
   const dated = (id, created_at) => ({ ...mainArtifact(id), created_at });

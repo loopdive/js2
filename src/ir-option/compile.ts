@@ -6,7 +6,7 @@
  * read what the exports take and return, and the value bridge (`value-bridge-handles.ts`) carries everything else.
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
-import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
@@ -16,7 +16,6 @@ import {
   linearResult,
   requiredPreparedPerformanceReport,
   requiredPreparedUnsupportedCode,
-  type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
@@ -38,7 +37,7 @@ import { startsWithMain } from "./command-main.js";
 import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { getApproxSourceLocation } from "../compiler/validation.js";
-import { compileOnStoredImage, imageFor } from "./on-stored-image.js";
+import { compileOnStoredImage, imageFor, type OnImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
@@ -63,6 +62,21 @@ const withoutRoot = (name: string): string => name.replace(/^(?:\.{0,2}\/)+/, ""
 function placeIn(source: ts.SourceFile, position: number) {
   const { line, character } = source.getLineAndCharacterOfPosition(position);
   return { line: line + 1, column: character + 1, file: source.fileName };
+}
+
+/** The checker indexes sources by normalized path. Never let a later spelling replace an earlier file. */
+function duplicateSource(files: IrPathProgram["files"]): string | undefined {
+  const seen = new Map<string, string>();
+  for (const name of Object.keys(files)) {
+    const key = normalizeMultiFileName(name);
+    const prior = seen.get(key);
+    if (prior !== undefined) {
+      const [a, b] = [prior, name].sort();
+      return `The input paths '${a}' and '${b}' refer to the same module.`;
+    }
+    seen.set(key, name);
+  }
+  return undefined;
 }
 
 /** What the caller asked for and this path does not have. */
@@ -344,6 +358,8 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
     isForNode: options.platform === "node",
     provided: isCommand ? providedModule : undefined,
   });
+  const duplicate = duplicateSource(program.files);
+  if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
@@ -389,11 +405,12 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
   const entry = hasBridgeEntry
     ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
     : javaScript.entry;
-  if (hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand)
-    javaScript.files[entry] += JOBS_EXPORTS;
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, and has no library beside it.
-  const { freezeBuiltIns = false, guardKeys = false, hideTime = false } = options;
-  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime;
+  const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, and
+  // leaves a program neither the host's strings nor a source map.
+  const { freezeBuiltIns = false, guardKeys = false, hideTime = false, jsStringBuiltins = false } = options;
+  const isOther =
+    library !== undefined || freezeBuiltIns || guardKeys || hideTime || jsStringBuiltins || !!options.sourceMap;
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const image = isOther || usesHost ? undefined : imageFor(ast);
   const diagnostics = [
@@ -420,6 +437,7 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
     lone: isLoneText(program),
     joinSources: python.joinSources,
     hasBridgeEntry,
+    exportsJobs,
     library,
     image,
     undefine,
@@ -441,9 +459,13 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if ("success" in plan) return plan;
   const { javaScript, entry, undefine } = plan;
   const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
-  const compileWith = (libraryImages: Test262CompileOptions["libraryImages"]) =>
+  const compileWith = ({ files, waits, ...onImage }: OnImage) =>
     compileMulti(
-      javaScript.files,
+      {
+        ...javaScript.files,
+        ...files,
+        [entry]: javaScript.files[entry]! + (plan.exportsJobs || waits ? JOBS_EXPORTS : ""),
+      },
       entry,
       {
         allowJs: true,
@@ -456,10 +478,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
         hostServices: true,
-        libraryImages,
         realmLibraries: plan.library && [plan.library],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
         besideLinear: options.besideLinear && !plan.hasBridgeEntry,
+        ...onImage,
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );

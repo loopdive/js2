@@ -273,15 +273,15 @@ function runRetrySerial<T>(fn: () => Promise<T>): Promise<T> {
 
 // ── Lanes ───────────────────────────────────────────────────────────
 
-/** One target of the run: its rows, and its own budget of repeated tests. */
-function createLane(target: Test262CompileTarget | undefined, prefix: string) {
+/** One target of the run: its rows, and its own budget of repeated tests. (#9904) A native program is linear memory's. */
+function createLane(target: Test262CompileTarget | undefined, prefix: string, asNative = false) {
   const recorder = createTest262Recorder({
     target: target === "gc" ? undefined : target,
     compilerPath: TEST262_COMPILER_PATH,
     oracleLane: ORACLE_LANE,
     prefix,
   });
-  return { target, recorder, retriesUsed: 0, poisonRetriesUsed: 0 };
+  return { target, asNative, recorder, retriesUsed: 0, poisonRetriesUsed: 0 };
 }
 type Lane = ReturnType<typeof createLane>;
 
@@ -291,9 +291,13 @@ const RESULT_PREFIX =
 const BESIDE_LINEAR = process.env.TEST262_BESIDE_LINEAR === "1";
 if (BESIDE_LINEAR && !(REQUIRED_PREPARED && TEST262_TARGET === "standalone"))
   throw new Error("TEST262_BESIDE_LINEAR needs TEST262_COMPILER_PATH=ir and TEST262_TARGET=standalone");
+/** (#9904) Whether it measures the programs for linear memory as native programs too. */
+const BESIDE_NATIVE = process.env.TEST262_BESIDE_NATIVE === "1";
+if (BESIDE_NATIVE && !BESIDE_LINEAR) throw new Error("TEST262_BESIDE_NATIVE needs TEST262_BESIDE_LINEAR=1");
 const LANES: readonly Lane[] = [
   createLane(TEST262_TARGET, RESULT_PREFIX),
   ...(BESIDE_LINEAR ? [createLane("linear", `${RESULT_PREFIX}-linear`)] : []),
+  ...(BESIDE_NATIVE ? [createLane("linear", `${RESULT_PREFIX}-native`, true)] : []),
 ];
 
 const combinedWorkerMetadata = new WeakMap<object, RecordMetadata>();
@@ -386,19 +390,20 @@ function assignBalancedChunk(tests: Test262ChunkTest[], chunkIndex: number, tota
   return bins[chunkIndex]!;
 }
 
-type WorkerOptions = Omit<NonNullable<Parameters<CompilerPool["runTest"]>[1]>, "target">;
+type WorkerOptions = Omit<NonNullable<Parameters<CompilerPool["runTest"]>[1]>, "target" | "asNative">;
 
 /**
- * (#9668) The programs of one test in a run that measures linear memory too. Both lanes ask for the same ones, by their
- * label; the first to ask starts a program for both, and the other finds its result here.
+ * (#9668) The programs of one test in a run that measures linear memory too. All lanes ask for the same ones, by their
+ * label; the first to ask starts a program for all, and the others find their results here.
  */
 class SharedPrograms {
   readonly #started = new Map<string, ReturnType<CompilerPool["runTestBesideLinear"]>>();
 
-  run({ target }: Lane, source: string, opts: WorkerOptions, timeoutMs: number): Promise<TestResult> {
+  run({ target, asNative }: Lane, source: string, opts: WorkerOptions, timeoutMs: number): Promise<TestResult> {
     const key = `${opts.label} ${opts.preparedSelfChecks}`;
-    const results = this.#started.get(key) ?? pool!.runTestBesideLinear(source, opts, timeoutMs);
+    const results = this.#started.get(key) ?? pool!.runTestBesideLinear(source, opts, timeoutMs, BESIDE_NATIVE);
     this.#started.set(key, results);
+    if (asNative) return results.native!;
     return target === "linear" ? results.linear : results.standalone;
   }
 }
@@ -685,7 +690,11 @@ async function runTest262File({
       const job = { ...opts, preparedSelfChecks };
       return shared
         ? shared.run(lane, jobSource, job, limitMs)
-        : pool!.runTest(jobSource, { ...job, target: lane.target === "gc" ? undefined : lane.target }, limitMs);
+        : pool!.runTest(
+            jobSource,
+            { ...job, target: lane.target === "gc" ? undefined : lane.target, asNative: lane.asNative },
+            limitMs,
+          );
     };
     const result = REQUIRED_PREPARED
       ? await runWithPreparedSelfCheckSample(relPath, timeoutMs, run)
@@ -1116,7 +1125,7 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
     callbacksSettled: 0,
     shardCompletionPath: getTest262ShardCompletionPath(lane.recorder.path, chunkIndex, totalChunks),
   }));
-  /** Both lanes run to their end, whatever the verdict of the other is. */
+  /** Every lane runs to its end, whatever the verdicts of the others are. */
   const runOnLanes = async (test: Test262ChunkTest) => {
     const programs = BESIDE_LINEAR ? new SharedPrograms() : undefined;
     const verdicts = await Promise.allSettled(
@@ -1196,7 +1205,7 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
 
       for (const [index, { lane, exclusions, shardCompletionPath }] of runs.entries()) {
         const { recorder, retriesUsed, poisonRetriesUsed } = lane;
-        const target = lane.target ?? "gc";
+        const target = lane.asNative ? "native" : (lane.target ?? "gc");
         recorder.logSummary(`${chunkIndex + 1}/${totalChunks} (${target})`);
         if (retriesUsed > 0)
           console.log(`Compile-timeout retries (#1589): ${retriesUsed}/${MAX_RETRIES_PER_SHARD} used`);

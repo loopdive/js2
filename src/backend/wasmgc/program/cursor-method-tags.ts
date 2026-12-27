@@ -32,7 +32,7 @@ const reject = (o: NeutralInstr | undefined) => o?.op === "br_if" && o.depth ===
 
 // Every native initializer writes the mutable closure bag. No caller may reuse an existing closure as the first
 // argument. Inspect the complete straight-line suffix. An initializer with a sixth operand takes a text: the method's
-// identity or (#8327) the function's source, a literal, which a call builds if it is long.
+// identity or (#8327) the function's source, a literal, which a call builds if it is long, or (#9902) null.
 function fresh(ops: NeutralInstr[], i: number, takesText: boolean) {
   const name = i - (takesText ? 5 : 4);
   if (
@@ -40,7 +40,7 @@ function fresh(ops: NeutralInstr[], i: number, takesText: boolean) {
     ops[name + 1]?.op !== "f64.const" ||
     ops[name + 2]?.op !== "i32.const" ||
     ops[name + 3]?.op !== "i32.const" ||
-    (takesText && !["global.get", "call"].includes(ops[name + 4]!.op))
+    (takesText && !["global.get", "call", "value.null", "object.null"].includes(ops[name + 4]!.op))
   )
     return;
   const last = ops[name - 1],

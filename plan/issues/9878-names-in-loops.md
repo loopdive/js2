@@ -87,3 +87,9 @@ An agent with fresh context found five mistakes in the first version and a slow 
 the loop's body was one per turn, a function made in a turn found that turn's name in a `var` of the loop, and all indexes
 of a text counted as one object. Two were wrong in the analysis alone: `Object.keys(o)[i]` (taken out) and a replaced
 array iterator. Two hundred calls of a helper with 200 names took 22 s and take 0.2 s now. All have tests.
+
+## After the merge
+
+`tests/issue-8948-struct-claims.test.ts` compares a run of a program with what the analysis states for each context. It took
+every context for a call, so two of its cases failed on main. `tests/helpers/sealed-claims.ts` now also finds the turn of a
+loop that code runs in, and checks it against what is stated for the call around the loop.

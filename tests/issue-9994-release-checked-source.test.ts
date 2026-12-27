@@ -2,6 +2,11 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as compiler from "../src/compiler.js";
+import { FILES_ON_IMAGE, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../src/compiler/node-image.js";
+import { failResult } from "../src/compiler/output.js";
+import * as store from "../src/ir-option/compiled-library-store.js";
+import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
+import { JOBS_EXPORTS } from "../src/value-bridge-handles.js";
 import { compile } from "../src/index.js";
 import * as images from "../src/ir-option/on-stored-image.js";
 import * as prepared from "../src/test262/test262-prepared-entry.js";
@@ -56,6 +61,42 @@ describe("IR checker handoff", () => {
     ]);
     expect(result.linear!.errors).toEqual(result.errors);
     for (const [index, warning] of result.errors.entries()) expect(result.linear!.errors[index]).not.toBe(warning);
+  }, 60_000);
+
+  it("keeps the Node image separate from a retry on the program's own sources", async () => {
+    vi.spyOn(store, "hasLibraryStore").mockReturnValue(true);
+    const lookup = vi.spyOn(store, "storedLibrary").mockReturnValue({
+      prefix: { types: [], internedSignatures: [], resources: [], declaredFuncRefs: [] },
+      module: new Uint8Array(),
+      links: { functions: [], globals: [], brought: [] },
+    });
+    const image = vi.spyOn(images, "compileOnStoredImage");
+    // Exercise the real checker, library selection and retry. Stop at Prepared instead of building a Node library.
+    const rejected = failResult([{ message: "unsupported on the image", severity: "error", line: 1, column: 1 }]);
+    const prepare = vi.spyOn(prepared, "compileMulti").mockResolvedValue(rejected);
+    await compile('import { sep } from "node:path"; console.log(sep);', {
+      ir: true,
+      fileName: "entry.ts",
+      target: "standalone",
+      optimize: false,
+    });
+
+    expect(image.mock.calls[0]?.slice(0, 2)).toEqual(["entry.ts", NODE_LIBRARY]);
+    expect(lookup).toHaveBeenCalledWith(NODE_LIBRARY);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    const [files, entry, onImage] = prepare.mock.calls[0]!;
+    const [retry, again, plain] = prepare.mock.calls[1]!;
+    expect(again).toBe(entry);
+    expect(files[LIBRARY_FILE]).toBe(FILES_ON_IMAGE[LIBRARY_FILE]);
+    expect(retry[LIBRARY_FILE]).toBeTruthy();
+    expect(retry[LIBRARY_FILE]).not.toBe(files[LIBRARY_FILE]);
+    expect(files[entry]).toBe(retry[entry]! + JOBS_EXPORTS);
+    expect(onImage?.needsImage).toBe(true);
+    expect(onImage?.libraryImages?.[0]?.source).toBe(NODE_IMAGE);
+    expect(onImage?.realmLibraries).toEqual([NODE_ON_IMAGE]);
+    expect(plain?.needsImage).toBeUndefined();
+    expect(plain?.libraryImages).toBeUndefined();
+    expect(plain?.realmLibraries).toBeUndefined();
   }, 60_000);
 
   it("returns syntax errors before selecting an image or preparing the program", async () => {

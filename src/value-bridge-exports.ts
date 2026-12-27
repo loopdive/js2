@@ -268,7 +268,8 @@ function describeCall(
       parameter.questionToken || parameter.initializer ? [index] : [],
     ),
   );
-  const required = readsArguments
+  // An explicit rest parameter hides the synthetic one for `arguments`. Fixed parameters may still be omitted.
+  const required = hasRest
     ? 0
     : Math.min(longest.parameters.length, ...optional, ...signatures.map(({ parameters }) => parameters.length));
   const slotOf = (parameter: ts.Symbol, index: number): string | undefined => {

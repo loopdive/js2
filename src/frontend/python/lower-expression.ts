@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's expressions as IR. */
 import { irBool } from "../../ir/numeric/boolean-brand.js";
+import { combined } from "./bits.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, type LibraryModule, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
@@ -14,13 +15,19 @@ import {
   floatConstant,
   intConstant,
   isNumberComparison,
-  isNumberOperator,
   MAX_INT,
   negated,
   numberOf,
 } from "./numbers.js";
 import { runtimeCall } from "./runtime-calls.js";
-import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
+import {
+  isBitOperator,
+  type ArithmeticOperator,
+  type ComparisonOperator,
+  type Expression,
+  type ExpressionOf,
+  type Node,
+} from "./syntax.js";
 import { textOf } from "./texts.js";
 import { irTypeOf, isList, isNumeric, listOf, type ValueType } from "./types.js";
 
@@ -89,7 +96,11 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       parts.map((part) => textOf(body, lowerExpression(body, part), part)),
     ),
   plus: unsupported("'+' in front of a value is"),
-  invert: unsupported("'~' is"),
+  invert: (body, at) => {
+    const value = lowerExpression(body, at.operand);
+    if (value.type !== "int" && value.type !== "bool") refuse(`'~' of a ${value.type} is not supported`, at);
+    return calculated(body, "-", [intConstant(body, -1), value], at);
+  },
   negate: (body, { operand }) => {
     const value = lowerExpression(body, operand);
     if (!isNumeric(value.type)) refuse(`'-' of a ${value.type} is not supported`, operand);
@@ -171,8 +182,10 @@ export function operated(
   right: PythonValue,
   at: Expression,
 ): PythonValue {
-  if (isNumberOperator(operator) && isNumeric(left.type) && isNumeric(right.type))
-    return calculated(body, operator, [left, right], at);
+  if (isNumeric(left.type) && isNumeric(right.type)) {
+    if (!isBitOperator(operator)) return calculated(body, operator, [left, right], at);
+    if (left.type !== "float" && right.type !== "float") return combined(body, operator, left, right);
+  }
   if (operator === "+" && left.type === "str" && right.type === "str") return joined(body, [left.id, right.id]);
   if (operator === "*" && isList(left.type) && right.type === "int")
     return body.callListPrelude("_repeated", { ...left, type: left.type }, right);
