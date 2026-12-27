@@ -327,6 +327,9 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       // realm's %Array.prototype.values% and its iterator's `next` through the built-in caller, as `Symbol.split` of this
       // realm calls the `exec` of a species' RegExp of another.
       if (crossRealm) for (const name of CALLED_BY_BUILTINS) reads.add(name);
+      // (#10058) A Date of another realm has that realm's @@toPrimitive, which the lookup finds and a comparison with this
+      // realm's Date.prototype does not.
+      if (crossRealm && families.has("date")) families.add("symbol");
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);
         if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);
