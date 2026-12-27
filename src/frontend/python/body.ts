@@ -16,11 +16,17 @@ import type { BodyOwner, PythonFunction, PythonModule } from "./module.js";
 import { type Bound, type Fact, Known } from "./known.js";
 import { LocalVariables, type Place } from "./variables.js";
 import type { Annotation, Expression, Node } from "./syntax.js";
+import { boxed } from "./objects/conversions.js";
+import { TRANSLATE_AGAIN } from "./objects/knowledge.js";
+import { Ownership } from "./objects/ownership.js";
+import type { ObjectRuntime } from "./objects/runtime.js";
 import {
   F64,
+  I32,
   irTypeOf,
   keyOf,
   type ListType,
+  OBJECT,
   type ResultType,
   sharedStorage,
   ownStorage,
@@ -38,6 +44,10 @@ export interface PythonValue {
   readonly id: IrValueId;
   /** For an `int`. */
   readonly range?: IntRange;
+  /** What a `float` or a `str` is, where the text of the program says it. */
+  readonly literal?: number | string;
+  /** What it is the value of, in a program that can have objects. */
+  readonly source?: Expression;
   /** For a value that can be None or of several types: those that it surely is not of. */
   readonly isNot?: readonly string[];
 }
@@ -84,6 +94,10 @@ export class PythonBody {
   suspension: Suspension | undefined;
   /** How many `try` with handlers are around this place. */
   guards = 0;
+  /** The references to CPython's objects that the code has. */
+  readonly ownership = new Ownership(this);
+  /** The local variables whose type the program declares. */
+  private readonly declared = new Set<string>();
   private readonly locals: LocalVariables;
 
   constructor(
@@ -109,7 +123,54 @@ export class PythonBody {
     const constant = this.constants.get(name);
     if (constant) return constant.kind === "none";
     const type = this.typeOf(name);
-    return type === undefined || isInstance(type) || isOptional(type) ? undefined : false;
+    return type === undefined || type === OBJECT || isInstance(type) || isOptional(type) ? undefined : false;
+  }
+
+  /** What the program needs of CPython; undefined where the code here has to do without. */
+  get objects(): ObjectRuntime | undefined {
+    return this.suspension ? undefined : this.module.objects;
+  }
+
+  /**
+   * Whether the code here is that of a function with a parameter without a type. Its author says nothing about how large
+   * integers get, so one that can be too long for a number is an object.
+   */
+  get isUntyped(): boolean {
+    return this.owner?.definition.parameters.some(({ annotation }) => !annotation) ?? false;
+  }
+
+  /** The variables of the code here that hold objects, as far as that is known. */
+  get objectVariables(): ReadonlySet<string> {
+    return this.objects?.knowledge.variablesOf(this.scope) ?? new Set();
+  }
+
+  /** Whether that is new. */
+  addObjectVariable(name: string): boolean {
+    return this.objects!.knowledge.addVariable(this.scope, name);
+  }
+
+  /** Make the variable one that holds objects, for the next translation. False: it is one, or its type is declared. */
+  holdObject(name: string): boolean {
+    if (!this.isInferred(name)) return false;
+    return this.isLocal(name) ? this.addObjectVariable(this.locals.keyOf(name)) : this.module.holdObject(name);
+  }
+
+  declareType(name: string): void {
+    this.declarations(name).add(name);
+  }
+
+  /** The variable has the type of what the program assigned first. */
+  isInferred(name: string): boolean {
+    return !this.declarations(name).has(name);
+  }
+
+  private declarations(name: string): Set<string> {
+    return this.isLocal(name) ? this.declared : this.module.declared;
+  }
+
+  private get scope(): string {
+    const { module, owner } = this;
+    return owner ? `${module.isPrelude ? "prelude " : ""}${owner.name}()` : "start";
   }
 
   /** Whether a name is a variable here, whatever else it could mean. */
@@ -161,7 +222,8 @@ export class PythonBody {
     if (place.kind === "value") return place.value;
     const { type } = place;
     if (place.kind === "slot") return this.readSlot(type, place.slot);
-    return this.fromStorage(type, this.builder.emitGlobalGet(place.ref, sharedStorage(type)));
+    const id = this.builder.emitGlobalGet(place.ref, sharedStorage(type));
+    return type === OBJECT ? this.ownership.retained(id) : this.fromStorage(type, id);
   }
 
   readSlot(type: ValueType, slot: number): PythonValue {
@@ -180,10 +242,10 @@ export class PythonBody {
     });
   }
 
-  /** Lower code with variables of its own, `names`, which hide those outside. */
-  withOwnNames(names: ReadonlySet<string>, lower: () => void): void {
+  /** Lower code at `at` with variables of its own, `names`, which hide those outside. */
+  withOwnNames(names: ReadonlySet<string>, at: Node, lower: () => void): void {
     const { bound } = this;
-    const show = this.locals.hide(names);
+    const show = this.locals.hide(names, at);
     const constants = [...names].flatMap((name) => {
       const constant = this.constants.get(name);
       this.constants.delete(name);
@@ -247,14 +309,28 @@ export class PythonBody {
     if (this.constants.has(name) && !once) refuse(`'${name}' may have a value of another type behind this`, at);
     this.constants.delete(name);
     const place = this.placeFor(name, given, at, once);
-    const value = adapted(this, given, place.type);
-    if (place.type !== value.type)
+    const value = place.type === OBJECT ? boxed(this, given, at) : adapted(this, given, place.type);
+    if (place.type !== value.type) {
+      if (this.objects && this.holdObject(name)) throw TRANSLATE_AGAIN;
       refuse(`'${name}' is of type ${place.type} and cannot hold a value of type ${value.type}`, at);
+    }
     this.bind(name, this.hasVersions ? place.type : undefined);
     if (value.isNot && this.changesOnlyHere(name)) this.learn(value.isNot.map((isNot) => ({ name, isNot })));
     if (place.kind === "value") return;
-    if (place.kind === "slot") this.writeSlot(place.slot, value);
+    if (place.type === OBJECT) this.assignObject(place, value);
+    else if (place.kind === "slot") this.writeSlot(place.slot, value);
     else this.builder.emitGlobalSet(place.ref, this.intoStorage(value, sharedStorage(value.type)));
+  }
+
+  private assignObject(place: Exclude<Place, { readonly kind: "value" }>, value: PythonValue): void {
+    if (place.kind === "slot") {
+      this.ownership.write(place.slot, value);
+      return;
+    }
+    const claimed = this.ownership.claim(value);
+    const before = this.builder.emitGlobalGet(place.ref, I32);
+    this.builder.emitGlobalSet(place.ref, claimed);
+    this.ownership.release(before);
   }
 
   /** From here on, `facts` about variables hold (`narrowing.ts`). Control does not get to where no type is left. */
@@ -301,7 +377,12 @@ export class PythonBody {
 
   /** The type the variable already has. */
   typeOf(name: string): ValueType | undefined {
-    return this.placeOf(name)?.type;
+    return this.holdsObject(name) ? OBJECT : this.placeOf(name)?.type;
+  }
+
+  private holdsObject(name: string): boolean {
+    if (!this.isLocal(name)) return this.module.holdsObject(name);
+    return this.objectVariables.has(this.locals.keyOf(name));
   }
 
   /** The type of the value that the variable has here, which can be less than the variable can hold. */
@@ -329,13 +410,28 @@ export class PythonBody {
     this.useOfCallee(callee, at);
     const { returns } = callee;
     const ids = args.map(({ id }) => id);
-    if (returns !== "None")
-      return {
-        type: returns,
-        id: this.builder.emitCall(callee.ref, ids, irTypeOf(returns)),
-      };
-    this.builder.emitCall(callee.ref, ids, null);
-    return undefined;
+    if (returns === "None") {
+      this.builder.emitCall(callee.ref, ids, null);
+      return undefined;
+    }
+    if (returns === OBJECT) this.requireObjects(at);
+    return this.made(returns, this.builder.emitCall(callee.ref, ids, irTypeOf(returns)));
+  }
+
+  /** The value `id`, with a reference that the code here has if it is an object. */
+  private made(type: ValueType, id: IrValueId): PythonValue {
+    return type === OBJECT ? this.ownership.own(id) : { type, id };
+  }
+
+  private requireObjects(at: Node): void {
+    if (!this.objects) refuse("an object in a generator is not supported yet", at);
+  }
+
+  /** Leave the function with `value`: `leave` gets it once nothing else is left to release. */
+  returnValue(value: PythonValue, leave: (id: IrValueId) => void): void {
+    const id = value.type === OBJECT ? this.ownership.claim(value) : value.id;
+    this.ownership.releaseAll();
+    leave(id);
   }
 
   /** Note that the code here runs a function or makes an instance of a class. */
@@ -377,15 +473,15 @@ export class PythonBody {
 
   /** Run the code that `emit` emits if `condition` holds, which it does at most once. */
   rarely(condition: IrValueId, emit: () => void): void {
-    const then = this.builder.collectBodyInstrs(emit);
+    const then = this.builder.collectBodyInstrs(() => this.ownership.within(emit));
     this.builder.emitIfStmt({ cond: condition, then, else: [], rare: "then" });
   }
 
   choose(type: ValueType, condition: IrValueId, whenTrue: () => IrValueId, whenFalse: () => IrValueId): PythonValue {
-    return {
-      type,
-      id: this.builder.emitIfElseValue(condition, whenTrue, whenFalse, irTypeOf(type)),
-    };
+    const [then, otherwise] = [whenTrue, whenFalse].map(
+      (lower) => (): IrValueId => this.ownership.within((): PythonValue => ({ type, id: lower() })).id,
+    );
+    return this.made(type, this.builder.emitIfElseValue(condition, then!, otherwise!, irTypeOf(type)));
   }
 
   private placeOf(name: string): Place | undefined {
@@ -405,9 +501,14 @@ export class PythonBody {
   /** The place for a new value of the variable `name`. */
   private placeFor(name: string, value: PythonValue, at: Node, once: boolean): Place {
     const place = this.placeOf(name);
-    if (!place) return this.declare(name, value, at, once);
+    if (!place) return this.declare(name, this.holdsObject(name) ? boxed(this, value, at) : value, at, once);
     if (place.type === value.type || !this.canChangeType(name)) return place;
     return this.locals.placesOf(name).find(({ type }) => type === value.type) ?? this.declare(name, value, at, once);
+  }
+
+  private isParameter(name: string): boolean {
+    const { parameters } = this.owner?.definition ?? { parameters: [] };
+    return this.locals.keyOf(name) === name && parameters.some((parameter) => parameter.name === name);
   }
 
   private declareSlot(name: string, storage: IrType): number {
@@ -425,14 +526,13 @@ export class PythonBody {
       if (this.owner) refuse(`the module does not assign the global variable '${name}'`, at);
       return { kind: "global", ...this.module.defineVariable(name, type, at) };
     }
-    const place: Place =
-      once && this.locals.isAssignedOnce(name)
-        ? { kind: "value", type, value }
-        : {
-            kind: "slot",
-            type,
-            slot: this.declareSlot(name, ownStorage(type)),
-          };
+    if (type === OBJECT) this.requireObjects(at);
+    const isOnly = once && this.locals.isAssignedOnce(name);
+    let place: Place;
+    // The caller keeps the object of a parameter.
+    if (isOnly && (type !== OBJECT || this.isParameter(name))) place = { kind: "value", type, value };
+    else if (type === OBJECT) place = { kind: "slot", type, slot: this.ownership.slotOf(this.locals.keyOf(name)) };
+    else place = { kind: "slot", type, slot: this.declareSlot(name, ownStorage(type)) };
     this.locals.add(name, place);
     return place;
   }
