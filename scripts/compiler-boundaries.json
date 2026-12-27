@@ -10313,6 +10313,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/regexp-own-protocol.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/regexp-test-probe.ts",
       "state": "clean",
       "layer": "native-runtime"
