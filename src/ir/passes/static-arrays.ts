@@ -14,31 +14,25 @@
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { suspendsFunction } from "../core/node-questions.js";
-import {
-  collectTerminatorUses,
-  directUses,
-  flatMapArray,
-  forEachNestedBuffer,
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrVecNewFixed,
-  type IrValueId,
-} from "../core/nodes.js";
+import type { IrFunction, IrInstr, IrInstrVecNewFixed, IrValueId } from "../core/nodes.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
-import { asVal, irVal } from "../core/types.js";
-import { retireAllocsIn } from "./alloc-discipline.js";
+import { asVal } from "../core/types.js";
+import type { BufferWriter } from "../packed/buffer-writer.js";
+import { dropInstruction, replaceInstruction, rewriteInstructions } from "../packed/edits.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { placesOf } from "../packed/places.js";
+import { onPacked, readingOf } from "../packed/reading.js";
+import { PackedNewValues } from "./new-values.js";
 
 /** Each element takes a store of its own, and so many of them cost more code than the accesses save. */
 const MAX_STORED = 256;
 
 interface ArrayLiteral {
   readonly literal: IrInstrVecNewFixed;
-  /** The instructions that the literal stands in, and where. */
-  readonly buffer: readonly IrInstr[];
-  readonly position: number;
-  /** Where the last use stands in `buffer`, `undefined` if one is outside of it. */
-  lastUse: number | undefined;
+  /** The row that makes it. */
+  readonly creation: number;
+  /** The instruction with the last use, of those in the same buffer as the literal; `NONE` if a use is outside of it. */
+  lastUse: number;
   isWritten: boolean;
 }
 
@@ -49,130 +43,146 @@ export function staticArrays(
   registry: AllocSiteRegistry,
 ): IrFunction {
   if (suspendsFunction(fn)) return fn;
-  const { arrays, buffers } = arraysOf(fn);
+  const packed = readingOf(fn);
+  const { arrays, buffers } = arraysIn(packed);
+  if (arrays.size > 0) keepStayingArrays(packed, arrays);
   if (arrays.size + buffers.size === 0) return fn;
   const definitions = definitionsOf(fn);
   const constantOf = (element: IrValueId): number[] => {
     const definition = definitions.get(element);
     return definition?.kind === "const" && definition.value.kind === "f64" ? [definition.value.value] : [];
   };
-  const restarts = new RestartPositions(startsAgain);
-  for (const [array, { literal, buffer, position, lastUse, isWritten }] of arrays) {
+  let restarts: Restarts | undefined;
+  for (const [array, { literal, creation, lastUse, isWritten }] of arrays) {
     const { length } = literal.elements;
     const contents = isWritten ? [] : literal.elements.flatMap(constantOf);
     const isConstant = !isWritten && contents.length === length;
-    const isAlone = (): boolean =>
-      lastUse === undefined
-        ? fn.blocks.every(({ instrs }) => restarts.isNoneIn(instrs, 0, instrs.length))
-        : restarts.isNoneIn(buffer, position + 1, lastUse + 1);
-    if (!isConstant && (length > MAX_STORED || !isAlone())) continue;
+    if (!isConstant) {
+      if (length > MAX_STORED) continue;
+      restarts ??= new Restarts(packed, startsAgain);
+      if (!(lastUse === NONE ? restarts.isNone : restarts.isNoneIn(creation, lastUse))) continue;
+    }
     const place = { id: `${fn.unitId}:${array}`, name: `${fn.name}_array`, element: "float64", length } as const;
     buffers.set(array, isConstant ? { ...place, contents } : place);
   }
-  return buffers.size === 0 ? fn : withBuffers(fn, buffers, registry);
+  if (buffers.size === 0) return fn;
+  return onPacked(fn, (packed) => {
+    rewriteInstructions(packed, (instr, out) => accessBuffers(packed, instr, out, buffers, registry));
+    return true;
+  });
 }
 
-/** Where a buffer starts the function again, asked for many stretches of it. */
-class RestartPositions {
-  /** For each buffer, how many of its first instructions do. */
-  private readonly counts = new Map<readonly IrInstr[], readonly number[]>();
+/** Where a function starts itself again, asked for many stretches of it. */
+class Restarts {
+  /** For each instruction, how many of its buffer do, up to and with it. */
+  readonly #counts: Int32Array;
+  /** Whether nothing in the function does. */
+  readonly isNone: boolean = true;
 
-  constructor(private readonly startsAgain: (instr: IrInstr) => boolean) {}
-
-  isNoneIn(buffer: readonly IrInstr[], start: number, end: number): boolean {
-    let counts = this.counts.get(buffer);
-    if (!counts) {
-      let count = 0;
-      counts = [0, ...buffer.map((instr) => (this.startsAgain(instr) ? ++count : count))];
-      this.counts.set(buffer, counts);
+  constructor(packed: PackedFunction, startsAgain: (instr: IrInstr) => boolean) {
+    const { next, sources } = packed;
+    this.#counts = new Int32Array(packed.instrCount);
+    for (const instr of packed.inOrder()) {
+      if (startsAgain(sources[instr]!)) {
+        this.#counts[instr]!++;
+        this.isNone = false;
+      }
+      // Program order visits a buffer from its first instruction on.
+      if (next[instr] !== NONE) this.#counts[next[instr]!] = this.#counts[instr]!;
     }
-    return counts[start] === counts[end];
+  }
+
+  /** Whether none is behind `start` up to `end`, which is `start` or follows it in the same buffer. */
+  isNoneIn(start: number, end: number): boolean {
+    return this.#counts[start] === this.#counts[end];
   }
 }
 
-/**
- * The literals of a function whose elements are only read and written by an index in bounds, and the buffers whose
- * values it has.
- */
-function arraysOf({ blocks }: IrFunction) {
-  const arrays = new Map<IrValueId, ArrayLiteral>();
-  const buffers = new Map<IrValueId, IrNumberBuffer>();
-  /** Where the walk stands in each buffer around the instruction it visits. */
-  const positions = new Map<readonly IrInstr[], number>();
-  const walk = (buffer: readonly IrInstr[], visit: (instr: IrInstr, buffer: readonly IrInstr[]) => void): void => {
-    for (const [position, instr] of buffer.entries()) {
-      positions.set(buffer, position);
-      visit(instr, buffer);
-      forEachNestedBuffer(instr, (nested) => walk(nested, visit));
-    }
-    positions.delete(buffer);
-  };
-  const addArray = (instr: IrInstr, buffer: readonly IrInstr[]): void => {
-    if (instr.kind === "buffer.value") buffers.set(instr.result!, instr.buffer);
-    if (instr.kind !== "vec.new_fixed" || asVal(instr.elementType)?.kind !== "f64") return;
-    const position = positions.get(buffer)!;
-    arrays.set(instr.result!, { literal: instr, buffer, position, lastUse: position, isWritten: false });
-  };
-  const addUses = (instr: IrInstr): void => {
-    const isAccess = (instr.kind === "vec.get" || instr.kind === "vec.set") && instr.inBounds;
-    const own = isAccess || instr.kind === "vec.len" ? instr.vec : undefined;
-    for (const use of directUses(instr)) if (use !== own) arrays.delete(use);
-    const array = isAccess ? arrays.get(instr.vec) : undefined;
-    if (!array) return;
-    array.isWritten ||= instr.kind === "vec.set";
-    if (array.lastUse !== undefined) array.lastUse = positions.get(array.buffer);
-  };
-  // A block may stand before the one whose values it uses.
-  for (const { instrs } of blocks) walk(instrs, addArray);
-  if (arrays.size === 0) return { arrays, buffers };
-  for (const { instrs } of blocks) walk(instrs, addUses);
-  for (const block of blocks) for (const value of collectTerminatorUses(block)) arrays.delete(value);
+/** The arrays that literals make, and the buffers whose values the function has. */
+function arraysIn(packed: PackedFunction) {
+  const arrays = new Map<number, ArrayLiteral>();
+  const buffers = new Map<number, IrNumberBuffer>();
+  for (const creation of packed.inOrder()) {
+    const literal = packed.sources[creation]!;
+    if (literal.kind === "buffer.value") buffers.set(literal.result!, literal.buffer);
+    if (literal.kind === "vec.new_fixed" && asVal(literal.elementType)?.kind === "f64")
+      arrays.set(literal.result!, { literal, creation, lastUse: creation, isWritten: false });
+  }
   return { arrays, buffers };
 }
 
-function withBuffers(
-  fn: IrFunction,
-  buffers: ReadonlyMap<IrValueId, IrNumberBuffer>,
-  registry: AllocSiteRegistry,
-): IrFunction {
-  let { valueCount } = fn;
-  const elementWrites = (buffer: IrNumberBuffer, { elements, site }: IrInstrVecNewFixed): readonly IrInstr[] =>
-    elements.flatMap((newValue, value) => {
-      const index = valueCount++ as IrValueId;
-      return [
-        { kind: "const", value: { kind: "i32", value }, result: index, resultType: irVal({ kind: "i32" }), site },
-        { kind: "buffer.set", buffer, index, newValue, result: null, resultType: null, site },
-      ];
+/** Leaves those of `arrays` whose elements are only read and written by an index in bounds, and notes their uses. */
+function keepStayingArrays(packed: PackedFunction, arrays: Map<number, ArrayLiteral>): void {
+  const { rows, buffer, around } = placesOf(packed);
+  for (const user of rows) {
+    const instr = packed.sources[user]!;
+    const isAccess = (instr.kind === "vec.get" || instr.kind === "vec.set") && instr.inBounds;
+    const own = isAccess || instr.kind === "vec.len" ? instr.vec : undefined;
+    packed.forEachOperand(user, (use) => {
+      if (use !== own) arrays.delete(use);
     });
-  const replaced = (instr: IrInstr): IrInstr | readonly IrInstr[] => {
-    const { result, resultType, site } = instr;
-    const base = { result, resultType, site };
-    switch (instr.kind) {
-      case "vec.new_fixed": {
-        const buffer = buffers.get(instr.result!);
-        if (!buffer) return instr;
-        retireAllocsIn(instr, registry);
-        return buffer.contents ? [] : elementWrites(buffer, instr);
-      }
-      case "vec.get": {
-        const buffer = buffers.get(instr.vec);
-        return buffer ? { ...base, kind: "buffer.get", buffer, index: instr.index } : instr;
-      }
-      case "vec.set": {
-        const { vec, index, newValue } = instr;
-        const buffer = buffers.get(vec);
-        return buffer ? { ...base, kind: "buffer.set", buffer, index, newValue } : instr;
-      }
-      case "vec.len": {
-        const length = buffers.get(instr.vec)?.length;
-        const kind = instr.integer ? "i32" : "f64";
-        return length === undefined ? instr : { ...base, kind: "const", value: { kind, value: length } };
-      }
-      default:
-        return mapNestedBuffers(instr, rebuild);
+    const array = isAccess ? arrays.get(instr.vec) : undefined;
+    if (!array) continue;
+    array.isWritten ||= instr.kind === "vec.set";
+    if (array.lastUse === NONE) continue;
+    let use = user;
+    while (use !== NONE && buffer[use] !== buffer[array.creation]) use = around[use]!;
+    array.lastUse = use;
+  }
+  packed.forEachTerminatorUse((value) => arrays.delete(value));
+}
+
+/** Puts at the end of `out` what `instr` becomes if the arrays in `buffers` are buffers. */
+function accessBuffers(
+  packed: PackedFunction,
+  instr: number,
+  out: BufferWriter,
+  buffers: ReadonlyMap<number, IrNumberBuffer>,
+  registry: AllocSiteRegistry,
+): void {
+  const source = packed.sources[instr]!;
+  const { result, resultType, site } = source;
+  const buffer =
+    source.kind === "vec.new_fixed"
+      ? buffers.get(result!)
+      : source.kind === "vec.get" || source.kind === "vec.set" || source.kind === "vec.len"
+        ? buffers.get(source.vec)
+        : undefined;
+  if (!buffer) {
+    out.add(instr);
+    return;
+  }
+  const base = { result, resultType, site };
+  switch (source.kind) {
+    case "vec.new_fixed":
+      dropInstruction(packed, instr, registry);
+      if (!buffer.contents) writeElements(packed, buffer, source, out);
+      return;
+    case "vec.get":
+      replaceInstruction(packed, instr, { ...base, kind: "buffer.get", buffer, index: source.index });
+      break;
+    case "vec.set": {
+      const { index, newValue } = source;
+      replaceInstruction(packed, instr, { ...base, kind: "buffer.set", buffer, index, newValue });
+      break;
     }
-  };
-  const rebuild = (instrs: readonly IrInstr[]): readonly IrInstr[] => flatMapArray(instrs, replaced);
-  const blocks = fn.blocks.map((block) => ({ ...block, instrs: rebuild(block.instrs) }));
-  return { ...fn, blocks, valueCount };
+    case "vec.len": {
+      const value = { kind: source.integer ? "i32" : "f64", value: buffer.length } as const;
+      replaceInstruction(packed, instr, { ...base, kind: "const", value });
+    }
+  }
+  out.add(instr);
+}
+
+function writeElements(
+  packed: PackedFunction,
+  buffer: IrNumberBuffer,
+  { elements, site }: IrInstrVecNewFixed,
+  out: BufferWriter,
+): void {
+  const values = new PackedNewValues(packed);
+  elements.forEach((newValue, place) => {
+    const index = values.constantWord(place, { site }, out);
+    out.push({ kind: "buffer.set", buffer, index, newValue, result: null, resultType: null, site });
+  });
 }

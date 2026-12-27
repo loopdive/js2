@@ -55,8 +55,6 @@
 // small.
 
 import {
-  collectUses,
-  type IrBlock,
   type IrFuncRef,
   type IrFunction,
   type IrInstr,
@@ -74,6 +72,8 @@ import { hasCountedStringAppend } from "../strings/counted-string-append-provena
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
+import { recastInstruction } from "../packed/edits.js";
+import { onPacked, readingOf } from "../packed/reading.js";
 import { copiedBlocks } from "./copy-function.js";
 import { irFnctorShapeKey } from "../type-key.js";
 
@@ -107,8 +107,7 @@ export interface MonomorphizeResult {
 
 interface CallSite {
   readonly callerUnitId: IrUnitId;
-  readonly blockIdx: number;
-  readonly instrIdx: number;
+  readonly call: IrInstrCall;
 }
 
 interface TupleGroup {
@@ -119,14 +118,14 @@ interface TupleGroup {
 // Steps 1 and 2. A nested call can close a cycle, but only roots can be
 // rewritten. Look up argument types only for callees that could be cloned.
 function groupCalls(functions: readonly IrFunction[]) {
-  const sites = new Map<IrFunction, (CallSite & { call: IrInstrCall })[]>();
+  const sites = new Map<IrFunction, CallSite[]>();
   const { byUnitId, recursiveSet } = directCallGraph(
     functions,
     (id) => `ir/monomorphize: duplicate function unitId ${id}`,
-    (caller, call, callee, { blockIdx, instrIdx }) => {
-      if (blockIdx === undefined || instrIdx === undefined) return;
+    (caller, call, callee, { instrIdx }) => {
+      if (instrIdx === undefined) return;
       const calls = sites.get(callee) ?? [];
-      calls.push({ callerUnitId: caller.unitId, blockIdx, instrIdx, call });
+      calls.push({ callerUnitId: caller.unitId, call });
       sites.set(callee, calls);
     },
   );
@@ -291,44 +290,19 @@ export function monomorphize(mod: IrModule, registry?: AllocSiteRegistry): Monom
   // -------------------------------------------------------------------------
   // Step 6 — rewrite call sites in their source functions.
   // -------------------------------------------------------------------------
-  interface Edit {
-    readonly blockIdx: number;
-    readonly instrIdx: number;
-    readonly newTarget: {
-      readonly unitId: IrUnitId;
-      readonly name: string;
-    };
-  }
-  const edits = new Map<IrUnitId, Edit[]>();
-  for (const [, plans] of planByCallee) {
-    for (const plan of plans) {
-      for (const call of plan.calls) {
-        let arr = edits.get(call.callerUnitId);
-        if (!arr) {
-          arr = [];
-          edits.set(call.callerUnitId, arr);
-        }
-        arr.push({
-          blockIdx: call.blockIdx,
-          instrIdx: call.instrIdx,
-          newTarget: {
-            unitId: plan.provenance.id,
-            name: plan.cloneName,
-          },
-        });
+  const targets = new Map<IrUnitId, Map<IrInstr, IrFuncRef>>();
+  for (const plans of planByCallee.values())
+    for (const { provenance, cloneName, calls } of plans) {
+      const clone = irUnitFuncRef({ unitId: provenance.id, name: cloneName });
+      for (const { callerUnitId, call } of calls) {
+        const inCaller = targets.get(callerUnitId) ?? new Map<IrInstr, IrFuncRef>();
+        targets.set(callerUnitId, inCaller.set(call, clone));
       }
     }
-  }
-
-  const rewrittenFuncs: IrFunction[] = [];
-  for (const fn of mod.functions) {
-    const fnEdits = edits.get(fn.unitId);
-    if (!fnEdits) {
-      rewrittenFuncs.push(fn);
-      continue;
-    }
-    rewrittenFuncs.push(applyEdits(fn, fnEdits));
-  }
+  const rewrittenFuncs = mod.functions.map((fn) => {
+    const inCaller = targets.get(fn.unitId);
+    return inCaller ? redirectCalls(fn, inCaller) : fn;
+  });
 
   return {
     module: { functions: [...rewrittenFuncs, ...clonedFuncs] },
@@ -358,16 +332,13 @@ function isMonomorphizable(fn: IrFunction): boolean {
   if (block.instrs.length > MAX_CALLEE_SIZE) return false;
   if (block.terminator.kind !== "return" || block.terminator.values.length !== 1) return false;
 
-  const paramIds = new Set<IrValueId>();
-  for (const p of fn.params) paramIds.add(p.value);
-  // Deep: a loop or `try` buffer reads a parameter too (#7448 review — a
+  const params = new Set<number>(fn.params.map(({ value }) => value));
+  // Nested ones too: a loop or `try` buffer reads a parameter as well (#7448 review — a
   // `for (…; i < x; …)` body was cloned with `x` retyped under it).
-  for (const instr of block.instrs) {
-    for (const u of collectUses(instr, { deep: true })) {
-      if (paramIds.has(u)) return false;
-    }
-  }
-  return true;
+  const packed = readingOf(fn);
+  let readsParam = false;
+  for (const instr of packed.inOrder()) packed.forEachOperand(instr, (value) => (readsParam ||= params.has(value)));
+  return !readsParam;
 }
 
 // ---------------------------------------------------------------------------
@@ -549,47 +520,13 @@ function deriveReturnType(
 // Helpers — caller rewrites
 // ---------------------------------------------------------------------------
 
-function applyEdits(
-  fn: IrFunction,
-  edits: ReadonlyArray<{
-    readonly blockIdx: number;
-    readonly instrIdx: number;
-    readonly newTarget: { readonly unitId: IrUnitId; readonly name: string };
-  }>,
-): IrFunction {
-  const edited = new Map<string, { readonly unitId: IrUnitId; readonly name: string }>();
-  for (const e of edits) edited.set(`${e.blockIdx}:${e.instrIdx}`, e.newTarget);
-
-  const newBlocks: IrBlock[] = fn.blocks.map((block, blockIdx) => {
-    let blockChanged = false;
-    const newInstrs: IrInstr[] = block.instrs.map((instr, instrIdx) => {
-      const key = `${blockIdx}:${instrIdx}`;
-      const newTarget = edited.get(key);
-      if (!newTarget) return instr;
-      if (instr.kind !== "call") return instr; // should never happen
-      const newRef: IrFuncRef = irUnitFuncRef(newTarget);
-      blockChanged = true;
-      return { ...instr, target: newRef };
-    });
-    if (!blockChanged) return block;
-    return {
-      id: block.id,
-      blockArgs: block.blockArgs,
-      blockArgTypes: block.blockArgTypes,
-      instrs: newInstrs,
-      terminator: block.terminator,
-    };
-  });
-
-  // Preserve reference identity if nothing actually changed. The caller of
-  // the pass uses reference inequality to detect per-function changes.
-  let anyChange = false;
-  for (let i = 0; i < fn.blocks.length; i++) {
-    if (newBlocks[i] !== fn.blocks[i]) {
-      anyChange = true;
-      break;
+/** `fn` with a call of the clone in the place of each call that `targets` names. */
+function redirectCalls(fn: IrFunction, targets: ReadonlyMap<IrInstr, IrFuncRef>): IrFunction {
+  return onPacked(fn, (packed) => {
+    for (const instr of packed.inOrder()) {
+      const target = targets.get(packed.sources[instr]!);
+      if (target) recastInstruction(packed, instr, { ...packed.sources[instr]!, target } as IrInstrCall);
     }
-  }
-  if (!anyChange) return fn;
-  return { ...fn, blocks: newBlocks };
+    return true;
+  });
 }

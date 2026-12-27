@@ -4,7 +4,7 @@
  * constructors. The answer is a list of candidates, no proof that there are no others: the code that uses one compares
  * the argument with it when it runs, and any other text ends where dynamic code without a source does.
  */
-import type { ts } from "../../ts-api.js";
+import { ts } from "../../ts-api.js";
 import { type FunctionKeyword, keywordOfName } from "./function-kinds.js";
 import type { FunctionSite } from "./function-site-texts.js";
 import type { Caller } from "./trial/built-ins.js";
@@ -88,5 +88,47 @@ export function convertedArguments(args: readonly Value[], caller: Caller): read
     if (text === UNKNOWN) return undefined;
     texts.push(text);
   }
+  return texts;
+}
+
+const SCRIPT_SCHEME = "javascript:";
+const byURLSource = new WeakMap<ts.SourceFile, readonly (readonly string[])[]>();
+
+/**
+ * A page may give the program back a script URL from its own source. The slice
+ * only suggests a body. The guarded site still evaluates the method call once
+ * and checks the actual string and the identity of the global constructor.
+ */
+export function slicedScriptBodies(site: FunctionSite): readonly (readonly string[])[] {
+  const args = site.arguments;
+  if ((ts.isCallExpression(site) && site.questionDotToken) || args?.length !== 1) return [];
+  const call = args[0]!;
+  if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return [];
+  const method = call.expression.name.text;
+  const start = call.arguments[0];
+  if (
+    (method !== "slice" && method !== "substring") ||
+    call.arguments.length !== 1 ||
+    !start ||
+    !ts.isNumericLiteral(start) ||
+    Number(start.text) !== SCRIPT_SCHEME.length
+  )
+    return [];
+  const file = site.getSourceFile();
+  const cached = byURLSource.get(file);
+  if (cached) return cached;
+  const bodies = new Set<string>();
+  let characters = 0;
+  const visit = (node: ts.Node): boolean | undefined => {
+    if (ts.isStringLiteralLike(node) && node.text.slice(0, SCRIPT_SCHEME.length).toLowerCase() === SCRIPT_SCHEME) {
+      const body = node.text.slice(SCRIPT_SCHEME.length);
+      if (!bodies.has(body)) characters += body.length;
+      bodies.add(body);
+      if (bodies.size > MAX_TEXTS || fitsNoFile(bodies.size, characters)) return true;
+    }
+    return ts.forEachChild(node, visit);
+  };
+  const texts = visit(file) ? [] : [...bodies].map((body) => [body]);
+  byURLSource.set(file, texts);
   return texts;
 }

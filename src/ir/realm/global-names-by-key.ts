@@ -346,16 +346,18 @@ const readsComposedName = (node: ts.Node): boolean =>
 
 /**
  * (#8781) The names a program that makes realms may read off another realm's global object, an object it cannot tell from
- * any other: every member name read off something else than its own global object (`$262.createRealm().global.Map`), and
+ * any other: every member name read off something else than its own global object (`$262.createRealm().global.Map`),
+ * (#10058) every name in the body of a `with`, whose object may be that one (a text's code, `realm-eval-code.ts`), and
  * where it reads a member by a name it composes (`other[TA.name]`), every name the program spells.
  */
 export function namesOfOtherRealms(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
   const names = new Set<string>();
   if (!makesRealms(sourceFiles)) return names;
   const composes = sourceFiles.some(readsComposedName);
+  const add = (name: string) => HELD_GLOBALS.has(name) && names.add(name);
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && HELD_GLOBALS.has(node.text) && (composes || isMemberOfAnotherObject(node)))
-      names.add(node.text);
+    if (ts.isIdentifier(node) && (composes || isMemberOfAnotherObject(node))) add(node.text);
+    withBodyNames(node)?.keys.forEach(add);
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);

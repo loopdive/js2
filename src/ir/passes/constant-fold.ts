@@ -32,7 +32,7 @@ import { useCountsIn } from "../analysis/function-uses.js";
 import { foldNumberFunction, foldOperator, isFoldable, truthOf, type Foldable } from "../analysis/operator-results.js";
 import type { IrConst, IrFunction, IrInstr, IrInstrStringConcat, IrInstrStringConst, IrValueId } from "../nodes.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
-import { dropInstruction, renameOperands, replaceInstruction } from "../packed/edits.js";
+import { dropInstruction, renameEverywhere, replaceInstruction } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
 import { onPacked } from "../packed/reading.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
@@ -100,16 +100,8 @@ class ConstantFolding {
       packed.blockFirst[block] = this.#list(packed.blockFirst[block]!);
       this.#foldTerminator(block);
     }
-    if (this.#taken.size > 0) this.#renameTaken();
+    renameEverywhere(packed, this.#taken);
     return this.#changed;
-  }
-
-  #renameTaken(): void {
-    const { packed } = this;
-    const rename = (start: number, count: number): unknown => renameOperands(packed, start, count, this.#taken);
-    packed.forEachInstruction((instr) => rename(packed.uses[instr]!, packed.useCount[instr]!));
-    for (let block = 0; block < packed.blockCount; block++)
-      rename(packed.blockUses[block]!, packed.blockUseCount[block]!);
   }
 
   #record(instr: number): void {

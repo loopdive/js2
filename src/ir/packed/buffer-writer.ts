@@ -6,7 +6,8 @@ import { NONE, type PackedFunction } from "./packed-function.js";
 export class BufferWriter {
   /** Where the buffer starts; `NONE` as long as it is empty. */
   first: number;
-  #last: number;
+  /** The last instruction so far, or `NONE`. */
+  last: number;
 
   /** Goes on behind the instructions of the buffer that starts with `first`. */
   constructor(
@@ -14,14 +15,14 @@ export class BufferWriter {
     first = NONE,
   ) {
     this.first = first;
-    this.#last = packed.lastOf(first);
+    this.last = packed.lastOf(first);
   }
 
   /** Puts `instr` at the end. What followed it before does not come along. */
   add(instr: number): void {
     this.packed.next[instr] = NONE;
     this.#link(instr);
-    this.#last = instr;
+    this.last = instr;
   }
 
   /** Puts a new instruction at the end, which is `object` with all inside of it. */
@@ -33,12 +34,28 @@ export class BufferWriter {
   append(first: number): void {
     if (first === NONE) return;
     this.#link(first);
-    this.#last = this.packed.lastOf(first);
+    this.last = this.packed.lastOf(first);
+  }
+
+  /** Whether `instr`, which some buffer holds, stands in this one. */
+  holds(instr: number): boolean {
+    return this.last !== NONE && this.packed.lastOf(instr) === this.last;
+  }
+
+  /** Takes `instr` out, which stands in this buffer. */
+  takeOut(instr: number): void {
+    const { next } = this.packed;
+    let before = NONE;
+    for (let each = this.first; each !== instr; each = next[each]!) before = each;
+    if (before === NONE) this.first = next[instr]!;
+    else next[before] = next[instr]!;
+    if (this.last === instr) this.last = before;
+    next[instr] = NONE;
   }
 
   #link(instr: number): void {
-    if (this.#last === NONE) this.first = instr;
-    else this.packed.next[this.#last] = instr;
+    if (this.last === NONE) this.first = instr;
+    else this.packed.next[this.last] = instr;
   }
 }
 
