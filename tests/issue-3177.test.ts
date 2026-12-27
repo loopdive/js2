@@ -17,6 +17,7 @@
 // The dynamic-ctor shape (`const TA: any = Uint8Array; new TA(...)`) is the
 // shape every `testWithTypedArrayConstructors` harness closure produces — the
 // arms target exactly that corpus (built-ins/TypedArrayConstructors/internals).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -29,8 +30,8 @@ async function run(body: string): Promise<unknown> {
   const r = await compile(src, { target: "standalone" });
   expect(r.success, JSON.stringify(r.errors)).toBe(true);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): unknown }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): unknown }).test();
 }
 
 describe("#3177 — ctor identity (singleton $__ta_ctor)", () => {
@@ -465,8 +466,8 @@ describe("#3177 — non-view receivers keep their behavior (arms fall through)",
 }`;
     const r = await compile(src, { target: "standalone" });
     expect(r.success, JSON.stringify(r.errors)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as { test(): number }).test()).toBe(1);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect((wrapCompiledExports(r, instance) as { test(): number }).test()).toBe(1);
   });
 
   it("plain object get/has/delete are unchanged", async () => {
@@ -479,15 +480,15 @@ describe("#3177 — non-view receivers keep their behavior (arms fall through)",
 }`;
     const r = await compile(src, { target: "standalone" });
     expect(r.success, JSON.stringify(r.errors)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as { test(): number }).test()).toBe(1);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect((wrapCompiledExports(r, instance) as { test(): number }).test()).toBe(1);
   });
 
   it("byte-inert: a module with no TA construct compiles identically-valid and works", async () => {
     const src = `export function test(): number { const o: any = { a: 1, b: 2 }; return Object.keys(o).length === 2 ? 1 : 0; }`;
     const r = await compile(src, { target: "standalone" });
     expect(r.success, JSON.stringify(r.errors)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as { test(): number }).test()).toBe(1);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect((wrapCompiledExports(r, instance) as { test(): number }).test()).toBe(1);
   });
 });

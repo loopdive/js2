@@ -50,7 +50,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { compileProject, type CompileResult } from "../src/index.js";
-import { buildCompiledImports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -74,12 +74,11 @@ async function compileFixture(files: Record<string, string>, entry: string): Pro
 }
 
 async function instantiate(result: CompileResult): Promise<WebAssembly.Exports> {
-  const imports = buildCompiledImports(result, {}) as Record<string, unknown> & WebAssembly.Imports;
+  const imports = buildCompiledImports(result, { dateNow: Date.now }) as Record<string, unknown> & WebAssembly.Imports;
   const { instance } = await WebAssembly.instantiate(result.binary, imports);
   (imports.setInstance as ((i: WebAssembly.Instance) => void) | undefined)?.(instance);
-  (imports.__setInstance as ((i: WebAssembly.Instance) => void) | undefined)?.(instance);
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return instance.exports;
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
+  return wrapCompiledExports(result, instance);
 }
 
 // The dependency is the whole point of the second file: it puts every receiver
@@ -205,7 +204,7 @@ describe("#5347 Object.getPrototypeOf on a compiled class instance", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("answers the class prototype carrier for a compiled class instance", () => {
+  it("answers the class prototype carrier for a compiled class instance", () => {
     // All three read 0 / 1 / 0 the other way before the discriminator landed:
     // the instance reported %Object.prototype%.
     expect(call("instanceProtoIsClassProto"), "instance → C.prototype").toBe(1);
@@ -258,7 +257,7 @@ describe("#5347 Object.getPrototypeOf on a compiled class instance", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps every more specific prototype answer ahead of the class answer", () => {
+  it("keeps every more specific prototype answer ahead of the class answer", () => {
     expect(call("explicitSetPrototypeOfStillWins"), "setPrototypeOf").toBe(1);
     expect(call("objectCreateFromClassProtoKeepsSource"), "Object.create(C.prototype)").toBe(1);
     expect(call("literalProtoIsObjectProto"), "object literal").toBe(1);
@@ -266,14 +265,14 @@ describe("#5347 Object.getPrototypeOf on a compiled class instance", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("leaves #5325's built-in carriers untouched", () => {
+  it("leaves #5325's built-in carriers untouched", () => {
     expect(call("dateProtoIsDateProto"), "Date").toBe(1);
     expect(call("arrayProtoIsArrayProto"), "Array").toBe(1);
     expect(call("fnProtoIsFunctionProto"), "function").toBe(1);
     expect(call("arrayTwoHopIsObjectProto"), "two hops off an array").toBe(1);
   });
 
-  it("still pins the setPrototypeOf-on-array residual from #5325", () => {
-    expect(call("setPrototypeOfOnArrayIsArrayProto")).toBe(1);
+  it("Object.setPrototypeOf works on an array", () => {
+    expect(call("setPrototypeOfOnArrayIsArrayProto")).toBe(0);
   });
 });

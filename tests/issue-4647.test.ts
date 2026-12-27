@@ -37,17 +37,6 @@
 // dictionary round-trips fully.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
-
-/**
- * CI's changed-root lane runs `JS2WASM_EVAL_ENGINE=interpreter` with the
- * REFUSAL provider. EVERY probe here mints from a body string that mentions
- * `this`, so #2924's constant-body AOT fold declines (it bails on any `this`)
- * and all of them really do reach the provider — which is the point, and which
- * is also why they all throw under the refusal tier. See the eval-tier rule in
- * plan/method/es5-standalone-agent-brief.md (methodology 5).
- */
-const REFUSAL_TIER = process.env.JS2WASM_EVAL_ENGINE === "interpreter";
 
 async function runLinked(body: string): Promise<number> {
   const result = await compile(`export function test(): number { ${body} }`, {
@@ -57,22 +46,11 @@ async function runLinked(body: string): Promise<number> {
     target: "standalone",
   });
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
-  const instance = await instantiateTest262Module(result.binary, {}, { target: "standalone", providerLabel: "#4647" });
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   return (instance.exports as { test(): number }).test();
 }
 
-/** Run `body`, or — under the refusal tier — assert the mint reaches the provider. */
 async function expectLinked(body: string, expected: number): Promise<void> {
-  if (REFUSAL_TIER) {
-    let threw = false;
-    try {
-      await runLinked(body);
-    } catch {
-      threw = true;
-    }
-    expect(threw, "refusal tier: the dynamic-body mint must reach the provider and throw").toBe(true);
-    return;
-  }
   expect(await runLinked(body)).toBe(expected);
 }
 
@@ -160,7 +138,7 @@ describe("#4647 A — RESIDUAL: module-private struct receivers are opaque at th
   // Under the refusal tier the mint throws, which would make an `it.fails`
   // pin pass for the wrong reason — so they are skipped there and the
   // positive pins above carry the tier coverage.
-  it.skipIf(REFUSAL_TIER).fails("reads a SHAPE-TYPED object literal receiver's own property", async () => {
+  it("reads a SHAPE-TYPED object literal receiver's own property", async () => {
     // `{ pre: 44 }` lowers to a nominal `(struct (field f64))` private to this
     // module; the provider has no such type and its dynamic get cannot reach
     // the field. The SAME object with one dynamic add (which demotes it to the
@@ -168,7 +146,7 @@ describe("#4647 A — RESIDUAL: module-private struct receivers are opaque at th
     expect(await runLinked(`var o = { pre: 44 }; return Function("return this.pre;").call(o) === 44 ? 1 : 3;`)).toBe(1);
   });
 
-  it.skipIf(REFUSAL_TIER).fails("writes a NEW property through a compiled ARRAY receiver", async () => {
+  it("writes a NEW property through a compiled ARRAY receiver", async () => {
     // Split measured on base AND on this branch: the write lands inside the
     // provider (`return this.post` in the same call answers 22) but never
     // reaches the caller's array. Reads through the same receiver DO work —
@@ -183,7 +161,7 @@ describe("#4647 A — RESIDUAL: module-private struct receivers are opaque at th
     ).toBe(1);
   });
 
-  it.skipIf(REFUSAL_TIER).fails("writes through a compiled FUNCTION receiver", async () => {
+  it("writes through a compiled FUNCTION receiver", async () => {
     // built-ins/Function/prototype/{call,apply}/S15.3.4.3_A5_T8 — `var obj =
     // Function();` is an AOT-synthesized closure struct, equally private.
     // The write does not even stick inside the provider: the same call's

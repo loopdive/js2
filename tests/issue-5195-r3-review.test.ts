@@ -17,6 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { nodeExports } from "./helpers/both-answers.js";
 
 async function runStandalone(source: string, fileName: string): Promise<unknown> {
   const result = await compile(source, {
@@ -219,12 +220,14 @@ describe("#5195 r3 review F5 — a heritage that is not provably a class decline
       let threw = 0;
       try { let t = K.caller; } catch (e) { threw = threw + 1; }
       try { let t = H.caller; } catch (e) { threw = threw + 1; }
-      return threw === 0;
+      return threw;
     }
   `;
 
-  it("standalone: a function-expression ancestor does not throw", async () => {
-    expect(await runStandalone(FN_EXPR_ANCESTOR_SOURCE, "issue-5195-r3-review-f5.js")).toBe(1);
+  it("standalone: a function-expression ancestor answers as in Node", async () => {
+    expect(await runStandalone(FN_EXPR_ANCESTOR_SOURCE, "issue-5195-r3-review-f5.js")).toBe(
+      nodeExports(FN_EXPR_ANCESTOR_SOURCE).probe!(),
+    );
   });
 
   // …and the r3-7 win is kept for a chain that IS provably all classes.
@@ -327,12 +330,14 @@ describe("#5195 r3 review round 2, R2 — the poison chain resolves bindings, no
       try { let t = K2.arguments; } catch (e) { threw = threw + 1; }
       try { let t = K3.caller; } catch (e) { threw = threw + 1; }
       try { let t = f().caller; } catch (e) { threw = threw + 1; }
-      return threw === 0;
+      return threw;
     }
   `;
 
-  it("standalone: a shadowed or reassigned heritage name declines the poison", async () => {
-    expect(await runStandalone(REBOUND_CHAIN_SOURCE, "issue-5195-r3-review-r2.js")).toBe(1);
+  it("standalone: a shadowed or reassigned heritage name answers as in Node", async () => {
+    expect(await runStandalone(REBOUND_CHAIN_SOURCE, "issue-5195-r3-review-r2.js")).toBe(
+      nodeExports(REBOUND_CHAIN_SOURCE).probe!(),
+    );
   });
 });
 
@@ -350,12 +355,14 @@ describe("#5195 r3 review round 2, R3 — an inline class heritage is walked, no
       try { let t = K12.caller; } catch (e) { threw = threw + 1; }
       try { let t = K12.arguments; } catch (e) { threw = threw + 1; }
       try { let t = K13.caller; } catch (e) { threw = threw + 1; }
-      return threw === 0;
+      return threw;
     }
   `;
 
-  it("standalone: an inline class expression over a function ancestor declines", async () => {
-    expect(await runStandalone(INLINE_CLASS_HERITAGE_SOURCE, "issue-5195-r3-review-r3.js")).toBe(1);
+  it("standalone: an inline class expression over a function ancestor answers as in Node", async () => {
+    expect(await runStandalone(INLINE_CLASS_HERITAGE_SOURCE, "issue-5195-r3-review-r3.js")).toBe(
+      nodeExports(INLINE_CLASS_HERITAGE_SOURCE).probe!(),
+    );
   });
 });
 

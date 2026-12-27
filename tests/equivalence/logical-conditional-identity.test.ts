@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it } from "vitest";
 import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("logical/conditional operators preserve object identity (#435)", () => {
@@ -197,7 +197,7 @@ describe("logical/conditional operators preserve object identity (#435)", () => 
     await assertEquivalent(
       `export function test(): number {
         const x = "hello";
-        return isNaN(void x) ? 1 : 0;
+        return isNaN((void x) as any) ? 1 : 0;
       }`,
       [{ fn: "test", args: [] }],
     );
@@ -208,7 +208,7 @@ describe("logical/conditional operators preserve object identity (#435)", () => 
     await assertEquivalent(
       `export function test(): number {
         const x = "x";
-        return isNaN(void x) ? 1 : 0;
+        return isNaN((void x) as any) ? 1 : 0;
       }`,
       [{ fn: "test", args: [] }],
     );
@@ -217,7 +217,7 @@ describe("logical/conditional operators preserve object identity (#435)", () => 
   it("void numeric literal in numeric context produces NaN", async () => {
     await assertEquivalent(
       `export function test(): number {
-        return isNaN(void 0) ? 1 : 0;
+        return isNaN((void 0) as any) ? 1 : 0;
       }`,
       [{ fn: "test", args: [] }],
     );

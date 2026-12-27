@@ -61,7 +61,7 @@ function runTest(tools: Toolchain, result: CompileResult, lines: string[]): stri
   try {
     instance = tools.runtime.instantiatePreparedArtifact(result).instance;
     (instance.exports.__module_init as (() => void) | undefined)?.();
-    const drainError = drainAndCaptureNativeStdout(instance.exports, [], (line: string) => lines.push(line));
+    const drainError = drainAndCaptureNativeStdout(instance.exports, (line: string) => lines.push(line));
     if (drainError) throw drainError;
     return undefined;
   } catch (error) {

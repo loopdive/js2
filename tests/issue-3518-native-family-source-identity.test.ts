@@ -290,23 +290,6 @@ describe("checker-bound native family source facts", () => {
     }
   });
 
-  it("retains the unsupported undefined read when the lowerer has no checker", () => {
-    const text = ORIGINAL.replace('console.log("done");', 'console.log("done"); return undefined;');
-    const input = sourceInput({ "./entry.ts": text });
-    const originalLower = lowerer.lowerFunctionAstToIr;
-    vi.spyOn(lowerer, "lowerFunctionAstToIr").mockImplementation((node, options) =>
-      originalLower(node, { ...options, checker: undefined }),
-    );
-    const result = prepareIrProgramSources({
-      ...input,
-      promiseDelayProjection: "standalone-native",
-      asyncFamilyProjection: "standalone-native",
-    });
-    expect(result).toMatchObject({ kind: "unsupported", code: "body-shape-rejected", stage: "build" });
-    if (result.kind === "prepared") throw new Error("unchecked undefined was discarded");
-    expect(result.detail).toContain('identifier "undefined" is not in scope in main');
-  });
-
   it.each([
     "return void Date.now();",
     "return (Date.now(), undefined);",

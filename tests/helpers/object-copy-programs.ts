@@ -6,6 +6,8 @@ import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./prepared-node-agreement.js";
 import { watFunctionNames } from "./wat-functions.js";
 
+const COMPILE_TIMEOUT = 300_000;
+
 /**
  * One test per body and backend: each body returns a text and answers as in the JS engine. `show(o)` in a body spells an
  * object. `more` adds tests for a backend.
@@ -30,10 +32,15 @@ export function run() { return numberOf(bodies[at++]()); }`;
       value,
       ...names.slice(1).map(() => run()),
     ]);
-    it.each(names)("%s", async (name) => {
-      const index = names.indexOf(name);
-      expect((await answers)[index]).toBe(expected[index]);
-    });
+    // The first one waits for the compiler.
+    it.each(names)(
+      "%s",
+      async (name) => {
+        const index = names.indexOf(name);
+        expect((await answers)[index]).toBe(expected[index]);
+      },
+      COMPILE_TIMEOUT,
+    );
     more(backend);
   });
 }
@@ -68,7 +75,7 @@ export function describeRecordPrograms(title: string, source: string): void {
         expect(watFunctionNames(wat!)).toContain(creates);
         await agreesWithNode(program, false, runnerOptions(), freshRealmOut);
       },
-      300_000,
+      COMPILE_TIMEOUT,
     );
   });
 }

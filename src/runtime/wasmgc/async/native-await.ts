@@ -138,19 +138,3 @@ export function buildNativeAwaitClassification(options: NativeAwaitClassificatio
     },
   ];
 }
-
-/** Choose a real pending subscription or the already-queued return path. */
-export function buildNativeAwaitSuspendArm(
-  alwaysAsync: boolean,
-  suspendedLocal: number,
-  pendingArm: readonly NeutralInstr[],
-  queuedArm: readonly NeutralInstr[],
-): NeutralInstr[] {
-  if (!alwaysAsync) return [...pendingArm];
-  return [
-    { op: "local.get", index: suspendedLocal },
-    { op: "i32.const", value: 1 },
-    { op: "i32.eq" },
-    { op: "if", blockType: { kind: "empty" }, then: [...pendingArm], else: [...queuedArm] },
-  ];
-}

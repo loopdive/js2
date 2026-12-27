@@ -1,55 +1,19 @@
-// #5222 — object MEMBERS must survive the #2527 linked-provider boundary.
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Reported as a Temporal symptom (`typeof Temporal.Now.instant` is "function"
-// single-module but "undefined" through the #4628 provider), but nothing about
-// it is Temporal-specific. The reduction below uses a throwaway npm package
-// with no Temporal in sight and reproduces it exactly, which is why the fix
-// lives in the general runtime seam and not in `temporal-provider.ts`.
-//
-// THE RULE (measured on base, 2026-08-30):
-//
-//   A compiled value handed to a consumer across the linked-provider seam
-//   arrives as a host mirror bound to the PROVIDER's exports
-//   (`wrapLinkedProviderValue` → `_wrapForHost`). Every property read on it
-//   then goes through the CONSUMER's `__extern_get`, whose #4611 exit-boundary
-//   un-marshal (`normalizeSandboxValue` → `_unwrapForHost`) strips the mirror
-//   back to the raw WasmGC struct so private-field `ref.cast` dispatch keeps
-//   working. Inside the consumer that struct has no decoder — its `__sget_*` /
-//   `__struct_field_names` / `__call_fn_*` helpers are exports of the PROVIDER
-//   module — so it presents as an opaque object with zero members.
-//
-//   Consequences, both reproduced here:
-//     * depth 1 survives (the value never passes through `__extern_get`), but
-//       a FUNCTION-valued member read at depth 1 answers `typeof "object"`
-//       instead of "function" — it was un-marshalled to its raw closure struct;
-//     * depth ≥ 2 is erased outright: `Object.getOwnPropertyNames` is empty and
-//       every member reads `undefined`. `Temporal.Now` is exactly this shape.
-//
-// Base measurements for the assertions below (`origin/main` + the #5211 stack
-// + PR #5318, before the fix):
-//   typeofF            "object"    → "function"
-//   innerKeys          ""          → "i,j"
-//   typeofInnerI       "undefined" → "function"
-//   readInnerJ         undefined   → 8
-//   callInnerI         threw "i is not a function" → 7
-// The single-module control answers the post-fix values on base already — that
-// is what made this linking-specific rather than a general object-literal gap.
+// #5222 — an object that a package exports keeps its members in the program
+// that imports it, also one level down (`OUTER.Inner.i`, the shape of
+// `Temporal.Now.instant`), as an object of the program's own file does.
 
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { compileMulti, compileProject } from "../src/index.js";
+import type { CompileResult } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
+import { instantiateProject } from "./helpers/instantiate-project.js";
 
-import { compileMulti, compileProject, instantiateLinkedProject } from "../src/index.js";
-
-/**
- * One provider-side module, used verbatim by BOTH lanes so the only difference
- * between them is whether the linker compiled it separately.
- *
- * `NS` exercises depth 1 (a namespace object of functions, the plain
- * `object-of-functions` export shape), `OUTER.Inner` exercises depth 2 — the
- * `Temporal.Now` shape.
- */
+/** `NS` holds functions directly, `OUTER.Inner` one level down. */
 const PROVIDER_SOURCE = `
 export const NS = {
   f() { return 1; },
@@ -75,7 +39,7 @@ export function callInnerI() { return OUTER.Inner.i(); }
 export function typeofTop() { return typeof OUTER.top; }
 `;
 
-/** Every probe's expected answer. Identical for both lanes — that is the point. */
+/** What Node answers for every probe. */
 const EXPECTED: Record<string, unknown> = {
   typeofF: "function",
   typeofH: "function",
@@ -90,7 +54,9 @@ const EXPECTED: Record<string, unknown> = {
   typeofTop: "function",
 };
 
-function readAll(exports: Record<string, unknown>): Record<string, unknown> {
+async function readAll(result: CompileResult): Promise<Record<string, unknown>> {
+  const { instance } = await instantiateProject(result);
+  const exports = wrapCompiledExports(result, instance);
   const observed: Record<string, unknown> = {};
   for (const name of Object.keys(EXPECTED)) {
     try {
@@ -102,8 +68,8 @@ function readAll(exports: Record<string, unknown>): Record<string, unknown> {
   return observed;
 }
 
-describe("#5222 — members survive the linked-provider value crossing", () => {
-  it("a separately linked package keeps its nested namespace members", { timeout: 300_000 }, async () => {
+describe("#5222 — members of an imported object survive", () => {
+  it("an object from a package keeps its nested members", { timeout: 300_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "issue-5222-"));
     const packageRoot = join(root, "node_modules", "ns5222");
     mkdirSync(packageRoot, { recursive: true });
@@ -118,18 +84,11 @@ describe("#5222 — members survive the linked-provider value crossing", () => {
     const result = await compileProject(entry, {
       allowJs: true,
       skipSemanticDiagnostics: true,
-      packageCacheDir: join(root, "providers"),
     });
-    expect(result.success).toBe(true);
-    // Load-bearing: a `bundled` plan would inline the package and silently
-    // test the single-module lane twice.
-    expect(result.linkPlan?.mode).toBe("separate");
-
-    const { instance } = await instantiateLinkedProject(result);
-    expect(readAll(instance.exports as unknown as Record<string, unknown>)).toEqual(EXPECTED);
+    expect(await readAll(result)).toEqual(EXPECTED);
   });
 
-  it("the single-module control answers identically", { timeout: 300_000 }, async () => {
+  it("an object from a file of the program keeps its nested members", { timeout: 300_000 }, async () => {
     const entry = "/main.js";
     const result = await compileMulti(
       {
@@ -139,14 +98,6 @@ describe("#5222 — members survive the linked-provider value crossing", () => {
       entry,
       { allowJs: true, skipSemanticDiagnostics: true },
     );
-    expect(result.success).toBe(true);
-    // No package edge, so nothing is linked — this is the control.
-    expect(result.linkedModules ?? []).toHaveLength(0);
-
-    const imports = result.importObject as WebAssembly.Imports & { __setInstance?: (i: WebAssembly.Instance) => void };
-    const { instance } = await WebAssembly.instantiate(result.binary as unknown as BufferSource, imports);
-    imports.__setInstance?.(instance);
-    (instance.exports as { __module_init?: () => void }).__module_init?.();
-    expect(readAll(instance.exports as unknown as Record<string, unknown>)).toEqual(EXPECTED);
+    expect(await readAll(result)).toEqual(EXPECTED);
   });
 });

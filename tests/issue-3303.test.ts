@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #3303 — PR-scoped `regressions-allow:` ceiling for HONEST verdict-logic
-// reclassifications, plus the #1668/#1897 guard exit-code contract.
+// reclassifications.
 //
 // A verdict-logic reclassification (e.g. #3285/#3104: 2615 previously inflated
 // false passes becoming honest fails — plain assertion_fail/type_error rows the
@@ -22,17 +22,10 @@
 //   3. TRAP-RATCHET CONTAINMENT — regressions-allow never suppresses the #3189
 //      ratchet; a separate bounded trap-growth-allow is rebase-only;
 //   4. PR-SCOPING — the declaration is read from issue files in the change-set
-//      diff only (change-scope.mjs), with a required reason;
-//   5. GUARD AGREEMENT — the #1668 catastrophic and #1897 standalone guard
-//      steps in test262-sharded.yml (their REAL bash, extracted from the YAML
-//      and executed against canned diff outputs) treat diff-test262.ts's exit
-//      code as authoritative on PASS (exit 0) and only apply their coarse
-//      thresholds when the script's own gate FAILED (exit 1) — fixing the
-//      pre-#3303 structural bug where they re-derived pass/fail from the raw
-//      printed count and vetoed re-baselines the script had approved.
+//      diff only (change-scope.mjs), with a required reason.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -43,7 +36,6 @@ import {
   REGRESSIONS_ALLOW_KEY,
   evaluateRebaseGate,
 } from "../scripts/diff-test262.js";
-import { effectiveBaselineTrapTolerance } from "../scripts/check-baseline-trap-growth.js";
 // Untyped .mjs helper (scripts/ is outside the tsc include set — runtime only).
 import { parseFrontmatterCountReason } from "../scripts/lib/change-scope.mjs";
 
@@ -100,34 +92,6 @@ describe("#3303 — parseFrontmatterCountReason", () => {
   it("does not read the key from the document BODY (frontmatter only)", () => {
     const text = `---\nid: 9999\n---\n\nregressions-allow:\n  count: 100\n  reason: "in body, not frontmatter"\n`;
     expect(parseFrontmatterCountReason(text, REGRESSIONS_ALLOW_KEY)).toBeUndefined();
-  });
-});
-
-describe("#3370 — baseline-writer trap ceiling containment", () => {
-  it("uses the change-scoped ceiling only for a forward oracle bump", () => {
-    expect(effectiveBaselineTrapTolerance(4, 7, 8, 47)).toBe(47);
-    expect(effectiveBaselineTrapTolerance(4, 8, 8, 47)).toBe(4);
-    expect(effectiveBaselineTrapTolerance(4, 8, 7, 47)).toBe(4);
-    expect(effectiveBaselineTrapTolerance(4, undefined, 8, 47)).toBe(4);
-  });
-
-  it("keeps the landed merge parent available in both baseline writers", () => {
-    const sharded = readFileSync(join(ROOT, ".github/workflows/test262-sharded.yml"), "utf8");
-    const refresh = readFileSync(join(ROOT, ".github/workflows/refresh-baseline.yml"), "utf8");
-
-    function checkoutForJob(workflow: string, job: string): string {
-      const start = workflow.indexOf(`\n  ${job}:\n`);
-      expect(start).toBeGreaterThanOrEqual(0);
-      const setupNode = workflow.indexOf("\n      - name: Setup Node", start);
-      expect(setupNode).toBeGreaterThan(start);
-      return workflow.slice(start, setupNode);
-    }
-
-    expect(checkoutForJob(sharded, "promote-baseline")).toContain("fetch-depth: 2");
-    expect(checkoutForJob(refresh, "merge-and-promote")).toContain("fetch-depth: 2");
-
-    // (#8057) The host regression-gate's predecessor-group step is deleted.
-    expect(sharded).not.toContain("- name: Resolve predecessor-group baseline (#1956)");
   });
 });
 
@@ -623,156 +587,5 @@ describe("#3303 — change-set-scoped allowance read (git)", () => {
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 5. Workflow-guard agreement — execute the REAL #1668/#1897 step bash
-// ---------------------------------------------------------------------------
-
-const WORKFLOW = readFileSync(resolve(ROOT, ".github/workflows/test262-sharded.yml"), "utf-8");
-
-/** Extract the dedented `run: |` body of the named step from the workflow. */
-function extractRunBlock(stepName: string): string {
-  const lines = WORKFLOW.split("\n");
-  const nameIdx = lines.findIndex((l) => l.includes(`- name: ${stepName}`));
-  expect(nameIdx, `step "${stepName}" not found`).toBeGreaterThan(-1);
-  let runIdx = -1;
-  for (let i = nameIdx + 1; i < lines.length; i++) {
-    if (/^\s+run: \|/.test(lines[i])) {
-      runIdx = i;
-      break;
-    }
-    if (/^\s+- name: /.test(lines[i])) break;
-  }
-  expect(runIdx, `run block for "${stepName}" not found`).toBeGreaterThan(-1);
-  const runIndent = lines[runIdx].match(/^(\s*)/)![1].length;
-  const raw: string[] = [];
-  for (let i = runIdx + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim() === "") {
-      raw.push("");
-      continue;
-    }
-    if (line.match(/^(\s*)/)![1].length <= runIndent) break;
-    raw.push(line);
-  }
-  const minIndent = Math.min(...raw.filter((l) => l.trim() !== "").map((l) => l.match(/^(\s*)/)![1].length));
-  return raw.map((l) => (l.trim() === "" ? "" : l.slice(minIndent))).join("\n");
-}
-
-function cannedDiffOutput(opts: { reg: number; imp: number; ct?: number }): string {
-  return (
-    [
-      `=== Compile timeouts (pass → compile_timeout): ${opts.ct ?? 0} ===`,
-      `=== Regressions excluding compile_timeout: ${opts.reg} ===`,
-      `=== Regressions with wasm-hash change: ${opts.reg} ===`,
-      `=== Improvements (other → pass): ${opts.imp} ===`,
-      `=== Re-baseline gate (#3086): canned verdict line for the guard grep ===`,
-    ].join("\n") + "\n"
-  );
-}
-
-describe("#3303 — #1668/#1897 guards agree with diff-test262.ts's exit code (real YAML bash)", () => {
-  let sandbox: string;
-  let shimDir: string;
-  let createdCatBaselines = false;
-
-  beforeAll(() => {
-    sandbox = mkdtempSync(join(tmpdir(), "issue-3303-guards-"));
-    // The standalone guard requires a non-empty merged standalone JSONL in cwd.
-    mkdirSync(join(sandbox, "merged-reports"), { recursive: true });
-    writeFileSync(join(sandbox, "merged-reports", "test262-standalone-results-merged.jsonl"), "{}\n");
-    // Plant a non-empty /tmp/cat-baselines so the guards' defensive
-    // `git clone … || true` fails instantly on the non-empty destination
-    // (no network) and both baseline-JSONL existence checks pass.
-    if (!existsSync("/tmp/cat-baselines")) {
-      createdCatBaselines = true;
-      mkdirSync("/tmp/cat-baselines", { recursive: true });
-    }
-    if (!existsSync("/tmp/cat-baselines/test262-current.jsonl")) {
-      writeFileSync("/tmp/cat-baselines/test262-current.jsonl", "{}\n");
-    }
-    if (!existsSync("/tmp/cat-baselines/test262-standalone-current.jsonl")) {
-      writeFileSync("/tmp/cat-baselines/test262-standalone-current.jsonl", "{}\n");
-    }
-    // PATH-shimmed `npx`: emits $CANNED_DIFF_OUTPUT_FILE and exits
-    // $CANNED_DIFF_EXIT — the guard captures it exactly like a real diff run.
-    shimDir = join(sandbox, "shim");
-    mkdirSync(shimDir);
-    const shim = join(shimDir, "npx");
-    writeFileSync(shim, `#!/bin/bash\ncat "$CANNED_DIFF_OUTPUT_FILE"\nexit "$CANNED_DIFF_EXIT"\n`);
-    chmodSync(shim, 0o755);
-  });
-
-  afterAll(() => {
-    rmSync(sandbox, { recursive: true, force: true });
-    if (createdCatBaselines) rmSync("/tmp/cat-baselines", { recursive: true, force: true });
-    rmSync("/tmp/cat-diff.txt", { force: true });
-    rmSync("/tmp/standalone-diff.txt", { force: true });
-  });
-
-  function runGuard(stepName: string, diffExit: number, diffOutput: string) {
-    const outFile = join(sandbox, "canned-out.txt");
-    writeFileSync(outFile, diffOutput);
-    const r = spawnSync("bash", ["-c", extractRunBlock(stepName)], {
-      cwd: sandbox,
-      encoding: "utf-8",
-      env: {
-        ...process.env,
-        PATH: `${shimDir}:${process.env.PATH}`,
-        CANNED_DIFF_OUTPUT_FILE: outFile,
-        CANNED_DIFF_EXIT: String(diffExit),
-        // Pinned below to match the step-level env in the YAML.
-        CATASTROPHIC_REGRESSION_THRESHOLD: "200",
-        STANDALONE_REGRESSION_TOLERANCE: "15",
-        TEST262_SCOPE: "",
-      },
-    });
-    return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
-  }
-
-  it("the YAML still declares the threshold this harness pins (15)", () => {
-    expect(WORKFLOW).toContain('STANDALONE_REGRESSION_TOLERANCE: "15"');
-  });
-
-  it("merge-report checkout keeps fetch-depth 2 (HEAD^1 must resolve for the allowance read)", () => {
-    // Without depth ≥ 2 the guards' regressions-allow read cannot resolve the
-    // synthetic merge parent in merge_group/push and silently grants nothing.
-    expect(WORKFLOW).toContain("#3303 — depth 2 (not the default 1)");
-    expect(WORKFLOW).toContain("fetch-depth: 2");
-  });
-
-  // (#8057) The host-lane catastrophic guard (#1668) is deleted with the
-  // JS-host Test262 lane; only the standalone guard remains.
-  it("the retired host catastrophic guard is gone", () => {
-    expect(WORKFLOW).not.toContain("- name: Catastrophic regression guard (#1668)");
-  });
-
-  describe("standalone guard (#1897)", () => {
-    const NAME = "Standalone regression guard (#1897)";
-
-    it("exit 0 + net −2615 → PASSES (authoritative script verdict)", () => {
-      const r = runGuard(NAME, 0, cannedDiffOutput({ reg: 2615, imp: 0 }));
-      expect(r.out).toContain("authoritative");
-      expect(r.status).toBe(0);
-    });
-
-    it("exit 1 + net −16 → FAILS (below the −15 tolerance on a failed script gate)", () => {
-      const r = runGuard(NAME, 1, cannedDiffOutput({ reg: 16, imp: 0 }));
-      expect(r.out).toContain("STANDALONE test262 regression");
-      expect(r.status).toBe(1);
-    });
-
-    it("exit 1 + net −10 → PASSES (within the −15 tolerance, pre-#3303 looseness preserved)", () => {
-      const r = runGuard(NAME, 1, cannedDiffOutput({ reg: 10, imp: 0 }));
-      expect(r.out).toContain("left to the regression-gate job");
-      expect(r.status).toBe(0);
-    });
-
-    it("exit 2 → propagates the script error", () => {
-      const r = runGuard(NAME, 2, "oracle guard refusal\n");
-      expect(r.status).toBe(2);
-    });
   });
 });

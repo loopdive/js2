@@ -203,7 +203,7 @@ import { mean, Point } from "./stats.py";
 
 Both languages end up in one Wasm module ([#9504](../../../plan/issues/9504-python-import.md)). `imported/` turns the
 file into a TypeScript module with its public functions, classes and variables, typed by Python's annotations, so
-TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the legacy compiler refuses `.py` files.
+TypeScript checks the calls. js2 then compiles it like any other module.
 
 | Python         | TypeScript          | At the border                                         |
 | -------------- | ------------------- | ----------------------------------------------------- |
@@ -298,6 +298,9 @@ plain function. The generated file holds the code of those functions and of all 
 `__pytorch_*`, and `src/link/compiled-functions.ts` puts those that a program reaches into its module, with the same
 memory and stack. They are compiled with Wasm's SIMD.
 
+**Kernels outside** ([#9920](../../../plan/issues/9920-python-host-kernels.md)). With `hostKernels: true` the host calculates matrix
+products, softmax, GELU and layer norm on the program's memory, as `examples/python-wasmtime-host/` does with PyTorch.
+
 **Devices** ([#9883](../../../plan/issues/9883-torch-webgpu.md)). With the option `accelerator: "webgpu"`,
 `torch.accelerator` finds one, and tensors that the program moves there are calculated there. Reading a result
 (`.item()`, `.tolist()`, `.cpu()`) waits for it; nothing else does. Such a program needs a host with WebGPU:
@@ -345,13 +348,20 @@ code that is thrown away (`inference.ts`). An argument that is None or the name 
 `key is None` is decided by the compiler, and `key(x)` is a direct call. An `object()` that stands for a missing value is None under
 another name. A variable can get a value of another type outside of loops and `try`, and a `try` around `len(x)` goes one way at compile time.
 
-A module gives its functions and other names for them (`bisect = bisect_right`); the rest of its own code does not run. A
+An import can load several modules in order, as in `import colorsys, math`. Evaluation also accepts an alias
+on each clause. The typed frontend reads functions, aliases such as `bisect = bisect_right`, and floating-point
+constants written as literals or ratios of two float literals with a nonzero denominator. It skips other module code. A
 refusal inside of a function stands at the call. These names win over a file of the program with the same name.
 
 | Module   | Supported                                                                             | Refused                                          |
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
+| `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
 | `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: iterators of several types in one list |
+
+To measure syntax support, run `node --import tsx tests/dogfood/python-stdlib-parse.mjs /path/to/Python-3.13.18/Lib`.
+The JSON lists each accepted file and the first diagnostic for each refusal. It excludes the test trees and bundled
+packages. A file can parse while its dependencies, initialization or function calls still need support.
 
 ## Modules
 
