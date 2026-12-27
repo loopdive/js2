@@ -37,6 +37,7 @@ import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { localVarStores } from "../analysis/ast-scope.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
+import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { keyValues } from "../objects/key-values.js";
 import { computedReadKey } from "./realm-member-writes.js";
 import { isStrictEqualityOperand } from "../analysis/condition-position.js";
@@ -121,6 +122,22 @@ export function prototypesArePristine(
       !sourceRunsDynamicCode(file) &&
       !handsOutPrototype(file),
   );
+}
+
+/**
+ * (#10174) Whether every method of a string is the realm's. The syntax answers first. `isKept` is what the flow over the
+ * program's own files answers, which follows a value under a computed key or out of a function; it takes no part in
+ * the realm's libraries, and does not see code that is made of a text.
+ */
+export function stringMethodsAreKept(
+  sourceFiles: readonly ts.SourceFile[],
+  isNumber: (key: ts.Expression) => boolean,
+  isKept = false,
+): boolean {
+  if (prototypesArePristine("String", sourceFiles, isNumber)) return true;
+  if (!isKept) return false;
+  const isMadeOfText = ownSources(sourceFiles).some(sourceRunsDynamicCode);
+  return !isMadeOfText && prototypesArePristine("String", sourcesOfLibraries(sourceFiles), isNumber);
 }
 
 /**

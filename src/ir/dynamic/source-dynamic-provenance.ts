@@ -49,6 +49,7 @@ import { appliedOperator, isToNumericOperator, isToNumericPrefixOperator } from 
 import { stringMemberReadLowerable } from "../capability.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
+import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
@@ -67,7 +68,7 @@ import {
   type SourceDynamicLocals,
   sourceDynamicLocals,
 } from "./source-dynamic-locals.js";
-import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
+import { memberIsRealms, stringMethodsAreKept } from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
@@ -102,8 +103,9 @@ const stringMethodFacts = (
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
   dynamicCarrier: boolean,
+  isKept: boolean | undefined,
 ): StringMethodFacts => ({
-  stringMethodsArePristine: () => dynamicCarrier && prototypesArePristine("String", sourceFiles, isNumber),
+  stringMethodsArePristine: () => dynamicCarrier && stringMethodsAreKept(sourceFiles, isNumber, isKept),
   memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isNumber)),
 });
 
@@ -153,6 +155,7 @@ interface ProgramKnowledge {
   readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
   readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals">;
+  readonly keepsStringMethods?: ProgramObjectFacts["keepsStringMethods"];
   /** The native async family resumes each frame with the value's own type. */
   readonly awaitsTyped?: boolean;
 }
@@ -164,7 +167,7 @@ const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts, awaitsTyped }: ProgramKnowledge,
+  { checker, oracle, sealedFacts, keepsStringMethods, awaitsTyped }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -454,7 +457,7 @@ function provenanceWith(
     lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
-    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
+    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, keepsStringMethods),
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
     ...objectAccess,

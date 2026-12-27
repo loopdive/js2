@@ -48,13 +48,18 @@ function ownFunctionName({ parent }: ts.ParameterDeclaration): ts.Identifier | u
   return isGlobal || hasDynamicScope(file) ? undefined : parent.name;
 }
 
+/** The argument that a call at `at` passes for the parameter `index`, where no spread can move it. */
+export function placedArgument(at: ts.Node, index: number): ts.Expression | undefined {
+  const upTo = (at as Partial<ts.CallExpression>).arguments?.slice(0, index + 1);
+  return upTo?.some(api.isSpreadElement) ? undefined : upTo?.[index];
+}
+
 /** The text that `use` of a function's name passes for its parameter `index`; none where it is no such call. */
 function textPassed(use: ts.Identifier, index: number): string | undefined {
   const { parent: call } = use;
   if (!api.isCallExpression(call) || call.expression !== use) return undefined;
-  const text = call.arguments[index];
-  const isPlaced = !call.arguments.slice(0, index).some(api.isSpreadElement);
-  return isPlaced && text && api.isStringLiteralLike(text) ? text.text : undefined;
+  const text = placedArgument(call, index);
+  return text && api.isStringLiteralLike(text) ? text.text : undefined;
 }
 
 /** The texts that the calls of the parameter's function pass for it; none where the function is used in another way. */

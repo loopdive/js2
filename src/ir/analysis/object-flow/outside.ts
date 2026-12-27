@@ -10,6 +10,7 @@
 import type ts from "typescript";
 import {
   From,
+  isNothing,
   isPrimitive,
   join,
   keep,
@@ -85,6 +86,8 @@ export class Outside {
   /** Functions that the language calls by name, and those of them that not only a conversion does. */
   readonly #unseen = new Set<AbstractObject>();
   readonly #unspelled = new Set<AbstractObject>();
+  /** (#10174) Built-in objects that code outside the file gets, which may change them. */
+  readonly #builtInsHandedOut = new Set<AbstractObject>();
 
   constructor(
     private readonly flow: ProgramFlow,
@@ -157,6 +160,13 @@ export class Outside {
     return this.builtIns !== undefined && (this.builtIns.offers(name) || this.builtIns.isRemoved(name));
   }
 
+  /** (#10174) Whether nothing can have changed the property `name` that the language gives the built-in `object`. */
+  leaves(object: AbstractObject, name: string): boolean {
+    const isChanged = (place: AbstractObject): boolean => place.isRemoved(name) || place.isFixed(name);
+    const places = [object, this.#anyHandedOut];
+    return !this.#builtInsHandedOut.has(object) && isNothing(object.added(name)) && !places.some(isChanged);
+  }
+
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */
   sharedUnder(key: Key): Known {
     const keys = [...this.#shared.keys()].filter(
@@ -207,7 +217,10 @@ export class Outside {
   handOut(values: Known, self: Known = NONE): void {
     this.touch(values);
     for (const object of objectsOf(values)) {
-      if (object.isBuiltIn) continue;
+      if (object.isBuiltIn) {
+        this.#builtInsHandedOut.add(object);
+        continue;
+      }
       this.#give(object, this.#handedOut, () => {
         if (!this.#handedOut.has(object)) this.#handedOut.set(object, this.flow.cell());
         object.release(this.#anyHandedOut);

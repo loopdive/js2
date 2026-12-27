@@ -94,6 +94,8 @@ export interface ProgramObjectFacts {
   readonly becomesText?: (fn: ts.Node) => boolean;
   /** (#9943) Whether nothing ever runs this function, so that its body needs no code. */
   readonly neverRuns?: (fn: ts.Node) => boolean;
+  /** (#10174) Whether the program's own code leaves the methods of `String.prototype` as they are. */
+  readonly keepsStringMethods?: boolean;
 }
 
 /**
@@ -126,10 +128,11 @@ export function programObjectFacts(
   const becomesText = known.types.flow.conversions.textsOfFunctions();
   const own = new Set(ownSources(sourceFiles));
   const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
-  const { functions } = known.types.flow;
+  const { functions, builtIns } = known.types.flow;
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
     neverRuns: (fn: ts.Node) => isOwn(fn) && !functions.isEverReached(fn),
+    keepsStringMethods: builtIns.keepsMethods("String.prototype"),
   };
   if (!known.hasLayouts) return uses;
   const facts = sealedFacts(known.types);

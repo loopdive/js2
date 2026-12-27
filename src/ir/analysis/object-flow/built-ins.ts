@@ -339,6 +339,12 @@ export class BuiltIns {
     });
   }
 
+  /** (#10174) Whether the methods of the built-in object at `path` are those of the language whenever code runs. */
+  keepsMethods(path: string): boolean {
+    const object = this.#object(path);
+    return engineProperties(path).every((name) => this.machine.outside.leaves(object, name));
+  }
+
   /** What a key that is not spelled gives: one object stands for all functions that the object at `path` holds. */
   anyProperty(path: string): Known {
     if (path === GLOBAL_OBJECT) return open("global name that is not spelled", this.source);

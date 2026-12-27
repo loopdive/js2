@@ -28,6 +28,7 @@
  *   result contracts and the flow rule answer from the same provenance.
  */
 import type { SealedFacts } from "../classes/sealed-facts.js";
+import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
@@ -820,6 +821,7 @@ export function programDynamicContracts(
     realmCode,
     moduleExports,
     sealedFacts,
+    keepsStringMethods,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
@@ -833,6 +835,7 @@ export function programDynamicContracts(
     readonly moduleExports: ModuleExports;
     /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
     readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "literals" | "bodies">;
+    readonly keepsStringMethods?: ProgramObjectFacts["keepsStringMethods"];
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
@@ -914,7 +917,7 @@ export function programDynamicContracts(
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      { ...input, sealedFacts, awaitsTyped: input.asyncFamilyProjection === "standalone-native" },
+      { ...input, sealedFacts, keepsStringMethods, awaitsTyped: input.asyncFamilyProjection === "standalone-native" },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },

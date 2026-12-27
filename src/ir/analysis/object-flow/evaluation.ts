@@ -46,6 +46,7 @@ import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toI
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Audit } from "./audit.js";
 import type { Names } from "./names.js";
+import { placedArgument } from "./passed-names.js";
 import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
 import type { Activation } from "./functions.js";
@@ -100,7 +101,7 @@ export class Evaluation {
     audit?: Audit,
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
-      this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
+      this.#keys(at && placedArgument(at, index), value);
     this.flow = new ProgramFlow(entry, modules.sources, this.valueOf, keysAt, isScript, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
