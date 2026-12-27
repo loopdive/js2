@@ -47,9 +47,9 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
   return forgettingCode(() => runPasses(program, profiling, compactRecordParentCache));
 }
 
-/** (#10013) What strict code can tell from its result, proper tail calls, for a program that gets no other pass. */
+/** (#10013) For a program that gets no other pass, what its results depend on: its realms, and proper tail calls. */
 export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M): M =>
-  forgettingCode(() => replaceTailFrames(program));
+  forgettingCode(() => replaceTailFrames(copyRealms(program)));
 
 function runPasses<M extends ClosedProjection>(
   program: M,

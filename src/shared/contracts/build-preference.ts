@@ -32,7 +32,7 @@ export const buildChoices = ({ prefer, laneWidth, threads }: BuildChoices): Buil
 export interface BuildLimits {
   /**
    * (#9354) Whether the passes over the IR and Binaryen run: what a program that runs once does not gain back. (#10013) The
-   * two that its results depend on always run: dead-code elimination and proper tail calls.
+   * ones that its results depend on always run: dead-code elimination, realm copies and proper tail calls.
    */
   readonly optimizes: boolean;
   /** Whether a loop over numbers may run several iterations at once, beside the loop for the rest. */

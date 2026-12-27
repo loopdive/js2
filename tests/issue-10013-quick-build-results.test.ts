@@ -13,6 +13,7 @@ import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { nodeLines } from "./helpers/prepared-print-agreement.js";
 import { storedLibrary } from "./helpers/stored-library.js";
 import { AGREEMENT, DEEP, DEEP_LINES, TARGET } from "./helpers/tail-call-programs.js";
+import { PRELUDE } from "./helpers/two-realms.js";
 
 /** Each operation converts `o`, and nothing uses its result. */
 const UNUSED = [
@@ -77,6 +78,16 @@ describe("what a build without the optimizer's passes computes", { timeout: 120_
     });
 
     it("holds one frame for a chain of tail calls", async () => expect(await lines(DEEP, place)).toEqual(DEEP_LINES));
+  });
+
+  it.each([PLACES[0], PLACES[1]])("makes other realms: $prefer, $backend", async (place) => {
+    const body = `${PRELUDE}
+var other = $262.createRealm().global;
+print(other.Array === Array);
+print(new other.Array(1) instanceof Array);
+try { other.decodeURI("%"); } catch (error) { print([error instanceof URIError, error instanceof other.URIError].join()); }
+`;
+    expect(await lines(body, place)).toEqual(["false", "false", "false,true"]);
   });
 
   it.each(Object.entries(AGREEMENT))("a quick build keeps the values of %s", async (_name, body) => {
