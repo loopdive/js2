@@ -215,6 +215,8 @@ export interface CompileResult {
   regExpModule?: Uint8Array;
   /** (#9862) The library that a program compiled with `libraryLink: "dynamic"` imports, the same for many programs. */
   libraryModule?: LibraryModule;
+  /** @internal (#10129) What `linkParts` joins, where the compile was for one part of a program. */
+  programPart?: Uint8Array;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
   /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */

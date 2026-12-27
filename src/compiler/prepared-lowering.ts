@@ -28,6 +28,7 @@ import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
+import { emitPart } from "./linked-parts.js";
 import { type CompiledLibrary, emitOnLibrary, putOnLibrary } from "./program-library.js";
 import { emitBesideLibrary } from "./shared-library.js";
 import { separateRegExp } from "./regexp-link.js";
@@ -90,8 +91,15 @@ function optimizeProgram(
 export interface LoweredPreparedProgram {
   readonly module: WasmModule;
   readonly started: boolean;
-  /** Of a program on a library: the whole module, which `module` alone is not, or the program and the library beside it. */
-  readonly emitOnLibrary?: () => { readonly binary: Uint8Array; readonly libraryModule?: LibraryModule };
+  /**
+   * Of a program on a library: the whole module, which `module` alone is not, or the program and the library beside it, or
+   * one part of a program.
+   */
+  readonly emitOnLibrary?: () => {
+    readonly binary: Uint8Array;
+    readonly libraryModule?: LibraryModule;
+    readonly programPart?: Uint8Array;
+  };
   readonly regExpModule?: Uint8Array;
 }
 
@@ -137,7 +145,11 @@ export function lowerPreparedProgram(
       return { module: beside.module, started: false, emitOnLibrary: () => emitBesideLibrary(beside) };
     }
     const placed = putOnLibrary(finish(program), library, asksHost);
-    return { module: placed.module, started: false, emitOnLibrary: () => ({ binary: emitOnLibrary(placed) }) };
+    return {
+      module: placed.module,
+      started: false,
+      emitOnLibrary: () => (library.part ? emitPart(placed) : { binary: emitOnLibrary(placed) }),
+    };
   }
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;

@@ -37,6 +37,8 @@ export interface CompiledLibrary {
   readonly onlyReached?: boolean;
   /** The names it defines on the global object, where the one who supplies it knows them. */
   readonly globals?: readonly string[];
+  /** Set where the program is one part of several on the library (`linked-parts.ts`): the first starts that. */
+  readonly part?: { readonly isFirst: boolean; readonly isLast: boolean };
 }
 
 const SECTION_NAME = "js2.library";
@@ -108,7 +110,8 @@ export function putOnLibrary(program: WasmModule, library: CompiledLibrary, asks
         : "the compiled library may ask its host for the time, and the program has none",
     );
   const reached = onlyReached ? reachedFunctions(program, links) : undefined;
-  const module = slots === undefined ? program : onHostSlots(program, Math.min(slots, neededSlots));
+  const module =
+    slots === undefined ? program : onHostSlots(program, Math.min(slots, neededSlots), library.part?.isFirst !== false);
   return { module, library, reached };
 }
 
@@ -127,8 +130,8 @@ export function startBehindLibrary(library: CompiledLibrary): ModuleStart {
   };
 }
 
-/** The module of a program on `library`: the library's entries, and after them the program's. */
-export function emitOnLibrary({ module: program, library, reached }: ProgramOnLibrary): Uint8Array {
+/** What of a program comes after the entries of its library, and how it uses those (`appendModule`). */
+export function emitBehindLibrary({ module: program, library, reached }: ProgramOnLibrary) {
   const first = slotFunctions(library);
   const imported = program.imports.length;
   const start = startBehindLibrary(library);
@@ -141,7 +144,13 @@ export function emitOnLibrary({ module: program, library, reached }: ProgramOnLi
       )
     : program.functions;
   const rest = emitBinary({ ...program, functions }, { ...start, functions: end - imported });
-  return appendModule(library.module, rest, { kept, imported });
+  return { rest, use: { kept, imported } };
+}
+
+/** The module of a program on its library: the library's entries, and after them the program's. */
+export function emitOnLibrary(placed: ProgramOnLibrary): Uint8Array {
+  const { rest, use } = emitBehindLibrary(placed);
+  return appendModule(placed.library.module, rest, use);
 }
 
 /** The custom section: a line with the format and the digest of all the rest, one with the prefix, then the bodies. */

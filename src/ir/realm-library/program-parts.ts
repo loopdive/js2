@@ -23,6 +23,14 @@ export function markOnCompiledLibrary(source: ts.SourceFile, globals: readonly s
   markRunsAfterUnseenCode(source);
 }
 
+const startupGoesOn = new WeakSet<ts.SourceFile>();
+
+/** (#10129) `source` belongs to a part of a program behind which another part starts, so the queued jobs wait for that. */
+export const markStartupGoesOn = (source: ts.SourceFile): void => void startupGoesOn.add(source);
+
+/** Whether no code starts behind that of `source` and those before it, if it is the last of its compile. */
+export const endsProgramStartup = (source: ts.SourceFile): boolean => !startupGoesOn.has(source);
+
 /** (#8759) `source` is compiled as a library whose functions are built-ins to every program. */
 export const markBuiltinSource = (source: ts.SourceFile): void => void builtinSources.add(source);
 

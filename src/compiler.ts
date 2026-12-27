@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { ts } from "./ts-api.js";
-import { markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
+import { markOnCompiledLibrary, markStartupGoesOn } from "./ir/realm-library/program-parts.js";
 import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import { type TypedAST, type MultiTypedAST } from "./checker/index.js";
@@ -721,8 +721,10 @@ export function runPreparedIrPipelinePresentation(
   library?: CompiledLibrary,
 ): PreparedIrPipelinePresentationResult {
   if (library)
-    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
+    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])]) {
       markOnCompiledLibrary(source, library.globals);
+      if (library.part?.isLast === false) markStartupGoesOn(source);
+    }
   const requested = preparedPipelineRequest(input, unlowerableBodies);
   if (requested.kind !== "request") return requested;
   const { request, targetProfile } = requested;
@@ -818,6 +820,7 @@ function finalizePipelineModule(
   let startedWhileCompiling = false;
   let emitOnLibrary: LoweredPreparedProgram["emitOnLibrary"];
   let libraryModule: LibraryModule | undefined;
+  let programPart: Uint8Array | undefined;
   try {
     if (input.preparedStartup)
       ({
@@ -869,7 +872,7 @@ function finalizePipelineModule(
   let sourceMapJson: string | undefined;
   try {
     if (emitOnLibrary) {
-      ({ binary, libraryModule } = profilePhase("emit-binary", emitOnLibrary));
+      ({ binary, libraryModule, programPart } = profilePhase("emit-binary", emitOnLibrary));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
@@ -971,6 +974,7 @@ function finalizePipelineModule(
     binary,
     ...(regExpModule && { regExpModule }),
     ...(libraryModule && { libraryModule }),
+    ...(programPart && { programPart }),
     wat,
     dts,
     importsHelper,

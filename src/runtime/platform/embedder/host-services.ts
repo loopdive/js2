@@ -280,7 +280,7 @@ export function withHostServices<M extends Module>(program: M, hidesTime: boolea
     const time = stillTime(hosts.indexOf(CLOCK), module);
     startBehind(module, time.begin());
     time.connectExports();
-  } else if (hosts.includes(MONOTONIC_CLOCK)) startClock(module, hosts.indexOf(MONOTONIC_CLOCK));
+  } else if (hosts.includes(MONOTONIC_CLOCK)) startBehind(module, readClock(module, hosts.indexOf(MONOTONIC_CLOCK)));
   return module;
 }
 
@@ -327,25 +327,27 @@ export function withHostSlots<M extends Module>(
   return { module, slots };
 }
 
-/** `program`, which is on a library with slots, with its first `count` hosts. Its instructions are used up. */
-export function onHostSlots<M extends Module>(program: M, count: number): M {
+/**
+ * `program`, which is on a library with slots, with its first `count` hosts. Its instructions are used up. `startsClock`:
+ * unless another part of the same program does.
+ */
+export function onHostSlots<M extends Module>(program: M, count: number, startsClock: boolean): M {
   const module = openModule(program);
   importHosts(module, LIBRARY_HOSTS);
   fillSlots(module, count);
   const now = LIBRARY_HOSTS.indexOf(MONOTONIC_CLOCK);
-  if (count > now) startClock(module, now);
+  if (count > now) startBehind(module, startsClock ? readClock(module, now) : []);
   return module;
 }
 
-/** The start reads the time that the agent's begins with. */
-const startClock = (module: Module, now: number): void =>
-  startBehind(module, [
-    { op: "call", funcIdx: now },
-    { op: "global.set", index: originOf(module) },
-  ]);
+/** Reads the time that the agent's begins with. */
+const readClock = (module: Module, now: number): Instr[] => [
+  { op: "call", funcIdx: now },
+  { op: "global.set", index: originOf(module) },
+];
 
 /** The module's start reads the clock first. The host hears last of the timers that a start in the compiler left. */
-function startBehind(module: Module, readClock: Instr[]): void {
+function startBehind(module: Module, first: Instr[]): void {
   const start = module.startFuncIdx;
   const defersStart = module.exports.some(({ name }) => name === START_UP);
   const runJobs = module.exports.find(({ name }) => name === RUN_JOBS)?.desc;
@@ -356,7 +358,7 @@ function startBehind(module: Module, readClock: Instr[]): void {
     module,
     "__start_clock",
     { params: [], results: [] },
-    bodyOnly(...readClock, ...call(start), ...(defersStart ? [] : call(runJobs?.index))),
+    bodyOnly(...first, ...call(start), ...(defersStart ? [] : call(runJobs?.index))),
   );
 }
 
