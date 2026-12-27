@@ -8,7 +8,7 @@ import {
   type OwnDataReadSites,
   profileOwnDataReads,
 } from "./inline-own-data-read.js";
-import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, walkInstructionDag, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -229,7 +229,7 @@ function preparePropertyReads<
       }
       return result;
     };
-    return { ...fn, body: rewrite(fn.body) };
+    return withBody(fn, rewrite(fn.body));
   });
   const layout =
     slots.receiverLayout && objectTest.type === slots.receiverLayout.object
