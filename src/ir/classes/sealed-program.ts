@@ -17,7 +17,7 @@ import { programTypes } from "../analysis/object-flow/whole-program.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
-import { irDynamic } from "../core/types.js";
+import { type IrClassShape, irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -39,6 +39,8 @@ import { sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
   readonly sites: SealedSites;
+  /** (#9872) The class of the growing arrays of numbers, where the program has proven arrays. */
+  readonly numberArrays: IrClassShape | undefined;
   /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
   bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
   /**
@@ -88,6 +90,8 @@ export interface ProgramObjectFacts {
   readonly sealedFacts?: SealedFacts;
   /** (#9568) Only for linear memory, as the engine frees the objects of the other backend. */
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
+  /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
+  readonly becomesText?: (fn: ts.Node) => boolean;
 }
 
 /**
@@ -117,9 +121,14 @@ export function programObjectFacts(
   const program = { sourceFiles, entry, isScript, guardsKeys, prefer };
   const known = programTypes(program, checker, exports);
   if (!known) return {};
+  const becomesText = known.types.flow.conversions.textsOfFunctions();
+  const own = new Set(ownSources(sourceFiles));
+  const text = { becomesText: (fn: ts.Node) => !own.has(fn.getSourceFile()) || becomesText(fn) };
+  if (!known.hasLayouts) return text;
   const facts = sealedFacts(known.types);
   if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
+    ...text,
     sealedFacts: facts.areWorthStructs ? facts : undefined,
     temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,
   };
@@ -182,6 +191,7 @@ export function prepareSealedProgram(
   const everySites = [sites, ...allApart.map((body) => body.sites)];
   return {
     sites,
+    numberArrays: facts.arrays.exist ? shapes.arrayOf({ form: "growing", elements: "number" }).shape : undefined,
     bodiesOf: (fn) => byText.get(fn),
     withUnreached(unitId, lowered, allocations) {
       const made = new Set(lowered.lifted.map((fn) => fn.unitId));

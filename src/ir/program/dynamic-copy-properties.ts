@@ -9,11 +9,12 @@
  * [[GetOwnProperty]], [[Get]] and the store, a proxy's by its traps. A source the realm cannot list (a TypedArray) is
  * that operation's run-time abort.
  */
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { ownsProperty, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
-import { appendAt, createDataProperty, emptyArray } from "./dynamic-array-like.js";
+import { appendAt, createDataProperty, emptyArray, unlessAnsweredByRealm } from "./dynamic-array-like.js";
 import { indexKey } from "./dynamic-index-operations.js";
 import { INDEX, forEachArgument, indexLoop, writeSlot } from "./dynamic-index-loop.js";
 import type { ValueStep } from "./dynamic-iterator-protocol.js";
@@ -34,12 +35,16 @@ type Store = (key: IrValueId, value: IrValueId) => IrInstr[];
 /**
  * `COPY_DATA_PROPERTIES_HELPER(target, source, ...excluded)`: CopyDataProperties onto the realm object `target`,
  * without the keys `excluded` (the values an object pattern read before its rest element, compared as property keys).
+ * (#10000) Where all are wanted, the realm may copy them at once.
  */
 export function dynamicCopyDataProperties(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [target, source, ...excluded] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
-  return copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys", excluded }, (key, value) =>
+  const steps = copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys", excluded }, (key, value) =>
     createDataProperty(b, target, key, value),
   );
+  if (excluded.length > 0 || forcesMiss()) return steps;
+  const done = b.fresh();
+  return [realmCall("js.object.try-copy-own", [source, target], done), statementIf(done, [], steps)];
 }
 
 /**
@@ -106,7 +111,10 @@ export function objectPropertyList(
     value,
     (kind) => kind === "undefined" || kind === "null",
     (r) => typeErrorAnswer(b, instr, TO_OBJECT, r),
-    (held) => list((store) => copyOwnEnumerable(b, instr, value, { keys: "js.object.own-names", held }, store)),
+    (held) => {
+      const listed = list((store) => copyOwnEnumerable(b, instr, value, { keys: "js.object.own-names", held }, store));
+      return name === "values" ? unlessAnsweredByRealm(b, "js.object.try-own-values", value, listed) : listed;
+    },
     result,
     CARRIER,
   );

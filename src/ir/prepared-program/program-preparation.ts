@@ -34,6 +34,42 @@ export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
 
 /** One complete preparation before any backend has permission to allocate or emit. */
 export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): IrProgramPreparationResult {
+  const request = lowerProgram(input);
+  if (request.kind !== "lowered") return request;
+  const { typed, policies, controls, counters, inlineHeat } = request;
+  let result: IrProgramPreparationResult;
+  try {
+    result = prepareTypedIrProgram(
+      typed,
+      {
+        policy: input.policy,
+        runtimePolicies: policies,
+        controls,
+        wholeRuntime: input.libraryRole && true,
+        ownsFunctions: true,
+      },
+      counters,
+      inlineHeat,
+      (ir) => {
+        typed.ir = ir;
+      },
+      input.tellLinearOnlyStep,
+    );
+  } finally {
+    recordLegacyGvnCountersOnce(counters);
+  }
+  if (result.kind === "prepared")
+    observePreparedIrProgram({
+      phase: "prepared",
+      program: result.program,
+      backend: input.policy.backend,
+      target: input.policy.target,
+    });
+  return result;
+}
+
+/** End the lowering frame before optimization. A joined source or regex table may share the original bodies. */
+function lowerProgram(input: IrWholeProgramPreparationInput) {
   const policies = input.runtimePolicies ?? [input.policy];
   const keys = new Set(policies.map((policy) => `${policy.backend}:${policy.target}`));
   if (
@@ -120,30 +156,6 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       inlineHeat = (caller, call, target) =>
         call.result === null ? 0 : (rows.get(caller.unitId)?.get(call.result)?.get(target.unitId) ?? 0);
   }
-  let result: IrProgramPreparationResult;
-  try {
-    result = prepareTypedIrProgram(
-      typed,
-      {
-        policy: input.policy,
-        runtimePolicies: policies,
-        controls,
-        wholeRuntime: input.libraryRole && true,
-        ownsFunctions: true,
-      },
-      counters,
-      inlineHeat,
-      input.tellLinearOnlyStep,
-    );
-  } finally {
-    recordLegacyGvnCountersOnce(counters);
-  }
-  if (result.kind === "prepared")
-    observePreparedIrProgram({
-      phase: "prepared",
-      program: result.program,
-      backend: input.policy.backend,
-      target: input.policy.target,
-    });
-  return result;
+  // Only this fresh packet may exchange its IR reference. Never write to a source module or one of its lists.
+  return { kind: "lowered" as const, typed: { ...typed }, policies, controls, counters, inlineHeat };
 }

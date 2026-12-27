@@ -4,7 +4,7 @@ import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { hasStaticModifier } from "../codegen/ast-modifiers.js";
 import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
-import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { isNodeLibraryFile, moduleFile } from "../shared/contracts/node-library-files.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import { type TypeErasure, typeErasure } from "./typescript-text/erase-types.js";
@@ -21,6 +21,29 @@ export const ownSources = ({ sourceFiles }: MultiTypedAST): ts.SourceFile[] =>
 /** The name of a file of the program in its JavaScript form. */
 const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
 
+/** A bundled project can acquire synthetic Node modules before erasure.
+ * Their specifiers and .js targets stay fixed. Only the importer can move. */
+function isBundle(entry: string, keys: readonly string[], resolutions: ProjectModuleResolutions): boolean {
+  if (keys.some((name) => name !== entry && !isNodeLibraryFile(name))) return false;
+  return Object.entries(resolutions).every(
+    ([name, imports]) =>
+      (name === entry || isNodeLibraryFile(name)) &&
+      Object.entries(imports).every(
+        ([specifier, target]) =>
+          isNodeLibraryFile(target) &&
+          (specifier === target || moduleFile(specifier.replace(/^node\|/, "")) === target),
+      ),
+  );
+}
+
+/** Renaming a partial table could redirect an unlisted import to a mapped
+ * target. Keep the original keys for user edges and colliding paths. */
+function projectedNames(entry: string, keys: readonly string[], resolutions?: ProjectModuleResolutions) {
+  if (resolutions && !isBundle(entry, keys, resolutions)) return undefined;
+  const outputs = new Set(keys.map((name) => normalizeMultiFileName(javaScriptName(name))));
+  return outputs.size === keys.length ? javaScriptName : undefined;
+}
+
 /** Whether a declaration only says that something is there. */
 export const isAmbient = (declaration: ts.Declaration): boolean =>
   declaration.getSourceFile().isDeclarationFile ||
@@ -28,7 +51,7 @@ export const isAmbient = (declaration: ts.Declaration): boolean =>
 
 interface PlacedSource {
   readonly fileName: string;
-  readonly locate: NonNullable<EditedText["locate"]>;
+  readonly locate: EditedText["locate"];
 }
 
 export interface JavaScriptProgram {
@@ -63,20 +86,6 @@ function javaScriptText(source: ts.SourceFile, program: TypeErasure): EditedText
   return editText(source.text, edits);
 }
 
-function stripResolutions(resolutions: ProjectModuleResolutions): ProjectModuleResolutions {
-  return Object.fromEntries(
-    Object.entries(resolutions).map(([importer, edges]) => [
-      javaScriptName(importer),
-      Object.fromEntries(
-        Object.entries(edges).map(([specifier, target]) => [
-          specifier.startsWith(".") ? javaScriptName(specifier) : specifier,
-          javaScriptName(target),
-        ]),
-      ),
-    ]),
-  );
-}
-
 export function javaScriptProgram(
   files: Readonly<Record<string, string>>,
   entry: string,
@@ -84,34 +93,43 @@ export function javaScriptProgram(
   resolutions?: ProjectModuleResolutions,
 ): JavaScriptProgram {
   const sources = new Map(ast.sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
+  const keys = Object.keys(files);
+  const rename = projectedNames(entry, keys, resolutions);
+  const outputOf = (name: string) => (rename ? rename(name) : name);
   const program: TypeErasure = {
     checker: ast.checker,
-    javaScriptName,
+    javaScriptName: rename,
     hasEnum: ast.sourceFiles.some(({ text }) => /\benum\b/.test(text)),
     hasJavaScript: ownSources(ast).some(({ fileName }) => !isTypeScriptName(fileName)),
   };
   const placed = new Map<string, PlacedSource>();
   const output: Record<string, string> = {};
-  const names = new Map(Object.keys(files).map((name) => [normalizeMultiFileName(name), javaScriptName(name)]));
+  const names = new Map(keys.map((name) => [normalizeMultiFileName(name), outputOf(name)]));
   for (const [name, text] of Object.entries(files)) {
     const source = sources.get(normalizeMultiFileName(name));
     if (!source) {
       output[name] = text;
       continue;
     }
-    const outputName = javaScriptName(name);
+    const outputName = outputOf(name);
     const edited = javaScriptText(source, program);
     output[outputName] = edited.text;
-    if (edited.locate) placed.set(normalizeMultiFileName(outputName), { fileName: name, locate: edited.locate });
+    if (edited.locate || name !== outputName) {
+      placed.set(normalizeMultiFileName(outputName), { fileName: name, locate: edited.locate });
+    }
   }
+  const edges =
+    resolutions && rename
+      ? Object.fromEntries(Object.entries(resolutions).map(([name, imports]) => [rename(name), imports]))
+      : resolutions;
   return {
     files: output,
-    entry: javaScriptName(entry),
-    ...(resolutions ? { resolutions: stripResolutions(resolutions) } : {}),
+    entry: outputOf(entry),
+    ...(edges ? { resolutions: edges } : {}),
     nameOf: (fileName) => names.get(normalizeMultiFileName(fileName))!,
     locate(row) {
       const source = row.file === undefined ? undefined : placed.get(normalizeMultiFileName(row.file));
-      return source ? { ...source.locate(row), file: source.fileName } : row;
+      return source ? { ...(source.locate?.(row) ?? row), file: source.fileName } : row;
     },
   };
 }

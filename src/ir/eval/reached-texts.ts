@@ -16,6 +16,8 @@ const MAX_TEXTS = 16;
 /** (#9264) The tables one file may have: in characters, and in texts of `eval` that make functions and call them. */
 const MAX_RUNS_OF_FILE = 640;
 const MAX_CHARACTERS_OF_FILE = 200_000;
+export const fitsNoFile = (runs: number, characters: number): boolean =>
+  runs > MAX_RUNS_OF_FILE || characters > MAX_CHARACTERS_OF_FILE;
 
 /** What a site was seen to run, each list of texts once, in the order of the run. */
 interface ReachedTexts {
@@ -70,7 +72,7 @@ function reachedIn(file: ts.SourceFile): ReachedInFile {
   const listed = [...rows.values()].filter(isTable).flatMap(({ runs }) => [...runs.values()]);
   const characters = listed.reduce((sum, { texts }) => sum + texts.join().length, 0);
   const running = listed.filter(({ keyword, texts }) => !keyword && texts[0]!.includes("{"));
-  const isLarge = running.length > MAX_RUNS_OF_FILE || characters > MAX_CHARACTERS_OF_FILE;
+  const isLarge = fitsNoFile(running.length, characters);
   return new Map(
     [...rows].map(([site, row]) => {
       const { texts, runs } = isLarge && isTable(row) ? NOTHING : row;
@@ -79,7 +81,7 @@ function reachedIn(file: ts.SourceFile): ReachedInFile {
   );
 }
 
-function convertedArguments(args: readonly Value[], caller: Caller): readonly string[] | undefined {
+export function convertedArguments(args: readonly Value[], caller: Caller): readonly string[] | undefined {
   const texts: string[] = [];
   for (const value of args) {
     const text = caller.text(value);

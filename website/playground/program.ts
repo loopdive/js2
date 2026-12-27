@@ -15,7 +15,7 @@ function languageOf(path: string): string {
   if (isPythonFile(path)) return "python";
   if (/\.(?:m?js|cjs|jsx|tsx)$/i.test(path)) return "javascript";
   if (/\.json$/i.test(path)) return "json";
-  if (/\.(?:md|markdown|txt)$/i.test(path)) return "plaintext";
+  if (/\.(?:md|markdown|txt|log)$/i.test(path)) return "plaintext";
   return "typescript";
 }
 
@@ -110,6 +110,7 @@ export class EditorProgram {
 
   /** Let the editor check the calls of Python from TypeScript, with the types of the last Python that compiled. */
   private async updatePythonTypes(files: Record<string, string>): Promise<void> {
+    if (Object.keys(files).every(isPythonFile)) return;
     const { program } = await withPythonModules({ files, entry: this.entry });
     for (const [path, text] of Object.entries(program.files)) {
       if (path in files) continue;
