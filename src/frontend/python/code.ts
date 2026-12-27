@@ -458,7 +458,8 @@ export class PythonCode implements ModuleStorage {
       const id = read(index);
       // A method is only called on an instance.
       const self = index === 0 && owner.receiver && present(body, { type: owner.receiver, id });
-      body.assign(parameter.name, self || { type: parameters[index]!, id }, parameter, true);
+      const place = body.initialization && !parameter.annotation ? parameter : undefined;
+      body.assign(parameter.name, self || { type: parameters[index]!, id, place }, parameter, true);
     });
     return body;
   }
@@ -550,8 +551,8 @@ export function globalBindings(
 /** Python takes any default; here it has the type of its parameter, also where no call uses it. */
 function checkDefaults(body: PythonBody, { definition, parameters }: FunctionSignature): void {
   body.builder.collectBodyInstrs(() =>
-    definition.parameters.forEach(({ name, standard }, index) => {
-      if (standard)
+    definition.parameters.forEach(({ name, standard, annotation }, index) => {
+      if (standard && annotation)
         body.ownership.within(() => lowerAs(body, standard, parameters[index]!, `the default of '${name}'`));
     }),
   );

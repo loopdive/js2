@@ -4,22 +4,17 @@
 // what kind each one is. The kind settles how a number is written and what it must lie in, and it tells a join of modules
 // which numbers name something of the module.
 
-import type { Instr } from "../wasm/model/instructions.js";
+import type { FieldOf, Instr } from "../wasm/model/instructions.js";
+import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
+import { GC_FORMS, gcInstruction } from "../wasm/physical/neutral-to-gc.js";
 import type { WasmEncoder } from "./encoder.js";
 import { fIdx, gIdx, heapTypeImmediate, indexImmediate } from "./index-resolution.js";
 import { valCtx, vHeapType, vIdx, vSignature, vStructField } from "./index-validation.js";
 import { type BareOp, type Opcode, OPCODES, type StructuredOp, writeCode } from "./opcode-tables.js";
 import { RELOC } from "./opcodes.js";
 
-/** The instruction with the operation `Op`. `Extract` would miss one that is declared for several operations at once. */
-type InstrOf<Op, I = Instr> = I extends { op: infer Ops } ? (Op extends Ops ? I : never) : never;
-/** The fields that `Op` always has. One that can be missing is a mark of the optimizer and is not written. */
-type FieldOf<Op, I = InstrOf<Op>> = {
-  [Name in keyof I & string]-?: Name extends "op" ? never : undefined extends I[Name] ? never : Name;
-}[keyof I & string];
-
 /** Writes an operand of `instr`. */
-type Write<Value> = (value: Value, enc: WasmEncoder, instr: Instr) => void;
+type Write<Value> = (value: Value, enc: WasmEncoder, instr: LoweredInstr) => void;
 const kind = <Value>(write: Write<Value>) => write;
 
 const KINDS = {
@@ -57,7 +52,8 @@ const KINDS = {
     heapTypeImmediate(enc, index);
   }),
   field: kind<number>((index, enc, instr) => {
-    if (valCtx && "typeIdx" in instr) vStructField(instr.typeIdx, index, instr.op);
+    const type = "typeIdx" in instr ? instr.typeIdx : "type" in instr ? instr.type : undefined;
+    if (valCtx && type !== undefined) vStructField(type, index, instr.op);
     enc.u32(index);
   }),
   table: kind<number>((index, enc) => {
@@ -207,23 +203,32 @@ interface Encoding {
 }
 
 const operandsOf = new Map<string, readonly (readonly [string, Kind])[]>(Object.entries(OPERANDS));
-const ENCODINGS = new Map<string, Encoding>(
-  [...OPCODES].map(([op, code]) => [
-    op,
-    {
-      code,
-      operands: (operandsOf.get(op) ?? []).map(([name, kind]) => ({ name, write: KINDS[kind] as Write<unknown> })),
-    },
-  ]),
-);
+/** How `op` is written by an instruction that keeps the operand `name` in its field `fieldFor(name)`. */
+const encodingOf = (op: string, fieldFor: (name: string) => string): Encoding => ({
+  code: OPCODES.get(op)!,
+  operands: (operandsOf.get(op) ?? []).map(([name, kind]) => ({
+    name: fieldFor(name),
+    write: KINDS[kind] as Write<unknown>,
+  })),
+});
+/** (#9986) An object operation has the encoding of its GC form, so code can keep it until here. */
+const ENCODINGS = new Map<string, Encoding>([
+  ...[...OPCODES.keys()].map((op) => [op, encodingOf(op, (name) => name)] as const),
+  ...[...GC_FORMS].map(([op, { op: gc, fields }]) => [op, encodingOf(gc, (name) => fields[name]!)] as const),
+]);
 
 /** Writes the tag of a catch clause. */
-export const writeTag = (index: number, enc: WasmEncoder, instr: Instr): void => KINDS.tag(index, enc, instr);
+export const writeTag = (index: number, enc: WasmEncoder, instr: LoweredInstr): void => KINDS.tag(index, enc, instr);
 
 /** Writes an instruction without nested code. An op the table does not list is a codegen bug (#1939: fail loud, never skip). */
-export function writeFlatInstr(instr: Exclude<Instr, { op: StructuredOp }>, enc: WasmEncoder): void {
+export function writeFlatInstr(instr: Exclude<LoweredInstr, { op: StructuredOp }>, enc: WasmEncoder): void {
   const encoding = ENCODINGS.get(instr.op);
-  if (!encoding) throw new Error(`encodeInstr: unknown op "${instr.op ?? "<no op>"}"`);
+  if (!encoding) {
+    const gc = gcInstruction(instr);
+    if (gc === instr) throw new Error(`encodeInstr: unknown op "${instr.op ?? "<no op>"}"`);
+    writeFlatInstr(gc as typeof instr, enc);
+    return;
+  }
   writeCode(enc, encoding.code);
   const fields = instr as unknown as Record<string, unknown>;
   for (const { name, write } of encoding.operands) write(fields[name], enc, instr);

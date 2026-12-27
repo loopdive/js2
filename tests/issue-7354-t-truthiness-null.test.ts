@@ -4,6 +4,7 @@
 // `js.value.to_boolean`, whose native function is the ordinary pipeline's `__is_truthy` body (one shared
 // builder). `null` is the carrier's null reference, as on the ordinary standalone pipeline, so it stays apart
 // from the `undefined` singleton under strict equality and the `undefined` probe; `=== null` is `ref.is_null`.
+import { lastEmitted } from "./helpers/emitted-module.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
 import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalization.js";
@@ -150,7 +151,7 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
         out += v ? "1" : "0";
       }
     `);
-    const mod = emission.mock.calls[0]?.[0];
+    const mod = lastEmitted(emission);
     const helper = mod?.functions.find((fn) => fn.name === "__is_truthy");
     if (!mod || !helper) throw new Error("Missing Prepared ToBoolean helper");
     const first = helper.body.find((op) => op.op === "ref.test" || op.op === "ref.is_null");

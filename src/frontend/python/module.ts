@@ -10,7 +10,7 @@ import type { IteratorType } from "./iterators.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
 import { isOwnCode, TYPING } from "./library.js";
-import { assignedNames, returnsValue } from "./names.js";
+import { assignedNames, hasAnnotation, returnsValue } from "./names.js";
 import { MODULE } from "./objects/knowledge.js";
 import { isObjectType } from "./objects/names.js";
 import type { ObjectRuntime } from "./objects/runtime.js";
@@ -28,6 +28,7 @@ import type {
 } from "./syntax.js";
 import { lengthened } from "./open-types.js";
 import type { OptionalType, OptionalTypes } from "./optionals.js";
+import { hasOpenPlaces, typeOfPlace } from "./places.js";
 import type { UnionTypes } from "./unions.js";
 import type { DictType, DictTypes } from "./dictionaries.js";
 import type { SetName, SetType, SetTypes } from "./sets.js";
@@ -118,13 +119,15 @@ function libraryFloat(value: Expression): number | undefined {
   return left.kind === "float" && right.kind === "float" && right.value !== 0 ? left.value / right.value : undefined;
 }
 
+const isMethod = (name: string, definition: FunctionDefinition): boolean => name !== definition.name;
+
 /** The class that a function belongs to, by its first parameter. */
 function receiverOf(
   name: string,
   definition: FunctionDefinition,
   [first]: readonly ValueType[],
 ): InstanceType | undefined {
-  return name !== definition.name && first && isInstance(first) ? first : undefined;
+  return isMethod(name, definition) && first && isInstance(first) ? first : undefined;
 }
 
 export class PythonModule {
@@ -160,7 +163,9 @@ export class PythonModule {
     readonly origin: "program" | "prelude" | "library",
     readonly name: string,
   ) {
-    this.knowsAny = isOwnCode(name);
+    this.knowsAny = origin === "prelude" || isOwnCode(name);
+    this.isPlain = !hasAnnotation(statements);
+    this.isRewritten = isOwnCode(name) && !name.startsWith("<");
     this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
     this.defersAnnotations = statements.some(({ kind }) => kind === "future");
     this.assigned = new Set(assignedNames(statements).locals);
@@ -178,6 +183,10 @@ export class PythonModule {
   }
 
   private changed: ReadonlySet<string> | undefined;
+  /** The code declares no type anywhere. */
+  readonly isPlain: boolean;
+  /** A module of Python that is written here. Its code counts with `int` and takes values of all types as an `Any`. */
+  readonly isRewritten: boolean;
   /** Whether `Any` is the type of `typing` here. */
   knowsAny: boolean;
 
@@ -413,12 +422,19 @@ export class PythonModule {
 
   /**
    * Make every function, method and class that Python defines a part of the program, but no function with parameters
-   * without types: its calls say what these are.
+   * without types: its calls say what these are. The same holds for a class whose `__init__` has such.
    */
   requireAll(): void {
+    const requireFunction = (name: string, { foreign }: FunctionDefinition): void => {
+      if (!foreign && !this.isUntyped(name)) this.function(name);
+    };
     for (const [name, definition] of this.definitions)
-      if (definition.kind === "class") this.class(name);
-      else if (!definition.foreign && !this.isUntyped(name)) this.function(name);
+      if (definition.kind === "function") {
+        if (!isMethod(name, definition)) requireFunction(name, definition);
+      } else if (!this.isUntyped(methodName(name, "__init__"))) {
+        this.class(name);
+        for (const method of definition.methods) requireFunction(methodName(name, method.name), method);
+      }
   }
 
   /** The function `name`, which becomes a part of the program when it is first asked for. */
@@ -428,9 +444,11 @@ export class PythonModule {
     const key = element ? `${name}[${keyOf(element)}]` : name;
     let found = this.functions.get(key);
     if (!found) {
-      const parameters = definition.parameters.map((each) =>
-        each.annotation || !this.objects ? this.typeOf(typeOfParameter(each), element) : OBJECT,
-      );
+      const isInitializer = isMethod(name, definition) && definition.name === "__init__";
+      const parameters = definition.parameters.map((each) => {
+        if (each.annotation || !this.objects) return this.typeOf(typeOfParameter(each), element);
+        return isInitializer && hasOpenPlaces(this) ? typeOfPlace(this, each) : OBJECT;
+      });
       const returns = this.declaredResult(name, definition, element);
       const receiver = receiverOf(name, definition, parameters);
       found = this.add({ module: this, name, definition, parameters, returns, receiver, element }, key);

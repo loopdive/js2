@@ -7,10 +7,10 @@
  * so callers don't each duplicate the recursion logic.
  */
 import type { CatchClause, Instr } from "./instructions.js";
-import type { NeutralInstr } from "./neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "./neutral-instructions.js";
 
-/** What a body is written in. Both have the same nesting. */
-export type AnyInstr = Instr | NeutralInstr;
+/** What a body is written in. All have the same nesting. */
+export type AnyInstr = Instr | NeutralInstr | LoweredInstr;
 
 /** The arrays a walk has seen. A `Set` where the walk ends with the call: a `WeakSet` costs the garbage collector more. */
 type VisitedArrays<I> = { has(instrs: readonly I[]): boolean; add(instrs: readonly I[]): unknown };
