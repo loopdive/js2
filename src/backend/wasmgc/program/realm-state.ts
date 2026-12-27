@@ -6,6 +6,7 @@ import { canonicalTypes } from "./canonical-gc-types.js";
 import { closedScalarInterface } from "./closed-projection.js";
 import { replaceChildren, walkInstructionDag, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { bodyContents, containsAny } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
@@ -271,7 +272,7 @@ function verifiedFactories(mod: PhysicalModuleStorage<NeutralInstr>, d: Factory)
     const outside = new WeakSet<NeutralInstr[]>();
     let shared = false;
     for (const [i, fn] of mod.functions.entries())
-      if (i !== d.createWithPrototype)
+      if (i !== d.createWithPrototype && containsAny(fn.body, "record.new"))
         walkInstructionDag(
           fn.body,
           (op) => {
@@ -334,6 +335,8 @@ function verifiedFactories(mod: PhysicalModuleStorage<NeutralInstr>, d: Factory)
   for (const g of mod.globals) check(g.init);
   for (const e of mod.elements) check(e.offset);
   for (const [id, fn] of mod.functions.entries()) {
+    // Both the producers and the gates before them hold an allocation.
+    if (!containsAny(fn.body, "record.new")) continue;
     if (id === d.initialize) walkInstructionDag(fn.body, noteProducer);
     else check(fn.body);
   }
@@ -382,11 +385,18 @@ export function carryRealmState<M extends PhysicalModuleStorage<NeutralInstr>>(
       const d = factories.get(op);
       if (d && d.state === state && d.initialize === initialize) candidates.add(d);
     }
-    if (op.op === "function.value") enter(index(op.function));
   };
-  for (const global of mod.globals) walkInstructionDag(global.init, expose);
+  const enterValues = (ops: NeutralInstr[]) => {
+    for (const handle of bodyContents(ops).values) enter(index(handle));
+  };
+  for (const global of mod.globals) {
+    enterValues(global.init);
+    walkInstructionDag(global.init, expose);
+  }
   for (const [id, fn] of mod.functions.entries()) {
     if (fn.exported) enter(id);
+    enterValues(fn.body);
+    if (!containsAny(fn.body, "record.new", "global.set")) continue;
     let valid = true;
     walkInstructionDag(fn.body, (op) => {
       expose(op);

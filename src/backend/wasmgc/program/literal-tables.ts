@@ -12,13 +12,15 @@ import {
   NATIVE_OBJECT_INITIAL_CAPACITY as capacity,
 } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { projectionRewriter } from "./closed-projection.js";
 import { literalName } from "./literal-property-key.js";
+import { privateCallEnd } from "./operand-start.js";
 
 export interface LiteralTableSlots {
   readonly literal?: number;
@@ -62,7 +64,15 @@ function descriptorIndex(
 /** Complete data definitions with distinct stable names. A field run can only
  * include inert loads: an initializer that observes the receiver must see
  * all preceding definitions. A literal additionally owns its allocation. */
-function prefix(mod: Module, d: LiteralTableSlots, ops: NeutralInstr[], start: number, match: Match, fields: boolean) {
+function prefix(
+  mod: Module,
+  d: LiteralTableSlots,
+  ops: NeutralInstr[],
+  start: number,
+  match: Match,
+  callEnd?: ReturnType<typeof privateCallEnd>,
+) {
+  const fields = !callEnd;
   const define = fields ? d.element : d.define;
   const owner = ops[start];
   if (define === undefined || (owner?.op !== "local.tee" && !(fields && owner?.op === "local.get"))) return;
@@ -76,7 +86,8 @@ function prefix(mod: Module, d: LiteralTableSlots, ops: NeutralInstr[], start: n
     if (end !== start && (receiver?.op !== "local.get" || receiver.index !== owner.index)) break;
     const key = ops[end + 1];
     if (key?.op !== "global.get") break;
-    const word = descriptorIndex(ops, end + 2, owner.index, fields, d, match);
+    let word = descriptorIndex(ops, end + 2, owner.index, fields, d, match);
+    if (word === undefined || ops[word]?.op !== "f64.const") word = callEnd?.(ops, end + 2, owner.index);
     if (word === undefined) break;
     const attr = ops[word];
     if (attr?.op !== "f64.const" || attr.value !== FULL_DATA_DESCRIPTOR || !match(ops[word + 1], define)) break;
@@ -201,27 +212,23 @@ export function populateLiteralTables<M extends Module>(mod: M, d: LiteralTableS
       : undefined;
   if (literal === undefined && d.element === undefined) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
+  const makesLiterals = callersOf(mod, [literal]);
+  const setsElements = callersOf(mod, [d.element]);
   const functions = mod.functions.map((fn, index) => {
     if (!program.has(index)) return fn;
     const sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return fn;
-    let hasLiteral = false,
-      fields = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (literal !== undefined && match(op, literal)) hasLiteral = true;
-      if (d.element !== undefined && match(op, d.element)) fields = true;
-    });
-    if (!hasLiteral && !fields) return fn;
+    const fields = setsElements(fn.body);
+    if (!fields && !makesLiterals(fn.body)) return fn;
     const first = sig.params.length + fn.locals.length;
     let temps = 0;
+    const callEnd = privateCallEnd(mod, types, fn.body);
     const rewrite = projectionRewriter((ops, child) => {
       const result: NeutralInstr[] = [];
       for (let i = 0; i < ops.length; ) {
         const op = ops[i++]!;
         const allocate = literal !== undefined && match(op, literal) && maker;
-        const group = allocate
-          ? prefix(mod, d, ops, i, match, false)
-          : fields && prefix(mod, d, ops, i - 1, match, true);
+        const group = allocate ? prefix(mod, d, ops, i, match, callEnd) : fields && prefix(mod, d, ops, i - 1, match);
         if (!group) {
           result.push(rewriteChildren(op, child));
           continue;

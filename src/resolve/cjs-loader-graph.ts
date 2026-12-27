@@ -8,6 +8,7 @@
 // anyway, a file is evaluated as a module (`cjs-load-order.ts`). An ES module that CommonJS requires is evaluated
 // with its importers, before the `require` runs: ES modules have no lazy evaluation.
 
+import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
 import { cjsExportNames } from "../cjs-export-names.js";
 import { CreatedRequire } from "../cjs-created-require.js";
 import {
@@ -69,6 +70,16 @@ interface LoadedFile extends LoadedModule {
   readonly linked: Set<string>;
 }
 
+/** What the program of a graph is, and what it runs in. */
+interface ProgramKind {
+  /** Whether a CommonJS entry is an ES module instead, so that its `module.exports` are the exports of the program. */
+  readonly exportsEntry?: boolean;
+  /** Whether the program has a system, and with it Node's `fs` and an environment from outside. */
+  readonly hasSystem?: boolean;
+  /** Whether it has Node's `process`, so that what one file changes of the environment another one reads. */
+  readonly hasProcess?: boolean;
+}
+
 class CjsLoaderGraph {
   /** Every module, those made for a file included, after what it imports. */
   readonly files = new Map<string, string>();
@@ -84,6 +95,8 @@ class CjsLoaderGraph {
     private readonly exportingEntry: string | undefined,
     /** Whether the program has a system, and with it Node's `fs`. */
     private readonly hasSystem: boolean,
+    /** What is known of the environment. */
+    private readonly otherNames: OtherNames,
   ) {}
 
   readonly canonicalize = (filePath: string): string => this.resolver.canonicalize(filePath);
@@ -258,7 +271,8 @@ class CjsLoaderGraph {
   private read(filePath: string): ts.SourceFile | undefined {
     const text = readText(filePath);
     if (text === undefined || isPythonFile(filePath)) return undefined;
-    return parseModule(filePath, isJson(filePath) ? jsonLoader(text) : this.resolver.foldEnvironment(text));
+    if (isJson(filePath)) return parseModule(filePath, jsonLoader(text));
+    return parseModule(filePath, this.resolver.foldEnvironment(text, this.otherNames));
   }
 
   /** As Node tells them apart; a TypeScript file keeps its `import`s and is an ES module here. */
@@ -286,19 +300,24 @@ class CjsLoaderGraph {
 
 /**
  * The graph `entryFile` imports, keyed as {@link keyedProjectGraph} keys it. `fileKeys` takes the entry to the module
- * that evaluates it, which for a CommonJS entry is the one that loads it. With `exportsEntry` a CommonJS entry is an ES
- * module instead, so that its `module.exports` are the exports of the program.
+ * that evaluates it, which for a CommonJS entry is the one that loads it.
  */
 export function resolveCjsLoaderGraph(
   entryFile: string,
   rootDir: string,
   resolver: ModuleResolver,
-  exportsEntry = false,
-  hasSystem = false,
+  { exportsEntry = false, hasSystem = false, hasProcess = false }: ProgramKind = {},
 ): KeyedProjectGraph {
   const entry = resolver.canonicalize(entryFile);
-  const modules = new CjsLoaderGraph(resolver, exportsEntry ? entry : undefined, hasSystem);
-  const entryModule = modules.build(entry);
+  const graphWith = (otherNames: OtherNames) => {
+    const modules = new CjsLoaderGraph(resolver, exportsEntry ? entry : undefined, hasSystem, otherNames);
+    return { modules, entryModule: modules.build(entry) };
+  };
+  let built = graphWith(hasSystem ? "unknown" : "absent");
+  // Only the whole graph tells, and few programs do.
+  if (hasProcess && !hasSystem && [...built.modules.files.values()].some(mayChangeEnvironment))
+    built = graphWith("unknown");
+  const { modules, entryModule } = built;
   const graph = keyedProjectGraph(modules.files, rootDir, modules);
   if (entryModule !== undefined) graph.fileKeys.set(entry, graph.fileKeys.get(entryModule)!);
   return graph;
