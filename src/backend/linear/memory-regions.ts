@@ -301,21 +301,26 @@ export class MemoryRegions {
   }
   /**
    * (#10017, #10157) The `code` of a function with results of these types. When it has allocated enough, all of that is
-   * collected. The local `start` is for its beginning. The rest is in a helper, because each local makes the stack of a
-   * recursive function run out earlier.
+   * collected. The local `start` is for its beginning. Most calls end without a call of the helper, which has the rest,
+   * because each local makes the stack of a recursive function run out earlier.
    */
   collectingAtEnd(code: readonly Instr[], start: number, types: readonly ValType[], atEnd: CollectsAtEnd): Instr[] {
-    return [this.#allocator.top, set(start), ...code, get(start), this.#endOfFunction(types, atEnd)];
+    const results = types.map((type) => this.#types.carrier(type));
+    const typeIdx = this.#sink.signature({ kind: "func", params: results, results });
+    const collect = [get(start), this.#endOfFunction(types, results, atEnd)];
+    return [
+      ...[this.#allocator.top, set(start), ...code, ...this.#collector.isMuchAtEnd(start, atEnd)],
+      { op: "if", blockType: { kind: "type", typeIdx }, then: collect },
+    ];
   }
   /** `[results, start] -> [results]` */
-  #endOfFunction(types: readonly ValType[], atEnd: CollectsAtEnd): Instr {
+  #endOfFunction(types: readonly ValType[], carriers: ValType[], atEnd: CollectsAtEnd): Instr {
     const results = types.map((type, index) => ({ type, read: get(index), write: set(index) }));
     const references = results.filter(({ type }) => this.#types.isReference(type));
     const start = types.length;
     const kinds = types.map(
-      (type) => (this.#types.isReference(type) ? "reference_" : "") + this.#types.carrier(type).kind,
+      (type, index) => (this.#types.isReference(type) ? "reference_" : "") + carriers[index]!.kind,
     );
-    const carriers = types.map((type) => this.#types.carrier(type));
     const body = (): Instr[] => [
       ...this.#collector.isDueAtEnd(start, this.newest(references), atEnd),
       when(this.#endingAll(start, this.#collector.atEnd(start, references, atEnd))),

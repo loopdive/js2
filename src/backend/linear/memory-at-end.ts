@@ -18,7 +18,10 @@ type ProgramFunction = PhysicalModuleStorage<NeutralInstr>["functions"][number];
  */
 export type MemoryAtEnd = "gives back" | "collects" | "collects in recursion";
 
-/** What each function does that does anything. */
+/**
+ * What each function does that does anything. Only those lowered from source collect: the functions of the program, and
+ * those that the runtime has in JavaScript, such as the one behind `JSON.stringify`. The others allocate little.
+ */
 export function memoryAtEnds(
   program: PhysicalModuleStorage<NeutralInstr>,
   types: DeclaredTypes,
@@ -28,12 +31,9 @@ export function memoryAtEnds(
 ): ReadonlyMap<number, MemoryAtEnd> {
   const recursive = recursiveFunctions(program, calls);
   const large = withMuchMemory(program, types, calls, allocating, recursive);
-  const atEnd = ({ ofProgram, body }: ProgramFunction, index: number): MemoryAtEnd | undefined => {
+  const atEnd = ({ body }: ProgramFunction, index: number): MemoryAtEnd | undefined => {
     if (!allocating.has(body)) return undefined;
     if (tidy.has(index)) return "gives back";
-    // Lowered from source are the functions of the program and those that the runtime has in JavaScript, such as the one
-    // behind `JSON.stringify`. The others allocate little.
-    if (!ofProgram) return undefined;
     return recursive.has(index) ? "collects in recursion" : large.has(index) ? "collects" : undefined;
   };
   return new Map(
@@ -53,7 +53,7 @@ function recursiveFunctions(program: PhysicalModuleStorage<NeutralInstr>, calls:
   const cycles = strongComponents(callees.keys(), (index) => callees[index]!).filter(
     ([first, ...others]) => others.length > 0 || callees[first!]!.has(first!),
   );
-  return new Set(cycles.flat());
+  return new Set(cycles.flat().filter((index) => program.functions[index]!.ofProgram));
 }
 
 /**
@@ -68,12 +68,13 @@ function withMuchMemory(
   allocating: AllocatingCode,
   recursive: ReadonlySet<number>,
 ): ReadonlySet<number> {
-  const loops = ({ body }: ProgramFunction): boolean =>
+  const loops = ({ ofProgram, body }: ProgramFunction): boolean =>
+    ofProgram === true &&
     someInstruction(body, (instr) => instr.op === "loop" && instr.ofProgram === true && allocating.has(instr.body));
   const found = new Set([...recursive, ...program.functions.flatMap((fn, index) => (loops(fn) ? [index] : []))]);
   // The set grows while the loop runs, and a loop over a set comes to what was added.
   for (const index of found)
     if (types.returnsReference(program.functions[index]!.typeIdx))
-      for (const caller of calls.callers(index)) found.add(caller);
+      for (const caller of calls.callers(index)) if (program.functions[caller]!.ofProgram) found.add(caller);
   return found;
 }

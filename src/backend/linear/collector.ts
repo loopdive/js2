@@ -239,17 +239,15 @@ export class Collector {
     return this.#collect([get(start)], live, "loopLimit");
   }
 
-  /**
-   * `[] -> [i32]`: whether a function that ends should collect, when it began to run where the heap ended at `start`.
-   * `newest` pushes the highest address among its results.
-   */
+  /** `[] -> [i32]`: whether a function that ends has allocated much, when it began to run where the heap ended at `start`. */
+  isMuchAtEnd(start: number, atEnd: CollectsAtEnd): Instr[] {
+    return [this.#allocator.top, get(start), op("i32.sub"), i32(LEAST_AT_END[atEnd]), op("i32.ge_u")];
+  }
+  /** `[] -> [i32]`: whether it should collect then. `newest` pushes the highest address among its results. */
   isDueAtEnd(start: number, newest: readonly Instr[], atEnd: CollectsAtEnd): Instr[] {
-    const { top } = this.#allocator;
-    const isDue =
-      atEnd === "collects in recursion"
-        ? [get(start), this.#isDueInRecursion()]
-        : [get(start), ...newest, this.#isDueAfterResult()];
-    return [...[top, get(start), op("i32.sub"), i32(LEAST_AT_END[atEnd]), op("i32.ge_u")], when(isDue, [i32(0)], I32)];
+    return atEnd === "collects in recursion"
+      ? [get(start), this.#isDueInRecursion()]
+      : [get(start), ...newest, this.#isDueAfterResult()];
   }
   /**
    * `[start, newest] -> [i32]`: whether at least half of the work is for what is new. The work is to read what lies in

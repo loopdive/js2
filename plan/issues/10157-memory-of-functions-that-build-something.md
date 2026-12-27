@@ -89,7 +89,11 @@ Node 22, `-O3`, 4 cores, 2026-12-27. Base is main `95f5e2ddc`. One run each, mem
 | a large result handed through six functions, 400,000 records | 266 MB, 1.2 s | 374 MB, 2.0 s | |
 
 The last row is the cost: a program that builds more than 32 MB once and goes on using it pays for one copy. A module grows
-by 500 to 1,100 bytes.
+by 500 to 1,100 bytes, Acorn by 0.8 %.
+
+Acorn on linear memory parses its own text in 28.8 ms instead of 28.2 (medians of nine rounds in turns on a machine whose
+rounds differ by 30 %, fastest round 25.6 and 25.9). Checking the size in the helper instead of in front of its call made
+it 2 to 8 % slower. The other seven programs of the speed guard have the same code as before.
 
 ## Checked
 
