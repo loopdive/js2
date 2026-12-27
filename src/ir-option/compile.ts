@@ -150,8 +150,8 @@ function programExports(ast: MultiTypedAST, options: CompileOptions): BridgedExp
     (target, index) => ({ ...target, localName: `${VALUE_BRIDGE_PREFIX}e${index}` }),
   );
   if (hasBridge(options)) return targets;
-  // Nothing carries another value to JavaScript there.
-  return targets.filter(takesOnlyNumbers).map((target) => ({ ...target, mayAnswerOther: false }));
+  // Nothing carries another value to JavaScript there, nor says that a number is missing.
+  return targets.filter(takesOnlyNumbers).map((target) => ({ ...target, mayAnswerOther: false, mayBeAbsent: false }));
 }
 
 const declarationOf = (symbol: ts.Symbol, { entryFile }: MultiTypedAST): ts.Node =>
