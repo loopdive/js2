@@ -705,7 +705,8 @@ export function compilePreparedLibrary(input: PreparedPipelineInput) {
   if (prepared.kind !== "request") return prepared;
   const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
   if (result.kind !== "library") return result;
-  return { kind: "library" as const, library: presentLibrary(result, input.options.hostServices === true) };
+  const uses = { asksHost: input.options.hostServices === true, besideLinear: input.besideLinear === true };
+  return { kind: "library" as const, library: presentLibrary(result, uses) };
 }
 
 /**
@@ -750,7 +751,7 @@ export function runPreparedIrPipelinePresentation(
     );
   const artifacts = preparedPipelineArtifacts(finalized);
   if (!finalized.success) return { kind: "output-failed", errors: finalized.errors, artifacts };
-  const linear = input.besideLinear && !library ? inLinearMemory(output, form) : undefined;
+  const linear = input.besideLinear && (!library || library.bodies) ? inLinearMemory(output, form) : undefined;
   return {
     kind: "artifacts",
     program: prepared.program,

@@ -718,7 +718,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
         );
       complete = inlineBoundFieldTests(complete, slots, bodies.binder, readers.predicate);
       const storage = lowerReceiverFieldStorage(
-        bodies.lowerReads(complete, objectIdentity),
+        bodies.lowerReads(complete, objectIdentity, moduleFields),
         viewMap,
         bodies.sentinel,
         size,
@@ -727,10 +727,9 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
         nestedPlan?.owner,
         storeOwner?.active ? storeOwner : undefined,
       );
-      const lowered = nestedPlan ? installNestedProof(storage, slots, nestedPlan) : storage;
-      return moduleFields
-        ? lowerModuleFieldStorage(lowered, moduleFields, slots.propMap, slots.propEntry, children)
-        : lowered;
+      // Inspect each keyed store before nested proof helpers merge them.
+      const fields = moduleFields ? lowerModuleFieldStorage(storage, moduleFields, children) : storage;
+      return nestedPlan ? installNestedProof(fields, slots, nestedPlan) : fields;
     },
     argumentsLayout: {
       storeMarker,

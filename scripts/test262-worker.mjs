@@ -36,8 +36,7 @@ process.on("message", async (job) => {
     compiler.setPreparedValidation(job.preparedSelfChecks);
     const context = {
       request,
-      // What the prewarm compiles is for WasmGC.
-      realmLibraries: request.target === "linear" ? [] : realmLibraries,
+      realmLibraries,
       workerPid: process.pid,
       compiled: takeCompiledBeside(job),
       keepLinear: (result) => (compiledBeside = { id: job.id, result }),
