@@ -14,8 +14,8 @@ export const iteratesByIndex = (flow: ProgramFlow): boolean =>
   isPlain(flow, flow.builtIns.prototype("Array"), [SYMBOL]) &&
   isPlain(flow, flow.builtIns.prototype("%Iterator%"), ["next", "return"]);
 
-/** Whether what `map` makes is an array of the language: no constructor of the file takes the place of `Array`. */
-export const mapsToArrays = (flow: ProgramFlow): boolean =>
+/** Whether what `map` and `slice` make is an array of the language: no constructor of the file takes the place of `Array`. */
+export const copiesToArrays = (flow: ProgramFlow): boolean =>
   isPlain(flow, flow.builtIns.prototype("Array"), ["constructor"]) &&
   isPlain(flow, flow.builtIns.global("Array")!, [SYMBOL]);
 
