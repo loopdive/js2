@@ -36,3 +36,5 @@ program loses, `CLAUDE.md` lists the flag.
 
 Acceptance: a program compiled by the command line with the flag answers `function () { [native code] }`; without the flag
 nothing changes.
+
+Test: `tests/issue-8853-function-source-demand.test.ts`.
