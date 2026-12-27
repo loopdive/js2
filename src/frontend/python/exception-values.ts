@@ -55,7 +55,10 @@ export function newException(
   if (more) refuse("an exception takes one text", at);
   // Its text is that of the key as Python code.
   const isKey = !isWhole && text !== undefined && exceptionTypes.family("KeyError").includes(fullName);
-  const whole = text ? lower(text) : textConstant(body, "");
+  const about = text ? lower(text) : textConstant(body, "");
+  // Any other object, whose text it is, is only supported in a program that can have objects.
+  const whole: PythonValue =
+    isKey || !body.objects || about.type === "str" ? about : { type: "str", id: textOf(body, about, at) };
   const message: PythonValue = isKey ? { type: "str", id: reprOf(body, whole, at) } : whole;
   if (message.type !== "str") refuse(`the text of an exception has to be of type str, not ${message.type}`, text!);
   const constant = isKey ? undefined : text ? (text.kind === "str" ? text.value : undefined) : "";

@@ -44,7 +44,8 @@ import { buildImportManifest, DOWNGRADE_DIAG_CODES } from "./compiler/import-man
 import { failResult, generateDts, generateImportsHelper, widenNonDefaultableTypes } from "./compiler/output.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
 import { gateEmittedModule, pushSourceAnchoredDiagnostic } from "./compiler/validation.js";
-import { lowerPreparedProgram } from "./compiler/prepared-lowering.js";
+import { type LoweredPreparedProgram, lowerPreparedProgram } from "./compiler/prepared-lowering.js";
+import type { LibraryModule } from "./shared/contracts/library-link.js";
 import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
 import {
   extractRuntimeGroup,
@@ -819,7 +820,8 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let startedWhileCompiling = false;
   /** Where part of the code was compiled beforehand. */
-  let emitLinked: (() => Uint8Array) | undefined;
+  let emitLinked: LoweredPreparedProgram["emitOnLibrary"];
+  let libraryModule: LibraryModule | undefined;
   try {
     if (input.preparedStartup)
       ({
@@ -873,7 +875,7 @@ function finalizePipelineModule(
   let sourceMapJson: string | undefined;
   try {
     if (emitLinked) {
-      binary = profilePhase("emit-binary", emitLinked);
+      ({ binary, libraryModule } = profilePhase("emit-binary", emitLinked));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
@@ -961,17 +963,20 @@ function finalizePipelineModule(
   // Step 7: Generate the helper from the same frozen adapter plan returned to
   // API callers. The serialized helper therefore cannot silently recover the
   // low-level buildImports compatibility defaults.
-  const importsHelper = generateImportsHelper(adapterManifest, !!regExpModule);
+  const importsHelper = generateImportsHelper(adapterManifest, !!regExpModule, libraryModule?.name);
 
   // #4420, #6776 Validate every emitted binary before async optimization.
   // Keep the bytes on failure for diagnostics.
   const emittedBinaryAccepted =
     gateEmittedModule(binary, options, errors, diagnosticAnchor) &&
-    (!regExpModule || gateEmittedModule(regExpModule, options, errors, diagnosticAnchor));
+    [regExpModule, libraryModule?.binary].every(
+      (companion) => !companion || gateEmittedModule(companion, options, errors, diagnosticAnchor),
+    );
 
   return {
     binary,
     ...(regExpModule && { regExpModule }),
+    ...(libraryModule && { libraryModule }),
     wat,
     dts,
     importsHelper,

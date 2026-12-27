@@ -15,7 +15,7 @@ const CLOCKS = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK];
 export interface CompletedModule {
   readonly module: WasmModule;
   /** Its binary, where functions that were compiled beforehand are in the module as empty ones. */
-  readonly emit?: () => Uint8Array;
+  readonly emit?: () => { readonly binary: Uint8Array };
 }
 
 /** `program` with the image. */
@@ -24,10 +24,10 @@ export function withKernelImage(program: WasmModule, image: KernelImage): Comple
   const module = withMemoryAndHosts(program, image);
   if (compiledStubs.length === 0) return { module };
   const codes = joinFunctions(module, compiled, compiledStubs, { pointer: STACK_POINTER, size: STACK_SIZE });
-  return { module, emit: () => withCode(emitBinary(module), codes) };
+  return { module, emit: () => ({ binary: withCode(emitBinary(module), codes) }) };
 }
 
-export const binaryOf = ({ module, emit }: CompletedModule): Uint8Array => emit?.() ?? emitBinary(module);
+export const binaryOf = ({ module, emit }: CompletedModule): Uint8Array => emit?.().binary ?? emitBinary(module);
 
 function withMemoryAndHosts(program: WasmModule, { hosts, segments, memorySize }: KernelImage): WasmModule {
   const module = openModule(program);

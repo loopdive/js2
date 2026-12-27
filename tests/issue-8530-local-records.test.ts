@@ -235,6 +235,12 @@ describe("#9775 grouped literal definitions", () => {
     expect(shared).toBeDefined();
     const repeated = { ...fn, blocks: [{ ...block, instrs: [...block.instrs, shared] }] };
     expect(verifyIrFunction(repeated)).toEqual([]);
-    expect(scalarizeRecords(repeated, true)).toBe(repeated);
+    const after = scalarizeRecords(repeated, true);
+    expect(verifyIrFunction(after)).toEqual([]);
+    const { instrs } = after.blocks[0]!;
+    const creation = instrs.findIndex((i) => i.result === object);
+    // Only the first definition stands in front of the write, so the allocation goes no further than there.
+    expect(instrs.slice(creation, creation + 3).map(({ kind }) => kind)).toEqual(["call", "call", "slot.write"]);
+    expect(instrs.filter(({ kind }) => kind === "slot.write")).toHaveLength(2);
   });
 });
