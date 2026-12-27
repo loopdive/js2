@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Runs a compiled Python program as its host. A page can load it without the compiler. */
-import { printedText } from "../shared/contracts/native-output.js";
-import { RAISED_MARK } from "../shared/contracts/python-raised.js";
+import { printedText, reportedText } from "../shared/contracts/native-output.js";
 import type { WebgpuKernelHost } from "../shared/contracts/webgpu-kernels-abi.js";
 import { kernelImports, waitingCall, webgpuKernelHost } from "./webgpu-kernels.js";
 import type { GPUDevice } from "./webgpu-types.js";
@@ -47,8 +46,7 @@ export function outcomeOf(exports: PythonRun["exports"], call: () => unknown): P
 
 /** `text`: what was printed, which ends with the program's report of its exception. */
 function raisedOutcome(thrown: unknown, text: string): PythonOutcome {
-  if (!(thrown instanceof WebAssembly.Exception)) throw thrown;
-  const end = text.lastIndexOf(RAISED_MARK);
-  const start = end - Number(text.slice(end + RAISED_MARK.length));
-  return { output: text.slice(0, start), error: text.slice(start, end) };
+  const report = thrown instanceof WebAssembly.Exception ? reportedText(text) : undefined;
+  if (!report) throw thrown;
+  return report;
 }
