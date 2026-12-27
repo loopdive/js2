@@ -8,8 +8,9 @@
 // surfaces a localized diagnostic instead of a late raw-emitter throw or
 // malformed Wasm/bytecode.
 
-import { isDescribed, rowOf, type DescribedInstr } from "../core/instruction-fields.js";
-import type { IrFunction, IrInstr } from "../core/nodes.js";
+import { rowOf } from "../core/instruction-fields.js";
+import type { IntrinsicId } from "../core/intrinsics.js";
+import type { IrConst, IrFunction, IrInstr } from "../core/nodes.js";
 import { NUMBER_OPERATORS } from "../core/number-operators.js";
 import type { IrPartialBackend } from "../core/operations/operation.js";
 import { asVal, type IrClassShape, type IrType } from "../core/types.js";
@@ -33,11 +34,51 @@ const STAGES: Readonly<Record<IrPartialBackend, string>> = {
   bytecode: "",
   porffor: " before typed Porffor lowering",
 };
-const isMissing = (backend: IrPartialBackend, kind: IrInstr["kind"]): string =>
-  `${backend} backend does not support IR instruction '${kind}'${STAGES[backend]}`;
+/** The constants that a backend has. The others are references, which each backend makes in its own way. */
+const CONSTANTS: Readonly<Record<IrPartialBackend, readonly IrConst["kind"][]>> = {
+  linear: ["i32", "i64", "f32", "f64", "bool"],
+  bytecode: ["i32", "f32", "f64", "bool"],
+  porffor: ["i32", "i64", "f64", "bool"],
+};
+const LINEAR_INTRINSICS: ReadonlySet<IntrinsicId> = new Set([
+  "js.to_uint32",
+  "math.abs",
+  "math.ceil",
+  "math.clz32",
+  "math.floor",
+  "math.fround",
+  "math.imul",
+  "math.max",
+  "math.min",
+  "math.sqrt",
+  "math.trunc",
+]);
 
-function describedError(backend: IrPartialBackend, instr: DescribedInstr): string | null {
-  if (!rowOf(instr.kind).backends.includes(backend)) return isMissing(backend, instr.kind);
+/** What a backend lacks of `instr`, which may be less than its kind. */
+function lackOf(backend: IrPartialBackend, instr: IrInstr): string | null {
+  const hasKind = rowOf(instr.kind).backends.includes(backend);
+  switch (instr.kind) {
+    case "const":
+      return CONSTANTS[backend].includes(instr.value.kind) ? null : `const '${instr.value.kind}'`;
+    case "binary":
+    case "unary":
+      return backend === "linear" || NUMBER_OPERATORS[instr.op].experimental.includes(backend)
+        ? null
+        : `${instr.kind} op '${instr.op}'`;
+    case "intrinsic": {
+      const lack = `semantic intrinsic '${instr.id}'`;
+      if (!hasKind) return lack;
+      return LINEAR_INTRINSICS.has(instr.id) ? null : `${lack} without a native backend operation`;
+    }
+    default:
+      return hasKind ? null : `IR instruction '${instr.kind}'${STAGES[backend]}`;
+  }
+}
+
+function backendInstrError(backend: IrBackendKind, instr: IrInstr): string | null {
+  if (backend === "wasmgc") return null;
+  const lack = lackOf(backend, instr);
+  if (lack) return `${backend} backend does not support ${lack}`;
   // Linear memory repeats bytes, which are characters only in an ASCII text.
   return instr.kind === "string.repeat" && instr.encodingEvidence !== "ascii"
     ? `${backend} backend requires authenticated ASCII evidence for string.repeat, got '${instr.encodingEvidence}'`
@@ -132,155 +173,6 @@ class LegalityCheck {
     const lowering = this.resolver?.resolveFnctor?.(instr.shape);
     const supported = instr.kind === "fnctor.new" ? lowering?.supportsConstruction : lowering?.supportsFieldGet;
     return supported ? null : "nominal fnctor instruction requires an explicit validated resolver";
-  }
-}
-
-function backendInstrError(backend: IrBackendKind, instr: IrInstr): string | null {
-  if (backend === "wasmgc") return null;
-  if (isDescribed(instr)) return describedError(backend, instr);
-  switch (backend) {
-    case "linear":
-      return linearInstrError(instr);
-    case "bytecode":
-      return bytecodeInstrError(instr);
-    case "porffor":
-      return porfforInstrError(instr);
-  }
-}
-
-// #2954 — the linear backend's whole-function lowering boundary now permits the
-// CORE-OP families (const / arithmetic / locals-as-slots / structured control
-// flow / direct call). These lower to core Wasm and `LinearEmitter` emits them
-// byte-identically to `NeutralEmitter`. The representation-DIVERGENT families
-// (closures, dynamic boxing, exceptions, non-fixed vec
-// iteration, promises) stay rejected here — the linear analogue lands
-// with the production wiring (#2956). This mirrors `bytecodeInstrError`'s
-// allow-list shape; the operand-type gate (`linearValTypeError`) independently
-// rejects any non-{i32,i64,f32,f64} value, so allowing an op kind here never
-// admits a divergent-typed operand.
-function linearInstrError(instr: IrInstr): string | null {
-  switch (instr.kind) {
-    case "const":
-      switch (instr.value.kind) {
-        case "i32":
-        case "i64":
-        case "f32":
-        case "f64":
-        case "bool":
-          return null;
-        default:
-          // null/ref/string/undefined consts are representation-divergent.
-          return `linear backend does not support const '${instr.value.kind}'`;
-      }
-    case "intrinsic":
-      switch (instr.id) {
-        case "js.to_uint32":
-        case "math.abs":
-        case "math.ceil":
-        case "math.clz32":
-        case "math.floor":
-        case "math.fround":
-        case "math.imul":
-        case "math.max":
-        case "math.min":
-        case "math.sqrt":
-        case "math.trunc":
-          return null;
-        default:
-          return `linear backend does not support semantic intrinsic '${instr.id}' without a native backend operation`;
-      }
-    case "binary":
-    case "unary":
-    case "select":
-    case "if":
-    case "call":
-    case "loop.param":
-    case "while.loop":
-    case "for.loop":
-    // #2952 slice 2 — br.label lowers to a core-Wasm `br` (depth derived by
-    // the shared ctrlStack resolver) and if.stmt to a core `if`/`block`;
-    // both are backend-identical structured control flow like the loop
-    // kinds above (#1852/#1527 axis rule).
-    case "br.label":
-    case "if.stmt":
-    case "early.return":
-    // #2952 slice 4 — labeled.block is one core `block`; switch is the
-    // block-per-case ladder (core blocks + i32/f64.eq + br/br_table). The
-    // LinearEmitter's sink IS Instr[], so the switch arm's
-    // requireInstrSink holds (unlike porffor/bytecode, which stay
-    // rejected below).
-    case "labeled.block":
-    case "switch":
-      return null;
-    default:
-      return isMissing("linear", instr.kind);
-  }
-}
-
-function bytecodeInstrError(instr: IrInstr): string | null {
-  switch (instr.kind) {
-    case "const":
-      switch (instr.value.kind) {
-        case "i32":
-        case "f32":
-        case "f64":
-        case "bool":
-          return null;
-        default:
-          return `bytecode backend does not support const '${instr.value.kind}'`;
-      }
-    case "binary":
-    case "unary":
-      return NUMBER_OPERATORS[instr.op].experimental.includes("bytecode")
-        ? null
-        : `bytecode backend does not support ${instr.kind} op '${instr.op}'`;
-    case "intrinsic":
-      return `bytecode backend does not support semantic intrinsic '${instr.id}'`;
-    case "call":
-    case "select":
-    case "if":
-    case "throw":
-      return null;
-    default:
-      return isMissing("bytecode", instr.kind);
-  }
-}
-
-// #3288 P1 / #3297 P2 — scalar/control-flow Porffor profile. Every admitted
-// family reaches a typed BackendEmitter primitive in lower.ts; heap/reference
-// families and composite ops that still need a representation decision remain
-// rejected before a Porffor emitter can observe them.
-function porfforInstrError(instr: IrInstr): string | null {
-  switch (instr.kind) {
-    case "const":
-      switch (instr.value.kind) {
-        case "i32":
-        case "i64":
-        case "f64":
-        case "bool":
-          return null;
-        default:
-          return `porffor backend does not support const '${instr.value.kind}'`;
-      }
-    case "binary":
-    case "unary":
-      return NUMBER_OPERATORS[instr.op].experimental.includes("porffor")
-        ? null
-        : `porffor backend does not support ${instr.kind} op '${instr.op}'`;
-    case "intrinsic":
-      return `porffor backend does not support semantic intrinsic '${instr.id}'`;
-    case "call":
-    case "select":
-    case "if":
-    case "early.return":
-    case "br.label":
-    case "if.stmt":
-    case "loop.param":
-    case "while.loop":
-    case "for.loop":
-      return null;
-    default:
-      return isMissing("porffor", instr.kind);
   }
 }
 

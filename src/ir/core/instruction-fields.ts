@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8838) Which fields of each instruction kind hold SSA operands and which hold nested instruction buffers, once and
-// as data. The walks in `nodes.ts` and the IR text read it. The types below derive both sets from the declarations in
-// `nodes.ts`, so a missing kind and a wrong field are compile errors; in a
-// described operation, so is a missing field.
+// (#8838, #10053) The row of every instruction kind. The walks in `nodes.ts`, the IR text, the effects, the ownership and
+// the checks read it. A row that is missing, or misses an operand or a buffer, does not compile.
 
 import type { IrInstr, IrValueId } from "./nodes.js";
 import { ARRAY_OPERATIONS } from "./operations/arrays.js";
+import { CONTROL_FLOW } from "./operations/control-flow.js";
 import { COERCIONS, DYNAMIC_OPERATIONS } from "./operations/dynamic-values.js";
+import { ITERATOR_OPERATIONS, SUSPENSIONS } from "./operations/iteration.js";
 import { EXTERN_OPERATIONS, OBJECT_OPERATIONS } from "./operations/objects.js";
 import type {
   BufferField,
@@ -16,88 +16,35 @@ import type {
   IrInstrKind,
   IrInstrOf,
   MemoryRule,
-  OperandField,
   OperandRule,
   OperandValue,
   Operation,
+  Operations,
 } from "./operations/operation.js";
 import { SEQUENCE_LOOPS } from "./operations/sequence-loops.js";
 import { STRING_OPERATIONS } from "./operations/strings.js";
+import { VALUE_OPERATIONS } from "./operations/values.js";
 import { GLOBAL_OPERATIONS, SLOT_OPERATIONS } from "./operations/variables.js";
 
 export type { BufferValue, OperandValue } from "./operations/operation.js";
 
-/** (#10053) The operations with a whole row. Of the others, only the operands and the buffers are listed below. */
-const DESCRIBED = {
+export type { IrInstrKind, IrInstrOf } from "./operations/operation.js";
+
+const OPERATIONS: Operations<IrInstrKind> = {
+  ...VALUE_OPERATIONS,
   ...GLOBAL_OPERATIONS,
+  ...SLOT_OPERATIONS,
+  ...CONTROL_FLOW,
   ...DYNAMIC_OPERATIONS,
+  ...COERCIONS,
   ...STRING_OPERATIONS,
   ...ARRAY_OPERATIONS,
   ...SEQUENCE_LOOPS,
-  ...COERCIONS,
   ...OBJECT_OPERATIONS,
   ...EXTERN_OPERATIONS,
-  ...SLOT_OPERATIONS,
+  ...ITERATOR_OPERATIONS,
+  ...SUSPENSIONS,
 };
-export type DescribedKind = keyof typeof DESCRIBED;
-export const DESCRIBED_KINDS = Object.keys(DESCRIBED) as readonly DescribedKind[];
-export type DescribedInstr = IrInstrOf<DescribedKind>;
-
-interface InstrFields<K extends IrInstrKind> {
-  /** In evaluation order. */
-  readonly operands?: readonly OperandField<K>[];
-  /** In evaluation order; an operand such as a loop's `condValue` is read after the buffer that defines it. */
-  readonly buffers?: readonly BufferField<K>[];
-}
-
-const value = { operands: ["value"] } as const;
-const none = {} as const;
-
-const IR_INSTR_FIELDS = {
-  const: none,
-  call: { operands: ["args"] },
-  intrinsic: { operands: ["args"] },
-  ...GLOBAL_OPERATIONS,
-  binary: { operands: ["lhs", "rhs"] },
-  unary: { operands: ["rand"] },
-  select: { operands: ["condition", "whenTrue", "whenFalse"] },
-  if: { operands: ["cond", "thenValue", "elseValue"], buffers: ["then", "else"] },
-  "raw.wasm": none,
-  ...DYNAMIC_OPERATIONS,
-  ...STRING_OPERATIONS,
-  ...OBJECT_OPERATIONS,
-  ...SLOT_OPERATIONS,
-  ...ARRAY_OPERATIONS,
-  "forof.vec": SEQUENCE_LOOPS["forof.vec"],
-  ...COERCIONS,
-  "iter.new": { operands: ["iterable"] },
-  "iter.next": { operands: ["iter"] },
-  "iter.done": { operands: ["resultObj"] },
-  "iter.value": { operands: ["resultObj"] },
-  "iter.return": { operands: ["iter"] },
-  "forof.iter": { operands: ["iterable"], buffers: ["body"] },
-  "gen.push": value,
-  "gen.epilogue": none,
-  "gen.yieldStar": { operands: ["inner"] },
-  "gen.setReturn": value,
-  "gen.start": { operands: ["operand"] },
-  "gen.yield": { operands: ["operand"] },
-  "forof.string": SEQUENCE_LOOPS["forof.string"],
-  throw: value,
-  try: { buffers: ["body", "catchClause", "finallyBody"] },
-  "early.return": value,
-  ...EXTERN_OPERATIONS,
-  "loop.param": none,
-  "while.loop": { operands: ["inits", "condValue", "nexts"], buffers: ["params", "cond", "body"] },
-  "for.loop": { operands: ["inits", "condValue", "nexts"], buffers: ["params", "cond", "body", "update"] },
-  "br.label": none,
-  "if.stmt": { operands: ["cond"], buffers: ["then", "else"] },
-  "labeled.block": { buffers: ["body"] },
-  switch: { operands: ["disc"], buffers: ["bodies"] },
-  await: { operands: ["operand"] },
-  "async.return": value,
-  "async.throw": { operands: ["reason"] },
-} as const satisfies { readonly [K in IrInstrKind]: K extends DescribedKind ? Operation<K> : InstrFields<K> };
 
 type BufferListField = {
   [K in IrInstrKind]: { [F in BufferField<K>]: IrInstrOf<K>[F] extends BufferList ? F : never }[BufferField<K>];
@@ -107,36 +54,20 @@ const BUFFER_LIST = "bodies" satisfies BufferListField;
 /** Whether a field holds one buffer per clause. The name decides: an empty list looks like an empty buffer. */
 export const isBufferList = (name: string, _value: BufferValue): _value is BufferList => name === BUFFER_LIST;
 
-interface FieldNames {
-  readonly operands: readonly string[];
-  readonly buffers: readonly string[];
-}
-/** A list, or the keys of a row. */
-type Fields = readonly string[] | object | undefined;
-const namesIn = (fields: Fields = []): readonly string[] => (Array.isArray(fields) ? fields : Object.keys(fields));
-
-/** The rows as a map: every walk over the IR looks a kind up here, and a keyed read of the large literal is slow. */
-const LAYOUTS: ReadonlyMap<string, FieldNames> = new Map(
-  Object.entries<{ readonly operands?: Fields; readonly buffers?: Fields }>(IR_INSTR_FIELDS).map(
-    ([kind, { operands, buffers }]) => [kind, { operands: namesIn(operands), buffers: namesIn(buffers) }],
-  ),
-);
-function layoutOf(kind: IrInstrKind): FieldNames {
-  const layout = LAYOUTS.get(kind);
-  // A walk that skipped an unknown kind would miss its uses, or leave them unrenamed (#4070).
-  if (layout === undefined) throw new Error(`ir/instruction-fields: no row for IR instruction kind ${kind}`);
-  return layout;
-}
-
 /** Every kind, in the order of its number. */
-export const INSTRUCTION_KINDS = [...LAYOUTS.keys()] as readonly IrInstrKind[];
+export const INSTRUCTION_KINDS = Object.keys(OPERATIONS) as readonly IrInstrKind[];
 const KIND_NUMBERS: ReadonlyMap<string, number> = new Map(INSTRUCTION_KINDS.map((kind, number) => [kind, number]));
 /** (#9921) A small number for a column of kinds. */
 export const kindNumber = (kind: IrInstrKind): number => KIND_NUMBERS.get(kind)!;
 
 /** A row for readers that do not know the kind: its fields are lists of names. */
-export interface OperationRow extends Pick<Operation, "result" | "throws" | "creates" | "backends"> {
+export interface OperationRow extends Pick<
+  Operation,
+  "result" | "throws" | "creates" | "control" | "anySlots" | "backends"
+> {
   readonly operands: readonly (OperandRule & { readonly name: string })[];
+  readonly operandNames: readonly string[];
+  readonly buffers: readonly string[];
   readonly slots: readonly string[];
   /** Every field that holds a slot. */
   readonly slotFields: readonly string[];
@@ -146,22 +77,31 @@ export interface OperationRow extends Pick<Operation, "result" | "throws" | "cre
   readonly reads?: MemoryRule;
   readonly writes?: MemoryRule;
 }
-type RowSource = Omit<OperationRow, "operands" | "slots" | "slotFields"> & {
+type ListedNames = "operandNames" | "buffers" | "slots" | "slotFields";
+type RowSource = Omit<OperationRow, "operands" | ListedNames> & {
   readonly operands: Readonly<Record<string, OperandRule>>;
+  readonly buffers?: object;
   readonly slots?: object;
 };
+
+/** The rows as a map: every walk over the IR looks a kind up here, and a keyed read of the large literal is slow. */
 const ROWS: ReadonlyMap<string, OperationRow> = new Map(
-  Object.entries<RowSource>(DESCRIBED).map(([kind, row]) => {
+  Object.entries<RowSource>(OPERATIONS).map(([kind, row]) => {
     const operands = Object.entries(row.operands).map(([name, rule]) => ({ name, ...rule }));
-    const slots = namesIn(row.slots);
+    const slots = Object.keys(row.slots ?? {});
     const slotFields = [...slots, row.slotRead, row.slotWritten].filter((name) => name !== undefined);
-    return [kind, { ...row, operands, slots, slotFields }];
+    const buffers = Object.keys(row.buffers ?? {});
+    return [kind, { ...row, operands, operandNames: operands.map(({ name }) => name), buffers, slots, slotFields }];
   }),
 );
-export const isDescribed = (instr: IrInstr): instr is DescribedInstr => ROWS.has(instr.kind);
-export const rowOf = (kind: DescribedKind): OperationRow => ROWS.get(kind)!;
+export function rowOf(kind: IrInstrKind): OperationRow {
+  const row = ROWS.get(kind);
+  // A walk that skipped an unknown kind would miss its uses, or leave them unrenamed (#4070).
+  if (row === undefined) throw new Error(`ir/instruction-fields: no row for IR instruction kind ${kind}`);
+  return row;
+}
 /** Whether `instr`, of the row `row`, may run code of the program. */
-export const runsCode = (instr: DescribedInstr, { runsCode: when }: OperationRow): boolean =>
+export const runsCode = (instr: IrInstr, { runsCode: when }: OperationRow): boolean =>
   when === true || (when !== undefined && fieldOf<boolean>(instr, when));
 /** What the field `name` of `instr` holds. */
 export const fieldOf = <T>(instr: { readonly kind: IrInstrKind }, name: string): T =>
@@ -172,8 +112,8 @@ export function valuesOf(instr: { readonly kind: IrInstrKind }, name: string): r
   return typeof operand === "number" ? [operand] : (operand ?? []);
 }
 
-export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands;
-export const bufferFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).buffers;
+export const operandFields = (kind: IrInstrKind): readonly string[] => rowOf(kind).operandNames;
+export const bufferFields = (kind: IrInstrKind): readonly string[] => rowOf(kind).buffers;
 
 /** Rebuild `instr` with `mapField` applied to the fields `names`; the original `instr` when none changed. */
 export function mapFields<T>(

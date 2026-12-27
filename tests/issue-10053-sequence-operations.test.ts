@@ -3,10 +3,10 @@
 import { expect, it } from "vitest";
 import { ownEffectsOf } from "../src/ir/analysis/effects.js";
 import { addressedMemory } from "../src/ir/analysis/memory-kinds.js";
-import type { DescribedInstr } from "../src/ir/core/instruction-fields.js";
 import type { ARRAY_OPERATIONS } from "../src/ir/core/operations/arrays.js";
 import type { SEQUENCE_LOOPS } from "../src/ir/core/operations/sequence-loops.js";
 import type { STRING_OPERATIONS } from "../src/ir/core/operations/strings.js";
+import type { IrInstr } from "../src/ir/core/nodes.js";
 import { describeRows, OF_KIND, problems, sample } from "./helpers/operation-rows.js";
 
 const ALL_ADDRESSED = [...(addressedMemory() as ReadonlySet<string>)].join();
@@ -39,16 +39,16 @@ describeRows<keyof (typeof STRING_OPERATIONS & typeof ARRAY_OPERATIONS & typeof 
 });
 
 it("#10053 copies read addressed memory, fills do not", () => {
-  const fill = { ...sample("memory.bulk", null), operation: "fill" } as DescribedInstr;
+  const fill = { ...sample("memory.bulk", null), operation: "fill" } as IrInstr;
   expect(ownEffectsOf(fill).reads).toEqual(new Set());
 });
 
 it("#10053 a repetition has a result with a type", () => {
-  const untyped = { ...sample("string.repeat", OF_KIND.string!), resultType: null } as DescribedInstr;
+  const untyped = { ...sample("string.repeat", OF_KIND.string!), resultType: null } as IrInstr;
   expect(problems(untyped, [])).toEqual(["string.repeat resultType must be string, got none"]);
 });
 
 it("#10053 finds a slot that the function lacks", () => {
-  const loop = { ...sample("forof.string", null), strSlot: 1 } as DescribedInstr;
+  const loop = { ...sample("forof.string", null), strSlot: 1 } as IrInstr;
   expect(problems(loop, [])).toEqual(["forof.string strSlot 1 out of bounds (function has 1 slots)"]);
 });

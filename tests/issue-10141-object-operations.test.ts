@@ -1,15 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10141) The rows of the operations on objects, functions and variables, and what their readers make of them. */
 import { expect, it } from "vitest";
-import {
-  DESCRIBED_KINDS,
-  operandFields,
-  type DescribedInstr,
-  type DescribedKind,
-} from "../src/ir/core/instruction-fields.js";
+import { INSTRUCTION_KINDS, operandFields, type IrInstrKind } from "../src/ir/core/instruction-fields.js";
 import type { EXTERN_OPERATIONS, OBJECT_OPERATIONS } from "../src/ir/core/operations/objects.js";
 import type { GLOBAL_OPERATIONS, SLOT_OPERATIONS } from "../src/ir/core/operations/variables.js";
 import { irSupportRef, type IrType, type IrTypeRef } from "../src/ir/core/types.js";
+import type { IrInstr } from "../src/ir/core/nodes.js";
 import { describeRows, OF_KIND, problems, sample } from "./helpers/operation-rows.js";
 
 const { f64, i32, string } = OF_KIND;
@@ -94,7 +90,7 @@ const abstractChild = {
 const storage = (bindingId: string) =>
   irSupportRef({ kind: "type", name: "s", binding: { kind: "support", bindingId } } as unknown as IrTypeRef, false);
 
-it.each<[DescribedKind, object, (IrType | undefined)[], string[]]>([
+it.each<[IrInstrKind, object, (IrType | undefined)[], string[]]>([
   ["object.new", { shape: { fields: [] } }, [f64], ["object.new values count must be 0, got 1"]],
   ["object.new", { shape: { fields: [{ type: f64 }] } }, [i32], ["object.new values 0 must be f64, got i32"]],
   ["object.new", { shape: { fields: [{ type: f64 }] } }, [string], []],
@@ -180,7 +176,7 @@ it.each<[DescribedKind, object, (IrType | undefined)[], string[]]>([
     ["fnctor.get invalid shape: fnctor shape has an empty constructor name"],
   ],
 ])("#10141 %s with %j and operands %j", (kind, fields, operands, expected) => {
-  expect(problems(sample(kind as DescribedInstr["kind"], null, fields), operands)).toEqual(expected);
+  expect(problems(sample(kind as IrInstrKind, null, fields), operands)).toEqual(expected);
 });
 
 it("#10141 the flags of captures that may have no value yet follow all captures", () => {
@@ -199,8 +195,9 @@ it("#10141 the flags of captures that may have no value yet follow all captures"
 });
 
 it("#10141 operands are evaluated in this order", () => {
-  const several = DESCRIBED_KINDS.filter((kind) => operandFields(kind).length > 1);
+  const several = INSTRUCTION_KINDS.filter((kind) => operandFields(kind).length > 1);
   expect(Object.fromEntries(several.map((kind) => [kind, operandFields(kind).join()]))).toEqual({
+    binary: "lhs,rhs",
     "buffer.copy": "index,sourceIndex,count",
     "buffer.fill": "index,value,count",
     "buffer.matches": "index,value",
@@ -219,10 +216,13 @@ it("#10141 operands are evaluated in this order", () => {
     "extern.call": "receiver,args",
     "extern.propSet": "receiver,value",
     "fnctor.new": "captureArgs,args,constructorIdentity",
+    "for.loop": "inits,condValue,nexts",
+    if: "cond,thenValue,elseValue",
     "memory.bulk": "address,source,length",
     "memory.store": "address,newValue",
     "object.set": "value,newValue",
     "refcell.set": "cell,value",
+    select: "condition,whenTrue,whenFalse",
     "string.char_at": "value,index",
     "string.char_code_at": "value,index",
     "string.concat": "lhs,rhs",
@@ -231,5 +231,6 @@ it("#10141 operands are evaluated in this order", () => {
     "vec.get": "vec,index",
     "vec.set": "vec,index,newValue",
     "vec.set_length": "vec,length",
+    "while.loop": "inits,condValue,nexts",
   });
 });

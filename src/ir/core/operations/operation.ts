@@ -90,6 +90,10 @@ export type Operation<K extends IrInstrKind = IrInstrKind> = {
   /** The slot of the function that a field names, which any other instruction may use too. */
   readonly slotRead?: FieldOf<K, number>;
   readonly slotWritten?: FieldOf<K, number>;
+  /** It touches slots that it does not name. */
+  readonly anySlots?: true;
+  /** A jump, a throw or a suspension: nothing that touches memory crosses it, and it is never dropped. */
+  readonly control?: true;
   /** It may throw or end the program. */
   readonly throws?: true;
   /** It makes an object with an identity of its own. */
@@ -112,3 +116,6 @@ export const READ_I32: OperandRule = { fate: "read", type: "i32" };
 export const WRITE: OperandRule = { fate: "write" };
 export const CARRIED: OperandRule = { fate: "carried" };
 export const STORED: OperandRule = { fate: "stored" };
+export const CONVERTED: OperandRule = { fate: "converted" };
+/** Code of the program, or its caller's own, has it afterwards. */
+export const OPAQUE: OperandRule = { fate: "opaque" };

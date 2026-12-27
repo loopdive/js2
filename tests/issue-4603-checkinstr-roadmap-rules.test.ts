@@ -19,8 +19,8 @@
  * NEITHER `IrModule` (which holds only `functions`) nor `IrFunction` carries a
  * declared-type table. What is in scope is every other reference to the same
  * binding in the same function, so those three get an intra-function COHERENCE
- * rule instead. `early.return` needed no new arm at all — see the
- * `TYPE_RULE_STATUS` entry.
+ * rule instead. `early.return` needed no new arm at all: `verifyIrFunction`
+ * compares it with the result of the function.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -428,7 +428,7 @@ describe("#4603 iter.done — the done flag rides the i32 carrier", () => {
   });
 
   it("rejects externref", () => {
-    expect(verify(shell("iterDoneBad", EXTERNREF))).toContain("iter.done resultType must be i32 (bool), got externref");
+    expect(verify(shell("iterDoneBad", EXTERNREF))).toContain("iter.done resultType must be i32, got externref");
   });
 });
 

@@ -52,7 +52,7 @@ const problems = (...of: Parameters<typeof functionOf>): string[] =>
 const OPERATORS = Object.entries(NUMBER_OPERATORS).map(([op, row]) => ({ op: op as IrBinop | IrUnop, ...row }));
 
 const UNARY =
-  /^(f(32|64)\.(neg|abs|sqrt|floor|ceil|trunc|convert_.*|reinterpret_.*|demote_.*|promote_.*)|i32\.(eqz|trunc_.*|wrap_.*)|i64\.(reinterpret|trunc|extend)_.*|ref\.is_null)$/;
+  /^(f(32|64)\.(neg|abs|sqrt|floor|ceil|trunc|nearest|convert_.*|reinterpret_.*|demote_.*|promote_.*)|i32\.(eqz|trunc_.*|wrap_.*|reinterpret_.*)|i(32|64)\.(clz|ctz|popcnt)|i64\.(reinterpret|trunc|extend)_.*|f64x2\.splat|ref\.is_null)$/;
 const arity = (op: string): 1 | 2 => (UNARY.test(op) ? 1 : 2);
 
 /** Whether Wasm takes the operator with these types. */
@@ -109,6 +109,7 @@ describe("#9373: one row per number operator", () => {
       "js.bitand": "i32.and",
       "js.bitor": "i32.or",
       "js.bitxor": "i32.xor",
+      "js.imul": "i32.mul",
       "js.shl": "i32.shl",
       "js.shr_s": "i32.shr_s",
       "js.shr_u": "i32.shr_u",
