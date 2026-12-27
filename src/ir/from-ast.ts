@@ -45,7 +45,7 @@ import { emitBackwardArrayScan, type BackwardMaskBinding } from "./arrays/backwa
 import { emitScopeScanGuards } from "./arrays/scope-scan-lowering.js";
 import { emitCursorSliceAdvance } from "./strings/cursor-slice-advance.js";
 import { carrierOperand, isFunctionObjectValue } from "./functions/function-object-lowering.js";
-import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
+import { armHint, armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
 import {
   bufferInteger,
   isPresentBufferInteger,
@@ -12887,12 +12887,10 @@ function lowerConditional(expr: ts.ConditionalExpression, cx: LowerCtx, hint?: I
   }
 
   if (laneMixedConditional(expr, cx)) return lowerCarrierConditional(expr, cx);
-  // Hint the true arm f64 and the false arm with the true arm's type so both
-  // land on the same carrier (matches the `lowerNullish` convention).
   return lowerConditionalBranches(
     expr,
     cx,
-    (arm, armCx, trueType) => lowerExpr(arm, armCx, trueType ?? irVal({ kind: "f64" })),
+    (arm, armCx, trueType) => lowerExpr(arm, armCx, armHint(trueType)),
     (ttype, ftype) => {
       const tVal = asVal(ttype);
       const fVal = asVal(ftype);

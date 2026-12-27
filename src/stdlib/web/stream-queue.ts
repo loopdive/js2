@@ -16,7 +16,7 @@ export function checkedFunction<Value>(value: Value, name: string): Value {
 }
 
 export class ChunkQueue {
-  private readonly chunks: { readonly chunk: unknown; readonly size: number }[] = [];
+  private chunks: { readonly chunk: unknown; readonly size: number }[] = [];
   private readonly highWaterMark: number;
   /** The program's strategy, or none once the stream has ended. */
   private sizeOf: ((chunk: unknown) => number) | undefined;
@@ -67,7 +67,7 @@ export class ChunkQueue {
   }
 
   clear(): void {
-    this.chunks.length = 0;
+    this.chunks = [];
     this.size = 0;
   }
 }

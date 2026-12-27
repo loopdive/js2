@@ -3,6 +3,7 @@
 // (#8635) A library that is compiled once and carried by each program on top of it. It is a WebAssembly module of its
 // own, and what the compiler has to know about it is in a custom section of that module.
 
+import type { LibraryPart } from "../backend/linear/library-part.js";
 import { appendModule } from "../emit/append-module.js";
 import { emitBinary, type ModuleStart } from "../emit/binary.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
@@ -11,6 +12,7 @@ import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
+import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
 import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embedder/host-services.js";
@@ -146,6 +148,14 @@ export function startBehindLibrary(library: CompiledLibrary): ModuleStart {
     declaredFuncRefs: prefix.declaredFuncRefs.length,
   };
 }
+
+/** The same for the linear backend, which counts the types of a group one by one. */
+export const libraryPart = ({ prefix, bodies }: CompiledLibrary): LibraryPart => ({
+  types: indexPhysicalTypes(prefix.types).entries.length,
+  functions: countOf(prefix, "function"),
+  globals: countOf(prefix, "global"),
+  kept: bodies?.kept,
+});
 
 /** The module of a program on `library`: the library's entries, and after them the program's. */
 export function emitOnLibrary({ module: program, library, reached }: ProgramOnLibrary): Uint8Array {

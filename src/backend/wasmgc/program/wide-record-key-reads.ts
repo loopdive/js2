@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9496) A read of a literal key from a wide record, by its slot (`wide-record-places.ts`).
-import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { i32Const as n, localGet as get, block } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardLiveRecord } from "./record-table-reads.js";
 import { sameLocal } from "./operand-start.js";
-import { block, hashedKey, readBody } from "./wide-record-access.js";
-import { loadWideValue, type WideLayout } from "./wide-record-layout.js";
+import { hashedKey, readBody } from "./wide-record-access.js";
+import { type WideLayout } from "./wide-record-layout.js";
+import { loadRow } from "./wide-record-values.js";
 import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
+import { tableKeyRead } from "./wide-record-tables.js";
 
 /** A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. */
 interface GeneralRead extends GeneralAccess {
@@ -24,21 +26,22 @@ export function wideKeyReader(
   calls: { readonly slot: number; readonly get: number },
   general: GeneralRead,
 ): WasmFunction<NeutralInstr> {
-  const { at, locals, body, trySlots, remember } = placeAccess(d, KEY_PLACE);
+  const { at, locals, body, tryRows, remember } = placeAccess(d, KEY_PLACE);
   const ask = (funcIdx: number): NeutralInstr[] => [
     get(OBJECT),
     get(KEY),
     general.kind === "fused" ? n(0) : get(OBJECT),
     { op: "call", funcIdx },
   ];
+  const table = tableKeyRead(d, 3 + locals.length);
   return {
     name: "__read_wide_key",
     typeIdx,
     exported: false,
-    locals,
+    locals: [...locals, ...table.locals],
     body: body(
       [
-        ...trySlots([...loadWideValue(d, at.owner, at.slot), { op: "return" }]),
+        ...tryRows([...loadRow(d, at.owner, [get(at.row)]), { op: "return" }]),
         block([
           ...guardLiveRecord(d, OBJECT, at.owner),
           ...hashedKey(d, at),
@@ -46,14 +49,16 @@ export function wideKeyReader(
         ]),
       ],
       ask(general.index),
-      ask(general.ordinary),
+      [table.body, ...ask(general.ordinary)],
     ),
   };
 }
 
 export const placedRead = ({ kind, index }: GeneralRead, withPlace: number): PlacedAccess => ({
+  kind: "read",
   index,
   withPlace,
+  takes: () => true,
   keyOf(ops, i) {
     const [object, key, last] = [ops[i - 3], ops[i - 2], ops[i - 1]];
     return (kind === "fused" ? last?.op === "i32.const" : sameLocal(object, last)) ? key : undefined;

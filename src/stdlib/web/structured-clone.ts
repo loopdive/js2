@@ -4,7 +4,7 @@
  * `Map.prototype` counts as a Map.
  */
 import { DOMException } from "./dom-exception.js";
-import { argumentCount, defineGlobal, isObject } from "./values.js";
+import { argumentCount, globalValue, isObject } from "./values.js";
 
 /** What ES2024 adds to an ArrayBuffer; the project's own library is older. */
 interface NewerBuffer extends ArrayBuffer {
@@ -128,4 +128,4 @@ function structuredClone(value: unknown, options: unknown = undefined): unknown 
   return clone;
 }
 
-defineGlobal("structuredClone", structuredClone);
+Object.defineProperty(globalThis, "structuredClone", globalValue(structuredClone));

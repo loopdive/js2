@@ -139,7 +139,7 @@ function recipes(input: NativeNumberFormatResourceInput) {
       key: texts.global,
       role: ["number-format", "index-texts"],
       space: "global",
-      name: KEPT_INDEX_TEXTS,
+      name: KEPT_INDEX_TEXTS.answers,
       valueType: { kind: "ref", typeKey: texts.type },
       mutable: false,
     },
@@ -365,10 +365,10 @@ export function fillNativeNumberFormatResources(
   ]);
   tx.fillFunction(
     functions["index-text"],
-    buildIndexTextDefinition(types.nativeStringTypeIdx, types.dataTypeIdx, {
-      arrayType: textsType,
-      global: tx.physicalIndex(pack.indexTexts.global),
-    }),
+    buildIndexTextDefinition(
+      { nativeStrTypeIdx: types.nativeStringTypeIdx, nativeStrDataTypeIdx: types.dataTypeIdx },
+      { arrayType: textsType, global: tx.physicalIndex(pack.indexTexts.global) },
+    ),
   );
   tx.fillFunction(
     functions["native-to-string"],

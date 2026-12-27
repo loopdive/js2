@@ -14,22 +14,23 @@ import {
   objectIs,
   objectNull,
   recordGet,
+  block,
+  miss,
+  eqz,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardLiveRecord } from "./record-table-reads.js";
-import { hashOf, loadWideValue, SHAPE, shapeOf, storeWideValue, type WideLayout } from "./wide-record-layout.js";
+import { hashOf, SHAPE, shapeOf, type WideLayout } from "./wide-record-layout.js";
+import { loadWideValue, storeWideValue } from "./wide-record-values.js";
 import { UNCERTAIN } from "./wide-record-shapes.js";
 
-const miss = { op: "br_if", depth: 0 } as const;
-const eqz = { op: "i32.eqz" } as const;
 const ret = { op: "return" } as const;
 const isNull = { op: "object.is_null" } as const;
 const same = { op: "object.same" } as const;
 const call = (funcIdx: number) => ({ op: "call", funcIdx }) as const;
-export const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
 
 /** The functions of the shapes that an access calls. */
 export interface WideCalls {
