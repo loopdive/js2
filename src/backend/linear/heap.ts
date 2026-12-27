@@ -26,9 +26,6 @@ import {
 } from "./record-layout.js";
 import { addressOf } from "./weak-records.js";
 
-/** The longest sequence: its size in bytes stays below 2 GiB, which `__alloc` needs, for every element size. */
-const MAX_LENGTH = 0x0fffffff;
-
 /** The most fields one function gets: with an address that is 1,000 parameters, above which V8 refuses a module. */
 const MAX_FIELDS = 999;
 
@@ -220,11 +217,11 @@ export class Heap {
   zeroed(type: number): number {
     const [length, address] = [0, 1];
     return this.#sink.helper(`__new_${type}`, [I32], [I32], [I32], () => {
-      const { elements, elementSize, length: lengthField } = this.#layouts.sequence(type);
+      const { elements, elementSize, length: lengthField, longest } = this.#layouts.sequence(type);
       const inHeader = lengthField === HEADER_COUNT;
       return [
         get(length),
-        i32(MAX_LENGTH),
+        i32(longest),
         op("i32.gt_u"),
         trapIf(),
         get(length),
