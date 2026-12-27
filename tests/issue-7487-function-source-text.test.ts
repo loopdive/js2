@@ -70,7 +70,7 @@ describe("#7487 functionSourceText", () => {
     expect(result.success).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, result.importObject);
     const exports = wrapCompiledExports(result, instance) as { test(): number };
-    expect(() => exports.test()).toThrow("Not supported by js2: dynamic operation Function(…) (dynamic code)");
+    expect(() => exports.test()).toThrow("Not supported by js2: Function(…) (dynamic code)");
   });
 
   it("the interpreter throws SyntaxError when the parsed body is not the one the assembler wrote", () => {

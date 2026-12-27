@@ -39,7 +39,7 @@ import { type KeyedProjectGraph, keyedProjectGraph } from "./keyed-project-graph
 import { directExportNames, importSpecifier, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
-const SELF = "cjs:self";
+export const MADE_FOR = "cjs:self";
 /** The specifier under which a file of a `require` cycle imports the module that stands for it there. */
 const CYCLE = "cjs:cycle";
 
@@ -115,7 +115,14 @@ class CjsLoaderGraph {
     const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
     for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
       if (!isCommonJs || isJson(filePath)) continue;
-      const links = { linked, entryIsEsModule };
+      // Only a sole eager CommonJS file (possibly imported by an ES entry)
+      // can inspect an inherited property before another user file runs.
+      const freshModule =
+        inOrder.has(filePath) &&
+        this.visited.size === (filePath === entry ? 1 : 2) &&
+        (filePath === entry || (entryIsEsModule && this.visited.get(entry)!.loads[0]?.target === filePath)) &&
+        this.visited.get(filePath)!.loads.length === 0;
+      const links = { linked, entryIsEsModule, freshModule };
       const text = inOrder.has(filePath)
         ? evaluatedCommonJs(source, links)
         : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
@@ -130,7 +137,7 @@ class CjsLoaderGraph {
     const file = this.visit(filePath);
     if (!file?.isCommonJs) return file && filePath;
     return this.addModule(importedCommonJsName(filePath), filePath, () =>
-      commonJsFacade(SELF, this.exportNames(filePath)),
+      commonJsFacade(MADE_FOR, this.exportNames(filePath)),
     );
   }
 
@@ -158,9 +165,11 @@ class CjsLoaderGraph {
     const names = new Set(file.source.statements.flatMap((statement) => [...directExportNames(statement)]));
     const module =
       names.has("default") && !names.has("__esModule")
-        ? this.addModule(`${filePath}.__interop.js`, filePath, () => esModuleInterop(SELF))
+        ? this.addModule(`${filePath}.__interop.js`, filePath, () => esModuleInterop(MADE_FOR))
         : filePath;
-    return this.addModule(`${filePath}.__require.js`, module, () => esModuleLoader(SELF, names.has("module.exports")));
+    return this.addModule(`${filePath}.__require.js`, module, () =>
+      esModuleLoader(MADE_FOR, names.has("module.exports")),
+    );
   }
 
   private cycleTarget({ source, imports }: LoadedFile): string {
@@ -170,11 +179,11 @@ class CjsLoaderGraph {
     return module;
   }
 
-  /** A module made for another, `target`, which it imports as {@link SELF}. */
+  /** A module made for another, `target`, which it imports as {@link MADE_FOR}. */
   private addModule(filePath: string, target: string, text: () => string): string {
     if (!this.files.has(filePath)) {
       this.files.set(filePath, text());
-      this.imports.set(filePath, new Map([[SELF, target]]));
+      this.imports.set(filePath, new Map([[MADE_FOR, target]]));
     }
     return filePath;
   }

@@ -50,7 +50,7 @@ export type Call = Extract<IrInstr, { kind: "call" }>;
 /**
  * A call that may be of a built-in: its callee, its `this` and its arguments (`args[i]`, absent where the call passes
  * none; `radix`: the first as Number.prototype.toString reads it). A method call's receiver is never `undefined` or
- * `null` (the [[Get]] that read the callee threw); a `detached` one, the caller's `this`, may be any value.
+ * `null` (the [[Get]] that read the callee threw); a `detached` one, of a call through a value, may be any value.
  */
 export interface BuiltinCall {
   readonly instr: Call;

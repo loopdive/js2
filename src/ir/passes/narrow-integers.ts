@@ -162,18 +162,10 @@ class IntegerNarrowing {
     }
   };
 
-  /**
-   * `i32.trunc_sat_f64_s` of a number with a word: it saturates where the word is a uint32 past int32. (#8934) A truth
-   * value's word is no number, so its conversion stays.
-   */
+  /** `i32.trunc_sat_f64_s` of a number with a word: it saturates where the word is a uint32 past int32. */
   private convertWord(row: number, instr: IrInstrUnary, word: IrValueId, out: BufferWriter): void {
     const { ranges, values } = this;
     const { rand, result, site } = instr;
-    if (values.isBoolean(word)) {
-      this.mapOperands(row, (value) => this.rename.get(value) ?? value);
-      out.add(row);
-      return;
-    }
     if (int32Range(ranges.rangeOf(rand)) || values.divisorOf(rand) !== undefined) {
       this.rename.set(result!, word);
       this.drop(row);
@@ -247,11 +239,14 @@ class IntegerNarrowing {
     recastInstruction(this.packed, row, taking);
   }
 
-  /** An operand of `user` as a word. A number that is not computed as one is converted here. */
+  /**
+   * An operand of `user` as a word. A number that is not computed as one is converted here, and (#8934) one that is
+   * widened from a truth value, whose word is no number: only an operator takes it as it is.
+   */
   private wordOf(value: IrValueId, user: IrInstr | IrTerminatorReturn, out: BufferWriter): IrValueId {
     if (!this.values.isF64(value)) return this.rename.get(value) ?? value;
     const word = this.words.get(value);
-    if (word !== undefined) return word;
+    if (word !== undefined && (user.kind === "binary" || !this.values.isBoolean(word))) return word;
     const def = this.ranges.defs.get(value);
     const known = def?.kind === "const" && def.value.kind === "f64" ? def.value.value : this.ranges.constantOf(value);
     if (known !== undefined) return this.added.constantWord(known | 0, user, out);

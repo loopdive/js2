@@ -25,7 +25,11 @@ import {
 import { guardOrdinaryObject } from "./fresh-ordinary-record-body.js";
 import type { GlobalObjectOperands } from "./global-key-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import {
+  asOrdinaryObject,
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  PLAIN_MARKS,
+} from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
 
 export type PlainObjectOperands = BuiltinFunctionPrototypeOperands &
@@ -43,8 +47,6 @@ export const scanSlots = (d: PlainObjectOperands) => ({
   capacity: i32Local("capacity"),
 });
 
-/** Marks that change neither which keys an object has nor their order. */
-export const ALLOWED_MARKS = flags.nonExtensible | flags.sealed | flags.frozen | flags.nullPrototype;
 /** How many blocks lie around the body of a scan: its two tests, its loop and its block. */
 export const SCAN_DEPTH = 4;
 
@@ -95,15 +97,18 @@ export function eachEntry(
   ];
 }
 
+/** Parameter `index`, passed as a JavaScript value, as an object. */
+export const passedObject = (index: number): NeutralInstr[] => [get(index), { op: "value.to_object" }];
+
 /**
- * Leaves the block around it unless `parameter` is a plain object with no other mark than `allowed`; it goes to
+ * Leaves the block around it unless `object` pushes a plain object with no other mark than `allowed`; it goes to
  * `owner`.
  */
 export const admitPlainObject = (
   d: PlainObjectOperands,
   owner: number,
-  parameter = 0,
-  allowed: number = ALLOWED_MARKS,
+  object: readonly NeutralInstr[] = passedObject(0),
+  allowed: number = PLAIN_MARKS,
 ): NeutralInstr[] => {
   const leave: NeutralInstr = { op: "br_if", depth: 0 };
   return [
@@ -111,13 +116,11 @@ export const admitPlainObject = (
     n(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     leave,
-    get(parameter),
-    { op: "value.to_object" },
+    ...object,
     objectIs(d.objectTypeIdx),
     { op: "i32.eqz" },
     leave,
-    get(parameter),
-    { op: "value.to_object" },
+    ...object,
     objectAs(d.objectTypeIdx),
     set(owner),
     ...guardOrdinaryObject(

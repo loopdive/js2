@@ -152,6 +152,9 @@ it.each([
   `const n = Date.now(); console.log("n is " + n, n > 0 ? n : null);`,
   `const o = { a: 1, b: ["x"] }; console.log(o.a, o.b[0], typeof o);`,
   `const old = (v: number) => { if (!console.log) throw v; console.error(\`old \${v}\`); }; old(3);`,
+  `const text = JSON.parse("1") as string; console.log(text, 1); console.log("100%", 5); console.log("50% %", 1);`,
+  `const n = Date.now(); console.log(\`took \${n * 2} ms\`, 1); console.log("n " + (n + 1), 1); console.log("%d");`,
+  `const n = Date.now(); console.log(typeof n, "caf%c3%a9");`,
 ])("adds nothing to a program that prints only primitive types: %s", (source) => {
   expect(mayPrint(source)).toBe(false);
 });
@@ -160,6 +163,10 @@ it.each([
   `const v = JSON.parse("[1]"); console.log(v);`,
   `console.log("%d", 1);`,
   `const fmt = "%d items"; console.log(fmt, 3);`,
+  `const texts: { [key: string]: string } = { found: "%d items" }; console.log(texts.found, 3);`,
+  `const unit = JSON.parse("1") as string; console.log("%" + unit, 3, "%d");`,
+  `console.log(\`%s \${Date.now()}\`, 3);`,
+  `console.log(/%s/.source, 3);`,
   `console.log(...["%d", 1]);`,
   `let last = null; function f() { last = { a: 1 }; } f(); console.log(last);`,
   `const s = { user: null }; s.user = { name: "x" }; console.log(s.user);`,

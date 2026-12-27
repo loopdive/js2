@@ -12,12 +12,12 @@ import { adoptElements, type Definition, type DenseArrayTypes } from "./dense-ar
 import {
   f64Const,
   i32Const as n,
-  i32Local,
   localGet as get,
   localSet as set,
   localSlotTable,
   localTee as tee,
   nullableRef,
+  objectNull,
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { orNull } from "./one-step-access-bodies.js";
@@ -27,6 +27,7 @@ import {
   entryField,
   entryValue,
   objectField,
+  passedObject,
   type PlainObjectOperands,
   refuseUnlessData,
   refuseUnlessName,
@@ -34,60 +35,96 @@ import {
   scanSlots,
 } from "./plain-own-entries.js";
 
-export function buildPlainOwnValues(
-  d: PlainObjectOperands & { readonly createArray: FuncHandle; readonly dense: DenseArrayTypes },
-  listed: "values" | "entries",
-): Definition {
+export type OwnElements = "values" | "entries";
+
+type ArrayMaker = { readonly createArray: FuncHandle; readonly dense: DenseArrayTypes };
+
+/** A new array of the first `length` places of the sequence `elements`, which goes to `array`. */
+const makeArray = (
+  { createArray, dense }: ArrayMaker,
+  slots: { readonly array: number; readonly elements: number },
+  length: NeutralInstr[],
+): NeutralInstr[] => [
+  f64Const(0),
+  { op: "call", funcIdx: createArray },
+  set(slots.array),
+  ...adoptElements(dense, slots, length),
+  get(slots.array),
+];
+
+/**
+ * `(object) -> elements or null`: what is listed, in a new sequence. A program with compact records puts the answer
+ * for the values of these in front (`compact-record-values.ts`).
+ */
+export function buildPlainOwnElements(d: PlainObjectOperands & ArrayMaker, listed: OwnElements): Definition {
+  const elementsTypeIdx = d.dense.elementsTypeIdx;
   const { locals, at } = localSlotTable(1, {
     ...scanSlots(d),
-    count: i32Local("count"),
-    pair: { name: "pair", type: nullableRef(d.dense.elementsTypeIdx) },
-    elements: { name: "elements", type: nullableRef(d.dense.elementsTypeIdx) },
+    elements: { name: "elements", type: nullableRef(elementsTypeIdx) },
+    pair: { name: "pair", type: nullableRef(elementsTypeIdx) },
     array: { name: "array", type: { kind: "externref" } },
   });
-  const { owner, count, elements, array, pair } = at;
-  /** A new array of the first `length` places of the sequence `from`. */
-  const makeArray = (length: NeutralInstr, from: number): NeutralInstr[] => [
-    f64Const(0),
-    { op: "call", funcIdx: d.createArray },
-    set(array),
-    ...adoptElements(d.dense, { array, elements: from }, [length]),
-    get(array),
-  ];
+  const { owner, elements, array, pair } = at;
   const makePair: NeutralInstr[] = [
     n(2),
-    { op: "sequence.new_default", type: d.dense.elementsTypeIdx },
+    { op: "sequence.new_default", type: elementsTypeIdx },
     set(pair),
     ...[PROP_ENTRY_FIELD.key, PROP_ENTRY_FIELD.value].flatMap((field, place): NeutralInstr[] => [
       get(pair),
       n(place),
       ...entryValue(d, at, field),
-      { op: "sequence.set", type: d.dense.elementsTypeIdx },
+      { op: "sequence.set", type: elementsTypeIdx },
     ]),
-    ...makeArray(n(2), pair),
+    ...makeArray(d, { array, elements: pair }, [n(2)]),
   ];
   return {
     locals,
+    body: [
+      {
+        op: "block",
+        blockType: { kind: "empty" },
+        body: [
+          ...admitPlainObject(d, owner, [get(0)]),
+          // As many properties as numbers given: these are 0 to `count - 1`, without a gap.
+          ...objectField(d, owner, OBJECT_FIELD.count),
+          ...objectField(d, owner, OBJECT_FIELD.nextSeq),
+          { op: "i32.ne" },
+          { op: "br_if", depth: 0 },
+          ...objectField(d, owner, OBJECT_FIELD.count),
+          { op: "sequence.new_default", type: elementsTypeIdx },
+          set(elements),
+          ...eachEntry(d, at, owner, [
+            ...refuseUnlessData(d, at, SCAN_DEPTH),
+            ...refuseUnlessName(d, at, SCAN_DEPTH),
+            get(elements),
+            ...entryField(d, at, PROP_ENTRY_FIELD.seq),
+            ...(listed === "values" ? entryValue(d, at, PROP_ENTRY_FIELD.value) : makePair),
+            { op: "sequence.set", type: elementsTypeIdx },
+          ]),
+          get(elements),
+          { op: "return" },
+        ],
+      },
+      objectNull(elementsTypeIdx),
+    ],
+  };
+}
+
+/** The list over the elements that `ownElements` answers. */
+export function buildPlainOwnList(d: ArrayMaker, ownElements: FuncHandle): Definition {
+  const { locals, at } = localSlotTable(1, {
+    elements: { name: "elements", type: nullableRef(d.dense.elementsTypeIdx) },
+    array: { name: "array", type: { kind: "externref" } },
+  });
+  return {
+    locals,
     body: orNull([
-      ...admitPlainObject(d, owner),
-      // As many properties as numbers given: these are 0 to `count - 1`, without a gap.
-      ...objectField(d, owner, OBJECT_FIELD.count),
-      tee(count),
-      ...objectField(d, owner, OBJECT_FIELD.nextSeq),
-      { op: "i32.ne" },
+      ...passedObject(0),
+      { op: "call", funcIdx: ownElements },
+      tee(at.elements),
+      { op: "object.is_null" },
       { op: "br_if", depth: 0 },
-      get(count),
-      { op: "sequence.new_default", type: d.dense.elementsTypeIdx },
-      set(elements),
-      ...eachEntry(d, at, owner, [
-        ...refuseUnlessData(d, at, SCAN_DEPTH),
-        ...refuseUnlessName(d, at, SCAN_DEPTH),
-        get(elements),
-        ...entryField(d, at, PROP_ENTRY_FIELD.seq),
-        ...(listed === "values" ? entryValue(d, at, PROP_ENTRY_FIELD.value) : makePair),
-        { op: "sequence.set", type: d.dense.elementsTypeIdx },
-      ]),
-      ...makeArray(get(count), elements),
+      ...makeArray(d, at, [get(at.elements), { op: "sequence.length" }]),
     ]),
   };
 }
