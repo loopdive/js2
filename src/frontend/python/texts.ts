@@ -11,11 +11,14 @@ import { isIterator } from "./iterators.js";
 import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
-import { isInteger, textOfInteger } from "./objects/integers.js";
+import { isInteger } from "./objects/integer-values.js";
+import { textOfInteger } from "./objects/integers.js";
+import { isOpen } from "./open-types.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { eachArm, isUnionValue } from "./unions.js";
 import { askDict, isDictValue, isView } from "./dictionaries.js";
 import { askSet, isSetValue } from "./sets.js";
+import { callSpecial } from "./special-methods.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { isList, type ScalarType, STRING, type ValueType, partsOf } from "./types.js";
@@ -41,6 +44,7 @@ function textBy(methods: readonly string[], body: PythonBody, value: PythonValue
   if (isDictValue(value)) return askDict(body, "_text", [value], at).id;
   if (isSetValue(value)) return askSet(body, "_text", [value], at).id;
   if (isView(type)) return refuse(`the text of a ${type} is not supported`, at);
+  if (isOpen(type)) return refuse("nothing tells the type of this value yet", at);
   if (isIterator(type)) return refuse("the text of an iterator is its address, no text to rely on", at);
   if (!isList(type)) return SCALAR_TEXTS[type as ScalarType](body, value);
   requireText(body, type.element, at);
@@ -76,14 +80,14 @@ const SCALAR_TEXTS: Readonly<Record<ScalarType, (body: PythonBody, value: Python
 
 function textMethod(type: InstanceType, names: readonly string[], at: Node): PythonFunction {
   for (const name of names) {
-    const method = type.method(name);
+    const method = type.special(name);
     if (method) return method;
   }
   return refuse(`${type} has no ${names.at(-1)}, and its address is no text to rely on`, at);
 }
 
 function instanceText(body: PythonBody, value: InstanceValue, method: PythonFunction, at: Node): IrValueId {
-  const text = (): IrValueId => body.call(method, [present(body, value)], at)!.id;
+  const text = (): IrValueId => callSpecial(body, method, [present(body, value)], at).id;
   const none = (): IrValueId => body.builder.emitStringConst("None");
   return isPresent(body, value) ? text() : body.choose("str", isNotNone(body, value), text, none).id;
 }

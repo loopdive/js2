@@ -19,6 +19,7 @@ import {
 } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 async function runWat(source: string) {
   const expected = runInNewContext(`${source}\nout;`);
@@ -719,7 +720,7 @@ it("recovers from a slot hint left on a tombstone for a reinserted key", async (
       copyAfterReinsertion(o);
       var out = String(warm) + ':' + o.b + ':' + o.c + ':' + o.d + ':' + o.e;
     `);
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     const diagnostic = structuredClone(captured);
     const copy = diagnostic.functions.find((fn) => fn.name === "copyAfterReinsertion");

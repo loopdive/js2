@@ -29,6 +29,14 @@ export function takes<C>(count: number | readonly [number, number], call: C, ...
   return { least, most, keywords, call };
 }
 
+export const accepts = (
+  { least, most, keywords }: Signature<unknown>,
+  { values, keywords: given }: Arguments,
+): boolean =>
+  values.length >= least &&
+  values.length <= most &&
+  (keywords.includes("**") || [...given.keys()].every((keyword) => keywords.includes(keyword)));
+
 export function checkArguments(
   name: string,
   { least, most, keywords }: Signature<unknown>,

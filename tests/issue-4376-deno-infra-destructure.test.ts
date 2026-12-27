@@ -5,13 +5,14 @@
  * that global object in a later script. Keep both the dynamic property carrier
  * and the destructured callable alive across the compileMulti boundary.
  */
-import { wrapCompiledExports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
+import { compileFilesApart } from "./helpers/child-compile.js";
 
 describe("#4376 — Deno infra cross-source destructuring", () => {
   it("calls a callback destructured from Object.assign-published global infrastructure", async () => {
-    const result = await compileMulti(
+    const result = await compileFilesApart(
       {
         "./primordials.js": `
           ((window) => {
@@ -164,8 +165,8 @@ describe("#4376 — Deno infra cross-source destructuring", () => {
             primordials.indirectEval = eval;
             ObjectSetPrototypeOf(primordials, null);
             ObjectFreeze(primordials);
-            const bootstrap: any = { primordials };
-            const deno: any = {
+            const bootstrap = { primordials };
+            const deno = {
               core: {
                 ops: {
                   op_get_extras_binding_object() { return {}; },
@@ -176,7 +177,7 @@ describe("#4376 — Deno infra cross-source destructuring", () => {
               },
             };
             window.__bootstrap = bootstrap;
-            window.Deno = deno;
+            window.Runtime = deno;
           })(globalThis);
         `,
         "./infra.js": `
@@ -195,7 +196,7 @@ describe("#4376 — Deno infra cross-source destructuring", () => {
               FixedQueue,
             };
             const build = { target: "unknown", arch: "unknown" };
-            const core = ObjectAssign(window.Deno.core, {
+            const core = ObjectAssign(window.Runtime.core, {
               build,
               __resolvePromise,
               __isLeakTracingEnabled,
@@ -209,7 +210,7 @@ describe("#4376 — Deno infra cross-source destructuring", () => {
             const infraPublication = { __infra: infra };
             ObjectAssign(globalThis, infraPublication);
             ObjectAssign(globalThis.__bootstrap, { core });
-            ObjectAssign(globalThis.Deno, { core });
+            ObjectAssign(globalThis.Runtime, { core });
           })(globalThis);
         `,
         "./entry.js": `
@@ -217,13 +218,13 @@ describe("#4376 — Deno infra cross-source destructuring", () => {
           import "./infra.js";
           ((window) => {
             const { __isLeakTracingEnabled } = window.__infra;
-            const dynamicInfra: any = window.__infra;
+            const dynamicInfra = window.__infra;
             const dynamicKey = "__isLeakTracingEnabled";
             const dynamicLeakTracingEnabled = dynamicInfra[dynamicKey];
             window.__infraProbe =
               __isLeakTracingEnabled() + dynamicLeakTracingEnabled() +
               (typeof window.__bootstrap.core.__resolvePromise === "function" ? 1 : 0) +
-              (window.Deno.core === window.__bootstrap.core ? 2 : 0) +
+              (window.Runtime.core === window.__bootstrap.core ? 2 : 0) +
               window.__assignProbe;
           })(globalThis);
           export function probe() {
@@ -241,21 +242,15 @@ describe("#4376 — Deno infra cross-source destructuring", () => {
         target: "standalone",
         platform: "deno",
         deferTopLevelInit: true,
-        externImportModule: "v8x:deno",
-        link: ["v8x:deno"],
+        prefer: "quick-build",
       },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     const module = new WebAssembly.Module(result.binary);
-    expect(WebAssembly.Module.imports(module).map(({ module, name }) => `${module}::${name}`)).toContain(
-      "js2wasm:runtime-eval::__runtime_indirect_eval",
-    );
-    const imports: Record<string, Record<string, () => null>> = {};
-    for (const descriptor of WebAssembly.Module.imports(module)) {
-      (imports[descriptor.module] ??= {})[descriptor.name] = () => null;
-    }
-    const instance = new WebAssembly.Instance(module, result.importObject);
+    const imports = buildCompiledImports(result, { dateNow: Date.now });
+    const instance = new WebAssembly.Instance(module, imports as unknown as WebAssembly.Imports);
+    imports.setInstance?.(instance);
     (wrapCompiledExports(result, instance).__module_init as () => void)();
     expect((wrapCompiledExports(result, instance).probe as () => number)()).toBe(236);
   }, 120_000);

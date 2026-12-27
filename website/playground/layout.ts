@@ -83,7 +83,12 @@ export function getDefaultLayout(): LayoutNode {
             direction: "horizontal",
             ratio: 0.5,
             children: [
-              { type: "leaf", id: "output-left", tabs: ["preview", "console", "errors"], activeTab: "preview" },
+              {
+                type: "leaf",
+                id: "output-left",
+                tabs: ["preview", "console", "errors", "python"],
+                activeTab: "preview",
+              },
               { type: "leaf", id: "output-right", tabs: ["treemap", "ast"], activeTab: "treemap" },
             ],
           },
@@ -108,7 +113,7 @@ export function getMobileDefaultLayout(): LayoutNode {
       {
         type: "leaf",
         id: "output-main",
-        tabs: ["preview", "console", "errors", "treemap", "ast"],
+        tabs: ["preview", "console", "errors", "python", "treemap", "ast"],
         activeTab: "preview",
       },
     ],

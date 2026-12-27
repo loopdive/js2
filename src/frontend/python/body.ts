@@ -4,8 +4,8 @@ import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
-import { adapted, inUnion, isUnion, isUnionValue } from "./unions.js";
-import { isOptionalValue, isOptional, NONE, unboxed } from "./optionals.js";
+import { adapted, canHold, inUnion, isUnion, isUnionValue } from "./unions.js";
+import { isOptionalValue, isOptional, NONE, unboxed, withoutNothing } from "./optionals.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
@@ -14,6 +14,7 @@ import { Initialization } from "./initialization.js";
 import type { Argument, Constant, GenericFunction } from "./generic.js";
 import type { BodyOwner, PythonFunction, PythonModule } from "./module.js";
 import { type Bound, type Fact, Known } from "./known.js";
+import { match } from "./open-types.js";
 import { LocalVariables, type Place } from "./variables.js";
 import type { Annotation, Expression, ExpressionOf, Node } from "./syntax.js";
 import { boxed } from "./objects/conversions.js";
@@ -50,6 +51,8 @@ export interface PythonValue {
   readonly literal?: number | string;
   /** What it is the value of, in a program that can have objects. */
   readonly source?: Expression;
+  /** The place of an instance (`places.ts`) that it comes from. */
+  readonly place?: Node;
   /** For a value that can be None or of several types: those that it surely is not of. */
   readonly isNot?: readonly string[];
 }
@@ -144,11 +147,14 @@ export class PythonBody {
   }
 
   /**
-   * Whether the code here is that of a function with a parameter or a result without a type. Its author says nothing about how large
-   * integers get, so one that can be too long for a number is an `INTEGER`.
+   * Whether the code here is that of a function with a parameter or a result without a type, or belongs to a class or a
+   * program without any annotation. Its author says nothing about how large integers get, so one that can be too long
+   * for a number is an `INTEGER`.
    */
   get hasLongIntegers(): boolean {
-    return this.module.origin === "program" && !!this.owner && isUntyped(this.owner.definition);
+    const { module, owner } = this;
+    if (module.origin !== "program" || !module.runtime) return false;
+    return module.isPlain || (!!owner && (isUntyped(owner.definition) || !!owner.receiver?.isPlain));
   }
 
   /** The variables of the code here that hold objects, as far as that is known. */
@@ -249,7 +255,11 @@ export class PythonBody {
     if (place.kind === "value") return place.value;
     const { type } = place;
     if (place.kind === "slot") return this.readSlot(type, place.slot);
-    const id = this.builder.emitGlobalGet(place.ref, sharedStorage(type));
+    return this.shared(type, this.builder.emitGlobalGet(place.ref, sharedStorage(type)));
+  }
+
+  /** The value `id` from a place that other code can change. */
+  shared(type: ValueType, id: IrValueId): PythonValue {
     return isCounted(type) ? this.ownership.retained(id, type) : this.fromStorage(type, id);
   }
 
@@ -308,7 +318,7 @@ export class PythonBody {
    */
   intoStorage(value: PythonValue, storage: IrType): IrValueId {
     const { type, id } = value;
-    if (type === INTEGER) return this.ownership.claim(value);
+    if (isCounted(type)) return this.ownership.claim(value);
     if (type === "bool" && asVal(storage)?.kind === "f64") return this.builder.emitUnary("f64.convert_i32_s", id, F64);
     return asVal(storage)?.kind === "externref" ? this.builder.emitCoerceToExternref(id) : id;
   }
@@ -429,7 +439,7 @@ export class PythonBody {
     const type = this.typeOf(name);
     const [only, ...others] = this.possibleTypes(name);
     if (this.canBeNone(name)) return type;
-    return only && !others.length ? only : type && isOptional(type) ? type.element : type;
+    return only && !others.length ? only : type && withoutNothing(type);
   }
 
   private canBeNone(name: string): boolean {
@@ -441,7 +451,7 @@ export class PythonBody {
   possibleTypes(name: string): readonly ValueType[] {
     const type = this.typeOf(name);
     if (!type) return [];
-    const inside = isOptional(type) ? type.element : type;
+    const inside = withoutNothing(type);
     return isUnion(inside) ? inside.arms.filter((arm) => !this.bound?.excludes(name, keyOf(arm))) : [inside];
   }
 
@@ -542,6 +552,9 @@ export class PythonBody {
     const place = this.placeOf(name);
     if (!place) return this.declare(name, this.heldValue(name, value, at), at, once);
     if (place.type === value.type || !this.canChangeType(name)) return place;
+    // A variable that starts with None keeps one type for that and what follows.
+    match(this.runtime?.knowledge, place.type, value.type);
+    if (isOptional(place.type) && canHold(place.type, value.type)) return place;
     return this.locals.placesOf(name).find(({ type }) => type === value.type) ?? this.declare(name, value, at, once);
   }
 

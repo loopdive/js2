@@ -1,17 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What an assignment can write: a variable, an element of a list, a field of an instance. */
 import type { PythonBody, PythonValue } from "./body.js";
-import { isInstance } from "./classes.js";
+import { type InstanceType, isInstance } from "./classes.js";
 import { isDict } from "./dictionaries.js";
 import { indexed, indexType, storeElement, unpacked } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { readField, writeField } from "./instances.js";
 import { boxed } from "./objects/conversions.js";
+import { withoutNothing } from "./optionals.js";
 import { typedOr } from "./objects/fallback.js";
-import { shortInteger } from "./objects/integers.js";
+import { shortInteger } from "./objects/integer-values.js";
 import { item, setItem, unpacked as partsOfObject } from "./objects/operations.js";
-import type { Expression, ExpressionOf } from "./syntax.js";
-import { isList, OBJECT, shortType, type ValueType } from "./types.js";
+import { foundAt, hasOpenPlaces, placed } from "./places.js";
+import type { Expression, ExpressionOf, Node } from "./syntax.js";
+import { isList, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
 
 /** A target whose parts are evaluated. */
@@ -44,7 +46,8 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
           read: () => body.value(target),
           write: (value) => {
             const { initialization, self } = own;
-            if (!initialization.type.knows(name)) initialization.type.defineField(name, shortType(value.type), target);
+            const { type } = initialization;
+            if (!type.knows(name)) defineField(type, name, value.type, target);
             storeField(body, self, name, value, target);
             body.bind(initialization.keyOf(name));
           },
@@ -68,10 +71,32 @@ export function objectTargetOf(body: PythonBody, target: Expression): Target {
   return { read: () => item(body, object, index), write: (value) => setItem(body, object, index, value) };
 }
 
+/** Let the class have the field that `__init__` assigns a value of the type `first` to at `at`. */
+function defineField(type: InstanceType, name: string, first: ValueType, at: Node): void {
+  if (hasOpenPlaces(type.module)) type.defineOpenField(name, foundAt(type.module, at) ?? first, at);
+  else type.defineField(name, first, at);
+}
+
 function storeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Expression): void {
-  const type = isInstance(object.type) ? object.type.field(name) : undefined;
-  const short = type === "int" ? shortInteger(body, value) : value;
-  writeField(body, object, name, type ? adapted(body, short, type) : value, at);
+  writeField(body, object, name, fieldValue(body, object.type, name, value), at);
+}
+
+function fieldValue(body: PythonBody, owner: ValueType, name: string, value: PythonValue): PythonValue {
+  if (!isInstance(owner)) return value;
+  const type = owner.field(name);
+  if (!type) return value;
+  const place = owner.placeOf(name);
+  if (place) return placed(body, value, type, place);
+  return adapted(body, type === "int" ? shortInteger(body, value) : value, type);
+}
+
+/** Whether `target` is a field that takes any value, since the program does not declare it. */
+export function isOpenField(body: PythonBody, target: Expression): boolean {
+  if (target.kind !== "attribute") return false;
+  const { type } = body.unfinished(target.object)?.initialization ?? {};
+  if (type && !type.knows(target.name)) return hasOpenPlaces(type.module);
+  const owner = targetType(body, target.object);
+  return owner !== undefined && isInstance(owner) && owner.placeOf(target.name) !== undefined;
 }
 
 /** The type of what `target` holds, without evaluating it; undefined if that is not known yet. */
@@ -79,7 +104,8 @@ export function targetType(body: PythonBody, target: Expression): ValueType | un
   if (target.kind === "name") return body.typeOf(target.name);
   if (target.kind !== "index" && target.kind !== "attribute") return undefined;
   const { object: of } = target;
-  const object = of.kind === "name" ? body.knownType(of.name) : targetType(body, of);
+  const held = of.kind === "name" ? body.knownType(of.name) : targetType(body, of);
+  const object = held && withoutNothing(held);
   if (!object || object === OBJECT) return object;
   if (target.kind === "index" && isAny(object)) return body.module.any;
   if (target.kind === "index") return isList(object) ? object.element : isDict(object) ? object.value : undefined;

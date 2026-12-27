@@ -162,17 +162,15 @@ var out = parts.concat(limit in Error, get(Error, limit), limit in TypeError).jo
 class Failure extends Error {}
 var out = [new Failure() instanceof Failure, new Failure() instanceof Error, new Error() instanceof TypeError].join();`,
   ],
-])("the listed keys of Error answer %s", async (_name, source) => agrees(source), SLOW);
-
-const CALL_LISTED = (object: string, key: string, call: string) => `var f;
-for (const key of Reflect.ownKeys(${object})) if (key === "${key}") f = Reflect.getOwnPropertyDescriptor(${object}, key).value;
-${call} var out = "called";`;
-it.each([
   [
-    "an iterator helper",
-    CALL_LISTED(ITERATOR_PROTOTYPE, "map", "f.call([1].values(), function (x) { return x; });"),
-    "call through a value of a built-in the realm cannot call",
+    "a call of a listed iterator helper",
+    `var f; const prototype = ${ITERATOR_PROTOTYPE};
+for (const key of Reflect.ownKeys(prototype)) if (key === "map") f = Reflect.getOwnPropertyDescriptor(prototype, key).value;
+var out = [...f.call([1].values(), function (x) { return x + 1; })].join();`,
   ],
+])("the listed keys answer %s", async (_name, source) => agrees(source), SLOW);
+
+it.each([
   [
     "a computed read of the key that Node's start-up adds",
     `${READS} var out = typeof get(Error, "prepareStack" + "Trace");`,

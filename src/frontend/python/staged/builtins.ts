@@ -14,7 +14,7 @@ import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequenc
 import { calledLater } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { keyBy, sorted } from "./sorting.js";
-import { fixed, reprOf, textOf } from "./text.js";
+import { fixed, joined, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
   bool,
@@ -190,21 +190,39 @@ function requireEnd(iterators: readonly IteratorObject[], ended: number, at: Nod
   raise("ValueError", `zip() argument ${longer + 1} is longer than ${others}`, at);
 }
 
-const FLOAT = /^-?([0-9]+(_[0-9]+)*\.?([0-9]+(_[0-9]+)*)?|\.[0-9]+(_[0-9]+)*)(e[-+]?[0-9]+(_[0-9]+)*)?$/;
+const requireDigits = (text: string, at: Node): void => {
+  if (/(?![0-9])\p{Nd}/u.test(text)) refuse("a number in digits other than 0 to 9 is not supported", at);
+};
+
+const textWith = (run: Evaluator, text: string, value: Value, at: Node): Scalar =>
+  joined(run, [str(text), reprOf(run, value, at)]);
+
+const FLOAT = /^[-+]?([0-9]+(_[0-9]+)*\.?([0-9]+(_[0-9]+)*)?|\.[0-9]+(_[0-9]+)*)(e[-+]?[0-9]+(_[0-9]+)*)?$/;
 
 const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   print: takes(
     [0, Infinity],
     (run, args, at, keywords) => {
-      const { residual } = run;
-      const texts = args.map((value) => residual.of(textOf(run, value, at)));
+      const { residual, live } = run;
+      const written = args.map((value) => textOf(run, value, at));
       const options = [...keywords].flatMap(([key, value]) => {
         if (key === "flush" || (value.kind === "none" && key !== "file")) return [];
         if ((key !== "sep" && key !== "end") || !isScalar(value))
           return refuse(`print with '${key}' is not supported`, at);
-        return [{ name: key, value: residual.of(value) }];
+        return [{ name: key, value }];
       });
-      const call = residual.make({ kind: "call", callee: residual.name("print"), args: texts, keywords: options });
+      if (live) {
+        const option = (key: string, otherwise: string): string =>
+          name(options.find((each) => each.name === key)?.value ?? str(otherwise), at);
+        live.print(written.map((text) => name(text, at)).join(option("sep", " ")) + option("end", "\n"));
+        return NONE;
+      }
+      const call = residual.make({
+        kind: "call",
+        callee: residual.name("print"),
+        args: written.map((text) => residual.of(text)),
+        keywords: options.map((option) => ({ name: option.name, value: residual.of(option.value) })),
+      });
       residual.emit({ kind: "expression", value: call });
       return NONE;
     },
@@ -227,7 +245,9 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   chr: takes(1, (_, [value], at) =>
     value?.kind === "int"
       ? value.value >= 0 && value.value < 0x110000
-        ? str(String.fromCodePoint(value.value))
+        ? value.value >= 0xd800 && value.value < 0xe000
+          ? refuse("half of a character is not supported", at)
+          : str(String.fromCodePoint(value.value))
         : raise("ValueError", "chr() arg not in range(0x110000)", at)
       : refuse("only a number known at compile time is supported here", at),
   ),
@@ -242,8 +262,9 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     [0, 1],
     orMethod("int", (run, [value], at) => {
       if (value?.kind === "str") {
+        requireDigits(value.value, at);
         if (!/^\s*[-+]?[0-9]+(_[0-9]+)*\s*$/.test(value.value))
-          raise("ValueError", `invalid literal for int() with base 10: '${value.value}'`, at);
+          return run.raiseText("ValueError", textWith(run, "invalid literal for int() with base 10: ", value, at), at);
         return exact(Number(value.value.replaceAll("_", "")), at);
       }
       const given = number("int()", value, at);
@@ -255,18 +276,20 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     [0, 1],
     orMethod("float", (run, [value = int(0)], at) => {
       if (value.kind === "str") {
-        const text = value.value.trim().toLowerCase().replace(/^\+/, "");
-        const known = { inf: Infinity, infinity: Infinity, "-inf": -Infinity, "-infinity": -Infinity, nan: NaN }[text];
+        requireDigits(value.value, at);
+        const text = value.value.trim().toLowerCase();
+        const [, sign, name] = /^([-+]?)(inf|infinity|nan)$/.exec(text) ?? [];
+        const known = name && (name === "nan" ? NaN : sign === "-" ? -Infinity : Infinity);
         if (known === undefined && !FLOAT.test(text))
-          raise("ValueError", `could not convert string to float: '${value.value}'`, at);
-        return float(known ?? Number(text.replaceAll("_", "")));
+          return run.raiseText("ValueError", textWith(run, "could not convert string to float: ", value, at), at);
+        return float((known as number | undefined) ?? Number(text.replaceAll("_", "")));
       }
       const given = number("float()", value, at);
       if (isConstant(given)) return float(Number(given.value));
       return typeName(given) === "float" ? given : calledLater(run.residual, "float", "float", [given]);
     }),
   ),
-  bool: takes([0, 1], (run, [value], at) => truth(run, value!, at)),
+  bool: takes([0, 1], (run, [value = NONE], at) => truth(run, value, at)),
   abs: takes(
     1,
     orMethod("abs", (run, [value], at) => {
@@ -318,8 +341,10 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   reversed: takes(1, (run, [values], at) => {
     if (!isSequence(values!) && values!.kind !== "range")
       return refuse(`reversed() of a ${typeName(values!)} is not supported`, at);
-    const { length } = run.iterate(values, at);
-    return counting(run, "reversed", (index, node) => run.iterate(values, node)[length - 1 - index]);
+    // The items at that time, which a loop can have changed.
+    const itemsAt = (node: Node) => (isSequence(values!) ? itemsOf(values, node) : run.iterate(values!, node));
+    const { length } = itemsAt(at);
+    return counting(run, "reversed", (index, node) => itemsAt(node)[length - 1 - index]);
   }),
   enumerate: takes(
     [1, 2],

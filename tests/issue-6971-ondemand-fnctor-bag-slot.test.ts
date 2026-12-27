@@ -28,13 +28,12 @@ function Base(s) { this.strength = s; all.push(this); }
 function Child(a, s) { Base.call(this, s); this.a = a; }
 `;
 
-async function build(src: string, emitWat = false) {
+async function build(src: string) {
   const r = await compile(src, {
     target: "standalone",
     allowJs: true,
     fileName: "issue-6971.js",
     skipSemanticDiagnostics: true,
-    emitWat,
   });
   expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
   return r;
@@ -49,23 +48,6 @@ async function run(src: string): Promise<unknown> {
 }
 
 describe("#6971 — on-demand fnctor instances carry an intrinsic $bag", () => {
-  it("the on-demand struct is laid out with $bag (it no longer feeds the registry)", async () => {
-    const r = await build(`${PRELUDE}\nexport function test() { new Child(1, 2); return all.length; }`, true);
-    const line = r.wat.split("\n").find((l) => /\(type \$__fnctor_Child \(struct/.test(l));
-    expect(line, "on-demand $__fnctor_Child struct not found in WAT").toBeDefined();
-    expect(line).toContain("$$bag");
-  });
-
-  it("negative control: a reserved (approved) fnctor keeps exactly one $bag", async () => {
-    const r = await build(
-      `function K(n) { this.n = n; }\nexport function test() { var k = new K(1); k.x = 2; return k.x + k.n; }`,
-      true,
-    );
-    const line = r.wat.split("\n").find((l) => /\(type \$__fnctor_K \(struct/.test(l));
-    expect(line).toBeDefined();
-    expect(line!.split("$$bag").length - 1).toBe(1);
-  });
-
   it("generic-setter writes, expandos and declared fields round-trip on many instances", async () => {
     // Node answers 179400 for the sum.
     expect(

@@ -9,13 +9,13 @@ import type {
   Statement,
   StatementOf,
 } from "../syntax.js";
-import { findAttribute, requirePresent } from "./attributes.js";
 import { branched } from "./branches.js";
 import { classOf } from "./classes.js";
 import { type Completion, joinCompletions, resumed } from "./completions.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, functionOf, truthOf } from "./expressions.js";
 import { contained, runRaise, runTry } from "./exceptions.js";
+import { runFrom, runImport } from "./imports.js";
 import { runLoop } from "./loops.js";
 import { operated, SPECIAL } from "./operators.js";
 import type { Scope } from "./scope.js";
@@ -61,19 +61,8 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
     define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at));
   },
   class: (run, scope, at) => define(run, scope, at, () => classOf(run, scope, at)),
-  from: (run, scope, at) => {
-    const name = scope.module.isLibrary ? absolute(at.module, scope.module.fileName) : at.module;
-    const module = run.importModule(name, at);
-    for (const { name: part, local, position } of at.names) {
-      const found = module.origin === "absent" ? undefined : findAttribute(run, module, part, at);
-      if (found) requirePresent(run, found, at);
-      bind(run, scope, local, found ?? run.importModule(`${name}.${part}`, { position }));
-    }
-  },
-  import: (run, scope, { module, local, ...at }) => {
-    const imported = run.importModule(module, at);
-    bind(run, scope, local ?? module.split(".")[0]!, local ? imported : run.importModule(module.split(".")[0]!, at));
-  },
+  from: runFrom,
+  import: runImport,
   global: (_, scope, { names }) => {
     for (const name of names) scope.globals.add(name);
   },
@@ -87,7 +76,8 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
   future: () => {},
   declaration: () => {},
   expression: (run, scope, { value }) => {
-    evaluate(run, scope, value);
+    const given = evaluate(run, scope, value);
+    run.live?.show(scope, given, value);
   },
   assign: (run, scope, { target, also = [], value }) => {
     const given = evaluate(run, scope, value);
@@ -97,7 +87,9 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
     const place = reference(run, scope, at.target);
     const old = place.read();
     const value = evaluate(run, scope, at.value);
-    place.write(changedInPlace(run, at.operator, old, value, at) ?? operated(run, at.operator, old, value, at));
+    place.write(
+      changedInPlace(run, at.operator, old, value, at) ?? operated(run, at.operator, old, value, at, `${at.operator}=`),
+    );
   },
   assert: (run, scope, at) => {
     const condition = truthOf(run, scope, at.condition);
@@ -131,12 +123,6 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
   return undefined;
 }
 
-/** The module that `.name` means in the module `from`: a dot for each step up. */
-function absolute(name: string, from: string): string {
-  const [dots] = /^\.*/.exec(name)!;
-  return dots ? [...from.split(".").slice(0, -dots.length), name.slice(dots.length)].join(".") : name;
-}
-
 const bind = (run: Evaluator, scope: Scope, name: string, value: Value): void =>
   run.heap.set(scope.target(name), name, value);
 
@@ -165,7 +151,10 @@ function changedInPlace(
 ): Value | undefined {
   if (old.kind !== "list") return run.special(old, `__i${SPECIAL[operator]}__`, [value], at);
   if (operator === "+") run.callMethod(old, "extend", [value], at);
-  else run.heap.set(old.cells, "items", (operated(run, operator, old, value, at) as ListObject).content);
+  else {
+    const { content } = operated(run, operator, old, value, at, `${operator}=`) as ListObject;
+    run.heap.set(old.cells, "items", content);
+  }
   return old;
 }
 

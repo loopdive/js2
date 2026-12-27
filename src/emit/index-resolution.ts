@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, SourcePos } from "../ir/types.js";
+import type { SourcePos } from "../ir/types.js";
+import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import type { WasmEncoder } from "./encoder.js";
 import { RELOC } from "./opcodes.js";
 import type { ModuleLayout } from "./resolve-layout.js";
@@ -61,7 +62,7 @@ export interface BodyRecordingContext {
   readonly entries: { instrOffset: number; sourcePos: SourcePos | undefined }[];
   /** The position of the instruction whose nested code is being encoded. */
   position?: SourcePos;
-  readonly activeArrays: Set<Instr[]>;
+  readonly activeArrays: Set<LoweredInstr[]>;
   /** Body-relative relocations; present only for relocatable emission. */
   readonly relocations: CodeRelocation[] | undefined;
 }

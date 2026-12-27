@@ -48,12 +48,12 @@ print(counts, twice("x"), name, __name__)
   it.each([
     [
       "another file",
-      { "main.py": "from tools import f\nf([2])", "tools.py": "def f(x):\n    x.index()" },
+      { "main.py": "from tools import f\nf([2])", "tools.py": "def f(x):\n    x.__sizeof__()" },
       "tools.py",
       2,
       5,
     ],
-    ["an unknown module", { "main.py": "from sockets import S\nS(1)" }, "main.py", 2, 1],
+    ["an unknown module", { "main.py": "from sockets import S\nS(1)" }, "main.py", 1, 1],
     ["no Python", { "main.py": "def f(a)\n    return a" }, "main.py", 1, 9],
   ] as const)("names the place of an error: %s", async (_, files, file, line, column) => {
     const { success, errors } = await compile(files, { target });

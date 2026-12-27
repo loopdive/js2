@@ -20,4 +20,5 @@ tests/issue-9946-numbers-from-values-of-any-type.test.ts
 tests/issue-9987-functions-in-functions.test.ts
 tests/issue-9268-stores-into-parameters.test.ts
 tests/issue-10147-stores-into-proven-parameters.test.ts
+tests/issue-10170-llvm-optimizer.test.ts
 tests/issue-9659-checked-loop-bounds.test.ts

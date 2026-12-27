@@ -61,6 +61,11 @@ export async function compiledExports(program: Program, options: CompileOptions 
     typeof program === "string"
       ? await compile(program, options)
       : await compileMulti({ ...program }, Object.keys(program)[0]!, options);
+  return exportsOf(result);
+}
+
+/** {@link compiledExports} of a program that was compiled elsewhere, in a process of its own (`compileApart`). */
+export async function exportsOf(result: CompileResult): Promise<Exports> {
   expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
   const imports = importsOf(result);
   const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, imports);
