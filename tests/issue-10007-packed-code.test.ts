@@ -212,4 +212,39 @@ describe("#10007 code in columns", () => {
     expect(code.unpack(copy, new Map())).toEqual([...body, { op: "return" }]);
     expect(read()).toEqual(body);
   });
+
+  it("answers for a row the same whether two words hold it or not", () => {
+    const access: NeutralInstr[] = [
+      { op: "record.get", type: 7, field: 2 },
+      { op: "object.as", type: 5, nullable: true },
+      { op: "object.as", type: 5 },
+      { op: "call", funcIdx: 9, keptByArgument: true },
+      { op: "call", funcIdx: 9, keptByArgument: true, sharedMethodArity: 2 },
+    ];
+    const { code, list } = packedOnce(access, "neutral");
+    const rows = access.map((_, row) => code.start(list) + row);
+    expect(rows.map((row) => code.name(row))).toEqual(access.map(({ op }) => op));
+    expect(rows.map((row) => code.word(row, 0))).toEqual([7, 5, 5, 9, 9]);
+    expect(code.word(rows[0]!, 1)).toBe(2);
+    expect(rows.map((row) => code.isMarked(row, "nullable"))).toEqual([false, true, false, false, false]);
+    expect(rows.map((row) => code.isMarked(row, "keptByArgument"))).toEqual([false, false, false, true, true]);
+    expect(rows.map((row) => code.part(row) !== undefined)).toEqual([false, false, false, false, true]);
+    expect(code.nestedIn(rows[0]!)).toHaveLength(0);
+  });
+
+  it("rewrites a list from its rows and new instructions, and rows keep their positions", () => {
+    const { code, list, read } = packedOnce([
+      { op: "local.get", index: 0, [SOURCE_POS]: at(1) },
+      { op: "drop", [SOURCE_POS]: at(2) },
+      { op: "block", blockType: { kind: "empty" }, body: [{ op: "nop" }], [SOURCE_POS]: at(3) },
+    ]);
+    const first = code.start(list);
+    code.rewrite(list, [first + 2, { op: "i32.const", value: 1 }, first]);
+    expect(read()).toEqual([
+      { op: "block", blockType: { kind: "empty" }, body: [{ op: "nop" }], [SOURCE_POS]: at(3) },
+      { op: "i32.const", value: 1 },
+      { op: "local.get", index: 0, [SOURCE_POS]: at(1) },
+    ]);
+    expect([0, 1, 2].map((row) => code.position(code.start(list) + row)?.line)).toEqual([3, undefined, 1]);
+  });
 });

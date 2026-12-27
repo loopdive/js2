@@ -116,13 +116,8 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
   return tailForms.size > 0 ? cleanEntries(complete, slots!) : complete;
 }
 
-function returnsProperly(code: PackedCode, body: number): boolean {
-  return code.some(body, (row) => {
-    if (code.op[row] !== RETURN) return false;
-    const op = code.instruction(row);
-    return op.op === "return" && op.properTail === true;
-  });
-}
+const returnsProperly = (code: PackedCode, body: number): boolean =>
+  code.some(body, (row) => code.op[row] === RETURN && code.isMarked(row, "properTail"));
 
 const callsOne = (code: PackedCode, body: number, sought: (callee: number) => boolean): boolean =>
   code.some(body, (row) => {

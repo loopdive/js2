@@ -25,7 +25,7 @@ import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
 import { registeredI31Difference } from "./number-projection.js";
 import { keepSmallIntegers } from "./small-integers.js";
-import { applyTruthinessProfile } from "./truthiness-profile.js";
+import { applyTruthinessProfile, hasTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
 import { carryRealmState } from "./realm-state.js";
 import { carryLocalReferenceFacts } from "./local-reference-facts.js";
@@ -80,8 +80,8 @@ function runPasses<M extends ClosedProjection>(
   };
   const finish = (literals: M) => {
     const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
-    const facts = carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
-    const module = pack(applyTruthinessProfile(mod, facts));
+    const facts = carryLocalReferenceFacts(pack(realm ? carryRealmState(physical, realm) : physical));
+    const module = hasTruthinessProfile(mod.types) ? pack(applyTruthinessProfile(mod, unpackModule<M>(facts))) : facts;
     return replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
   };
   const training = request && {

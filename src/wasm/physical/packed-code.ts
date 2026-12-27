@@ -26,8 +26,6 @@ import { opName, opNumber } from "./operation-numbers.js";
  */
 const KEPT = -1;
 
-const CALL = opNumber("call");
-
 /** Whether rows name object operations as such, or as the GC instructions that they are for WasmGC. */
 export type CodeForm = "neutral" | "gc";
 
@@ -167,11 +165,31 @@ export class PackedCode {
     return this.start(list) === this.end(list);
   }
 
+  /** The lists nested in `row`, in the order of `walkChildren`. */
+  nestedIn(row: number): ListNumbers {
+    return this.kept(row)?.nested ?? NO_WORDS;
+  }
+
+  name(row: number): LoweredInstr["op"] {
+    return this.part(row)?.op ?? opName(this.op[row]!);
+  }
+  /** An operand that is a word, also of a kept row. */
+  word(row: number, at: 0 | 1): number {
+    const part = this.part(row);
+    if (!part) return (at ? this.second : this.first)[row]!;
+    return (part as unknown as Record<string, number>)[this.#shapes.of(part.op).fields[at]!]!;
+  }
+  /** Whether `mark`, a field that is true or missing, is there. */
+  isMarked(row: number, mark: string): boolean {
+    const part = this.part(row);
+    if (part) return (part as unknown as Record<string, unknown>)[mark] === true;
+    const bit = this.#shapes.at(this.op[row]!).marks.indexOf(mark);
+    return bit >= 0 && (this.second[row]! & (1 << bit)) !== 0;
+  }
+
   /** The function that a `call` names. */
   callee(row: number): number | undefined {
-    if (this.op[row] === CALL) return this.first[row];
-    const kept = this.part(row);
-    return kept?.op === "call" ? kept.funcIdx : undefined;
+    return this.name(row) === "call" ? this.word(row, 0) : undefined;
   }
 
   position(row: number): SourcePos | undefined {
@@ -235,7 +253,7 @@ export class PackedCode {
   innerFirst(root: number, found: Set<number> = new Set()): Set<number> {
     if (found.has(root)) return found;
     for (let row = this.end(root) - 1; row >= this.start(root); row--) {
-      const nested = this.kept(row)?.nested ?? NO_WORDS;
+      const nested = this.nestedIn(row);
       for (let at = nested.length - 1; at >= 0; at--) this.innerFirst(nested[at]!, found);
     }
     return found.add(root);
@@ -249,8 +267,7 @@ export class PackedCode {
       if (isKept[list]) continue;
       isKept[list] = 1;
       const end = this.end(list);
-      for (let row = this.start(list); row < end; row++)
-        for (const inner of this.kept(row)?.nested ?? NO_WORDS) waiting.push(inner);
+      for (let row = this.start(list); row < end; row++) for (const inner of this.nestedIn(row)) waiting.push(inner);
     }
     for (let list = 0; list < this.lists; list++) if (!isKept[list]) this.#end[list] = this.start(list);
     // Another body that is packed later starts from its own instructions.
@@ -335,13 +352,19 @@ export class PackedCode {
 
   /** Puts `before` in front of `list` and `after` behind it. */
   extend(list: number, before: readonly LoweredInstr[], after: readonly LoweredInstr[] = []): void {
-    const [from, to] = [this.start(list), this.end(list)];
-    let next = this.#claimRows(before.length + to - from + after.length);
-    this.#start[list] = next;
-    for (const instr of before) this.#write(next++, instr);
-    for (let row = from; row < to; row++) this.#copyRow(row, next++);
-    for (const instr of after) this.#write(next++, instr);
-    this.#end[list] = next;
+    const rows = Array.from({ length: this.end(list) - this.start(list) }, (_, at) => this.start(list) + at);
+    this.rewrite(list, [...before, ...rows, ...after]);
+  }
+
+  /** Makes `list` consist of `entries`: rows that there are, and new instructions. */
+  rewrite(list: number, entries: readonly (number | LoweredInstr)[]): void {
+    const start = this.#claimRows(entries.length);
+    let next = start;
+    for (const entry of entries) {
+      if (typeof entry === "number") this.#copyRow(entry, next++);
+      else this.#write(next++, entry);
+    }
+    [this.#start[list], this.#end[list]] = [start, next];
   }
 
   /** Puts `replacement(row)`, which gets its position, in the place of each row of `list` for which it answers something. */
