@@ -48,3 +48,11 @@ devices; nanoGPT's `model.py` trains unchanged.
 - A bound of a slice that was changed in place (`j = i + 4; j += 1; x[i:j]`) stops the program with an error.
 - `backward()` through a part of a graph for the second time is always an error; PyTorch allows it where nothing was
   saved, as in a sum.
+
+## After the merge of 2026-12-27
+
+- Counting the steps of each parameter had made the training loop of the notebook 601 copies of its body (2,817 kB
+  instead of 456 kB): two values that start alike shared one variable, and the evaluation gave up when they differed.
+  `Joiner.follow` now gives the second one a variable of its own.
+- `known.ts` copied all known variables at each assignment and `Residual.inside` at each block. Both share them now:
+  the unrolled notebook compiled in 19 s instead of 128 s, to a module of the same size.

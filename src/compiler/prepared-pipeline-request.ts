@@ -27,7 +27,7 @@ export type PreparedPipelineInput = PipelineInput &
   Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "joinSources"> & {
     /** (#8894) The modules an `import()` of a single-source program may load. */
     readonly importableModules?: readonly ts.SourceFile[];
-    /** (#9668) Lower the program for linear memory too. A program on a compiled library has one backend only. */
+    /** (#9668) Lower the program for linear memory too, or (#9840) make a library that such programs can be on. */
     readonly besideLinear?: boolean;
   };
 

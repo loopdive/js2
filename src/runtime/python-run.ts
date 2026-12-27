@@ -52,7 +52,8 @@ export function outcomeOf(exports: PythonRun["exports"], call: () => unknown): P
 
 /** `text`: what was printed, which ends with the program's report of its exception. */
 function raisedOutcome(thrown: unknown, text: string): PythonOutcome {
-  const report = thrown instanceof WebAssembly.Exception ? reportedText(text) : undefined;
+  const report = reportedText(text);
+  // A limit of the frontend ends the program with a trap behind its report.
   if (!report) throw thrown;
   return report;
 }

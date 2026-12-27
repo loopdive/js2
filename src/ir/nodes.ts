@@ -30,6 +30,8 @@ export type {
 export {
   IR_CLASS_SHAPE_CELL,
   irVal,
+  irString,
+  irBoolean,
   irVec,
   irFnctor,
   asVal,

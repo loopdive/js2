@@ -32,6 +32,7 @@ import {
   loadExample,
   nameInGroup,
 } from "./examples.js";
+import { isNodeProgram, runNodeProgram } from "./node-programs.js";
 import { EditorProgram } from "./program.js";
 import { eraseTypesPreservingOffsets } from "./ts-erase-types.js";
 import DEFAULT_SOURCE from "./examples/dom/calendar.ts?raw";
@@ -4101,6 +4102,7 @@ async function compileOnly() {
     if (f.folder === "output") f.model.setValue("");
   }
   syncT262FailureAnnotations();
+  if (isNodeProgram(program.entry)) return runStored();
 
   const t0 = performance.now();
   const { target } = selectedBackend();
@@ -4195,7 +4197,28 @@ async function instantiateInPlayground(
   return instantiateStandalone(result, { page, dateNow: () => Date.now(), device, signal, onStdout }, binary);
 }
 
+/** A program for Node has its module already. */
+async function runStored(): Promise<void> {
+  const cleanups = endRun();
+  let text: string;
+  let panel = "console";
+  lastResult = null;
+  runBtn.disabled = true;
+  try {
+    text = await runNodeProgram(program.entry, program.sources());
+  } catch (error) {
+    text = (error as Error).message;
+    panel = "errors";
+  }
+  runBtn.disabled = false;
+  // Another program has taken over.
+  if (runCleanups !== cleanups) return;
+  (panel === "errors" ? errorsPre : consolePre).textContent = text;
+  showOutputPanel(panel);
+}
+
 async function runOnly() {
+  if (isNodeProgram(program.entry)) return compileOnly();
   if (!lastResult) return;
   const result = lastResult;
   const cleanups = endRun();
@@ -4641,7 +4664,7 @@ function showT262DeepLinkBanner(message: string, tone: "fail" | "warn" | "pass")
 (async () => {
   const deepLinked = await loadDeepLinkFromUrl();
   await compileOnly();
-  if (!deepLinked) {
+  if (!deepLinked && !isNodeProgram(program.entry)) {
     requestAnimationFrame(() => {
       void runOnly();
     });

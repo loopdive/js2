@@ -82,10 +82,9 @@ export async function runHarness({ quiet = false } = {}) {
           generatedPath,
           source,
           timeoutMs: 240_000,
-          // Hono's buffer/crypto originals intentionally import the Node crypto
-          // builtin. Keep that dependency at the host boundary for those files;
-          // the other selected web-facing units remain on the hermetic web lane.
-          workerEnv: /(?:^|\/)utils\/(?:buffer|crypto)\.test\.ts$/.test(file)
+          // Hono's buffer/crypto originals import Node's crypto, and those of its dev helper read NO_COLOR of Node's
+          // environment. The other selected web-facing units remain on the hermetic web lane.
+          workerEnv: /(?:^|\/)(?:utils\/(?:buffer|crypto)|helper\/dev\/index)\.test\.ts$/.test(file)
             ? { DOGFOOD_PLATFORM: "node" }
             : undefined,
         });

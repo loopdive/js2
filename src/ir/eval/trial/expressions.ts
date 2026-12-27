@@ -4,7 +4,16 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { isDirectEvalCall } from "../../../shared/body-references-own-this.js";
 import { ts } from "../../../ts-api.js";
 import { CONSTRUCTOR_NAMES, type FunctionKeyword, keywordOf, keywordOfName } from "../function-kinds.js";
-import { builtInGlobal, callBuiltIn, type Caller, callMethod, callUnknown, iterated, joined } from "./built-ins.js";
+import {
+  builtInGlobal,
+  builtInName,
+  callBuiltIn,
+  type Caller,
+  callMethod,
+  callUnknown,
+  joined,
+  wholeList,
+} from "./built-ins.js";
 import { MAX_TEXT } from "./limits.js";
 import { binary, computed, unary } from "./operators.js";
 import type { Scope } from "./scope.js";
@@ -13,9 +22,11 @@ import {
   BuiltIn,
   Fn,
   isPrimitive,
+  type Key,
   List,
   Obj,
   type Primitive,
+  Regex,
   truth,
   typeName,
   type Unknown,
@@ -51,6 +62,14 @@ const isCallable = (value: Value): value is Fn | BuiltIn | Bound =>
 
 const GLOBAL_OBJECT = new BuiltIn("globalThis");
 
+/** By their paths. */
+const WELL_KNOWN_SYMBOLS: ReadonlyMap<string, symbol> = new Map(
+  Object.getOwnPropertyNames(Symbol).flatMap((name) => {
+    const symbol: unknown = Symbol[name as "iterator"];
+    return typeof symbol === "symbol" ? [[`Symbol.${name}`, symbol]] : [];
+  }),
+);
+
 export class Expressions implements Caller {
   readonly joining = new Set<List>();
   /** The innermost call of the script itself that runs now. */
@@ -71,6 +90,7 @@ export class Expressions implements Caller {
     if (ts.isStringLiteralLike(node)) return node.text;
     if (ts.isNumericLiteral(node)) return Number(node.text);
     if (ts.isBigIntLiteral(node)) return BigInt(node.text.slice(0, -1));
+    if (ts.isRegularExpressionLiteral(node)) return new Regex(node.text);
     if (ts.isIdentifier(node)) return this.held(node.text, scope);
     if (ts.isTemplateExpression(node)) return this.template(node, scope);
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return this.functionValue(node, scope);
@@ -155,7 +175,7 @@ export class Expressions implements Caller {
     return expressions.flatMap((node) => {
       if (ts.isOmittedExpression(node)) return [undefined];
       if (!ts.isSpreadElement(node)) return [this.value(node, scope)];
-      const list = this.sized(iterated(this.value(node.expression, scope)));
+      const list = this.sized(wholeList(this.value(node.expression, scope), this));
       // What is not known to be in it is left out.
       return list instanceof List ? list.elements : [];
     });
@@ -183,18 +203,29 @@ export class Expressions implements Caller {
     return ts.isMethodDeclaration(property) ? fn : UNKNOWN;
   }
 
-  key(name: ts.PropertyName, scope: Scope): string | Unknown {
-    if (ts.isComputedPropertyName(name)) return this.text(this.value(name.expression, scope));
+  key(name: ts.PropertyName, scope: Scope): Key | Unknown {
+    if (ts.isComputedPropertyName(name)) return this.keyOf(this.value(name.expression, scope));
     return ts.isNumericLiteral(name) ? String(Number(name.text)) : name.text;
   }
 
-  member(object: Value, key: Value, scope: Scope): Value {
-    if (!isPrimitive(key)) return UNKNOWN;
-    const name = String(key);
-    if (object === GLOBAL_OBJECT) return this.held(name, scope);
-    if (object instanceof BuiltIn) return new BuiltIn(`${object.path}.${name}`);
+  /** ToPropertyKey (§7.1.19). */
+  private keyOf(value: Value): Key | Unknown {
+    return (value instanceof BuiltIn && WELL_KNOWN_SYMBOLS.get(value.path)) || this.text(value);
+  }
+
+  private member(object: Value, key: Value, scope: Scope): Value {
+    // Code that converts a key is not run for a read: the store of `o[k] += 1` runs it.
+    return isPrimitive(key) || key instanceof BuiltIn ? this.memberAt(object, this.keyOf(key), scope) : UNKNOWN;
+  }
+
+  memberAt(object: Value, name: Key | Unknown, scope: Scope): Value {
     if (object instanceof Obj && object.members.has(name)) return object.members.get(name);
+    if (typeof name === "symbol") return UNKNOWN;
+    if (object === GLOBAL_OBJECT) return this.held(name, scope.global());
+    if (object instanceof BuiltIn && name === "name") return builtInName(object.path);
+    if (object instanceof BuiltIn) return new BuiltIn(`${object.path}.${name}`);
     if (object instanceof Fn) return this.memberOfFunction(object, name);
+    if (object instanceof Regex) return memberOfRegex(object, name);
     if (object instanceof Obj) return name in Object.prototype ? UNKNOWN : undefined;
     const elements = object instanceof List ? object.elements : object;
     if (typeof elements !== "string" && !Array.isArray(elements)) return UNKNOWN;
@@ -351,10 +382,11 @@ export class Expressions implements Caller {
     const object = this.value(node.expression, scope);
     const key = ts.isPropertyAccessExpression(node)
       ? node.name.text
-      : this.text(this.value(node.argumentExpression, scope));
+      : this.keyOf(this.value(node.argumentExpression, scope));
     if (key === UNKNOWN) return value;
-    if (object === GLOBAL_OBJECT) scope.store(key, value);
     if (object instanceof Obj) object.members.set(key, value);
+    if (typeof key === "symbol") return value;
+    if (object === GLOBAL_OBJECT) scope.global().store(key, value);
     if (object instanceof List && /^\d{1,4}$/.test(key)) object.elements[Number(key)] = value;
     return value;
   }
@@ -368,6 +400,7 @@ export class Expressions implements Caller {
   private primitive(value: Value, prefersText: boolean): Primitive | Unknown {
     if (value === UNKNOWN || isPrimitive(value)) return value as Primitive | Unknown;
     if (value instanceof List) return joined(value, ",", this);
+    if (value instanceof Regex) return value.text;
     if (!(value instanceof Obj)) return UNKNOWN;
     const converters = prefersText ? ["toString", "valueOf"] : ["valueOf", "toString"];
     for (const name of converters) {
@@ -377,6 +410,12 @@ export class Expressions implements Caller {
     }
     return value instanceof Fn ? value.node.getText() : "[object Object]";
   }
+}
+
+function memberOfRegex({ text }: Regex, name: string): Value {
+  const end = text.lastIndexOf("/");
+  if (name === "source") return text.slice(1, end);
+  return name === "flags" ? [...text.slice(end + 1)].sort().join("") : UNKNOWN;
 }
 
 function isInstance(value: Value, of: Value): boolean | Unknown {

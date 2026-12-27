@@ -45,6 +45,7 @@ import {
   IR_DYN_CALL_ARGUMENT_FN,
   IR_DYN_CALL_BOX_FN,
   IR_DYN_CALL_VALUE_FN,
+  NOT_A_FUNCTION,
 } from "../../shared/contracts/dynamic-call-helpers.js";
 import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import type { IrUnitId } from "../identity.js";
@@ -74,6 +75,7 @@ import {
 } from "./prepared-lane.js";
 import { functionSourceTextOf } from "./function-source-text.js";
 import { privateEntry } from "./private-entries.js";
+import { lowerRealmIntrinsicRead, throwRealmError } from "../realm/realm-intrinsics.js";
 import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
@@ -286,7 +288,7 @@ export function emitFunctionObjectInit(
   builder: IrFunctionBuilder,
   closure: IrValueId,
   fn: FunctionObjectSource,
-  resolver: Pick<IrFromAstResolver, "closureCodeStrictness"> | undefined,
+  resolver: Pick<IrFromAstResolver, "closureCodeStrictness" | "becomesText"> | undefined,
   name: FunctionObjectName = ownFunctionName(fn),
 ): void {
   const type = builder.typeOf(closure);
@@ -297,6 +299,10 @@ export function emitFunctionObjectInit(
   const object = builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature));
   const source = identity ? undefined : functionSourceTextOf(fn, name);
   const metadata = identity ?? source;
+  // (#9902) A text that nothing can read is null. Another initializer without one would cost a further test at every read
+  // of a function's properties (`pending-function-objects.ts`).
+  const isRead = identity !== undefined || resolver?.becomesText?.(fn) !== false;
+  const absent = irVal({ kind: "externref" });
   builder.emitCall(
     irIntrinsicFuncRef(
       identity ? "js.object.init-ascii-method" : source ? "js.object.init-source-function" : "js.object.init-function",
@@ -310,7 +316,13 @@ export function emitFunctionObjectInit(
       ),
       builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
-      ...(metadata ? [builder.emitCoerceToExternref(builder.emitStringConst(metadata))] : []),
+      ...(metadata
+        ? [
+            isRead
+              ? builder.emitCoerceToExternref(builder.emitStringConst(metadata))
+              : builder.emitConst({ kind: "null", ty: absent }, absent),
+          ]
+        : []),
     ],
     null,
   );
@@ -632,6 +644,7 @@ export function lowerSealedCall(expr: ts.CallExpression, cx: FunctionObjectLower
   return cx.sealedSites?.call(expr, cx.builder, {
     value: (source) => functionObjectDynamicValue(cx.lowerExpression(source), source, cx),
     readMethod: (key, receiver) => void namedMemberRead(cx.builder, receiver, key),
+    callFunction: (callee, args) => callWithoutThis(cx.builder, callee, args),
     throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
   });
 }
@@ -823,22 +836,6 @@ export const callsGlobalValue = (read: IdentifierRead<unknown>, resolver: IrFrom
   ((read.kind === "global-object-property" || read.kind === "global-undefined") &&
     resolver?.createsFunctionValues?.() === true);
 
-const REALM_CALLABLES: ReadonlySet<string> = new Set(
-  NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) => (callable ? [id] : [])),
-);
-/** The typeof result of a realm intrinsic admitted as an identifier read: its catalog row's, callable or not. */
-export const realmIntrinsicTypeof = (id: string): "object" | "function" =>
-  REALM_CALLABLES.has(id) ? "function" : "object";
-
-/**
- * (#7354 G1) A read of the realm's built-in object `id` (`identifier-read.ts`): one front-end helper, which the
- * dynamic-value legalization writes as `js.object.intrinsic`.
- */
-export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder): IrValueId {
-  const tag = realmIntrinsicTypeof(id) === "object" ? JS_TAG_IDS.Object : JS_TAG_IDS.Function;
-  return builder.emitCall(irRuntimeFuncRef(realmIntrinsicHelper(id)), [], irDynamic(tag))!;
-}
-
 /** (#9345) The built-in `id` that `member` reads off the global object; (#8754) as a condition it is true, like every built-in. */
 export function lowerGlobalMember(member: ts.Expression, id: string, builder: IrFunctionBuilder): IrValueId {
   return asksOnlyTruth(member)
@@ -849,16 +846,6 @@ export function lowerGlobalMember(member: ts.Expression, id: string, builder: Ir
 /** GetValue throws the intrinsic ReferenceError even when the source shadows its name. */
 export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder): IrValueId {
   return throwRealmError("%ReferenceError%", name + " is not defined", builder);
-}
-
-/** Throws a fresh error of the realm's intrinsic constructor `id`, whatever the source binds its name to. */
-export function throwRealmError(id: string, message: string, builder: IrFunctionBuilder): IrValueId {
-  const ctor = lowerRealmIntrinsicRead(id, builder);
-  const error = builder.emitDynConstruct(ctor, [
-    builder.emitBox(builder.emitStringConst(message), irDynamic(JS_TAG_IDS.String)),
-  ]);
-  builder.emitThrow(builder.emitCoerceToExternref(error));
-  return builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 }
 
 /**
@@ -937,8 +924,6 @@ function hasRegExpLiteral(source: ts.SourceFile): boolean {
   regexpLiterals.set(source, found);
   return found;
 }
-
-const NOT_A_FUNCTION = "called value is not a function";
 
 /** The TypeError text for a callee that is null/undefined, and for any other non-callable value. */
 interface NotCallableMessages {
@@ -1106,6 +1091,15 @@ export function callFunctionObject(
   if (result === null) throw new Error("native closure call returned void");
   return result;
 }
+
+/** Calls it with undefined as `this`, and with dynamic values. */
+export const callWithoutThis = (builder: IrFunctionBuilder, callee: IrValueId, args: readonly IrValueId[]): IrValueId =>
+  callFunctionObject(
+    builder,
+    callee,
+    builder.emitDynUndefined(),
+    args.map((value) => builder.emitCoerceToExternref(value)),
+  );
 
 /** The same per-AST proof is required on expression and discarded call paths. */
 export function isPreparedFunctionObjectAccess(

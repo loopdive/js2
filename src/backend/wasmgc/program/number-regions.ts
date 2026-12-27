@@ -5,6 +5,18 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { numericProjection, type NumericProjection } from "./number-projection.js";
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  codeRows,
+  LOCAL_READS,
+  localsWritten,
+  rowsOf,
+  seek,
+  sharedIn,
+  siteAt,
+} from "../../../wasm/physical/code-columns.js";
+
+/** What a box can take its Number from. */
+const NUMBERS = seek(["f64.const", "f64.convert_i32_s"]);
 
 interface Demand {
   flag?: number;
@@ -112,37 +124,21 @@ function refineI32(ranges: Ranges, condition: ReturnType<typeof i32Condition>, t
   return proof ? new Map(ranges).set(local, proof) : ranges;
 }
 
-/** A child shared by distinct parents has no unique dominating input.
- * Compute the writes for each physical body once, including nested branches. */
+/** What decides about the facts of a body. A child shared by distinct parents has no unique dominating input. */
 function localEffects(body: NeutralInstr[], native: NumericProjection) {
-  const writes = new WeakMap<NeutralInstr[], Set<number>>();
-  const shared = new WeakSet<NeutralInstr[]>();
   const tested = new Set<number>();
-  let boxesNumber = false;
-  function visit(ops: NeutralInstr[]): Set<number> {
-    const prior = writes.get(ops);
-    if (prior) {
-      shared.add(ops);
-      return prior;
-    }
-    const targets = new Set<number>();
-    writes.set(ops, targets);
-    for (let i = 0; i < ops.length; i++) {
-      const op = ops[i]!;
-      if (op.op === "local.get" && native.isNumber(ops[i + 1])) tested.add(op.index);
-      if ((op.op === "f64.const" || op.op === "f64.convert_i32_s") && native.isBox(ops[i + 1])) boxesNumber = true;
-      if (op.op === "local.set" || op.op === "local.tee") targets.add(op.index);
-      walkChildren(op, (child) => {
-        for (const index of visit(child)) targets.add(index);
-      });
-    }
-    return targets;
+  for (const row of rowsOf(body, LOCAL_READS)) {
+    const { ops, i } = siteAt(row);
+    if (native.isNumber(ops[i + 1])) tested.add(codeRows().operand[row]!);
   }
-  visit(body);
+  const boxesNumber = rowsOf(body, NUMBERS).some((row) => {
+    const { ops, i } = siteAt(row);
+    return native.isBox(ops[i + 1]);
+  });
   return {
     tested,
     boxesNumber,
-    shared,
+    shared: sharedIn(body),
     invalidate(op: NeutralInstr, facts: Facts, ranges: Ranges) {
       function forget(index: number) {
         facts.delete(index);
@@ -150,7 +146,7 @@ function localEffects(body: NeutralInstr[], native: NumericProjection) {
       }
       if (op.op === "local.set" || op.op === "local.tee") forget(op.index);
       walkChildren(op, (child) => {
-        for (const index of writes.get(child)!) forget(index);
+        for (const index of localsWritten(child)) forget(index);
       });
     },
   };

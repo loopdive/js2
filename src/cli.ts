@@ -103,6 +103,10 @@ Options:
                     built-ins before the program runs, so that no code can
                     change what all code shares (#9262). Always compiles on the
                     IR path.
+  --omit-function-source
+                    Leave the source text of functions out, which makes the
+                    module smaller. A function converted to a string is then
+                    "function () { [native code] }" (#9894). IR path only.
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
@@ -200,11 +204,13 @@ Options:
                     With --ir it also keeps the optimized functions of this
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
-                    The exception is --ir with -O0: a program that prints
-                    objects and needs no clock, timer or WASI is linked to
-                    the compiled console library that ships with js2. The
-                    build takes about half the time and the file has about
-                    2 MB. Not with --emit-wat.
+                    The exception is --ir with -O0 or --prefer quick-build:
+                    a program that prints objects or uses timers, web
+                    classes such as URL and Response or Node's modules, but
+                    no Temporal, Intl or WASI, is linked to a compiled
+                    library that ships with js2. The build takes less than
+                    half the time and the file has 2 to 5 MB, or 17 MB with
+                    Node's modules. Not with --emit-wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -224,6 +230,8 @@ Options:
                     'production' sets process.env.NODE_ENV="production" and
                     typeof process / typeof window to "undefined".
                     'development' sets process.env.NODE_ENV="development".
+  --check-types     Report the type errors of TypeScript files, as tsc does.
+                    Without it a wrong type behaves as in JavaScript.
   --skip-semantic-diagnostics
                     Skip TypeScript SEMANTIC checking (syntax errors still
                     fail). Intended for compiling plain JavaScript packages,
@@ -285,6 +293,7 @@ let utf8Storage = false;
 let ir: boolean | undefined;
 let guardKeys = false;
 let freezeBuiltIns = false;
+let omitFunctionSource = false;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
@@ -317,6 +326,7 @@ const defines: Record<string, string> = {};
 // `js2wasm <plain-js-package>` died at the diagnostic gate below on noise that
 // never reaches codegen.
 let skipSemanticDiagnostics = false;
+let checkTypes = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i]!;
@@ -351,6 +361,8 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     prefer = value;
+  } else if (arg === "--check-types") {
+    checkTypes = true;
   } else if (arg === "--skip-semantic-diagnostics") {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
@@ -402,6 +414,8 @@ for (let i = 0; i < args.length; i++) {
     guardKeys = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
+  } else if (arg === "--omit-function-source") {
+    omitFunctionSource = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
@@ -634,6 +648,7 @@ const compileOptions = {
   ...(ir === undefined ? {} : { ir }),
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
+  ...(omitFunctionSource ? { omitFunctionSource } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   ...(besideLinear ? { besideLinear } : {}),
@@ -646,6 +661,7 @@ const compileOptions = {
   ...(packageCacheDir ? { packageCacheDir } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
   ...(emitPerformanceReport ? {} : { performanceReport: false }),
+  ...(checkTypes ? { checkTypes } : {}),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
   ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),
@@ -655,7 +671,8 @@ const compileOptions = {
 if (ir && packageCacheDir) {
   useFunctionStore(openFunctionStore(packageCacheDir));
   // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
-  if (optimize === false && target !== "linear" && !compileOptions.emitWat && !explainMode) {
+  const isDevelopmentBuild = optimize === false || prefer === "quick-build";
+  if (isDevelopmentBuild && target !== "linear" && !compileOptions.emitWat && !explainMode) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
     useLibraryStore(openLibraryStore(packageCacheDir));
   }

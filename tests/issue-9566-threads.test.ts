@@ -6,41 +6,25 @@
 import { resolveObjectURL } from "node:buffer";
 import * as os from "node:os";
 import type { WorkerOptions } from "node:worker_threads";
-import { beforeAll, describe, expect, it, vi } from "vitest";
-import { compile, type CompileOptions } from "../src/index.js";
+import { describe, expect, it, vi } from "vitest";
 import {
   HELP,
   HELPERS_IMPORT,
   HELPERS_MEMORY,
   HELPERS_PRESENT,
-  HELPERS_SECTION,
   HELPERS_WANTED,
   LOOP_NUMBER,
 } from "../src/shared/contracts/loop-helpers-abi.js";
 import { startHelpers, type ThreadedProgram } from "../src/threads.js";
-
-const THREADS: CompileOptions = { ir: true, target: "linear", threads: true, optimize: false };
-
-const compiled = (source: string, options: CompileOptions = THREADS) =>
-  compile(source, { fileName: "main.js", allowJs: true, skipSemanticDiagnostics: true, ...options });
-
-async function programOf(source: string, options?: CompileOptions): Promise<ThreadedProgram> {
-  const result = await compiled(source, options);
-  if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
-  return WebAssembly.instantiate(result.binary as BufferSource) as unknown as Promise<ThreadedProgram>;
-}
-
-const helpersOf = ({ module }: ThreadedProgram): ArrayBuffer | undefined =>
-  WebAssembly.Module.customSections(module, HELPERS_SECTION)[0];
-
-/** What the program shares with its helpers, by address. */
-function shared({ instance }: ThreadedProgram): (address: number) => { get(): number; set(value: number): void } {
-  const words = new Int32Array((instance.exports[HELPERS_MEMORY] as WebAssembly.Memory).buffer);
-  return (address) => ({
-    get: () => Atomics.load(words, address / 4),
-    set: (value) => void Atomics.store(words, address / 4, value),
-  });
-}
+import {
+  compiled,
+  describeDivision,
+  helpersOf,
+  programOf,
+  type Runs,
+  shared,
+  THREADS,
+} from "./helpers/threaded-programs.js";
 
 /** `W · H` elements are work enough. No other loop here can be divided. The hash tells every number apart, and NaN. */
 const COMMON = `
@@ -147,9 +131,7 @@ const UNDIVIDED: Record<string, string> = {
   "few passes": `${TWO} rows(a, b, sizes[6], sizes[6]); return hash(a);`,
   "no passes": `${TWO} rows(a, b, sizes[0], sizes[5]); return hash(a);`,
   "no passes, and none in the loop inside": `${TWO} for (let y = sizes[7] | 0; y < sizes[1]; y++) for (let x = sizes[7] | 0; x < sizes[0]; x++) a[y * W + x] = x; return hash(a);`,
-  "a call of a function with a long loop that has no use": over(
-    "for (let i = 0; i < N; i++) a[i] = idle(sizes[7] + i);",
-  ),
+  "a call of a function with a long loop that has no use": over("for (let i = 0; i < 100; i++) a[i] = idle(N + i);"),
   "a quotient and a remainder that the program only computes for a divisor": `${TWO} tiles(a, words[0], words[1], H); rests(b, words[0], words[1], H); return hash(a) + hash(b);`,
   "steps so large that the share of a thread is no word": over(
     "for (let i = 0; i < 926365498; i += 252645136) { let t = i; for (let k = 0; k < N; k++) t = (t * 0.5 + k) * 3; shelf[i] = t > 0 ? 5 : 6; } a[0] = shelf[0];",
@@ -158,54 +140,7 @@ const UNDIVIDED: Record<string, string> = {
     "const a = filled(new Float64Array(60), 3); for (let i = 0; i < 60; i++) a[i] *= 2; return hash(a);",
 };
 
-const CASES = Object.entries({ ...DIVIDED, ...UNDIVIDED });
-const SOURCE = `${COMMON}\n${CASES.map(([, body], index) => `export function run${index}() { ${body} }`).join("\n")}`;
-type Runs = Record<string, () => unknown>;
-
-describe("#9566 loops for several threads", () => {
-  let program: ThreadedProgram;
-  let expected: Runs;
-  beforeAll(async () => {
-    program = await programOf(SOURCE);
-    expected = await import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(SOURCE)}`);
-  }, 120_000);
-
-  const run = (index: number): unknown => (program.instance.exports as Runs)[`run${index}`]!();
-  /** How often the program opens a loop to helpers while it runs. */
-  function opened(index: number): number {
-    const at = shared(program);
-    at(HELPERS_PRESENT).set(1); // There is none. The program does not wait for it.
-    const before = at(LOOP_NUMBER).get();
-    expect(run(index)).toBe(expected[`run${index}`]!());
-    at(HELPERS_PRESENT).set(0);
-    // It closes a loop to all threads and then opens the next one.
-    return at(LOOP_NUMBER).get() - before;
-  }
-
-  it.each(CASES.map(([name], index) => [name, index] as const))("%s", (name, index) => {
-    expect(run(index)).toBe(expected[`run${index}`]!());
-    expect(opened(index)).toBe(name in DIVIDED ? 1 : 0);
-  });
-
-  it("answers what the JS engine answers with helpers, again and again, and without them after that", async () => {
-    const present = shared(program)(HELPERS_PRESENT);
-    const rounds = (count: number): void => {
-      for (let round = 0; round < count; round++)
-        for (const index of CASES.keys()) expect(run(index), CASES[index]![0]).toBe(expected[`run${index}`]!());
-    };
-    const helpers = await startHelpers(program, 2);
-    expect([helpers.count, present.get()]).toEqual([2, 2]);
-    rounds(20);
-    helpers.stop();
-    helpers.stop();
-    rounds(1);
-    await vi.waitFor(() => expect(present.get()).toBe(0));
-    const others = await startHelpers(program, 1);
-    rounds(1);
-    expect(present.get()).toBe(1);
-    others.stop();
-  });
-});
+describeDivision("#9566 loops for several threads", COMMON, DIVIDED, UNDIVIDED);
 
 const IMAGE = `
   const image = new Float64Array(40000);
