@@ -3,8 +3,9 @@
 // (#8869) Walks the statements of the code that can run.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { isGlobalObject } from "./built-ins.js";
 import type { Evaluation } from "./evaluation.js";
-import { isPrimitive, join, type Known, STRING, UNDEFINED } from "./known.js";
+import { isPrimitive, join, type Known, objectsOf, STRING, UNDEFINED } from "./known.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 /** Every key that `for … in` can give, with "0" for any index of a string, or undefined where the file does not spell them all. */
@@ -121,7 +122,11 @@ export class Statements {
     this.#assignLoop(node.initializer, STRING);
     const target = api.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
     const symbol = target && this.checker.getSymbolAtLocation(target);
-    const isKnown = !from.open && !this.evaluation.guardsKeys && symbol && this.evaluation.names.onlyTarget(symbol);
+    // (#9859) Some hosts have globals that `for … in` gives.
+    const isHost =
+      this.evaluation.flow.audit?.listsReach && objectsOf(from).some((each) => [...each.chain()].some(isGlobalObject));
+    const isKnown =
+      !isHost && !from.open && !this.evaluation.guardsKeys && symbol && this.evaluation.names.onlyTarget(symbol);
     const keys = isKnown ? enumerated(from) : undefined;
     if (!keys) {
       this.statement(node.statement);

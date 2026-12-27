@@ -2661,6 +2661,14 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/reach",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9859",
+      "nextBoundary": "What each npm package reaches (#9859): it resolves files, builds a TypeScript program of them and asks the object flow of src/ir/analysis, so it follows once those have their boundaries."
+    },
+    {
       "path": "src/regexp-compiler",
       "state": "clean",
       "layer": "regexp-compiler"
@@ -3896,6 +3904,14 @@
       "destination": "compiler",
       "owner": "9188",
       "nextBoundary": "Move with src/cli.ts: the store contract it implements lies beside the stages of src/ir/function-objects."
+    },
+    {
+      "path": "src/cli-package-reach.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9859",
+      "nextBoundary": "The lists of what packages reach on the command line: moves with src/cli.ts, its only caller."
     },
     {
       "path": "src/cli-performance-report.ts",
@@ -9012,12 +9028,12 @@
       "nextBoundary": "Source lowering of a list with a spread on the Prepared path; moves with from-ast's frontend half."
     },
     {
-      "path": "src/ir/arrays/template-homes.ts",
+      "path": "src/ir/modules/site-homes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "8955",
-      "nextBoundary": "The scan for tagged templates moves to the frontend; the startup bindings and homes stay with the other module-init homes."
+      "nextBoundary": "The scan for sites moves to the frontend; the startup bindings and homes stay with the other module-init homes."
     },
     {
       "path": "src/ir/arrays/prepared-array-literal.ts",

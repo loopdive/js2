@@ -6,6 +6,7 @@ import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
+import { type ReachRequest, reachRequest, runReach } from "./cli-package-reach.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
@@ -42,8 +43,14 @@ if (args.includes("--ts7")) {
   process.env.JS2WASM_TS7 = "1";
 }
 
-const { compile, compileProject, entryHasRelativeImports, formatCompileExplanation, validateEmittedBinary } =
-  await import("./index.js");
+const {
+  compile,
+  compileProject,
+  entryHasRelativeImports,
+  formatCompileExplanation,
+  packageReach,
+  validateEmittedBinary,
+} = await import("./index.js");
 const { buildDefaultDefines } = await import("./compiler/define-substitution.js");
 const { cliPerformanceReport } = await import("./cli-performance-report.js");
 const { formatPerformanceReport, performanceSummary } = await import("./ir/text/format-performance-report.js");
@@ -103,6 +110,14 @@ Options:
                     built-ins before the program runs, so that no code can
                     change what all code shares (#9262). Always compiles on the
                     IR path.
+  --reach           List what the code of each npm package in the program can
+                    reach (network, files, environment, global variables,
+                    built-ins), and where js2 cannot tell. Builds nothing.
+  --accept-reach <f>
+                    Print that list and write it to the file <f>, to be kept
+                    with the source. Builds nothing.
+  --check-reach <f> Stop the build where a package reaches more than <f> says,
+                    for example after an update.
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
@@ -281,6 +296,7 @@ let utf8Storage = false;
 let ir: boolean | undefined;
 let guardKeys = false;
 let freezeBuiltIns = false;
+let reach: ReachRequest | undefined;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
@@ -397,6 +413,13 @@ for (let i = 0; i < args.length; i++) {
     guardKeys = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
+  } else if (["--reach", "--accept-reach", "--check-reach"].includes(arg.split("=")[0]!)) {
+    const request = reachRequest(arg, () => args[++i]);
+    if (typeof request === "string") {
+      console.error(`error: ${request}`);
+      process.exit(1);
+    }
+    reach = request;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
@@ -643,6 +666,13 @@ const compileOptions = {
   ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
+
+if (reach) {
+  const { text, refusal } = runReach(reach, packageReach(absInput, compileOptions), compileOptions);
+  if (text !== undefined) await print(text + "\n");
+  if (refusal !== undefined) console.error(`error: ${refusal}`);
+  if (refusal !== undefined || reach.action !== "check") process.exit(refusal === undefined ? 0 : 1);
+}
 
 if (ir && packageCacheDir) {
   useFunctionStore(openFunctionStore(packageCacheDir));

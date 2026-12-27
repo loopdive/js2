@@ -40,6 +40,11 @@ import { isRealmCode } from "./realm-code.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
 
+/** Whether nothing binds a name of `symbol`, (#9735) which the checker gives `x` in `x = {}; x.k = 1` too. */
+const isUnboundInSource = (symbol: ts.Symbol | undefined): boolean =>
+  symbol === undefined ||
+  (isExpandoSymbol(symbol) && !symbol.declarations!.some((each) => each.getSourceFile().isDeclarationFile));
+
 export interface ScriptVarPropertyInput {
   readonly checker: ts.TypeChecker;
   /** The Script, or (#9033) the program's modules. */
@@ -182,7 +187,7 @@ export function scriptVarProperties({
           (startup.includes(name.getSourceFile()) || scriptReceiverWrites) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
           !annexBWritesScriptBinding(script, name.text) &&
-          identifierValueSymbol(checker, name) === undefined
+          isUnboundInSource(identifierValueSymbol(checker, name))
         )
           implicit.add(name.text);
       } else if (
