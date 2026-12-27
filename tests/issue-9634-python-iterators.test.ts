@@ -41,6 +41,11 @@ it("starts a generator without types only when asked for its first value", async
   expect(output).toBe("0\n1\n[]\n");
 });
 
+it("runs a generator in a program without types", async () => {
+  const source = { name: "m.py", text: "def f():\n    yield 1\n    print(2)\nfor x in f():\n    print(x)" };
+  expect((await runPython(compileEvaluatedPython(source, () => undefined))).output).toBe("1\n2\n");
+});
+
 it.each(["wasmgc", "linear"] as const)("reports what ends a program in a generator on %s", async (backend) => {
   const reports: Record<string, string> = {
     [`${ONE}g = one()\nnext(g)\nnext(g)`]: "StopIteration",

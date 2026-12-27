@@ -3,6 +3,7 @@
 // (#9888) The code that makes an array of the elements of others: `...` in a literal, and some methods (`array-methods.ts`).
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import type { ArrayMethod } from "./array-methods.js";
 import { type Known, objectsOf } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 
@@ -11,12 +12,6 @@ export interface ArrayCopy {
   readonly node: ts.ArrayLiteralExpression | ts.CallExpression;
   readonly taken: Known;
 }
-
-/** The arrays whose elements a literal or a call of such a method takes. */
-export const arraysTakenBy = (node: ArrayCopy["node"]): readonly ts.Expression[] =>
-  api.isArrayLiteralExpression(node)
-    ? node.elements.filter(api.isSpreadElement).map(({ expression }) => expression)
-    : [(node.expression as ts.PropertyAccessExpression).expression];
 
 /** The arrays in `lacking`, which can have holes, and those that methods make of them. A literal has no holes of others. */
 export function withHoles(
@@ -35,8 +30,8 @@ export function withHoles(
 }
 
 /**
- * Whether a proven array can only give its elements to another one at `node`: an ordinary literal cannot take them, and an
- * ordinary array would have undefined where the array `mayLack` one.
+ * Whether a proven array can only give its elements to another one at `node`: an ordinary literal or the ordinary `concat`
+ * cannot take them, and any other ordinary array would have undefined where the array `mayLack` one.
  */
-export const needsProvenCopy = (node: ArrayCopy["node"], mayLack: boolean): boolean =>
-  mayLack || api.isArrayLiteralExpression(node);
+export const needsProvenCopy = (node: ArrayCopy["node"], method: ArrayMethod | undefined, mayLack: boolean): boolean =>
+  mayLack || api.isArrayLiteralExpression(node) || method === "concat";
