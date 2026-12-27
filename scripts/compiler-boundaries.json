@@ -165,6 +165,7 @@
         "src/ir/analysis/nested-stackification.ts",
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
+        "src/ir/analysis/function-answers.ts",
         "src/ir/analysis/function-contents.ts",
         "src/ir/analysis/number-homes.ts",
         "src/ir/analysis/parameter-guesses.ts",
@@ -207,6 +208,7 @@
         "src/ir/analysis/evaluate-function.ts",
         "src/ir/analysis/fold-machine-operators.ts",
         "src/ir/analysis/operator-results.ts",
+        "src/ir/analysis/stored-reads.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
         "src/ir/analysis/element-dependence.ts",
@@ -2593,6 +2595,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir-option/typescript-text",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9854",
+      "nextBoundary": "Edits of a TypeScript source's text; it moves with ir-option/javascript-program.ts."
+    },
+    {
       "path": "src/ir/analysis",
       "state": "clean",
       "layer": "ir-analysis"
@@ -3760,6 +3770,14 @@
       "path": "src/checker/node-capability-map.ts",
       "state": "unmigrated",
       "layer": "frontend-ts"
+    },
+    {
+      "path": "src/checker/node-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9832",
+      "nextBoundary": "It moves with the checker's other library files when their TS-wrapper dependencies are separated at frontend closure."
     },
     {
       "path": "src/checker/ordinary-require.ts",
@@ -6194,14 +6212,6 @@
       "nextBoundary": "Only gvn-core.ts uses it; place both in ir-passes together."
     },
     {
-      "path": "src/ir/passes/stored-reads.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-passes",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Only gvn-core.ts uses it; place both in ir-passes together."
-    },
-    {
       "path": "src/ir/passes/gvn-core.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8456,6 +8466,30 @@
       "destination": "frontend-ts",
       "owner": "8666",
       "nextBoundary": "Checker-and-source proof of which code surely completes normally (#8666); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/element-ranges.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9562",
+      "nextBoundary": "Checker-and-source proof of the integers an array of numbers holds (#9562); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/vector-iteration.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9562",
+      "nextBoundary": "Checker-and-source answer which name of a for-of head stands for the elements of an array (#9562); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/vector-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9562",
+      "nextBoundary": "Source walk over the uses of number vectors (#8537, moved by #9562); moves with source-number-vectors.ts under frontend/ts."
     },
     {
       "path": "src/ir/dynamic/vector-places.ts",

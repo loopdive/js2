@@ -1377,7 +1377,13 @@ export function requireCompletedNativeRuntimeSlots(
           stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
-          ...(k.arrays && { arrays: arrayReadSlots(tx, k.arrays, k.kernel.objects) }),
+          ...(k.arrays && {
+            arrays: {
+              ...arrayReadSlots(tx, k.arrays, k.kernel.objects),
+              dense: k.arrays.dense.types,
+              tail: intrinsicIndex("js.object.try-array-tail-read"),
+            },
+          }),
           ...(sourceCallProbe !== undefined &&
             sourceInitFunction !== undefined &&
             callKey?.op === "global.get" && {

@@ -914,6 +914,7 @@ export function programObjects(
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
   iteratorKey = (iterates && reserveTrappedIteration(realmFamilies, computedRead, methods)) || iteratorKey;
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
+    argumentsObjects,
     held: iterableCollections.size > 0,
     iterated: iterates || namesIteratingStatic(memberNames),
     yieldsEntries: iterableCollections.has("Map") || memberNames.has("entries"),
@@ -923,18 +924,14 @@ export function programObjects(
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
   functions ||= parsesJson || holdsDisposableStacks(realmFamilies);
   reserveIteratorDisposers(realmFamilies, symbolKeys, methodValues);
-  // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
-  // can also yield Object without an explicit escape of the global identifier.
-  if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
-    methodValues.add("Object");
+  holdObjectValue(realmFamilies, methodValues, readsObjectValue || memberNames.has("constructor") || withEnvironment);
   // (#9202) A list's or a parameter's constructors take the same arguments, which may be a message where one iterates.
   iteratesString ||= [...newTargets.unnamed()].some(iteratesArgument);
   // (#8983) Reserved first, for its `next` read as a value.
   if (iteratesString) realmFamilies.add("stringIterator");
   methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
   if (readsString) methodNames.stringStatics.forEach((name) => methodValues.add(name));
-  if (needsPrimitiveWrappers(methodValues, realmFamilies.has("object")))
-    PRIMITIVE_OBJECT_CONSTRUCTORS.forEach((kind) => wrappers.add(kind));
+  holdPrimitiveWrappers(wrappers, methodValues, realmFamilies.has("object"));
   const escapes = readsGlobal("Object") || sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
@@ -1253,6 +1250,14 @@ function reserveParsedJson(realmFamilies: Set<RealmFamily>, methodValues: Set<st
   methodValues.add("parse");
 }
 
+/**
+ * (#8249) `Object` where the program may read it as a value: a with call resolves the callee as one, and
+ * Object.prototype.constructor yields it without an explicit escape of the global identifier.
+ */
+function holdObjectValue(realmFamilies: ReadonlySet<RealmFamily>, methodValues: Set<string>, mayRead: boolean): void {
+  if (mayRead && realmFamilies.has("object")) methodValues.add("Object");
+}
+
 /** Whether one of `names` makes a RegExp of its argument: a String method, not `exec`. */
 const readsRegExpPattern = (names: ReadonlySet<string>): boolean =>
   [...names].some((name) => name !== REGEXP_EXEC_METHOD);
@@ -1292,20 +1297,22 @@ function reserveTrappedIteration(
  * The iterators the program may create. (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an
  * array iterator; (#8119) so does its @@iterator, which is their `values` read as a value: `namesKind`. (#8126) A Map or
  * a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values` read as a value), and
- * by an iteration that may reach a Map or a Set (Array.from included).
+ * by an iteration that may reach a Map or a Set (Array.from included). (#9838) An arguments object iterates by the
+ * `values` of an array (§10.4.4.6), also in a program without arrays.
  */
 function reserveIterators(
   realmFamilies: Set<RealmFamily>,
   methodValues: Set<string>,
   iteratorKey: boolean,
   namesKind: boolean,
-  /** `yieldsEntries`: the default iterator of a Map is its `entries`. */
-  collections: { readonly held: boolean; readonly iterated: boolean; readonly yieldsEntries: boolean },
+  /** `held`: a Map or a Set; `yieldsEntries`: the default iterator of a Map is its `entries`. */
+  iteration: Readonly<Record<"argumentsObjects" | "held" | "iterated" | "yieldsEntries", boolean>>,
 ): void {
-  if (collections.held && (namesKind || collections.iterated)) {
+  if (iteration.argumentsObjects && (iteratorKey || iteration.iterated)) realmFamilies.add("array");
+  if (iteration.held && (namesKind || iteration.iterated)) {
     realmFamilies.add("collectionIterator");
     // An entry is an Array, which the program may iterate in its turn.
-    if (collections.yieldsEntries) realmFamilies.add("array");
+    if (iteration.yieldsEntries) realmFamilies.add("array");
     if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
   if (namesKind && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
@@ -1367,8 +1374,15 @@ function mayAssignToString({ arguments: [target] }: ts.CallExpression): boolean 
   );
 }
 
-// Object.prototype.valueOf wraps its receiver and Object(value) can take any primitive.
-// String.raw wraps both the template and its raw value.
-function needsPrimitiveWrappers(methods: ReadonlySet<string>, holdsObject: boolean): boolean {
-  return methods.has("raw") || (holdsObject && (methods.has("valueOf") || methods.has("Object")));
+/**
+ * Object.prototype.valueOf wraps its receiver and Object(value) can take any primitive. String.raw wraps both the
+ * template and its raw value.
+ */
+function holdPrimitiveWrappers(
+  wrappers: Set<PrimitiveObjectConstructor>,
+  methods: ReadonlySet<string>,
+  holdsObject: boolean,
+): void {
+  if (methods.has("raw") || (holdsObject && (methods.has("valueOf") || methods.has("Object"))))
+    PRIMITIVE_OBJECT_CONSTRUCTORS.forEach((kind) => wrappers.add(kind));
 }

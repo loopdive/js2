@@ -4,6 +4,7 @@ import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { atPosition, type LocalDef, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -35,8 +36,9 @@ export function inlineCompactRecordSites<M extends PhysicalModuleStorage<Neutral
   let createBudget = maxCreates;
   const target = (op: NeutralInstr | undefined) =>
     op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
+  const calls = callersOf(mod, [factory, ...reads.keys()]);
   const functions = mod.functions.map((fn, index) => {
-    if (index === fused || index === factory || reads.has(index)) return fn;
+    if (index === fused || index === factory || reads.has(index) || !calls(fn.body)) return fn;
     const type = types[fn.typeIdx]?.definition;
     if (type?.kind !== "func") return fn;
 

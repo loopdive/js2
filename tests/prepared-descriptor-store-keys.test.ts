@@ -17,7 +17,7 @@ import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js
 import { buildNativeWtf16LiteralInitializer } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 import { rewriteChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { neutralModule } from "./helpers/neutral-programs.js";
+import { neutralModule, withNewBodies } from "./helpers/neutral-programs.js";
 
 const any = { kind: "anyref" } as const;
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
@@ -157,7 +157,7 @@ function scanner() {
   caller.body = invoke(global(0));
   const read = () => {
     const plan = receiverHelperSites(
-      mod,
+      withNewBodies(mod),
       { ...slots, cursor: { functions: [1], sameValue: 0 } },
       new Map([[1, 0]]),
     ).get(1);
