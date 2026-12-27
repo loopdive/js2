@@ -1349,6 +1349,15 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
+/** The function of an own helper, where a served adapter lists it. */
+export function nativeSourceObjectHelper(
+  tx: PhysicalModuleReservations,
+  pack: NativeSourceObjectReservations,
+  helper: OwnHelper,
+): FunctionReservation | undefined {
+  return requireOwner(tx, pack).helpers.get(helper);
+}
+
 /**
  * The helpers this pack reserved and fills beside its served rows: the rows' own (a served row's function is the
  * row's), the whole of each requested sub-pack, and ToPropertyDescriptor.

@@ -97,6 +97,7 @@ import {
   realmEntryOf,
 } from "./native-realm-families.js";
 import {
+  OWN_VALUE_ELEMENTS,
   arrayReadSlots,
   fillNativeIndexKeys,
   fillNativeRealmArrays,
@@ -145,11 +146,7 @@ import {
   type NativeClosureReservations,
   type NativeClosureDeclarationPlan,
 } from "../resources/native-closures.js";
-import {
-  nativeSourceRefCellTypes,
-  requireNativeSourceClosureTypes,
-  type NativeSourceClosureTypes,
-} from "../resources/native-source-closures.js";
+import { requireNativeSourceClosureTypes, type NativeSourceClosureTypes } from "../resources/native-source-closures.js";
 import {
   nativeInvocationAccessorCalls,
   nativeInvocationFunctions,
@@ -228,6 +225,7 @@ import {
   nativeSourceObjectReservationInventory,
   nativeSourceObjectTypes,
   nativeSourceObjectGlobals,
+  nativeSourceObjectHelper,
   requireCompletedNativeSourceObjects,
   type NativeSourceObjectFeature,
 } from "../resources/native-source-objects.js";
@@ -1174,8 +1172,8 @@ export interface EmittedNativeRealmSlots {
 /**
  * Certify the bootstrap, then answer the slots of the tokens the reserved realm enumerated in one index batch
  * (a second enumeration would re-run every pack's ownership checks the certification just ran). (#7354 Fa) With
- * source closures, the slots also hold the closure types the realm borrows and the closure invocation population,
- * and (#7354 L0c) the cell types of mutable captures. Direct argument counters may own invocation slots alone.
+ * source closures, the slots also hold the closure types the realm borrows and the closure invocation population.
+ * Direct argument counters may own invocation slots alone.
  */
 export function requireCompletedNativeRuntimeSlots(
   tx: PhysicalModuleReservations,
@@ -1195,7 +1193,6 @@ export function requireCompletedNativeRuntimeSlots(
     ...(sourceTypes
       ? [
           ...sourceTypes.shapes.map((shape) => shape.type),
-          ...nativeSourceRefCellTypes(tx, sourceTypes),
           ...(sourceTypes.closures && sourceTypes.closurePlan
             ? nativeClosureReservationInventory(tx, sourceTypes.closures, sourceTypes.closurePlan).filter(
                 (row): row is TypeReservation => row.kind === "type",
@@ -1248,6 +1245,7 @@ export function requireCompletedNativeRuntimeSlots(
       : undefined;
   const initFunctions = intrinsicIndices(functionInitializers);
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
+  const ownElements = k && nativeSourceObjectHelper(tx, k.sourceObjects, OWN_VALUE_ELEMENTS);
   const records =
     create !== undefined && set !== undefined && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
       ? {
@@ -1266,6 +1264,7 @@ export function requireCompletedNativeRuntimeSlots(
           copyFour: intrinsicIndex("js.object.try-copy-four-own-data"),
           replace: intrinsicIndex("js.object.try-replace-data-pair"),
           fieldRead: intrinsicIndex("js.object.try-element-field-read"),
+          ownElements: ownElements && tx.physicalIndex(ownElements),
           set,
           define: element,
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),

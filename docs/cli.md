@@ -288,7 +288,8 @@ chose. Both are an error now, and so is what only the older one had: `--wit`, `-
 Where a program needs something js2 does not support yet, it stops with an error that names it and the place in the source.
 That holds for:
 
-- a program that uses `process` without `--target wasi`, unless a `typeof` test guards the use;
+- a program for a web page that uses `process` or `Buffer`, unless a `typeof` test guards the use. Any other program that
+  uses one of them gets Node's own;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program. Of Node's modules `path`, `path/posix` and `path/win32` work:
   they come from Node's own library, which takes about 80 seconds to compile;
