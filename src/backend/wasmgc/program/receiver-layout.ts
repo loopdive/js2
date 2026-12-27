@@ -40,6 +40,7 @@ import {
 } from "./receiver-helper-sites.js";
 import {
   createReceiverLayoutBodies,
+  mayReplaceTable,
   receiverViewType,
   type NativeReceiverSlots,
   type ReceiverReadTargets,
@@ -78,14 +79,14 @@ function structuralWrite(
   );
 }
 
-/** Grow rehashes the same live entries. Insert and the fresh-record initializers publish
+/** Grow rehashes the same live entries. Insert, the fresh-record initializers and the copy of a table publish
  * additions via count. Deletion tombstones the old cell, and accessor conversion clears
  * its value in place. A new owner that can detach a cell needs a proof. */
 function structuralWriters(
   mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
 ): ReadonlySet<number> | undefined {
-  const allowed = new Set([slots.insert, slots.grow, ...slots.initializers]);
+  const allowed = new Set([slots.insert, slots.grow, slots.copyOwn, ...slots.initializers]);
   const writers = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
     for (const row of rowsOf(fn.body, STATE_WRITES)) {
@@ -93,7 +94,10 @@ function structuralWriters(
       if (structuralWrite(op, slots)) writers.add(i);
       if (
         (op.op === "global.set" && op.index === slots.state && i !== slots.initialize) ||
-        (op.op === "record.set" && op.type === slots.object && op.field === OBJECT_FIELD.props && i !== slots.grow) ||
+        (op.op === "record.set" &&
+          op.type === slots.object &&
+          op.field === OBJECT_FIELD.props &&
+          !mayReplaceTable(slots, i)) ||
         (op.op === "sequence.set" && op.type === slots.propMap && !allowed.has(i)) ||
         (op.op === "sequence.fill" && op.type === slots.propMap) ||
         (op.op === "sequence.copy" && op.to === slots.propMap)

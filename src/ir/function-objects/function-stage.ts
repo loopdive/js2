@@ -28,7 +28,7 @@ export interface StageState {
   readonly allocations: AllocSiteRegistry;
   readonly counters: GvnCounters;
   /** The functions no pass changes any more. */
-  readonly finished: Set<IrFunction>;
+  readonly finished: WeakSet<IrFunction>;
 }
 
 interface StageAnswer {
