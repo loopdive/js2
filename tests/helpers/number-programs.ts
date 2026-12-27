@@ -20,8 +20,10 @@ export async function buildNumberProgram(source: string, backend: Backend, excep
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
   (exports.__module_init as (() => void) | undefined)?.();
   // Only a realm that makes a typed array or an array has its methods.
+  const run = exports.run as () => number;
   return {
-    value: (exports.run as () => number)(),
+    run,
+    value: run(),
     bytes: result.binary.length,
     realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => Buffer.from(result.binary).includes(name)),
     // A store into an object.

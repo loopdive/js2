@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
-import { i32Const as n, ifEmpty, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
+import { i32Const as n, i32If, ifEmpty, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
+import { maskOwnDataEntryFlags, testBrand } from "./ordinary-object-descriptor-common.js";
 
 /**
  * (#9590) `js.object.try-read-symbol-method(object, symbol)`: the data property an ordinary object or its prototype
@@ -24,6 +25,16 @@ export function buildSymbolMethodRead(d: BuiltinFunctionPrototypeOperands): Buil
   const ownerField = (field: number): NeutralInstr[] => [
     get(owner),
     { op: "record.get", type: d.objectTypeIdx, field },
+  ];
+  // (#9968) A usual array: its `length` is its only property that is no element.
+  const hasOnlyLength: NeutralInstr[] = [
+    ...testBrand(ownerField(OBJECT_FIELD.flags), REALM_BRAND.array),
+    n(0),
+    { op: "i32.ne" },
+    ...ownerField(OBJECT_FIELD.count),
+    n(1),
+    { op: "i32.eq" },
+    { op: "i32.and" },
   ];
   const missInBlock: NeutralInstr = { op: "br_if", depth: 1 };
   const miss: NeutralInstr = { op: "br_if", depth: 0 };
@@ -46,7 +57,8 @@ export function buildSymbolMethodRead(d: BuiltinFunctionPrototypeOperands): Buil
           { op: "value.to_object" },
           { op: "object.as", type: d.objectTypeIdx },
           set(owner),
-          ...find,
+          ...hasOnlyLength,
+          i32If([n(1)], find),
           ifEmpty([
             // Such an object can have the key without the realm's knowledge.
             ...ownerField(OBJECT_FIELD.flags),

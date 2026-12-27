@@ -23,6 +23,7 @@ import {
   buildForInKeysDefinition,
   type PartialOwnKeyReceiver,
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { buildPlainOwnValues } from "../../../runtime/wasmgc/values/plain-own-values.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { scopeScanGuardParameters } from "../../../shared/contracts/scope-scan-guard.js";
 import type { NativeSourceObjectOperation, NativeSourceObjectRow as Row } from "./native-source-objects.js";
@@ -473,6 +474,7 @@ export const KEY_LIST_ROWS: Record<
   | "js.object.own-enumerable-names"
   | "js.object.own-symbols"
   | "js.object.own-keys"
+  | "js.object.try-own-values"
   | "js.object.built-ins"
   | "js.object.built-in-keys"
   | "js.object.for-in-keys"
@@ -484,6 +486,17 @@ export const KEY_LIST_ROWS: Record<
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
   "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
+  "js.object.try-own-values": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, arrays }, tx) =>
+      arrays
+        ? buildPlainOwnValues({
+            ...nativeBuiltinFunctionOperands(tx, kernel),
+            createArray: arrays.create.handle,
+            dense: arrays.dense.types,
+          })
+        : missed(NULL_MISS),
+  },
   "js.object.built-ins": builtInListRow([], buildBuiltInsDefinition),
   "js.object.built-in-keys": builtInListRow([EXTERNREF], buildBuiltInKeysDefinition),
   "js.object.for-in-keys": {
