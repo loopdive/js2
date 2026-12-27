@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9853) Changes that several passes make to a packed function. */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { asAllocSiteId, type IrInstr } from "../core/nodes.js";
-import { BufferWriter } from "./buffer-writer.js";
+import { asAllocSiteId, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { BufferWriter, readOperands } from "./buffer-writer.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
 
 /** `instr` and all inside of it are gone. The caller takes it out of its buffer. */
@@ -18,11 +18,17 @@ export function dropBuffer(packed: PackedFunction, first: number, registry: Allo
   for (let instr = first; instr !== NONE; instr = packed.next[instr]!) dropInstruction(packed, instr, registry);
 }
 
-/** Puts `object`, which has no operands and no buffers, in the place of `instr`. */
+/** Puts `object`, which has the same result and no buffers, in the place of `instr`. */
 export function replaceInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
-  packed.part[instr] = packed.parts.numberOf(object);
   packed.alloc[instr] = object.alloc ?? NONE;
-  packed.useCount[instr] = packed.bufferCount[instr] = 0;
+  packed.bufferCount[instr] = 0;
+  readOperands(packed, instr, object);
+  recastInstruction(packed, instr, object);
+}
+
+/** All that `instr` says beside its operands, its buffers and its identity is what `object` says from now on. */
+export function recastInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
+  packed.part[instr] = packed.parts.numberOf(object);
   packed.sources[instr] = object;
 }
 
@@ -40,17 +46,40 @@ export function copyInstruction(packed: PackedFunction, instr: number, result: n
  * inside of it already are rewritten. One that is gone for good it hands to `dropInstruction` itself.
  */
 export function rewriteInstructions(packed: PackedFunction, rewrite: (instr: number, out: BufferWriter) => void): void {
-  const buffer = (first: number): number => {
-    const out = new BufferWriter(packed);
-    for (let instr = first; instr !== NONE; ) {
-      const following = packed.next[instr]!;
-      if (packed.bufferCount[instr]) packed.mapBuffers(instr, buffer);
-      rewrite(instr, out);
-      instr = following;
-    }
-    return out.first;
-  };
-  for (let block = 0; block < packed.blockCount; block++) packed.blockFirst[block] = buffer(packed.blockFirst[block]!);
+  for (let block = 0; block < packed.blockCount; block++)
+    packed.blockFirst[block] = rewriteBuffer(packed, packed.blockFirst[block]!, rewrite).first;
+}
+
+/** Rewrites the buffer that starts with `first`, and answers what the new one is written with, to go on at its end. */
+export function rewriteBuffer(
+  packed: PackedFunction,
+  first: number,
+  rewrite: (instr: number, out: BufferWriter) => void,
+): BufferWriter {
+  const out = new BufferWriter(packed);
+  for (let instr = first; instr !== NONE; ) {
+    const following = packed.next[instr]!;
+    if (packed.bufferCount[instr]) packed.mapBuffers(instr, (nested) => rewriteBuffer(packed, nested, rewrite).first);
+    rewrite(instr, out);
+    instr = following;
+  }
+  return out;
+}
+
+/** Gives both arms of `branch`, an `if`, the value that `valueFor` answers, which may compute it at the end of the arm. */
+export function mapArmValues(
+  packed: PackedFunction,
+  branch: number,
+  valueFor: (value: IrValueId, out: BufferWriter) => IrValueId,
+): void {
+  for (let arm = 0; arm < 2; arm++) {
+    const use = packed.uses[branch]! + 1 + arm;
+    const buffer = packed.buffers[branch]! + arm;
+    const out = new BufferWriter(packed, packed.firsts[buffer]!);
+    const value = valueFor(packed.operands[use]! as IrValueId, out);
+    packed.operands[use] = value;
+    packed.firsts[buffer] = out.first;
+  }
 }
 
 /** Leaves out the blocks that `stays` refuses. Those that stay must not lead to one of them. */
@@ -73,6 +102,25 @@ export function join(packed: PackedFunction, first: number, second: number): num
   if (first === NONE) return second;
   packed.next[packed.lastOf(first)] = second;
   return first;
+}
+
+/** Puts what `map` answers in the place of each operand of `instr`. Answers whether any changed. */
+export const mapOperands = (packed: PackedFunction, instr: number, map: MapUse): boolean =>
+  mapUses(packed, packed.uses[instr]!, packed.useCount[instr]!, map);
+
+type MapUse = (value: IrValueId, index: number) => IrValueId;
+
+/** The same for the `count` values from `start` on. `map` may add instructions, which can move the column. */
+export function mapUses(packed: PackedFunction, start: number, count: number, map: MapUse): boolean {
+  let changed = false;
+  for (let index = 0; index < count; index++) {
+    const before = packed.operands[start + index]! as IrValueId;
+    const value = map(before, index);
+    if (value === before) continue;
+    packed.operands[start + index] = value;
+    changed = true;
+  }
+  return changed;
 }
 
 /** Puts `rename[value]` in the place of each operand from `start` on that has one. Answers whether there was any. */

@@ -46,7 +46,7 @@ function scenario(id: number, of: SeededPick): string {
     `tried(function () { var n = 0; for (var each of ${place}) if (n++ < 9) log.push(show(each)); else break; });`,
     `log.push(tried(function () { return ${short(place)}.map(function (each, i) { return show(each) + i; }).join("+"); }));`,
     `log.push(tried(function () { var m = ${short(place)}.map(function (each, i) { return i / 2; }); return show(m[1]) + m.length; }));`,
-    `log.push(typeof ${place}, !${place}, ${place} === v, ${place} == null, ${place} === h.a);`,
+    `log.push(typeof ${place}, Array.isArray(${place}), !${place}, ${place} === v, ${place} == null, ${place} === h.a);`,
   ];
   const change = (place: string): string[] => [
     `tried(function () { ${place}[${of(KEYS)}] = ${of(pool)}; });`,
