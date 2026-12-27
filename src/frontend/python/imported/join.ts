@@ -27,6 +27,8 @@ export interface ImportedPython {
 }
 
 interface Module {
+  /** Absent for the program's entry. */
+  readonly name: string | undefined;
   readonly statements: readonly Statement[];
   /** The file that each statement imports from. */
   readonly imports: ReadonlyMap<ImportedNames, ImportedFile>;
@@ -34,13 +36,17 @@ interface Module {
 
 /**
  * Throws a `PythonCompileError` for a module the frontend refuses. `fileOf` finds what the module imports from other
- * files.
+ * files; `name` is what Python calls the module, unless it is the program's entry.
  */
-export function importedPython(source: string, fileOf: (statement: ImportedNames) => ImportedFile): ImportedPython {
+export function importedPython(
+  source: string,
+  fileOf: (statement: ImportedNames) => ImportedFile,
+  name: string | undefined,
+): ImportedPython {
   const statements = parsePython(source);
   const imports = new Map<ImportedNames, ImportedFile>();
   for (const statement of statements) if (statement.kind === "from") imports.set(statement, fileOf(statement));
-  const module = { statements, imports };
+  const module = { name, statements, imports };
   // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
   // finds all that the frontend refuses, so `join` succeeds.
   const { facade } = translated(module, placeholderHome(), placeholderOf);
@@ -57,7 +63,7 @@ interface Place extends Pick<IrFunction, "unitId" | "name" | "resultTypes" | "ex
 
 /** `placeOf` answers undefined for an entry that the program does not reach. */
 function translated(
-  { statements, imports }: Module,
+  { name, statements, imports }: Module,
   home: CodeHome,
   placeOf: (border: Entry | Exit) => Place | undefined,
 ) {
@@ -69,7 +75,7 @@ function translated(
       return exitCaller(exit, placeOf(exit)!, id, home);
     },
   };
-  const code = new PythonCode(statements, { ...home, foreign });
+  const code = new PythonCode(statements, { ...home, moduleName: name, foreign });
   code.exposeInstances();
   const start = code.translate();
   const { text, entries } = facadeOf(code, exits.all, [...imports.values()]);
