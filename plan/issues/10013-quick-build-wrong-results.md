@@ -34,7 +34,9 @@ left out are needed for that:
 ## Implementation Plan
 
 - `src/ir/prepared-program/program-middleend-ir.ts`: a quick build runs the existing `deadCode` over each function.
-- `src/compiler/prepared-lowering.ts`: a quick build and a program on a library call the existing `replaceTailFrames`.
+- `src/compiler/prepared-lowering.ts`: a quick build and a program on a library call `finalizeWithoutPasses`, the existing
+  `replaceTailFrames` beside `finalizeInternalGcProgram`. Both give up the code columns ([9923](9923-final-steps-search-wasm-code-in-columns.md))
+  through one `forgettingCode`: a process that only makes quick builds would otherwise keep about 14 MB of each.
 - `src/backend/wasmgc/program/tail-frames.ts`: no more exception for results that are extern references, which is what
   modules without the optimizer's passes use. The exception came from Wasmtime 47 losing such a value across
   `return_call`. Seven programs with such chains, one of them making garbage all the time, answer in Wasmtime 47.0.1 and
@@ -42,7 +44,7 @@ left out are needed for that:
 - The programs of the test of issue 8731 move to `tests/helpers/tail-call-programs.ts`, for both tests.
 
 Acceptance: no new pass and no copy of one; quick builds agree with Node on the tests' programs, alone and on a compiled
-library; the default build keeps its bytes.
+library; the default build keeps its bytes, except on a library, where it gets the tail calls; no memory is kept.
 
 Test: `tests/issue-10013-quick-build-results.test.ts`.
 
@@ -55,3 +57,4 @@ Test: `tests/issue-10013-quick-build-results.test.ts`.
 - The 805 programs of `scripts/prepared-byte-identity.mts` have the bytes of main `45efe8da7`.
 - Cost, median of 10 warm quick builds, two rounds each: 286 and 294 ms on main against 315 and 307 ms, 273 and 276
   against 294 and 290, 551 and 569 against 596 and 585. That is 3 to 10 %. The programs grow by about 1 %.
+- Live heap after 40 quick builds in one process: 348 MB on main, 353 MB here; buffers 69 MB on both.

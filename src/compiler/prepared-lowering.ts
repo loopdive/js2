@@ -11,9 +11,8 @@ import { askedPosition } from "../runtime/platform/host-functions.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
-import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
+import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
-import { replaceTailFrames } from "../backend/wasmgc/program/tail-frames.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
 import { bundleArtifactHash } from "../bundle-manifest.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
@@ -128,10 +127,9 @@ export function lowerPreparedProgram(
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: NeutralProgram, start?: StartModule): WasmModule =>
     optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
-  // The passes are for a closed module, and a library (#8635) is finished already. (#10013) What strict code can tell
-  // from its result, proper tail calls, a program gets without them too.
+  // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
-    const module = finish(replaceTailFrames(program));
+    const module = finish(finalizeWithoutPasses(program));
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
     if (backend === "linear") return { module, started: false };
     const placed = putOnLibrary(module, library, options.hostServices === true);
@@ -141,7 +139,7 @@ export function lowerPreparedProgram(
   const passes = optimizes || options.propertyReadProfiling !== undefined;
   const passed = passes
     ? optimizeProgram(program, backend, options, relocatableObject, finish)
-    : replaceTailFrames(program);
+    : finalizeWithoutPasses(program);
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
   if (command) return { module: toWasiCommand(finish(passed), hidesTime), started: false };

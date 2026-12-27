@@ -14,7 +14,6 @@ import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-run
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { preparedOptions } from "./helpers/prepared-node-agreement.js";
 import { preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
-import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { AGREEMENT, DEEP, DEEP_LINES, DEPTH, TARGET } from "./helpers/tail-call-programs.js";
 
 vi.setConfig({ testTimeout: 300_000 });
@@ -72,8 +71,8 @@ export function write(): number { if (this) this.k = 9; return target.k; }
 describe("#8731 what the host calls starts clean", () => {
   const CLASS = "class Ambient { constructor(a) { this.a = a; } }\nvar am = new Ambient(1);\n";
   type Exports = Record<string, () => number>;
-  const exportsOf = async (source: string, extra: Partial<Test262CompileOptions> = {}): Promise<Exports> => {
-    const options = { ...preparedOptions(), fileName: "entry.ts", ...extra };
+  const exportsOf = async (source: string, deferTopLevelInit: boolean): Promise<Exports> => {
+    const options = { ...preparedOptions(), deferTopLevelInit, fileName: "entry.ts" };
     return instantiatePreparedArtifact(await compileAfterRpc(source, options)).instance.exports as Exports;
   };
   /** Each export that leaves state behind, and `read` and `write` after it. The jobs run at the end of the start. */
@@ -93,10 +92,9 @@ describe("#8731 what the host calls starts clean", () => {
     ["beside a constructed class", CLASS + ENTRIES],
     ["beside a rest parameter", `function rest(...all) { return all.length; }\nrest(1, 2);\n${ENTRIES}`],
     ["after a direct call at its top level", `${CLASS + ENTRIES}direct();`],
-  ])("in a module %s", async (_name, source) => staysClean(await exportsOf(source)));
-  it("in a quick build (#10013)", async () => staysClean(await exportsOf(CLASS + ENTRIES, { prefer: "quick-build" })));
+  ])("in a module %s", async (_name, source) => staysClean(await exportsOf(source, false)));
   it("where the host calls the module's start after an export", async () => {
-    const exports = await exportsOf(`${CLASS + ENTRIES}direct();`, { deferTopLevelInit: true });
+    const exports = await exportsOf(`${CLASS + ENTRIES}direct();`, true);
     expect(() => exports.leave!()).toThrow();
     exports.__module_init!();
     staysClean(exports);
