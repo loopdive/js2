@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  awaitEnd,
   decide,
   LINEAR_ARTIFACT,
   LINEAR_BACKEND,
@@ -49,7 +50,7 @@ test("a new tip is measured only once the interval has passed since the last att
     assert.equal(step(REFRESH_INTERVAL_MS - 1, [run(fields)]), "none");
     assert.equal(step(REFRESH_INTERVAL_MS, [run(fields)]), "measure");
   }
-  // A dispatch without the IR job (a legacy rerun or bisect) is no attempt.
+  // A run without the producer job (a queue check) is no attempt.
   assert.equal(step(0, [run({ producer: "absent" })]), "measure");
 });
 
@@ -128,17 +129,11 @@ function dispatchedLinear(answers) {
   const [args, ...others] = dispatched;
   assert.deepEqual(others, []);
   const linear = args.pop();
-  assert.deepEqual(
-    args,
-    ["workflow", "run", MEASUREMENT_WORKFLOW, "--repo", "loopdive/js2", "--ref", "main"].concat(
-      ["-f", "compiler_path_measurement=true"],
-      ["-f"],
-    ),
-  );
+  assert.deepEqual(args, ["workflow", "run", MEASUREMENT_WORKFLOW, "--repo", "loopdive/js2", "--ref", "main", "-f"]);
   return linear;
 }
 
-test("refresh dispatches an IR-only, unpromoted full measurement on main, with linear memory when due (#9811)", () => {
+test("refresh dispatches a full measurement on main, with linear memory when due (#9811)", () => {
   const artifact = (head_sha, run = {}) => ({
     created_at: new Date().toISOString(),
     workflow_run: { head_sha, head_branch: "main", head_repository_id: 1, repository_id: 1, ...run },
@@ -186,10 +181,35 @@ test("refresh reads no jobs of runs older than the newest measured one (#9060)",
   assert.deepEqual([...read], ["3", "2"]);
 });
 
-test("the producer job name and the dispatch input exist in the measurement workflow", () => {
+test("a refresh that a full run starts with its last job waits until that run has ended (#9881)", () => {
+  const waited = (statuses, attempts) => {
+    let sleeps = 0;
+    const gh = ([, path]) => {
+      assert.equal(path, "repos/loopdive/js2/actions/runs/7");
+      return JSON.stringify({ status: statuses.shift() });
+    };
+    awaitEnd({ repository: "loopdive/js2", run: "7", gh, sleep: () => sleeps++, attempts });
+    return sleeps;
+  };
+  assert.equal(waited(["completed"]), 0);
+  assert.equal(waited(["in_progress", "in_progress", "completed"]), 2);
+  assert.throws(() => waited(["in_progress", "in_progress"], 2), /run 7 did not end/);
+});
+
+test("the full run that the refresh dispatches starts it again at its end (#9881)", () => {
+  const workflow = (name) => fs.readFileSync(join(root, ".github/workflows", name), "utf8");
+  const job = workflow(MEASUREMENT_WORKFLOW).match(/\n {2}publish-full-measurement:\n(?: {4}.*\n|\n)+/)[0];
+  assert.match(job, /needs: \[merge-ir-measurement\]/);
+  assert.match(job, /actions: write/);
+  assert.match(job, /gh workflow run test262-ir-site-refresh\.yml .*\\\n +-f ending_run="\$GITHUB_RUN_ID"/);
+  const refreshWorkflow = workflow("test262-ir-site-refresh.yml");
+  assert.match(refreshWorkflow, /\n {6}ending_run:\n/);
+  assert.match(refreshWorkflow, /ENDING_RUN: \$\{\{ inputs\.ending_run \}\}/);
+});
+
+test("the producer job name and the target input exist in the measurement workflow", () => {
   const workflow = fs.readFileSync(join(root, ".github/workflows", MEASUREMENT_WORKFLOW), "utf8");
   // WasmGC's job has the bare name; what the name of another lane's job ends with keeps it apart.
   assert.ok(workflow.includes(`name: ${PRODUCER_JOB}\${{ matrix.lane.suffix }}\n`));
-  assert.match(workflow, /\n {6}compiler_path_measurement:\n/);
   assert.match(workflow, /\n {6}linear_memory:\n/);
 });

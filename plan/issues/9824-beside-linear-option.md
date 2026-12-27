@@ -39,7 +39,7 @@ a mode of the compiler (2026-12-26): the default on CI, where it already is, and
 Acceptance: `result` and `result.linear` equal two separate compiles; another target and the direct path are refused by
 name.
 
-## Result (2026-12-26, 4-core cloud container, Node 25.9, not optimized, compiler from source)
+## Result (2026-12-26, 4-core cloud container, Node 22.24, not optimized, compiler from source)
 
 | Program | WasmGC | Linear memory | Both in one call |
 | --- | ---: | ---: | ---: |
@@ -49,4 +49,4 @@ name.
 ## Limits
 
 - Programs with exported functions gain no time. One bridge for both targets would change that.
-- Only with target `standalone`. A WASI command for both targets is not offered.
+- A WASI command for both targets: since #9915.

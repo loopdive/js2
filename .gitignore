@@ -11,7 +11,6 @@ output/
 benchmarks/results/*.json
 !benchmarks/results/test262-ir-status.json
 !benchmarks/results/test262-standalone-ir-status.json
-!benchmarks/results/ir-claim-ledger-standalone.json
 !benchmarks/results/test262-report.json
 !benchmarks/results/wat-analysis-report.json
 !benchmarks/results/latest.json
@@ -190,12 +189,13 @@ test262-diff-main-merged/
 test262-diff-regressions-report/
 examples/native-messaging/node-shim.wasm
 examples/native-messaging/node-process.wasm
-examples/native-messaging/node-fs.wasm
 
 # Claude Code session transcripts (bind-mounted into devcontainer, host-persisted)
 .claude-sessions/
-tests/dogfood/.react-dom-upstream-suite-impl/
-tests/dogfood/.react-dom-upstream-suite-project/
+tests/dogfood/.react-upstream-packages/
 .ir-measurement-download/
 .ir-measurements-known.json
 vitest-blob/
+
+# Local state of `wrangler dev` (website/cloudflare)
+.wrangler/

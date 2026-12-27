@@ -26,7 +26,7 @@ export default defineConfig(async () => {
     plugins,
     optimizeDeps: {
       // Pre-bundle heavy deps so Vite doesn't transform them on each page load.
-      // compiler-bundle.mjs (3.2MB) and runtime-bundle.mjs (3.2MB) cause OOM without this.
+      // compiler-bundle.mjs (3.2MB) causes OOM without this.
       include: ["typescript", "monaco-editor/esm/vs/editor/editor.api"],
       esbuildOptions: {
         target: "esnext",
@@ -65,6 +65,7 @@ export default defineConfig(async () => {
         ],
       },
     },
+    worker: { format: "es" },
     build: {
       // Absolute so the artifact lands at <repo-root>/dist/playground even
       // though `root` is website/ (dist/ stays at the repo root).
@@ -74,11 +75,18 @@ export default defineConfig(async () => {
       rollupOptions: {
         input: {
           index: resolve(import.meta.dirname, "../index.html"),
+          gettingStarted: resolve(websiteRoot, "getting-started/index.html"),
           playground: resolve(import.meta.dirname, "index.html"),
           packageSandbox: resolve(websiteRoot, "demos/package-sandbox/index.html"),
+          operatingSystem: resolve(websiteRoot, "demos/operating-system/index.html"),
+          pythonScene: resolve(websiteRoot, "demos/python-scene/index.html"),
         },
         output: {
           manualChunks(id) {
+            // Vite's own loader of chunks would otherwise end up in the editor's, and every page would load the editor.
+            if (id.includes("vite/preload-helper")) return "preload";
+            // The website's snippets have the editor without its TypeScript service.
+            if (id.includes("node_modules/monaco-editor/esm/vs/language")) return "monaco-typescript";
             if (id.includes("node_modules/monaco-editor")) return "monaco";
             if (id.includes("node_modules/typescript")) return "typescript";
           },

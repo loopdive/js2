@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { moduleToLlvm } from "./module-to-llvm.js";
+import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
@@ -16,7 +16,7 @@ const OLDEST_CLANG = 15;
 const NAMES = ["clang", "cc", ...Array.from({ length: 10 }, (_, i) => `clang-${OLDEST_CLANG + 9 - i}`)];
 
 /** A processor with one instruction for a product and a sum would round once where JavaScript rounds twice. */
-const FLAGS = ["-O3", "-w", "-ffp-contract=off"];
+const FLAGS = ["-w", "-ffp-contract=off"];
 /** Names the processor whose instructions a program may use. */
 const PROCESSOR_FLAG = process.arch === "x64" ? "-march" : "-mcpu";
 
@@ -24,7 +24,7 @@ const PROCESSOR_FLAG = process.arch === "x64" ? "-march" : "-mcpu";
  * The mathematics library only where the program calls it, 0.3 MB of memory otherwise, and no names of functions.
  * Apple's linker has neither option, and the library is part of the system there.
  */
-const LINK = process.platform === "darwin" ? ["-lm"] : ["-Wl,--as-needed", "-lm", "-s"];
+export const LINK = process.platform === "darwin" ? ["-lm"] : ["-Wl,--as-needed", "-lm", "-s"];
 
 export class NativeBuildError extends Error {
   override readonly name = "NativeBuildError";
@@ -37,6 +37,14 @@ export interface NativeOptions {
   /** The folder of a release of wgpu-native, with `include` and `lib`, for a program that uses WebGPU. */
   readonly webgpu?: string;
 }
+
+/** The part in C that starts the module, and the exports it calls. */
+export interface ProgramMain {
+  readonly text: string;
+  readonly entries: NativeEntries;
+}
+
+const COMMAND: ProgramMain = { text: MAIN_C, entries: { names: ["_start"] } };
 
 const WEBGPU_LIBRARY = `libwgpu_native.${process.platform === "darwin" ? "dylib" : "so"}`;
 
@@ -51,11 +59,15 @@ function webgpuFlags(folder: string): string[] {
   return [`-I${include}`, `-L${lib}`, "-lwgpu_native", ...[beside, lib].map((path) => `-Wl,-rpath,${path}`)];
 }
 
-/** Writes the WASI command `binary`, which keeps its objects in linear memory, as a program for this machine. */
+/**
+ * Writes `binary`, which keeps its objects in linear memory, as a program for this machine. It is a WASI command unless
+ * `main` starts it in another way.
+ */
 export function buildExecutable(
   binary: Uint8Array,
   output: string,
   { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu }: NativeOptions = {},
+  main: ProgramMain = COMMAND,
 ): { compiler: string } {
   if (process.platform === "win32")
     throw new NativeBuildError("native programs can be built on Linux and macOS, not on Windows yet");
@@ -64,7 +76,7 @@ export function buildExecutable(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
     );
   const compiler = findClang(wanted);
-  const text = moduleToLlvm(binary);
+  const text = moduleToLlvm(binary, main.entries);
   if (webgpu === undefined && text.includes("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   // Beside the result, so that it appears there finished or not at all.
@@ -74,20 +86,23 @@ export function buildExecutable(
     const program = join(folder, "program.ll");
     const runtime = join(folder, "runtime.c");
     writeFileSync(program, text);
-    writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, ...(webgpu ? [WEBGPU_RUNTIME_C] : []), MAIN_C].join("\n"));
-    const flags = [...FLAGS, `${PROCESSOR_FLAG}=${cpu}`, ...(webgpu ? webgpuFlags(webgpu) : [])];
-    const [command, ...own] = compiler.split(/\s+/);
-    const run = spawnSync(command!, [...own, ...flags, program, runtime, "-o", unfinished, ...LINK], {
-      encoding: "utf8",
-    });
-    if (run.error) throw new NativeBuildError(`cannot run ${compiler}: ${run.error.message}`);
-    if (run.status !== 0) throw new NativeBuildError(`${compiler} failed:\n${run.stderr.slice(0, 4000)}`);
+    writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, ...(webgpu ? [WEBGPU_RUNTIME_C] : []), main.text].join("\n"));
+    const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu) : [])];
+    runClang(compiler, [...flags, program, runtime, "-o", unfinished, ...LINK], cpu);
     renameSync(unfinished, output);
   } finally {
     rmSync(folder, { recursive: true, force: true });
     rmSync(unfinished, { force: true });
   }
   return { compiler };
+}
+
+/** Runs `compiler` with the flags that give the numbers of JavaScript. */
+export function runClang(compiler: string, args: readonly string[], cpu = "native"): void {
+  const [command, ...own] = compiler.split(/\s+/);
+  const run = spawnSync(command!, [...own, ...FLAGS, `${PROCESSOR_FLAG}=${cpu}`, ...args], { encoding: "utf8" });
+  if (run.error) throw new NativeBuildError(`cannot run ${compiler}: ${run.error.message}`);
+  if (run.status !== 0) throw new NativeBuildError(`${compiler} failed:\n${run.stderr.slice(0, 4000)}`);
 }
 
 /** The major version of a clang; undefined for anything else, such as gcc. Apple's 14.0.3 is LLVM 15. */
@@ -101,7 +116,7 @@ function clangVersion(compiler: string): number | undefined {
   return major === 14 && (minor > 0 || patch >= 3) ? 15 : major - 1;
 }
 
-function findClang(wanted: string | undefined): string {
+export function findClang(wanted: string | undefined): string {
   const fits = (compiler: string): boolean => (clangVersion(compiler) ?? 0) >= OLDEST_CLANG;
   // CC often names gcc for other tools, which cannot read LLVM text.
   const chosen = [...(wanted ? [wanted] : []), ...NAMES].find(fits);

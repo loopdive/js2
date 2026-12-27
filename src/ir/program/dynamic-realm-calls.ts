@@ -8,6 +8,11 @@
  * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
  * (#8071) the catch of what a call throws ({@link attempt}).
  */
+import {
+  REALM_RANGE_ERROR,
+  REALM_TYPE_ERROR,
+  type RealmTypeErrorContract,
+} from "../../shared/contracts/realm-error-contracts.js";
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
@@ -521,17 +526,13 @@ export interface RealmErrorBuilders {
   readonly text: (value: string, result: IrValueId, message?: true) => IrInstr;
 }
 
+export { REALM_RANGE_ERROR, REALM_TYPE_ERROR, type RealmTypeErrorContract };
+
 /**
  * (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each, or (#7732) the Error
  * constructor whose `js.object.create-error` does (a SyntaxError, held where the Error family is).
  */
 type RealmErrorContract = RealmTypeErrorContract | typeof REALM_RANGE_ERROR | RealmConstructor<"error">;
-/** (#7844) The realm contract that builds a TypeError, which the front end also throws (`throw-type-error.ts`). */
-export type RealmTypeErrorContract = "js.object.create-type-error";
-export const REALM_TYPE_ERROR: RealmTypeErrorContract = "js.object.create-type-error";
-/** The realm contract that builds a RangeError. */
-export const REALM_RANGE_ERROR = "js.object.create-range-error";
-
 /**
  * A realm error's message: a constant, or (#7732) the instructions that write a message computed at run time into the
  * string value they are given.
@@ -579,9 +580,6 @@ function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message
   ];
 }
 
-/** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
-export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
-  realmErrorOf(b, REALM_TYPE_ERROR, text);
 /** (#8853) That TypeError into `error`, not thrown. */
 export const typeErrorValue = (b: RealmErrorBuilders, text: IrValueId, error: IrValueId): IrInstr[] =>
   realmErrorValue(b, REALM_TYPE_ERROR, text, error);

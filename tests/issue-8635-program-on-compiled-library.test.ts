@@ -9,19 +9,25 @@ import { setPreparedValidation } from "../src/shared/contracts/prepared-validati
 import { SECTION } from "../src/emit/opcodes.js";
 import { readSections, readU32 } from "../src/emit/wasm-sections.js";
 import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
+import { linearResult } from "../src/test262/test262-prepared-entry.js";
 import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
 import { compileOnLibrary } from "./helpers/program-on-library.js";
 import { storedLibrary } from "./helpers/stored-library.js";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
 
-async function moduleOf(source: string, library?: CompiledLibrary): Promise<Uint8Array> {
-  const result = await compileOnLibrary(source, library);
+afterEach(yieldToRpc);
+
+const FOR_LINEAR_MEMORY = { target: "linear", backend: "linear" } as const;
+
+async function moduleOf(source: string, library?: CompiledLibrary, options = {}): Promise<Uint8Array> {
+  const result = await compileOnLibrary(source, library, options);
   const failure = result.errors.find(({ severity }) => severity === "error");
   if (!result.success) throw new Error(`refused: ${failure?.message}`);
   return result.binary;
 }
 
-async function outcome(source: string, library?: CompiledLibrary): Promise<"passes" | "throws"> {
-  const module = new WebAssembly.Module((await moduleOf(source, library)) as BufferSource);
+async function outcome(source: string, library?: CompiledLibrary, options = {}): Promise<"passes" | "throws"> {
+  const module = new WebAssembly.Module((await moduleOf(source, library, options)) as BufferSource);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
   try {
     new WebAssembly.Instance(module, {});
@@ -58,6 +64,7 @@ const LIBRARY = `
     symbol: Symbol("s"),
     text: "shared",
     record: () => ({ a: 1, "b c": [1, 2] }),
+    parse: (text) => JSON.parse(text),
   };
 `;
 
@@ -70,6 +77,7 @@ const CASES: readonly (readonly [string, string])[] = [
   ["L.call((a) => a + 1, 2)", "3"],
   ["L.caught(() => { throw new TypeError('mine') })", "'caught mine'"],
   ["(() => { try { L.fail() } catch (e) { return e.message } })()", "'bad'"],
+  ["L.caught(17)", "'caught called value is not a function'"],
   ["L.seven", "7"],
   ["L.expression.test('aaa') && !/b+/.test('aaa') && /b+/.test('bbb')", "true"],
   // Its table is so long that a function makes it at its first read (#8969).
@@ -102,6 +110,8 @@ const CASES: readonly (readonly [string, string])[] = [
   ["Object.create(null).made", "'library'"],
   ["(5n).own + Symbol('k').toString()", "'bigsymbol'"],
   ["(() => { const a = [1, 2]; a.push(3); return a.length + a[2] })()", "6"],
+  // (#9623) The library's parser starts with the names of the program, which the library's module does not hold.
+  [`(() => { const o = L.parse('{"mine":1,"shared":2,"\\\\u006dine":3}'); return o.mine + o.shared })()`, "5"],
 ];
 
 const program = (body: string) => `(function (L) { ${body} })(Math.L);`;
@@ -119,11 +129,9 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
   let library: CompiledLibrary;
   beforeAll(async () => {
     setPreparedValidation(false);
-    stored = await storedLibrary(LIBRARY);
+    stored = await storedLibrary(LIBRARY, "js", { besideLinear: true });
     library = decodeLibrary(stored);
   }, 600_000);
-  // A compile does not yield, and vitest gives up on a worker it does not hear from.
-  afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 
   it("gives the result of both texts compiled together", async () => {
     expect(await outcome(LIBRARY + RIGHT)).toBe("passes");
@@ -132,6 +140,22 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
 
   it("fails where one expectation is wrong", async () => {
     expect(await outcome(WRONG, library)).toBe("throws");
+  });
+
+  it("gives the same result in linear memory (#9840)", async () => {
+    expect(await outcome(RIGHT, library, FOR_LINEAR_MEMORY)).toBe("passes");
+    expect(await outcome(WRONG, library, FOR_LINEAR_MEMORY)).toBe("throws");
+  });
+
+  it("is lowered for linear memory beside WasmGC, on a library that has the bodies (#9840)", async () => {
+    const grows = 'var text = ""; for (var i = 0; i < 99; i++) text += "part" + i; if (text.length < 99) throw text;';
+    const both = await compileOnLibrary(grows, library, { besideLinear: true });
+    expect(both.binary).toEqual(await moduleOf(grows, library));
+    expect(linearResult(both)?.binary).toEqual(await moduleOf(grows, library, FOR_LINEAR_MEMORY));
+    expect(await outcome(grows, library, FOR_LINEAR_MEMORY)).toBe("passes");
+    const withoutBodies = { ...library, bodies: undefined };
+    expect(linearResult(await compileOnLibrary(grows, withoutBodies, { besideLinear: true }))).toBeUndefined();
+    await expect(moduleOf(grows, withoutBodies, FOR_LINEAR_MEMORY)).rejects.toThrow("for WasmGC only");
   });
 
   it("carries a program without a statement, a value or a use of the library", async () => {

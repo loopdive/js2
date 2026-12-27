@@ -2,17 +2,10 @@
 import type { BlockType, Instr } from "../ir/types.js";
 import { SOURCE_POS } from "../wasm/model/instructions.js";
 import { type EncodedCode, WasmEncoder } from "./encoder.js";
-import {
-  bodyRecording,
-  fIdx,
-  gIdx,
-  heapTypeImmediate,
-  indexImmediate,
-  type BodyRecordingContext,
-} from "./index-resolution.js";
-import { valCtx, vHeapType, vIdx, vSignature, vStructField } from "./index-validation.js";
-import { writeOpcode, type BareOp } from "./opcode-tables.js";
-import { GC, OP, RELOC, SIMD } from "./opcodes.js";
+import { bodyRecording, heapTypeImmediate, type BodyRecordingContext } from "./index-resolution.js";
+import { valCtx, vIdx, vSignature } from "./index-validation.js";
+import { OP, SIMD } from "./opcodes.js";
+import { writeFlatInstr, writeTag } from "./operands.js";
 import { encodeValType } from "./type-encoding.js";
 
 /**
@@ -182,7 +175,7 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
   switch (instr.op) {
     case "block":
     case "loop":
-      writeOpcode(enc, instr.op);
+      enc.byte(OP[instr.op]);
       encodeBlockType(instr.blockType, enc);
       encodeInstrArray(instr.body, enc);
       enc.byte(OP.end);
@@ -206,145 +199,6 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       enc.byte(OP.end);
       break;
     }
-    case "br":
-    case "br_if":
-    case "br_on_non_null":
-    case "rethrow":
-      writeOpcode(enc, instr.op);
-      enc.u32(instr.depth);
-      break;
-    case "return":
-      // `properTail` marks the instruction for the tail-call pass (#8731); it is not an immediate.
-      enc.byte(OP.return);
-      break;
-    case "call":
-    case "return_call":
-    case "ref.func": {
-      const target = fIdx(instr.funcIdx);
-      if (valCtx) vIdx("function", target, valCtx.numFuncs);
-      writeOpcode(enc, instr.op);
-      indexImmediate(enc, RELOC.R_WASM_FUNCTION_INDEX_LEB, target);
-      break;
-    }
-    case "call_indirect":
-    case "return_call_indirect":
-      if (valCtx) {
-        vSignature(instr.typeIdx);
-        vIdx("table", instr.tableIdx, valCtx.numTables);
-      }
-      enc.byte(OP[instr.op]);
-      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
-      enc.u32(instr.tableIdx);
-      break;
-    case "local.get":
-    case "local.set":
-    case "local.tee":
-      // (#4134) name the opcode: a local breach needs the SITE, not just the frame.
-      if (valCtx && valCtx.maxLocals >= 0) vIdx(`local (${instr.op})`, instr.index, valCtx.maxLocals);
-      writeOpcode(enc, instr.op);
-      enc.u32(instr.index);
-      break;
-    case "global.get":
-    case "global.set": {
-      const g = gIdx(instr.index);
-      if (valCtx) vIdx("global", g, valCtx.numGlobals);
-      writeOpcode(enc, instr.op);
-      indexImmediate(enc, RELOC.R_WASM_GLOBAL_INDEX_LEB, g);
-      break;
-    }
-    case "i32.const":
-      enc.byte(OP.i32_const);
-      enc.i32(instr.value);
-      break;
-    case "i64.const":
-      enc.byte(OP.i64_const);
-      enc.i64(instr.value);
-      break;
-    case "f64.const":
-      enc.byte(OP.f64_const);
-      enc.f64(instr.value);
-      break;
-    case "f32.const":
-      enc.byte(OP.f32_const);
-      enc.f32(instr.value);
-      break;
-    case "ref.null":
-      if (valCtx) vHeapType(instr.typeIdx);
-      enc.byte(OP.ref_null);
-      heapTypeImmediate(enc, instr.typeIdx);
-      break;
-    case "ref.cast":
-    case "ref.cast_null":
-    case "ref.test":
-      if (valCtx) vHeapType(instr.typeIdx);
-      writeOpcode(enc, instr.op);
-      heapTypeImmediate(enc, instr.typeIdx);
-      break;
-    case "struct.new":
-    case "array.new":
-    case "array.new_default":
-    case "array.get":
-    case "array.get_s":
-    case "array.get_u":
-    case "array.set":
-    case "array.fill":
-      if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
-      writeOpcode(enc, instr.op);
-      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
-      break;
-    case "struct.get":
-    case "struct.set":
-      if (valCtx) vStructField(instr.typeIdx, instr.fieldIdx, instr.op);
-      writeOpcode(enc, instr.op);
-      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
-      enc.u32(instr.fieldIdx);
-      break;
-    case "array.new_data":
-      if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
-      enc.byte(GC.prefix);
-      enc.byte(GC.array_new_data);
-      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
-      enc.u32(instr.dataIdx);
-      break;
-    case "array.new_fixed":
-      if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
-      enc.byte(GC.prefix);
-      enc.byte(GC.array_new_fixed);
-      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
-      enc.u32(instr.length);
-      break;
-    case "array.copy":
-      if (valCtx) {
-        vIdx("type", instr.dstTypeIdx, valCtx.numTypes);
-        vIdx("type", instr.srcTypeIdx, valCtx.numTypes);
-      }
-      enc.byte(GC.prefix);
-      enc.byte(GC.array_copy);
-      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.dstTypeIdx);
-      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.srcTypeIdx);
-      break;
-    case "call_ref":
-    case "return_call_ref":
-      if (valCtx) vSignature(instr.typeIdx);
-      writeOpcode(enc, instr.op);
-      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
-      break;
-    case "memory.init":
-      enc.byte(OP.misc_prefix);
-      enc.u32(0x08);
-      enc.u32(instr.dataIdx);
-      enc.byte(0x00); // memory index
-      break;
-    case "data.drop":
-      enc.byte(OP.misc_prefix);
-      enc.u32(0x09);
-      enc.u32(instr.dataIdx);
-      break;
-    case "throw":
-      if (valCtx) vIdx("exception tag", instr.tagIdx, valCtx.numTags);
-      enc.byte(OP.throw);
-      indexImmediate(enc, RELOC.R_WASM_TAG_INDEX_LEB, instr.tagIdx);
-      break;
     case "try_table": {
       enc.byte(OP.try_table);
       encodeBlockType(instr.blockType, enc);
@@ -355,8 +209,7 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
           case "catch_ref":
             enc.byte(clause.kind === "catch" ? 0x00 : 0x01);
             if (clause.tagIdx === undefined) throw new Error(`try_table ${clause.kind} is missing a tag index`);
-            if (valCtx) vIdx("exception tag", clause.tagIdx, valCtx.numTags);
-            indexImmediate(enc, RELOC.R_WASM_TAG_INDEX_LEB, clause.tagIdx);
+            writeTag(clause.tagIdx, enc, instr);
             enc.u32(clause.depth);
             break;
           case "catch_all":
@@ -376,9 +229,8 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       encodeInstrArray(instr.body, enc);
       // Encode catch clauses (catch $tag)
       for (const c of instr.catches) {
-        if (valCtx) vIdx("exception tag", c.tagIdx, valCtx.numTags);
         enc.byte(OP.catch);
-        indexImmediate(enc, RELOC.R_WASM_TAG_INDEX_LEB, c.tagIdx);
+        writeTag(c.tagIdx, enc, instr);
         encodeInstrArray(c.body, enc);
       }
       // Encode catch_all clause
@@ -389,53 +241,11 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       enc.byte(OP.end);
       break;
     }
-    case "i32.load":
-    case "i32.load8_u":
-    case "i32.load8_s":
-    case "i32.load16_s":
-    case "i32.load16_u":
-    case "i32.store":
-    case "i64.load":
-    case "i64.store":
-    case "i32.store8":
-    case "i32.store16":
-    case "f64.load":
-    case "f64.store":
-    case "f32.load":
-    case "f32.store":
-    case "v128.load":
-    case "v128.store":
-    case "v128.load8_splat":
-    case "v128.load16_splat":
-    case "v128.load32_splat":
-    case "v128.load64_splat":
-    case "v128.load32_zero":
-    case "v128.load64_zero":
-      writeOpcode(enc, instr.op);
-      enc.u32(instr.align);
-      enc.u32(instr.offset);
-      break;
-    case "v128.const":
-      enc.byte(OP.simd_prefix);
-      enc.u32(SIMD.v128_const);
-      enc.v128(instr.bytes);
-      break;
-    case "i8x16.extract_lane_s":
-    case "i8x16.extract_lane_u":
-    case "i8x16.replace_lane":
-    case "i16x8.extract_lane_s":
-    case "i16x8.extract_lane_u":
-    case "i16x8.replace_lane":
-    case "i32x4.extract_lane":
-    case "i32x4.replace_lane":
-    case "i64x2.extract_lane":
-    case "i64x2.replace_lane":
-    case "f32x4.extract_lane":
-    case "f32x4.replace_lane":
-    case "f64x2.extract_lane":
-    case "f64x2.replace_lane":
-      writeOpcode(enc, instr.op);
-      enc.byte(instr.lane);
+    case "memory.init":
+      enc.byte(OP.misc_prefix);
+      enc.u32(0x08);
+      enc.u32(instr.dataIdx);
+      enc.byte(0x00); // memory index
       break;
     case "i8x16.shuffle":
       enc.byte(OP.simd_prefix);
@@ -451,8 +261,6 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       enc.u32(instr.defaultDepth);
       break;
     default:
-      // What is left carries no immediates. `satisfies` rejects an instruction with operands that has no arm above,
-      // and `writeOpcode` rejects an op that is not in the table, so a new `Instr` variant cannot be skipped.
-      writeOpcode(enc, instr.op satisfies BareOp);
+      writeFlatInstr(instr, enc);
   }
 }

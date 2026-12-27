@@ -3,10 +3,11 @@
 // (#9052) One description per operation answers every pass: what may be dropped, reused and re-ordered.
 import { describe, expect, it } from "vitest";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
+import { touchesMemory } from "../src/ir/analysis/memory-kinds.js";
 import { RUNTIME_OPERATIONS } from "../src/ir/analysis/runtime-operations.js";
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime/callable-declarations.js";
 import type { IrInstr } from "../src/ir/core/nodes.js";
-import { effectsConflict, effectsOf, isSideEffecting } from "../src/ir/effects.js";
+import { effectsConflict, effectsOf, isSideEffecting } from "../src/ir/analysis/effects.js";
 import { itAnswersLikeJavaScript } from "./helpers/program-answers.js";
 
 const instr = (kind: string, more: object = {}) => ({ kind, result: 1, ...more }) as unknown as IrInstr;
@@ -47,9 +48,12 @@ describe("#9052 — runtime operations", () => {
     creates: operation("js.object.create-null"),
   };
 
-  it("describes operations that the runtime has, each of which answers a value", () => {
-    for (const symbol of Object.keys(RUNTIME_OPERATIONS))
-      expect(irRuntimeCallableDeclaration(irIntrinsicFuncRef(symbol))?.results, symbol).toHaveLength(1);
+  it("describes operations that the runtime has, each of which answers a value or writes", () => {
+    for (const [symbol, { writes }] of Object.entries(RUNTIME_OPERATIONS)) {
+      const results = irRuntimeCallableDeclaration(irIntrinsicFuncRef(symbol))?.results;
+      expect(results, symbol).toBeDefined();
+      if (!touchesMemory(writes)) expect(results, symbol).toHaveLength(1);
+    }
   });
 
   it("tells what each does, and takes any other call for code it does not see", () => {

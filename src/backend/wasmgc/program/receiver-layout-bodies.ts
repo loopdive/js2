@@ -20,7 +20,8 @@ import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { projectionRewriter } from "./closed-projection.js";
+import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
@@ -28,7 +29,9 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { registerReceiverFactory } from "./realm-state.js";
+import type { ModuleFieldStorage } from "./module-field-storage.js";
 import { sameObject } from "./receiver-paths.js";
+import { seek } from "../../../wasm/physical/code-columns.js";
 
 export interface ReceiverReadTargets {
   readonly get: number;
@@ -57,6 +60,8 @@ export interface NativeReceiverSlots {
     readonly copyFour?: number;
     readonly replace?: number;
     readonly fieldRead?: number;
+    /** What answers the elements of a list of values (`plain-own-values.ts`). */
+    readonly ownElements?: number;
     readonly set: number;
     /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
     readonly define?: number;
@@ -110,6 +115,8 @@ export interface NativeReceiverSlots {
   readonly stringWrapper?: number;
   readonly insert: number;
   readonly grow: number;
+  /** (#10000) The copy of a whole table onto an object that has no property yet. */
+  readonly copyOwn?: number;
   readonly initializers: readonly number[];
   readonly arrays?: ArrayReadSlots & { readonly dense: DenseArrayTypes; readonly tail?: number };
   readonly sourceCallProbe?: {
@@ -126,6 +133,13 @@ export interface NativeReceiverSlots {
     readonly delete: number;
   };
 }
+
+/**
+ * Whether the function gives an object another table without detaching an entry that something can still refer to: `grow`
+ * moves the same entries, and `copyOwn` changes only an object that never had one.
+ */
+export const mayReplaceTable = ({ grow, copyOwn }: Pick<NativeReceiverSlots, "grow" | "copyOwn">, index: number) =>
+  index === grow || index === copyOwn;
 
 export const receiverViewType = (slots: Pick<NativeReceiverSlots, "propMap" | "viewMap">) =>
   slots.viewMap ?? slots.propMap;
@@ -352,32 +366,13 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
   slots: Pick<NativeReceiverSlots, "propEntry" | "propMap" | "viewMap">,
   binders: ReadonlySet<number>,
   identity?: { helper: number; object: number },
+  fields?: ModuleFieldStorage,
 ): M {
   if (!binders.size) return mod;
-  function body(
-    ops: NeutralInstr[],
-    rewritten: WeakMap<NeutralInstr[], NeutralInstr[]>,
-    leftLocal: () => number | undefined,
-  ): NeutralInstr[] {
-    const pending: NeutralInstr[][] = [];
-    pending.push(ops);
-    while (pending.length) {
-      const current = pending.at(-1)!;
-      if (rewritten.has(current)) {
-        pending.pop();
-        continue;
-      }
-      const children = new Set<NeutralInstr[]>();
-      for (const op of current)
-        walkChildren(op, (child) => {
-          if (!rewritten.has(child)) children.add(child);
-        });
-      if (children.size) {
-        for (const child of children) pending.push(child);
-        continue;
-      }
+  const bindings = seek([], mod, { calls: binders });
+  const lower = (leftLocal: () => number | undefined) =>
+    projectionRewriter(bindings, (current, child) => {
       const out: NeutralInstr[] = [];
-      let changed = false;
       for (let i = 0; i < current.length; i++) {
         const op = current[i]!;
         if (op.op === "if" && op.blockType.kind === "val" && op.blockType.type.kind === "anyref") {
@@ -421,13 +416,26 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
               if (left !== undefined) {
                 // The live object test also proves a non-null data hit. Delay
                 // only a plain local load, never an expression on the LHS.
+                // Record both uses on fresh instructions. Until the storage
+                // pass commits, the miss still consumes the original local.
+                const field =
+                  fields &&
+                  view.op === "global.get" &&
+                  view.index === fields.vector &&
+                  physicalFunctionIndex(mod, bind.funcIdx) === fields.binder
+                    ? fields.fields[slot.value]
+                    : undefined;
+                const projected = field && field.key === key.index;
+                const payload = projected ? { ...cell } : cell;
+                const fallback = projected ? { ...hit } : hit;
+                if (projected) (field.comparisons ??= new Map()).set(payload, fallback);
                 if (reusable) out.pop();
                 else out.push(set(left));
                 out.push(
                   view,
                   slot,
                   map,
-                  cell,
+                  payload,
                   save,
                   { op: "object.is", type: identity.object },
                   {
@@ -436,7 +444,7 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
                     then: sameObject(get(left), hit),
                     else: [
                       get(left),
-                      { ...read, body: [hit, { op: "br_on_non_null", depth: 0 }, ...op.then] },
+                      { ...read, body: [fallback, { op: "br_on_non_null", depth: 0 }, ...op.then] },
                       compare,
                     ],
                   },
@@ -444,26 +452,15 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
                 i++;
               } else out.push(read);
             } else out.push(read);
-            changed = true;
             continue;
           }
         }
-        let nested = false;
-        const mapped = rewriteChildren(op, (child) => {
-          const next = rewritten.get(child)!;
-          nested ||= child !== next;
-          return next;
-        });
-        out.push(nested ? mapped : op);
-        changed ||= nested;
+        out.push(rewriteChildren(op, child));
       }
-      rewritten.set(current, changed ? out : current);
-      pending.pop();
-    }
-    return rewritten.get(ops)!;
-  }
+      return out;
+    });
   let changed = false;
-  const shared = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  const shared = lower(() => undefined);
   const types = identity && indexPhysicalTypes(mod.types).entries;
   const functions = mod.functions.map((fn) => {
     const signature = types ? types[fn.typeIdx]?.definition : undefined;
@@ -477,7 +474,7 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
       }
       return scratch;
     };
-    const next = body(fn.body, identity ? new WeakMap() : shared, leftLocal);
+    const next = (identity ? lower(leftLocal) : shared)(fn.body);
     if (next === fn.body) return fn;
     changed = true;
     return { ...fn, body: next, locals };
@@ -590,12 +587,17 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage<Neutr
     sentinel,
     retire,
     binder: bind,
-    lowerReads: <Complete extends PhysicalModuleStorage<NeutralInstr>>(complete: Complete, identity?: number) =>
+    lowerReads: <Complete extends PhysicalModuleStorage<NeutralInstr>>(
+      complete: Complete,
+      identity?: number,
+      fields?: ModuleFieldStorage,
+    ) =>
       lowerBoundFieldReads(
         complete,
         slots,
         readBinders,
         identity === undefined ? undefined : { helper: identity, object },
+        fields,
       ),
     moduleFields(index: number, length: number) {
       return {

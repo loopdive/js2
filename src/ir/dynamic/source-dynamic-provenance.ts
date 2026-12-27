@@ -45,7 +45,7 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { appliedOperator, isToNumericOperator, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
+import { isToNumericBinary, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
 import { stringMemberReadLowerable } from "../capability.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
@@ -68,6 +68,7 @@ import {
   sourceDynamicLocals,
 } from "./source-dynamic-locals.js";
 import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
+import { sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
@@ -98,12 +99,16 @@ interface StringMethodFacts {
   readonly memberIsRealms: (name: string) => boolean;
 }
 
+/** (#10092) `freezesBuiltIns`: only the libraries among the sources run before the realm's objects are frozen. */
 const stringMethodFacts = (
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
   dynamicCarrier: boolean,
+  freezesBuiltIns: boolean,
 ): StringMethodFacts => ({
-  stringMethodsArePristine: () => dynamicCarrier && prototypesArePristine("String", sourceFiles, isNumber),
+  stringMethodsArePristine: () =>
+    dynamicCarrier &&
+    prototypesArePristine("String", freezesBuiltIns ? sourcesOfLibraries(sourceFiles) : sourceFiles, isNumber),
   memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isNumber)),
 });
 
@@ -153,6 +158,10 @@ interface ProgramKnowledge {
   readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
   readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals">;
+  /** The native async family resumes each frame with the value's own type. */
+  readonly awaitsTyped?: boolean;
+  /** (#9262) The realm's built-ins are frozen before the program's own code runs. */
+  readonly freezesBuiltIns?: boolean;
 }
 
 type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
@@ -162,7 +171,7 @@ const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts }: ProgramKnowledge,
+  { checker, oracle, sealedFacts, awaitsTyped, freezesBuiltIns = false }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -285,9 +294,9 @@ function provenanceWith(
     return isTopLevelFunction(closure) || closureIsDynamic(closure);
   };
   // (#8049) What the dispatcher answers: a member of a receiver that may be the dynamic value, (#8856) what `new` makes,
-  // and the result of a call that from-ast does not lower to a call of typed code.
+  // a tagged template, and the result of a call that from-ast does not lower to a call of typed code.
   const dispatcherResult = (node: ts.Expression): boolean => {
-    if (ts.isNewExpression(node)) return true;
+    if (ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) return true;
     if (ts.isCallExpression(node)) return callsDispatcher(node);
     return isMember(node) && walk(node.expression, "in-function");
   };
@@ -368,10 +377,11 @@ function provenanceWith(
     if (ts.isPostfixUnaryExpression(node)) return mayBeBigInt(node.operand);
     const result = ts.isCallExpression(node) ? resultCarries(node) : undefined;
     if (result !== undefined) return result;
-    // (#8492) An object literal is the dynamic value, and (#9109) `this` is.
+    // (#8492) An object literal is the dynamic value, (#9109) `this` is, and what a coroutine is resumed with.
     if (question === "in-function")
       return (
         ts.isObjectLiteralExpression(node) ||
+        (!awaitsTyped && (ts.isAwaitExpression(node) || ts.isYieldExpression(node))) ||
         isRealmValue(node) ||
         node.kind === ts.SyntaxKind.ThisKeyword ||
         dispatcherResult(node) ||
@@ -395,9 +405,7 @@ function provenanceWith(
   // (#8378) A numeric operator answers a BigInt where its operands may be one; any other operator's answer is what the
   // checker types it.
   const operatorCarries = (node: ts.BinaryExpression): boolean =>
-    isToNumericOperator(appliedOperator(node.operatorToken.kind))
-      ? mayAnswerBigInt(node.left, node.right)
-      : typedDynamic(node);
+    isToNumericBinary(node) ? mayAnswerBigInt(node.left, node.right) : typedDynamic(node);
   const carries: Carries = (expression) => walk(expression, "may-carry");
   const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
     const writes = preparedOtherWrites(checker, name);
@@ -451,7 +459,7 @@ function provenanceWith(
     lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
-    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
+    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, freezesBuiltIns),
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
     ...objectAccess,

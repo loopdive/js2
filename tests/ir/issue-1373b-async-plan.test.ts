@@ -1,24 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #1042/#1373b — AST-free IrAsyncPlan and canonical Promise ABI. */
 import { readFileSync } from "node:fs";
-
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../../src/index.js";
 import {
   asAsyncHandlerId,
   asAsyncStateId,
   canonicalPromiseAbi,
   createIrAsyncPlan,
-  hashIrAsyncPlan,
-  serializeIrAsyncPlan,
   verifyIrAsyncPlan,
   type IrAsyncPlan,
 } from "../../src/ir/async-plan.js";
 import { createIrBindingId, createIrSourceId, createIrUnitId } from "../../src/ir/identity.js";
 import { asValueId, irVal, type IrType } from "../../src/ir/nodes.js";
-import { evaluateIrOutcomePolicy } from "../../src/ir/outcomes.js";
-import { ASYNC_RUNTIME_FEATURES } from "../../src/ir/async-runtime-providers.js";
 import { compileToWasm } from "../equivalence/helpers.js";
 
 const EXTERN: IrType = irVal({ kind: "externref" });
@@ -146,46 +140,6 @@ function errorCodes(plan: IrAsyncPlan): string[] {
 }
 
 describe("#1373b IrAsyncPlan contract", () => {
-  it("verifies, canonicalizes, freezes, and hashes a two-suspend loop/handler plan", () => {
-    const plan = createIrAsyncPlan(makePlan());
-    expect(verifyIrAsyncPlan(plan)).toEqual([]);
-    expect(Object.isFrozen(plan)).toBe(true);
-    expect(Object.isFrozen(plan.states)).toBe(true);
-    expect(plan.states.map((state) => state.id)).toEqual([0, 1, 2, 3, 4]);
-    expect(plan.states[0]?.terminator).toMatchObject({ kind: "suspend", live: [1, 2] });
-    expect(hashIrAsyncPlan(plan)).toMatch(/^ir-async-plan:v1:[0-9a-f]{16}$/);
-  });
-
-  it("canonicalizes plan order independently of any backend target", () => {
-    const prepared = (["host", "standalone", "wasi"] as const).map((_target) => {
-      // Target choice is intentionally unavailable to the plan producer.
-      const plan = makePlan();
-      plan.states.reverse();
-      plan.runtimeIntents.reverse();
-      return { serialized: serializeIrAsyncPlan(plan), hash: hashIrAsyncPlan(plan) };
-    });
-    expect(new Set(prepared.map((item) => item.serialized)).size).toBe(1);
-    expect(new Set(prepared.map((item) => item.hash)).size).toBe(1);
-  });
-
-  it("uses the shared semantic vocabulary and rejects concrete host adapter names", () => {
-    const plan = makePlan();
-    expect(new Set(plan.runtimeIntents)).toEqual(new Set(ASYNC_RUNTIME_FEATURES));
-    for (const adapter of [
-      "Promise_new_pending",
-      "Promise_resolve",
-      "Promise_then2",
-      "__make_callback",
-      "Promise_settle_resolve",
-      "Promise_settle_reject",
-    ]) {
-      expect(serializeIrAsyncPlan(plan)).not.toContain(adapter);
-    }
-
-    (plan as { runtimeIntents: readonly string[] }).runtimeIntents = [...plan.runtimeIntents, "Promise_resolve"];
-    expect(errorCodes(plan)).toContain("unknown-runtime-intent");
-  });
-
   it("fails closed on an unknown state and handler", () => {
     const plan = makePlan();
     const first = plan.states[0]!;
@@ -318,34 +272,8 @@ describe("#1042/#1373b async migration anti-vacuity", () => {
     // Standalone, where the family's async lane lives: since the native-first default (#6708) the JS target refuses
     // `main` at selection (host-surface-unavailable) and its callers with it, and the host-assisted profile is gone
     // (#6979).
-    const result = await compile(source, {
-      fileName: "website/playground/examples/js/async.ts",
-      target: "standalone",
-      trackIrOutcomes: true,
-    });
+    const result = await compile(source, { fileName: "website/playground/examples/js/async.ts", target: "standalone" });
     expect(result.success).toBe(true);
-    const family = ["delay", "fetchUser", "fetchAllSequential", "fetchAllParallel", "main"].map((name) =>
-      (result.irOutcomes ?? []).find((outcome) => outcome.displayName === name),
-    );
-    expect(family).toHaveLength(5);
-    expect(family.every((outcome) => outcome?.kind === "emitted")).toBe(true);
-    expect(
-      family.every(
-        (outcome) =>
-          outcome?.legacyBodyEmitted === false &&
-          outcome.irBodyEmitted === true &&
-          outcome.preparedComponentId?.startsWith("prepared-component:"),
-      ),
-    ).toBe(true);
-    expect(
-      evaluateIrOutcomePolicy(
-        family.filter((outcome) => outcome !== undefined),
-        "ir-only",
-      ),
-    ).toMatchObject({
-      ready: true,
-      blockers: [],
-    });
   });
 
   it("preserves the existing frame engine's real two-suspension execution", async () => {

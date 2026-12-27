@@ -60,9 +60,8 @@ import { runHarness as runJsdomUpstreamSuite } from "../tests/dogfood/jsdom-upst
 import { runHarness as runPrettier } from "../tests/dogfood/prettier-harness.mjs";
 import { runHarness as runPrettierUpstreamSuite } from "../tests/dogfood/prettier-upstream-suite.mjs";
 import { runHarness as runReact } from "../tests/dogfood/react-harness.mjs";
-import { runHarness as runReactUpstreamSuite } from "../tests/dogfood/react-upstream-suite.mjs";
+import { reactSuiteTests, runReactDomSuite, runReactSuite } from "../tests/dogfood/react-jest-suite.mjs";
 import { runHarness as runLitUpstreamSuite } from "../tests/dogfood/lit-upstream-suite.mjs";
-import { runHarness as runReactDomUpstreamSuite } from "../tests/dogfood/react-dom-upstream-suite.mjs";
 import { runHarness as runHonoUpstreamSuite } from "../tests/dogfood/hono-upstream-suite.mjs";
 import { runHarness as runLodashUpstreamSuite } from "../tests/dogfood/lodash-upstream-suite.mjs";
 import { runHarness as runUuidUpstreamSuite } from "../tests/dogfood/uuid-upstream-suite.mjs";
@@ -75,6 +74,7 @@ import { runHarness as runWebpackUpstreamSuite } from "../tests/dogfood/webpack-
 import { runHarness as runJestUpstreamSuite } from "../tests/dogfood/jest-upstream-suite.mjs";
 import { runHarness as runTailwindcssUpstreamSuite } from "../tests/dogfood/tailwindcss-upstream-suite.mjs";
 import { runHarness as runTypescriptUpstreamSuite } from "../tests/dogfood/typescript-upstream-suite.mjs";
+import { packagePerfLimits } from "./lib/npm-compat-limits.mjs";
 import { NPM_COMPAT_ALL_PACKAGE_NAMES, NPM_COMPAT_CATALOG } from "../tests/dogfood/npm-compat-catalog.mjs";
 import { runNpmCompatCatalogHarness } from "../tests/dogfood/npm-compat-catalog-harness.mjs";
 import { NPM_COMPAT_UPSTREAM_SOURCES } from "../tests/dogfood/npm-compat-upstream-sources.mjs";
@@ -116,7 +116,12 @@ import {
   takeLanePhase,
   writeLanePhase,
 } from "./lib/npm-compat-opt-budget.mjs";
-import { summarizePlaygroundFiles } from "./lib/npm-compat-playground.mjs";
+import {
+  summarizePlaygroundFiles,
+  buildNpmSuitePlayground,
+  upstreamSuiteEvidence,
+  withTestAccounting,
+} from "./lib/npm-compat-playground.mjs";
 import { abortSiteOf, renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -136,8 +141,8 @@ const UPSTREAM_SUITE_RUNNERS = new Map([
   ["marked", runMarkedUpstreamSuite],
   ["moment", runMomentUpstreamSuite],
   ["prettier", runPrettierUpstreamSuite],
-  ["react", runReactUpstreamSuite],
-  ["react-dom", runReactDomUpstreamSuite],
+  ["react", runReactSuite],
+  ["react-dom", runReactDomSuite],
   ["redux", runReduxUpstreamSuite],
   ["styled-components", runStyledComponentsUpstreamSuite],
   ["stylelint", runStylelintUpstreamSuite],
@@ -810,16 +815,10 @@ function packagePerfFailure(spec, diagnostic) {
       ? failedLane(inputMode, "compile-error", diagnostic, { phase: "setup" })
       : skippedPerfLane("standalone", inputMode);
   }
-  return packagePerfRecord(spec.sampleOp, lanes);
+  return packagePerfRecord(spec.sampleOp, lanes, spec.workloadId);
 }
 
 const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-report.mjs");
-/**
- * Wall-clock budget of one generic package lane's child: its Prepared compile, wasm-opt and measurement. The child's
- * fixed cost (tsx start, resolve, a refusing Prepared compile) measured at most 33 s (#8054); raise it per package from
- * a measured child time once a graph compiles and overruns.
- */
-const PERF_LANE_BUDGET_MS = 120_000;
 
 /**
  * (#6661, #6660, #6851) Measure one package's lane (`standalone-static` or
@@ -830,10 +829,11 @@ const PERF_LANE_BUDGET_MS = 120_000;
  * record verbatim, or a failed lane naming the budget overrun / heap
  * exhaustion / child failure.
  */
-function perfLaneInChild(name, lane, budgetMs) {
+function perfLaneInChild(name, lane) {
+  const { timeoutMs: budgetMs, nodeArgs } = packagePerfLimits(name);
   const { key, inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
   const partial = join(ROOT, ".tmp", "npm-compat-lane", `${name}-${lane}-${process.pid}.json`);
-  const args = ["--import", "tsx", NPM_COMPAT_REPORT_SCRIPT, "--only", name, "--no-write", "--perf-only"];
+  const args = [...nodeArgs, "--import", "tsx", NPM_COMPAT_REPORT_SCRIPT, "--only", name, "--no-write", "--perf-only"];
   args.push("--lane", lane, "--partial-output", partial, "--lane-budget-ms", String(budgetMs));
   if (preserveDebugNames) args.push("--preserve-debug-names");
   const started = performance.now();
@@ -871,15 +871,14 @@ function perfLaneInChild(name, lane, budgetMs) {
 async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const spec = getNpmCompatPerfSpec(name);
 
-  let setup;
+  let entry;
   try {
-    setup = setupFactory();
+    entry = packagePerfEntry(setupFactory(), spec);
   } catch (error) {
     return packagePerfFailure(spec, errorText(error));
   }
   // (#6660) Without the native module there is no checksum oracle. Each lane still runs its own compile so the
   // record shows ITS compile status, and only the unmeasurable checksum is attributed to the missing oracle.
-  const entry = packagePerfEntry(setup, spec);
   let nativeModule;
   let oracleFailure;
   try {
@@ -893,7 +892,12 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     const dynamic = inputMode === "runtime-dynamic";
     let program;
     try {
-      program = await resolvedDriverProgram(setup.root, lane, buildNpmCompatPerfDriver(spec, entry.specifier, lane));
+      program = await resolvedDriverProgram(
+        entry.driverRoot,
+        lane,
+        buildNpmCompatPerfDriver(spec, entry.specifier, lane),
+        spec.observeFunctions && !reuseStandaloneBinaryPath && !oracleFailure,
+      );
     } catch (error) {
       return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
     }
@@ -919,209 +923,18 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     bounded: !perfOnly,
     selected: SELECTED_PERF_LANES,
     inProcess: measureLane,
-    inChild: (lane) => perfLaneInChild(name, lane, PERF_LANE_BUDGET_MS),
+    inChild: (lane) => perfLaneInChild(name, lane),
   });
-  return packagePerfRecord(spec.sampleOp, lanes);
+  return packagePerfRecord(spec.sampleOp, lanes, spec.workloadId);
 }
 
 // ---------------------------------------------------------------------------
 // Assemble
 // ---------------------------------------------------------------------------
 function knownBugsFor(name) {
-  const map = {
-    acorn: [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }],
-    marked: [{ issue: 3715, summary: "TS 'evolving array type' inference unimplemented — blocks compile entirely" }],
-    clsx: [{ issue: 3749, summary: "for...in over an array of heterogeneously-shaped object literals derefs null" }],
-    cookie: [
-      {
-        issue: 3750,
-        summary: "a property assigned dynamically inside a loop/switch onto an object is silently dropped",
-      },
-    ],
-    eslint: [
-      {
-        issue: 3672,
-        summary:
-          "the real multi-file Linter graph is still beyond the bounded mainline compile/runtime integration frontier",
-      },
-    ],
-  };
-  return map[name] ?? [];
-}
-
-// Upstream adapters deliberately keep tests that require browser, DOM, Jest,
-// or other host facilities out of the compiler score. Preserve the original
-// `harnessIncompatible` field for compatibility, but expose the user-facing
-// meaning explicitly so the card can distinguish unavailable infrastructure
-// from compiler-quarantined or invalid-module tests. A native-oracle failure is
-// not automatically unavailable infrastructure: those tests did run, but
-// their expected renderer/oracle behavior could not be reproduced.
-function countUnavailableInfrastructure(report) {
-  const explicit = report?.extraction?.unavailableInfra;
-  if (Number.isFinite(explicit)) return Math.max(0, explicit);
-  const counts = report?.extraction?.rejectionCounts;
-  if (!counts || typeof counts !== "object") return 0;
-  return Object.entries(counts).reduce(
-    (total, [reason, count]) => (reason.startsWith("needs-") ? total + (Number.isFinite(count) ? count : 0) : total),
-    0,
-  );
-}
-
-function annotateUnavailableInfra(tests) {
-  if (!tests || typeof tests !== "object") return tests;
-  const unavailableInfra = Number.isFinite(tests.unavailableInfra) ? tests.unavailableInfra : 0;
-  return { ...tests, unavailableInfra };
-}
-
-function githubRawSource(source, filePath) {
-  if (!source?.repo || !source?.ref || !filePath) return null;
-  const match = source.repo.match(/github\.com\/([^/]+)\/([^/#]+?)(?:\.git)?$/);
-  if (!match) return null;
-  const normalizedFilePath = filePath.replace(/\\/g, "/");
-  const path = [source.root && !normalizedFilePath.startsWith(`${source.root}/`) ? source.root : "", normalizedFilePath]
-    .filter(Boolean)
-    .join("/")
-    .split("/")
-    .filter(Boolean)
-    .map((part) => encodeURIComponent(part))
-    .join("/");
-  return `https://raw.githubusercontent.com/${match[1]}/${match[2]}/${encodeURIComponent(source.ref)}/${path}`;
-}
-
-function suiteSourceFromReport(report, options = {}) {
-  const suite = report?.upstreamSuite ?? report?.testSuite ?? null;
-  if (!suite?.repo || !suite?.tag) return null;
-  return {
-    repo: suite.repo,
-    ref: suite.commit ?? suite.tag,
-    root: options.sourceRoot ?? suite.testDirectory ?? "",
-  };
-}
-
-function suiteFilePaths(report, options = {}) {
-  const suite = report?.upstreamSuite ?? report?.testSuite ?? null;
-  const candidates = [
-    suite?.testFilePaths,
-    suite?.testFiles,
-    suite?.selectedFiles,
-    report?.compile?.details?.map((entry) => entry.file),
-    report?.compile?.files?.map((entry) => entry.file),
-    [...new Set((report?.results?.tests ?? []).map((entry) => entry.file))],
-  ];
-  const paths = candidates.find((value) => Array.isArray(value) && value.length > 0) ?? [];
-  const root = options.sourceRoot ?? suite?.testDirectory ?? "";
-  return [...new Set(paths.filter((value) => typeof value === "string").map((value) => value.replace(/\\/g, "/")))]
-    .map((value) => (root && !value.startsWith(`${root}/`) ? `${root}/${value}` : value))
-    .sort();
-}
-
-function fileMatches(resultFile, sourceFile) {
-  const resultPath = String(resultFile ?? "").replace(/\\/g, "/");
-  const sourcePath = String(sourceFile ?? "").replace(/\\/g, "/");
-  return resultPath === sourcePath || resultPath.endsWith(`/${sourcePath}`) || sourcePath.endsWith(`/${resultPath}`);
-}
-
-function firstResultError(results, compile) {
-  for (const result of results.filter((entry) => entry.status !== "harness-incompatible")) {
-    const error =
-      result.wasmError ??
-      result.compiledError ??
-      result.compiledMessage ??
-      result.runtimeError ??
-      result.nativeError ??
-      result.nativeMessage ??
-      result.skippedReason ??
-      result.error;
-    if (error) return String(error);
-  }
-  const compileError =
-    compile?.errors?.[0]?.message ??
-    compile?.validationError ??
-    compile?.runtimeError ??
-    compile?.nativeError ??
-    compile?.error ??
-    compile?.threw;
-  return compileError ? String(compileError) : null;
-}
-
-function buildSuiteFile(report, sourceFile, source, { singleFile = false } = {}) {
-  const tests = (report?.results?.tests ?? []).filter((entry) => fileMatches(entry.file, sourceFile));
-  const compile = [...(report?.compile?.details ?? []), ...(report?.compile?.files ?? [])].find((entry) =>
-    fileMatches(entry.file, sourceFile),
-  );
-  const scored = tests.filter((entry) => entry.status !== "harness-incompatible").length;
-  const passed = tests.filter((entry) => entry.status === "passed" || entry.status === "pass").length;
-  const failed = tests.filter((entry) =>
-    [
-      "failed",
-      "fail",
-      "runtime-failed",
-      "runtime-shape-failed",
-      "trapped",
-      "compiled-threw",
-      "compiled-parse-threw",
-      "compile-failed",
-      "divergent",
-    ].includes(entry.status),
-  ).length;
-  const compileFailed = tests.some((entry) => entry.status === "compile-failed");
-  const aggregatePassed = Number(report?.results?.passed ?? 0);
-  const aggregateTotal = Number(report?.results?.scored ?? report?.results?.total ?? 0);
-  const aggregateFailed = Math.max(0, aggregateTotal - aggregatePassed);
-  const hasAggregate = singleFile && tests.length === 0 && (aggregateTotal > 0 || aggregateFailed > 0);
-  const filePassed = hasAggregate ? aggregatePassed : passed;
-  const fileTotal = hasAggregate ? aggregateTotal : scored;
-  const fileFailed = hasAggregate ? aggregateFailed : failed;
-  const status =
-    compile?.success === false || compileFailed
-      ? "compile_error"
-      : fileFailed > 0
-        ? "fail"
-        : filePassed > 0
-          ? "pass"
-          : "skip";
-  const error = firstResultError(tests, compile) ?? (hasAggregate ? report?.results?.runtimeError : null);
-  const sourceUrl = githubRawSource(source, sourceFile);
-  return {
-    path: sourceFile,
-    status,
-    ...(tests.length > 0 || hasAggregate || compile?.success === false
-      ? { passed: filePassed, total: fileTotal || (compile?.success === false ? 1 : 0) }
-      : {}),
-    ...(error ? { error } : {}),
-    ...(tests.length > 0 ? { tests: tests.map((entry) => ({ name: entry.name, status: entry.status })) } : {}),
-    ...(sourceUrl ? { sourceUrl } : {}),
-  };
-}
-
-function buildNpmSuitePlayground(report, options = {}) {
-  const source = suiteSourceFromReport(report, options);
-  const sourceFiles = suiteFilePaths(report, options);
-  if (!source || sourceFiles.length === 0) return null;
-  const files = sourceFiles.map((sourceFile) =>
-    buildSuiteFile(report, sourceFile, source, { singleFile: sourceFiles.length === 1 }),
-  );
-  const hasPerTestResults = files.some((file) => file.tests?.length || file.total != null);
-  const summary = hasPerTestResults
-    ? summarizePlaygroundFiles(files)
-    : {
-        pass: Number(report?.results?.passed ?? 0),
-        fail: Math.max(
-          0,
-          Number(report?.results?.scored ?? report?.results?.total ?? 0) - Number(report?.results?.passed ?? 0),
-        ),
-        compile_error: report?.compile?.success === false ? files.length : 0,
-        skip: 0,
-        total: Number(report?.results?.scored ?? report?.results?.total ?? 0),
-      };
-  return {
-    kind: options.kind ?? "upstream-suite",
-    label: options.label ?? "original upstream unit tests",
-    source: { repo: source.repo, ref: source.ref },
-    files,
-    summary,
-    ...(options.note ? { note: options.note } : {}),
-  };
+  // Cards label these as open issues. Current compile, API and benchmark failures
+  // come from the measurement itself, including runs where only one axis fails.
+  return name === "acorn" ? [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }] : [];
 }
 
 function buildDifferentialPlayground(report, options = {}) {
@@ -1195,7 +1008,7 @@ async function buildPackageEntry({
     // barrel rather than the package's code. Consumers must not present that
     // as evidence the package compiles (#3977).
     ...(entryIsBarrel ? { entryIsBarrel: true } : {}),
-    tests: annotateUnavailableInfra(tests),
+    tests: withTestAccounting(tests),
     playground: playground ?? {
       kind: "unavailable",
       label: "package tests",
@@ -1580,25 +1393,7 @@ if (!perfOnly && selectedPackages.has("prettier")) {
       entryFile: prettierReport.prettier.entryModule.replace(/^package\//, ""),
       shape: "esm-project",
       report: prettierReport,
-      tests: {
-        kind: "upstream-suite",
-        passed: prettierSuite.results?.passed ?? null,
-        total: prettierSuite.results?.scored ?? null,
-        passRatePct:
-          prettierSuite.results?.scored > 0
-            ? Number(((prettierSuite.results.passed / prettierSuite.results.scored) * 100).toFixed(1))
-            : null,
-        admitted: prettierSuite.extraction?.testsRegistered ?? null,
-        executed: prettierSuite.results?.scored ?? null,
-        upstreamTestsSeen: prettierSuite.upstreamSuite?.registrationSites ?? null,
-        harnessIncompatible: prettierSuite.extraction?.nativeFailed ?? null,
-        sourceIssue: 3995,
-        upstreamPin: {
-          repo: prettierSuite.upstreamSuite?.repo ?? null,
-          tag: prettierSuite.upstreamSuite?.tag ?? null,
-          commit: prettierSuite.upstreamSuite?.commit ?? null,
-        },
-      },
+      ...upstreamSuiteEvidence(prettierSuite, "Prettier upstream unit tests", 3995),
       perf: await perfNpmCompatPackage("prettier", {
         setupFactory: setupPrettier,
       }),
@@ -1618,26 +1413,7 @@ if (!perfOnly && selectedPackages.has("react")) {
       entryFile: reactReport.react.entryModule.replace(/^package\//, ""),
       shape: "cjs-project",
       report: reactReport,
-      // (#3958) These are React's REAL upstream tests now, not the five
-      // hand-transcribed vectors this card used to report. The denominator is
-      // `scored`, NOT the admitted count: a test the harness cannot reproduce
-      // natively says nothing about the compiler and is excluded from the
-      // score. `admitted` / `upstreamTestsSeen` ride along so the card can say
-      // out loud that this is a slice of React's suite — 20% of it — rather
-      // than letting "39/53" read as the whole thing.
-      tests: {
-        kind: "upstream-suite",
-        passed: reactSuite.results?.passed ?? null,
-        total: reactSuite.results?.scored ?? null,
-        passRatePct: reactSuite.summary?.passRatePct ?? null,
-        admitted: reactSuite.extraction?.admitted ?? null,
-        executed: reactSuite.results?.executed ?? null,
-        upstreamTestsSeen: reactSuite.extraction?.upstreamTestsSeen ?? null,
-        harnessIncompatible: reactSuite.results?.harnessIncompatible ?? null,
-        unavailableInfra: countUnavailableInfrastructure(reactSuite),
-        quarantined: reactSuite.compile?.quarantined?.length ?? null,
-        sourceIssue: 3958,
-      },
+      tests: reactSuiteTests(reactSuite, 3958),
       playground: buildNpmSuitePlayground(reactSuite, {
         label: "React upstream unit tests",
       }),
@@ -1682,24 +1458,7 @@ if (!perfOnly && selectedPackages.has("lit")) {
         // so the card can say that out loud rather than letting the two numbers
         // be read as being about the same thing.
         entryIsBarrel: true,
-        tests: {
-          kind: "upstream-suite",
-          passed: litSuite.results?.passed ?? null,
-          total: litSuite.results?.scored ?? null,
-          passRatePct: litSuite.summary?.passRatePct ?? null,
-          admitted: litSuite.extraction?.admitted ?? null,
-          upstreamTestsSeen: litSuite.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: litSuite.results?.harnessIncompatible ?? null,
-          unavailableInfra: countUnavailableInfrastructure(litSuite),
-          // The headline finding, and the reason the pass rate is low: most of
-          // lit's corpus sits behind an implementation module the validator
-          // rejects (#3978), so those tests never ran against Wasm at all.
-          implementationInvalidTests: litSuite.summary?.implementationInvalidTests ?? null,
-          sourceIssue: 3977,
-        },
-        playground: buildNpmSuitePlayground(litSuite, {
-          label: "Lit upstream unit tests",
-        }),
+        ...upstreamSuiteEvidence(litSuite, "Lit upstream unit tests", 3977),
         perf: await perfNpmCompatPackage("lit", {
           setupFactory: () => setupNpmCompatCatalogPackage("lit"),
         }),
@@ -1712,151 +1471,20 @@ if (!perfOnly && selectedPackages.has("react-dom")) {
   console.log("[npm-compat] react-dom — package entry + react-dom's own upstream unit tests...");
   const reactDomEntry = NPM_COMPAT_CATALOG.find((entry) => entry.name === "react-dom");
   const reactDomReport = await runNpmCompatCatalogHarness("react-dom", { quiet: true });
-  // (#4604) react-dom is the roster's largest suite by an order of magnitude
-  // and has twice burned a whole CI run with `quiet: true` hiding all
-  // progress — a 350-min timeout and a genuine hang produce the same
-  // single-line log. NPM_COMPAT_SUITE_LOGS=1 (set by npm-compat-refresh.yml)
-  // keeps its per-batch [dogfood] lines so the job log shows which lane and
-  // batch the clock went to.
+  // Hours of work: NPM_COMPAT_SUITE_LOGS=1 (set by npm-compat-refresh.yml) keeps a line per program, so that the job's
+  // log shows where the time went (#4604).
   const reactDomSuite = await runConfiguredUpstreamSuite("react-dom", {
     quiet: process.env.NPM_COMPAT_SUITE_LOGS !== "1",
   });
-  const reactDomImplementationReport = {
-    ...reactDomReport,
-    // The package-entry probe only compiles the small environment selector.
-    // The compatibility verdict must come from the real shared + client
-    // production renderer that the upstream tests execute.
-    compile: {
-      ...reactDomReport.compile,
-      success: reactDomSuite.compile?.success ?? false,
-      durationMs: reactDomSuite.compile?.durationMs ?? reactDomReport.compile?.durationMs,
-      binaryBytes: reactDomSuite.compile?.binaryBytes ?? 0,
-      error: reactDomSuite.summary?.implementationError ?? null,
-    },
-    validation: reactDomSuite.validation,
-  };
   packages.push(
     await buildPackageEntry({
       name: "react-dom",
       version: reactDomEntry.version,
       issue: 3982,
-      // The card reports the real renderer result, so link the renderer rather
-      // than the tiny environment-selecting package entry.
-      entryFile: reactDomSuite.reactDom.modules[1].replace(/^package\//, ""),
+      entryFile: reactDomEntry.entryModule.replace(/^package\//, ""),
       shape: reactDomEntry.shape,
-      report: reactDomImplementationReport,
-      // (#3982) The suite landed in PR #4079 but this card kept saying
-      // "not-integrated" — the same failure mode as lit/#3977: a suite that
-      // exists in tests/dogfood/ is invisible to the dashboard until THIS
-      // generator runs it, because the refresh workflow regenerates from this
-      // file alone. Denominator is `scored`, not the admitted count, matching
-      // the react card: a test the harness cannot reproduce natively says
-      // nothing about the compiler.
-      tests: {
-        kind: "upstream-suite",
-        status: reactDomSuite.summary?.implementationInvalid ? "blocked" : "measured",
-        reason: reactDomSuite.summary?.implementationInvalid
-          ? "react-dom implementation did not produce a valid Wasm module; no upstream test executed in Wasm"
-          : null,
-        passed: reactDomSuite.results?.passed ?? null,
-        total: reactDomSuite.results?.scored ?? null,
-        passRatePct: reactDomSuite.summary?.passRatePct ?? null,
-        admitted: reactDomSuite.extraction?.admitted ?? null,
-        upstreamTestsSeen: reactDomSuite.extraction?.upstreamTestsSeen ?? null,
-        harnessIncompatible: reactDomSuite.results?.harnessIncompatible ?? null,
-        unavailableInfra: countUnavailableInfrastructure(reactDomSuite),
-        // Why 0 can be scored while 1,942 are admitted: while #3982 is open the
-        // implementation module itself may be rejected, and the suite's OWN
-        // test file pins that this is REPORTED with the compiler's message,
-        // never a silent zero. Carry that explanation onto the card (the lit
-        // card does the same via implementationInvalidTests, #3977/#3978).
-        implementationInvalidTests: reactDomSuite.summary?.implementationInvalidTests ?? null,
-        implementationError: reactDomSuite.summary?.implementationError ?? null,
-        // Server-renderer tests run in a separate published browser bundle.
-        // Keep the lane visible in the committed artifact instead of folding
-        // its failures into the client renderer's denominator.
-        server: {
-          passed: reactDomSuite.server?.results?.passed ?? null,
-          total: reactDomSuite.server?.results?.scored ?? null,
-          passRatePct: reactDomSuite.server?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.server?.extraction?.admitted ?? null,
-          selected: reactDomSuite.server?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.server?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.server?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.server?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.server?.compile
-            ? {
-                success: reactDomSuite.server.compile.success ?? false,
-                durationMs: reactDomSuite.server.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.server.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.server.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.server?.validation ?? null,
-        },
-        // Browser Fizz is a third, independently published renderer graph.
-        // Keep its denominator separate from both the client and legacy SSR
-        // lanes: a Fizz test never ran against the client module merely
-        // because it came from the same upstream test directory.
-        fizz: {
-          passed: reactDomSuite.fizz?.results?.passed ?? null,
-          total: reactDomSuite.fizz?.results?.scored ?? null,
-          passRatePct: reactDomSuite.fizz?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.fizz?.extraction?.admitted ?? null,
-          selected: reactDomSuite.fizz?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.fizz?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.fizz?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.fizz?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.fizz?.compile
-            ? {
-                success: reactDomSuite.fizz.compile.success ?? false,
-                durationMs: reactDomSuite.fizz.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.fizz.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.fizz.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.fizz?.validation ?? null,
-        },
-        nodeFizz: {
-          passed: reactDomSuite.nodeFizz?.results?.passed ?? null,
-          total: reactDomSuite.nodeFizz?.results?.scored ?? null,
-          passRatePct: reactDomSuite.nodeFizz?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.nodeFizz?.extraction?.admitted ?? null,
-          selected: reactDomSuite.nodeFizz?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.nodeFizz?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.nodeFizz?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.nodeFizz?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.nodeFizz?.compile
-            ? {
-                success: reactDomSuite.nodeFizz.compile.success ?? false,
-                durationMs: reactDomSuite.nodeFizz.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.nodeFizz.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.nodeFizz.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.nodeFizz?.validation ?? null,
-        },
-        edgeFizz: {
-          passed: reactDomSuite.edgeFizz?.results?.passed ?? null,
-          total: reactDomSuite.edgeFizz?.results?.scored ?? null,
-          passRatePct: reactDomSuite.edgeFizz?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.edgeFizz?.extraction?.admitted ?? null,
-          selected: reactDomSuite.edgeFizz?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.edgeFizz?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.edgeFizz?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.edgeFizz?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.edgeFizz?.compile
-            ? {
-                success: reactDomSuite.edgeFizz.compile.success ?? false,
-                durationMs: reactDomSuite.edgeFizz.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.edgeFizz.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.edgeFizz.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.edgeFizz?.validation ?? null,
-        },
-        sourceIssue: 3982,
-      },
+      report: reactDomReport,
+      tests: reactSuiteTests(reactDomSuite, 3982),
       playground: buildNpmSuitePlayground(reactDomSuite, {
         label: "React DOM upstream unit tests",
       }),
@@ -1912,33 +1540,15 @@ for (const entry of NPM_COMPAT_CATALOG) {
         },
       }
     : null;
+  const evidence = catalogUpstreamReport
+    ? upstreamSuiteEvidence(catalogUpstreamReport, `${entry.name} upstream unit tests`, 3995)
+    : null;
   const tests =
-    (catalogUpstreamReport
+    (evidence
       ? {
-          kind: "upstream-suite",
-          passed: catalogUpstreamReport.results?.passed ?? null,
-          total: catalogUpstreamReport.results?.scored ?? null,
-          passRatePct:
-            catalogUpstreamReport.results?.scored > 0
-              ? Number(((catalogUpstreamReport.results.passed / catalogUpstreamReport.results.scored) * 100).toFixed(1))
-              : null,
-          admitted: catalogUpstreamReport.extraction?.testsRegistered ?? null,
-          executed: catalogUpstreamReport.results?.scored ?? null,
-          upstreamTestsSeen:
-            catalogUpstreamReport.upstreamSuite?.registrationSites ??
-            catalogUpstreamReport.extraction?.upstreamTestsSeen ??
-            catalogUpstreamReport.results?.scored ??
-            null,
-          harnessIncompatible: catalogUpstreamReport.extraction?.nativeFailed ?? 0,
+          ...evidence.tests,
           quarantined: 0,
-          sourceIssue: 3995,
-          upstreamPin: {
-            repo: catalogUpstreamReport.upstreamSuite?.repo ?? null,
-            tag: catalogUpstreamReport.upstreamSuite?.tag ?? null,
-            commit: catalogUpstreamReport.upstreamSuite?.commit ?? null,
-          },
           packageApiWorkload: workload?.tests ?? undefined,
-          unavailableInfra: countUnavailableInfrastructure(catalogUpstreamReport),
         }
       : null) ??
     workload?.tests ??
@@ -1965,9 +1575,7 @@ for (const entry of NPM_COMPAT_CATALOG) {
       shape: entry.shape,
       report,
       tests,
-      playground: buildNpmSuitePlayground(catalogUpstreamReport, {
-        label: `${entry.name} upstream unit tests`,
-      }),
+      playground: evidence?.playground,
       perf: await perfNpmCompatPackage(entry.name, {
         setupFactory: () => setupNpmCompatCatalogPackage(entry.name),
       }),
@@ -2089,14 +1697,18 @@ if (!reuseStandaloneBinaryPath) assertMeasuredOptimizationReceipts(packages);
 // skipped placements remain visible in the package JSON/cards and are never
 // converted to misleading zero-duration bars.
 const perfRows = npmPerfRows(packages);
-const perfHistory = mergeNpmPerfHistory(
-  readHistoryArtifact(),
-  [
-    ...committedHistoryPoints(),
-    npmPerfHistoryPoint(packages, summary.generatedAt, currentRevision(), summary.performanceMethodology),
-  ],
-  { preserveDistinctMeasurements: true },
-);
+// Only the coordinator or a full report consumes the chart. A worker that already
+// wrote its partial can time out reading past revisions from a shallow checkout.
+const perfHistory = partialOutputPath
+  ? undefined
+  : mergeNpmPerfHistory(
+      readHistoryArtifact(),
+      [
+        ...committedHistoryPoints(),
+        npmPerfHistoryPoint(packages, summary.generatedAt, currentRevision(), summary.performanceMethodology),
+      ],
+      { preserveDistinctMeasurements: true },
+    );
 
 if (writeArtifacts) {
   mkdirSync(dirname(RESULTS_PATH), { recursive: true });

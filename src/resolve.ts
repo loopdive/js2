@@ -10,6 +10,7 @@ import {
 } from "./cjs-standalone-env-fold.js";
 import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
+import { BrowserFiles, type BrowserManifest } from "./resolve/browser-files.js";
 import { resolveConsumerDrivenImports } from "./resolve/consumer-driven-barrels.js";
 import {
   importSpecifier,
@@ -25,7 +26,7 @@ export { type KeyedProjectGraph, keyedProjectGraph } from "./resolve/keyed-proje
 interface PackageScope {
   readonly directory: string;
   /** What the manifest's JSON holds: null, or a value whose members may have any type. */
-  readonly manifest: { readonly imports?: unknown; readonly type?: unknown } | null;
+  readonly manifest: (BrowserManifest & { readonly imports?: unknown; readonly type?: unknown }) | null;
 }
 
 export interface ModuleResolutionDiagnostic {
@@ -82,6 +83,8 @@ export class ModuleResolver {
    */
   private readonly esmPackageExports: boolean;
   private readonly conditions: ExportConditions;
+  /** What packages name for a page, for a program that runs on one. */
+  readonly browserFiles: BrowserFiles | undefined;
   /**
    * Create a resolver rooted at a directory.
    *
@@ -98,7 +101,9 @@ export class ModuleResolver {
     const define = options?.define;
     const target = requestedCompileTarget(options);
     this.esmPackageExports = target === "standalone";
-    this.conditions = options?.platform === "web" ? PAGE_CONDITIONS : NODE_CONDITIONS;
+    const isForPage = options?.platform === "web";
+    this.conditions = isForPage ? PAGE_CONDITIONS : NODE_CONDITIONS;
+    this.browserFiles = isForPage ? new BrowserFiles((filePath) => this.packageScope(filePath)) : undefined;
     this.foldEnvironment = (source, others) => foldStandaloneProcessEnv(source, define, others);
     this.foldSource =
       target === "standalone"
@@ -108,22 +113,6 @@ export class ModuleResolver {
               (specifier) => this.resolve(specifier, filePath) !== null,
             )
         : (source) => source;
-
-    // Build compiler options for TS resolver
-    const moduleDirs = options?.resolve?.modules ?? ["node_modules"];
-    this.compilerOptions = {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Node10,
-      allowJs: options?.allowJs === true,
-      checkJs: options?.allowJs === true,
-      baseUrl: rootDir,
-      rootDir,
-      // Allow TS to find types in the specified module directories
-      typeRoots: moduleDirs.map((d) => (path.isAbsolute(d) ? d : path.resolve(rootDir, d))),
-      // Try to load tsconfig.json paths if available
-      ...this.loadTsconfigPaths(),
-    };
 
     this.host = {
       fileExists: (fileName) => {
@@ -166,31 +155,35 @@ export class ModuleResolver {
         }
       },
     };
+
+    // Build compiler options for TS resolver
+    const moduleDirs = options?.resolve?.modules ?? ["node_modules"];
+    this.compilerOptions = {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Node10,
+      allowJs: options?.allowJs === true,
+      checkJs: options?.allowJs === true,
+      baseUrl: rootDir,
+      rootDir,
+      // Allow TS to find types in the specified module directories
+      typeRoots: moduleDirs.map((d) => (path.isAbsolute(d) ? d : path.resolve(rootDir, d))),
+      // Try to load tsconfig.json paths if available
+      ...this.loadTsconfigPaths(),
+    };
   }
 
-  /**
-   * Try to load tsconfig.json paths configuration from the root directory.
-   */
+  /** The `paths` and `baseUrl` that the `tsconfig.json` of the root directory states or inherits. */
   private loadTsconfigPaths(): Partial<ts.CompilerOptions> {
     const tsconfigPath = path.join(this.rootDir, "tsconfig.json");
-    try {
-      if (!getFs()!.statSync(tsconfigPath).isFile()) return {};
-    } catch {
-      return {};
-    }
+    if (!this.host.fileExists(tsconfigPath)) return {};
+    const { config, error } = ts.readConfigFile(tsconfigPath, this.host.readFile);
+    if (error || !config) return {};
 
-    const configFile = ts.readConfigFile(tsconfigPath, (p) => getFs()!.readFileSync(p, "utf-8"));
-    if (configFile.error || !configFile.config) return {};
-
-    const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, this.rootDir);
-    const result: Partial<ts.CompilerOptions> = {};
-    if (parsed.options.paths) {
-      result.paths = parsed.options.paths;
-    }
-    if (parsed.options.baseUrl) {
-      result.baseUrl = parsed.options.baseUrl;
-    }
-    return result;
+    // The files of the project are of no interest, so nothing looks for them on the disk.
+    const host = { ...this.host, useCaseSensitiveFileNames: true, readDirectory: () => [] };
+    const { paths, baseUrl } = ts.parseJsonConfigFileContent(config, host, this.rootDir).options;
+    return { ...(paths && { paths }), ...(baseUrl && { baseUrl }) };
   }
 
   /**

@@ -47,6 +47,12 @@ export const FROZEN_OBJECT =
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING.sealed |
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING.frozen;
 
+/**
+ * The object flags that say nothing about which properties an object has. With no other flag, its table holds them all,
+ * but for a String wrapper's and the global object's. (#9262) The frozen built-ins have these flags.
+ */
+export const PLAIN_MARKS = ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype | FROZEN_OBJECT | REALM_BRAND.hardened;
+
 /** Descriptor bits that can refuse a verified nonnull own data entry. */
 export function maskOwnDataEntryFlags(entryTypeIdx: TypeHandle, entry: number, writable = false): NeutralInstr[] {
   const { accessor, tombstone, writable: writableBit } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;

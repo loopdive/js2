@@ -29,6 +29,7 @@ import type { ProvenOperation } from "../ir/text/type-proofs.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
+import { transpileModule } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 
 /** Recorded on every row a benchmark publishes, so a reader can tell where a series switched paths. */
@@ -42,6 +43,8 @@ export interface PreparedBenchmarkProgram {
   readonly entry: string;
   /** A package graph resolved on disk keeps its import edges (`keyedProjectGraph`): bare specifiers need them. */
   readonly projectResolutions?: ProjectModuleResolutions;
+  /** Argument strings observed in a training run, never the result of a call. */
+  readonly observedFunctionTexts?: readonly (readonly string[])[];
 }
 
 /** One numeric export of a typed entry: its name and how many number parameters it takes. */
@@ -115,7 +118,7 @@ export type PreparedBenchmarkBuild = PreparedBenchmarkBinary | PreparedBenchmark
 
 /** TypeScript to the ECMAScript module it denotes: the workload a benchmark measures is JS. */
 export function stripTypes(source: string): string {
-  return ts.transpileModule(source, {
+  return transpileModule(source, {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.ESNext,
@@ -205,7 +208,11 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
   };
   if (options.usesPage) return compileProject({ ...program.files }, program.entry, { ...common, ir: true });
   const wholeProgram = { kind: "prepared-program-required", version: 1 } as const;
-  return compileMulti({ ...program.files }, program.entry, { ...common, wholeProgram });
+  return compileMulti({ ...program.files }, program.entry, {
+    ...common,
+    wholeProgram,
+    ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
+  });
 }
 
 async function buildPrepared(

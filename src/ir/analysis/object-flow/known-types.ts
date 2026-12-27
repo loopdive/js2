@@ -64,17 +64,16 @@ export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assum
 
 /**
  * (#9554) Of 800 files in npm packages, analysed on their own on 2026-12-26, none took over 730,000 calls, and Acorn's
- * module 620,000 in two seconds.
+ * module 620,000 in two seconds. A program takes fewer: Octane's up to 6,000, and Acorn 31,000 (#9445).
  */
-const MOST_CALLS_IN_A_FILE = 2_000_000;
+export const MOST_CALLS = 2_000_000;
 
 /** The same; undefined where that takes too long. */
 export const knownTypesInTime = (
   source: ts.SourceFile,
   checker: ts.TypeChecker,
   assumptions: Assumptions,
-): KnownTypes | undefined =>
-  knownTypesWhile(() => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS_IN_A_FILE });
+): KnownTypes | undefined => knownTypesWhile(() => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS });
 
 /**
  * The same, or undefined as soon as `isUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
@@ -141,7 +140,7 @@ export function knownTypesWhile(
     hasRunFromOutside = true;
     if (before !== flow.growth.count) return false;
     for (const fn of functions) {
-      const isCalled = isLibrary && flow.contexts.each(fn, () => flow.functions.isReached(fn)).some(Boolean);
+      const isCalled = isLibrary && flow.functions.isEverReached(fn);
       const objects = only(...flow.contexts.each(fn, () => flow.madeAt(fn, "function")).filter((made) => !!made));
       // `with` or `eval` can call anything, and what a library never calls itself is there for others to call.
       flow.clock.at(since, () => {

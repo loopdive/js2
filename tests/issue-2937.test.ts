@@ -30,7 +30,7 @@
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 // The reduced acorn `getOptions` shape: multi-function + object ESCAPE
 // (returned from the poisoned function, read by the caller). The in-function
@@ -77,10 +77,10 @@ async function runHost(source: string, arg: number, opts: Record<string, unknown
   const result = await compile(source, opts);
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   // (#7014) setInstance: raw setExports(instance.exports) lost data-struct authority in 708ebbd56d (#5337).
   imports.setInstance?.(instance);
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>)[fn](arg);
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>)[fn](arg);
 }
 
 describe("#2937 JS-mode host poison coherence (compiled-acorn getOptions null-deref)", () => {
@@ -107,9 +107,9 @@ describe("#2937 JS-mode host poison coherence (compiled-acorn getOptions null-de
     const result = await compile(GETOPTIONS_SHAPE, { fileName: "repro.mjs", skipSemanticDiagnostics: true });
     expect(result.success).toBe(true);
     const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     imports.setInstance?.(instance);
-    const exp = instance.exports as Record<string, (...a: unknown[]) => unknown>;
+    const exp = wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>;
     expect(() => exp.runDefault()).not.toThrow();
     expect(typeof exp.runDefault()).toBe("number");
   });
@@ -125,7 +125,7 @@ describe("#2937 JS-mode host poison coherence (compiled-acorn getOptions null-de
       target: "standalone",
     });
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    await WebAssembly.instantiate(r.binary, {});
+    await WebAssembly.instantiate(r.binary, r.importObject);
   });
 
   it("TS-mode host: same source keeps its pre-fix behavior (no type evolution, byte-identical lane)", async () => {

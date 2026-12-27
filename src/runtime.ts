@@ -14,7 +14,6 @@
  *
  * @module
  */
-import { compileSource } from "./compiler.js";
 import type { CompileResult, ImportDescriptor, ImportIntent, ImportPolicy } from "./index.js";
 import { validateExportBoundaryPolicies } from "./boundary-policy.js";
 import type { BoundaryValuePolicy, ExportBoundaryPolicy } from "./boundary-policy.js";
@@ -37,6 +36,7 @@ import { linkedClosureDispatch } from "./runtime/linked-closure-dispatch.js";
 import { rawExportsStructDecodeError } from "./runtime/raw-exports-struct-authority.js"; // (#6438)
 import { getWasmVecPrototypeMember as vecProtoGet, WASM_VEC_PROTOTYPE_MISS } from "./runtime/wasm-vec-prototype.js";
 export { buildStringConstants, buildStringConstants16 };
+export { instantiateBesideLibrary, libraryBeside, linkLibrary } from "./runtime/library-link.js";
 export { linkRegExpModule } from "./runtime/regexp-link.js";
 export { _installIteratorHelperPolyfills, _resetIteratorRuntimeIntrinsicsForRealmIsolation };
 // (#6492 r5 / #5967, #7431) The test262 worker primes the selected Promise
@@ -156,7 +156,7 @@ import {
 import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } from "./runtime/host-to-primitive.js";
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
-import { hostError, readThrownValue } from "./runtime/thrown-value.js";
+import { hostError, readThrownValue, trapReason } from "./runtime/thrown-value.js";
 import { embedderHostImport } from "./runtime/embedder-hosts.js";
 import { splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
@@ -2411,7 +2411,7 @@ export function moduleExceptionToHost(error: unknown, exports: Record<string, Fu
   const translated = _nativeErrorToHost(payload, exports);
   if (translated !== _MISS) return translated;
   const isOwnValue = payload !== error && (_isWasmStruct(payload) || typeof payload === "bigint");
-  return (isOwnValue ? readThrownValue(payload, exports) : undefined) ?? payload;
+  return (isOwnValue ? readThrownValue(payload, exports) : trapReason(payload, exports)) ?? payload;
 }
 
 function _isNativeOpenObject(value: any, exports: Record<string, Function> | undefined): boolean {
@@ -4699,9 +4699,10 @@ export async function instantiateWasmStreaming(
   return instantiateWasm(bytes, env, sc, sc16);
 }
 
-/** Compile TypeScript source and instantiate the Wasm module. */
-export async function compileAndInstantiate(source: string, deps?: Record<string, any>): Promise<WebAssembly.Exports> {
-  const result = await compileSource(source);
+/** Compiles TypeScript source and starts the module. Values pass its exports as `wrapCompiledExports` does it. */
+export async function compileAndInstantiate(source: string, deps?: Record<string, any>): Promise<Record<string, any>> {
+  const { compileOnIrPath } = await import("./ir-option/compile.js");
+  const result = await compileOnIrPath({ files: { "input.ts": source }, entry: "input.ts" }, {});
   if (!result.success) {
     throw new Error(result.errors.map((e) => e.message).join("\n"));
   }
@@ -4709,5 +4710,5 @@ export async function compileAndInstantiate(source: string, deps?: Record<string
   const binary = new Uint8Array(result.binary);
   const { instance } = await instantiateWasm(binary, imports.env, imports.string_constants, imports.string_constants16);
   imports.setInstance?.(instance);
-  return instance.exports;
+  return wrapCompiledExports(result, instance);
 }

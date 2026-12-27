@@ -17,7 +17,7 @@ import { programTypes } from "../analysis/object-flow/whole-program.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
-import { irDynamic } from "../core/types.js";
+import { type IrClassShape, irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -39,6 +39,8 @@ import { sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
   readonly sites: SealedSites;
+  /** (#9872) The class of the growing arrays of numbers, where the program has proven arrays. */
+  readonly numberArrays: IrClassShape | undefined;
   /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
   bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
   /**
@@ -88,6 +90,10 @@ export interface ProgramObjectFacts {
   readonly sealedFacts?: SealedFacts;
   /** (#9568) Only for linear memory, as the engine frees the objects of the other backend. */
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
+  /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
+  readonly becomesText?: (fn: ts.Node) => boolean;
+  /** (#9943) Whether nothing ever runs this function, so that its body needs no code. */
+  readonly neverRuns?: (fn: ts.Node) => boolean;
 }
 
 /**
@@ -99,7 +105,14 @@ export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
   input: Pick<
     IrProgramSourceInput,
-    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
+    | "checker"
+    | "entrySource"
+    | "entrySourceGoal"
+    | "libraryRole"
+    | "guardsKeys"
+    | "policy"
+    | "prefer"
+    | "tellLinearOnlyStep"
   >,
   exports: ModuleExports,
 ): ProgramObjectFacts {
@@ -110,8 +123,19 @@ export function programObjectFacts(
   const program = { sourceFiles, entry, isScript, guardsKeys, prefer };
   const known = programTypes(program, checker, exports);
   if (!known) return {};
+  const becomesText = known.types.flow.conversions.textsOfFunctions();
+  const own = new Set(ownSources(sourceFiles));
+  const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
+  const { functions } = known.types.flow;
+  const uses = {
+    becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
+    neverRuns: (fn: ts.Node) => isOwn(fn) && !functions.isEverReached(fn),
+  };
+  if (!known.hasLayouts) return uses;
   const facts = sealedFacts(known.types);
+  if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
+    ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,
     temporaryConstructions: policy.backend === "linear" ? facts.temporaryConstructions : undefined,
   };
@@ -174,6 +198,7 @@ export function prepareSealedProgram(
   const everySites = [sites, ...allApart.map((body) => body.sites)];
   return {
     sites,
+    numberArrays: facts.arrays.exist ? shapes.arrayOf({ form: "growing", elements: "number" }).shape : undefined,
     bodiesOf: (fn) => byText.get(fn),
     withUnreached(unitId, lowered, allocations) {
       const made = new Set(lowered.lifted.map((fn) => fn.unitId));

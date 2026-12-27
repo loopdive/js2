@@ -4,6 +4,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   BUILTIN_REALM_INITIALIZED,
+  builtinUndefined,
   branchOnBuiltinWhere,
   branchOnForgedBuiltin,
   type BuiltinFunctionDefinition,
@@ -13,8 +14,17 @@ import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-protot
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryField, holdsIdentityOnlyObject } from "./builtin-function-property-bodies.js";
-import { f64Const, i32Const as n, ifEmpty, isHeldObject, localGet as get, localSet as set } from "./emit-idioms.js";
+import {
+  asEq,
+  f64Const,
+  i32Const as n,
+  ifEmpty,
+  isHeldObject,
+  localGet as get,
+  localSet as set,
+} from "./emit-idioms.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
+import { ROOT_MISS } from "./kernel-get-body.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, testBrand } from "./ordinary-object-descriptor-common.js";
@@ -23,12 +33,12 @@ import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 const empty = { kind: "empty" } as const;
 const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 
-/** Read a live own data descriptor, or a parent data descriptor after proving the receiver lacks the key. */
+/** Read live own or parent data, or prove a miss in both the receiver and the realm's Object.prototype. */
 export function buildHintedDataGet(
   d: BuiltinFunctionPrototypeOperands,
   entry: number,
   firstLocal: number,
-  foundStatus: () => readonly NeutralInstr[],
+  emitStatus: (code?: number) => readonly NeutralInstr[],
   closurePrototypeOnly = false,
 ): BuiltinFunctionDefinition {
   const { hashedStringType, stringWrapperType, elementKey } = d;
@@ -96,7 +106,7 @@ export function buildHintedDataGet(
       ...buildExactObjectKeyMatch(d.entryTypeIdx, entry, key),
       { op: "i32.eqz" },
       miss,
-      ...foundStatus(),
+      ...emitStatus(1),
       ...entryField(d, entry, PROP_ENTRY_FIELD.value),
       { op: "value.from_object" },
       { op: "return" },
@@ -128,7 +138,7 @@ export function buildHintedDataGet(
     miss,
     get(hash),
     set(probe),
-    proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2, closurePrototypeOnly ? 1 : 8),
+    proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2),
   ];
   const ordinary: NeutralInstr = {
     op: "block",
@@ -156,8 +166,24 @@ export function buildHintedDataGet(
       { op: "object.is_null" },
       miss,
       ...rejectStringWrapper(),
-      // Here too only a live data hit counts.
       ...readTable(),
+      // A miss on the realm's Object.prototype terminates the search only
+      // after checking both live tables and its actual null parent link.
+      get(base),
+      { op: "object.as", type: d.objectTypeIdx },
+      ...asEq({ op: "global.get", index: d.objectPrototype }),
+      { op: "object.same" },
+      { op: "i32.eqz" },
+      miss,
+      ...rejectIdentityOnly(),
+      ...objectField(OBJECT_FIELD.proto),
+      { op: "object.is_null" },
+      { op: "i32.eqz" },
+      miss,
+      ...requireAbsent(),
+      ...emitStatus(ROOT_MISS),
+      ...builtinUndefined(d),
+      { op: "return" },
     ],
   };
   const body: NeutralInstr[] = closurePrototypeOnly ? [] : [ordinary];

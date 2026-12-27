@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { reachRequest, runReach } from "../src/cli-package-reach.js";
+import { reachRequest, runReach } from "../src/reach/command-line.js";
 import { type CompileOptions, type PackageReach, packageReach, reachGrowth } from "../src/index.js";
 
 const entry = (of: Partial<PackageReach> = {}): PackageReach => ({

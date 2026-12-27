@@ -10,17 +10,20 @@ import { brotliDecompressSync } from "node:zlib";
 import { openCacheDirectory } from "./cli-cache-directory.js";
 import type { LibraryStore } from "./ir-option/compiled-library-store.js";
 
-/** Where the compiled library of `text` ships, below the directory of the command line. */
-export const shippedLibraryFile = (text: string): string =>
-  join("libraries", `${createHash("sha256").update(text).digest("hex")}.wasm.br`);
+/** Where the package has its compiled libraries, below the directory of the command line. */
+export const SHIPPED_LIBRARIES = "libraries";
+
+/** Where the compiled library that answers `question` ships, below the directory of the command line. */
+export const shippedLibraryFile = (question: string): string =>
+  join(SHIPPED_LIBRARIES, `${createHash("sha256").update(question).digest("hex")}.wasm.br`);
 
 /** `beside` is the directory of the command line: a build of the package makes both, so they are from one compiler. */
 export function openLibraryStore(cacheDir: string, beside = dirname(fileURLToPath(import.meta.url))): LibraryStore {
   const { read, write } = openCacheDirectory(cacheDir, "libraries");
   return {
-    read(text) {
-      const shipped = join(beside, shippedLibraryFile(text));
-      return existsSync(shipped) ? brotliDecompressSync(readFileSync(shipped)) : read(text);
+    read(question) {
+      const shipped = join(beside, shippedLibraryFile(question));
+      return existsSync(shipped) ? brotliDecompressSync(readFileSync(shipped)) : read(question);
     },
     write,
   };

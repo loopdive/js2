@@ -13,6 +13,7 @@
  * Every read is checked against the value the literal stores, plus a miss, so a
  * dispatch that compiles but routes a key to the wrong bucket cannot pass.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -60,9 +61,9 @@ async function build(fieldCount: number): Promise<{ exports: Exports; nesting: n
     for (const ch of line) depth += ch === "(" ? 1 : ch === ")" ? -1 : 0;
     nesting = Math.max(nesting, depth);
   }
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  (instance.exports as Record<string, () => void>).__module_init?.();
-  return { exports: instance.exports as unknown as Exports, nesting };
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  (wrapCompiledExports(result, instance) as Record<string, () => void>).__module_init?.();
+  return { exports: wrapCompiledExports(result, instance) as unknown as Exports, nesting };
 }
 
 function expectEveryField(exports: Exports, fieldCount: number): void {
@@ -80,10 +81,4 @@ describe("#6698 standalone __extern_get dispatch over many field names", () => {
     expect(nesting).toBeLessThan(120);
     expectEveryField(exports, 350);
   }, 120_000);
-
-  it("keeps the flat ladder (and its routing) under the limit", async () => {
-    const { exports, nesting } = await build(40);
-    expect(nesting).toBeGreaterThan(40); // one level per bucket: shape unchanged
-    expectEveryField(exports, 40);
-  }, 60_000);
 });

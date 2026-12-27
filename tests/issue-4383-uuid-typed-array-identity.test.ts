@@ -1,22 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { compile, type ImportDescriptor } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-import {
-  reconcileVecMirrors,
-  recordVecMirrorElements,
-  registerVecMirror,
-  snapshotVecMirrors,
-  vecMirrorElementsChanged,
-} from "../src/runtime/vec-mirror-writeback.js";
+import { js2Exports } from "./helpers/both-answers.js";
 
 async function run(source: string, ...args: unknown[]): Promise<unknown> {
-  const result = await compile(source, { fileName: "issue-4383.ts" });
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setInstance?.(instance);
-  return (instance.exports as Record<string, (...values: unknown[]) => unknown>).test(...args);
+  const answer = (await js2Exports(source)).test!(...args);
+  return typeof answer === "boolean" ? Number(answer) : answer;
 }
 
 describe("#4383 — typed-array identity across internal calls", () => {
@@ -172,8 +159,7 @@ describe("#4383 — typed-array identity across internal calls", () => {
     ).toBe(123);
   });
 
-  // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("unwraps a typed-array mirror after an any-typed callable assignment", async () => {
+  it("unwraps a typed-array mirror after an any-typed callable assignment", async () => {
     expect(
       await run(`
         function digest(bytes: Uint8Array): Uint8Array {
@@ -209,77 +195,7 @@ describe("#4383 — typed-array identity across internal calls", () => {
     ).toBe(21);
   });
 
-  it("rolls back a partial element replay and leaves the mirror dirty", () => {
-    const mirror = [1, 2];
-    const vec = { values: [1, 2] };
-    registerVecMirror(mirror, vec);
-    recordVecMirrorElements(mirror);
-
-    let rejectedIndex = 1;
-    const exports: Record<string, Function> = {
-      __vec_len: (value: typeof vec) => value.values.length,
-      __vec_get: (value: typeof vec, index: number) => value.values[index],
-      __vec_set_elem: (value: typeof vec, index: number, element: number) => {
-        if (index === rejectedIndex) return -1;
-        value.values[index] = element;
-        return 1;
-      },
-    };
-    const snapshots = snapshotVecMirrors(undefined, [mirror], exports);
-    mirror[0] = 3;
-    mirror[1] = 4;
-
-    reconcileVecMirrors(snapshots, exports, (value) => value);
-    expect(vec.values).toEqual([1, 2]);
-    expect(vecMirrorElementsChanged(mirror)).toBe(true);
-
-    rejectedIndex = -1;
-    reconcileVecMirrors(snapshots, exports, (value) => value);
-    expect(vec.values).toEqual([3, 4]);
-    expect(vecMirrorElementsChanged(mirror)).toBe(false);
-  });
-
-  it("keeps a partially rejected unwrap replay dirty and retries it", () => {
-    const imports = buildImports([
-      {
-        module: "env",
-        name: "__unwrap_for_wasm",
-        kind: "func",
-        intent: { type: "builtin", name: "__unwrap_for_wasm" },
-        paramCount: 1,
-      } satisfies ImportDescriptor,
-    ]);
-    const mirror = [1, 2];
-    const vec = { values: [1, 2] };
-    registerVecMirror(mirror, vec);
-    recordVecMirrorElements(mirror);
-
-    let rejectedIndex = 1;
-    const exports: Record<string, Function> = {
-      __vec_len: (value: typeof vec) => value.values.length,
-      __vec_get: (value: typeof vec, index: number) => value.values[index],
-      __vec_set_elem: (value: typeof vec, index: number, element: number) => {
-        if (index === rejectedIndex) return -1;
-        value.values[index] = element;
-        return 1;
-      },
-    };
-    imports.setExports?.(exports);
-    mirror[0] = 3;
-    mirror[1] = 4;
-
-    expect(imports.env.__unwrap_for_wasm!(mirror)).toBe(vec);
-    expect(vec.values).toEqual([1, 2]);
-    expect(vecMirrorElementsChanged(mirror)).toBe(true);
-
-    rejectedIndex = -1;
-    expect(imports.env.__unwrap_for_wasm!(mirror)).toBe(vec);
-    expect(vec.values).toEqual([3, 4]);
-    expect(vecMirrorElementsChanged(mirror)).toBe(false);
-  });
-
-  // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("preserves undefined through a nullish-defaulted numeric parameter", async () => {
+  it("preserves undefined through a nullish-defaulted numeric parameter", async () => {
     expect(
       await run(
         `
@@ -491,7 +407,7 @@ describe("#4383 — typed-array identity across internal calls", () => {
   });
 
   // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("preserves arbitrary-width BigInt arithmetic", async () => {
+  it("preserves arbitrary-width BigInt arithmetic", async () => {
     expect(
       await run(`
         const asBigInt = (bytes: Uint8Array) =>

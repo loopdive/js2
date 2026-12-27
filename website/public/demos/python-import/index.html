@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
     <title>js2wasm — Python in the same module</title>
     <meta
@@ -37,7 +37,7 @@
         <h2>The program</h2>
         <p>
           TypeScript checks the calls against Python's type annotations. Numbers and strings pass over as they are,
-          lists are copied, and an instance of a Python class stays the same object on both sides.
+          lists behave as copies, and an instance of a Python class stays the same object on both sides.
         </p>
         <div id="program">Loading the program …</div>
       </section>
@@ -80,9 +80,23 @@
         </div>
         <div id="figures"></div>
         <p>
-          Most of the warm time of the program goes into its lists: each round copies 3,000 numbers between the
-          languages. In the last three rows the list stays in Python. Pyodide is a complete Python with its standard
-          library, where js2 compiles a part of the language.
+          Both languages keep a list of numbers in the same form. Where neither side can notice, js2 hands it over
+          without a copy, so the warm time of the program goes into the calculation. In the last row the list stays in
+          Python.
+        </p>
+      </section>
+
+      <section>
+        <h2>Python in WebAssembly, compared</h2>
+        <p>
+          The same Python file, unchanged, in other ways to run Python in WebAssembly. The list and the loop over the
+          rounds are in Python too. All ran in Node on the machine of the figures above, not in your browser.
+        </p>
+        <div id="solutions"></div>
+        <p>
+          js2 and Waspy compile a part of Python and need type annotations. An exception that Python does not catch
+          reaches JavaScript as an error with js2, and stops the module without a message with Waspy, whose int has only
+          32 bits. The others bring a Python interpreter along and run far more of the language.
         </p>
       </section>
 
@@ -106,7 +120,7 @@
           </li>
           <li>An int is exact up to 2⁵³ − 1. Beyond that the program raises an OverflowError.</li>
           <li>A call from TypeScript cannot name its arguments.</li>
-          <li>A list is copied, so a change on one side does not reach the other.</li>
+          <li>A list is shared only where nobody can tell. A change on one side does not reach the other.</li>
         </ul>
         <p>
           What works and what differs from CPython:

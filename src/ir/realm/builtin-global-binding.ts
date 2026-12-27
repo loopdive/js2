@@ -226,6 +226,8 @@ export type UnboundGlobalName = "absent" | "global-object" | "object-prototype" 
 
 interface BuiltinGlobalFacts {
   readonly rebinds: (name: string) => boolean;
+  /** The global functions a write may replace ({@link replacesGlobalFunction}). */
+  readonly replacesFunction: (name: string) => boolean;
   readonly pristine: (identifier: ts.Identifier) => boolean;
   readonly mayWriteKey: (name: string, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly unboundGlobal: (
@@ -306,8 +308,11 @@ function builtinGlobalFacts(
     patternKeys,
     computedKeys(sourceFiles, replacesByName),
   );
-  const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name) && !lexical.has(name));
-  const live = new Set(replaced.filter((name) => !declaredByScript(name)));
+  const replacedOf = (builtIns: ReadonlyMap<string, unknown>): Set<string> =>
+    new Set([...rebound].filter((name) => builtIns.has(name) && !lexical.has(name) && !declaredByScript(name)));
+  const live = replacedOf(HELD_GLOBALS);
+  // (#9812) The realm seeds each global function's property, so a name of one is live without being asked for.
+  const liveFunctions = replacedOf(GLOBAL_FUNCTION_IDS);
   const isBuiltinsProperty = (name: string): boolean => lexical.has(name) || !declaredByScript(name);
   const own = new Set([...[...spelled].filter(isBuiltinsProperty), ...live]);
   const computed = namesBesideGlobalObject(checker, sourceFiles, HELD_GLOBALS, computedKeys(sourceFiles));
@@ -368,28 +373,28 @@ function builtinGlobalFacts(
     writtenKeys?.has(member.name.text) === false &&
     !escaped.has(name) &&
     (!(written.has(name) || writesArraysByKey) || isDirectMathCallee(member));
-  // The TS binder can expose a cancelled block function as a global in another Script.
-  // Its declaration still belongs to that other Script's block, never this read's scope.
   const hasBinding = (id: ts.Identifier): boolean => {
     const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
-    return (
-      !symbol.declarations?.length ||
-      !symbol.declarations.every(
-        (d) =>
-          // A lib's `process` beside the program's `globalThis.process = …`: neither binds the name.
-          d.getSourceFile().isDeclarationFile ||
-          isGlobalPropertyWrite(d, id.text) ||
-          (ts.isFunctionDeclaration(d) &&
-            !!d.name &&
-            d.getSourceFile() !== id.getSourceFile() &&
-            sourceFiles.includes(d.getSourceFile()) &&
-            !mayIntroduceGlobal(d.name)),
-      )
-    );
+    // (#10105) TypeScript invents a declarationless symbol for an unbound JS require call.
+    // In an ES module function the name is looked up at execution. Top-level imports still need linking.
+    if (!symbol.declarations?.length)
+      return (
+        symbol.name !== "require" || !isModuleSourceFile(id.getSourceFile()) || !ts.findAncestor(id, ts.isFunctionLike)
+      );
+    return symbol.declarations.some((d) => {
+      const file = d.getSourceFile();
+      if (file.isDeclarationFile || isGlobalPropertyWrite(d, id.text)) return false;
+      // The checker can expose a cancelled block function in another Script as a global.
+      if (ts.isFunctionDeclaration(d) && d.name && file !== id.getSourceFile() && sourceFiles.includes(file))
+        return mayIntroduceGlobal(d.name);
+      return true;
+    });
   };
+  const isLive = (name: string): boolean => live.has(name) || liveFunctions.has(name);
   const facts: BuiltinGlobalFacts = {
     rebinds: (name) => rebound.has(name),
+    replacesFunction: (name) => liveFunctions.has(name),
     pristine,
     mayWriteKey,
     unboundGlobal: (closedSites, created) => {
@@ -410,7 +415,7 @@ function builtinGlobalFacts(
         const unbound =
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           // (#8762) A live name's write goes to the property the read asks for.
-          (live.has(name) ||
+          (isLive(name) ||
             (!visible.has(name) &&
               (isModuleSourceFile(file) || !visibleInTexts.has(name)) &&
               !declaredHere &&
@@ -422,7 +427,7 @@ function builtinGlobalFacts(
         if (!unbound) return undefined;
         const unwritten =
           !runsAfterUnseenCode(file) &&
-          !live.has(name) &&
+          !isLive(name) &&
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
           !mayWriteKey(name, closedSites);
@@ -440,7 +445,7 @@ function builtinGlobalFacts(
             : undefined;
         }
         if (unwritten && !created.includes(name)) return "absent";
-        const mayBindUnseen = live.has(name) ? evalMayDeclareAround : enclosingScopeMayBindUnseen;
+        const mayBindUnseen = isLive(name) ? evalMayDeclareAround : enclosingScopeMayBindUnseen;
         return mayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },
@@ -528,6 +533,13 @@ export function mayWriteGlobalKey(
 ): boolean {
   return builtinGlobalFacts(checker, ownSources(sourceFiles)).mayWriteKey(name, closedSites);
 }
+
+/** (#9812) Whether a write that names the global function `name` may replace it: every bare use asks the property. */
+export const replacesGlobalFunction = (
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  name: string,
+): boolean => builtinGlobalFacts(checker, ownSources(sourceFiles)).replacesFunction(name);
 
 /** Whether a declaration or a write by name may replace the global `name` in the program. */
 export const rebindsGlobal = (checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[], name: string): boolean =>

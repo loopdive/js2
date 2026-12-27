@@ -7,7 +7,7 @@
 import { CONSOLE_TASKS } from "../stdlib/generated/console-library.js";
 import { TEXT_DECODER, TEXT_ENCODER } from "../stdlib/generated/encoding-library.js";
 import { JOINT_ITERATION } from "../stdlib/generated/iterator-library.js";
-import { INTL } from "./intl-library.js";
+import { INTL, INTL_LIBRARY } from "./intl-library.js";
 import { librarySupply, type SourceSupply, withUses } from "./realm-library-supply.js";
 import { TEMPORAL_LIBRARY } from "./temporal-library.js";
 import { MICROTASK_LIBRARY, PERFORMANCE_LIBRARY, TIME_ORIGIN_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
@@ -43,6 +43,12 @@ export const GLOBAL_LIBRARIES: readonly SourceSupply[] = [
   ...WEB_LIBRARY_PARTS,
 ];
 
+/** (#9858) The libraries of these names without code, for a program that has it already: none joins that program again. */
+export const heldLibraries = (names: readonly string[]): readonly SourceSupply[] =>
+  [...GLOBAL_LIBRARIES, INTL_LIBRARY]
+    .filter(({ library }) => names.includes(library.name))
+    .map(({ library }) => ({ library, kind: "source", text: "export {};\n" }));
+
 const globalsOf = (supplies: readonly SourceSupply[]): ReadonlySet<string> =>
   new Set(supplies.flatMap(({ library }) => library.globals));
 
@@ -55,7 +61,8 @@ export const LIBRARY_GLOBALS_BESIDE_PAGE = globalsOf(HOST_LIBRARIES);
 const defersWork = (supply: SourceSupply): boolean =>
   withUses(supply).some((used) => used === TIMER_LIBRARY || used === MICROTASK_LIBRARY);
 
+/** The globals that may leave the host something to run later. */
+export const DEFERRING_GLOBALS = globalsOf(GLOBAL_LIBRARIES.filter(defersWork));
+
 /** The source of a program that may leave its host something to run later names one of these. */
-export const RUNS_LATER = new RegExp(
-  `\\b(?:${[...GLOBAL_LIBRARIES.filter(defersWork).flatMap(({ library }) => library.globals), "waitAsync"].join("|")})\\b`,
-);
+export const RUNS_LATER = new RegExp(`\\b(?:${[...DEFERRING_GLOBALS, "waitAsync"].join("|")})\\b`);

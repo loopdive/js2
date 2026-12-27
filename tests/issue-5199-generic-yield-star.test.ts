@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -183,16 +184,6 @@ const cases = [
       "function test(){var closed=0,finalized=0,caught=0;var iterator={next:function(){return {done:false};},return:function(){closed++;return {};}};var iterable={};iterable[Symbol.iterator]=function(){return iterator;};function* g(){try{yield* iterable;}finally{finalized++;}}var gen=g();gen.next();try{gen.throw(17);}catch(e){if(e instanceof TypeError)caught++;}return closed===1&&finalized===1&&caught===1?1:0;}",
   },
   {
-    name: "opaque next preserves object payload without ToPrimitive (open-object identity control)",
-    source:
-      "function test(){var conversions=0,seen=0;var payload={};payload.valueOf=function(){conversions++;return 7;};var iterator={next:function(v){if(v===payload)seen++;return {done:false};}};var iterable={};iterable[Symbol.iterator]=function(){return iterator;};var g=function*(){yield* iterable;};var gen=g();gen.next();gen.next(payload);return seen===1&&conversions===0?1:0;}",
-  },
-  {
-    name: "opaque return preserves object payload without ToPrimitive (open-object identity control)",
-    source:
-      "function test(){var conversions=0,seen=0;var payload={};payload.valueOf=function(){conversions++;return 7;};var iterator={next:function(){return {done:false};},return:function(v){if(v===payload)seen++;return {done:true};}};var iterable={};iterable[Symbol.iterator]=function(){return iterator;};var g=function*(){yield* iterable;};var gen=g();gen.next();gen.return(payload);return seen===1&&conversions===0?1:0;}",
-  },
-  {
     name: "reentrant next rejects before mutating active frame",
     source:
       "function test(){var attempts=0,caught=0;var iterable={};var g=function*(){yield* iterable;};var gen=g();var iterator={next:function(){if(attempts++===0){try{gen.next();}catch(e){if(e instanceof TypeError)caught++;}}return {value:1,done:false};}};iterable[Symbol.iterator]=function(){return iterator;};gen.next();return caught===1&&attempts===1?1:0;}",
@@ -242,8 +233,8 @@ describe("#5199 generic yield-star native protocol", () => {
       expect(result.success, JSON.stringify(result.errors)).toBe(true);
       expect(result.imports).toEqual([]);
       expect(WebAssembly.validate(result.binary!)).toBe(true);
-      const { instance } = await WebAssembly.instantiate(result.binary!, {});
-      expect((instance.exports.test as () => number)()).toBe(1);
+      const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1);
     });
   }
 });

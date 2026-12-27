@@ -87,6 +87,12 @@ export function emitBinaryInstr<S>(instr: BinaryInstr, ctx: IrBodyLoweringContex
   ctx.emitter.emitBinary(instr.op, out);
 }
 
+/** Whether `definition` is the constant 0. An untyped literal is an f64 in the IR, also in `x | 0` (#3733). */
+const isZero = (definition: IrInstr | undefined): boolean =>
+  definition?.kind === "const" &&
+  (definition.value.kind === "i32" || definition.value.kind === "f64") &&
+  definition.value.value === 0;
+
 /**
  * A JS bitwise operator: ToInt32 of each operand, the i32 operation, and its result as an f64. An operand that is an
  * i32 already has gone through ToInt32, is a truth value or an i32 constant, and a result that a pass narrowed to i32
@@ -98,7 +104,7 @@ function emitWordOperation<S>(instr: BinaryInstr, word: WordOperation, ctx: IrBo
     emitValue,
     coerceToF64ForBitwise,
     tryTypeOf,
-    tryConstOf,
+    definitionOf,
     ensureJsBitwiseTmp,
     ensureJsBitwiseScratch,
     ensureJsBitwiseI64Scratch,
@@ -111,7 +117,7 @@ function emitWordOperation<S>(instr: BinaryInstr, word: WordOperation, ctx: IrBo
   if (lhsIsI32 && rhsIsI32) {
     emitValue(instr.rhs, out);
     emitter.emitI32Bitwise(word, out);
-  } else if ((word === "i32.or" || word === "i32.xor") && tryConstOf(instr.rhs) === 0) {
+  } else if ((word === "i32.or" || word === "i32.xor") && isZero(definitionOf(instr.rhs))) {
     // `x | 0` is how a program says ToInt32, and 0 changes no bit in `x ^ 0` either (#3733).
     if (!lhsIsI32) {
       coerceToF64ForBitwise(instr.lhs, out);

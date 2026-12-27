@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { WASI } from "node:wasi";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { compile as compileOrdinary } from "../src/index.js";
+
 import { compile } from "../src/test262/test262-prepared-entry.js";
 
 const BACKENDS = {
@@ -84,12 +84,6 @@ async function runOnPipe(module: WebAssembly.Module, most: number, errors: numbe
   return { taken, polls };
 }
 
-it("refuses the environment in the ordinary pipeline", async () => {
-  const { success, errors } = await compileOrdinary("export const a = 1;", { target: "linear", environment: "wasi" });
-  expect(success).toBe(false);
-  expect(errors.at(-1)?.message).toContain('environment: "wasi" needs the IR pipeline');
-});
-
 describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (backend) => {
   it("prints text of every UTF-8 length, more than one chunk of it, and a surrogate that is alone", async () => {
     const source = `
@@ -132,6 +126,12 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     const { thrown } = await run(module, ({ add }) => expect(add!(2, 3)).toBe(5));
     expect(thrown).toBeUndefined();
+  });
+
+  it("draws other random numbers in every run", async () => {
+    const module = await build("console.log(Math.random());", backend, "program.js");
+    const [first, second] = [await run(module), await run(module)];
+    expect(first.bytes.toString()).not.toBe(second.bytes.toString());
   });
 
   it("waits and reads the time of the host, and hands over the text before it waits", async () => {

@@ -15,6 +15,7 @@ import {
   isNumber,
   isSame,
   isScalar,
+  isType,
   ListObject,
   type Range,
   type Scalar,
@@ -23,7 +24,8 @@ import {
   type Value,
 } from "./values.js";
 
-const SPECIAL: Readonly<Record<ArithmeticOperator, string>> = {
+/** The method of a class for each operator, between the underscores. */
+export const SPECIAL: Readonly<Record<ArithmeticOperator, string>> = {
   "+": "add",
   "-": "sub",
   "*": "mul",
@@ -32,6 +34,11 @@ const SPECIAL: Readonly<Record<ArithmeticOperator, string>> = {
   "%": "mod",
   "**": "pow",
   "@": "matmul",
+  "|": "or",
+  "^": "xor",
+  "&": "and",
+  "<<": "lshift",
+  ">>": "rshift",
 };
 const COMPARISON: Readonly<Partial<Record<ComparisonOperator, readonly [string, string]>>> = {
   "==": ["__eq__", "__eq__"],
@@ -42,9 +49,47 @@ const COMPARISON: Readonly<Partial<Record<ComparisonOperator, readonly [string, 
   ">=": ["__ge__", "__le__"],
 };
 
+/** Of two truth values that only the run knows. */
+function truthsCombined(run: Evaluator, operator: ArithmeticOperator, left: Scalar, right: Scalar, at: Node): Value {
+  if (operator === "&")
+    return chosen(
+      run,
+      left,
+      () => right,
+      () => left,
+      at,
+    );
+  if (operator === "|")
+    return chosen(
+      run,
+      left,
+      () => left,
+      () => right,
+      at,
+    );
+  return compared(run.residual, "!=", left, right)!;
+}
+
 export function operated(run: Evaluator, operator: ArithmeticOperator, left: Value, right: Value, at: Node): Value {
+  if (
+    "|&^".includes(operator) &&
+    isScalar(left) &&
+    isScalar(right) &&
+    typeName(left) === "bool" &&
+    typeName(right) === "bool"
+  )
+    if (!isConstant(left) || !isConstant(right)) return truthsCombined(run, operator, left, right, at);
   const scalar = calculated(run.residual, operator, left, right, at);
   if (scalar) return scalar;
+  // `3 * "ab"` is `"ab" * 3`.
+  if (
+    operator === "*" &&
+    (left.kind === "int" || left.kind === "bool") &&
+    ["str", "tuple", "list"].includes(right.kind)
+  )
+    return operated(run, operator, right, left, at);
+  if (operator === "|" && (isType(left) || isType(right)))
+    return { kind: "annotation", name: "Union", union: [left, right] };
   if (operator === "+" && left.kind === "tuple" && right.kind === "tuple")
     return { ...left, items: [...left.items, ...right.items] };
   if (operator === "+" && left.kind === "list" && right.kind === "list")

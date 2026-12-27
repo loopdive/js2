@@ -29,7 +29,8 @@ const PLUMBING: ReadonlySet<PageRequest[0]> = new Set(["settle", "arguments", "a
 
 const isAllowed = ([operation, object, member]: PageRequest): boolean => {
   if (PLUMBING.has(operation)) return true;
-  if (operation !== "get" && operation !== "call") return false;
+  // A method by its prototype would reach what no name here says.
+  if ((operation !== "get" && operation !== "call") || typeof member !== "string") return false;
   return object === WINDOW ? member === "fetch" : OF_RESPONSE.has(member);
 };
 
@@ -54,8 +55,9 @@ export function pageFor(
       if (operation === "global") {
         if (!OWN_GLOBALS.has(member)) note({ what: member, granted: false });
       } else if (!isAllowed(request)) {
-        note({ what: `${operation} ${member}`, granted: false });
-        throw new TypeError(`${member} is not given to this package`);
+        const name = typeof member === "string" ? member : member.m;
+        note({ what: `${operation} ${name}`, granted: false });
+        throw new TypeError(`${name} is not given to this package`);
       }
     },
   };

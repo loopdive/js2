@@ -2,14 +2,26 @@
 /** Python's built-in functions and those of `math`. */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
+import { askAny, hasAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
-import { asFloat, compared, floatConstant, numberOf, rangeOf } from "./numbers.js";
+import { askFormats } from "./formats.js";
+import { asFloat, floatConstant, numberOf, rangeOf } from "./numbers.js";
+import {
+  comparedExactly,
+  floatOfInteger,
+  isInteger,
+  isNumber,
+  shortInteger,
+  sizeOfInteger,
+} from "./objects/integers.js";
 import { writeText } from "./runtime-calls.js";
 import { hasOwnText, reprOf, textOf } from "./texts.js";
 import type { Expression, NumberComparison } from "./syntax.js";
-import { F64, isNumeric } from "./types.js";
+import { F64, INTEGER, isNumeric, OBJECT } from "./types.js";
+import { adapted } from "./unions.js";
 
 type Args = readonly PythonValue[];
 type Builtin = (body: PythonBody, args: Args, at: Expression) => PythonValue;
@@ -28,53 +40,144 @@ const ofValue =
   (body, [value, ...more], at) =>
     value && !more.length ? call(body, value, at) : refuse(`${name} takes one value`, at);
 
+/** A function that gives a text. That of an object can have characters which a `str` of a known type cannot. */
+const ofShown = (name: string, call: typeof textOf): Builtin =>
+  ofValue(name, (body, value, at) =>
+    value.type === OBJECT
+      ? refuse(`${name} of an object is not supported`, at)
+      : { type: "str", id: call(body, value, at) },
+  );
+
+/** For a function that gives an `int`: that of a `float` or a text can be too large for a number where nothing has a type. */
+const ofShortNumber =
+  (call: Builtin): Builtin =>
+  (body, args, at) =>
+    body.objects && body.hasLongIntegers && (args[0]?.type === "float" || args[0]?.type === "str")
+      ? refuse("an integer of any length is not supported", at)
+      : call(body, args, at);
+
+/** `int` or `float`: `ofAny` in `any-code.ts` and `ofText` in the prelude do it for what is no number. */
+const converting =
+  (ofAny: string, ofText: string, ofNumber: Builtin): Builtin =>
+  (body, args, at) => {
+    const [value, more] = args;
+    if (value && !more && hasAny(value)) return askAny(body, ofAny, [value], at);
+    return value?.type === "str" && !more ? body.callPrelude(ofText, value) : ofNumber(body, args, at);
+  };
+
+/** `ofLong` does it for an integer of any length. */
+const ofInteger =
+  (ofLong: (body: PythonBody, value: PythonValue, at: Expression) => PythonValue, ofShort: Builtin): Builtin =>
+  (body, args, at) =>
+    args.length === 1 && isInteger(args[0]!) ? ofLong(body, args[0]!, at) : ofShort(body, args, at);
+
 /** The first of the arguments that no other one precedes in the order of `operator`. */
 const extreme =
   (name: string, operator: NumberComparison): Builtin =>
   (body, args, at) => {
-    if (args.length < 2 || args.some(({ type }) => type !== args[0]!.type || !isNumeric(type)))
+    const given = args.some(isInteger) ? args.map((arg) => adapted(body, arg, INTEGER)) : args;
+    if (given.length < 2 || given.some((value) => value.type !== given[0]!.type || !isNumber(value)))
       return refuse(`${name} takes two or more numbers of one type`, at);
-    return args.reduce((best, next) =>
+    return given.reduce((best, next) =>
       body.choose(
         best.type,
-        compared(body, operator, next, best).id,
+        comparedExactly(body, operator, next, best, at),
         () => next.id,
         () => best.id,
       ),
     );
   };
 
+/** A function of one `int`, which gives its text in the format `spec`. */
+const ofFormat = (name: string, spec: string): Builtin =>
+  ofValue(name, (body, value, at) =>
+    value.type === "int" || value.type === "bool"
+      ? askFormats(body, "format", [value, textConstant(body, spec)], at)
+      : refuse(`${name} takes an int`, at),
+  );
+
 const BUILTINS: Readonly<Record<string, Builtin>> = {
   len: ofValue("len", lengthOf),
-  str: ofValue("str", (body, value, at) => ({
-    type: "str",
-    id: textOf(body, value, at),
-  })),
-  repr: ofValue("repr", (body, value, at) => ({
-    type: "str",
-    id: reprOf(body, value, at),
-  })),
+  str: ofShown("str", textOf),
+  repr: ofShown("repr", reprOf),
   bool: ofValue("bool", (body, value) => ({
     type: "bool",
     id: truth(body, value),
   })),
-  float: ofNumber("float", asFloat),
-  int: ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
-  abs: ofNumber("abs", (body, value) => {
-    const id = body.builder.emitUnary("f64.abs", value.id, F64);
-    if (value.type === "float") return { type: "float", id };
-    const { min, max } = rangeOf(value);
-    return {
-      type: "int",
-      id,
-      range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
-    };
+  float: ofInteger(floatOfInteger, converting("_to_float", "_float_of_text", ofNumber("float", asFloat))),
+  int: ofInteger(
+    (_, value) => value,
+    ofShortNumber(
+      converting(
+        "_to_int",
+        "_int_of_text",
+        ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+      ),
+    ),
+  ),
+  ord: ofValue("ord", (body, value, at) =>
+    value.type === "str" ? body.callPrelude("_ord", value) : refuse("ord takes one character", at),
+  ),
+  chr: ofValue("chr", (body, given, at) => {
+    const value = shortInteger(body, given);
+    return value.type === "int" ? body.callPrelude("_chr", value) : refuse("chr takes one int", at);
   }),
+  abs: ofInteger(
+    sizeOfInteger,
+    ofNumber("abs", (body, value) => {
+      const id = body.builder.emitUnary("f64.abs", value.id, F64);
+      if (value.type === "float") return { type: "float", id };
+      const { min, max } = rangeOf(value);
+      return {
+        type: "int",
+        id,
+        range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
+      };
+    }),
+  ),
+  round: ofShortNumber((body, [value, places, ...more], at) => {
+    if (!value || more.length || !isNumeric(value.type) || (places && places.type !== "int"))
+      return refuse("round takes a number and an int", at);
+    return places ? askFormats(body, "round_to", [value, places], at) : askFormats(body, "round", [value], at);
+  }),
+  format: (body, [value, spec, ...more], at) =>
+    value && spec?.type === "str" && !more.length
+      ? askFormats(body, "format", [value, spec], at)
+      : refuse("format takes a value and a text", at),
+  bin: ofFormat("bin", "#b"),
+  oct: ofFormat("oct", "#o"),
+  hex: ofFormat("hex", "#x"),
   min: extreme("min", "<"),
   max: extreme("max", ">"),
 };
 
+/** A function of `math` that takes every number, as JavaScript's function of the name does. */
+const ofFloats =
+  (name: "atan" | "atan2" | "cos" | "sin" | "tan", count = 1): Builtin =>
+  (body, args, at) => {
+    if (args.length !== count || !args.every(({ type }) => isNumeric(type)))
+      return refuse(`math.${name} takes ${count === 1 ? "one number" : "two numbers"}`, at);
+    const numbers = args.map((value) => numberOf(body, value).id);
+    return { type: "float", id: body.builder.emitIntrinsic(`math.${name}`, numbers) };
+  };
+
+/** The same for one that takes no infinite angle: there it has no number to give, which Python reports. */
+const ofAngle =
+  (name: "cos" | "sin" | "tan"): Builtin =>
+  (body, args, at) => {
+    const { builder } = body;
+    const result = ofFloats(name)(body, args, at);
+    const size = builder.emitUnary("f64.abs", numberOf(body, args[0]!).id, F64);
+    body.failIf(builder.emitBinary("f64.eq", size, floatConstant(body, Infinity), irBool()), "_math_domain_error");
+    return result;
+  };
+
 const MATH: Readonly<Record<string, Builtin>> = {
+  sin: ofAngle("sin"),
+  cos: ofAngle("cos"),
+  tan: ofAngle("tan"),
+  atan: ofFloats("atan"),
+  atan2: ofFloats("atan2", 2),
   sqrt: ofNumber("math.sqrt", (body, value) => {
     const { builder } = body;
     body.failIf(builder.emitBinary("f64.lt", value.id, floatConstant(body, 0), irBool()), "_math_domain_error");
@@ -85,8 +188,16 @@ const MATH: Readonly<Record<string, Builtin>> = {
   ),
 };
 
+export interface LibraryModule {
+  readonly functions: Readonly<Record<string, Builtin>>;
+  /** Its variables, each a `float`. */
+  readonly constants: Readonly<Record<string, number>>;
+}
+
 /** The modules a program can import. */
-export const LIBRARY: Readonly<Record<string, Readonly<Record<string, Builtin>>>> = { math: MATH };
+export const LIBRARY: Readonly<Record<string, LibraryModule>> = {
+  math: { functions: MATH, constants: { pi: Math.PI, tau: 2 * Math.PI, e: Math.E, inf: Infinity, nan: NaN } },
+};
 
 export const builtin = (name: string): Builtin | undefined =>
   Object.hasOwn(BUILTINS, name) ? BUILTINS[name] : undefined;
@@ -94,12 +205,19 @@ export const builtin = (name: string): Builtin | undefined =>
 export function print(body: PythonBody, args: Args, keywords: ReadonlyMap<string, PythonValue>, at: Expression): void {
   const { builder } = body;
   for (const [name, { type }] of keywords)
-    if ((name !== "sep" && name !== "end") || type !== "str") refuse(`print with '${name}' is not supported`, at);
-  const separator = keywords.get("sep")?.id ?? builder.emitStringConst(" ");
-  const end = keywords.get("end")?.id ?? builder.emitStringConst("\n");
+    if ((name !== "sep" && name !== "end") || (type !== "str" && type !== OBJECT))
+      refuse(`print with '${name}' is not supported`, at);
+  const text = (name: string, standard: string): IrValueId => {
+    const value = keywords.get(name);
+    if (value && value.type !== OBJECT) return value.id;
+    const constant = textConstant(body, standard);
+    return value ? body.callPrelude("_str_or", value, constant).id : constant.id;
+  };
+  const separator = text("sep", " ");
+  const end = text("end", "\n");
   const parts = args.flatMap((value, index) => {
-    const text = (): IrValueId => textOf(body, value, at);
-    return index ? [() => separator, text] : [text];
+    const shown = (): IrValueId => textOf(body, value, at);
+    return index ? [() => separator, shown] : [shown];
   });
   parts.push(() => end);
   // Code of the program that makes a text can print or raise itself, behind what stands in front of the text.

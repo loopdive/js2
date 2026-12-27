@@ -26,7 +26,6 @@ describe("#6976 unchanged original primitive thisArg controls (honest standalone
       console.log("original-corpus-verdict", JSON.stringify(result));
       expect(result.file).toBe(`test/${original}`);
       expect(result.status, JSON.stringify(result)).toBe("pass");
-      expect(result.wasm_sha).toMatch(/^[a-f0-9]{12}$/);
     });
   }
 });

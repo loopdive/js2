@@ -2,6 +2,7 @@
 /** (#8920) What every environment needs to answer a finished closed program's questions with functions of the host. */
 import { commitDefinedFuncOrdinal, inLiveShiftRange, mintDefinedFunc } from "../../wasm/physical/function-handles.js";
 import { liveFunctionShifter } from "../../wasm/physical/live-function-shift.js";
+import type { HostStub } from "../../shared/contracts/host-stub.js";
 import type { FuncHandle, Instr, ValType } from "../../wasm/model/instructions.js";
 import { isDropped } from "../../wasm/physical/started-module.js";
 import type { FuncTypeDef, Import, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
@@ -43,7 +44,7 @@ export function signatureAt({ types }: Pick<PhysicalModuleStorage, "types">, ind
   return definition;
 }
 
-function addSignature({ types }: PhysicalModuleStorage, { params, results }: Signature): number {
+export function addSignature({ types }: PhysicalModuleStorage, { params, results }: Signature): number {
   types.push({ kind: "func", params: [...params], results: [...results] });
   return types.reduce((count, type) => count + (type.kind === "rec" ? type.types.length : 1), -1);
 }
@@ -127,6 +128,22 @@ export function replaceBody(
   code: Pick<WasmFunction, "locals" | "body">,
 ): void {
   if (position !== undefined) functions[position] = { ...functions[position]!, ...code };
+}
+
+/** Imports the host's functions into a module without imports, and makes each stub call its own. */
+export function connectHosts(module: PhysicalModuleStorage, stubs: readonly HostStub[]): void {
+  const places = stubs.map(({ name }) => position(module.functions, name)!);
+  const calls = stubs.map(({ host, from }, index): HostFunction => {
+    const { params, results } = signatureAt(module, module.functions[places[index]!]!.typeIdx);
+    return { module: from, name: host, params, results };
+  });
+  importHostFunctions(module, calls);
+  calls.forEach(({ params }, funcIdx) =>
+    replaceBody(module, places[funcIdx], {
+      locals: [],
+      body: [...params.map((_, index) => localGet(index)), { op: "call", funcIdx }],
+    }),
+  );
 }
 
 /** Where the one entry of that name is; undefined when there is none. */

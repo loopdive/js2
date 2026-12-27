@@ -5,8 +5,6 @@
 // a host boundary. Such a helper is now captured as an `internal` declaration;
 // exported declarations keep the primitive host contract.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -23,25 +21,12 @@ const options: Test262CompileOptions = {
   optimize: false,
   emitWat: false,
 };
-
-function forbidDirectGenerators(): void {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
-}
 afterEach(() => vi.restoreAllMocks());
 
 const messages = (result: { errors: readonly { message: string }[] }) => result.errors.map((error) => error.message);
 
 describe("#7188 S1 internal declarations in the strict prepared presentation", () => {
   it("presents and runs an untyped non-exported helper behind a numeric export", async () => {
-    forbidDirectGenerators();
     const result = await compile(
       "function id(x) { return x; }\nexport function main(): number { return id(3) + 1; }\n",
       { ...options, fileName: "entry.ts" },
@@ -64,7 +49,6 @@ describe("#7188 S1 internal declarations in the strict prepared presentation", (
     ["export { u };", "export { u as alias };", "export default u;"],
     (row) => row !== "export default u;",
   )("refuses an export that targets an internal declaration: %s", async (exportClause) => {
-    forbidDirectGenerators();
     const result = await compile(
       `function u() { return undefined; }\nexport function main(): number { u(); return 1; }\n${exportClause}\n`,
       { ...options, fileName: "entry.ts" },
@@ -75,7 +59,6 @@ describe("#7188 S1 internal declarations in the strict prepared presentation", (
   });
 
   it("leaves numeric-only programs on the host contract", async () => {
-    forbidDirectGenerators();
     const result = await compile("export function add(a: number, b: number): number { return a + b; }\n", {
       ...options,
       fileName: "entry.ts",

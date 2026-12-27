@@ -146,10 +146,6 @@ const afterUnseenCode = new WeakSet<ts.SourceFile>();
 export const markRunsAfterUnseenCode = (sourceFile: ts.SourceFile): void => void afterUnseenCode.add(sourceFile);
 export const runsAfterUnseenCode = (sourceFile: ts.SourceFile): boolean => afterUnseenCode.has(sourceFile);
 
-export function sourceWritesPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
-  return prototypeUse(sourceFile).writes.has(intrinsic);
-}
-
 export function sourceMayPatchPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
   return runsAfterUnseenCode(sourceFile) || prototypeUse(sourceFile).mayPatch.has(intrinsic);
 }
@@ -831,7 +827,9 @@ function outermost(node: ts.Expression): ts.Expression {
 }
 
 /** The member access whose object is `prototype` (through wrappers), if any. */
-function memberOn(prototype: ts.Expression): ts.PropertyAccessExpression | ts.ElementAccessExpression | undefined {
+export function memberOn(
+  prototype: ts.Expression,
+): ts.PropertyAccessExpression | ts.ElementAccessExpression | undefined {
   const object = outermost(prototype);
   const member = object.parent;
   return member &&

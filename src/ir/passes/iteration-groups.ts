@@ -5,82 +5,90 @@
  */
 import type { SlotFacts } from "../analysis/affine-index.js";
 import type { CountedLoop } from "../analysis/counted-loop.js";
+import { loopPassesFactsOf } from "../analysis/loop-passes.js";
 import { slotSsaOf } from "../analysis/slot-ssa.js";
-import { forEachInstr } from "../analysis/value-types.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import {
   asValueId,
-  flatMapArray,
-  mapArray,
-  mapNestedBuffers,
   type IrFunction,
   type IrInstr,
   type IrInstrForLoop,
   type IrType,
   type IrValueId,
 } from "../nodes.js";
-import { renameDirectOperands } from "./inline-small.js";
+import { insertInFront } from "../packed/edits.js";
+import { Kind } from "../packed/codes.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { onPacked, readingOf } from "../packed/reading.js";
+import { RenamedCopy } from "./renamed-copy.js";
 
 const I32: IrType = { kind: "val", val: { kind: "i32" } };
 
-/** Puts the loop that `groupOf` answers, if any, in front of each `for.loop`, outer loops first. */
-export function groupIterations(
+/**
+ * Puts a loop over groups in front of each `for.loop` for which `planOf` answers a plan, and which stands in no other
+ * such loop. All plans are made before `groupOf` builds the first group. `fresh` answers a value that nothing has yet.
+ */
+export function groupIterations<Plan>(
   fn: IrFunction,
-  groupOf: (loop: IrInstrForLoop, facts: SlotFacts, fresh: () => IrValueId) => IrInstrForLoop | undefined,
+  planOf: (loop: IrInstrForLoop, facts: SlotFacts) => Plan | undefined,
+  groupOf: (loop: IrInstrForLoop, plan: Plan, fresh: () => IrValueId, packed: PackedFunction) => IrInstrForLoop,
 ): IrFunction {
-  let hasLoop = false;
-  forEachInstr(fn, ({ kind }) => {
-    hasLoop ||= kind === "for.loop";
+  const plans = plansFor(fn, planOf);
+  if (plans.size === 0) return fn;
+  return onPacked(fn, (packed) => {
+    const fresh = (): IrValueId => asValueId(packed.newValue());
+    const groups = new Map<IrInstr, readonly IrInstr[]>();
+    for (const [loop, plan] of plans) groups.set(loop, [groupOf(loop, plan, fresh, packed)]);
+    insertInFront(packed, groups);
+    return true;
   });
-  const ssa = hasLoop ? slotSsaOf(fn) : undefined;
-  if (!ssa) return fn;
-  const facts: SlotFacts = { defs: definitionsOf(fn), ssa };
-  let valueCount = fn.valueCount;
-  const fresh = (): IrValueId => asValueId(valueCount++);
+}
 
-  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) => {
-      const group = instr.kind === "for.loop" ? groupOf(instr, facts, fresh) : undefined;
-      return group ? [group, instr] : mapNestedBuffers(instr, rewrite);
-    });
-  const blocks = mapArray(fn.blocks, (block) => {
-    const instrs = rewrite(block.instrs);
-    return instrs === block.instrs ? block : { ...block, instrs };
-  });
-  return blocks === fn.blocks ? fn : { ...fn, valueCount, blocks };
+/** What `planOf` answers, by loop. Outer loops are asked first, and what is inside of a loop with a plan is not. */
+function plansFor<Plan>(
+  fn: IrFunction,
+  planOf: (loop: IrInstrForLoop, facts: SlotFacts) => Plan | undefined,
+): ReadonlyMap<IrInstrForLoop, Plan> {
+  const plans = new Map<IrInstrForLoop, Plan>();
+  const packed = readingOf(fn);
+  if (!packed.inOrder().some((instr) => packed.operationOf(instr) === Kind["for.loop"])) return plans;
+  const ssa = slotSsaOf(fn);
+  if (!ssa) return plans;
+  const facts: SlotFacts = { defs: definitionsOf(fn), ssa, passes: loopPassesFactsOf(fn) };
+
+  const visit = (first: number): void => {
+    for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
+      const source = packed.sources[instr]!;
+      const plan = source.kind === "for.loop" ? planOf(source, facts) : undefined;
+      if (plan === undefined) packed.forEachBuffer(instr, visit);
+      else plans.set(source as IrInstrForLoop, plan);
+    }
+  };
+  for (let block = 0; block < packed.blockCount; block++) visit(packed.blockFirst[block]!);
+  return plans;
 }
 
 /** One iteration of a group, whose first one reads the counter as it is. */
-export class IterationCopy {
-  /** What each value of the old loop is in this iteration. */
-  readonly values = new Map<IrValueId, IrValueId>();
+export class IterationCopy extends RenamedCopy {
   readonly #offset: number;
 
   constructor(
     private readonly counter: CountedLoop,
     iteration: number,
-    private readonly fresh: () => IrValueId,
-    private readonly ownSlot: ReadonlyMap<number, number> = new Map(),
+    fresh: () => IrValueId,
+    ownSlot?: ReadonlyMap<number, number>,
   ) {
+    super(fresh, ownSlot);
     this.#offset = iteration * counter.step;
   }
 
-  /** `instr` as this iteration runs it. */
-  of(instr: IrInstr): IrInstr[] {
-    const nested = mapNestedBuffers(instr, (buffer) => buffer.flatMap((part) => this.of(part)));
-    let next = renameDirectOperands(nested, this.values);
-    if (next.kind === "slot.read" || next.kind === "slot.write")
-      next = { ...next, slotIndex: this.ownSlot.get(next.slotIndex) ?? next.slotIndex };
-    if (instr.result === null) return [next];
-    const result = this.fresh();
-    this.values.set(instr.result, result);
-    if (next.kind !== "slot.read" || next.slotIndex !== this.counter.slot || this.#offset === 0)
-      return [{ ...next, result }];
+  protected override defined(instr: IrInstr, result: IrValueId): IrInstr[] {
+    if (instr.kind !== "slot.read" || instr.slotIndex !== this.counter.slot || this.#offset === 0) return [instr];
     const lhs = this.fresh();
     const rhs = this.fresh();
     const { site } = instr;
     return [
-      { ...next, result: lhs },
+      { ...instr, result: lhs },
       { kind: "const", value: { kind: "i32", value: this.#offset }, result: rhs, resultType: I32, site },
       { kind: "binary", op: "i32.add", lhs, rhs, result, resultType: I32, site },
     ];

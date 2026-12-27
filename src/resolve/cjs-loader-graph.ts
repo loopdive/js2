@@ -19,6 +19,7 @@ import {
   evaluatedCommonJs,
   jsonLoader,
   loadedCommonJs,
+  PROCESS_IMPORT,
   type RequireUses,
   requiredSpecifiers,
 } from "../cjs-module-loader.js";
@@ -32,6 +33,7 @@ import type { ModuleResolver } from "../resolve.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
 import { leadingCode } from "./cjs-leading-code.js";
+import { isLeftOut } from "./browser-files.js";
 import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph } from "./keyed-project-graph.js";
 import { directExportNames, importSpecifier, parseModule } from "./module-specifiers.js";
@@ -45,6 +47,8 @@ const CYCLE = "cjs:cycle";
 const createdRequireOf = (specifier: string): string => `cjs:require:${specifier}`;
 
 const isJson = (filePath: string): boolean => filePath.endsWith(".json");
+
+const isPackageFile = (filePath: string): boolean => /[\\/]node_modules[\\/]/.test(filePath);
 
 function readText(filePath: string): string | undefined {
   try {
@@ -111,7 +115,14 @@ class CjsLoaderGraph {
     const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
     for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
       if (!isCommonJs || isJson(filePath)) continue;
-      const links = { linked, entryIsEsModule };
+      // Only a sole eager CommonJS file (possibly imported by an ES entry)
+      // can inspect an inherited property before another user file runs.
+      const freshModule =
+        inOrder.has(filePath) &&
+        this.visited.size === (filePath === entry ? 1 : 2) &&
+        (filePath === entry || (entryIsEsModule && this.visited.get(entry)!.loads[0]?.target === filePath)) &&
+        this.visited.get(filePath)!.loads.length === 0;
+      const links = { linked, entryIsEsModule, freshModule };
       const text = inOrder.has(filePath)
         ? evaluatedCommonJs(source, links)
         : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
@@ -187,16 +198,34 @@ class CjsLoaderGraph {
     else this.linkImports(filePath, file);
     this.open.delete(filePath);
     this.imports.set(filePath, file.imports);
-    const { createdRequire } = file;
-    this.files.set(filePath, createdRequire ? this.linkCreated(createdRequire, filePath, file) : file.source.text);
+    const { createdRequire, source } = file;
+    const text = createdRequire ? this.linkCreated(createdRequire, filePath, file) : source.text;
+    // A program's own ES modules import `process` themselves; `build` writes the CommonJS files.
+    const readsProcess = !file.isCommonJs && isPackageFile(filePath) && wrapperNames(source).readsProcess;
+    this.files.set(filePath, readsProcess ? `${text}\n${PROCESS_IMPORT}` : text);
     return file;
+  }
+
+  /** The file that `find` has for `specifier`, or the one that a package names in its place for a page. */
+  private resolve(specifier: string, filePath: string, find: (specifier: string) => string | null): string | null {
+    const { browserFiles } = this.resolver;
+    return browserFiles ? browserFiles.resolve(specifier, filePath, find) : find(specifier);
+  }
+
+  private resolveRequire(specifier: string, filePath: string): string | null {
+    return this.resolve(specifier, filePath, (from) => this.resolver.resolveRequire(from, filePath));
   }
 
   private linkImports(filePath: string, { source, imports, loads, requires }: LoadedFile): void {
     for (const specifier of importedSpecifiers(source)) {
-      const target = requires.has(specifier)
-        ? this.resolver.resolveRequireInModule(specifier, filePath)
-        : this.resolver.resolve(specifier, filePath, "esm-import");
+      // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
+      // A web project resolves its packages and browser replacements first.
+      if (!this.resolver.browserFiles && shippedModule(specifier, this.hasSystem) !== undefined) continue;
+      const target = this.resolve(specifier, filePath, (from) =>
+        requires.has(specifier)
+          ? this.resolver.resolveRequireInModule(from, filePath)
+          : this.resolver.resolve(from, filePath, "esm-import"),
+      );
       const module = target === null ? undefined : this.importTarget(target);
       if (module === undefined) continue;
       imports.set(specifier, module);
@@ -220,7 +249,7 @@ class CjsLoaderGraph {
   private requiredModules(uses: RequireUses, filePath: string): ReadonlyMap<string, string | null> {
     const modules = new Map<string, string | null>();
     for (const specifier of requiredSpecifiers(uses)) {
-      const target = this.resolver.resolveRequire(specifier, filePath);
+      const target = this.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target)) modules.set(specifier, target);
       else if (shippedModule(specifier, this.hasSystem) !== undefined) modules.set(specifier, null);
     }
@@ -271,7 +300,7 @@ class CjsLoaderGraph {
   }
 
   private read(filePath: string): ts.SourceFile | undefined {
-    const text = readText(filePath);
+    const text = isLeftOut(filePath) ? "" : readText(filePath);
     if (text === undefined || isPythonFile(filePath)) return undefined;
     if (isJson(filePath)) return parseModule(filePath, jsonLoader(text));
     return parseModule(filePath, this.resolver.foldEnvironment(text, this.otherNames));
@@ -293,7 +322,7 @@ class CjsLoaderGraph {
     const { names, reexports } = cjsExportNames(file.source);
     const all = new Set(names);
     for (const specifier of reexports) {
-      const target = this.resolver.resolveRequire(specifier, filePath);
+      const target = this.resolveRequire(specifier, filePath);
       if (target !== null) for (const name of this.exportNames(target, seen)) all.add(name);
     }
     return all;
