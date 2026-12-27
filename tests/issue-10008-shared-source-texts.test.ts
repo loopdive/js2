@@ -5,6 +5,7 @@ import { literalTexts } from "../src/backend/wasmgc/texts/literal-texts.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import type { FieldDef, GlobalDef } from "../src/wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../src/wasm/physical/module-reservations.js";
+import { packModule } from "../src/wasm/physical/packed-code.js";
 
 const integer = (value: number): Instr => ({ op: "i32.const", value });
 const read: Instr = { op: "global.get", index: 0 };
@@ -58,7 +59,7 @@ function fixture() {
     declaredFuncRefs: [],
     funcOrdinalToPosition: [],
   };
-  const stored = () => literalTexts(module, () => false).has(0);
+  const stored = () => literalTexts(packModule(module, false), () => false).has(0);
   return { module, pending, name, source, stored };
 }
 
