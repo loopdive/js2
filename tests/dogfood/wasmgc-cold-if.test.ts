@@ -427,7 +427,7 @@ it("abstains when the longest qualified context conflicts even if the shorter co
   expect(applyWasmBranchContexts(target.stripped, trainWasmBranchContexts(combined)).binary).toBe(target.stripped);
 });
 
-function externalLoaderFixture(axBodyCount = 1) {
+function externalLoaderFixture(axBodyCount = 1, standalone = false) {
   const mod = createEmptyModule();
   const i32 = { kind: "i32" } as const;
   const bit = { kind: "val", type: i32 } as const;
@@ -444,15 +444,23 @@ function externalLoaderFixture(axBodyCount = 1) {
     mod.exports.push({ name, desc: { kind: "func", index: mod.functions.length } });
     mod.functions.push({ name, typeIdx, body, locals: [], exported: true });
   }
-  add("__module_init", 0, []);
+  if (standalone) {
+    // A real, named trap before the counter sites must keep its function index.
+    add("trap", 0, [{ op: "unreachable" }]);
+  } else add("__module_init", 0, []);
   add("resetSource", 1, [n(0), save, n(0)]);
+  const funcIdx = mod.functions.length;
   add("appendSourceUnit", 2, [
     n(1),
     { op: "if", blockType: { kind: "empty" }, then: [length, n(1), { op: "i32.add" }, save] },
     n(0),
   ]);
+  if (standalone) {
+    mod.startFuncIdx = mod.functions.length;
+    add("init", 0, [n(1), { op: "call", funcIdx }, { op: "drop" }]);
+  }
   add("finishSource", 1, [length]);
-  add("parseSelf", 1, [
+  add(standalone ? "parseSource" : "parseSelf", 1, [
     length,
     n(88706),
     { op: "i32.eq" },
@@ -481,6 +489,18 @@ it("trains raw cold and optimized branch profiles from the pinned external input
   const branch = recordExternalAcornProfile(wasm, "branch");
   if (branch.schema !== "wasmgc-branch-hints-v1") throw Error("missing branch profile");
   expect(branch.functions.find(({ name }) => name === source.name)?.directions).toEqual([1]);
+  expect(applyWasmBranchProfile(wasm, branch).hints).toBe(1);
+});
+
+it("profiles the standalone benchmark with start counted only on the first parse per input", () => {
+  const wasm = externalLoaderFixture(1, true);
+  expect(() => recordIfEdges(wasm, [run, run])).toThrow("unexpected training initialization mode");
+  const cold = recordExternalAcornProfile(wasm, "cold");
+  if (cold.schema !== "wasmgc-cold-if-v1") throw Error("missing cold profile");
+  expect(cold.functions[0]?.sites[0]?.thenHits).toEqual([88707, 88706, 169491, 169490]);
+  const branch = recordExternalAcornProfile(wasm, "branch");
+  if (branch.schema !== "wasmgc-branch-hints-v1") throw Error("missing branch profile");
+  expect(branch.functions.map((f) => f.name)).toContain("trap");
   expect(applyWasmBranchProfile(wasm, branch).hints).toBe(1);
 });
 

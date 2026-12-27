@@ -29,9 +29,10 @@ function fingerprintOf(commandLine: string): string {
 /** Answers by question. A directory that cannot be read or written makes the build slower, not wrong and not a failure. */
 export function openCacheDirectory(cacheDir: string, kind: string, commandLine = fileURLToPath(import.meta.url)) {
   const directory = join(cacheDir, kind, fingerprintOf(commandLine));
-  const fileOf = (question: string) => join(directory, createHash("sha256").update(question).digest("hex"));
+  const fileOf = (question: string | Uint8Array) =>
+    join(directory, createHash("sha256").update(question).digest("hex"));
   return {
-    read(question: string): Buffer | undefined {
+    read(question: string | Uint8Array): Buffer | undefined {
       try {
         return readFileSync(fileOf(question));
       } catch {
@@ -39,7 +40,7 @@ export function openCacheDirectory(cacheDir: string, kind: string, commandLine =
       }
     },
     /** Readers see the whole answer or none. */
-    write(question: string, answer: string | Uint8Array): void {
+    write(question: string | Uint8Array, answer: string | Uint8Array): void {
       const file = fileOf(question);
       const unfinished = `${file}.${randomUUID()}`;
       try {

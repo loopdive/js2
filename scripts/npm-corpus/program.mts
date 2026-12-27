@@ -22,10 +22,13 @@ export const packageNames = (): string[] => [...ROWS.keys()];
 export const corpusVersion = (name: string): string =>
   JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).dependencies[name];
 
+/** The calls of `name`. */
+export const corpusCalls = (name: string): readonly string[] => ROWS.get(name)![2];
+
 /** The pinned version of `name` and how many calls its row has. */
 export const corpusFacts = (name: string): { version: string; total: number } => ({
   version: corpusVersion(name),
-  total: ROWS.get(name)![2].length,
+  total: corpusCalls(name).length,
 });
 
 /** What is wrong with the installed packages, if anything. */

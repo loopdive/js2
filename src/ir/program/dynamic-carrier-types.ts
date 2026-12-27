@@ -8,23 +8,26 @@
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { forEachInstrDeep, mapNestedBuffers, type IrFunction, type IrInstr } from "../core/nodes.js";
-import type { IrClosureSignature, IrType } from "../core/types.js";
+import { containsDynamic, type IrClosureSignature, type IrType } from "../core/types.js";
+import { Part } from "../packed/fixed-parts.js";
+import { readingOf } from "../packed/reading.js";
 import { CARRIER } from "./dynamic-value-chains.js";
 
-/** Walk the data structurally: IR constants may hold bigints, which JSON cannot. */
-function containsKind(value: unknown, matches: (kind: unknown) => boolean): boolean {
-  if (value === null || typeof value !== "object") return false;
-  return (
-    matches((value as { kind?: unknown }).kind) || Object.values(value).some((child) => containsKind(child, matches))
-  );
+/** Whether the dynamic value is named beside the instructions of `fn`, or one of them has one of `flags`. */
+function mentions(fn: IrFunction, flags: number): boolean {
+  const around = { ...fn, blocks: fn.blocks.map((block) => ({ ...block, instrs: undefined })) };
+  if (containsDynamic(around)) return true;
+  const packed = readingOf(fn);
+  let found = 0;
+  packed.forEachInstruction((instr) => (found |= packed.flagsOf(instr)));
+  return (found & flags) !== 0;
 }
 
-const isDynamicType = (kind: unknown): boolean => kind === "dynamic";
-export const containsDynamic = (value: unknown): boolean => containsKind(value, isDynamicType);
+export const functionNamesDynamic = (fn: IrFunction): boolean => mentions(fn, Part.namesDynamic);
 
 /** The JS dialect may appear in purely scalar bodies, for example when a direct call publishes its argument count. */
 export const mentionsDynamicDialect = (fn: IrFunction): boolean =>
-  containsKind(fn, (kind) => isDynamicType(kind) || (typeof kind === "string" && kind.startsWith("dyn.")));
+  mentions(fn, Part.namesDynamic | Part.isDynamicOperation);
 
 export function carrierOf(type: IrType): IrType {
   if (type.kind === "dynamic") return CARRIER;
@@ -45,7 +48,7 @@ function carrierSignature(signature: IrClosureSignature): IrClosureSignature {
 /** `instr` with its result type, and a closure allocation's signature and captures, in carrier form. */
 export function inCarrierForm(instr: IrInstr): IrInstr {
   const typed =
-    instr.kind === "closure.new" && containsDynamic(instr.signature)
+    instr.kind === "closure.new" && containsDynamic([instr.signature, instr.captureFieldTypes])
       ? {
           ...instr,
           signature: carrierSignature(instr.signature),

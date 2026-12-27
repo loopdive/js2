@@ -2,10 +2,10 @@
 /** The operations on numbers that the words of their operands decide, by what the operands can be (#8891). */
 import { numberComparisonOf, numberComparisonOperator } from "../../shared/contracts/number-comparisons.js";
 import type { IrBinop, IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
-import { I32_MAX } from "./counter-bounds.js";
 import {
   addRanges,
   int32Range,
+  isWordRange,
   multiplyRanges,
   safeRange,
   subtractRanges,
@@ -14,11 +14,21 @@ import {
 } from "./integer-range.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
-const ARITHMETIC_RANGES: ReadonlyMap<IrBinop, typeof addRanges> = new Map([
-  ["f64.add", addRanges],
-  ["f64.sub", subtractRanges],
-  ["f64.mul", multiplyRanges],
+/** How integers are computed that f64 holds: on their words, as i64, and what the ranges of the operands say. */
+interface Arithmetic {
+  readonly word: IrBinop;
+  readonly wide: IrBinop;
+  readonly rangeOf: typeof addRanges;
+}
+
+export const ARITHMETIC: ReadonlyMap<IrBinop, Arithmetic> = new Map<IrBinop, Arithmetic>([
+  ["f64.add", { word: "i32.add", wide: "i64.add", rangeOf: addRanges }],
+  ["f64.sub", { word: "i32.sub", wide: "i64.sub", rangeOf: subtractRanges }],
+  ["f64.mul", { word: "i32.mul", wide: "i64.mul", rangeOf: multiplyRanges }],
 ]);
+
+export const isArithmetic = (instr: IrInstr): instr is IrInstrBinary =>
+  instr.kind === "binary" && ARITHMETIC.has(instr.op);
 
 export class WordOperations {
   private readonly wordRanges = new Map<IrValueId, IntegerRange | undefined>();
@@ -40,7 +50,7 @@ export class WordOperations {
   private arithmeticRangeOf(value: IrValueId): IntegerRange | undefined {
     const def = this.ranges.defs.get(value);
     if (def?.kind !== "binary") return undefined;
-    const rangeOfTwo = ARITHMETIC_RANGES.get(def.op);
+    const rangeOfTwo = ARITHMETIC.get(def.op)?.rangeOf;
     const left = rangeOfTwo && this.wordRangeOf(def.lhs);
     const right = left && this.wordRangeOf(def.rhs);
     return right && rangeOfTwo!(left!, right);
@@ -48,20 +58,19 @@ export class WordOperations {
 
   /** The number is an int32, or it is a uint32: its word says which one. */
   isInWord(value: IrValueId): boolean {
-    const range = this.ranges.rangeOf(value);
-    return int32Range(range) !== undefined || uint32Range(range) !== undefined;
+    return isWordRange(this.ranges.rangeOf(value));
   }
 
   /**
-   * The constant by which an int32 is divided. The number keeps the fraction; where a user takes the word, i32.div_s
-   * computes it. f64 rounds the quotient of two int32 to the nearest of numbers far closer together than 1 / divisor, so
-   * it never reaches the next integer, and both drop the fraction towards zero.
+   * The positive int32 by which an int32 is divided. The number keeps the fraction; where a user takes the word,
+   * i32.div_s computes it. f64 rounds the quotient of two int32 to the nearest of numbers far closer together than
+   * 1 / divisor, so it never reaches the next integer, and both drop the fraction towards zero.
    */
-  divisorOf(number: IrValueId): number | undefined {
+  divisorOf(number: IrValueId): IrValueId | undefined {
     const def = this.ranges.defs.get(number);
     if (def?.kind !== "binary" || def.op !== "f64.div" || !int32Range(this.ranges.rangeOf(def.lhs))) return undefined;
-    const divisor = this.ranges.constantOf(def.rhs);
-    return divisor !== undefined && divisor >= 2 && divisor <= I32_MAX ? divisor : undefined;
+    const divisor = int32Range(this.ranges.rangeOf(def.rhs));
+    return divisor && divisor.min > 0 ? def.rhs : undefined;
   }
 
   /** The operator that compares the words of two numbers as `instr` compares the numbers. */
@@ -82,6 +91,8 @@ export class WordOperations {
     const isZero = bound?.kind === "const" && bound.value.kind === "f64" && bound.value.value === 0;
     return isZero && this.isInWord(magnitude.rand) ? magnitude.rand : undefined;
   }
+
+  readonly isTruthTest = (instr: IrInstr): boolean => instr.kind === "binary" && this.testedNumber(instr) !== undefined;
 }
 
 export const isMagnitude = (instr: IrInstr): instr is IrInstrUnary => instr.kind === "unary" && instr.op === "f64.abs";

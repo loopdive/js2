@@ -697,7 +697,7 @@ export const SUBJECTS: readonly Subject[] = [
       ["apply", "zoned.toString, instant, []", "TypeError"],
     ],
   },
-  // Temporal.Now. The clock differs between node and the Prepared path, where it stands still at 0 (#8154).
+  // Temporal.Now. The clock differs between node and the Prepared path, where it starts at 0 (#8154).
   {
     name: "clock",
     make: "{ start: Date.now(), holds(time) { return this.start <= time && time <= Date.now(); } }",

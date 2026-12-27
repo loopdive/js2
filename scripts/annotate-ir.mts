@@ -11,15 +11,15 @@ import { annotateProgramIr } from "../src/ir/text/annotate-program.ts";
 import { prepareProgram } from "./lib/prepare-program.mts";
 
 /** The final IR of `source`; throws the compiler's reason for a program it refuses. */
-export function finalIr(fileName: string, source: string) {
-  const result = loweringTrace.record(prepareProgram(fileName, source).prepare);
+export function finalIr(fileName: string, source: string, backend?: "wasmgc" | "linear") {
+  const result = loweringTrace.record(prepareProgram(fileName, source, { backend }).prepare);
   if (result.kind !== "prepared") throw new Error(`${fileName}: ${result.code}: ${result.detail}`);
   return result.program;
 }
 
 /** `source` with its IR. */
-export function annotateIr(fileName: string, source: string): string {
-  return annotateProgramIr(finalIr(fileName, source), source);
+export function annotateIr(fileName: string, source: string, backend?: "wasmgc" | "linear"): string {
+  return annotateProgramIr(finalIr(fileName, source, backend), source);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

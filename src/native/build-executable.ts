@@ -5,22 +5,26 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { moduleToLlvm } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
+import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
 
 /** The first release that reads LLVM text with pointers that have no type of their own. */
 const OLDEST_CLANG = 15;
 const NAMES = ["clang", "cc", ...Array.from({ length: 10 }, (_, i) => `clang-${OLDEST_CLANG + 9 - i}`)];
 
 /** A processor with one instruction for a product and a sum would round once where JavaScript rounds twice. */
-const FLAGS = ["-O3", "-w", "-ffp-contract=off"];
+const FLAGS = ["-w", "-ffp-contract=off"];
 /** Names the processor whose instructions a program may use. */
 const PROCESSOR_FLAG = process.arch === "x64" ? "-march" : "-mcpu";
 
-/** Leaves the names of functions out; Apple's linker has no such option. */
-const STRIP = process.platform === "darwin" ? [] : ["-s"];
+/**
+ * The mathematics library only where the program calls it, 0.3 MB of memory otherwise, and no names of functions.
+ * Apple's linker has neither option, and the library is part of the system there.
+ */
+export const LINK = process.platform === "darwin" ? ["-lm"] : ["-Wl,--as-needed", "-lm", "-s"];
 
 export class NativeBuildError extends Error {
   override readonly name = "NativeBuildError";
@@ -30,13 +34,28 @@ export interface NativeOptions {
   /** clang's name of the processor. Without it the program is made for the one it is built on. */
   readonly cpu?: string;
   readonly compiler?: string;
+  /** The folder of a release of wgpu-native, with `include` and `lib`, for a program that uses WebGPU. */
+  readonly webgpu?: string;
+}
+
+const WEBGPU_LIBRARY = `libwgpu_native.${process.platform === "darwin" ? "dylib" : "so"}`;
+
+/** What clang needs to join the graphics library. The program looks for it beside itself, then where it was built. */
+function webgpuFlags(folder: string): string[] {
+  const [include, lib] = [resolve(folder, "include"), resolve(folder, "lib")];
+  if (!existsSync(join(lib, WEBGPU_LIBRARY)) || !existsSync(include))
+    throw new NativeBuildError(
+      `${folder} does not hold include and lib/${WEBGPU_LIBRARY}: name the unpacked release of wgpu-native for this machine`,
+    );
+  const beside = process.platform === "darwin" ? "@executable_path" : "$ORIGIN";
+  return [`-I${include}`, `-L${lib}`, "-lwgpu_native", ...[beside, lib].map((path) => `-Wl,-rpath,${path}`)];
 }
 
 /** Writes the WASI command `binary`, which keeps its objects in linear memory, as a program for this machine. */
 export function buildExecutable(
   binary: Uint8Array,
   output: string,
-  { cpu = "native", compiler: wanted = process.env.CC?.trim() }: NativeOptions = {},
+  { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu }: NativeOptions = {},
 ): { compiler: string } {
   if (process.platform === "win32")
     throw new NativeBuildError("native programs can be built on Linux and macOS, not on Windows yet");
@@ -46,6 +65,8 @@ export function buildExecutable(
     );
   const compiler = findClang(wanted);
   const text = moduleToLlvm(binary);
+  if (webgpu === undefined && text.includes("@js2_webgpu("))
+    throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   // Beside the result, so that it appears there finished or not at all.
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
@@ -53,20 +74,23 @@ export function buildExecutable(
     const program = join(folder, "program.ll");
     const runtime = join(folder, "runtime.c");
     writeFileSync(program, text);
-    writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, MAIN_C].join("\n"));
-    const flags = [...FLAGS, `${PROCESSOR_FLAG}=${cpu}`];
-    const [command, ...own] = compiler.split(/\s+/);
-    const run = spawnSync(command!, [...own, ...flags, program, runtime, "-o", unfinished, "-lm", ...STRIP], {
-      encoding: "utf8",
-    });
-    if (run.error) throw new NativeBuildError(`cannot run ${compiler}: ${run.error.message}`);
-    if (run.status !== 0) throw new NativeBuildError(`${compiler} failed:\n${run.stderr.slice(0, 4000)}`);
+    writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, ...(webgpu ? [WEBGPU_RUNTIME_C] : []), MAIN_C].join("\n"));
+    const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu) : [])];
+    runClang(compiler, [...flags, program, runtime, "-o", unfinished, ...LINK], cpu);
     renameSync(unfinished, output);
   } finally {
     rmSync(folder, { recursive: true, force: true });
     rmSync(unfinished, { force: true });
   }
   return { compiler };
+}
+
+/** Runs `compiler` with the flags that give the numbers of JavaScript. */
+export function runClang(compiler: string, args: readonly string[], cpu = "native"): void {
+  const [command, ...own] = compiler.split(/\s+/);
+  const run = spawnSync(command!, [...own, ...FLAGS, `${PROCESSOR_FLAG}=${cpu}`, ...args], { encoding: "utf8" });
+  if (run.error) throw new NativeBuildError(`cannot run ${compiler}: ${run.error.message}`);
+  if (run.status !== 0) throw new NativeBuildError(`${compiler} failed:\n${run.stderr.slice(0, 4000)}`);
 }
 
 /** The major version of a clang; undefined for anything else, such as gcc. Apple's 14.0.3 is LLVM 15. */
@@ -80,7 +104,7 @@ function clangVersion(compiler: string): number | undefined {
   return major === 14 && (minor > 0 || patch >= 3) ? 15 : major - 1;
 }
 
-function findClang(wanted: string | undefined): string {
+export function findClang(wanted: string | undefined): string {
   const fits = (compiler: string): boolean => (clangVersion(compiler) ?? 0) >= OLDEST_CLANG;
   // CC often names gcc for other tools, which cannot read LLVM text.
   const chosen = [...(wanted ? [wanted] : []), ...NAMES].find(fits);

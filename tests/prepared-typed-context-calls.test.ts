@@ -163,23 +163,33 @@ function fixture() {
   return mod;
 }
 
-it("calls matching closure code with the original receiver and argument", () => {
-  for (const optimized of [false, true]) {
-    const mod = fixture();
-    if (optimized) specializeTypedContextCalls(mod, resources, 1, [2]);
-    // Count actual entries, including mismatched carriers that use the dispatcher.
-    mod.functions[0]!.body.unshift(
-      { op: "global.get", index: 1 },
-      n(1),
-      { op: "i32.add" },
-      { op: "global.set", index: 1 },
-    );
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
-    const probe = exports.probe as (kind: number) => number;
-    expect([0, 1, 2, 3, 4].map(probe)).toEqual([-35, -35, -1, -1, -2]);
-    expect((exports.calls as WebAssembly.Global).value).toBe(optimized ? 2 : 4);
-  }
-});
+it.each(["carrier and code", "code only"])(
+  "calls matching closure code with the original receiver and argument (%s)",
+  (guard) => {
+    for (const optimized of [false, true]) {
+      const mod = fixture();
+      if (guard === "code only") {
+        const body = mod.functions[0]!.body;
+        const branch = body.at(-1);
+        if (branch?.op !== "if" || !branch.else) throw new Error("Missing broad arm");
+        const broad = branch.else;
+        body.splice(11, 6, broad[2]!, broad[3]!, broad[5]!);
+      }
+      if (optimized) specializeTypedContextCalls(mod, resources, 1, [2]);
+      // Count actual entries, including mismatched carriers that use the dispatcher.
+      mod.functions[0]!.body.unshift(
+        { op: "global.get", index: 1 },
+        n(1),
+        { op: "i32.add" },
+        { op: "global.set", index: 1 },
+      );
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
+      const probe = exports.probe as (kind: number) => number;
+      expect([0, 1, 2, 3, 4].map(probe)).toEqual([-35, -35, -1, -1, -2]);
+      expect((exports.calls as WebAssembly.Global).value).toBe(optimized ? 2 : 4);
+    }
+  },
+);
 
 it("rejects observable dispatcher setup and an unproven builtin identity", () => {
   const mod = fixture();
@@ -203,7 +213,7 @@ it("rejects observable work after either leading dispatch arm", () => {
   }
 });
 
-function zeroFormalFixture() {
+function zeroFormalFixture(projected = false) {
   const mod = fixture();
   for (const index of [0, 1]) {
     const carrier = mod.types[index]!;
@@ -235,7 +245,7 @@ function zeroFormalFixture() {
   const dispatch = mod.functions[0]!;
   const first = dispatch.body.at(-1),
     second = first?.op === "if" && first.else?.at(-1);
-  if (!second || second.op !== "if") throw new Error("Missing dispatcher arm");
+  if (first?.op !== "if" || !second || second.op !== "if") throw new Error("Missing dispatcher arm");
   const intIf = (yes: NeutralInstr[], no: NeutralInstr[]): NeutralInstr => ({
     op: "if",
     blockType: { kind: "val", type: i32 },
@@ -266,6 +276,11 @@ function zeroFormalFixture() {
   ];
   dispatch.locals.push({ name: "zeroFormalCode", type: { kind: "ref_null", typeIdx: codeType } });
   second.else = [get(6), test(plain), get(7), test(codeType), { op: "i32.and" }, branch(slow, box(-1))];
+  if (projected) {
+    const firstTest = dispatch.body.slice(11);
+    dispatch.body.splice(11, firstTest.length, firstTest[2]!, firstTest[3]!, firstTest[5]!);
+    first.else = [second.else[2]!, second.else[3]!, second.else[5]!];
+  }
   const unread =
     mod.functions.push({ name: "unread", typeIdx: codeType, exported: false, locals: [], body: [get(1)] }) - 1;
   const reads =
@@ -307,9 +322,9 @@ function zeroFormalFixture() {
   return { mod, plain, slow };
 }
 
-it("skips packaging only for zero-formal allocations whose code does not observe the vector", () => {
+it.each([false, true])("skips packaging only for unread arguments (projected %s)", (projected) => {
   for (const optimized of [false, true]) {
-    const { mod, plain } = zeroFormalFixture();
+    const { mod, plain } = zeroFormalFixture(projected);
     if (optimized) specializeTypedContextCalls(mod, resources, 1, [2]);
     const allocations = new Set<number>();
     const choose = mod.functions[5]!.body[5];
@@ -333,21 +348,45 @@ it("skips packaging only for zero-formal allocations whose code does not observe
   }
 });
 
-it("keeps the generic dispatcher if the zero-formal arm contains observable work", () => {
-  const { mod, slow } = zeroFormalFixture();
+it.each([false, true])("keeps observable work in the zero-formal arm (projected %s)", (projected) => {
+  const { mod, slow } = zeroFormalFixture(projected);
   const types = mod.types.length;
   slow.unshift(n(1), { op: "global.set", index: 1 });
   specializeTypedContextCalls(mod, resources, 1, [2]);
   expect(mod.types).toHaveLength(types);
 });
 
-it("guards profiled direct calls by the live closure tag and keeps argument-observing targets generic", () => {
-  const { mod, plain } = zeroFormalFixture();
+it("keeps a projected dispatch generic when one signature has multiple allocation types", () => {
+  const { mod, plain } = zeroFormalFixture(true);
+  const other = mod.types.push({ ...mod.types[plain]! }) - 1;
+  const choose = mod.functions[5]!.body[5];
+  if (choose?.op !== "if") throw new Error("Missing allocation choice");
+  choose.then = [{ op: "function.value", function: 6 }, n(0), nil, { op: "record.new", type: other }];
+  const types = mod.types.length;
+  specializeTypedContextCalls(mod, resources, 1, [2]);
+  expect(mod.types).toHaveLength(types);
+});
+
+it.each(["guarded", "projected", "foreign"])("checks profiled call carriers and readers (%s)", (mode) => {
+  const { mod, plain } = zeroFormalFixture(mode !== "guarded");
+  const foreign = mode === "foreign";
+  const parent = mod.types[plain]!;
+  if (parent.kind !== "struct") throw new Error("Missing carrier");
+  const allocation = foreign
+    ? mod.types.push({
+        ...parent,
+        superTypeIdx: -1,
+        fields: [
+          { ...parent.fields[0]!, type: { kind: "ref", typeIdx: mod.functions[6]!.typeIdx } },
+          ...parent.fields.slice(1),
+        ],
+      }) - 1
+    : plain;
   const linked = {
     ...resources,
     targets: [
       { unitId: "takesArg", handle: 3, allocation: 0, self: 0, arity: 1 },
-      { unitId: "readsNone", handle: 6, allocation: plain, self: 0, arity: 0 },
+      { unitId: "readsNone", handle: 6, allocation, self: 0, arity: 0 },
       { unitId: "readsExtras", handle: 7, allocation: plain, self: 0, arity: 0 },
     ],
   };
@@ -389,7 +428,7 @@ it("guards profiled direct calls by the live closure tag and keeps argument-obse
     get(0),
     n(3),
     { op: "i32.eq" },
-    branch(allocate(3, 0, 1), allocate(6, plain, 0)),
+    branch(allocate(3, 0, 1), allocate(6, allocation, 0)),
   ]);
   const entrySites = guardedEntrySites(linked, profile);
   for (const fn of mod.functions) walkInstructionDag(fn.body, entrySites.inspect);
@@ -399,7 +438,7 @@ it("guards profiled direct calls by the live closure tag and keeps argument-obse
   walkInstructionDag(guarded.functions[2]!.body, (op) => {
     if (op.op === "call") direct.add(op.funcIdx);
   });
-  expect(direct).toEqual(new Set([1, 6, 3, 0]));
+  expect(direct).toEqual(new Set(foreign ? [1, 3, 0] : [1, 6, 3, 0]));
   guarded.functions[0]!.body.unshift(
     { op: "global.get", index: 1 },
     n(1),
@@ -408,8 +447,8 @@ it("guards profiled direct calls by the live closure tag and keeps argument-obse
   );
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(guarded)));
   const probe = exports.probe as (kind: number) => number;
-  expect([0, 1, 2, 3].map(probe)).toEqual([42, 7, -2, -35]);
-  expect((exports.calls as WebAssembly.Global).value).toBe(1);
+  expect([0, 1, 2, 3].map(probe)).toEqual([foreign ? -1 : 42, 7, -2, -35]);
+  expect((exports.calls as WebAssembly.Global).value).toBe(foreign ? 2 : 1);
 });
 
 it("loads a shared private tag once and sends an unexpected tag to the common fallback", () => {

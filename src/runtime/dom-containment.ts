@@ -39,11 +39,14 @@ function domGetter(sample: object, name: string): (object: object) => any {
 /** (#9168) The part of a page that is `root` and what is in there, shadow trees included. */
 export class DomSubtree {
   private readonly typeOf: (object: object) => number | undefined;
+  readonly isDocument: boolean;
   private readonly parentOf: (node: object) => object | null;
 
   constructor(private readonly root: object) {
     this.typeOf = domGetter(root, "nodeType");
     this.parentOf = domGetter(root, "parentNode");
+    // A Document can never be attached below another node.
+    this.isDocument = this.typeOf(root) === 9;
   }
 
   isNode(object: object): boolean {
@@ -56,19 +59,26 @@ export class DomSubtree {
 
   /** Whether `node` is in the part, or in a tree apart from the page, such as a new element. */
   holds(node: object): boolean {
-    const path = this.pathOf(node);
-    return path.includes(this.root) || path.at(-1) !== this.pathOf(this.root).at(-1);
+    if (this.isDocument) return true;
+    const top = this.boundary(node);
+    if (top === this.root) return true;
+    // Only a miss needs the tree above the mount. Either tree may have moved.
+    const above = this.parent(this.root);
+    return !above || top !== this.boundary(above);
   }
 
-  /** `node` and all it is in. */
-  private pathOf(node: object): object[] {
-    const path: object[] = [];
-    for (let at: object | null | undefined = node; at; ) {
-      path.push(at);
-      const isFragment: boolean = this.typeOf(at) === 11;
-      at = this.parentOf(at) ?? (isFragment ? (at as Partial<ShadowRoot>).host : null);
+  /** Stop at the supplied root, or at the top of the tree outside it. */
+  private boundary(node: object): object {
+    while (node !== this.root) {
+      const parent = this.parent(node);
+      if (!parent) break;
+      node = parent;
     }
-    return path;
+    return node;
+  }
+
+  private parent(node: object): object | null | undefined {
+    return this.parentOf(node) ?? (this.typeOf(node) === 11 ? (node as Partial<ShadowRoot>).host : null);
   }
 }
 

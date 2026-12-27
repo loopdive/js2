@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
+import { valuesIn } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -11,9 +11,7 @@ import { canonicalTypes } from "./canonical-gc-types.js";
 function referencedSignatures(mod: PhysicalModuleStorage<NeutralInstr>): Set<number> {
   const referenced = new Set<number>();
   const add = (index: number) => referenced.add(mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx);
-  const visited = new WeakSet<readonly NeutralInstr[]>();
-  const visit = (ops: NeutralInstr[]) =>
-    walkInstructionDag(ops, (op) => op.op === "function.value" && add(op.function), visited);
+  const visit = (ops: NeutralInstr[]) => valuesIn(ops).forEach(add);
   for (const fn of mod.functions) visit(fn.body);
   for (const global of mod.globals) visit(global.init);
   for (const element of mod.elements) element.funcIndices.forEach(add);

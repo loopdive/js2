@@ -160,34 +160,23 @@ var out = c.w;`,
   ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
+it(
+  "refuses a pattern parameter that is read in its TDZ at select",
+  async () =>
+    expect(
+      await refusal("class C { m(a = b + 1, { b }) { return a; } }\nnew C().m(1, {});", runnerOptions()),
+    ).toContain("has a parameter that reads a binding in its TDZ"),
+  SLOW,
+);
+
 it.each([
-  [
-    "a nested TDZ read",
-    "class C { m(a = b + 1, b) { return a; } }\nnew C().m(1, 2);",
-    "has a parameter that reads a binding in its TDZ",
-  ],
-  [
-    "a parameter closure reading a parameter the body writes",
-    "class C { m(a, f = () => a) { a = 2; return f(); } }\nnew C().m(1);",
-    "has a closure in its parameters that shares a written parameter",
-  ],
-  [
-    "a parameter closure writing a parameter",
-    "class C { m({ a }, { f = function () { a++; } } = {}) { f(); return a; } }\nnew C().m({ a: 1 });",
-    "has a closure in its parameters that shares a written parameter",
-  ],
-  [
-    "a parameter closure reading a parameter a body `var` initializes",
-    "class C { m(a, f = () => a) { var a = 2; return f() + a; } }\nnew C().m(1);",
-    "has a closure in its parameters that shares a written parameter",
-  ],
-  [
-    "a body function named as a defaulted parameter",
-    "class C { m(a = 1) { function a() {} return typeof a; } }\nnew C().m();",
-    "has a function declaration named as a parameter of a list that is not simple",
-  ],
+  ["a closure reading a parameter the body writes", "m(a, f = () => a) { a = 2; return f(); }", "1"],
+  ["a closure writing a parameter", "m({ a }, { f = function () { a++; } } = {}) { f(); return a; }", "{ a: 1 }"],
+  ["a closure reading a parameter a `var` is named as", "m(a, f = () => a) { var a = 2; return f() + a; }", "1"],
+  ["a body function named as a parameter", "m(a = 1, f = () => a) { function a() {} return typeof a + f(); }", ""],
 ])(
-  "refuses %s at select",
-  async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
+  "%s",
+  async (_label, method, argument) =>
+    agreesWithNode(`class C { ${method} }\nvar out = String(new C().m(${argument}));`, true, runnerOptions()),
   SLOW,
 );

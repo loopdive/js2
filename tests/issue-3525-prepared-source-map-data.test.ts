@@ -583,8 +583,10 @@ const DELAY_SOURCE = `export function delay(ms: number, value: number): Promise<
   });
 }`;
 type MapPick = Pick<TypedIrProgramInput, "inventory" | "ir" | "derivedUnits" | "startup" | "sourceMap">;
+/** The faults below are set in place; new function objects say so, as every pass does that changes a function (#9391). */
 function donorCheck(input: MapPick): void {
-  validation.assertPreparedSourceMap(input);
+  const functions = input.ir.functions.map((fn) => ({ ...fn }));
+  validation.assertPreparedSourceMap({ ...input, ir: { ...input.ir, functions } });
 }
 function donorFixture() {
   const original = sourceInput({ "./entry.ts": DELAY_SOURCE, "./peer.ts": DELAY_SOURCE });

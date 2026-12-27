@@ -22,12 +22,11 @@ function newPage(): HTMLElement {
 async function printed(result: CompileResult): Promise<string[]> {
   expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
   const lines: string[] = [];
-  const { exports, flushStdout } = await instantiateStandalone(result, {
+  const { exports } = await instantiateStandalone(result, {
     dateNow: () => Date.now(),
     onStdout: (line) => lines.push(line),
   });
   await (exports.main as () => unknown)();
-  flushStdout();
   return lines;
 }
 
@@ -100,14 +99,10 @@ it("stops a program's timers", async () => {
     onStdout: (line) => lines.push(line),
   });
   (program.exports.main as () => void)();
-  await vi.waitFor(() => {
-    program.flushStdout();
-    expect(lines.length).toBeGreaterThan(1);
-  });
+  await vi.waitFor(() => expect(lines.length).toBeGreaterThan(1));
   program.stop();
   const ticks = lines.length;
   await new Promise((resolve) => setTimeout(resolve, 50));
-  program.flushStdout();
   expect(lines.length).toBe(ticks);
 });
 

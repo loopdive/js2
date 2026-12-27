@@ -2,9 +2,8 @@
 //
 // #8843 — reading a tag subtag by subtag, and the sorted lists of its fields.
 import { isDigit, isLetter } from "../shared/ascii.js";
-import { rangeError, sliceText } from "../shared/intrinsics.js";
+import { append, positionOf, rangeError, sliceText } from "../shared/intrinsics.js";
 import { max } from "../shared/mathematical.js";
-import { append, positionOf } from "./intrinsics.js";
 
 /** A place in a text of subtags. */
 export interface SubtagCursor {

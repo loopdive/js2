@@ -73,6 +73,9 @@ export const OP = {
   i32_shr_s: 0x75,
   i32_shr_u: 0x76,
   i32_clz: 0x67,
+  i32_ctz: 0x68,
+  i32_popcnt: 0x69,
+  i32_rotl: 0x77,
   f64_eq: 0x61,
   f64_ne: 0x62,
   f64_lt: 0x63,
@@ -104,11 +107,16 @@ export const OP = {
   f32_ge: 0x60,
   f32_abs: 0x8b,
   f32_neg: 0x8c,
+  f32_ceil: 0x8d,
+  f32_floor: 0x8e,
+  f32_trunc: 0x8f,
+  f32_nearest: 0x90,
   f32_sqrt: 0x91,
   f32_add: 0x92,
   f32_sub: 0x93,
   f32_mul: 0x94,
   f32_div: 0x95,
+  f32_copysign: 0x98,
   f32_convert_i32_s: 0xb2,
   f32_convert_i32_u: 0xb3,
   f32_convert_i64_s: 0xb4,
@@ -131,6 +139,8 @@ export const OP = {
   // i64 arithmetic
   i64_clz: 0x79,
   i64_ctz: 0x7a,
+  i64_popcnt: 0x7b,
+  i64_rotl: 0x89,
   i64_add: 0x7c,
   i64_sub: 0x7d,
   i64_mul: 0x7e,
@@ -174,6 +184,7 @@ export const OP = {
   i64_trunc_sat_f64_u: 0x07,
   /** SIMD prefix byte — all SIMD instructions start with 0xFD */
   simd_prefix: 0xfd,
+  atomic_prefix: 0xfe,
 } as const;
 
 /**
@@ -445,6 +456,7 @@ export const GC = {
   ref_test_null: 0x15,
   ref_cast: 0x16,
   ref_cast_null: 0x17,
+  br_on_cast: 0x18,
   any_convert_extern: 0x1a,
   extern_convert_any: 0x1b,
   ref_i31: 0x1c,

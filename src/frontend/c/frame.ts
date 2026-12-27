@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Which variables of a function lie in memory, where a pointer can reach them, and where in its frame. */
 import { initializerOf } from "./initializers.js";
+import { STACK_ALIGNMENT } from "../addressed-module.js";
+import { alignedTo } from "../machine-code.js";
 import type { FunctionDefinition, Variable } from "./syntax.js";
 import { changedLocal, nodesOf } from "./syntax-walk.js";
-import { alignedTo, alignmentOf, type CType, isScalar, sizeOf } from "./types.js";
+import { alignmentOf, type CType, isScalar, sizeOf } from "./types.js";
 
-/** The stack pointer is a multiple of it. */
-const STACK_ALIGNMENT = 16;
 /** Each of the arguments of a function that takes any number of them has this many bytes. */
 export const ARGUMENT_SIZE = 8;
 

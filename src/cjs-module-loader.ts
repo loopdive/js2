@@ -5,16 +5,18 @@
 //
 //     import { __cjs_load as __cjs_dep0 } from "./x";
 //     var __cjs_module = null;
-//     function __cjs_body(module, exports) { …const x = __cjs_dep0();… }
+//     function ${COMMONJS_BODY}(module, exports) { …const x = __cjs_dep0();… }
 //     export function __cjs_load() { … }
 //
 // So a module runs when Node runs it, a cycle sees the exports so far, and importers get the final `module.exports`.
 // A file that ES modules evaluate at the right moment anyway needs no function of its own. The graph is built in
 // `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
 
-import { type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
+import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
+import { type RequireCall, type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
+import { isJsPropertyDeclarationTarget, isStoredInto } from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
-import { LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
+import { COMMONJS_BODY, LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
 import { ts } from "./ts-api.js";
 
@@ -33,7 +35,7 @@ export interface CommonJsLinks {
 }
 
 /** `base`, or a longer name that the file's text does not have. */
-function freshName(source: ts.SourceFile, base: string): string {
+export function freshName(source: ts.SourceFile, base: string): string {
   let name = base;
   while (source.text.includes(name)) name += "_";
   return name;
@@ -44,7 +46,7 @@ function freshName(source: ts.SourceFile, base: string): string {
  * Node does not give. No path lowers an `unsupportedCall`, so its function is one that aborts and that a build names
  * (`ir/control-flow/abort-bodies.ts`). The caller, not the message, says which file it was.
  */
-class Aborts {
+export class Aborts {
   readonly functions = new Map<string, string>();
 
   constructor(private readonly source: ts.SourceFile) {}
@@ -67,6 +69,9 @@ class Aborts {
   }
 }
 
+/** What a file does with its `require`. */
+export type RequireUses = Pick<WrapperNames, "requires" | "passesRequire" | "passedSpecifiers">;
+
 /** `require` for a name with no linked module: it fails as Node does where a module is missing. */
 const MISSING_MODULE = `const error = new Error("Cannot find module '" + id + "'");
   error.code = "MODULE_NOT_FOUND";
@@ -74,33 +79,39 @@ const MISSING_MODULE = `const error = new Error("Cannot find module '" + id + "'
 `;
 
 /**
- * The function `require` that is left in the file's text. One that is passed on can be called with any name: with a
- * linked one it loads the module, with one that has no module it fails, and with a name the graph never saw it aborts.
+ * The function `require` that is left in the file's text, under the name `name`. One that is passed on can be called
+ * with any name: with a linked one it loads the module, with one that has no module it fails, and with a name the graph
+ * never saw it aborts.
  */
-function requireFunction(names: WrapperNames, loaders: ReadonlyMap<string, string>, aborts: Aborts): string {
-  if (!names.keepsRequire && names.requires.every(({ specifier }) => loaders.has(specifier))) return "";
-  if (!names.passesRequire) return `function require(id) {\n  ${MISSING_MODULE}}\n`;
+export function requireFunction(
+  name: string,
+  uses: RequireUses,
+  loaders: ReadonlyMap<string, string>,
+  aborts: Aborts,
+): string {
+  if (!uses.passesRequire) return `function ${name}(id) {\n  ${MISSING_MODULE}}\n`;
   const isOneOf = (specifiers: readonly string[]) =>
     specifiers.map((specifier) => `id === ${JSON.stringify(specifier)}`).join(" || ");
   const loads = [...loaders].map(([specifier, loader]) => `  if (${isOneOf([specifier])}) return ${loader}();\n`);
-  const missing = [...requiredSpecifiers(names)].filter((specifier) => !loaders.has(specifier));
+  const missing = [...requiredSpecifiers(uses)].filter((specifier) => !loaders.has(specifier));
   const unseen = `  ${missing.length > 0 ? `if (!(${isOneOf(missing)})) ` : "return "}${aborts.call("require of a computed name")};\n`;
-  return `function require(id) {\n${loads.join("")}${unseen}${missing.length > 0 ? `  ${MISSING_MODULE}` : ""}}\n`;
+  return `function ${name}(id) {\n${loads.join("")}${unseen}${missing.length > 0 ? `  ${MISSING_MODULE}` : ""}}\n`;
 }
 
 /** Every specifier the file may require. */
-export function requiredSpecifiers({ requires, passesRequire, passedSpecifiers }: WrapperNames): ReadonlySet<string> {
+export function requiredSpecifiers({ requires, passesRequire, passedSpecifiers }: RequireUses): ReadonlySet<string> {
   return new Set([...requires.map(({ specifier }) => specifier), ...(passesRequire ? passedSpecifiers : [])]);
 }
 
-function applyEdits(text: string, edits: readonly TextEdit[]): string {
+/** The file's text with the edits. A `#!` line is a comment only at the start of a file, which it no longer is. */
+export function applyEdits(text: string, edits: readonly TextEdit[]): string {
   let result = "";
   let position = 0;
   for (const { start, end, text: inserted } of [...edits].sort((a, b) => a.start - b.start)) {
     result += text.slice(position, start) + inserted;
     position = end;
   }
-  return result + text.slice(position);
+  return (result + text.slice(position)).replace(/^#!/, "//");
 }
 
 /** The module's own `this`, which is its first `exports` object. */
@@ -114,41 +125,57 @@ function ownThisEdits(source: ts.SourceFile, name: string): TextEdit[] {
   return edits;
 }
 
-const replacement = (node: ts.Node, text: string): TextEdit => ({ start: node.getStart(), end: node.end, text });
+export const replacement = (node: ts.Node, text: string): TextEdit => ({ start: node.getStart(), end: node.end, text });
 
 /** `require("x")` as a call of the loader; further arguments are still evaluated. */
 function requireEdit(call: ts.CallExpression, loader: string): TextEdit {
   return call.arguments.length === 1 ? replacement(call, `${loader}()`) : replacement(call.expression, loader);
 }
 
+/**
+ * The calls of `requires` linked to the loaders of their modules, one with no module to the function `require`.
+ * `linked`: a specifier to the one under which the file imports its loader.
+ */
+export function linkRequireCalls(
+  source: ts.SourceFile,
+  requires: readonly RequireCall[],
+  linked: ReadonlyMap<string, string>,
+  require: string,
+) {
+  const dependency = freshName(source, "__cjs_dep");
+  const loaders = new Map([...linked.keys()].map((specifier, index) => [specifier, `${dependency}${index}`]));
+  const imports = [...linked].map(
+    ([specifier, from]) => `import { ${LOADER_EXPORT} as ${loaders.get(specifier)!} } from ${JSON.stringify(from)};\n`,
+  );
+  const edits = requires.map(({ specifier, call }) =>
+    loaders.has(specifier) ? requireEdit(call, loaders.get(specifier)!) : replacement(call.expression, require),
+  );
+  return { loaders, imports, edits };
+}
+
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
 function linkSource(source: ts.SourceFile, { linked, entryIsEsModule }: CommonJsLinks) {
   const names = wrapperNames(source);
   const aborts = new Aborts(source);
-  const dependency = freshName(source, "__cjs_dep");
-  const loaders = new Map([...linked].map((specifier, index) => [specifier, `${dependency}${index}`]));
+  const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require");
+  const { loaders, imports } = calls;
   const thisName = freshName(source, "__cjs_this");
   const thisEdits = ownThisEdits(source, thisName);
   const edits = [
     ...thisEdits,
-    ...names.requires.map(({ specifier, call }) =>
-      loaders.has(specifier) ? requireEdit(call, loaders.get(specifier)!) : replacement(call.expression, "require"),
-    ),
+    ...calls.edits,
     ...names.unsupported.map((use) => aborts.edit(use)),
     ...names.mainReads.map((read) =>
       replacement(read, entryIsEsModule ? "(void 0)" : aborts.call("require.main of a CommonJS entry")),
     ),
   ];
-  const imports = [...loaders].map(
-    ([specifier, loader]) => `import { ${LOADER_EXPORT} as ${loader} } from ${JSON.stringify(specifier)};\n`,
-  );
-  const requireText = requireFunction(names, loaders, aborts);
+  const leavesRequire = names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
+  const requireText = leavesRequire ? requireFunction("require", names, loaders, aborts) : "";
   // No target has the global: it is the default export of Node's module, as there (`node-library/shipped-modules.ts`).
   if (names.readsProcess) imports.push(`import process from "node:process";\n`);
   return {
     prelude: imports.join("") + [...aborts.functions.values()].join("") + requireText,
-    // A `#!` line is a comment only at the start of a file.
-    text: applyEdits(source.text, edits).replace(/^#!/, "//"),
+    text: applyEdits(source.text, edits),
     /** The name of the module's own `this`, where it is used. */
     thisName: thisEdits.length > 0 ? thisName : undefined,
     /** The members of the file's `module` object. */
@@ -188,14 +215,14 @@ export function loadedCommonJs(
       ? ""
       : `import { __cjs_link } from ${JSON.stringify(cycleSpecifier)};\n__cjs_link(__cjs_load);\n`;
   return `${prelude}${link}var __cjs_module = null;
-function __cjs_body(module, exports${bindsRequire ? ", require" : ""}${thisName ? `, ${thisName}` : ""}) {
+function ${COMMONJS_BODY}(module, exports${bindsRequire ? ", require" : ""}${thisName ? `, ${thisName}` : ""}) {
 ${text}
 }
 export function __cjs_load() {
   if (__cjs_module === null) {
     __cjs_module = ${module};
     try {
-      __cjs_body(__cjs_module, __cjs_module.exports${bindsRequire ? ", require" : ""}${thisName ? ", __cjs_module.exports" : ""});
+      ${COMMONJS_BODY}(__cjs_module, __cjs_module.exports${bindsRequire ? ", require" : ""}${thisName ? ", __cjs_module.exports" : ""});
     } catch (error) {
       __cjs_module = null;
       throw error;
@@ -284,4 +311,27 @@ export function __cjs_load() {
   return __cjs_exports;
 }
 `;
+}
+
+/** The names that only a file has at its top which js2 made of a CommonJS module. */
+const COMMONJS_MARKS = [DEFAULT_EXPORT, LOADER_EXPORT];
+
+/**
+ * (#9710) Whether `name` is the `module` or `exports` that js2 gives a CommonJS module, in a file that puts nothing else
+ * in it: an object in every run.
+ */
+export function isModuleObject(name: ts.Identifier, checker: ts.TypeChecker): boolean {
+  if (name.text !== "module" && name.text !== "exports") return false;
+  const declarations = checker
+    .getSymbolAtLocation(name)
+    ?.declarations?.filter((of) => !isJsPropertyDeclarationTarget(of));
+  const [declaration, second] = declarations ?? [];
+  const file = name.getSourceFile();
+  if (!declaration || second || isStoredInto(file, name.text, ts.getNameOfDeclaration(declaration))) return false;
+  const owner = declaration.parent;
+  if (ts.isFunctionDeclaration(owner)) return owner.name?.text === COMMONJS_BODY;
+  return (
+    owner.parent.parent === file &&
+    COMMONJS_MARKS.some((mark) => checker.resolveName(mark, file, ts.SymbolFlags.Value, false))
+  );
 }

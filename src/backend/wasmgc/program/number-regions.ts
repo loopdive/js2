@@ -5,6 +5,18 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { numericProjection, type NumericProjection } from "./number-projection.js";
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  codeRows,
+  LOCAL_READS,
+  localsWritten,
+  rowsOf,
+  seek,
+  sharedIn,
+  siteAt,
+} from "../../../wasm/physical/code-columns.js";
+
+/** What a box can take its Number from. */
+const NUMBERS = seek(["f64.const", "f64.convert_i32_s"]);
 
 interface Demand {
   flag?: number;
@@ -112,71 +124,21 @@ function refineI32(ranges: Ranges, condition: ReturnType<typeof i32Condition>, t
   return proof ? new Map(ranges).set(local, proof) : ranges;
 }
 
-/** Model the closed primitive guard used by ToNumber. The only bypassed
- * instructions are primitive tests on one local and a numeric unbox. The
- * fallback must contain no labels targeting an outer block, since it moves
- * under one additional if. Its calls and writes run in their original order. */
-function conversion(ops: NeutralInstr[], start: number, local: number, native: NumericProjection) {
-  let k = start,
-    count = 0,
-    number = false;
-  for (;;) {
-    const arg = ops[k],
-      test = ops[k + 1];
-    if (arg?.op !== "local.get" || arg.index !== local || !test || !native.isPrimitiveTest(test)) break;
-    if (count && ops[k + 2]?.op !== "i32.or") break;
-    number ||= native.isNumber(test);
-    k += count ? 3 : 2;
-    count++;
-  }
-  const op = ops[k];
-  if (
-    !number ||
-    count < 2 ||
-    op?.op !== "if" ||
-    op.blockType.kind !== "val" ||
-    op.blockType.type.kind !== "f64" ||
-    op.then.length !== 2 ||
-    op.then[0]?.op !== "local.get" ||
-    op.then[0].index !== local ||
-    !native.isUnbox(op.then[1]) ||
-    !op.else?.every((t) => t.op === "local.get" || t.op === "local.set" || t.op === "call")
-  )
-    return;
-  return { op, end: k };
-}
-
-/** A child shared by distinct parents has no unique dominating input.
- * Compute the writes for each physical body once, including nested branches. */
+/** What decides about the facts of a body. A child shared by distinct parents has no unique dominating input. */
 function localEffects(body: NeutralInstr[], native: NumericProjection) {
-  const writes = new WeakMap<NeutralInstr[], Set<number>>();
-  const shared = new WeakSet<NeutralInstr[]>();
   const tested = new Set<number>();
-  let boxesNumber = false;
-  function visit(ops: NeutralInstr[]): Set<number> {
-    const prior = writes.get(ops);
-    if (prior) {
-      shared.add(ops);
-      return prior;
-    }
-    const targets = new Set<number>();
-    writes.set(ops, targets);
-    for (let i = 0; i < ops.length; i++) {
-      const op = ops[i]!;
-      if (op.op === "local.get" && native.isNumber(ops[i + 1])) tested.add(op.index);
-      if ((op.op === "f64.const" || op.op === "f64.convert_i32_s") && native.isBox(ops[i + 1])) boxesNumber = true;
-      if (op.op === "local.set" || op.op === "local.tee") targets.add(op.index);
-      walkChildren(op, (child) => {
-        for (const index of visit(child)) targets.add(index);
-      });
-    }
-    return targets;
+  for (const row of rowsOf(body, LOCAL_READS)) {
+    const { ops, i } = siteAt(row);
+    if (native.isNumber(ops[i + 1])) tested.add(codeRows().operand[row]!);
   }
-  visit(body);
+  const boxesNumber = rowsOf(body, NUMBERS).some((row) => {
+    const { ops, i } = siteAt(row);
+    return native.isBox(ops[i + 1]);
+  });
   return {
     tested,
     boxesNumber,
-    shared,
+    shared: sharedIn(body),
     invalidate(op: NeutralInstr, facts: Facts, ranges: Ranges) {
       function forget(index: number) {
         facts.delete(index);
@@ -184,7 +146,7 @@ function localEffects(body: NeutralInstr[], native: NumericProjection) {
       }
       if (op.op === "local.set" || op.op === "local.tee") forget(op.index);
       walkChildren(op, (child) => {
-        for (const index of writes.get(child)!) forget(index);
+        for (const index of localsWritten(child)) forget(index);
       });
     },
   };
@@ -260,8 +222,9 @@ function specialize(
           i++;
           continue;
         }
-        const convert = conversion(ops, i, index, native);
-        if (convert) {
+        const convert = native.conversion(ops, i, index);
+        // A single test is the one below, whose answer later tests share.
+        if (convert && convert.tests > 1) {
           const { demand } = test(index);
           out.push({
             op: "if",
@@ -342,7 +305,7 @@ export function specializeNumberRegions<M extends PhysicalModuleStorage<NeutralI
   if (!native) return closed;
   const functions = closed.functions.map((fn, index) => {
     const type = native.signature(index);
-    return type ? specialize(fn, type.params.length, native) : fn;
+    return type && native.testsOrBoxes(fn.body) ? specialize(fn, type.params.length, native) : fn;
   });
   const projector = native.projector();
   if (projector !== undefined) onProject?.(projector);

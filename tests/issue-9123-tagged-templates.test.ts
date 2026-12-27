@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, expect, it } from "vitest";
-import { abortBodies, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 describe("#9123 tags of any form", () => {
   it.each([
@@ -36,10 +36,9 @@ describe("#9123 tags of any form", () => {
       `function f(g) { try { g\`x\`; } catch (e) { return e instanceof TypeError; } }
        var out = [f(), f(null), f({}), f(function () {})].join();`,
     ],
+    [
+      "a text of Function (#9742)",
+      `function id(s) { return s; } var f = new Function('t', 'return t\`x\`'), out = f(id)[0] + (f(id) === f(id));`,
+    ],
   ])("%s", { timeout: 120_000 }, (_name, source) => agreesWithNode(source, true, runnerOptions()));
-
-  it("is refused in a text that runs on demand, whose home would outlive it", { timeout: 120_000 }, async () => {
-    const source = "function id(s) { return s; } var f = new Function('t', 'return t`x`'); var out = String(f(id)[0]);";
-    expect((await abortBodies(source)).join()).toContain("tagged template in code run on demand");
-  });
 });

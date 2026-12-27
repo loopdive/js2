@@ -79,7 +79,7 @@ describe("#9469 a program with site caches", () => {
     api = program.api;
   }, 60_000);
 
-  // The memory grows by 16 MB at once, so it takes many rounds to see that something stays.
+  // The memory grows by 1 MB at once, so it takes some rounds to see that something stays.
   it.each<[string, number, (length: number) => unknown]>([
     ["same", 1500, () => undefined],
     ["local", 1500, (length) => length],

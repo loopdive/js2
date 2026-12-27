@@ -8,8 +8,8 @@ import {
   observePreparedFrontendJobResult,
 } from "./test262-prepared-request.mjs";
 import { requireTest262CompilerPath } from "./test262-compiler-path.mjs";
-import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 import { compiledSupplies, takesCompiledLibraries } from "./test262-realm-library.mjs";
+import { wholeRealmLibraries } from "./test262-whole-library.mjs";
 /**
  * Unified test262 worker — compiles AND executes a test in one process.
  * Uses child_process.fork for full memory isolation.
@@ -157,10 +157,19 @@ function buildOriginalHarnessSandbox(consoleProxy) {
 }
 
 requireTest262CompilerPath(process.env.TEST262_COMPILER_PATH);
-/** (#8759) From their text, or as `prewarm-test262-realm-library.mjs` compiled them. The run says which. */
+/** (#8759) The compiler has their text. A run may take them as `prewarm-test262-realm-library.mjs` compiled them. */
 const REALM_LIBRARIES = takesCompiledLibraries(process.env.TEST262_REALM_LIBRARY)
-  ? compiledSupplies(TEST262_REALM_LIBRARIES, compilerBundle.decodeLibrary)
-  : TEST262_REALM_LIBRARIES;
+  ? compiledSupplies(await wholeRealmLibraries(compilerBundle), compilerBundle.decodeLibrary)
+  : [];
+
+/** (#9668) The program of job `id` for linear memory, which the job behind it runs, and (#9904) the one behind that. */
+let compiledBeside;
+/** Undefined where that job has to compile its program itself. */
+function takeCompiledBeside({ compiledWith, keepsProgram }) {
+  const beside = compiledBeside;
+  if (!keepsProgram) compiledBeside = undefined;
+  return compiledWith !== undefined && beside?.id === compiledWith ? beside.result : undefined;
+}
 
 let incrementalCompiler = null;
 function createFreshCompiler() {
@@ -1014,6 +1023,7 @@ process.on("message", async (msg) => {
     if (preparedRequest) {
       for (const capability of [
         "instantiatePreparedArtifact",
+        "linearResult",
         "preparedRuntimeExecutionJobObservation",
         "requiredPreparedEmission",
         "requiredPreparedFrontendFailure",
@@ -1131,7 +1141,7 @@ process.on("message", async (msg) => {
   let result;
   try {
     preparedCompilationAttempted = true;
-    result = await doCompile(
+    result = takeCompiledBeside(msg) ?? await doCompile(
       source,
       msg.sourceMapUrl,
       target,
@@ -1149,8 +1159,11 @@ process.on("message", async (msg) => {
         ...preparedRequest,
         ...preparedJobOptions(msg, fixtureGraph),
         realmLibraries: REALM_LIBRARIES,
+        besideLinear: msg.besideLinear === true,
       },
     );
+    if (msg.besideLinear === true) compiledBeside = { id, result: compilerBundle.linearResult(result) };
+    if (msg.keepsProgram === true) compiledBeside = { id: msg.compiledWith, result };
     preparedResult = result;
     preparedCompilationSucceeded = !compileResultHasErrors(result);
     if (linkedHarness?.fellBack) noteLinkedFallback(linkedHarness.fallbackReason);
@@ -1502,7 +1515,7 @@ process.on("message", async (msg) => {
           id,
           process.pid,
         );
-        instance = preparedExecution.instance;
+        instance = msg.asNative ? { exports: compilerBundle.runObserved(result.binary) } : preparedExecution.instance;
       } else
         instance = await instantiateTest262Module(result.binary, importObj, {
           target,
@@ -1531,7 +1544,8 @@ process.on("message", async (msg) => {
       // Real Wasm compile/link failures stay as compile_error. A throw from
       // the module's start function — which surfaces as WebAssembly.Exception
       // or a plain Error — is a runtime throw, not a compile failure.
-      if (err instanceof WebAssembly.CompileError || err instanceof WebAssembly.LinkError) {
+      const isUnbuilt = err?.name === "NativeBuildError" || err?.name === "NativeUnsupportedError";
+      if (isUnbuilt || err instanceof WebAssembly.CompileError || err instanceof WebAssembly.LinkError) {
         sendOwnedResult({
           id,
           status: "compile_error",

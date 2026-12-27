@@ -3,13 +3,7 @@
 // #8150 — the realm's %RegExp% modelled whole, %RegExp.prototype% written through its guard, and a for-in over a
 // partially materialized prototype, through the Prepared standalone path.
 import { afterEach, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  preparedOptions,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -56,39 +50,22 @@ out += "," + keys.join("|");`),
 );
 
 it(
-  "%RegExp%'s legacy statics are known but unmodelled: a read aborts instead of missing",
-  async () => {
-    const match = `/(b)/.exec("abc");\n`;
-    await abortsAtRunTime(
-      `${match}var out = typeof RegExp.$1 + RegExp.input;`,
-      runnerOptions(),
-      undefined,
-      freshRealmOut,
-    );
-    await abortsAtRunTime(`${match}var k = "$1"; var out = "" + RegExp[k];`, runnerOptions(), undefined, freshRealmOut);
-    // A key the program spells holds its accessor: the property is there, as in node.
-    await inFreshRealm(`var out = "" + RegExp.hasOwnProperty("lastMatch") + RegExp.hasOwnProperty("$9");`);
-  },
+  "a key the program spells holds a legacy static of %RegExp%: the property is there, as in node",
+  () => inFreshRealm(`var out = "" + RegExp.hasOwnProperty("lastMatch") + RegExp.hasOwnProperty("$9");`),
   SLOW,
 );
 
 it(
-  "a RegExp's protocol is the realm's until a write changes %RegExp.prototype%, then replace and split abort",
+  "a RegExp's protocol is the realm's until a write changes %RegExp.prototype%, then replace and split read it",
   async () => {
     const before = `var out = "aXbX".replace(/X/g, "-") + "aXbX".split(/X/).length;`;
     await agreesWithNode(before);
-    await abortsAtRunTime(
+    // (#9774)
+    for (const changed of [
       `${before}\ndelete RegExp.prototype.global;\nout += "aXbX".replace(/X/g, "-");`,
-      runnerOptions(),
-      undefined,
-      freshRealmOut,
-    );
-    await abortsAtRunTime(
-      `Object.defineProperty(RegExp.prototype, "flags", { get: function () { return ""; } });\nvar out = "aXbX".split(/X/);`,
-      runnerOptions(),
-      undefined,
-      freshRealmOut,
-    );
+      `Object.defineProperty(RegExp.prototype, "flags", { get: function () { return ""; } });\nvar out = "aXbX".split(/X/) + "";`,
+    ])
+      await agreesWithNode(changed, true, runnerOptions(), freshRealmOut);
   },
   SLOW,
 );

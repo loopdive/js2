@@ -4,7 +4,7 @@ import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parse
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
-import { isLibrarySource, markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
+import { markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
 import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
@@ -39,11 +39,10 @@ import {
 } from "./compiler/ir-cutover-invocation.js";
 import { assertCodegenRegistrationsComplete } from "./codegen/shared.js";
 import { isFatalCodegenDiagnostic } from "./codegen/context/errors.js";
-import type { WasmModule } from "./ir/types.js";
+import { createEmptyModule, type WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
-  preparedBackendOptions,
   beginPreparedPresentationFinalization,
   completePreparedPresentationFinalization,
   preparedPresentationWitView,
@@ -56,8 +55,9 @@ import {
 } from "./compiler/ir-program-presentation.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
-import { emitOnLibrary, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
 import {
+  inLinearMemory,
   preparedPipelineArtifacts,
   preparedPresentationRequest,
   type PreparedPipelineInput,
@@ -107,8 +107,10 @@ import {
   verifyRuntimeRecGroupBinary,
   type RuntimeGroupFingerprint,
 } from "./emit/canonical-recgroup.js";
+import { HELPERS_SECTION } from "./shared/contracts/loop-helpers-abi.js";
 import { appendSourceMapUrl, generateSourceMap, sourceMapUrl } from "./emit/sourcemap.js";
 import { emitWat } from "./emit/wat.js";
+import { withCustomSection } from "./emit/wasm-sections.js";
 import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
 import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
 import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
@@ -116,12 +118,7 @@ import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { applySourcePreludes, applySourcePreludesToFiles } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import {
-  defersTopLevelInit,
-  preparedBackendTarget,
-  rejectRemovedOptions,
-  resolveCompileTargetProfile,
-} from "./target-profile.js";
+import { rejectRemovedOptions, resolveCompileTargetProfile } from "./target-profile.js";
 import { needsConsolePrelude } from "./compiler/console-prelude.js";
 import { lexScriptSource } from "./compiler/script-source.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
@@ -805,6 +802,14 @@ export async function applyOptimize(
     if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
     return result;
   }
+  if (result.regExpModule) {
+    const engine = await optimizeBinaryAsync(result.regExpModule, {
+      ...requested,
+      preserveNames: options.preserveDebugNames,
+    });
+    if (engine.optimized) result.regExpModule = engine.binary;
+    if (engine.warning) warn("RegExp module: " + engine.warning);
+  }
   const optResult = await optimizeBinaryAsync(result.binary, {
     ...requested,
     preserveNames: options.preserveDebugNames,
@@ -855,15 +860,16 @@ function buildCodegenOptions(
   },
 ): CodegenOptions {
   rejectRemovedOptions(options);
+  if (options.hideTime && !options.hostServices)
+    throw new Error("Compile option hideTime needs the IR path: leave out ir: false.");
+  if (options.besideLinear) throw new Error("Compile option besideLinear needs the IR path: leave out ir: false.");
   const targetProfile = resolveCompileTargetProfile(options);
-  if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone") {
+  if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone")
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
-  }
   if (options.standaloneGlobalThisImport !== undefined) {
     const { owns, get } = options.standaloneGlobalThisImport;
-    if ((owns !== undefined || get !== undefined) && (!owns || !get)) {
+    if ((owns !== undefined || get !== undefined) && (!owns || !get))
       throw new Error("standaloneGlobalThisImport.owns and get must be provided together and non-empty.");
-    }
     if (targetProfile.target !== "standalone") {
       throw new Error('Compile option standaloneGlobalThisImport requires target: "standalone".');
     }
@@ -1025,6 +1031,7 @@ export type PipelineOutputContext = Pick<
   "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent"
 > & {
   readonly codegenOptions: Pick<CodegenOptions, "link">;
+  readonly regExpSlots?: readonly number[];
   readonly preparedStartup?: Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>["startup"];
 };
 
@@ -1177,6 +1184,8 @@ function preparedPipelineRequest(
     } {
   const snapshot = { ...input, options: freezePreparedIrValue(input.options) as CompileOptions };
   const { options, entryAst, multiAst, errors } = snapshot;
+  const outputFailed = (result: CompileResult) =>
+    ({ kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(result) }) as const;
   const diagnostics = multiAst ?? {
     entryFile: entryAst.sourceFile,
     sourceFiles: [entryAst.sourceFile],
@@ -1186,25 +1195,20 @@ function preparedPipelineRequest(
   };
   const collectedDiagnosticStart = errors.length;
   if (collectMultiDiagnostics(diagnostics, options, errors)) {
-    const rejected = {
-      kind: "output-failed" as const,
-      errors,
-      artifacts: preparedPipelineArtifacts(failResult(errors)),
-    };
+    const rejected = outputFailed(failResult(errors));
     preparedFrontendBoundary.syntax(rejected, diagnostics, errors, collectedDiagnosticStart);
     return rejected;
   }
   const targetProfile = resolveCompileTargetProfile(options);
   const sourceFailure = validatePipelineSource(snapshot);
   if (sourceFailure) {
-    const rejected = { kind: "output-failed" as const, errors, artifacts: preparedPipelineArtifacts(sourceFailure) };
+    const rejected = outputFailed(sourceFailure);
     preparedFrontendBoundary.early(sourceFailure, rejected);
     return rejected;
   }
   // The single-source compiler's type gate, asked after the early pass so that a hard diagnostic which is also an
   // early error (TS1213, `class let {}`) keeps its certified early rejection.
-  if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
-    return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
+  if (!multiAst && singleSourceHasHardTypeErrors(entryAst)) return outputFailed(failResult(errors));
   const request = preparedPresentationRequest(snapshot, targetProfile, unlowerableBodies);
   return { kind: "request", request, targetProfile };
 }
@@ -1214,7 +1218,9 @@ export function compilePreparedLibrary(input: PreparedPipelineInput) {
   const prepared = preparedPipelineRequest(input, undefined);
   if (prepared.kind !== "request") return prepared;
   const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
-  return result.kind === "library" ? { kind: "library" as const, library: presentLibrary(result) } : result;
+  if (result.kind !== "library") return result;
+  const uses = { asksHost: input.options.hostServices === true, besideLinear: input.besideLinear === true };
+  return { kind: "library" as const, library: presentLibrary(result, uses) };
 }
 
 /**
@@ -1242,20 +1248,16 @@ export function runPreparedIrPipelinePresentation(
     ? { token: beginPreparedPresentationFinalization(prepared) }
     : undefined;
   const wit: PreparedWitFinalization | undefined = options.wit ? { presentation: prepared } : undefined;
-  const finalized = finalizePipelineModule(
-    { ...prepared.output, preparedStartup: prepared.startup },
-    finalization?.token.outputModule ?? prepared.emission.module,
-    undefined,
-    {
-      targetProfile,
-      emitWatOutput: options.emitWat !== false,
-      emitSourceMap: options.sourceMap === true,
-      relocatableObject: false,
-      library,
-    },
-    finalization,
-    wit,
-  );
+  const output = { ...prepared.output, preparedStartup: prepared.startup };
+  const emitted = finalization?.token.outputModule ?? prepared.emission.module;
+  const form = {
+    targetProfile,
+    emitWatOutput: options.emitWat !== false,
+    emitSourceMap: options.sourceMap === true,
+    relocatableObject: false,
+    library,
+  };
+  const finalized = finalizePipelineModule(output, emitted, undefined, form, finalization, wit);
   if (wit?.gaps) return { kind: "presentation-unsupported", gaps: wit.gaps };
   if (finalized.success && finalization && !finalization.receipt)
     throw new PreparedIrProgramInvariantError(
@@ -1264,12 +1266,15 @@ export function runPreparedIrPipelinePresentation(
     );
   const artifacts = preparedPipelineArtifacts(finalized);
   if (!finalized.success) return { kind: "output-failed", errors: finalized.errors, artifacts };
+  const linear = input.besideLinear && (!library || library.bodies) ? inLinearMemory(output, form) : undefined;
   return {
     kind: "artifacts",
     program: prepared.program,
     emission: prepared.emission,
     startup: prepared.startup,
     artifacts,
+    linearArtifacts:
+      linear && preparedPipelineArtifacts(finalizePipelineModule(linear.output, emitted, undefined, linear.form)),
     ...(finalization ? { finalization: finalization.receipt! } : {}),
   };
 }
@@ -1344,29 +1349,25 @@ function finalizePipelineModule(
     return fail(`Binary emit error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
   };
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
+  let regExpModule: Uint8Array | undefined;
   let encodingModule = mod;
   let startedWhileCompiling = false;
+  let emitOnLibrary: (() => Uint8Array) | undefined;
   try {
     if (input.preparedStartup)
-      ({ module: encodingModule, started: startedWhileCompiling } = lowerPreparedProgram(
-        mod,
-        targetProfile,
-        options,
-        relocatableObject,
-        library !== undefined,
-      ));
+      ({
+        module: encodingModule,
+        started: startedWhileCompiling,
+        emitOnLibrary,
+        regExpModule,
+      } = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library, input.regExpSlots));
+    else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
   } catch (e) {
     return emitFailed(e);
   }
 
-  // #4401/#6979 — The native semantic regime is the only ECMAScript
-  // implementation, so no WasmGC profile publishes a module that recovered a
-  // retired host-semantic import (or an unclassified one) after a native
-  // lowering declined. Value adapters, lifecycle hooks, explicit platform
-  // capabilities, selected accelerators and the named #5385 regime gaps remain
-  // valid imports; everything else classifies `unknown` and is rejected here,
-  // before binary/WAT/helper emission, so an unsupported construct is a compile
-  // diagnostic rather than a module that depends on a retired runtime path.
+  // #4401/#6979 Reject unclassified imports before emission so a declined
+  // native lowering cannot bring back a retired host-semantic dependency.
   const imports = buildImportManifest(encodingModule);
   const hostImportInventory = buildHostImportInventory(
     encodingModule,
@@ -1407,8 +1408,8 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let sourceMapJson: string | undefined;
   try {
-    if (library) {
-      binary = profilePhase("emit-binary", () => emitOnLibrary(encodingModule, library));
+    if (emitOnLibrary) {
+      binary = profilePhase("emit-binary", emitOnLibrary);
     } else if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
@@ -1418,6 +1419,10 @@ function finalizePipelineModule(
       binary = appendSourceMapUrl(emitResult.binary, sourceMapUrl(options));
     } else {
       binary = profilePhase("emit-binary", () => emitBinary(encodingModule));
+    }
+    const { loopHelpers } = encodingModule;
+    if (loopHelpers) {
+      binary = withCustomSection(binary, HELPERS_SECTION, emitBinary({ ...createEmptyModule(), ...loopHelpers }));
     }
   } catch (e) {
     return emitFailed(e);
@@ -1502,20 +1507,17 @@ function finalizePipelineModule(
   // Step 7: Generate the helper from the same frozen adapter plan returned to
   // API callers. The serialized helper therefore cannot silently recover the
   // low-level buildImports compatibility defaults.
-  const importsHelper = generateImportsHelper(adapterManifest);
+  const importsHelper = generateImportsHelper(adapterManifest, !!regExpModule);
 
-  // Step 8 (#4420, #6776): engine validation, ON unless `validate: false`.
-  // Wired HERE, at the one exit every driver funnels through (compileSourceSync
-  // / compileSource / compileMultiSource / compileFilesSource all return
-  // runPipeline's result), so no caller can be validated while another is not.
-  // Runs BEFORE the async wasm-opt pass, which validates its own output
-  // (#1941), so this gate answers for what CODEGEN produced. The binary is
-  // still returned on failure — a caller that just learned its module is
-  // invalid needs the bytes to dump or diff.
-  const emittedBinaryAccepted = gateEmittedModule(binary, options, errors, diagnosticAnchor);
+  // #4420, #6776 Validate every emitted binary before async optimization.
+  // Keep the bytes on failure for diagnostics.
+  const emittedBinaryAccepted =
+    gateEmittedModule(binary, options, errors, diagnosticAnchor) &&
+    (!regExpModule || gateEmittedModule(regExpModule, options, errors, diagnosticAnchor));
 
   return {
     binary,
+    ...(regExpModule && { regExpModule }),
     wat,
     dts,
     importsHelper,

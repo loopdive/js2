@@ -10,7 +10,7 @@ import { heldCollectionSizes, usesCollectionStorage } from "../resources/native-
 import { holdsDisposableStacks } from "../resources/native-realm-disposables.js";
 import { ITERATOR_PROTOTYPE_IDS } from "../resources/native-realm-iterators.js";
 import { usesPrivateElements } from "../resources/native-realm-private-elements.js";
-import { usesProxies } from "../resources/native-realm-proxies.js";
+import { linksProxies } from "../resources/native-realm-proxies.js";
 import { usesPromises } from "../resources/native-realm-promises.js";
 import type { heldCatalogRows } from "../../../ir/program/native-realm-requirements.js";
 import { heldWrapperKinds } from "../resources/native-realm-wrappers.js";
@@ -41,6 +41,7 @@ export function heldFamilies(
     holdsIterators: holds(...ITERATOR_PROTOTYPE_IDS),
     holdsPromises: usesPromises(features),
     holdsDisposables: holdsDisposableStacks(description.intrinsics),
+    linksProxies: linksProxies(features),
   };
   return {
     heldIds,
@@ -50,7 +51,6 @@ export function heldFamilies(
     ...subtypes,
     // Keep ordinary storage extensible only when the realm reserves an object subtype.
     extendsObject: Object.values(subtypes).includes(true),
-    holdsProxies: usesProxies(features),
     holdsPrivateElements: usesPrivateElements(features),
   };
 }

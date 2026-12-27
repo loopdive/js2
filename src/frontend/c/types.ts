@@ -2,6 +2,7 @@
 /** The types of C with the sizes of a machine whose addresses have 32 bits, as Clang has them for `wasm32`. */
 import type { MemoryAccess } from "../../ir/core/memory-access.js";
 import type { NumberKind } from "../../ir/core/machine-operators.js";
+import { alignedTo } from "../machine-code.js";
 
 export interface IntegerType {
   readonly kind: "integer";
@@ -133,8 +134,6 @@ export function alignmentOf(type: CType): number {
   if (type.kind === "array") return alignmentOf(type.of);
   return type.kind === "struct" ? type.alignment : (sizeOf(type) ?? 1);
 }
-
-export const alignedTo = (alignment: number, offset: number): number => Math.ceil(offset / alignment) * alignment;
 
 export const accessOf = (type: ScalarType): MemoryAccess => (type.kind === "pointer" ? "int32" : type.access);
 

@@ -6,7 +6,7 @@ import type ts from "typescript";
 import { AbortBodies } from "../../../src/ir/control-flow/abort-bodies.ts";
 import type { IrType } from "../../../src/ir/core/nodes.ts";
 import { runTimeTextEval } from "../../../src/ir/eval/eval-call-lowering.ts";
-import { loweringTrace } from "../../../src/ir/lowering/lowering-trace.ts";
+import { loweringTrace, type TypeObserver } from "../../../src/ir/lowering/lowering-trace.ts";
 import type { PreparedIrProgram } from "../../../src/ir/program/prepared-contracts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
 import { type CheckerView, prepareProgram } from "../prepare-program.mts";
@@ -81,11 +81,12 @@ export function observeTypes(fileName: string, text: string, view?: CheckerView)
   const unlowerableBodies = new AbortBodies();
   const { source, checker, prepare } = prepareProgram(fileName, text, { view, unlowerableBodies });
   const nodes = new Map<string, readonly [ts.Node, HeldType]>();
-  const result = loweringTrace.record(prepare, (node, type) => {
+  const observe: TypeObserver = (node, type) => {
     // The compiler's own library is lowered with the program: a position in it is none of the program's.
     if (api.getOriginalNode(node as ts.Node).getSourceFile() !== source) return;
     nodes.set(keyOf(node as ts.Node), [node as ts.Node, heldType(type)]);
-  });
+  };
+  const result = loweringTrace.record(prepare, { observe });
   if (result.kind !== "prepared") throw new Error(`${fileName}: ${result.code}: ${result.detail}`);
   const refused = new Map(
     unlowerableBodies

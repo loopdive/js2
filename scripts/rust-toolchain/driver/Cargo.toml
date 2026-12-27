@@ -1,0 +1,13 @@
+[package]
+name = "js2-rust-mir"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 WITH LLVM-exception"
+description = "rustc with its checks and MIR optimizer in place of LLVM: prints a program's monomorphic MIR for js2's IR"
+
+[dependencies]
+serde_json = "1"
+
+[package.metadata.rust-analyzer]
+rustc_private = true

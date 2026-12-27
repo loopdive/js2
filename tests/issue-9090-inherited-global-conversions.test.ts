@@ -68,8 +68,10 @@ with (Promise.resolve()) { out += constructor.name; } with (Object.create(null))
 it.each([
   `function f(g) { this["toString"] = g; } f(function () { return "mine"; }); var out = toString();`,
   `var g = globalThis; g.toString = function () { return "mine"; }; var out = toString();`,
-])("(#9254) a name the program puts on the global object is read from there: %s", (shadowed) =>
-  agreesWithNode(shadowed, true, runnerOptions()),
+])(
+  "(#9254) a name the program puts on the global object is read from there: %s",
+  (shadowed) => agreesWithNode(shadowed, true, runnerOptions()),
+  SLOW,
 );
 
 // `agreesWithNode` runs node's side as a function body, where a `var` makes no property.

@@ -126,7 +126,8 @@ function stepsOf(body: readonly Instr[]): number {
 }
 
 /** Whether `LiveCode` took the function's code, because nothing calls it once the start is done. */
-export const isDropped = ({ body }: WasmFunction): boolean => body.length === 1 && body[0]!.op === "unreachable";
+export const isDropped = ({ body }: Pick<WasmFunction<{ readonly op: string }>, "body">): boolean =>
+  body.length === 1 && body[0]!.op === "unreachable";
 
 /** The functions that can still run, found from the ones that something outside the code names. */
 export class LiveCode {

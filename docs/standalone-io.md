@@ -1,13 +1,14 @@
 # Standalone I/O (STDIN / STDOUT / STDERR)
 
-When you compile with `--target wasi` (or `--standalone` with WASI imports),
+When you compile with `--target wasi`,
 the output is a pure-Wasm module with no JavaScript host. It talks to the
 outside world through WASI Preview 1 file descriptors. This page shows the
 idiomatic patterns for reading STDIN and writing STDOUT/STDERR, plus the command
 to run the result.
 
 All examples assume a WASI-capable runtime (Wasmtime 44+; from 47 on the `-W` flags are not needed).
-For other engines and known gaps see [Running compiled programs outside Node](running-outside-node.md). Compile with:
+For other engines and known gaps see [Running compiled programs outside Node](running-outside-node.md). For code you do not trust see
+[Running code you do not trust](untrusted-code.md). Compile with:
 
 ```bash
 js2wasm program.ts --target wasi -O2
@@ -106,8 +107,8 @@ file contents
 
 ## `process` and `node:fs`
 
-The IR path, the default, has these members. A program that names another one is refused with
-its name.
+The IR path, the default, has these members itself. A program that takes more of `node:fs`, or
+`node:fs/promises`, gets [Node's own `fs`](#nodes-own-fs); one that names another member of `process` is refused with its name.
 
 | Module    | Members                                                                                                                      |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -125,6 +126,13 @@ its name.
   `end` and `close`. `stdout` and `stderr` have `write` and `fd`. There is no `pipe`.
 - A `process.nextTick` callback runs among the promise jobs, in the order they were made.
 - `stdout.write` and `stderr.write` are done when they return.
+
+### Node's own `fs`
+
+Only with `--target wasi`. `import { readdirSync } from "node:fs"` compiles Node's original source, with WASI below it: files,
+directories, links, streams, callbacks and promises. The program is larger and takes longer to compile than
+one with the members above alone. The host has to grant the directories. Missing are what WASI lacks: `watch`, and the
+owner and mode of a file.
 
 ## Running the output across runtimes
 
@@ -157,13 +165,13 @@ and answers as the module does. How fast it is:
 
 ### The `node:fs` host variant (`--link node:fs`)
 
-If you compiled a `node:fs` host module instead of a pure WASI command (i.e. the
-source uses `readSync`/`writeSync` from `node:fs`), there are two ways to run it:
+For `readSync` and `writeSync`, choose how the host supplies I/O.
+The separate provider option requires the direct compiler.
 
 - **`--target wasi` alone** (no `--link`): the `node:fs` calls are lowered
   **inline** to WASI `fd_read`/`fd_write`, so the module is a self-contained WASI
   command — run it under any runtime in the table above.
-- **`--link node:fs`**: the module instead _imports_ a stable `node:fs`
+- **`--no-ir --target wasi --link node:fs`**: the module instead _imports_ a stable `node:fs`
   interface and must be linked against a provider before it runs — the
   [`node-fs.wat`](../examples/native-messaging/node-fs.wat) adapter (maps
   `node:fs` → WASI `fd_read`/`fd_write`), a native WASI host, or the real

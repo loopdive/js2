@@ -167,6 +167,10 @@ Promise.resolve(heir).then(null, function (e) { print("no promise " + (e instanc
 Promise.resolve(5).then(Object.create(new Proxy(function () {}, {}))).then(function (v) { print("no callback " + v); });`);
 }, 180000);
 
-it("stops by name where it becomes a string", async () => {
-  await abortsAtRunTime("String(Object.create(new Proxy({}, {})));", runnerOptions(), "call of a Proxy");
+it("becomes a string as an ordinary object does", async () => {
+  await printsAsNode(`
+print(String(Object.create(new Proxy({}, {}))));
+print(String(Object.create(new Proxy({ toString: function () { return "own " + this.a; }, a: 1 }, {}))));
+function local() { var child = Object.create(new Proxy({}, { get: function (t, k) { return k === Symbol.toStringTag ? "Tag" : t[k]; } })); return "" + child; }
+print(local());`);
 }, 180000);

@@ -66,6 +66,10 @@ const ORDINARY_SLOT_SUBTYPES = {
     name: "$DerivedConstructorBag",
     slot: { name: "[[Prototype]]", type: { kind: "externref" }, mutable: false },
   },
+  "proxy-link": {
+    name: "$ProxyLink",
+    slot: { name: "[[LinkedProxy]]", type: { kind: "eqref" }, mutable: false },
+  },
   date: {
     name: "$RealmDate",
     slot: { name: "[[DateValue]]", type: { kind: "i64" }, mutable: true },

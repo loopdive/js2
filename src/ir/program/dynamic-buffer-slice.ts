@@ -54,3 +54,26 @@ export function bufferSlice(
   };
   return requireReceiverBrand(b, call, brand, name, "slice", slice, result);
 }
+
+/** (#9725) `sliceToImmutable(start, end)` of the call's receiver, which asks no species: an immutable buffer. */
+export function immutableSlice(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const { instr, receiver, args } = call;
+  const slice = (r: IrValueId): IrInstr[] => {
+    const length = b.fresh();
+    const { instrs, from, count, to } = relativeRange(b, instr, args[0], args[1], length);
+    return [
+      realmCall("js.object.buffer-slice-length", [receiver], length),
+      ...instrs,
+      realmCall("js.object.buffer-slice-immutable", [receiver, from, count, to], r),
+    ];
+  };
+  return requireReceiverBrand(
+    b,
+    call,
+    BYTE_BUFFERS.ArrayBuffer.brand,
+    "ArrayBuffer",
+    "sliceToImmutable",
+    slice,
+    result,
+  );
+}

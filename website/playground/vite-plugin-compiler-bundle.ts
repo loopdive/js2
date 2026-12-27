@@ -29,7 +29,13 @@ const STUBS: Readonly<Record<string, string>> = {
 };
 
 // Imports from src/ that should be redirected to the pre-built bundle.
-const REDIRECTED_SOURCES = new Set(["../../src/index.js", "../../src/optimize.js", "../../src/runtime.js"]);
+const REDIRECTED_SOURCES = new Set([
+  "../../src/index.js",
+  "../../src/optimize.js",
+  "../../src/runtime.js",
+  "../../src/runtime/console-output.js",
+  "../../src/compiler/python-modules.js",
+]);
 
 /** The values that the playground's files import from the compiler. */
 export function playgroundImports(): string[] {

@@ -5,6 +5,7 @@ import type { Side } from "../analysis/number-homes.js";
 import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import type { IrConst, IrInstr, IrInstrIntrinsic, IrValueId } from "../core/nodes.js";
 import { irVal, type IrType } from "../core/types.js";
+import { intrinsicOf } from "./new-values.js";
 
 export const [F64, CARRIER] = [irVal({ kind: "f64" }), irVal({ kind: "externref" })];
 /** What the number test answers. */
@@ -37,10 +38,9 @@ export class PartsCode {
     return [[{ kind: "const", value, result, resultType, site }], result];
   }
 
-  intrinsic(id: IrInstrIntrinsic["id"], arg: IrValueId, { site }: Where): Arm {
+  intrinsic(id: IrInstrIntrinsic["id"], arg: IrValueId, where: Where): Arm {
     const result = this.fresh();
-    const { version, result: resultType } = INTRINSIC_DEFINITIONS[id].signature;
-    return [[{ kind: "intrinsic", id, version, args: [arg], result, resultType, site }], result];
+    return [[intrinsicOf(id, arg, result, where)], result];
   }
 
   /** `number` where `cond` leads to `side`, else `other`, into the result of `into`. */

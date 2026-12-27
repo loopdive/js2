@@ -16,7 +16,7 @@
   {
     "name": "Engine",
     "path": "fib",
-    "value": 14792117,
+    "value": 14792116,
     "label": "14.8 MB",
     "jsUs": 98
   },
@@ -37,7 +37,7 @@
   {
     "name": "Engine",
     "path": "fib-recursive",
-    "value": 14794862,
+    "value": 14794798,
     "label": "14.8 MB",
     "jsUs": 86
   },
@@ -58,7 +58,7 @@
   {
     "name": "Engine",
     "path": "array-sum",
-    "value": 14793960,
+    "value": 14794016,
     "label": "14.8 MB",
     "jsUs": 143
   },
@@ -79,7 +79,7 @@
   {
     "name": "Engine",
     "path": "string-hash",
-    "value": 14797576,
+    "value": 14797547,
     "label": "14.8 MB",
     "jsUs": 238
   }

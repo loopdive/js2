@@ -23,13 +23,14 @@
  */
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
 
 export function staticPrivateThisCallClassName(
   expr: ts.CallExpression,
   expectedClassName?: string | null,
 ): string | undefined {
   const callee = expr.expression;
-  if (!ts.isPropertyAccessExpression(callee) || !ts.isPrivateIdentifier(callee.name)) return undefined;
+  if (!isPrivateAccess(callee)) return undefined;
   if (callee.expression.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
   let cursor: ts.Node | undefined = expr.parent;
   while (cursor && !ts.isFunctionLike(cursor) && !ts.isClassStaticBlockDeclaration(cursor)) cursor = cursor.parent;

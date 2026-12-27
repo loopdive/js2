@@ -7,7 +7,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
   abortBodies,
-  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
   preparedOptions,

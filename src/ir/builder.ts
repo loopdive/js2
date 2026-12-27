@@ -13,6 +13,7 @@ import {
   asValueId,
   closureSignatureEquals,
   irVal,
+  irString,
   irDynamic,
   AllocKind,
   AllocSiteId,
@@ -66,7 +67,7 @@ import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
-import { BUFFER_LAYOUTS, type IrNumberBuffer } from "./core/number-buffers.js";
+import { BUFFER_LAYOUTS, type IrNumberBuffer, typedArrayType } from "./core/number-buffers.js";
 import { MEMORY_ACCESSES, type MemoryAccess, type MemoryAlias } from "./core/memory-access.js";
 import { readsCallFrame } from "./core/closure-invocation-callables.js";
 import { IrInvariantError } from "./outcomes.js";
@@ -123,6 +124,7 @@ export class IrFunctionBuilder {
   // captures them as a self-contained sequence rather than appending to the
   // current block.
   private bodyBuffer: IrInstr[] | null = null;
+  private readonly constantTexts = new Set<IrValueId>();
   // Slice 7a (#1169f): generator / async metadata. Set via `setFuncKind`
   // before the first block is opened. Default is `"regular"` (no special
   // treatment in lowering).
@@ -146,7 +148,7 @@ export class IrFunctionBuilder {
     // #1586: module-global allocation-site registry. Optional so test builders
     // and any non-module-driven construction work without one — emitters then
     // simply leave `alloc` unset, which is inert at lowering.
-    private readonly allocRegistry?: AllocSiteRegistry,
+    private allocRegistry?: AllocSiteRegistry,
     // #3954 phase 3 (W5): the tag domain the `dynamic` values built here are
     // interpreted against. Defaults to the producer axis's default
     // (`producer.ts`), so every existing caller is unchanged; a non-JS producer
@@ -506,12 +508,17 @@ export class IrFunctionBuilder {
 
   // --- string ops (#1169a) ------------------------------------------------
 
-  emitStringConst(value: string): IrValueId {
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    const alloc = this.allocId("string", resultType);
-    this.pushInstr({ kind: "string.const", value, result, resultType, alloc });
+  emitStringConst(value: string, message?: true): IrValueId {
+    const result = this.freshValue(irString);
+    const alloc = this.allocId("string", irString);
+    this.pushInstr({ kind: "string.const", value, ...(message && { message }), result, resultType: irString, alloc });
+    this.constantTexts.add(result);
     return result;
+  }
+
+  /** (#9190) Whether `value` is a text that this function holds, or the box of one. */
+  isConstantText(value: IrValueId): boolean {
+    return this.constantTexts.has(value);
   }
 
   emitStringConcat(
@@ -520,7 +527,7 @@ export class IrFunctionBuilder {
     encodingEvidence?: IrStringEncoding,
     concatMode: IrStringConcatMode = "immutable",
   ): IrValueId {
-    const resultType: IrType = { kind: "string" };
+    const resultType = irString;
     const result = this.freshValue(resultType);
     const alloc = this.allocId("string", resultType);
     this.pushInstr({ kind: "string.concat", lhs, rhs, result, resultType, alloc, encodingEvidence, concatMode });
@@ -534,15 +541,14 @@ export class IrFunctionBuilder {
     countedStringAppendSite?: IrCountedStringAppendSiteId,
     countedStringAppendTripCount?: number,
   ): IrValueId {
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    const alloc = this.allocId("string", resultType);
+    const result = this.freshValue(irString);
+    const alloc = this.allocId("string", irString);
     this.pushInstr({
       kind: "string.repeat",
       value,
       count,
       result,
-      resultType,
+      resultType: irString,
       alloc,
       encodingEvidence,
       ...(countedStringAppendSite === undefined ? {} : { countedStringAppendSite }),
@@ -570,9 +576,8 @@ export class IrFunctionBuilder {
     inputEncoding: IrStringEncoding,
     encodingEvidence: IrStringEncoding,
   ): IrValueId {
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    const alloc = this.allocId("string", resultType);
+    const result = this.freshValue(irString);
+    const alloc = this.allocId("string", irString);
     this.pushInstr({
       kind: "string.char_at",
       value,
@@ -580,7 +585,7 @@ export class IrFunctionBuilder {
       inputEncoding,
       encodingEvidence,
       result,
-      resultType,
+      resultType: irString,
       alloc,
     });
     return result;
@@ -633,6 +638,7 @@ export class IrFunctionBuilder {
     const result = this.freshValue(toType);
     const alloc = this.allocId("box", toType);
     this.pushInstr({ kind: "box", value, toType, result, resultType: toType, alloc });
+    if (this.constantTexts.has(value)) this.constantTexts.add(result);
     this.noteBox(result, value);
     return result;
   }
@@ -789,6 +795,16 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** An operation on the dynamic `value` that answers a string. */
+  private pushStringOf(
+    kind: "dyn.typeof" | "dyn.to_string" | "dyn.object_tag" | "dyn.string_carrier",
+    value: IrValueId,
+  ): IrValueId {
+    const result = this.freshValue(irString);
+    this.pushInstr({ kind, value, result, resultType: irString });
+    return result;
+  }
+
   /**
    * Emit `dyn.typeof{value}` — JS `typeof` over every partition of the
    * boxed-any carrier (#7104); result is `string`. Routes to the lane's
@@ -800,10 +816,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynTypeof operand ${value} is not dynamic — static typeof folds inline (#7104) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.typeof", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.typeof", value);
   }
 
   /**
@@ -817,10 +830,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynToString operand ${value} is not dynamic — static ToString folds inline (#7106) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.to_string", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.to_string", value);
   }
 
   /**
@@ -849,10 +859,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynObjectTag operand ${value} is not dynamic (#7106 S1c) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.object_tag", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.object_tag", value);
   }
 
   /** #7106 S1g — Object.prototype.hasOwnProperty / propertyIsEnumerable over the carrier; result bool. */
@@ -953,10 +960,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynStringCarrier operand ${value} is not dynamic (#7106 S1c) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = { kind: "string" };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.string_carrier", value, result, resultType });
-    return result;
+    return this.pushStringOf("dyn.string_carrier", value);
   }
 
   /** #7106 S3a — `new callee(...args)` over dynamic carriers; result dynamic. */
@@ -1163,6 +1167,11 @@ export class IrFunctionBuilder {
       resultType,
     });
     return result;
+  }
+
+  /** (#9568) Nothing reaches the object `value` any more when the function ends. */
+  emitObjectTemporary(value: IrValueId): void {
+    this.pushInstr({ kind: "object.temporary", value, result: null, resultType: null });
   }
 
   /**
@@ -1394,7 +1403,7 @@ export class IrFunctionBuilder {
    * `args[i]` matches `shape.constructorParams[i]`. The arity check below
    * catches mistakes early.
    */
-  emitClassNew(shape: IrClassShape, args: readonly IrValueId[]): IrValueId {
+  emitClassNew(shape: IrClassShape, args: readonly IrValueId[], isTemporary = false): IrValueId {
     if (args.length !== shape.constructorParams.length) {
       throw new Error(
         `IrFunctionBuilder: class.new arg count ${args.length} != constructor arity ${shape.constructorParams.length} (func ${this.id.name}, class ${shape.className})`,
@@ -1408,6 +1417,7 @@ export class IrFunctionBuilder {
     this.pushInstr({
       kind: "class.new",
       shape,
+      ...(isTemporary && { isTemporary }),
       ...(shape.constructorTarget ? { target: shape.constructorTarget } : {}),
       args: [...args],
       result,
@@ -1917,6 +1927,14 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** The number buffer as a value. */
+  emitBufferValue(buffer: IrNumberBuffer): IrValueId {
+    const resultType = typedArrayType(buffer);
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "buffer.value", buffer, result, resultType });
+    return result;
+  }
+
   /** Store into an element the number buffer has. */
   emitBufferSet(buffer: IrNumberBuffer, index: IrValueId, newValue: IrValueId): void {
     this.pushInstr({ kind: "buffer.set", buffer, index, newValue, result: null, resultType: null });
@@ -1998,6 +2016,21 @@ export class IrFunctionBuilder {
     return buffer;
   }
 
+  /** Run `emit` for what it answers alone: its slots stay, its instructions and allocation sites do not (#9669). */
+  dryRun<T>(emit: () => T): T {
+    const { allocRegistry } = this;
+    this.allocRegistry = undefined;
+    let answer!: T;
+    try {
+      this.collectBodyInstrs(() => {
+        answer = emit();
+      });
+    } finally {
+      this.allocRegistry = allocRegistry;
+    }
+    return answer;
+  }
+
   /**
    * Emit at the head of the open block. A loop under construction collects its body in a buffer and becomes one
    * instruction of the open block, so code emitted here from inside the body runs once, before the loop.
@@ -2059,10 +2092,7 @@ export class IrFunctionBuilder {
     if (valueType.kind !== "closure" || !closureSignatureEquals(valueType.signature, signature)) {
       throw new Error(`IrFunctionBuilder: callable pack requires an exact closure signature (func ${this.id.name})`);
     }
-    const resultType: IrType = { kind: "callable", signature };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
-    return result;
+    return this.#callable(value, signature);
   }
 
   /**
@@ -2084,9 +2114,18 @@ export class IrFunctionBuilder {
       definition.args.length !== 3
     )
       throw new Error(`IrFunctionBuilder: callable result requires its actual ordinary Get (func ${this.id.name})`);
+    return this.#callable(value, signature);
+  }
+
+  /** (#9173) The dynamic `value` as the function of `signature` that it is known to be. */
+  emitCallableOf(value: IrValueId, signature: IrClosureSignature): IrValueId {
+    return this.#callable(this.emitCoerceToExternref(value), signature, { isKnownCallable: true });
+  }
+
+  #callable(value: IrValueId, signature: IrClosureSignature, known?: { readonly isKnownCallable: true }): IrValueId {
     const resultType: IrType = { kind: "callable", signature };
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
+    this.pushInstr({ kind: "coerce.to_externref", value, ...known, result, resultType });
     return result;
   }
 

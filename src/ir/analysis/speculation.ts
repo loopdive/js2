@@ -32,7 +32,8 @@ export function neverFails(instr: IrInstr, definitions: Definitions): boolean {
   }
 }
 
-const mayTrap = (op: IrInstrBinary["op"]): boolean =>
+/** A division of integers fails for a divisor of 0, which f64 has an answer for. */
+export const mayTrap = (op: IrInstrBinary["op"]): boolean =>
   op === "i32.div_s" || op === "i64.rem_s" || machineOperator(op)?.mayTrap === true;
 
 /** Neither by zero, nor by -1, whose quotient of the smallest number does not fit. */

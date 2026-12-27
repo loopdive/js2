@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { borrowsSameObjects } from "../../../ir/program/native-string-value-demands.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
 import {
@@ -102,33 +103,7 @@ export function observeNativeStringValueProducer(
   const demands = input.demands,
     fresh = source.demands;
   same(demands, fresh, "stale or incomplete string source census");
-  if (
-    demands.program !== program ||
-    demands.projection !== projection ||
-    demands.allocations !== fresh.allocations ||
-    fresh.owners.some(
-      (row, i) =>
-        row.programFunction !== demands.owners[i]?.programFunction ||
-        row.projectedFunction !== demands.owners[i]?.projectedFunction,
-    ) ||
-    fresh.buffers.some((row, i) => row.instructions !== demands.buffers[i]?.instructions) ||
-    fresh.occurrences.some((row, i) => row.instruction !== demands.occurrences[i]?.instruction)
-  )
-    invalid("detached borrowed string source");
-  fresh.literals.forEach((row, i) => {
-    const prior = demands.literals[i];
-    if (row.kind !== "string.const" || prior?.kind !== "string.const") return;
-    if (
-      row.instruction !== prior.instruction ||
-      (row.allocation.metadataRow.present &&
-        (!prior.allocation.metadataRow.present ||
-          row.allocation.metadataRow.value !== prior.allocation.metadataRow.value)) ||
-      (row.allocation.encoding.present &&
-        (!prior.allocation.encoding.present ||
-          !Object.is(row.allocation.encoding.value, prior.allocation.encoding.value)))
-    )
-      invalid("detached literal metadata");
-  });
+  if (!borrowsSameObjects(fresh, demands)) invalid("detached borrowed string source");
   assertNativeStringValueReservationInput(input);
   assertNativeStringValuePlanIssued(input, options);
   if (input.plan.mode !== "literals") {

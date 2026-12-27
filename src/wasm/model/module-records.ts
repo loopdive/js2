@@ -41,6 +41,8 @@ export interface SubTypeDef {
   type: StructTypeDef | ArrayTypeDef | FuncTypeDef;
 }
 export interface FieldDef {
+  /** An immutable pending function argument that can carry the stored source text until it reaches the function bag. */
+  keepsSourceText?: true;
   name: string;
   type: ValType;
   mutable: boolean;
@@ -95,6 +97,21 @@ export interface LiteralStringEqualitySlots {
   readonly hashedString: TypeHandle;
 }
 
+/** The concatenation of a Prepared program for a backend whose texts do not grow in shared data. */
+export interface CopyingConcatSlots {
+  readonly concat: FuncHandle;
+  readonly locals: LocalDef[];
+  readonly body: NeutralInstr[];
+}
+
+/** (#8853) What a pass over the texts of a finished Prepared program has to know about its functions. */
+export interface ProgramTextSlots {
+  /** The functions that make the texts too long for a constant. */
+  readonly oversized: readonly { readonly make: FuncHandle; readonly text: string }[];
+  /** The function whose last argument is the source text that a new function object keeps. */
+  readonly keepSourceText?: FuncHandle;
+}
+
 /** Physical slots owned by Prepared native invocation. Scoped adapters save and restore
  * these slots around calls, including exceptional exits. Unscoped writers publish
  * values for subsequent calls and must retain that effect. */
@@ -135,6 +152,11 @@ export interface RealmCopySlots {
   readonly state: number;
   /** The built-in function types, whose [[Realm]] field names the realm a routed function runs in. */
   readonly builtins: readonly TypeHandle[];
+  /**
+   * The closure root and ordinary object types, and the functions that create a source function's bag, an ordinary
+   * object, in which a copy's versions name the copy as the function's realm.
+   */
+  readonly closures: { readonly root: TypeHandle; readonly object: TypeHandle; readonly inits: readonly FuncHandle[] };
   /** `(selector) -> global object`: initializes its realm. Each of its calls answers the next copy's. */
   readonly entry: FuncHandle;
   /** `(value) -> i32`, the type of the pass's `realm-of`. */
@@ -147,10 +169,14 @@ export interface RealmCopySlots {
    */
   readonly unmodelled?: { readonly dispatch: FuncHandle; readonly stops: readonly FuncHandle[] };
   /**
-   * Functions that run in the realm of their parameter `callee`: a built-in function's [[Realm]]; their caller's, where
-   * it is a proxy, whose own steps (its TypeErrors) are the running realm's; else the module's own, a source function's.
+   * Functions that run in the realm of their parameter `callee`: a function's [[Realm]]; their caller's, where it is a
+   * proxy, whose own steps (its TypeErrors) are the running realm's; else the module's own.
    */
   readonly routed: readonly { readonly handle: FuncHandle; readonly callee: number }[];
+  /** The globals of the built-in objects that do not store all of their keys, and what runs in the realm of such a one. */
+  readonly partialObjects: { readonly globals: readonly number[]; readonly routed: readonly FuncHandle[] };
+  /** The global that holds the built-in caller's closure, where the program installs one. */
+  readonly installedCaller?: number;
   /** The proxy carrier, where the realm holds proxies. */
   readonly proxies?: TypeHandle;
   /**
@@ -173,6 +199,8 @@ export interface WasmFunction<I = Instr> {
   locals: LocalDef[];
   body: I[];
   exported: boolean;
+  /** (#9566) It runs the passes of a loop from its first parameter to its second. Several threads may each run some. */
+  runsLoopPasses?: true;
 }
 
 export interface TagDef {
@@ -190,12 +218,18 @@ export type ImportDesc =
   | { kind: "func"; typeIdx: TypeHandle }
   | { kind: "table"; elementType: string; min: number; max?: number }
   | { kind: "global"; type: ValType; mutable: boolean }
-  | { kind: "memory"; min: number; max?: number }
+  | ({ kind: "memory" } & MemoryDef)
   | { kind: "tag"; typeIdx: TypeHandle };
 
 export interface WasmExport {
   name: string;
   desc: { kind: "func" | "table" | "memory" | "global" | "tag"; index: number };
+}
+export interface MemoryDef {
+  min: number;
+  max?: number;
+  /** (#9566) Several threads may use it. It needs a `max`. */
+  shared?: true;
 }
 export interface Table {
   elementType: string;

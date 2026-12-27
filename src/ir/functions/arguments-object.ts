@@ -32,10 +32,12 @@ import {
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../core/callable-bindings.js";
 import { ARGUMENT_ARRAY_HELPER } from "../program/dynamic-realm-calls.js";
 import { demoteToLegacy } from "../outcomes.js";
-import { isClassFrameMethod } from "../async/generator-selection.js";
+import { isClassFrameMethod, isGeneratorFunction } from "../async/generator-selection.js";
+import { callReadsBinding } from "../modules/module-binding-script-var.js";
 import { isDynamicFunction } from "../eval/function-site-texts.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { declareDynamicSlot, type SlotContext } from "./closure-captures.js";
+import { dynamicCell } from "./entry-lexical-cells.js";
 import type { PendingParameterBinding } from "./parameter-entry-bindings.js";
 
 /**
@@ -49,18 +51,31 @@ function argumentsUnmapped(fn: ts.SignatureDeclaration, strict: boolean): boolea
 /**
  * Whether `fn`'s unit takes its own function object as a leading parameter, since no home holds it: each evaluation of
  * a class makes a new one of a generator or async method (#8124, #8364), and each run of a `Function` site a new one of
- * its text (#9348), whose arguments object has it as `callee`.
+ * its text (#9348), whose arguments object has it as `callee`. (#9733) So does a Script's function whose binding is
+ * rewritten, as the `checker` of the Prepared lane tells: no call by name reaches its body directly (`callReadsBinding`).
+ * (#9735) A generator needs it even without `arguments`: its objects take their prototype from it.
  */
-export const takesFunctionObject = (fn: ts.Node): boolean =>
-  isClassFrameMethod(fn) || (isDynamicFunction(fn) && materializesStableArguments(fn, true));
+export const takesFunctionObject = (fn: ts.Node, checker?: ts.TypeChecker): boolean =>
+  isClassFrameMethod(fn) ||
+  (ts.isFunctionDeclaration(fn) &&
+    materializesStableArguments(fn, true) &&
+    ((!!checker && ts.isSourceFile(fn.parent) && callReadsBinding(checker, fn)) || isDynamicFunction(fn))) ||
+  (!!checker && ts.isFunctionDeclaration(fn) && isGeneratorFunction(fn) && callReadsBinding(checker, fn));
 
 /** The part of `fn`'s unit contract {@link takesFunctionObject} decides (`IrDirectCallSignature`). */
-export const functionObjectContract = (fn: ts.Node): { readonly leadingFunctionObject?: true } =>
-  takesFunctionObject(fn) ? { leadingFunctionObject: true } : {};
+export const functionObjectContract = (
+  fn: ts.Node,
+  checker?: ts.TypeChecker,
+): { readonly leadingFunctionObject?: true } =>
+  takesFunctionObject(fn, checker) ? { leadingFunctionObject: true } : {};
 
 /** The leading parameter of such a unit. */
-export const leadingFunctionObject = (fn: ts.Node, builder: IrFunctionBuilder): IrValueId | undefined =>
-  takesFunctionObject(fn) ? builder.addParam("__function", irDynamic()) : undefined;
+export const leadingFunctionObject = (
+  fn: ts.Node,
+  builder: IrFunctionBuilder,
+  checker?: ts.TypeChecker,
+): IrValueId | undefined =>
+  takesFunctionObject(fn, checker) ? builder.addParam("__function", irDynamic()) : undefined;
 
 /** Per-invocation storage for a written index independent of its parameter (unmapped or originally omitted). */
 interface MutablePosition {
@@ -92,9 +107,8 @@ export interface ArgumentsFrame {
  * Install the invocation's own ordinary arguments object before evaluating the function body, from its arguments as a
  * vector: (#7929) the first `count` formals' incoming values, then the extras, taken before the count consumes them.
  * `callee` reads the invocation's function object: a closure's own, or (#8151) a top-level declaration's home. (#8269)
- * A body that rebinds the name gets the object in a slot marked as its `var`, which a `var` declaration names. No
- * function can capture the slot: a nested function has its own `arguments`, and an arrow naming it keeps the entry from
- * building the object (`mappedArgumentNames`). (#8900) An arrow captures the object of any other body.
+ * A body that rebinds the name gets the object in a slot marked as its `var`, which a `var` declaration names, or in a
+ * cell where an arrow captures the binding. (#8900) An arrow captures the object of any other body.
  */
 export function entryArgumentsObject(
   owner: ts.SignatureDeclaration,
@@ -106,6 +120,15 @@ export function entryArgumentsObject(
 ): ArgumentsFrame | undefined {
   if (strict === undefined || !materializesStableArguments(owner, true)) return;
   const { builder } = cx;
+  // A lifted declaration can take the same entry frame as a function expression.
+  // Keep the object when a missing index could expose it through the prototype.
+  if (strict && !scope.has("arguments") && argumentsUsePlan(owner).boundedReads)
+    return functionArgumentsFrame(
+      owner,
+      incoming,
+      { unselected: true, functionCodeStrict: strict, resolver: cx.resolver },
+      builder,
+    );
   const calleeValue = builder.emitCoerceToExternref(callee());
   const { count, vector: argv } = entryArguments(incoming, builder);
   const strictValue = builder.emitConst({ kind: "bool", value: argumentsUnmapped(owner, strict) }, irBool());
@@ -114,11 +137,14 @@ export function entryArgumentsObject(
     [argv, calleeValue, strictValue],
     irDynamic(),
   )!;
-  if (rebindsStableArguments(owner)) {
+  if (!rebindsStableArguments(owner)) scope.set("arguments", { kind: "local", value, type: irDynamic() });
+  else if (argumentsUsePlan(owner).inArrow)
+    scope.set("arguments", { ...dynamicCell(value, builder), bodyVar: owner.body });
+  else {
     const binding = declareDynamicSlot("arguments", owner.body, cx);
     builder.emitSlotWrite(binding.slotIndex, value);
     scope.set("arguments", binding);
-  } else scope.set("arguments", { kind: "local", value, type: irDynamic() });
+  }
   const mapped = mappedArgumentNames(owner);
   if (strict || !mapped || !mapped.size) return { count, vector: argv };
   const parameters = new Set<string>();

@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #9517 — what is usual where a locale is spoken: the answers of the methods `get…` of Intl.Locale.
-import { sliceText } from "../shared/intrinsics.js";
+import { append, sliceText } from "../shared/intrinsics.js";
 import { indexOf } from "../shared/lists.js";
-import { append, toUppercase } from "./intrinsics.js";
+import { lookup, splitList } from "../shared/table.js";
+import { toUppercase } from "./intrinsics.js";
 import { likelySubtags } from "./likely-subtags.js";
 import type { LocaleId } from "./locale-id.js";
 import { CALENDARS, DIRECTIONS, HOUR_CYCLES, REGION_TIME_ZONES, WEEKS } from "./locale-info-data.js";
 import { fieldValue } from "./subtags.js";
-import { lookup, splitList } from "./table.js";
 
 const WORLD = "001";
 /** The days of a week as keywords name them, from Monday on. */
