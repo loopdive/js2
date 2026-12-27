@@ -35,8 +35,7 @@ functions of CPython's C API (measured 2026-12-26 with NumPy 2.5.3). A program n
   it touches elements.
 - js2's own C frontend translates the kernels that a program calls, not clang: only these reach the module.
 - The evaluation learns what the files of NumPy use: relative imports, `issubclass`, `divmod`, `__format__`,
-  `__index__`, `dict.fromkeys`, any step of a slice, attributes that Python's own types surely do not have, and
-  formats of numbers that only the run knows (`standard/formats.ts`).
+  `__index__`, `dict.fromkeys`, any step of a slice, and attributes that Python's own types surely do not have.
 - A variable that only the passes of a loop set can be used behind it: the program is evaluated again with the first
   pass ahead of that loop (`NeedsFirstPass`).
 - What is not supported is refused with its line, or ends the program with `NotImplementedError` if only the run shows it.

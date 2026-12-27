@@ -129,7 +129,7 @@ on:
         type: boolean
         default: false
       linear_memory:
-        description: "(#9668) With compiler_path_measurement: lower each program for linear memory too and measure both."
+        description: "(#9668, #9904) With compiler_path_measurement: lower each program for linear memory too, build that as a native program, and measure all three."
         type: boolean
         default: false
       standalone_temporal:
@@ -1325,7 +1325,8 @@ jobs:
     #     (1,414 runner-minutes on 2026-12-24); uploaded as
     #     `test262-ir-standalone-measurement`. A dispatch with linear_memory
     #     measures linear memory beside it (#9668), as
-    #     `test262-ir-linear-measurement`. When the queue measured the same
+    #     `test262-ir-linear-measurement`, and the same programs built by clang
+    #     (#9904), as `test262-ir-native-measurement`. When the queue measured the same
     #     commit, the shards run only the other editions and the merge job adds
     #     the queue's rows (#9061).
     # The distinct artifact names are what keep an edition run from ever being
@@ -1348,7 +1349,7 @@ jobs:
       deferred: ${{ steps.batch.outputs.deferred }}
       neutral: ${{ steps.batch.outputs.neutral }}
       run: ${{ steps.plan.outputs.run }}
-      # (#9668) '1' when the shards measure linear memory beside WasmGC.
+      # (#9668, #9904) '1' when the shards measure linear memory and native programs beside WasmGC.
       linear: ${{ steps.plan.outputs.linear }}
       scope: ${{ steps.plan.outputs.scope }}
       edition: ${{ steps.plan.outputs.edition }}
@@ -1452,7 +1453,10 @@ jobs:
           const lanes = [
             { target: 'standalone', results, suffix: '',
               artifact: scope === 'edition' ? 'test262-ir-standalone-edition-measurement' : 'test262-ir-standalone-measurement' },
-            ...(linear ? [{ target: 'linear', results: `${results}-linear`, suffix: ', linear memory', artifact: 'test262-ir-linear-measurement' }] : []),
+            ...(linear ? [
+              { target: 'linear', results: `${results}-linear`, suffix: ', linear memory', artifact: 'test262-ir-linear-measurement' },
+              { target: 'native', results: `${results}-native`, suffix: ', native', artifact: 'test262-ir-native-measurement' },
+            ] : []),
           ];
           const cells = run ? lanes.map(({ target }) => ({ compilerPath: 'ir', target, scope, edition, chunks })) : [];
           console.log(JSON.stringify({ run, cells, promotion: false }));
@@ -1571,6 +1575,7 @@ jobs:
       RUN_TIMESTAMP: ${{ github.run_id }}-${{ github.run_attempt }}-ir-standalone-chunk${{ matrix.chunk }}
       TEST262_TARGET: standalone
       TEST262_BESIDE_LINEAR: ${{ needs.compiler-path-measurement-plan.outputs.linear }}
+      TEST262_BESIDE_NATIVE: ${{ needs.compiler-path-measurement-plan.outputs.linear }}
       TEST262_RESULT_PREFIX: ${{ matrix.target.result_prefix }}
       TEST262_ORACLE_MODE: honest
       JS2WASM_EVAL_ENGINE: ${{ inputs.eval_engine || 'quickjs' }}
@@ -1966,6 +1971,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
         run: node scripts/queue-check.mjs report test262-sharded.yml
+
+  publish-full-measurement:
+    # (#9881) GitHub starts no `workflow_run` for the end of a run that GITHUB_TOKEN dispatched, as
+    # test262-ir-site-refresh.yml does. Without this job the results wait for the next merge. It also runs after a
+    # failed measurement: the refresh decides what comes next.
+    name: put the full measurement on the site
+    needs: [merge-ir-measurement]
+    if: |
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.compiler_path_measurement &&
+      github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # start test262-ir-site-refresh.yml
+    steps:
+      - name: Start the site refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run test262-ir-site-refresh.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f ending_run="$GITHUB_RUN_ID"
 
   test262-shard:
     # The legacy standalone matrix (test262-legacy-shards.yml). It gates no PR:

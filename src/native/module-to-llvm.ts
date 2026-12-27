@@ -29,15 +29,30 @@ import { WASI_FUNCTIONS } from "./wasi-c.js";
 
 const MOST_PAGES = 65536;
 
-/** Each of the exported functions `entries` becomes a function `js2_<name>` for C, after `js2_initialize`. */
-export function moduleToLlvm(bytes: Uint8Array, entries: readonly string[] = ["_start"]): string {
+/** What C beside the module can call, after `js2_initialize`. */
+export interface NativeEntries {
+  /** Exported functions, each of which becomes `js2_<name>`. */
+  readonly names: readonly string[];
+  /** The exported tag whose exceptions C reads from `js2_thrown`. Without it an exception that leaves an entry ends the program. */
+  readonly thrown?: string;
+}
+
+/**
+ * `library` is the module whose imports are functions of C, `js2_<library>_<name>`, that take the memory first and
+ * answer nothing.
+ */
+export function moduleToLlvm(
+  bytes: Uint8Array,
+  entries: NativeEntries = { names: ["_start"] },
+  library?: string,
+): string {
   const module = decodeModule(bytes);
   const names = moduleNames(module);
   const functions = [
-    ...systemCalls(module, names),
+    ...hostCalls(module, names, library),
     ...module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn)),
     initialize(module, names),
-    ...entries.map((name) => entryPoint(module, names, name)),
+    ...entries.names.map((name) => entryPoint(module, names, name, entries.thrown === undefined)),
   ].join("\n");
   const slots = Math.max(1, ...module.tags.map((tag) => module.types[tag]!.params.length));
   return `${[
@@ -46,6 +61,7 @@ export function moduleToLlvm(bytes: Uint8Array, entries: readonly string[] = ["_
     "; The exception on its way to its handler: tag 0 is none, otherwise the tag's number from 1.",
     `%exception = type { i32, [${slots} x i64] }`,
     "@thrown = internal global %exception zeroinitializer, align 8",
+    ...(entries.thrown === undefined ? [] : thrownForC(module, entries.thrown)),
     ...memories(module),
     ...module.globals.map(
       ({ type, mutable, init }, i) =>
@@ -181,22 +197,26 @@ function tables({ tables, elements }: NativeModule, names: ModuleNames): string[
   });
 }
 
-/** Imports of WASI as functions of the module, which hand on the memory that the module exports. */
-function systemCalls(module: NativeModule, names: ModuleNames): string[] {
+/** Imports as functions of the module, which hand on the memory that the module exports. */
+function hostCalls(module: NativeModule, names: ModuleNames, library: string | undefined): string[] {
   const memory = module.exports.find(({ kind, name }) => kind === "memory" && name === "memory")?.index;
   const declared = new Set<string>();
   const functions = module.imports.map(({ module: from, name, type }, index) => {
-    const known = from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
     const signature = module.types[type]!;
-    const answers = name === "proc_exit" ? "" : "i32";
+    const isLibrary = from === library;
+    const known = isLibrary ? signature.params : from === hostModule(name) ? WASI_FUNCTIONS.get(name) : undefined;
+    const answers = isLibrary || name === "proc_exit" ? "" : "i32";
     if (!known) throw new NativeUnsupportedError(`the import ${from}.${name}`);
     if (signature.params.join() !== known.join() || signature.results.join() !== answers)
-      throw new NativeUnsupportedError(`the import ${from}.${name} with other parameters or results than in WASI`);
+      throw new NativeUnsupportedError(`the import ${from}.${name} with other parameters or results than its host has`);
     if (memory === undefined) throw new NativeUnsupportedError("system calls without an exported memory");
     const result = resultType(signature);
-    declared.add(`declare ${result} @js2_${name}(${["ptr", ...known].join(", ")}) nounwind`);
-    const passed = [`ptr @memory${memory}`, ...known.map((param, i) => `${param} %p${i}`)].join(", ");
-    const call = `call ${result} @js2_${name}(${passed})`;
+    const callee = `@js2_${isLibrary ? `${from}_` : ""}${name}`;
+    declared.add(
+      `declare ${result} ${callee}(${["ptr", ...signature.params.map((param) => LLVM_TYPES[param])].join(", ")}) nounwind`,
+    );
+    const passed = [`ptr @memory${memory}`, ...(signature.params.length ? [parameters(signature)] : [])].join(", ");
+    const call = `call ${result} ${callee}(${passed})`;
     return [
       `define internal ${names.convention(type)} ${result} ${names.functionName(index)}(${parameters(signature)}) nounwind {`,
       ...(result === "void" ? [`  ${call}`, "  ret void"] : [`  %r = ${call}`, `  ret ${result} %r`]),
@@ -211,6 +231,8 @@ const TEST_THROWN = [
   "  %thrown = icmp ne i32 %tag, 0",
   `  br i1 %thrown, label %stop, label %go, ${RARELY}`,
   "stop:",
+  // The runtime may call another function of the program to tell what happened.
+  "  store i32 0, ptr @thrown",
   ...trap("uncaught exception").map((line) => `  ${line}`),
   "go:",
 ];
@@ -237,7 +259,16 @@ function initialize(module: NativeModule, names: ModuleNames): string {
   );
 }
 
-function entryPoint(module: NativeModule, names: ModuleNames, name: string): string {
+/** The exception on its way, and the tag whose exceptions carry a value of the program. */
+function thrownForC(module: NativeModule, name: string): string[] {
+  const tag = module.exports.find((candidate) => candidate.kind === "tag" && candidate.name === name);
+  return [
+    "@js2_thrown = alias %exception, ptr @thrown",
+    `@js2_thrown_value = constant i32 ${tag ? tag.index + 1 : -1}`,
+  ];
+}
+
+function entryPoint(module: NativeModule, names: ModuleNames, name: string, stopsOnThrow: boolean): string {
   const entry = module.exports.find((candidate) => candidate.kind === "func" && candidate.name === name);
   if (!entry) throw new NativeUnsupportedError(`a program without the export ${name}`);
   const type = module.functionTypes[entry.index]!;
@@ -249,7 +280,7 @@ function entryPoint(module: NativeModule, names: ModuleNames, name: string): str
   return [
     `define ${result} @js2_${name}(${parameters(signature)}) nounwind {`,
     `  ${result === "void" ? "" : "%r = "}${call}`,
-    ...TEST_THROWN,
+    ...(stopsOnThrow ? TEST_THROWN : []),
     `  ret ${result}${result === "void" ? "" : " %r"}`,
     "}",
   ].join("\n");

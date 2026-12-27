@@ -1,16 +1,22 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9115, #9151) The accesses of proven arrays and the calls of their methods, site by site (`proven-array-forms.ts`). */
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { indexLoop } from "../arrays/place-loops.js";
 import type { IrValueId } from "../core/nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { i32LiteralValue } from "../analysis/i32-slots.js";
+import { emitNullishTest } from "../control-flow/logical-select.js";
+import { irBool } from "../numeric/boolean-brand.js";
 import { throwIfNullish } from "./present-values.js";
+import { sliceArray } from "./proven-array-copies.js";
 import { arrayElements } from "./proven-array-elements.js";
+import { arrayToFill } from "./proven-array-making.js";
 import { growingArray, provenArray } from "./proven-array-forms.js";
-import { elementKey, isNumberAlone, lengthKey } from "./proven-array-keys.js";
+import { provenElements } from "./proven-array-iteration.js";
+import { elementKey, isNumberAlone, lengthKey, numberKey } from "./proven-array-keys.js";
 import { receiverOf, type SealedCallSource } from "./sealed-calls.js";
-import type { SealedArray, SealedArrays } from "./sealed-facts.js";
+import type { SealedArray, SealedArrayCall, SealedArrays } from "./sealed-facts.js";
 import type { MemberSite } from "./sealed-members.js";
 import type { SealedShapes } from "./sealed-shapes.js";
 import { boxed, nullishTest, numberOf } from "./sealed-values.js";
@@ -83,19 +89,57 @@ export class ProvenArrayMember implements MemberSite {
   }
 }
 
+/** (#9872) `Array.isArray` of such an array, or of null or undefined. */
+export function lowerArrayTest(
+  call: ts.CallExpression,
+  builder: IrFunctionBuilder,
+  { tests }: SealedArrays,
+  { value }: SealedCallSource,
+): IrValueId | undefined {
+  const known = tests.get(call);
+  if (!known) return undefined;
+  const asked = value(call.arguments[0]!);
+  return known.mayBeNullish
+    ? builder.emitUnary("i32.eqz", emitNullishTest(builder, asked), irBool())
+    : builder.emitConst({ kind: "bool", value: true }, irBool());
+}
+
 /** The call of a method on such an array, or undefined where it is another call. */
 export function lowerArrayCall(
   call: ts.CallExpression,
   builder: IrFunctionBuilder,
-  { calls }: SealedArrays,
+  arrays: SealedArrays,
   shapes: SealedShapes,
   source: SealedCallSource,
 ): IrValueId | undefined {
-  const known = calls.get(call);
+  const known = arrays.calls.get(call);
   if (!known) return undefined;
   const receiver = receiverOf(call.expression as ts.PropertyAccessExpression, known, builder, source);
+  if (known.method === "map") return mapArray(call, builder, receiver, known, shapes, source);
+  if (known.method === "slice") return sliceArray(call, builder, receiver, known, shapes, source);
   const elements = arrayElements(builder, known, shapes);
   const given = call.arguments.map((argument) => elements.into(source.value(argument)));
   const array = growingArray(builder, receiver, known, shapes, elements);
   return known.method === "push" ? array.push(given) : elements.from(array.pop());
+}
+
+/** (#9848) `map`, which makes a proven array or an ordinary one. The one it runs on keeps its length or gets longer. */
+function mapArray(
+  call: ts.CallExpression,
+  builder: IrFunctionBuilder,
+  receiver: IrValueId,
+  known: SealedArrayCall,
+  shapes: SealedShapes,
+  source: SealedCallSource,
+): IrValueId {
+  const array = provenArray(builder, receiver, known, shapes);
+  const callback = source.value(call.arguments[0]!);
+  const { length, at } = provenElements(builder, array);
+  const count = length();
+  const made = arrayToFill(builder, known.made, shapes, count);
+  indexLoop(builder, count, (index) => {
+    const given = [boxed(builder, at(index)), boxed(builder, index), receiver];
+    made.store(index, source.callFunction(callback, given));
+  });
+  return made.value;
 }

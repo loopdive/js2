@@ -2,7 +2,7 @@
 /** Functions with `yield`: their code runs up to the next value when somebody asks for one. */
 import { refuse } from "../diagnostics.js";
 import { expressionsIn } from "../names.js";
-import type { ExpressionOf, Node, Statement, StatementOf } from "../syntax.js";
+import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, truthOf } from "./expressions.js";
 import { counting, iteratorOf, valuesOf } from "./iteration.js";
@@ -51,12 +51,11 @@ type Step<K extends Statement["kind"]> = (run: Evaluator, scope: Scope, at: Stat
 
 const STEPS: { readonly [K in "expression" | "assign" | "if" | "while" | "for"]: Step<K> } = {
   *expression(run, scope, { value }) {
-    yield* given(run, scope, value.kind === "yield" ? value : refuse("'yield' is not supported here", value));
+    yield given(run, scope, value);
     return undefined;
   },
   *assign(run, scope, { target, also = [], value }) {
-    if (value.kind !== "yield" || value.isFrom) return refuse("'yield' is not supported here", value);
-    yield* given(run, scope, value);
+    yield given(run, scope, value);
     // Nobody can send another value.
     for (const each of [target, ...also]) assign(run, scope, each, NONE);
     return undefined;
@@ -86,8 +85,7 @@ const STEPS: { readonly [K in "expression" | "assign" | "if" | "while" | "for"]:
 const isTrue = (run: Evaluator, scope: Scope, condition: StatementOf<"if">["condition"]): boolean =>
   isKnownTrue(run, truthOf(run, scope, condition), condition);
 
-function* given(run: Evaluator, scope: Scope, { isFrom, value }: ExpressionOf<"yield">): Generator<Value, void> {
-  const all = evaluate(run, scope, value);
-  if (isFrom) yield* valuesOf(iteratorOf(run, all, value), value);
-  else yield all;
+function given(run: Evaluator, scope: Scope, at: Expression): Value {
+  if (at.kind !== "yield" || at.isFrom) return refuse("'yield' is not supported here", at);
+  return at.value ? evaluate(run, scope, at.value) : NONE;
 }

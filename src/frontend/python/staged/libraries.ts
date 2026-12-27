@@ -2,7 +2,6 @@
 /** The libraries that evaluated programs can import. */
 import { NUMPY } from "./numpy/library.js";
 import { NUMPY_RANDOM } from "./numpy/random/library.js";
-import { FORMATTING } from "./standard/formats.js";
 import { STANDARD } from "./standard/library.js";
 import { TORCH } from "./torch/library.js";
 
@@ -15,7 +14,7 @@ export interface StagedLibrary {
   readonly webgpuKernels?: string;
 }
 
-const LIBRARIES: readonly StagedLibrary[] = [STANDARD, FORMATTING, NUMPY, NUMPY_RANDOM, TORCH];
+const LIBRARIES: readonly StagedLibrary[] = [STANDARD, NUMPY, NUMPY_RANDOM, TORCH];
 
 /** The library that has the module `name`. */
 export const libraryWith = (name: string): StagedLibrary | undefined =>
