@@ -183,6 +183,7 @@
         "src/ir/analysis/slot-ssa.ts",
         "src/ir/analysis/inline-cfg.ts",
         "src/ir/analysis/prepared-call-effects.ts",
+        "src/ir/analysis/program-effects.ts",
         "src/ir/analysis/prepared-integer-contexts.ts",
         "src/ir/analysis/prepared-trial-cost.ts",
         "src/ir/analysis/prepared-call-frequency.ts",
