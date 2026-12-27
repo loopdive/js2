@@ -1,0 +1,1161 @@
+import numpy as np
+rng = np.random.default_rng(7)
+print("normal", f"{rng.normal(5, 2):.12g}", rng.normal(5, 2, size=5), rng.normal(5, 2, size=(2, 2)))
+print(rng.normal(np.array([5, 5, 5]), 2), rng.normal(np.array([5, 5, 5])[:, None], 2, size=(3, 2)))
+print("exponential", f"{rng.exponential(2.5):.12g}", rng.exponential(2.5, size=5), rng.exponential(2.5, size=(2, 2)))
+print(rng.exponential(np.array([2.5, 2.5, 2.5])), rng.exponential(np.array([2.5, 2.5, 2.5])[:, None], size=(3, 2)))
+print("beta", f"{rng.beta(0.5, 3):.12g}", rng.beta(0.5, 3, size=5), rng.beta(0.5, 3, size=(2, 2)))
+print(rng.beta(np.array([0.5, 0.5, 0.5]), 3), rng.beta(np.array([0.5, 0.5, 0.5])[:, None], 3, size=(3, 2)))
+print("gamma", f"{rng.gamma(2.5, 2):.12g}", rng.gamma(2.5, 2, size=5), rng.gamma(2.5, 2, size=(2, 2)))
+print(rng.gamma(np.array([2.5, 2.5, 2.5]), 2), rng.gamma(np.array([2.5, 2.5, 2.5])[:, None], 2, size=(3, 2)))
+
+print("f", f"{rng.f(3, 5):.12g}", rng.f(3, 5, size=5), rng.f(3, 5, size=(2, 2)))
+print(rng.f(np.array([3, 3, 3]), 5), rng.f(np.array([3, 3, 3])[:, None], 5, size=(3, 2)))
+print("noncentral_f", f"{rng.noncentral_f(3, 5, 1.5):.12g}", rng.noncentral_f(3, 5, 1.5, size=5), rng.noncentral_f(3, 5, 1.5, size=(2, 2)))
+print(rng.noncentral_f(np.array([3, 3, 3]), 5, 1.5), rng.noncentral_f(np.array([3, 3, 3])[:, None], 5, 1.5, size=(3, 2)))
+print("chisquare", f"{rng.chisquare(3):.12g}", rng.chisquare(3, size=5), rng.chisquare(3, size=(2, 2)))
+print(rng.chisquare(np.array([3, 3, 3])), rng.chisquare(np.array([3, 3, 3])[:, None], size=(3, 2)))
+print("noncentral_chisquare", f"{rng.noncentral_chisquare(3, 2):.12g}", rng.noncentral_chisquare(3, 2, size=5), rng.noncentral_chisquare(3, 2, size=(2, 2)))
+print(rng.noncentral_chisquare(np.array([3, 3, 3]), 2), rng.noncentral_chisquare(np.array([3, 3, 3])[:, None], 2, size=(3, 2)))
+
+print("standard_cauchy", f"{rng.standard_cauchy():.12g}", rng.standard_cauchy(size=5), rng.standard_cauchy(size=(2, 2)))
+print("standard_t", f"{rng.standard_t(4):.12g}", rng.standard_t(4, size=5), rng.standard_t(4, size=(2, 2)))
+print(rng.standard_t(np.array([4, 4, 4])), rng.standard_t(np.array([4, 4, 4])[:, None], size=(3, 2)))
+print("vonmises", f"{rng.vonmises(1, 2.5):.12g}", rng.vonmises(1, 2.5, size=5), rng.vonmises(1, 2.5, size=(2, 2)))
+print(rng.vonmises(np.array([1, 1, 1]), 2.5), rng.vonmises(np.array([1, 1, 1])[:, None], 2.5, size=(3, 2)))
+print("pareto", f"{rng.pareto(3):.12g}", rng.pareto(3, size=5), rng.pareto(3, size=(2, 2)))
+print(rng.pareto(np.array([3, 3, 3])), rng.pareto(np.array([3, 3, 3])[:, None], size=(3, 2)))
+
+print("weibull", f"{rng.weibull(1.5):.12g}", rng.weibull(1.5, size=5), rng.weibull(1.5, size=(2, 2)))
+print(rng.weibull(np.array([1.5, 1.5, 1.5])), rng.weibull(np.array([1.5, 1.5, 1.5])[:, None], size=(3, 2)))
+print("power", f"{rng.power(2):.12g}", rng.power(2, size=5), rng.power(2, size=(2, 2)))
+print(rng.power(np.array([2, 2, 2])), rng.power(np.array([2, 2, 2])[:, None], size=(3, 2)))
+print("laplace", f"{rng.laplace(1, 2):.12g}", rng.laplace(1, 2, size=5), rng.laplace(1, 2, size=(2, 2)))
+print(rng.laplace(np.array([1, 1, 1]), 2), rng.laplace(np.array([1, 1, 1])[:, None], 2, size=(3, 2)))
+print("gumbel", f"{rng.gumbel(1, 2):.12g}", rng.gumbel(1, 2, size=5), rng.gumbel(1, 2, size=(2, 2)))
+print(rng.gumbel(np.array([1, 1, 1]), 2), rng.gumbel(np.array([1, 1, 1])[:, None], 2, size=(3, 2)))
+
+print("logistic", f"{rng.logistic(1, 2):.12g}", rng.logistic(1, 2, size=5), rng.logistic(1, 2, size=(2, 2)))
+print(rng.logistic(np.array([1, 1, 1]), 2), rng.logistic(np.array([1, 1, 1])[:, None], 2, size=(3, 2)))
+print("lognormal", f"{rng.lognormal(0.5, 0.25):.12g}", rng.lognormal(0.5, 0.25, size=5), rng.lognormal(0.5, 0.25, size=(2, 2)))
+print(rng.lognormal(np.array([0.5, 0.5, 0.5]), 0.25), rng.lognormal(np.array([0.5, 0.5, 0.5])[:, None], 0.25, size=(3, 2)))
+print("rayleigh", f"{rng.rayleigh(2):.12g}", rng.rayleigh(2, size=5), rng.rayleigh(2, size=(2, 2)))
+print(rng.rayleigh(np.array([2, 2, 2])), rng.rayleigh(np.array([2, 2, 2])[:, None], size=(3, 2)))
+print("wald", f"{rng.wald(3, 2):.12g}", rng.wald(3, 2, size=5), rng.wald(3, 2, size=(2, 2)))
+print(rng.wald(np.array([3, 3, 3]), 2), rng.wald(np.array([3, 3, 3])[:, None], 2, size=(3, 2)))
+
+print("triangular", f"{rng.triangular(1, 2, 5):.12g}", rng.triangular(1, 2, 5, size=5), rng.triangular(1, 2, 5, size=(2, 2)))
+print(rng.triangular(np.array([1, 1, 1]), 2, 5), rng.triangular(np.array([1, 1, 1])[:, None], 2, 5, size=(3, 2)))
+print("uniform", f"{rng.uniform(-3, 7):.12g}", rng.uniform(-3, 7, size=5), rng.uniform(-3, 7, size=(2, 2)))
+print(rng.uniform(np.array([-3, -3, -3]), 7), rng.uniform(np.array([-3, -3, -3])[:, None], 7, size=(3, 2)))
+print("poisson", f"{rng.poisson(3):.12g}", rng.poisson(3, size=5), rng.poisson(3, size=(2, 2)))
+print(rng.poisson(np.array([3, 3, 3])), rng.poisson(np.array([3, 3, 3])[:, None], size=(3, 2)))
+print("zipf", f"{rng.zipf(2.5):.12g}", rng.zipf(2.5, size=5), rng.zipf(2.5, size=(2, 2)))
+print(rng.zipf(np.array([2.5, 2.5, 2.5])), rng.zipf(np.array([2.5, 2.5, 2.5])[:, None], size=(3, 2)))
+
+print("geometric", f"{rng.geometric(0.3):.12g}", rng.geometric(0.3, size=5), rng.geometric(0.3, size=(2, 2)))
+print(rng.geometric(np.array([0.3, 0.3, 0.3])), rng.geometric(np.array([0.3, 0.3, 0.3])[:, None], size=(3, 2)))
+print("logseries", f"{rng.logseries(0.6):.12g}", rng.logseries(0.6, size=5), rng.logseries(0.6, size=(2, 2)))
+print(rng.logseries(np.array([0.6, 0.6, 0.6])), rng.logseries(np.array([0.6, 0.6, 0.6])[:, None], size=(3, 2)))
+print("binomial", f"{rng.binomial(20, 0.3):.12g}", rng.binomial(20, 0.3, size=5), rng.binomial(20, 0.3, size=(2, 2)))
+print(rng.binomial(np.array([20, 20, 20]), 0.3), rng.binomial(np.array([20, 20, 20])[:, None], 0.3, size=(3, 2)))
+print("negative_binomial", f"{rng.negative_binomial(5, 0.4):.12g}", rng.negative_binomial(5, 0.4, size=5), rng.negative_binomial(5, 0.4, size=(2, 2)))
+print(rng.negative_binomial(np.array([5, 5, 5]), 0.4), rng.negative_binomial(np.array([5, 5, 5])[:, None], 0.4, size=(3, 2)))
+
+print("hypergeometric", f"{rng.hypergeometric(20, 30, 15):.12g}", rng.hypergeometric(20, 30, 15, size=5), rng.hypergeometric(20, 30, 15, size=(2, 2)))
+print(rng.hypergeometric(np.array([20, 20, 20]), 30, 15), rng.hypergeometric(np.array([20, 20, 20])[:, None], 30, 15, size=(3, 2)))
+print("standard_gamma", f"{rng.standard_gamma(2):.12g}", rng.standard_gamma(2, size=5), rng.standard_gamma(2, size=(2, 2)))
+print(rng.standard_gamma(np.array([2, 2, 2])), rng.standard_gamma(np.array([2, 2, 2])[:, None], size=(3, 2)))
+print("standard_normal", f"{rng.standard_normal():.12g}", rng.standard_normal(size=5), rng.standard_normal(size=(2, 2)))
+print("standard_exponential", f"{rng.standard_exponential():.12g}", rng.standard_exponential(size=5), rng.standard_exponential(size=(2, 2)))
+
+-->
+normal 5.00246030671 [5.59749108 4.45172429 3.21881632 4.09065843 3.01670689] [[5.12028721 7.68043049]
+ [4.01558696 3.7590502 ]]
+[5.9796841  5.71377402 5.2108285 ] [[3.13906391 4.94149636]
+ [6.39060639 2.31157091]
+ [4.08476848 1.19755452]]
+exponential 1.83964318412 [0.87093225 2.20891281 0.18765376 0.15011586 3.05891605] [[1.93226413 5.48991201]
+ [1.18788476 1.30329546]]
+[2.95188799 1.31633861 0.05542283] [[0.73319691 2.53564666]
+ [1.58682595 3.49144465]
+ [0.02075158 2.2595766 ]]
+beta 0.00829848409625 [0.17680307 0.14413895 0.11743127 0.00873715 0.10650162] [[0.01228456 0.00894015]
+ [0.04360388 0.35234313]]
+[0.01033057 0.0136404  0.02721997] [[0.40041256 0.00681882]
+ [0.15265179 0.18195546]
+ [0.18925098 0.26126736]]
+gamma 3.99345035504 [1.78306532 0.60220894 2.29041798 4.7303884  9.14906335] [[4.14248145 3.87953042]
+ [8.43880308 4.18437306]]
+[2.73918633 9.18749234 7.84428457] [[ 2.59367864  2.88444846]
+ [10.19440354  3.50899873]
+ [ 2.36561074  2.64242645]]
+f 4.00304140774 [0.2949355  0.71400925 2.06030786 0.55115412 0.66544441] [[0.5958972  0.28203944]
+ [0.48180928 0.78478193]]
+[ 1.05936177 11.81057016  0.17242576] [[0.91077009 0.28628621]
+ [1.0646344  0.88972189]
+ [0.31337965 0.17689043]]
+noncentral_f 0.705766656118 [0.22076203 2.12939539 0.24203169 1.12583643 0.68572439] [[2.60717323 7.46428372]
+ [0.09896832 3.84194688]]
+[0.5708191  0.73948968 4.45920336] [[3.46361975 1.68040086]
+ [0.48181133 1.00071887]
+ [1.41237714 2.78992   ]]
+chisquare 1.88767477033 [0.30658999 0.9315162  1.0331497  1.71933475 2.77178625] [[0.77778472 9.95705135]
+ [1.92193718 3.09274952]]
+[0.66593789 0.87298612 7.41834921] [[3.744579   1.93363064]
+ [0.46089787 7.20916271]
+ [0.8325324  1.40486934]]
+noncentral_chisquare 3.44428102073 [1.8301301  7.99122237 4.71154594 6.09644356 0.53272029] [[3.55605752 6.26061465]
+ [1.69556176 5.7980456 ]]
+[4.27686613 3.34612278 0.69339797] [[3.99165992 6.43432936]
+ [7.52874477 6.97321187]
+ [5.07093801 2.44014846]]
+standard_cauchy 0.260938425653 [-1.81774746 -0.88361111 -0.57797681 -4.47218624 -1.03983387] [[ 4.89165395  1.30364134]
+ [ 1.7365598  -1.40909988]]
+standard_t 0.419114563851 [-0.54243024 -0.11480804  0.41876021  1.93546765  0.59175025] [[-0.51268237 -1.02472242]
+ [-1.43937879 -1.67306905]]
+[-0.79399848  2.29963087 -0.34451728] [[-0.13664023 -1.2380707 ]
+ [ 1.56610474 -1.49385738]
+ [-2.02503302 -2.73870846]]
+vonmises -0.0323033914168 [0.81395563 0.61565887 1.7740113  1.41741348 0.40127891] [[0.40004951 0.4361007 ]
+ [0.5877685  1.33830907]]
+[1.05619428 1.51748252 0.74513658] [[0.08716125 0.34440947]
+ [0.67469792 1.48319068]
+ [0.80100021 2.38067855]]
+pareto 0.15378632614 [0.13389938 0.11218756 0.48614293 0.19089396 0.09375387] [[0.14326155 0.82571175]
+ [0.12880437 0.36434212]]
+[0.02971662 0.05408042 0.06976308] [[0.08281091 0.07280097]
+ [0.58789574 0.01987753]
+ [0.04376401 0.1594383 ]]
+weibull 1.07771823402 [0.03758382 0.83667755 0.6201291  0.51016123 1.48752485] [[0.33344406 0.63545816]
+ [0.61087415 1.09199999]]
+[1.23632353 0.6114552  1.70616492] [[1.22232061 0.45345019]
+ [0.05112654 1.48660562]
+ [1.30626529 0.99458238]]
+power 0.291577154815 [0.81246015 0.62507405 0.39853542 0.79659854 0.13966367] [[0.97474812 0.78488956]
+ [0.65530052 0.57167597]]
+[0.54529117 0.89233047 0.83793333] [[0.5836236  0.82311307]
+ [0.20904707 0.6594481 ]
+ [0.62391881 0.72699626]]
+laplace 3.42779162275 [ 2.43099905  0.20907697 -2.72871272 -1.66023604 -0.99638785] [[ 4.29985043e-03  7.78207153e-01]
+ [ 4.87578891e+00 -1.70969767e-01]]
+[4.19078725 1.89546492 3.45506862] [[ 0.56991407 -9.05551698]
+ [ 2.70632543 -0.42281904]
+ [-1.51081003  2.8275039 ]]
+gumbel 0.704178357186 [ 3.86438985  3.33333068 -1.05959003  3.32495824  0.61541542] [[ 4.95018194 -0.04660693]
+ [ 5.15730785  1.64108461]]
+[ 7.65667153  1.44958418 -0.25705443] [[5.8568848  3.27537948]
+ [0.26120239 1.13068988]
+ [2.96098978 1.0174879 ]]
+logistic 0.636686764338 [ 4.66999955 -0.76229638  3.2805552   2.1132749   3.09639543] [[0.00613331 2.9380089 ]
+ [2.67962853 0.08424021]]
+[-6.21121283  7.51341095  2.82587017] [[-1.71387305  2.99744379]
+ [-0.90200393  0.75397337]
+ [ 4.62872276  0.58307349]]
+lognormal 1.86543173768 [1.86506214 1.46395045 2.13237123 1.55272275 2.1686586 ] [[1.31269689 1.33171307]
+ [1.73527483 1.38322394]]
+[1.95201616 1.75948638 1.30899176] [[1.67903026 1.5101071 ]
+ [2.07291993 1.40756569]
+ [1.47728616 2.23180177]]
+rayleigh 3.7682143947 [2.90734725 0.12488752 2.10015698 1.82793184 2.99704691] [[1.64939998 2.44635212]
+ [4.26685919 2.28115196]]
+[1.82407948 4.38965183 2.13773759] [[1.37525066 3.48615277]
+ [1.45852697 1.06576038]
+ [2.43639202 2.7369762 ]]
+wald 1.0579550183 [0.91794822 3.1011742  1.95487755 1.30343298 0.90586886] [[0.26014241 3.43840057]
+ [0.36460734 1.92231892]]
+[ 5.44650726  1.62548042 18.67009897] [[ 1.32750594  7.0492446 ]
+ [ 2.36655449  1.3302541 ]
+ [18.36984588  1.24510236]]
+triangular 2.5189420357 [2.61010802 3.25243466 2.40235346 1.75136343 2.21492235] [[4.53644571 3.27045259]
+ [1.68218581 3.4829338 ]]
+[2.12443355 3.38035738 1.2255788 ] [[3.757117   1.80575511]
+ [2.44441927 2.98532067]
+ [2.56986314 1.81338249]]
+uniform -1.60881486791 [-0.15465607 -2.47608243 -0.83455233 -1.69894984  1.64797015] [[ 0.56509929  2.86832249]
+ [-0.19121135 -2.66088951]]
+[ 0.31110162  4.55180704 -0.4416184 ] [[1.04548433 4.5497438 ]
+ [1.06681284 5.87124132]
+ [6.18068506 0.10529638]]
+poisson 2 [3 2 4 1 1] [[2 6]
+ [6 5]]
+[4 1 5] [[3 2]
+ [3 1]
+ [3 3]]
+zipf 1 [1 1 1 1 1] [[1 1]
+ [1 1]]
+[1 5 1] [[1 1]
+ [1 1]
+ [1 1]]
+geometric 6 [3 3 1 2 4] [[2 6]
+ [1 1]]
+[2 7 3] [[1 4]
+ [1 1]
+ [7 2]]
+logseries 1 [1 6 1 3 1] [[1 1]
+ [1 2]]
+[1 1 1] [[1 6]
+ [1 1]
+ [2 1]]
+binomial 4 [4 5 8 7 7] [[6 4]
+ [8 2]]
+[7 4 6] [[10  6]
+ [ 3  6]
+ [ 7  3]]
+negative_binomial 9 [21 15 13  6  5] [[11  3]
+ [ 7 11]]
+[8 7 1] [[16 12]
+ [ 3  5]
+ [ 8 10]]
+hypergeometric 3 [6 8 5 4 6] [[2 7]
+ [5 8]]
+[6 6 6] [[5 4]
+ [7 5]
+ [6 6]]
+standard_gamma 1.70762914408 [1.01197579 0.24880616 4.7489191  1.26749644 1.2285913 ] [[1.58905161 1.56288542]
+ [1.48352013 1.05483317]]
+[2.63823468 1.10443267 3.68754337] [[4.18167618 1.45181916]
+ [0.45174535 1.07126428]
+ [0.27781063 1.64034887]]
+standard_normal 0.990026589408 [-0.08032647 -0.18928836 -0.83067919  0.4023565  -0.247578  ] [[ 0.60588454  1.7516868 ]
+ [-0.03237496 -1.49735447]]
+standard_exponential 1.08989420661 [2.76271206 0.04358528 0.08434374 1.61451826 0.55205394] [[1.09374975 0.17861404]
+ [0.58130673 0.14082488]]
+
+====
+import numpy as np
+rng = np.random.default_rng(7)
+x = rng.poisson(100, size=200)
+print("poisson", x[:6], x[-3:])
+print("poisson", x[:6], x[-3:])
+x = rng.poisson(0.01, size=200)
+print("poisson", x[:6], x[-3:])
+x = rng.poisson(9.5, size=200)
+print("poisson", x[:6], x[-3:])
+x = rng.poisson(10, size=200)
+print("poisson", x[:6], x[-3:])
+
+x = rng.binomial(100, 0.5, size=200)
+print("binomial", x[:6], x[-3:])
+x = rng.binomial(1000, 0.3, size=200)
+print("binomial", x[:6], x[-3:])
+x = rng.binomial(100000, 0.9, size=200)
+print("binomial", x[:6], x[-3:])
+x = rng.binomial(1000, 0.001, size=200)
+print("binomial", x[:6], x[-3:])
+x = rng.binomial(50, 0.97, size=200)
+print("binomial", x[:6], x[-3:])
+x = rng.binomial(1000000, 0.5, size=200)
+print("binomial", x[:6], x[-3:])
+
+x = rng.gamma(0.1, size=200)
+print("gamma", x[:6], x[-3:])
+x = rng.gamma(1, size=200)
+print("gamma", x[:6], x[-3:])
+x = rng.gamma(0.99, 3, size=200)
+print("gamma", x[:6], x[-3:])
+x = rng.gamma(100, size=200)
+print("gamma", x[:6], x[-3:])
+x = rng.gamma(0, size=200)
+print("gamma", x[:6], x[-3:])
+
+x = rng.beta(0.2, 0.3, size=200)
+print("beta", x[:6], x[-3:])
+x = rng.beta(1, 1, size=200)
+print("beta", x[:6], x[-3:])
+x = rng.beta(30, 40, size=200)
+print("beta", x[:6], x[-3:])
+x = rng.beta(1e-3,2e-3, size=200)
+print("beta", x[:6], x[-3:])
+
+x = rng.hypergeometric(100, 200, 5, size=200)
+print("hypergeometric", x[:6], x[-3:])
+x = rng.hypergeometric(1000, 2000, 1500, size=200)
+print("hypergeometric", x[:6], x[-3:])
+x = rng.hypergeometric(3, 3, 6, size=200)
+print("hypergeometric", x[:6], x[-3:])
+x = rng.hypergeometric(100000,200000,50000, size=200)
+print("hypergeometric", x[:6], x[-3:])
+
+x = rng.geometric(0.9, size=200)
+print("geometric", x[:6], x[-3:])
+x = rng.geometric(0.01, size=200)
+print("geometric", x[:6], x[-3:])
+x = rng.geometric(1, size=200)
+print("geometric", x[:6], x[-3:])
+x = rng.geometric(0.3333, size=200)
+print("geometric", x[:6], x[-3:])
+
+x = rng.vonmises(0, 1e-9, size=200)
+print("vonmises", x[:6], x[-3:])
+x = rng.vonmises(0, 1e-4, size=200)
+print("vonmises", x[:6], x[-3:])
+x = rng.vonmises(1, 1e7, size=200)
+print("vonmises", x[:6], x[-3:])
+x = rng.vonmises(3, 700, size=200)
+print("vonmises", x[:6], x[-3:])
+x = rng.vonmises(1, 0, size=200)
+print("vonmises", x[:6], x[-3:])
+
+print("zipf", x[:6], x[-3:])
+x = rng.zipf(5, size=200)
+print("zipf", x[:6], x[-3:])
+print("zipf", x[:6], x[-3:])
+
+x = rng.negative_binomial(100, 0.05, size=200)
+print("negative_binomial", x[:6], x[-3:])
+x = rng.negative_binomial(0.5, 0.5, size=200)
+print("negative_binomial", x[:6], x[-3:])
+
+x = rng.logseries(0.99, size=200)
+print("logseries", x[:6], x[-3:])
+x = rng.logseries(0.01, size=200)
+print("logseries", x[:6], x[-3:])
+
+x = rng.noncentral_chisquare(0.5, 2, size=200)
+print("noncentral_chisquare", x[:6], x[-3:])
+x = rng.noncentral_chisquare(3, 0, size=200)
+print("noncentral_chisquare", x[:6], x[-3:])
+
+x = rng.multinomial(20, [0.2, 0.3, 0.5])
+print("multinomial", x[:6], x[-3:])
+x = rng.multinomial(1000, [0.1, 0.2, 0.3, 0.4], 3)
+print("multinomial", x[:6], x[-3:])
+
+x = rng.dirichlet([1, 2, 3])
+print("dirichlet", x[:6], x[-3:])
+x = rng.dirichlet([0.05, 0.01, 0.02], 2)
+print("dirichlet", x[:6], x[-3:])
+x = rng.dirichlet([10, 5], (2, 2))
+print("dirichlet", x[:6], x[-3:])
+
+x = rng.wald(0.1, 100, size=200)
+print("wald", x[:6], x[-3:])
+x = rng.wald(50, 1, size=200)
+print("wald", x[:6], x[-3:])
+
+x = rng.lognormal(0, 0, size=200)
+print("lognormal", x[:6], x[-3:])
+
+-->
+poisson [104 109  94 109  94  92] [ 99 100 111]
+poisson [104 109  94 109  94  92] [ 99 100 111]
+poisson [0 0 0 0 0 0] [0 0 0]
+poisson [ 9  7  8 12 10 10] [ 6 14 12]
+poisson [ 3  7 13  9  5  9] [17  9  5]
+binomial [46 46 48 48 53 50] [55 51 53]
+binomial [303 313 294 311 319 280] [289 294 291]
+binomial [89896 89960 89991 90145 89791 89785] [90031 90132 90117]
+binomial [2 0 2 1 1 0] [0 1 1]
+binomial [49 48 48 49 49 48] [48 49 50]
+binomial [500501 500096 500298 499434 499704 499532] [499362 499236 499570]
+gamma [1.43492242e-04 6.18288197e-01 3.71902883e-18 5.57652931e-02
+ 4.86412240e-13 1.63416370e+00] [3.05171987e-18 6.45419415e-02 4.31465892e-03]
+gamma [1.80034487 0.76689287 0.6326165  0.11987392 0.21431392 0.46076491] [0.99814072 2.0882845  0.24476896]
+gamma [3.45168822 0.28514323 6.91093583 0.94948655 0.23994082 0.91903755] [2.00670606 2.34915084 1.71493869]
+gamma [ 97.13061275  94.43523827  97.0299422   94.75720467 103.67664733
+  93.82802634] [ 92.56174573 101.42239469  91.20722456]
+gamma [0. 0. 0. 0. 0. 0.] [0. 0. 0.]
+beta [0.98241126 0.46120818 0.99217919 0.99705891 0.05167746 0.99994931] [0.9623481  0.95475131 0.01223441]
+beta [0.57140985 0.32552377 0.88502253 0.83779194 0.53067985 0.83847714] [0.29686283 0.51001683 0.01546371]
+beta [0.37667808 0.46909486 0.48519493 0.41769779 0.38128317 0.35045781] [0.46959236 0.43940762 0.42987948]
+beta [0.00000000e+000 2.46082265e-121 3.19727568e-187 1.00000000e+000
+ 0.00000000e+000 0.00000000e+000] [3.3663837e-73 0.0000000e+00 1.0000000e+00]
+hypergeometric [0 2 2 0 3 2] [0 0 1]
+hypergeometric [513 514 485 510 510 480] [497 515 515]
+hypergeometric [3 3 3 3 3 3] [3 3 3]
+hypergeometric [16593 16721 16501 16716 16734 16643] [16658 16707 16747]
+geometric [1 1 1 1 1 2] [2 1 1]
+geometric [  6  13  39 101  44 258] [66 30 19]
+geometric [1 1 1 1 1 1] [1 1 1]
+geometric [3 3 9 6 4 1] [1 5 1]
+vonmises [ 1.74961548 -0.94523276 -0.94768604 -0.06148756 -1.98231341 -1.84128236] [1.7047948  1.07091749 0.29045469]
+vonmises [ 1.05038119 -0.28693063 -2.74286781 -3.06395988  1.16105453 -2.6450755 ] [2.23162237 0.32397433 0.3901132 ]
+vonmises [1.00031265 0.99992411 0.99966382 0.99972669 1.00003617 0.99979034] [1.00004282 1.00001933 0.99993671]
+vonmises [3.04697997 3.05460038 2.95342776 2.99751675 3.04127953 2.95891978] [2.98185811 2.92052694 2.99522527]
+vonmises [ 3.08544509  2.22475118 -2.55348379 -0.18362097  1.89294532 -0.67901119] [-2.74313587 -1.62689957 -1.17565189]
+zipf [ 3.08544509  2.22475118 -2.55348379 -0.18362097  1.89294532 -0.67901119] [-2.74313587 -1.62689957 -1.17565189]
+zipf [1 1 1 1 1 1] [1 1 1]
+zipf [1 1 1 1 1 1] [1 1 1]
+negative_binomial [2101 1812 1797 1621 1952 1675] [1911 2093 1949]
+negative_binomial [1 1 2 2 1 0] [1 0 0]
+logseries [60  2  1 30  5  1] [ 1 16  6]
+logseries [1 1 1 1 1 1] [1 1 1]
+noncentral_chisquare [3.90744719e-04 4.01990467e+00 7.84323277e-01 4.86583582e-01
+ 9.04004768e-02 2.53476317e-01] [0.31030056 1.27141734 0.03546143]
+noncentral_chisquare [8.68978396 2.91829343 0.86584335 5.1274443  0.71105397 1.28849065] [ 2.40725103  1.61414553 10.63122911]
+multinomial [ 3  7 10] [ 3  7 10]
+multinomial [[104 202 299 395]
+ [ 97 210 318 375]
+ [105 203 307 385]] [[104 202 299 395]
+ [ 97 210 318 375]
+ [105 203 307 385]]
+dirichlet [0.03781861 0.54457832 0.41760308] [0.03781861 0.54457832 0.41760308]
+dirichlet [[9.99999180e-01 8.20491506e-07 0.00000000e+00]
+ [3.66471050e-21 7.11951834e-75 1.00000000e+00]] [[9.99999180e-01 8.20491506e-07 0.00000000e+00]
+ [3.66471050e-21 7.11951834e-75 1.00000000e+00]]
+dirichlet [[[0.67993584 0.32006416]
+  [0.67458587 0.32541413]]
+
+ [[0.78016192 0.21983808]
+  [0.56715292 0.43284708]]] [[[0.67993584 0.32006416]
+  [0.67458587 0.32541413]]
+
+ [[0.78016192 0.21983808]
+  [0.56715292 0.43284708]]]
+wald [0.09863114 0.09931555 0.09252265 0.10223145 0.10258237 0.094156  ] [0.09902831 0.09951664 0.10448661]
+wald [  6.6224577    7.57849031   0.38752277   5.38358655 123.2448801
+   0.4497549 ] [ 3.08102343 25.91307688  0.6713421 ]
+lognormal [1. 1. 1. 1. 1. 1.] [1. 1. 1.]
+
+====
+import numpy as np
+np.random.seed(7)
+print("normal", f"{np.random.normal(5, 2):.12g}", np.random.normal(5, 2, size=5), np.random.normal(5, 2, size=(2, 2)))
+print(np.random.normal(np.array([5, 5, 5]), 2), np.random.normal(np.array([5, 5, 5])[:, None], 2, size=(3, 2)))
+print("exponential", f"{np.random.exponential(2.5):.12g}", np.random.exponential(2.5, size=5), np.random.exponential(2.5, size=(2, 2)))
+print(np.random.exponential(np.array([2.5, 2.5, 2.5])), np.random.exponential(np.array([2.5, 2.5, 2.5])[:, None], size=(3, 2)))
+print("beta", f"{np.random.beta(0.5, 3):.12g}", np.random.beta(0.5, 3, size=5), np.random.beta(0.5, 3, size=(2, 2)))
+print(np.random.beta(np.array([0.5, 0.5, 0.5]), 3), np.random.beta(np.array([0.5, 0.5, 0.5])[:, None], 3, size=(3, 2)))
+print("gamma", f"{np.random.gamma(2.5, 2):.12g}", np.random.gamma(2.5, 2, size=5), np.random.gamma(2.5, 2, size=(2, 2)))
+print(np.random.gamma(np.array([2.5, 2.5, 2.5]), 2), np.random.gamma(np.array([2.5, 2.5, 2.5])[:, None], 2, size=(3, 2)))
+
+print("f", f"{np.random.f(3, 5):.12g}", np.random.f(3, 5, size=5), np.random.f(3, 5, size=(2, 2)))
+print(np.random.f(np.array([3, 3, 3]), 5), np.random.f(np.array([3, 3, 3])[:, None], 5, size=(3, 2)))
+print("noncentral_f", f"{np.random.noncentral_f(3, 5, 1.5):.12g}", np.random.noncentral_f(3, 5, 1.5, size=5), np.random.noncentral_f(3, 5, 1.5, size=(2, 2)))
+print(np.random.noncentral_f(np.array([3, 3, 3]), 5, 1.5), np.random.noncentral_f(np.array([3, 3, 3])[:, None], 5, 1.5, size=(3, 2)))
+print("chisquare", f"{np.random.chisquare(3):.12g}", np.random.chisquare(3, size=5), np.random.chisquare(3, size=(2, 2)))
+print(np.random.chisquare(np.array([3, 3, 3])), np.random.chisquare(np.array([3, 3, 3])[:, None], size=(3, 2)))
+print("noncentral_chisquare", f"{np.random.noncentral_chisquare(3, 2):.12g}", np.random.noncentral_chisquare(3, 2, size=5), np.random.noncentral_chisquare(3, 2, size=(2, 2)))
+print(np.random.noncentral_chisquare(np.array([3, 3, 3]), 2), np.random.noncentral_chisquare(np.array([3, 3, 3])[:, None], 2, size=(3, 2)))
+
+print("standard_cauchy", f"{np.random.standard_cauchy():.12g}", np.random.standard_cauchy(size=5), np.random.standard_cauchy(size=(2, 2)))
+print("standard_t", f"{np.random.standard_t(4):.12g}", np.random.standard_t(4, size=5), np.random.standard_t(4, size=(2, 2)))
+print(np.random.standard_t(np.array([4, 4, 4])), np.random.standard_t(np.array([4, 4, 4])[:, None], size=(3, 2)))
+print("vonmises", f"{np.random.vonmises(1, 2.5):.12g}", np.random.vonmises(1, 2.5, size=5), np.random.vonmises(1, 2.5, size=(2, 2)))
+print(np.random.vonmises(np.array([1, 1, 1]), 2.5), np.random.vonmises(np.array([1, 1, 1])[:, None], 2.5, size=(3, 2)))
+print("pareto", f"{np.random.pareto(3):.12g}", np.random.pareto(3, size=5), np.random.pareto(3, size=(2, 2)))
+print(np.random.pareto(np.array([3, 3, 3])), np.random.pareto(np.array([3, 3, 3])[:, None], size=(3, 2)))
+
+print("weibull", f"{np.random.weibull(1.5):.12g}", np.random.weibull(1.5, size=5), np.random.weibull(1.5, size=(2, 2)))
+print(np.random.weibull(np.array([1.5, 1.5, 1.5])), np.random.weibull(np.array([1.5, 1.5, 1.5])[:, None], size=(3, 2)))
+print("power", f"{np.random.power(2):.12g}", np.random.power(2, size=5), np.random.power(2, size=(2, 2)))
+print(np.random.power(np.array([2, 2, 2])), np.random.power(np.array([2, 2, 2])[:, None], size=(3, 2)))
+print("laplace", f"{np.random.laplace(1, 2):.12g}", np.random.laplace(1, 2, size=5), np.random.laplace(1, 2, size=(2, 2)))
+print(np.random.laplace(np.array([1, 1, 1]), 2), np.random.laplace(np.array([1, 1, 1])[:, None], 2, size=(3, 2)))
+print("gumbel", f"{np.random.gumbel(1, 2):.12g}", np.random.gumbel(1, 2, size=5), np.random.gumbel(1, 2, size=(2, 2)))
+print(np.random.gumbel(np.array([1, 1, 1]), 2), np.random.gumbel(np.array([1, 1, 1])[:, None], 2, size=(3, 2)))
+
+print("logistic", f"{np.random.logistic(1, 2):.12g}", np.random.logistic(1, 2, size=5), np.random.logistic(1, 2, size=(2, 2)))
+print(np.random.logistic(np.array([1, 1, 1]), 2), np.random.logistic(np.array([1, 1, 1])[:, None], 2, size=(3, 2)))
+print("lognormal", f"{np.random.lognormal(0.5, 0.25):.12g}", np.random.lognormal(0.5, 0.25, size=5), np.random.lognormal(0.5, 0.25, size=(2, 2)))
+print(np.random.lognormal(np.array([0.5, 0.5, 0.5]), 0.25), np.random.lognormal(np.array([0.5, 0.5, 0.5])[:, None], 0.25, size=(3, 2)))
+print("rayleigh", f"{np.random.rayleigh(2):.12g}", np.random.rayleigh(2, size=5), np.random.rayleigh(2, size=(2, 2)))
+print(np.random.rayleigh(np.array([2, 2, 2])), np.random.rayleigh(np.array([2, 2, 2])[:, None], size=(3, 2)))
+print("wald", f"{np.random.wald(3, 2):.12g}", np.random.wald(3, 2, size=5), np.random.wald(3, 2, size=(2, 2)))
+print(np.random.wald(np.array([3, 3, 3]), 2), np.random.wald(np.array([3, 3, 3])[:, None], 2, size=(3, 2)))
+
+print("triangular", f"{np.random.triangular(1, 2, 5):.12g}", np.random.triangular(1, 2, 5, size=5), np.random.triangular(1, 2, 5, size=(2, 2)))
+print(np.random.triangular(np.array([1, 1, 1]), 2, 5), np.random.triangular(np.array([1, 1, 1])[:, None], 2, 5, size=(3, 2)))
+print("uniform", f"{np.random.uniform(-3, 7):.12g}", np.random.uniform(-3, 7, size=5), np.random.uniform(-3, 7, size=(2, 2)))
+print(np.random.uniform(np.array([-3, -3, -3]), 7), np.random.uniform(np.array([-3, -3, -3])[:, None], 7, size=(3, 2)))
+print("poisson", f"{np.random.poisson(3):.12g}", np.random.poisson(3, size=5), np.random.poisson(3, size=(2, 2)))
+print(np.random.poisson(np.array([3, 3, 3])), np.random.poisson(np.array([3, 3, 3])[:, None], size=(3, 2)))
+print("zipf", f"{np.random.zipf(2.5):.12g}", np.random.zipf(2.5, size=5), np.random.zipf(2.5, size=(2, 2)))
+print(np.random.zipf(np.array([2.5, 2.5, 2.5])), np.random.zipf(np.array([2.5, 2.5, 2.5])[:, None], size=(3, 2)))
+
+print("geometric", f"{np.random.geometric(0.3):.12g}", np.random.geometric(0.3, size=5), np.random.geometric(0.3, size=(2, 2)))
+print(np.random.geometric(np.array([0.3, 0.3, 0.3])), np.random.geometric(np.array([0.3, 0.3, 0.3])[:, None], size=(3, 2)))
+print("logseries", f"{np.random.logseries(0.6):.12g}", np.random.logseries(0.6, size=5), np.random.logseries(0.6, size=(2, 2)))
+print(np.random.logseries(np.array([0.6, 0.6, 0.6])), np.random.logseries(np.array([0.6, 0.6, 0.6])[:, None], size=(3, 2)))
+print("binomial", f"{np.random.binomial(20, 0.3):.12g}", np.random.binomial(20, 0.3, size=5), np.random.binomial(20, 0.3, size=(2, 2)))
+print(np.random.binomial(np.array([20, 20, 20]), 0.3), np.random.binomial(np.array([20, 20, 20])[:, None], 0.3, size=(3, 2)))
+print("negative_binomial", f"{np.random.negative_binomial(5, 0.4):.12g}", np.random.negative_binomial(5, 0.4, size=5), np.random.negative_binomial(5, 0.4, size=(2, 2)))
+print(np.random.negative_binomial(np.array([5, 5, 5]), 0.4), np.random.negative_binomial(np.array([5, 5, 5])[:, None], 0.4, size=(3, 2)))
+
+print("hypergeometric", f"{np.random.hypergeometric(20, 30, 15):.12g}", np.random.hypergeometric(20, 30, 15, size=5), np.random.hypergeometric(20, 30, 15, size=(2, 2)))
+print(np.random.hypergeometric(np.array([20, 20, 20]), 30, 15), np.random.hypergeometric(np.array([20, 20, 20])[:, None], 30, 15, size=(3, 2)))
+print("standard_gamma", f"{np.random.standard_gamma(2):.12g}", np.random.standard_gamma(2, size=5), np.random.standard_gamma(2, size=(2, 2)))
+print(np.random.standard_gamma(np.array([2, 2, 2])), np.random.standard_gamma(np.array([2, 2, 2])[:, None], size=(3, 2)))
+print("standard_normal", f"{np.random.standard_normal():.12g}", np.random.standard_normal(size=5), np.random.standard_normal(size=(2, 2)))
+print("standard_exponential", f"{np.random.standard_exponential():.12g}", np.random.standard_exponential(size=5), np.random.standard_exponential(size=(2, 2)))
+
+-->
+normal 8.3810514076 [4.06812526 5.06564033 5.81503257 3.42215394 5.00413115] [[4.99821923 1.49055139]
+ [7.03531601 6.20099703]]
+[3.74914205 4.65690348 6.01059875] [[4.47728717 4.51450184]
+ [2.09351718 6.10916062]
+ [5.24776181 5.54891985]]
+exponential 5.99576870375 [0.3572794  1.85276028 3.46983786 2.76419227 1.57661837] [[0.5730584  1.68711856]
+ [1.16456966 1.62235284]]
+[1.13883362 4.54913216 3.65953196] [[0.94217473 2.12523552]
+ [0.80757909 1.50754844]
+ [1.08843887 2.67797531]]
+beta 0.136192682661 [0.04399798 0.10112496 0.00118645 0.03010437 0.57090688] [[0.003341   0.24829611]
+ [0.05816093 0.06586456]]
+[0.12460628 0.28022361 0.47195506] [[2.16872527e-03 1.07171201e-01]
+ [2.98226840e-05 1.30330090e-01]
+ [1.09054316e-02 9.21703523e-02]]
+gamma 10.0366550509 [ 4.81166371 11.61231366  3.11972599  8.2445635   6.2218473 ] [[4.39915051 3.18894771]
+ [3.2826737  2.289599  ]]
+[4.11395325 7.06437945 7.83676102] [[5.22311774 2.75907701]
+ [3.35190945 2.97345811]
+ [4.98052478 4.59806974]]
+f 0.308223374479 [ 3.71121655  0.64683867  0.36875097  0.04116113 11.81474147] [[3.42741412 0.44759767]
+ [0.69024356 0.49556583]]
+[0.45817202 1.36664189 0.4323669 ] [[ 5.10884916  0.35158736]
+ [ 1.9986605  21.55912302]
+ [ 0.86193137  3.35516889]]
+noncentral_f 0.254827508857 [4.00852146 1.53415881 4.10795988 0.84859146 4.04078801] [[0.93953245 1.76517317]
+ [7.58079574 1.46918765]]
+[5.25254061 0.64822295 0.66609046] [[ 0.73400125  0.64608723]
+ [ 4.30235342  0.25277612]
+ [13.88581801  0.42815097]]
+chisquare 2.47114107356 [1.40630115 4.00418901 3.58726479 1.09288941 1.30815891] [[1.52908544 1.2800177 ]
+ [0.09583907 0.21855512]]
+[1.88408379 3.50807382 0.67103696] [[3.56613233 2.26804526]
+ [1.53811293 5.32699007]
+ [8.98076214 2.35158208]]
+noncentral_chisquare 2.86442615887 [5.35627638 1.74834661 2.3483965  8.99628876 4.5469925 ] [[3.53192953 1.63143077]
+ [5.05697581 5.47739696]]
+[6.3628511  4.05993977 3.5720881 ] [[4.56171527 1.95871227]
+ [1.62275532 0.49148007]
+ [4.77846064 6.52691227]]
+standard_cauchy 1.09908509024 [-2.03179295 -3.08908731  0.43620979  8.93053524 -0.84597377] [[ 1.30233414e+00 -1.45583915e-02]
+ [ 4.05583160e+01  1.47117784e+00]]
+standard_t -0.348262885877 [-0.15137052  1.16689772  0.2074035   1.40544821 -0.26761628] [[ 1.77819926 -1.00374624]
+ [-1.19236894 -0.0657165 ]]
+[-0.05875306 -2.66649312 -0.1500089 ] [[ 0.21789215 -0.15800593]
+ [ 0.78795799  1.18212865]
+ [-0.54643624 -0.66096531]]
+vonmises -1.14843709356 [0.92227379 0.86446923 0.56712808 0.87615593 1.02774516] [[0.74082094 0.02552769]
+ [0.3949454  0.87582715]]
+[1.15621637 3.06164873 0.46771137] [[0.3552296  0.84700579]
+ [0.49768994 1.56975353]
+ [1.16546732 1.38789636]]
+pareto 0.467327424702 [2.96546281e-02 3.03127661e-01 7.03876964e-01 1.22884042e+00
+ 6.16472766e-05] [[0.73205137 0.01484612]
+ [0.4652527  0.35496229]]
+[1.75191743 0.39530721 0.02446281] [[0.44767157 0.10305994]
+ [0.81209928 0.01071286]
+ [0.13949789 0.45662095]]
+weibull 0.305878676222 [1.02598331 1.12595643 1.2054038  1.63056494 0.65739359] [[0.2869521  0.44965824]
+ [0.62472577 0.14658724]]
+[1.14977941 0.16180054 0.15230827] [[1.93689407 1.39134519]
+ [0.44074265 0.5591455 ]
+ [1.45122183 0.97691567]]
+power 0.514701482618 [0.67008895 0.92496464 0.02629359 0.99618967 0.75228554] [[0.42663811 0.89453497]
+ [0.27603476 0.64031249]]
+[0.75705499 0.49718643 0.94086812] [[0.8348018  0.40227868]
+ [0.39063986 0.24886381]
+ [0.75597521 0.43274358]]
+laplace 1.17977360072 [ 3.03744971  3.84069564 -1.91600463  0.18248351  0.63875744] [[0.46903263 0.64570904]
+ [0.83318235 2.43939546]]
+[0.01478672 0.24871738 0.50433194] [[-1.39176504  1.60422976]
+ [ 0.55494263  4.57121866]
+ [ 3.05909664 -0.55149381]]
+gumbel 3.56396822212 [ 0.1566641   1.39513762 10.15838265  1.01216442  2.37678546] [[ 0.13888862  0.364895  ]
+ [-0.8763084   0.63269943]]
+[-0.78530799  3.18730871  2.76585016] [[ 6.59292365 -0.40314903]
+ [ 4.57362567  1.44267973]
+ [ 1.68017184 -0.03956236]]
+logistic 0.0884573934349 [-2.58666439  0.04701783 -4.97254099 -0.68061701  2.0644569 ] [[-4.60671011 10.12977572]
+ [ 1.29001985 -0.69391145]]
+[ 4.22541926 -2.67300972 -0.48952155] [[ 6.40418511 -1.30609284]
+ [ 3.01868982 -3.85954513]
+ [ 1.26016332  2.30977592]]
+lognormal 1.9896404874 [1.40496194 1.25931957 2.85112359 2.2421485  1.53345604] [[1.24499043 1.40759054]
+ [1.91787104 2.29866741]]
+[0.81076227 2.44554147 1.96193636] [[1.93949594 2.09619095]
+ [1.72540241 1.70947013]
+ [2.09931803 1.4501182 ]]
+rayleigh 2.42309509422 [1.55005094 1.23301163 3.40097381 2.84582707 0.76606747] [[2.66143856 0.60378345]
+ [1.99270177 2.60257454]]
+[2.89879759 1.17234946 0.60579135] [[2.62004255 3.69655732]
+ [3.56946829 1.88839789]
+ [2.62338338 3.18537411]]
+wald 3.09044192967 [0.86603093 6.99126348 9.26594628 0.41081049 2.13232511] [[0.42250681 0.45416245]
+ [0.8266949  0.62149109]]
+[3.95897013 0.82822374 0.99946122] [[6.32096816 1.72176395]
+ [3.51959126 2.73889182]
+ [1.26416663 7.74040072]]
+triangular 1.08265296225 [3.52007218 3.31880326 3.07432883 1.71519833 1.46154338] [[3.22265665 2.92561115]
+ [2.25023217 2.19751839]]
+[1.3613495  4.71930661 3.59989494] [[4.44348329 3.5223159 ]
+ [2.45171331 3.63690703]
+ [1.89074687 3.01750054]]
+uniform -0.627806548409 [0.92477466 5.71680099 1.24951088 5.93716044 2.99559377] [[-0.06253859 -0.39643035]
+ [-2.96625941  2.72098042]]
+[ 5.38569568 -0.75281528  1.79243091] [[6.83896071 0.93387353]
+ [6.38446832 5.26590715]
+ [1.94612581 3.35364163]]
+poisson 1 [2 0 1 4 3] [[4 3]
+ [2 3]]
+[5 4 1] [[2 2]
+ [4 1]
+ [6 5]]
+zipf 1 [1 6 1 1 1] [[1 1]
+ [2 1]]
+[2 1 5] [[1 2]
+ [1 1]
+ [1 2]]
+geometric 4 [ 1  2  7  1 12] [[6 4]
+ [2 1]]
+[1 4 2] [[5 1]
+ [5 6]
+ [4 1]]
+logseries 1 [5 2 1 1 1] [[4 1]
+ [1 1]]
+[1 1 4] [[8 1]
+ [2 1]
+ [1 2]]
+binomial 4 [ 6 10  5  8  4] [[8 6]
+ [4 8]]
+[9 4 4] [[5 6]
+ [9 8]
+ [5 3]]
+negative_binomial 4 [6 5 1 5 4] [[ 9 10]
+ [12 15]]
+[ 7 15  2] [[ 4  7]
+ [ 4 10]
+ [ 3 20]]
+hypergeometric 7 [6 3 6 2 7] [[7 3]
+ [7 7]]
+[8 4 8] [[5 8]
+ [7 9]
+ [7 6]]
+standard_gamma 2.14661132792 [2.07680809 3.46000133 3.44929244 1.26714065 1.21127634] [[4.21810073 4.6665182 ]
+ [1.42073664 1.16819563]]
+[0.94808579 1.71707683 2.49442276] [[1.11225848 3.08993918]
+ [0.74694248 2.8375838 ]
+ [4.56282671 2.28050849]]
+standard_normal -1.03163931559 [ 1.07714435  0.12292731 -0.6134579  -1.48122075  1.91105818] [[ 0.87465008 -0.92918695]
+ [ 1.18383905  0.91577601]]
+standard_exponential 2.36535478991 [0.54025387 5.66931399 0.19258494 1.73325355 2.39605667] [[0.83163539 1.17740239]
+ [0.06197943 1.84919407]]
+
+====
+import numpy as np
+np.random.seed(7)
+x = np.random.poisson(100, size=200)
+print("poisson", x[:6], x[-3:])
+print("poisson", x[:6], x[-3:])
+x = np.random.poisson(0.01, size=200)
+print("poisson", x[:6], x[-3:])
+x = np.random.poisson(9.5, size=200)
+print("poisson", x[:6], x[-3:])
+x = np.random.poisson(10, size=200)
+print("poisson", x[:6], x[-3:])
+
+x = np.random.binomial(100, 0.5, size=200)
+print("binomial", x[:6], x[-3:])
+x = np.random.binomial(1000, 0.3, size=200)
+print("binomial", x[:6], x[-3:])
+x = np.random.binomial(100000, 0.9, size=200)
+print("binomial", x[:6], x[-3:])
+x = np.random.binomial(1000, 0.001, size=200)
+print("binomial", x[:6], x[-3:])
+x = np.random.binomial(50, 0.97, size=200)
+print("binomial", x[:6], x[-3:])
+x = np.random.binomial(1000000, 0.5, size=200)
+print("binomial", x[:6], x[-3:])
+
+x = np.random.gamma(0.1, size=200)
+print("gamma", x[:6], x[-3:])
+x = np.random.gamma(1, size=200)
+print("gamma", x[:6], x[-3:])
+x = np.random.gamma(0.99, 3, size=200)
+print("gamma", x[:6], x[-3:])
+x = np.random.gamma(100, size=200)
+print("gamma", x[:6], x[-3:])
+x = np.random.gamma(0, size=200)
+print("gamma", x[:6], x[-3:])
+
+x = np.random.beta(0.2, 0.3, size=200)
+print("beta", x[:6], x[-3:])
+x = np.random.beta(1, 1, size=200)
+print("beta", x[:6], x[-3:])
+x = np.random.beta(30, 40, size=200)
+print("beta", x[:6], x[-3:])
+x = np.random.beta(1e-3,2e-3, size=200)
+print("beta", x[:6], x[-3:])
+
+x = np.random.hypergeometric(100, 200, 5, size=200)
+print("hypergeometric", x[:6], x[-3:])
+x = np.random.hypergeometric(1000, 2000, 1500, size=200)
+print("hypergeometric", x[:6], x[-3:])
+x = np.random.hypergeometric(3, 3, 6, size=200)
+print("hypergeometric", x[:6], x[-3:])
+x = np.random.hypergeometric(100000,200000,50000, size=200)
+print("hypergeometric", x[:6], x[-3:])
+
+x = np.random.geometric(0.9, size=200)
+print("geometric", x[:6], x[-3:])
+x = np.random.geometric(0.01, size=200)
+print("geometric", x[:6], x[-3:])
+x = np.random.geometric(1, size=200)
+print("geometric", x[:6], x[-3:])
+x = np.random.geometric(0.3333, size=200)
+print("geometric", x[:6], x[-3:])
+
+x = np.random.vonmises(0, 1e-9, size=200)
+print("vonmises", x[:6], x[-3:])
+x = np.random.vonmises(0, 1e-4, size=200)
+print("vonmises", x[:6], x[-3:])
+x = np.random.vonmises(1, 1e7, size=200)
+print("vonmises", x[:6], x[-3:])
+x = np.random.vonmises(3, 700, size=200)
+print("vonmises", x[:6], x[-3:])
+x = np.random.vonmises(1, 0, size=200)
+print("vonmises", x[:6], x[-3:])
+
+print("zipf", x[:6], x[-3:])
+x = np.random.zipf(5, size=200)
+print("zipf", x[:6], x[-3:])
+print("zipf", x[:6], x[-3:])
+
+x = np.random.negative_binomial(100, 0.05, size=200)
+print("negative_binomial", x[:6], x[-3:])
+x = np.random.negative_binomial(0.5, 0.5, size=200)
+print("negative_binomial", x[:6], x[-3:])
+
+x = np.random.logseries(0.99, size=200)
+print("logseries", x[:6], x[-3:])
+x = np.random.logseries(0.01, size=200)
+print("logseries", x[:6], x[-3:])
+
+x = np.random.noncentral_chisquare(0.5, 2, size=200)
+print("noncentral_chisquare", x[:6], x[-3:])
+x = np.random.noncentral_chisquare(3, 0, size=200)
+print("noncentral_chisquare", x[:6], x[-3:])
+
+x = np.random.multinomial(20, [0.2, 0.3, 0.5])
+print("multinomial", x[:6], x[-3:])
+x = np.random.multinomial(1000, [0.1, 0.2, 0.3, 0.4], 3)
+print("multinomial", x[:6], x[-3:])
+
+x = np.random.dirichlet([1, 2, 3])
+print("dirichlet", x[:6], x[-3:])
+x = np.random.dirichlet([0.05, 0.01, 0.02], 2)
+print("dirichlet", x[:6], x[-3:])
+x = np.random.dirichlet([10, 5], (2, 2))
+print("dirichlet", x[:6], x[-3:])
+
+x = np.random.wald(0.1, 100, size=200)
+print("wald", x[:6], x[-3:])
+x = np.random.wald(50, 1, size=200)
+print("wald", x[:6], x[-3:])
+
+x = np.random.lognormal(0, 0, size=200)
+print("lognormal", x[:6], x[-3:])
+
+-->
+poisson [ 82  98 100  93 105  96] [ 97 100  96]
+poisson [ 82  98 100  93 105  96] [ 97 100  96]
+poisson [0 0 0 0 0 0] [0 0 0]
+poisson [ 6 10  9 11  7  9] [15 12 12]
+poisson [10  8 10 14  8 12] [ 9 13 17]
+binomial [56 50 44 50 41 55] [49 58 59]
+binomial [297 302 295 325 284 329] [277 321 314]
+binomial [89965 89874 89987 89970 89792 89886] [90076 89884 90058]
+binomial [2 1 0 3 2 1] [4 0 1]
+binomial [47 46 50 47 48 47] [48 50 50]
+binomial [500767 499315 500242 499829 499813 499687] [499785 500272 499704]
+gamma [1.07839289e-04 6.82765112e-07 7.19500493e-02 1.36651048e-03
+ 3.03406841e-04 1.52351887e-01] [0.11111178 0.00379732 0.43863012]
+gamma [0.20486848 1.23297579 0.51376869 2.107621   0.01031673 0.19978762] [0.8670417  2.81342295 0.40444317]
+gamma [8.78932359 5.70222406 3.02562283 0.33230353 1.83419997 0.18137644] [0.82515242 2.18880526 1.1586855 ]
+gamma [109.77690595  93.45684986  90.73967372  87.11858981 130.30355141
+  95.02983645] [102.41271752 100.62296011  88.99713818]
+gamma [0. 0. 0. 0. 0. 0.] [0. 0. 0.]
+beta [0.29661727 0.001208   0.19532294 0.36606485 0.07773096 0.99758105] [0.18352633 0.99990819 0.00532312]
+beta [0.92760532 0.4584874  0.51064783 0.59287172 0.199924   0.55966267] [0.56325549 0.32562251 0.16640785]
+beta [0.47463121 0.45250518 0.41888043 0.44390938 0.41202534 0.40165393] [0.53918595 0.30918994 0.42824239]
+beta [8.44721206e-052 1.29268318e-096 1.53240042e-165 1.00000000e+000
+ 1.00000000e+000 2.71631233e-101] [1.00000000e+00 1.00000000e+00 2.30631619e-99]
+hypergeometric [3 2 2 1 4 0] [3 1 3]
+hypergeometric [496 487 492 486 520 499] [503 467 489]
+hypergeometric [3 3 3 3 3 3] [3 3 3]
+hypergeometric [16680 16583 16569 16606 16654 16704] [16697 16535 16716]
+geometric [1 1 1 1 1 1] [1 2 1]
+geometric [226  75  11 211  94  77] [56 40 13]
+geometric [1 1 1 1 1 1] [1 1 1]
+geometric [2 5 1 1 1 1] [1 2 1]
+vonmises [-2.81497098 -0.12895385  0.48537485 -2.98021085  0.8639135   2.01176966] [-2.21372796 -2.24485602 -1.95089468]
+vonmises [-0.23382968  0.75515728  1.46194367 -1.2412434  -1.15572051 -0.19189411] [ 0.8034703  -1.92677687 -1.91362023]
+vonmises [0.99930704 1.00004009 0.9991843  0.99977333 1.00041186 1.00008236] [1.00010254 1.00014104 1.0005509 ]
+vonmises [2.97342019 2.97856067 3.01615542 2.97591548 2.9956424  3.02297956] [2.98137436 2.92946361 2.99437357]
+vonmises [ 2.41456536  2.74610388  2.66409448 -2.71284421 -1.70239567  1.77150817] [ 1.39732901 -3.0656898  -0.38067663]
+zipf [ 2.41456536  2.74610388  2.66409448 -2.71284421 -1.70239567  1.77150817] [ 1.39732901 -3.0656898  -0.38067663]
+zipf [1 1 1 1 1 1] [1 1 2]
+zipf [1 1 1 1 1 1] [1 1 2]
+negative_binomial [1986 1642 1782 1537 2016 1565] [2315 1879 1896]
+negative_binomial [0 0 0 0 1 2] [0 3 0]
+logseries [103   1 113   5   2   6] [ 58   5 119]
+logseries [1 1 1 1 1 1] [1 1 1]
+noncentral_chisquare [0.01581816 0.02874643 2.79863133 4.77736651 1.38207693 0.26263043] [4.47963582 1.17234584 3.87653058]
+noncentral_chisquare [3.57765521 0.33028961 2.05393503 0.68216913 5.20604201 3.47490528] [3.7916679  3.77181571 0.46569899]
+multinomial [ 3  6 11] [ 3  6 11]
+multinomial [[ 94 197 317 392]
+ [ 97 188 302 413]
+ [104 173 325 398]] [[ 94 197 317 392]
+ [ 97 188 302 413]
+ [104 173 325 398]]
+dirichlet [0.4395517 0.1008562 0.4595921] [0.4395517 0.1008562 0.4595921]
+dirichlet [[3.94142819e-16 1.00000000e+00 1.39475601e-24]
+ [8.05207883e-01 3.39326788e-35 1.94792117e-01]] [[3.94142819e-16 1.00000000e+00 1.39475601e-24]
+ [8.05207883e-01 3.39326788e-35 1.94792117e-01]]
+dirichlet [[[0.70541733 0.29458267]
+  [0.54955575 0.45044425]]
+
+ [[0.75521476 0.24478524]
+  [0.64556351 0.35443649]]] [[[0.70541733 0.29458267]
+  [0.54955575 0.45044425]]
+
+ [[0.75521476 0.24478524]
+  [0.64556351 0.35443649]]]
+wald [0.09654278 0.09743662 0.10133836 0.1019792  0.09713349 0.09962388] [0.10569581 0.10232285 0.09663283]
+wald [ 5.50162757 12.74090598  3.55402958  0.45633147 84.13611995  1.33278139] [2.48306217 0.8271728  1.16289597]
+lognormal [1. 1. 1. 1. 1. 1.] [1. 1. 1.]
+
+====
+import numpy as np
+rng = np.random.default_rng([1, 2, 3])
+print(rng, rng.integers(5, 9, (2, 2)), rng.choice(10, 4, replace=False), rng.permutation(6))
+a = np.arange(6)
+rng.shuffle(a)
+print(a, rng.normal(10, [1, 2, 3]), rng.poisson(4.5), rng.binomial(100, 0.4, 3))
+-->
+Generator(PCG64) [[8 7]
+ [8 5]] [9 4 8 3] [3 5 0 2 1 4]
+[4 3 1 5 2 0] [ 9.55188906 10.38337667 12.1879223 ] 3 [36 44 40]
+
+====
+import numpy as np
+rng = np.random.default_rng(1)
+for a in (5, np.arange(4), [1.5, 2.5, 3.5], np.arange(12).reshape(4, 3)):
+    print(rng.choice(a), rng.choice(a, 3), rng.choice(a, (2, 2)), rng.choice(a, 3, replace=False))
+    print(rng.choice(a, 2, shuffle=False, replace=False), rng.permutation(a))
+print(rng.choice(np.arange(12).reshape(4, 3), 2, axis=1), rng.choice(3, 5, p=[0.2, 0.3, 0.5]), rng.choice([7, 8, 9], p=[0.2, 0.3, 0.5]))
+print(rng.choice(4, 3, p=[0.1, 0.2, 0.3, 0.4], replace=False), rng.choice(20000, 5, replace=False), rng.choice(20000, 1000, replace=False).sum())
+print(rng.permutation(np.arange(12).reshape(4, 3), axis=1))
+-->
+2 [2 3 4] [[0 0]
+ [4 4]] [4 0 1]
+[3 1] [1 0 3 2 4]
+0 [3 3 3] [[2 3]
+ [1 1]] [0 3 1]
+[2 0] [0 2 3 1]
+1.5 [2.5 1.5 1.5] [[3.5 1.5]
+ [1.5 2.5]] [1.5 2.5 3.5]
+[2.5 1.5] [2.5 3.5 1.5]
+[6 7 8] [[ 9 10 11]
+ [ 3  4  5]
+ [ 6  7  8]] [[[ 0  1  2]
+  [ 3  4  5]]
+
+ [[ 9 10 11]
+  [ 3  4  5]]] [[ 3  4  5]
+ [ 9 10 11]
+ [ 0  1  2]]
+[[ 3  4  5]
+ [ 9 10 11]] [[ 0  1  2]
+ [ 3  4  5]
+ [ 9 10 11]
+ [ 6  7  8]]
+[[ 2  1]
+ [ 5  4]
+ [ 8  7]
+ [11 10]] [2 1 0 2 2] 9
+[1 3 2] [19617 10216 13471 15060   791] 10112411
+[[ 2  1  0]
+ [ 5  4  3]
+ [ 8  7  6]
+ [11 10  9]]
+
+====
+import numpy as np
+np.random.seed(1)
+for a in (5, np.arange(4), [1.5, 2.5, 3.5]):
+    print(np.random.choice(a), np.random.choice(a, 3), np.random.choice(a, (2, 2)), np.random.choice(a, 3, replace=False), np.random.permutation(a))
+print(np.random.choice(3, 5, p=[0.2, 0.3, 0.5]), np.random.choice([7, 8, 9], p=[0.2, 0.3, 0.5]), np.random.choice(4, 3, p=[0.1, 0.2, 0.3, 0.4], replace=False))
+print(np.random.permutation(np.arange(12).reshape(4, 3)))
+x = [1, 2, 3, 4, 5, 6]
+np.random.shuffle(x)
+print(x)
+b = np.arange(8).reshape(4, 2)
+np.random.shuffle(b)
+print(b, np.random.random_integers(5, 9, 4), np.random.sample(2), np.random.ranf(), np.random.random_sample((1, 2)))
+-->
+3 [4 0 1] [[3 0]
+ [0 1]] [2 0 1] [4 3 0 2 1]
+1 [2 0 3] [[0 2]
+ [0 1]] [1 0 3] [0 2 1 3]
+3.5 [1.5 3.5 2.5] [[2.5 2.5]
+ [2.5 3.5]] [1.5 3.5 2.5] [2.5 3.5 1.5]
+[2 2 1 0 2] 9 [3 2 1]
+[[ 9 10 11]
+ [ 6  7  8]
+ [ 3  4  5]
+ [ 0  1  2]]
+[6, 2, 4, 1, 3, 5]
+[[4 5]
+ [0 1]
+ [2 3]
+ [6 7]] [5 9 6 7] [0.78927933 0.10322601] 0.44789352617590517 [[0.9085955  0.29361415]]
+
+====
+import numpy as np
+rng = np.random.default_rng(3)
+b = np.arange(12).reshape(3, 4)
+print(rng.permuted(b), rng.permuted(b, axis=0), rng.permuted(b, axis=1), rng.permuted(b.T), rng.permuted(np.arange(24).reshape(2, 3, 4), axis=1))
+rng.shuffle(b, axis=1)
+print(b)
+c = np.arange(10)
+rng.shuffle(c[::2])
+print(c, rng.permuted(c[::-1]))
+out = np.zeros(10)
+rng.permuted(c, out=out)
+print(out)
+rng.random(out=out); print(out)
+rng.standard_normal(out=out); print(out)
+x = [1.5, 2.5, 3.5]
+rng.shuffle(x)
+print(x)
+-->
+[[11  7  2 10]
+ [ 0  1  4  6]
+ [ 9  5  3  8]] [[ 8  1 10 11]
+ [ 0  5  6  3]
+ [ 4  9  2  7]] [[ 2  1  3  0]
+ [ 7  4  6  5]
+ [11  8  9 10]] [[ 2  6 11]
+ [10  1  5]
+ [ 0  3  4]
+ [ 7  9  8]] [[[ 8  1  2  3]
+  [ 0  5 10 11]
+  [ 4  9  6  7]]
+
+ [[12 17 14 23]
+  [16 21 22 15]
+  [20 13 18 19]]]
+[[ 3  2  0  1]
+ [ 7  6  4  5]
+ [11 10  8  9]]
+[0 1 8 3 6 5 4 7 2 9] [6 5 9 1 3 8 7 0 4 2]
+[7. 2. 0. 4. 8. 9. 6. 5. 3. 1.]
+[0.39392733 0.47968392 0.14633457 0.69842634 0.29197862 0.87113915
+ 0.27537438 0.56180972 0.39965622 0.61290949]
+[ 0.69012477  0.49136826 -1.63885714  0.06135351 -0.96409966  0.75722104
+ -2.03416727 -0.91449454  0.70957999  1.15640105]
+[1.5, 3.5, 2.5]
+
+====
+import numpy as np
+from numpy.random import default_rng, SeedSequence, Generator, PCG64, MT19937, RandomState
+for s in (0, 1, 2**32, 2**32 - 1, 2**40 + 3, 2**52 + 1, [], [0], [1, 2**33, 3], (4, 5, 6, 7, 8, 9), np.array([1, 2]), np.array([2**40]), np.int64(7), range(3)):
+    print(default_rng(s).random(), default_rng(s).integers(1000), Generator(MT19937(s)).random(2))
+ss = SeedSequence(5)
+print([default_rng(one).random() for one in ss.spawn(3)], [default_rng(one).random() for one in ss.spawn(2)], [one.spawn(1)[0].entropy for one in ss.spawn(1)])
+rng = default_rng(9)
+print([one.random() for one in rng.spawn(2)], rng.random())
+print(Generator(PCG64(4)), RandomState(4), RandomState(MT19937(4)).rand(), default_rng(rng) is rng, RandomState([1, 2, 3]).randint(100, size=3), RandomState(np.array([1, 2, 3])).randint(100, size=3))
+r = RandomState(5); g = default_rng(r); print(g, g.random(), r.random_sample(), g.random())
+-->
+0.6369616873214543 850 [0.47932306 0.28649617]
+0.5118216247002567 473 [0.24067554 0.72958187]
+0.8897387912781343 522 [0.82078748 0.60717069]
+0.2519435680449965 190 [0.32478633 0.35617383]
+0.7736560850714245 733 [0.69930075 0.01038038]
+0.6472925886727402 292 [0.56477183 0.98861382]
+0.6369616873214543 850 [0.47932306 0.28649617]
+0.6369616873214543 850 [0.47932306 0.28649617]
+0.4410734005948086 690 [0.66705756 0.8977313 ]
+0.47167427262730355 298 [0.45380295 0.10690045]
+0.44841514333227195 643 [0.5160472  0.88710249]
+0.3608095734199638 922 [0.90373323 0.61157539]
+0.625095466604667 944 [0.30630461 0.63299725]
+0.8817035384837327 555 [0.85199791 0.88136055]
+[0.4031184756244418, 0.2531538239071238, 0.6337294897074003] [0.7201956883590646, 0.16471452369391282] [5]
+[0.26608986020126324, 0.30478457235076617] 0.8702492039700847
+Generator(PCG64) RandomState(MT19937) 0.5006479005279266 True [94 25 67] [94 25 67]
+Generator(MT19937) 0.22199317108973948 0.8707323061773764 0.20671915533942642
+
+====
+import numpy as np
+rng = np.random.default_rng(3)
+print(rng.integers(0, 2, 5, dtype=bool), rng.integers(0, 1, endpoint=True, dtype=bool), rng.integers(0, 1, 20, endpoint=True, dtype=np.bool_))
+print(rng.integers(0, 2**40, 3), rng.integers(-2**50, 2**50), rng.integers(0, 2**32, 3), rng.integers(0, 2**32 - 1, 3), rng.integers(5, 6, 3))
+print(rng.integers([1, 2, 3], 10), rng.integers(1, [2, 30, 2**40]), rng.integers([[1], [5]], [10, 20, 30]), rng.integers(1, [5, 6], size=(2, 2)))
+print(rng.integers(3.7), rng.integers(0, 0, size=0), repr(rng.integers(5)), repr(rng.integers(5, dtype=int)), rng.integers(np.int64(4)))
+np.random.seed(3)
+print(repr(np.random.randint(5)), repr(np.random.randint(5, dtype=np.int64)), np.random.randint(0, 2, 8, dtype=bool), np.random.randint(0, 2**40, 3), np.random.randint([1, 2, 3], 10), np.random.randint(1000, size=(2, 3)))
+print(repr(np.random.rand()), repr(np.random.poisson(3)), repr(np.random.randn(1)), repr(np.random.random(())), np.random.random(0))
+-->
+[False False False  True  True] True [ True False  True False  True  True  True  True  True  True False False
+  True False  True  True  True  True  True  True]
+[881010591534 640093927902 103495536650] -150584743516071 [1017093381 2668153314 2057509658] [1137256736  686073413 2969613105] [5 5 5]
+[7 2 3] [           1           14 568161839331] [[ 4  8 13]
+ [ 8 13  9]] [[3 4]
+ [4 4]]
+0 [] np.int64(1) 3 2
+2 np.int64(0) [ True False False  True  True  True  True  True] [563890142136 861187447040  94029491197] [4 4 6] [[681 650 917]
+ [119 422 480]]
+0.6948236527284697 2 array([-0.11162272]) array(0.91330145) []
+
+====
+import numpy as np
+print(np.broadcast_shapes((4, 2), (1,), (3,)))
+-->
+!ValueError: shape mismatch: objects cannot be broadcast to a single shape.  Mismatch is between arg 0 with shape (4, 2) and arg 2 with shape (3,).
+====
+import numpy as np
+def inside(n, rng):
+    x, y = rng.random(n), rng.random(n)
+    return (x * x + y * y < 1).sum() / n * 4
+print(inside(100000, np.random.default_rng(12345)))
+-->
+3.1402
+
+====
+import numpy as np
+n = len(np.arange(5)) + int(np.random.default_rng(1).integers(3))
+rng = np.random.default_rng(n)
+print(rng.normal(size=n), rng.choice(n, 2, replace=False), rng.permutation(n), rng.choice([1, 2, 3], n))
+np.random.seed(n)
+print(np.random.choice(n, 2, replace=False), np.random.permutation(n), np.random.rand(n, 2).shape)
+-->
+[ 1.05311575  1.7764913  -2.55329184 -0.13796506  1.01371941  1.35214183] [4 3] [2 5 3 1 4 0] [3 2 3 3 3 1]
+[4 5] [3 1 4 0 2 5] (6, 2)
+
+====
+import numpy as np
+rng = np.random.default_rng(1)
+np.random.seed(1)
+tries = [
+    lambda: rng.normal(0, -1),
+    lambda: rng.beta(0, 1),
+    lambda: rng.binomial(5, 1.5),
+    lambda: rng.binomial(-1, 0.5),
+    lambda: rng.poisson(-1),
+    lambda: rng.poisson(1e30),
+    lambda: rng.zipf(1),
+    lambda: rng.zipf(float("nan")),
+    lambda: rng.geometric(0),
+    lambda: rng.logseries(1),
+    lambda: rng.integers(0),
+    lambda: rng.integers(5, 5),
+    lambda: rng.integers(5, 4, endpoint=True),
+    lambda: rng.integers(0, 3, dtype=bool),
+    lambda: rng.integers(0, 3, dtype=float),
+    lambda: rng.uniform(1, 0),
+    lambda: rng.uniform(0, float("inf")),
+    lambda: rng.choice(0),
+    lambda: rng.choice(3, 5, replace=False),
+    lambda: rng.choice(2.5),
+    lambda: rng.negative_binomial(0, 0.5),
+    lambda: rng.negative_binomial(1, 0),
+    lambda: rng.negative_binomial(float("nan"), 0.5),
+    lambda: rng.random(-1),
+    lambda: np.random.default_rng(-1),
+    lambda: np.random.default_rng(1.5),
+    lambda: np.random.choice(3, 5, replace=False),
+    lambda: np.random.uniform(1, 0),
+    lambda: np.random.uniform(0, float("inf")),
+    lambda: np.random.negative_binomial(5, 1.5),
+    lambda: np.random.randint(0),
+    lambda: np.random.poisson(float("nan")),
+    lambda: rng.permutation(2.5),
+    lambda: np.random.permutation(np.float64(2.5)),
+    lambda: rng.hypergeometric(1, 2, 4),
+    lambda: rng.hypergeometric(10**9, 2, 4),
+    lambda: rng.hypergeometric(-1, 9, 4),
+    lambda: rng.triangular(3, 2, 5),
+    lambda: rng.triangular(1, 6, 5),
+    lambda: rng.triangular(1, 1, 1),
+    lambda: np.random.hypergeometric(5, 5, 0),
+]
+for one in tries:
+    try:
+        print(one())
+    except (ValueError, TypeError, OverflowError, IndexError, NotImplementedError) as error:
+        print(type(error).__name__, error)
+-->
+ValueError scale < 0
+ValueError a <= 0
+ValueError p < 0, p > 1 or p is NaN
+ValueError n < 0
+ValueError lam < 0 or lam is NaN
+ValueError lam value too large
+ValueError a <= 1 or a is NaN
+ValueError a <= 1 or a is NaN
+ValueError p <= 0, p > 1 or p contains NaNs
+ValueError p < 0, p >= 1 or p is NaN
+ValueError high <= 0
+ValueError low >= high
+ValueError low > high
+ValueError high is out of bounds for bool
+TypeError Unsupported dtype dtype('float64') for integers
+ValueError high - low < 0
+OverflowError high - low range exceeds valid bounds
+ValueError a must be a positive integer unless no samples are taken
+ValueError Cannot take a larger sample than population when replace is False
+ValueError a must be a sequence or an integer, not <class 'float'>
+ValueError n <= 0
+ValueError p <= 0, p > 1 or p contains NaNs
+ValueError n must not be NaN
+ValueError negative dimensions are not allowed
+ValueError expected non-negative integer
+TypeError SeedSequence expects int or sequence of ints for entropy not 1.5
+ValueError Cannot take a larger sample than population when 'replace=False'
+0.582977995297426
+OverflowError Range exceeds valid bounds
+ValueError p < 0, p > 1 or p is NaN
+ValueError high <= 0
+ValueError lam < 0 or lam is NaN
+AxisError axis 0 is out of bounds for array of dimension 0
+IndexError x must be an integer or at least 1-dimensional
+ValueError ngood + nbad < nsample
+ValueError both ngood and nbad must be less than 1000000000
+ValueError ngood < 0
+ValueError left > mode
+ValueError mode > right
+ValueError left == right
+ValueError nsample < 1 or nsample is NaN
+
+====
+import numpy as np
+rng = np.random.default_rng(1)
+print(rng.beta([1, 0], 1))
+-->
+!ValueError: a <= 0
+====
+import numpy as np
+rng = np.random.default_rng(1)
+print(rng.poisson([1, -1]))
+-->
+!ValueError: lam < 0 or lam contains NaNs
+====
+import numpy as np
+rng = np.random.default_rng(1)
+print(rng.integers([5, 1], 5))
+-->
+!ValueError: low >= high
+====
+import numpy as np
+rng = np.random.default_rng(1)
+print(rng.choice(2, p=[0.5, 0.6]))
+-->
+!ValueError: Probabilities do not sum to 1. See Notes section of docstring for more information.
+====
+import numpy as np
+np.random.seed(1)
+print(np.random.choice(2, p=[-0.5, 1.5]))
+-->
+!ValueError: probabilities are not non-negative
+====
+import numpy as np
+print(np.random.default_rng(1).normal(0, -0.0))
+-->
+!ValueError: scale < 0
+====

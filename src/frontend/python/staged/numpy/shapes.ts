@@ -192,6 +192,7 @@ def _shown(shape):
 
 
 def _broadcast_shape(shapes, text="operands could not be broadcast together with shapes "):
+    """What fits all of the shapes. Without a text, the message names the two that do not."""
     length = max([len(shape) for shape in shapes])
     made = []
     for sizes in zip(*[(1,) * (length - len(shape)) + tuple(shape) for shape in shapes]):
@@ -201,6 +202,9 @@ def _broadcast_shape(shapes, text="operands could not be broadcast together with
                 found = size
             elif size is not 1 and size is not found:
                 if _staged.is_constant(size) and _staged.is_constant(found):
+                    if text is None:
+                        one, two = sizes.index(found), sizes.index(size)
+                        raise ValueError(f"shape mismatch: objects cannot be broadcast to a single shape.  Mismatch is between arg {one} with shape {shapes[one]} and arg {two} with shape {shapes[two]}.")
                     raise ValueError(text + "".join([_shown(shape) + " " for shape in shapes]))
                 assert size == found, "arrays of sizes that are known only at run time and differ are not supported"
         made.append(found)

@@ -75,6 +75,17 @@ def _is_better(new, old):
     return new.endswith("}") and old.endswith(";") and not old.startswith("typedef")
 
 
+def _without_goto(function):
+    """The frontend of js2 has no `goto`: the parts behind the labels become the cases of a repeated `switch`."""
+    labels = re.findall(r"(?m)^(\w+):$", function)
+    if "goto " not in function or not labels:
+        return function
+    head, rest = re.split(rf"(?m)^{labels[0]}:$", function, maxsplit=1)
+    rest = re.sub(r"(?m)^(\w+):$", lambda found: f"case {labels.index(found[1])}:", rest)
+    rest = re.sub(r"goto (\w+);", lambda found: f"{{ part = {labels.index(found[1])}; continue; }}", rest)
+    return f"{head}int part = 0;\nfor (;;) switch (part) {{\ncase 0:{rest}}}"
+
+
 def extracted(texts, wanted, provided=()):
     """The text of `wanted` and all that they need, in the order of `texts`. `provided`: names that are there already."""
     declarations = list(dict.fromkeys(each for text in texts for each in _declarations(_without_attributes(text))))
@@ -95,4 +106,4 @@ def extracted(texts, wanted, provided=()):
         if place is not None and place not in needed:
             needed.add(place)
             open_names += _NAME.findall(declarations[place])
-    return "\n".join(re.sub(r"\n\s*\n+", "\n", declarations[place]) for place in sorted(needed)) + "\n"
+    return "\n".join(re.sub(r"\n\s*\n+", "\n", _without_goto(declarations[place])) for place in sorted(needed)) + "\n"

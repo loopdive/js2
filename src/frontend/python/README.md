@@ -148,6 +148,7 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
 | `numpy`: NumPy's own functions in Python and loops in C (`numpy/generated/sources.ts`, from `third_party/numpy`) on arrays of our own (`numpy/{arrays,shapes,indexing,reductions,creation,types,umath}.ts`) | compile time, down to addresses |
 | The rest of its C: `numpy/kernels.ts`, and the texts of arrays, `numpy/printing.ts` | the same Wasm module |
+| `numpy.random`: `numpy/random/` on NumPy's own distributions in C, with seeds and PCG64 in `numpy/random/kernels.ts` | compile time, and the same Wasm module |
 | The same kernels for the graphics processor: `torch/webgpu/`, in WGSL behind functions in C | the same Wasm module, shaders on the host's WebGPU |
 | The memory of the arrays, in C, for every library: `memory-kernels.ts` | the same Wasm module |
 
@@ -185,6 +186,7 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - Arrays of `numpy` hold `bool`, `int64` or `float64`, in rows (order `C`); others are refused, and so is what NumPy
   would give as another type. NumPy's warnings are not printed.
 - `exp`, `sin`, `**` and the like can differ from NumPy's in the last bit, since it uses vector code of its own.
+  So can numbers drawn from distributions that use them; the bits underneath are the same for a seed.
   Equal elements may come in another order from `argsort`, unless it is told to be stable.
 - `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
 - Autograd does not exist: a loss is computed, a backward pass is refused.

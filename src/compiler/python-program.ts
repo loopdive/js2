@@ -19,6 +19,7 @@ import { buildHostImportInventory } from "../host-import-policy.js";
 import type { CompileOptions, CompileResult } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
 import { connectHosts, openModule } from "../runtime/platform/host-functions.js";
+import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "../shared/contracts/webgpu-kernels-abi.js";
@@ -89,9 +90,9 @@ export function compileWithKernels(
   };
 }
 
-/** The clocks and the graphics processor, if the program asks for them. */
+/** The clocks, random bits and the graphics processor, if the program asks for them. */
 function hostRequests(module: WasmModule): Pick<CompileResult, "imports" | "capabilityRequirements"> {
-  const services = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK];
+  const services = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_RANDOM];
   module.platformCapabilityImportProvenance = new Map(
     module.imports.map((entry) => [entry, services.find(({ name }) => name === entry.name) ?? EMBEDDER_WEBGPU_KERNELS]),
   );

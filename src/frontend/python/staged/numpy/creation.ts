@@ -217,7 +217,7 @@ def broadcast_to(array, shape, subok=False):
 
 
 def broadcast_shapes(*args):
-    return _broadcast_shape([_sizes(shape) for shape in args], "shape mismatch: objects cannot be broadcast to a single shape.  Mismatch is between arg 0 with shape ")
+    return _broadcast_shape([_sizes(shape) for shape in args], None)
 
 
 def broadcast_arrays(*args, subok=False):

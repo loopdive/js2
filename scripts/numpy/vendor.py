@@ -50,6 +50,28 @@ LOOPS = {
     "multiarray": "argfunc.dispatch",
 }
 WANTED_TEXT = ["Dragon4_PrintFloat_IEEE_binary64", "Dragon4_Options"]
+# The sources of random numbers, and what they are drawn from: for Generator, and for RandomState with its older ways.
+RANDOM = [f"distributions/{name}" for name in "distributions logfactorial random_hypergeometric".split()]
+RANDOM += ["legacy/legacy-distributions", "mt19937/mt19937"]
+WANTED_RANDOM = [
+    *(f"random_standard_{name}" for name in "uniform_fill exponential_fill normal_fill gamma cauchy t".split()),
+    *(
+        f"random_{name}"
+        for name in "interval bounded_uint64 bounded_uint64_fill bounded_bool_fill uniform normal exponential gamma beta f chisquare "
+        "noncentral_chisquare noncentral_f vonmises pareto weibull power laplace gumbel logistic lognormal rayleigh wald "
+        "triangular poisson binomial negative_binomial geometric hypergeometric zipf logseries multinomial".split()
+    ),
+    *(
+        f"legacy_{name}"
+        for name in "gauss normal exponential standard_exponential gamma standard_gamma beta f chisquare "
+        "noncentral_chisquare noncentral_f vonmises pareto weibull power lognormal rayleigh wald standard_cauchy standard_t "
+        "random_poisson random_binomial negative_binomial random_geometric random_hypergeometric random_zipf logseries "
+        "random_multinomial".split()
+    ),
+    *"mt19937_seed mt19937_init_by_array mt19937_next32 mt19937_next_double".split(),
+]
+# NumPy calls these through pointers, which the C frontend of js2 does not support: staged/numpy/random/kernels.ts.
+BIT_GENERATORS = "bitgen_t next_uint32 next_uint64 next_double legacy_double".split()
 # Only functions of the C API that raise use these. What takes their place: src/frontend/python/staged/numpy/kernels.ts.
 PYTHON_C_API = ["PyObject", "PyArrayObject", "PyErr_SetString", "PyExc_RuntimeError", "PyExc_ValueError", "npy_gil_error"]
 
@@ -159,11 +181,12 @@ class Preprocessor:
         for template in source.glob(f"{CORE}/**/*.h.src"):
             self.expanded(template, made / template.name[: -len(".src")])
         folders = [made, *(source / CORE / part for part in "common umath npymath multiarray".split())]
+        folders += [source / "numpy/random", source / "numpy/random/src"]
         includes = [*folders, python]
         defines = "NDEBUG NPY_INTERNAL_BUILD=1 HAVE_NPY_CONFIG_H=1 NPY_DISABLE_OPTIMIZATION".split()
         self.command = [
             os.environ.get("CC", "clang"),
-            *"-E -P --target=wasm32-wasip1 -w".split(),
+            *"-E -P --target=wasm32-wasip1 -w -U__SIZEOF_INT128__".split(),
             *(f"-D{define}" for define in defines),
             *(f"-I{folder}" for folder in includes),
             # The headers of any C library do: only declarations come from them.
@@ -203,6 +226,9 @@ def main():
     note = f"NumPy {VERSION}, Copyright (c) 2005-2025, NumPy Developers. Licence: LICENSE.txt. Made by scripts/numpy/vendor.py."
     TARGET.mkdir(parents=True, exist_ok=True)
     (TARGET / "LICENSE.txt").write_text((source / "LICENSE.txt").read_text())
+    licences = ["LICENSE.md", *(f"src/{part}/LICENSE.md" for part in ("distributions", "mt19937", "pcg64"))]
+    texts = [f"# numpy/random/{name}\n\n{(source / 'numpy/random' / name).read_text().strip()}\n" for name in licences]
+    (TARGET / "LICENSE-random.txt").write_text("\n\n".join(texts))
     with tempfile.TemporaryDirectory() as work:
         preprocessor = Preprocessor(source, pathlib.Path(work))
         loops = [
@@ -210,10 +236,12 @@ def main():
         ]
         printing = source / CORE / "multiarray/dragon4.c"
         text = preprocessor.text(printing)
+        random = [preprocessor.text(source / "numpy/random/src" / f"{name}.c") for name in RANDOM]
     licence = printing.read_text().split("*/")[0] + "*/\n"
     for name, kept in {
         "loops.c": extracted(loops, WANTED_LOOPS, PYTHON_C_API),
         "dragon4.c": licence + extracted([text], WANTED_TEXT, PYTHON_C_API),
+        "random.c": extracted(random, WANTED_RANDOM, BIT_GENERATORS),
     }.items():
         (TARGET / name).write_text(f"/* {note} */\n{kept}")
     for name, wanted in WANTED_PYTHON.items():
