@@ -719,6 +719,23 @@ the compiler from knowing something, each with all that follows from it.
   `require` and a namespace object that is used as a value can use any function,
   so js2 leaves none out.
 
+Then comes what makes the program slow to compile: the code that takes js2 the
+most work while it follows the values through the program.
+
+```text
+  41.0 %  yaml.js:1  sn(t,n,{get:e[n],enumerable:!0})
+          js2 can not tell the names of the properties that this defines, so many others may run their functions
+          fix: write out the names
+```
+
+- The share is a part of that work, not a time. It is the same in each run, but
+  another version of js2 can divide the work differently.
+- The code of this example is a helper that a bundler adds. js2 needs none of it
+  where it compiles the modules themselves.
+- Above a limit js2 gives up following the values, and the report says so. The
+  program still works, but its objects are slower.
+- A program that takes little work has no such part.
+
 Last come waits that could run at the same time, as in
 `const a = await f(id); const b = await g(id);`, with the line that does it. js2
 never changes their order. It looks only at the names, so check that no call

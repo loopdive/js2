@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of Object, Reflect, Function and JSON give, store and call.
+import type ts from "typescript";
 import {
   BOOLEAN,
   From,
@@ -47,11 +48,11 @@ function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, 
   for (const object of machine.outside.changed(target, key))
     typeof key === "string" ? object.fix(key) : object.freeze();
   for (const accessor of ["get", "set"] as const)
-    define(machine, target, accessor, key, machine.read(descriptor, accessor, at));
+    define(machine, target, accessor, key, machine.read(descriptor, accessor, at), at);
 }
 
-function define({ outside }: Machine, target: Known, accessor: Accessor, key: Key, fn: Known): void {
-  for (const object of outside.changed(target, key)) object.define(accessor, key, present(fn));
+function define({ outside }: Machine, target: Known, accessor: Accessor, key: Key, fn: Known, at: ts.Node): void {
+  for (const object of outside.changed(target, key)) object.define(accessor, key, present(fn), at);
 }
 
 function defineAll(call: Call, target: Known, descriptors: Known): void {
@@ -71,7 +72,8 @@ const defineOne =
 const defineAccessor =
   (path: string, accessor: Accessor): Row =>
   (call) => {
-    for (const key of keysOf(path, call, 0)) define(call.in.machine, call.self, accessor, key, argument(call.args, 1));
+    for (const key of keysOf(path, call, 0))
+      define(call.in.machine, call.self, accessor, key, argument(call.args, 1), call.at);
     return only("undefined");
   };
 
