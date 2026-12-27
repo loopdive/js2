@@ -396,7 +396,7 @@ js2wasm --version</code></pre>
           <p>
             <code>js2wasm</code> is the command and <code>@loopdive/js2</code> is the npm package.
             If the compiler cannot find the optional optimizer, it can still emit a module.
-            Release 0.72.0 defaults to standalone and the direct compiler. The current source defaults to IR.
+            Release 0.72.0 defaults to standalone and an older compiler, which the current source no longer has.
             Check the installed command with <code>js2wasm --help</code>.
           </p>
         </section>
@@ -533,7 +533,7 @@ console.log(exports.greet(["Ada", "Grace"])); // { text: 'Hello, Ada and Grace',
 
         <section>
           <h2 id="flags"><span class="step">7</span>Common CLI flags</h2>
-          <p>The table reflects the current source. <code>--emit-wat</code> and <code>--no-ir</code> came after 0.72.0.</p>
+          <p>The table reflects the current source. <code>--emit-wat</code> came after 0.72.0.</p>
           <div class="table-wrap">
             <table>
               <thead>
@@ -574,10 +574,6 @@ console.log(exports.greet(["Ada", "Grace"])); // { text: 'Hello, Ada and Grace',
                 <tr>
                   <td><code>--emit-wat</code></td>
                   <td>Also write the module as text, <code>add.wat</code>.</td>
-                </tr>
-                <tr>
-                  <td><code>--wit</code></td>
-                  <td>Also write a WIT interface file for the Component Model. Requires <code>--no-ir</code>.</td>
                 </tr>
                 <tr>
                   <td><code>--mode production</code></td>

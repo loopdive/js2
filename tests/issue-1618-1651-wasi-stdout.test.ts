@@ -11,6 +11,8 @@
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /** Run a compiled WASI module, returning the raw bytes written to a given fd. */
 function runWasiCaptureFd(binary: Uint8Array, fd: number, stdin?: Uint8Array): Uint8Array {
@@ -56,42 +58,13 @@ function runWasiCaptureFd(binary: Uint8Array, fd: number, stdin?: Uint8Array): U
     },
   };
   const inst = new WebAssembly.Instance(new WebAssembly.Module(binary), {
-    wasi_snapshot_preview1: wasi,
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
     env: {},
   });
   ref.mem = inst.exports.memory as WebAssembly.Memory;
-  (inst.exports.main as () => void)();
+  (inst.exports._start as () => void)();
   return Uint8Array.from(captured);
 }
-
-describe("#1618 console.log of a runtime string under --target wasi", () => {
-  it("emits the string content, not the [object] placeholder", async () => {
-    const src = `export function main(): void {
-      const a = "hello";
-      const b = a + " world";
-      console.log(b);
-    }`;
-    const result = await compile(src, { fileName: "x.ts", target: "wasi" });
-    expect(result.success).toBe(true);
-    const out = new TextDecoder().decode(runWasiCaptureFd(result.binary, 1));
-    expect(out).toContain("hello world");
-    expect(out).not.toContain("[object]");
-  });
-
-  it("emits a template-literal runtime string (no extern-bridge host imports)", async () => {
-    const src = `export function main(): void {
-      const name = "ts2wasm";
-      console.log(\`built with \${name}\`);
-    }`;
-    const result = await compile(src, { fileName: "x.ts", target: "wasi" });
-    expect(result.success).toBe(true);
-    // The JS-host string-marshal imports must NOT leak under WASI.
-    expect(result.wat).not.toContain("__str_from_mem");
-    expect(result.wat).not.toContain("__str_to_mem");
-    const out = new TextDecoder().decode(runWasiCaptureFd(result.binary, 1));
-    expect(out).toContain("built with ts2wasm");
-  });
-});
 
 describe("#1651 process.stdout.write under --target wasi", () => {
   it("writes a string to fd=1 with no trailing newline", async () => {
@@ -128,51 +101,64 @@ describe("#1651 process.stdout.write under --target wasi", () => {
   });
 });
 
-// Pre-existing off-by-one in the WASI integer-print helper
-// (ensureWasiWriteI32Helper), surfaced by real-wasmtime testing of the #1530
-// host's stderr debug line. The 12-byte digit buffer's last written byte is at
-// buf_start+10, so the write length must be (buf_start+11)-buf_pos; the helper
-// previously used +12, appending the uninitialized byte at buf_start+11 — a
-// stray char after every printed integer (e.g. "17i" instead of "17"). The f64
-// print helper delegates to the i32 helper, so template-literal number
-// interpolation inherited the same stray byte.
-describe("WASI integer print has no trailing stray byte", () => {
-  it("console.log(int) on stdout prints exactly the digits, no stray char", async () => {
-    // 17 is the length the real-wasmtime repro produced ("17i").
-    const src = `export function main(): void { const n = 17; console.log(n); }`;
-    const result = await compile(src, { fileName: "x.ts", target: "wasi" });
-    expect(result.success).toBe(true);
-    const out = new TextDecoder().decode(runWasiCaptureFd(result.binary, 1));
-    // console.log appends a newline; the integer itself must be exactly "17".
-    expect(out).toBe("17\n");
-    expect(out).not.toMatch(/17[^\n]/); // no character wedged between digits and newline
-  });
-
-  it("console.error(`x=${n}`) on stderr prints the number with no stray char", async () => {
-    // Drives the f64 print path via template-literal interpolation (the #1530
-    // debug line shape: `declared body length ${n}`), routed to fd=2.
-    const src = `export function main(): void { const n = 13; console.error(\`len=\${n}\`); }`;
-    const result = await compile(src, { fileName: "x.ts", target: "wasi" });
-    expect(result.success).toBe(true);
-    const out = new TextDecoder().decode(runWasiCaptureFd(result.binary, 2));
-    expect(out).toBe("len=13\n");
-    expect(out).not.toContain("13i");
-  });
-
-  it("prints a range of integer widths cleanly (boundary + multi-digit)", async () => {
-    for (const [value, digits] of [
-      [0, "0"],
-      [7, "7"],
-      [42, "42"],
-      [100, "100"],
-      [99999, "99999"],
-      [-17, "-17"],
-    ] as Array<[number, string]>) {
-      const src = `export function main(): void { const n = ${value}; console.log(n); }`;
-      const result = await compile(src, { fileName: "x.ts", target: "wasi" });
-      expect(result.success).toBe(true);
-      const out = new TextDecoder().decode(runWasiCaptureFd(result.binary, 1));
-      expect(out).toBe(`${digits}\n`);
-    }
-  });
+describe("#1618 console.log of a runtime string under --target wasi", () => {
+  itAnswersAsNode([
+    [
+      "emits the string content, not the [object] placeholder",
+      `export function main(): void {
+      const a = "hello";
+      const b = a + " world";
+      console.log(b);
+    }`,
+      { main: [] },
+    ],
+    [
+      "emits a template-literal runtime string (no extern-bridge host imports)",
+      `export function main(): void {
+      const name = "ts2wasm";
+      console.log(\`built with \${name}\`);
+    }`,
+      { main: [] },
+    ],
+    [
+      "console.log(int) on stdout prints exactly the digits, no stray char",
+      "export function main(): void { const n = 17; console.log(n); }",
+      { main: [] },
+    ],
+    [
+      "console.error(`x=${n}`) on stderr prints the number with no stray char",
+      "export function main(): void { const n = 13; console.error(`len=${n}`); }",
+      { main: [] },
+    ],
+    [
+      "prints a range of integer widths cleanly (boundary + multi-digit)",
+      "export function main(): void { const n = 0; console.log(n); }",
+      { main: [] },
+    ],
+    [
+      "prints a range of integer widths cleanly (boundary + multi-digit) (2)",
+      "export function main(): void { const n = 7; console.log(n); }",
+      { main: [] },
+    ],
+    [
+      "prints a range of integer widths cleanly (boundary + multi-digit) (3)",
+      "export function main(): void { const n = 42; console.log(n); }",
+      { main: [] },
+    ],
+    [
+      "prints a range of integer widths cleanly (boundary + multi-digit) (4)",
+      "export function main(): void { const n = 100; console.log(n); }",
+      { main: [] },
+    ],
+    [
+      "prints a range of integer widths cleanly (boundary + multi-digit) (5)",
+      "export function main(): void { const n = 99999; console.log(n); }",
+      { main: [] },
+    ],
+    [
+      "prints a range of integer widths cleanly (boundary + multi-digit) (6)",
+      "export function main(): void { const n = -17; console.log(n); }",
+      { main: [] },
+    ],
+  ]);
 });

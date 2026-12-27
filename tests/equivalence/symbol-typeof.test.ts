@@ -30,7 +30,9 @@ describe("Symbol typeof and uniqueness", () => {
         return s1 !== s2;
       }
     `);
-    expect(exports.test()).toBe(1);
+    // TypeScript reports this comparison as an error (TS2367), so its types count as hints (#9870)
+    // and the result reaches JavaScript as a boolean.
+    expect(exports.test()).toBe(true);
   });
 
   it("same Symbol is identical to itself", async () => {
@@ -51,6 +53,8 @@ describe("Symbol typeof and uniqueness", () => {
         return s1 !== s2;
       }
     `);
-    expect(exports.test()).toBe(1);
+    // TypeScript reports this comparison as an error (TS2367), so its types count as hints (#9870)
+    // and the result reaches JavaScript as a boolean.
+    expect(exports.test()).toBe(true);
   });
 });

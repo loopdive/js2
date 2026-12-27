@@ -11,9 +11,6 @@ import { skipOuterExpressions } from "../shared/binding-writes.js";
 export const PRIMITIVES = ["number", "string", "boolean", "undefined", "null"] as const;
 export type Primitive = (typeof PRIMITIVES)[number];
 
-/** The declaration of no type. */
-export const WITHDRAWN: ReadonlySet<Primitive> = new Set();
-
 /** Whether `node` is of a file parsed as JavaScript: an injected prelude has a JavaScript file parsed as TypeScript. */
 export function isParsedAsJs(node: ts.Node): boolean {
   return (node.flags & ts.NodeFlags.JavaScriptFile) !== 0;
@@ -49,11 +46,6 @@ export function parsedStatement(text: string, isJs: boolean): ts.Statement {
   return ts.createSourceFile("part", text, ts.ScriptTarget.Latest, true, kind).statements[0]!;
 }
 
-/** Declare that `variable` holds `primitives`, in place of an earlier declaration; `WITHDRAWN` leaves it without one. */
-export function declarePrimitives(variable: ts.VariableDeclaration, primitives: ReadonlySet<Primitive>): void {
-  declareType(variable, primitives === WITHDRAWN ? undefined : [...primitives].join(" | "));
-}
-
 /** Declare that `variable` has the type `type` spells, or none. */
 export function declareType(variable: ts.VariableDeclaration, type: string | undefined): void {
   const isJs = isParsedAsJs(variable);
@@ -66,21 +58,6 @@ export function declareType(variable: ts.VariableDeclaration, type: string | und
   const authored = (target.jsDoc ?? []).filter((comment) => !comment.tags?.some(ts.isJSDocTypeTag));
   const comments = source ? ts.getJSDocCommentsAndTags(source).filter(ts.isJSDoc) : [];
   target.jsDoc = [...authored, ...comments.map((comment) => adoptNode(comment, variable.name, variable))];
-}
-
-/**
- * `file` with an empty `default` in each `switch` without one, for analysis only. TypeScript drops the path on which no
- * case matches if the cases cover the operand's type, which JavaScript does not promise: `f("q")` for `f(v = 0)`.
- */
-export function withDefaultClauses(file: ts.SourceFile): ts.SourceFile {
-  const visit = (node: ts.Node): void => {
-    ts.forEachChild(node, visit);
-    if (!ts.isCaseBlock(node) || node.clauses.some(ts.isDefaultClause)) return;
-    const { caseBlock } = parsedStatement("switch (0) { default: }", isParsedAsJs(file)) as ts.SwitchStatement;
-    replaceNodes(node, "clauses", [...node.clauses, adoptNode(caseBlock.clauses[0]!, node, node)]);
-  };
-  visit(file);
-  return file;
 }
 
 /** A variable that a split adds: `isProven` if its stores show its type without the checker's word. */

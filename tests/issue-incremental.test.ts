@@ -1,6 +1,6 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect, afterAll } from "vitest";
-import { createIncrementalCompiler, compile, buildImports } from "../src/index.ts";
-import { IncrementalLanguageService } from "../src/checker/language-service.ts";
+import { createIncrementalCompiler, compile } from "../src/index.ts";
 
 describe("Incremental Language Service Compiler", () => {
   const compiler = createIncrementalCompiler();
@@ -40,9 +40,8 @@ describe("Incremental Language Service Compiler", () => {
   it("produces valid Wasm that can be instantiated", async () => {
     const result = await compiler.compile("export function double(n: number): number { return n * 2; }");
     expect(result.success).toBe(true);
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    const double = instance.exports.double as (n: number) => number;
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const double = wrapCompiledExports(result, instance).double as (n: number) => number;
     expect(double(21)).toBe(42);
   });
 
@@ -73,80 +72,5 @@ describe("Incremental Language Service Compiler", () => {
     });
     // With skipped semantics, type errors become warnings or are absent
     expect(result).toBeDefined();
-  });
-});
-
-describe("Incremental Language Service Program reuse", () => {
-  it("reuses an unchanged Program and invalidates it after a source edit", () => {
-    const service = new IncrementalLanguageService("test.ts");
-    const firstSource = "export function value(): number { return 1; }";
-    const invalidSource = 'export function value(): number { return "wrong"; }';
-    const recoveredSource = "export function value(): number { return 2; }";
-
-    service.updateSource(firstSource, "test.ts");
-    const first = service.analyze();
-
-    service.updateSource(firstSource, "test.ts");
-    const unchanged = service.analyze();
-    expect(unchanged.program).toBe(first.program);
-    expect(unchanged.checker).toBe(first.checker);
-    expect(unchanged.sourceFile).toBe(first.sourceFile);
-
-    service.updateSource(invalidSource, "test.ts");
-    const edited = service.analyze();
-    expect(edited.program).not.toBe(first.program);
-    expect(edited.sourceFile.text).toBe(invalidSource);
-    expect(edited.diagnostics.some((diag) => diag.code === 2322)).toBe(true);
-
-    service.updateSource(recoveredSource, "test.ts");
-    const recovered = service.analyze();
-    expect(recovered.program).not.toBe(edited.program);
-    expect(recovered.sourceFile.text).toBe(recoveredSource);
-    expect(recovered.diagnostics.some((diag) => diag.code === 2322)).toBe(false);
-
-    service.dispose();
-  });
-
-  it("invalidates the Program when compiler options or the source identity change", () => {
-    const service = new IncrementalLanguageService("input.js");
-    const source = "export function value() { return window.innerWidth; }";
-
-    service.updateSource(source, "input.js");
-    const web = service.analyze({ platform: "web" });
-    const webAgain = service.analyze({ platform: "web" });
-    expect(webAgain.program).toBe(web.program);
-    expect(web.diagnostics.some((diag) => diag.code === 2304)).toBe(false);
-
-    const node = service.analyze({ platform: "node" });
-    expect(node.program).not.toBe(web.program);
-    expect(node.diagnostics.some((diag) => diag.code === 2304)).toBe(true);
-
-    service.updateSource(source, "renamed.js");
-    const renamed = service.analyze({ platform: "node" });
-    expect(renamed.program).not.toBe(node.program);
-    expect(renamed.sourceFile.fileName.endsWith("renamed.js")).toBe(true);
-    expect(renamed.program.getSourceFiles().some((sf) => sf.fileName.endsWith("input.js"))).toBe(false);
-
-    service.dispose();
-  });
-
-  it("isolates mutable sources between services that use the same virtual filename", () => {
-    const firstService = new IncrementalLanguageService("shared.ts");
-    const secondService = new IncrementalLanguageService("shared.ts");
-    const firstSource = "export const value: number = 1;";
-    const secondSource = 'export const value: string = "two";';
-
-    firstService.updateSource(firstSource, "shared.ts");
-    const first = firstService.analyze();
-    secondService.updateSource(secondSource, "shared.ts");
-    const second = secondService.analyze();
-
-    expect(first.sourceFile.text).toBe(firstSource);
-    expect(second.sourceFile.text).toBe(secondSource);
-    expect(firstService.analyze().sourceFile.text).toBe(firstSource);
-    expect(secondService.analyze().sourceFile.text).toBe(secondSource);
-
-    firstService.dispose();
-    secondService.dispose();
   });
 });

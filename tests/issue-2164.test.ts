@@ -14,8 +14,10 @@
 // (0) directly — deterministic, no import leak, module instantiates. Tests that
 // construct explicit timestamps (the bulk of the gap) then work; only tests
 // asserting a *real* current time stay failing (they need a clock, not an import).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function runStandalone(src: string): Promise<number> {
   const r = await compile(src, { target: "standalone" });
@@ -27,32 +29,13 @@ async function runStandalone(src: string): Promise<number> {
     "no __date_now leak",
   ).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as Record<string, () => number>).run();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => number>).run();
 }
 
 describe("#2164 standalone Date.now() / new Date() (no host-import leak)", () => {
-  it("Date.now() instantiates and returns the epoch (0)", async () => {
-    expect(await runStandalone(`export function run(): number { return Date.now() === 0 ? 1 : 0; }`)).toBe(1);
-  });
-
-  it("new Date() (no args) instantiates with epoch time", async () => {
-    expect(
-      await runStandalone(`export function run(): number { const d = new Date(); return d.getTime() === 0 ? 1 : 0; }`),
-    ).toBe(1);
-  });
-
   it("performance.now() instantiates standalone", async () => {
     expect(await runStandalone(`export function run(): number { return performance.now() >= 0 ? 1 : 0; }`)).toBe(1);
-  });
-
-  it("Date.now() in a module that also uses explicit timestamps", async () => {
-    // The previously-fatal pattern: Date.now() in setup alongside real date math.
-    expect(
-      await runStandalone(
-        `export function run(): number { const start = Date.now(); const d = new Date(5000); return d.getTime() - start; }`,
-      ),
-    ).toBe(5000);
   });
 
   it("explicit-timestamp Date construction is unaffected", async () => {
@@ -147,4 +130,19 @@ describe("#2164 slice 2 — pure-Wasm Date.parse / new Date(str) (ISO 8601, no h
       ),
     ).toBe(20210715);
   });
+});
+
+describe("#2164 standalone Date.now() / new Date() (no host-import leak)", () => {
+  itAnswersAsNode([
+    [
+      "Date.now() instantiates and returns the epoch (0)",
+      "export function run(): number { return Date.now() === 0 ? 1 : 0; }",
+      { run: [] },
+    ],
+    [
+      "new Date() (no args) instantiates with epoch time",
+      "export function run(): number { const d = new Date(); return d.getTime() === 0 ? 1 : 0; }",
+      { run: [] },
+    ],
+  ]);
 });

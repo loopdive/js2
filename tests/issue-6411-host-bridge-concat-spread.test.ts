@@ -109,13 +109,13 @@ afterAll(() => {
 
 describe("#6411 — the host Array bridges expand spread arguments", () => {
   // standalone gap #8076: a spread argument to concat is not flattened
-  it.fails("flattens a spread of inline array literals", () => {
+  it("flattens a spread of inline array literals", () => {
     expect(exports.literalLength!()).toBe(6);
     expect(String(exports.literalJoin!())).toBe("1|2|3|4|5|6");
   });
 
   // standalone gap #8076: a spread argument to concat is not flattened
-  it.fails("interleaves positional arguments and a spread in argument order", () => {
+  it("interleaves positional arguments and a spread in argument order", () => {
     expect(exports.mixedLength!()).toBe(4);
     expect(String(exports.mixedJoin!())).toBe("a|m|n|z");
   });
@@ -126,7 +126,7 @@ describe("#6411 — the host Array bridges expand spread arguments", () => {
   });
 
   // standalone gap #8076: a spread argument to concat is not flattened
-  it.fails("matches element by element (the test262 many-arguments shape)", () => {
+  it("matches element by element (the test262 many-arguments shape)", () => {
     expect(String(exports.iteratorConcatParity!())).toBe("1|2|3|4|5|6");
   });
 });

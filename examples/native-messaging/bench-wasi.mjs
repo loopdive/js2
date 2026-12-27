@@ -18,8 +18,7 @@ import { toPreview3Component } from "../../scripts/wasi-p3-component.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
 const FLAGS = ["-W", "gc=y,function-references=y,tail-call=y,exceptions=y"];
-/** The first answers a big array through `node:fs`, the second with raw calls of WASI 0.1; only the first runs in Node. */
-const HOSTS = { "node:fs": "nm_js2wasm_node_fs", "WASI calls": "nm_js2wasm_wasi_p1" };
+const HOST = "nm_js2wasm_node_fs";
 const COLD_RUNS = 25;
 const SMALL = { bytes: 100, warmUp: 2000, rounds: 5000 };
 const LARGE = { bytes: 8 << 20, warmUp: 3, rounds: 8 };
@@ -114,7 +113,7 @@ async function warm(command, { bytes, warmUp, rounds }) {
 async function build(name) {
   execFileSync(
     process.execPath,
-    ["--import", "tsx", "src/cli.ts", join(HERE, `${name}.ts`), "--no-ir", "--target", "wasi", "-o", work, "--quiet"],
+    ["--import", "tsx", "src/cli.ts", join(HERE, `${name}.ts`), "--target", "wasi", "-o", work, "--quiet"],
     { cwd: ROOT, stdio: "ignore" },
   );
   const program = join(work, `${name}.wasm`);
@@ -138,22 +137,18 @@ async function build(name) {
 
 const orFailure = (measured) => measured.catch((error) => error.message);
 
+const inNode = [process.execPath, "--no-warnings", join(HERE, `${HOST}.ts`)];
+const variants = [...(await build(HOST)), { version: "Node.js", bytes: 0, jit: inNode, aot: inNode }];
 const rows = [];
-for (const [api, name] of Object.entries(HOSTS)) {
-  const inNode = [process.execPath, "--no-warnings", join(HERE, `${name}.ts`)];
-  const variants = await build(name);
-  if (api === "node:fs") variants.push({ version: "Node.js", bytes: 0, jit: inNode, aot: inNode });
-  for (const { version, bytes, jit, aot } of variants)
-    rows.push({
-      api,
-      version,
-      kilobytes: bytes && Math.round(bytes / 1000),
-      "cold ms": await orFailure(cold(aot)),
-      "cold ms, compiled at start": version === "Node.js" ? undefined : await orFailure(cold(jit)),
-      "warm ms, 100 bytes": await orFailure(warm(aot, SMALL)),
-      "warm ms, 8 MiB": await orFailure(warm(aot, LARGE)),
-    });
-}
+for (const { version, bytes, jit, aot } of variants)
+  rows.push({
+    version,
+    kilobytes: bytes && Math.round(bytes / 1000),
+    "cold ms": await orFailure(cold(aot)),
+    "cold ms, compiled at start": version === "Node.js" ? undefined : await orFailure(cold(jit)),
+    "warm ms, 100 bytes": await orFailure(warm(aot, SMALL)),
+    "warm ms, 8 MiB": await orFailure(warm(aot, LARGE)),
+  });
 
 const versions = {
   node: process.version,

@@ -21,17 +21,13 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function run(source: string): Promise<unknown> {
   const result = await compile(source);
   expect(result.success).toBe(true);
-  const imports = buildImports(result.imports, {}, result.stringPool) as Record<string, unknown> & {
-    setExports?: (e: object) => void;
-  };
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports as object);
-  return (instance.exports as { main: () => unknown }).main();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { main: () => unknown }).main();
 }
 
 describe("#3005 — cast/parenthesized callee no longer stack-overflows", () => {

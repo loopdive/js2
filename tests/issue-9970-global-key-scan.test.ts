@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import typescript from "typescript";
 import { expect, it } from "vitest";
 import { programTypeChecker } from "../src/checker/program-type-checker.js";
 import { computedKeys, memberKey, namesBesideGlobalObject } from "../src/ir/realm/global-names-by-key.js";
 import { ts } from "../src/ts-api.js";
-import { createCompilerHost, createProgram } from "../src/type-checker.js";
+import { createProgram } from "../src/type-checker.js";
 
 function script(text: string) {
   const options = { allowJs: true, noLib: true, types: [] };
-  const host = createCompilerHost(options);
+  const host = typescript.createCompilerHost(options);
   const file = ts.createSourceFile("script.js", text, ts.ScriptTarget.Latest, true);
   host.getSourceFile = (name) => (name === file.fileName ? file : undefined);
   const checker = programTypeChecker(createProgram([file.fileName], options, host));

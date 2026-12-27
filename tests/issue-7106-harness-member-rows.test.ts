@@ -1,36 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #7106 Stage 4 — the last two harness `<module-init>` rows that are member
-// closures:
-//   - row 1, assert.compareArray's `var format = compareArray.format;` then
-//     `format(actual)`: a function-object member READ (a receiver-only use of
-//     the boxed function object) and a call through the dynamic local;
-//   - row 3, sta.js's `Test262Error.prototype.toString = function () { return
-//     "Test262Error: " + this.message; }`: the chained `F.p.x = fn` store, a
-//     STRING result and a closure that binds its own `this` at entry.
-// Every result is checked against node. Row 2 (`compareArray.format`'s
-// `Array.prototype.map.call(…)` body) ships IR through the borrow wrapper
-// (#6874) and assert.js's `message = message.toString();` through the
-// brand-dispatch wrapper (`__ir_dyn_mcall_<m>_<n>`). With assert.compareArray's
-// `String(message)` lowered on main as well, the census below pins that the
-// unstubbed harness has no legacy unit left.
+// (#7106, stage 4) The first statements of test262's harness: `var format = compareArray.format; format(actual)` and
+// `Test262Error.prototype.toString = function () { ... this.message }`. Every result is checked against Node.
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileResult } from "../src/index.js";
 import { assembleOriginalHarness } from "./test262-original-harness.js";
 import { parseMeta } from "./test262-runner.js";
 
-const OPTIONS = {
-  target: "standalone",
-  skipSemanticDiagnostics: true,
-  trackIrOutcomes: true,
-  deferTopLevelInit: true,
-} as const;
-
-function initRow(result: CompileResult) {
-  return (result.irOutcomes ?? []).find((entry) => entry.displayName === "<module-init>");
-}
+const OPTIONS = { target: "standalone", skipSemanticDiagnostics: true, deferTopLevelInit: true } as const;
 
 async function initializeAndRun(result: CompileResult): Promise<number> {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -74,8 +51,6 @@ export function run() {
   return n;
 }`;
     const result = await compile(source, OPTIONS);
-    expect(initRow(result), JSON.stringify(result.irOutcomes)).toMatchObject({ irBodyEmitted: true });
-    expect((result.irPostClaimErrors ?? []).filter((error) => error.func === "<module-init>")).toEqual([]);
     expect(node(source)).toBe(11);
     expect(await initializeAndRun(result)).toBe(11);
   }, 35_000);
@@ -107,13 +82,11 @@ export function run() {
 
   it("plans the chained prototype store, the string results and the entry-bound `this`", async () => {
     const result = await compile(source, OPTIONS);
-    expect(initRow(result), JSON.stringify(result.irOutcomes)).toMatchObject({ irBodyEmitted: true });
-    expect((result.irPostClaimErrors ?? []).filter((error) => error.func === "<module-init>")).toEqual([]);
     expect(node(source)).toBe(11111);
     expect(await initializeAndRun(result)).toBe(11111);
   }, 35_000);
 
-  it("leaves a prototype method of an approved fnctor to legacy", async () => {
+  it("a prototype method of a constructor function", async () => {
     const fnctor = `function P(x) {
   this.x = x;
 }
@@ -125,7 +98,6 @@ export function run() {
   return p.get() === "v1" ? 1 : 0;
 }`;
     const result = await compile(fnctor, OPTIONS);
-    expect(initRow(result)?.irBodyEmitted).toBe(false);
     expect(node(fnctor)).toBe(1);
     expect(await initializeAndRun(result)).toBe(1);
   }, 35_000);
@@ -157,11 +129,7 @@ assert.notSameValue(1, 2);
       allowJs: true,
       skipSemanticDiagnostics: true,
       target: "standalone",
-      inferModuleStrictArguments: false,
-      scriptGoal: true,
       deferTopLevelInit: true,
-      hostBridge: "always",
-      trackIrOutcomes: true,
     } as Parameters<typeof compile>[1]);
   }
 
@@ -177,11 +145,8 @@ assert.notSameValue(1, 2);
     vm.runInContext(assembled, vm.createContext({ console }));
     const result = await compileHarness(assembled);
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const legacy = (result.irOutcomes ?? []).filter((row) => row.kind !== "non-executable" && !row.irBodyEmitted);
-    expect(legacy, JSON.stringify(legacy)).toEqual([]);
     await expect(runHarness(result)).resolves.toBeUndefined();
     const wrong = await compileHarness(assembled.replace(`"Test262Error: q")`, `"Test262Error: z")`));
-    expect(initRow(wrong)?.irBodyEmitted).toBe(true);
     await expect(runHarness(wrong)).rejects.toBeDefined();
   }, 60_000);
 });

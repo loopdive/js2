@@ -6,6 +6,7 @@
 // import() (non-literal, outside the graph, not yet evaluated, asynchronous
 // graph, import options) settles as a rejected Promise carrying a TypeError.
 // Neither path may import env.__dynamic_import.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile, compileMulti } from "../src/index.js";
 
@@ -22,8 +23,8 @@ async function runStandalone(result: Result): Promise<number> {
   expect(importNames(result)).not.toContain("env.__dynamic_import");
   const module = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  const exports = instance.exports as Record<string, () => number>;
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, () => number>;
   exports.__module_init?.();
   exports.__drain_microtasks?.();
   return exports.result!();

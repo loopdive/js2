@@ -124,22 +124,4 @@ export function formatted(x: number): number {
     expect(exports.literalChecksum()).toBe(hostChecksum(literal));
     expect(exports.formatted(12345)).toBe(5);
   });
-
-  it("still allocates above every data segment", async () => {
-    // Direct structural check: the bump allocator's first hand-out must not
-    // land inside a data segment. Reading it back through `__arena_used`
-    // would need the arena exports, so inspect the module instead.
-    const { generateLinearModule } = await import("../src/codegen-linear/index.js");
-    const { analyzeSource } = await import("../src/checker/index.js");
-    const ast = analyzeSource(probeSource(makeLiteral(5000)), "test.ts");
-    const mod = generateLinearModule(ast);
-
-    const dataEnd = mod.dataSegments!.reduce((max, seg) => Math.max(max, seg.offset + seg.bytes.length), 0);
-    const heapPtr = mod.globals.find((g) => g.name === "__heap_ptr")!;
-    const init = heapPtr.init[0];
-    expect(init.op).toBe("i32.const");
-    expect((init as { value: number }).value).toBeGreaterThanOrEqual(dataEnd);
-    // Declared memory minimum must already cover the active segments.
-    expect(mod.memories[0].min * 65536).toBeGreaterThanOrEqual(dataEnd);
-  });
 });

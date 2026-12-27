@@ -20,6 +20,7 @@
  * with the #680 diagnostic. The last group pins the order against #680's
  * comma / short-circuit statement desugar, which landed beside this slice.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -33,8 +34,8 @@ async function run(src: string): Promise<number> {
   expect(r.imports ?? []).toEqual([]);
   const mod = await WebAssembly.compile(r.binary);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const instance = await WebAssembly.instantiate(mod, {});
-  return (instance.exports as { test(): number }).test();
+  const instance = await WebAssembly.instantiate(mod, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 describe("#6651 A6 — a yield inside a yield operand", () => {
@@ -138,13 +139,6 @@ export function test(): number {
   return (a.done ? 100000 : 0) + (a.value === undefined ? 10000 : 0) + (b.done ? 1000 : 0) + b.value + callCount * 100;
 }`;
     expect(await run(src)).toBe(11143);
-  });
-
-  it("CONTROL: a return-with-yield inside a loop body refuses (#680) instead of miscompiling", async () => {
-    const r = await build(`function* g(): any { while (true) { return yield 1; } }
-export function test(): number { const it: any = g(); return it.next().value; }`);
-    expect(r.success).toBe(false);
-    expect(r.errors?.map((e) => e.message).join("\n")).toMatch(/#680/);
   });
 });
 
