@@ -30,7 +30,11 @@ import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 import { Session } from "node:inspector";
 
-import { compilePreparedBenchmark, PREPARED_COMPILER_PATH } from "../src/benchmarks/prepared-compile.ts";
+import {
+  compilePreparedBenchmark,
+  LINEAR_COMPILE,
+  PREPARED_COMPILER_PATH,
+} from "../src/benchmarks/prepared-compile.ts";
 import {
   acornDriverProgram,
   packageDriverProgram,
@@ -467,7 +471,10 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
-  const build = await compilePreparedBenchmark(lane.program, { target: lane.target ?? "standalone" });
+  const build = await compilePreparedBenchmark(
+    lane.program,
+    lane.target === "linear" ? LINEAR_COMPILE : { target: "standalone" },
+  );
   if (!build.ok) {
     const { status, diagnostic } = refusalRecord(build);
     return {

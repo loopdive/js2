@@ -9,7 +9,7 @@ const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path
 const rows = (file: string) => JSON.parse(read(`benchmarks/results/${file}`));
 
 describe("sources on the benchmark page", () => {
-  const generator = read("scripts/generate-playground-benchmark-sidebar.mjs");
+  const generator = read("scripts/lib/playground-kernel-chart.mjs");
   const kernels = rows("playground-benchmark-sidebar.json").map(({ path }: { path: string }) => path);
 
   it.each(kernels)("shows the timed function of %s without the playground card", (path) => {

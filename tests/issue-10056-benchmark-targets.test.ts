@@ -9,7 +9,14 @@ import { measureCold } from "../benchmarks/cold/measure.mjs";
 import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.js";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { groupsFor } from "../website/components/benchmark-programs.js";
-import { comparable, lanesFor, SERIES, TARGETS } from "../website/components/benchmark-speed-data.js";
+import {
+  comparable,
+  lanesFor,
+  SERIES,
+  targetIn,
+  TARGETS,
+  withTarget,
+} from "../website/components/benchmark-speed-data.js";
 import { runtimeInputDriver } from "./dogfood/acorn-runtime-input.mjs";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
@@ -65,6 +72,14 @@ describe("the filter of the website", () => {
     expect(lanesFor(null, all)).toEqual(all);
     expect(builds(lanesFor("native", all))).toEqual(["Native"]);
     expect(builds(lanesFor("linear", all))).toEqual(["Linear memory, Node.js", "Linear memory, Wasmtime"]);
+  });
+
+  it("starts with linear memory, and the address keeps any other choice (#10176)", () => {
+    const page = "https://example.org/performance.html";
+    expect(targetIn(page)).toBe("linear");
+    expect(targetIn(`${page}?target=unknown`)).toBe("linear");
+    for (const target of [null, ...Object.keys(TARGETS)]) expect(targetIn(withTarget(page, target))).toBe(target);
+    expect(withTarget(`${page}?target=native#octane`, "linear")).toBe(`${page}#octane`);
   });
 
   it("keeps other runtimes beside the chosen target, but not alone", () => {

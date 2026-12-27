@@ -18,6 +18,7 @@ import { setupAcorn } from "../tests/dogfood/setup-acorn.mjs";
 import {
   buildNativeBenchmark,
   compilePreparedBenchmark,
+  LINEAR_COMPILE,
   NATIVE_COMPILE,
   PREPARED_COMPILER_PATH,
   runNativeBenchmark,
@@ -38,7 +39,7 @@ const WARM_PARSES = 11;
 const WARMUP_PARSES = { node: 100, wasmtime: 5, native: 5 };
 
 /** How a target is compiled, where that is not its name alone. */
-const COMPILE = { native: NATIVE_COMPILE };
+const COMPILE = { linear: LINEAR_COMPILE, native: NATIVE_COMPILE };
 
 const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
 
