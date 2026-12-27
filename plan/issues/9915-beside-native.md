@@ -63,5 +63,7 @@ lacked a step, so the full run keeps its time.
 
 ## Limits
 
+- `--native-webgpu` needs `--native`: the program for WasmGC cannot reach a graphics processor, and it would fail first.
+- A program that lacks a step other than the wide loops is compiled three times when both other targets are asked for.
 - With `-O` Binaryen optimizes each module on its own, and clang builds the native program. These parts are not shared.
 - Programs that export functions to JavaScript are still compiled twice with target `standalone`.

@@ -45,7 +45,7 @@ import {
 import type { ProgramAbiDerivedUnitRecord } from "./program-abi.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrPreparationControls } from "../program/controls.js";
-import { type TellLinearOnlyStep, tellLinearOnlyLoops } from "./linear-only-steps.js";
+import { type LinearLoopSteps, type TellLinearOnlyStep, tellLinearOnlyLoops } from "./linear-only-steps.js";
 export type { IrPreparationControls } from "../program/controls.js";
 
 export interface IrProgramOptimizationResult {
@@ -76,6 +76,10 @@ export function optimizePreparedIrProgramIr(
   };
   const { optimizes, groupsIterations, recursionLevels, guessesParameters } = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
+  const linearLoopSteps: LinearLoopSteps = {
+    widensLoops: groupsIterations && standalone && controls.laneWidth !== "open",
+    searchesInRuns: true,
+  };
   const {
     hygiene,
     validate,
@@ -93,8 +97,7 @@ export function optimizePreparedIrProgramIr(
       nativeBoolean,
       gvnMode,
       groupsIterations,
-      widensLoops: groupsIterations && backend === "linear" && standalone && controls.laneWidth !== "open",
-      searchesInRuns: backend === "linear",
+      ...(backend === "linear" ? linearLoopSteps : { widensLoops: false, searchesInRuns: false }),
       batch: input.policy.stringConcatMany?.batch ?? "off",
       verifyDominanceNaive,
       verifyIntermediateAllocations,
@@ -189,7 +192,7 @@ export function optimizePreparedIrProgramIr(
   const optimized = numbered(functions, ranges).map((fn) => {
     const leadsBack = reentryOf(fn);
     const flat = staticArrays(widened(unrolled(fn)), leadsBack, allocations);
-    if (tellLinearOnlyStep && groupsIterations) tellLinearOnlyLoops(flat, tellLinearOnlyStep);
+    if (tellLinearOnlyStep) tellLinearOnlyLoops(flat, linearLoopSteps, tellLinearOnlyStep);
     const single = afterInlining(flat);
     return finished(unfoldRecursion(single, recursionLevels, leadsBack, allocations));
   });

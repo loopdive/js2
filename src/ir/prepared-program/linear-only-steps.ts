@@ -6,12 +6,16 @@
 import type { IrFunction } from "../core/nodes.js";
 import { searchInRuns } from "../passes/search-in-runs.js";
 import { widenLoops } from "../passes/widen-loops.js";
+import type { FunctionPassChoices } from "./function-passes.js";
 
 export type LinearOnlyStep = "wide loops" | "searches in runs" | "temporary objects";
 export type TellLinearOnlyStep = (step: LinearOnlyStep) => void;
 
-/** `fn` is as the last passes over loops get it. */
-export function tellLinearOnlyLoops(fn: IrFunction, tell: TellLinearOnlyStep): void {
-  if (widenLoops(fn) !== fn) tell("wide loops");
-  if (searchInRuns(fn) !== fn) tell("searches in runs");
+/** Which steps over loops a program for linear memory takes. One for WasmGC takes none of them. */
+export type LinearLoopSteps = Pick<FunctionPassChoices, "widensLoops" | "searchesInRuns">;
+
+/** `fn` is as `afterInlining` gets it. What that does between the two steps leaves the loops that they look for alone. */
+export function tellLinearOnlyLoops(fn: IrFunction, steps: LinearLoopSteps, tell: TellLinearOnlyStep): void {
+  if (steps.widensLoops && widenLoops(fn) !== fn) tell("wide loops");
+  if (steps.searchesInRuns && searchInRuns(fn) !== fn) tell("searches in runs");
 }

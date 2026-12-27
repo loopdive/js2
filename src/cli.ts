@@ -394,7 +394,6 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     nativeOptions = { ...nativeOptions, [isCpu ? "cpu" : "webgpu"]: value };
-    native = true;
   } else if (arg === "--ir" || arg === "--no-ir") {
     ir = arg === "--ir";
   } else if (arg === "--guard-keys") {
@@ -546,6 +545,8 @@ if (!inputPath) {
   process.exit(1);
 }
 
+native ||= !besideNative && Object.keys(nativeOptions).length > 0;
+
 // #1856 — the bump/arena allocator only exists on the linear backend. The
 // WasmGC targets delegate object lifetime to the host GC, so `--allocator`
 // has nothing to act on there; reject it rather than silently ignore.
@@ -560,6 +561,18 @@ if (native) {
   );
   if (other || explainMode !== undefined) {
     console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
+    process.exit(1);
+  }
+}
+
+if (besideNative) {
+  const other = args.find((arg) => /^--(native|native-webgpu|wat)(=|$)/.test(arg));
+  if (other || explainMode !== undefined) {
+    console.error(`error: --beside-native cannot be combined with ${other ?? "explain"}`);
+    process.exit(1);
+  }
+  if (target !== "wasi") {
+    console.error("error: --beside-native requires --target wasi");
     process.exit(1);
   }
 }
@@ -601,15 +614,12 @@ if ((native || besideNative) && programPath === absInput) {
   process.exit(1);
 }
 
-const irOnly = jsStringBuiltins
-  ? "--js-string-builtins"
-  : hideTime
-    ? "--hide-time"
-    : besideLinear
-      ? "--beside-linear"
-      : besideNative
-        ? "--beside-native"
-        : undefined;
+const irOnly = Object.entries({
+  "--js-string-builtins": jsStringBuiltins,
+  "--hide-time": hideTime,
+  "--beside-linear": besideLinear,
+  "--beside-native": besideNative,
+}).find(([, isAsked]) => isAsked)?.[0];
 if (irOnly && ir === false) {
   console.error(`${irOnly} works on the IR path only, without --no-ir`);
   process.exit(1);
@@ -850,8 +860,6 @@ if (linear) {
   console.log(`${helperPath}  (${linear.importsHelper.length} chars)`);
 }
 
-if (ownModule) await writeProgram(ownModule.binary);
-
 if (result.wat) {
   const watPath = resolve(dir, `${name}.wat`);
   writeFileSync(watPath, result.wat);
@@ -881,6 +889,9 @@ if (emitWit && result.wit) {
   writeFileSync(witPath, result.wit);
   console.log(`${witPath}  (${result.wit.length} chars)`);
 }
+
+// Last, so that all other files are there if clang fails.
+if (ownModule) await writeProgram(ownModule.binary);
 
 // Post-compile run hint (#1590): every target is pure Wasm, runnable directly
 // under Wasmtime with the proposal flags this compiler emits — gc,

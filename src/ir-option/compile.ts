@@ -68,7 +68,8 @@ function placeIn(source: ts.SourceFile, position: number) {
 function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
-  if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
+  if (options.jsStringBuiltins && (target === "linear" || options.besideLinear || options.besideNative))
+    reasons.push("'jsStringBuiltins' with linear memory");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
@@ -449,14 +450,14 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   });
   const compiled = await applyOptimize(present(result), options, ast.entryFile);
   if (!compiled.success) return compiled;
-  const inLinearMemory = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
+  const linearProgram = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
     const own = { ...options, ...linearMemoryOf(options), laneWidth, besideLinear: false, besideNative: false };
     const shared = linearResult(result, laneWidth);
     return shared ? applyOptimize(present(shared), own, ast.entryFile) : compileOnIrPath(given, own);
   };
   return {
     ...compiled,
-    ...(options.besideLinear && { linear: await inLinearMemory(options.laneWidth) }),
-    ...(options.besideNative && { native: await inLinearMemory("open") }),
+    ...(options.besideLinear && { linear: await linearProgram(options.laneWidth) }),
+    ...(options.besideNative && { native: await linearProgram("open") }),
   };
 }
