@@ -86,7 +86,7 @@ out += ":" + make("[[a-c]--b]", "v").test("b") + make("a", "d").exec("ba").indic
   },
   SLOW,
 );
-it.each([["a property of strings", String.raw`var r = new RegExp("[\\q{ab}]", "v");`, OUTSIDE]])(
+it.each([["a property of strings", String.raw`var r = new RegExp((0, "[\\q{ab}]"), "v");`, OUTSIDE]])(
   "%s is the run-time abort",
   async (_, source, reason) => {
     expect(await abortBodies(source)).toEqual([]);
