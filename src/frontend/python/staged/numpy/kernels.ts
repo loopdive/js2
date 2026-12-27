@@ -340,26 +340,72 @@ SORT(BOOL, npy_bool)
 SORT(LONGLONG, npy_longlong)
 SORT(DOUBLE, npy_double)
 
-/* What NumPy asks a BLAS for: the products of rows and columns, added up in the order of NumPy's own loop. */
-void kernel_np_matmul_DOUBLE(Place to, Place a, Place b, int m, int n, int p) {
-  double *result = (double *)to;
-  const double *left = (double *)a;
-  memset(result, 0, (size_t)m * p * 8);
-  for (int i = 0; i < m; i++, result += p, left += n) {
-    const double *right = (double *)b;
+/* What NumPy asks a BLAS for. Four rows and columns of the product at once stay in registers, and parts of \`b\` that fit
+   the processor's cache lie together. Every sum is added up in the order of NumPy's own loop. */
+#define ROWS 256
+#define COLUMNS 64
+static double packed[ROWS * COLUMNS];
+static void four_rows(double *to, const double *a, const double *b, int n, int p, int step) {
+  double *to1 = to + p, *to2 = to1 + p, *to3 = to2 + p;
+  const double *a1 = a + n, *a2 = a1 + n, *a3 = a2 + n;
+  double s00 = to[0], s01 = to[1], s02 = to[2], s03 = to[3];
+  double s10 = to1[0], s11 = to1[1], s12 = to1[2], s13 = to1[3];
+  double s20 = to2[0], s21 = to2[1], s22 = to2[2], s23 = to2[3];
+  double s30 = to3[0], s31 = to3[1], s32 = to3[2], s33 = to3[3];
+  for (int k = 0; k < step; k++, b += 4) {
+    const double b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
+    const double x0 = a[k];
+    s00 += x0 * b0; s01 += x0 * b1; s02 += x0 * b2; s03 += x0 * b3;
+    const double x1 = a1[k];
+    s10 += x1 * b0; s11 += x1 * b1; s12 += x1 * b2; s13 += x1 * b3;
+    const double x2 = a2[k];
+    s20 += x2 * b0; s21 += x2 * b1; s22 += x2 * b2; s23 += x2 * b3;
+    const double x3 = a3[k];
+    s30 += x3 * b0; s31 += x3 * b1; s32 += x3 * b2; s33 += x3 * b3;
+  }
+  to[0] = s00; to[1] = s01; to[2] = s02; to[3] = s03;
+  to1[0] = s10; to1[1] = s11; to1[2] = s12; to1[3] = s13;
+  to2[0] = s20; to2[1] = s21; to2[2] = s22; to2[3] = s23;
+  to3[0] = s30; to3[1] = s31; to3[2] = s32; to3[3] = s33;
+}
+/* The same for some rows and columns, four rows of \`b\` in one pass. */
+static void row_by_row(double *to, const double *left, const double *b, int rows, int columns, int n, int p) {
+  for (int i = 0; i < rows; i++, to += p, left += n) {
+    const double *right = b;
     int k = 0;
-    /* Four rows of b in one pass, with the sums in the same order as one by one. */
     for (; k + 3 < n; k += 4, right += 4 * p) {
       const double x0 = left[k], x1 = left[k + 1], x2 = left[k + 2], x3 = left[k + 3];
       const double *r1 = right + p, *r2 = r1 + p, *r3 = r2 + p;
-      for (int j = 0; j < p; j++)
-        result[j] = result[j] + x0 * right[j] + x1 * r1[j] + x2 * r2[j] + x3 * r3[j];
+      for (int j = 0; j < columns; j++) to[j] = to[j] + x0 * right[j] + x1 * r1[j] + x2 * r2[j] + x3 * r3[j];
     }
     for (; k < n; k++, right += p) {
       const double x = left[k];
-      for (int j = 0; j < p; j++) result[j] += x * right[j];
+      for (int j = 0; j < columns; j++) to[j] += x * right[j];
     }
   }
+}
+void kernel_np_matmul_DOUBLE(Place to, Place a, Place b, int m, int n, int p) {
+  double *result = (double *)to;
+  const double *left = (double *)a, *right = (double *)b;
+  const int rows = m & ~3, columns = p & ~3;
+  memset(result, 0, (size_t)m * p * 8);
+  for (int from = 0; rows > 0 && from < n; from += ROWS) {
+    const int step = n - from < ROWS ? n - from : ROWS;
+    for (int first = 0; first < columns; first += COLUMNS) {
+      const int end = first + COLUMNS < columns ? first + COLUMNS : columns;
+      double *next = packed;
+      for (int j = first; j < end; j += 4)
+        for (int k = from; k < from + step; k++, next += 4) {
+          const double *row = right + k * p + j;
+          next[0] = row[0]; next[1] = row[1]; next[2] = row[2]; next[3] = row[3];
+        }
+      for (int i = 0; i < rows; i += 4)
+        for (int j = first; j < end; j += 4)
+          four_rows(result + i * p + j, left + i * n + from, packed + (j - first) * step, n, p, step);
+    }
+  }
+  if (columns < p) row_by_row(result + columns, left, right + columns, rows, p - columns, n, p);
+  row_by_row(result + rows * p, left + rows * n, right, m - rows, p, n, p);
 }
 #define MATMUL(name, itemsize)                                                                                  \
   void kernel_np_matmul_##name(Place to, Place a, Place b, int m, int n, int p) {                               \
