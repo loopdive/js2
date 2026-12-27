@@ -87,6 +87,7 @@ import {
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
+import { asProvenNumber } from "./functions/stores-into-proven.js";
 import { immutableReference, refuseFunctionTextAddition } from "./lowering/immutable-binding.js";
 import {
   lowerLiteralDynamicCodeSite,
@@ -11876,7 +11877,8 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   if (ts.isIdentifier(value) && classifyIdentifierRead(value, cx).kind === "unresolvable-read")
     return lowerExpr(rhs, cx, irDynamic());
   const target = identifierWriteTarget(id, rhs, cx) ?? refuseUndeclaredWrite(id, cx);
-  return storeIdentifierWrite(id, target, { source: rhs, lower: (type) => lowerExpr(rhs, cx, type) }, cx);
+  const lower = (type: IrType): IrValueId => asProvenNumber(id, lowerExpr(rhs, cx, type), type, cx);
+  return storeIdentifierWrite(id, target, { source: rhs, lower }, cx);
 }
 
 /**
@@ -12272,7 +12274,7 @@ function lowerCompoundAssignment(
   // Desugar: read the slot (or, #3142, the module-binding global), lower the
   // RHS, apply the binop, write back.
   const lhs = read();
-  const rhsValue = lowerForToNumber(rhs, logicalType, cx);
+  const rhsValue = asProvenNumber(id, lowerForToNumber(rhs, logicalType, cx), logicalType, cx);
   const rhsType = cx.builder.typeOf(rhsValue);
   const rhsFamily = irOperandFamily(rhsType, rhs);
   // (#8941) As for `+`: a missing element is `undefined`, which adds NaN, but as a boolean it would add 0.
@@ -12281,12 +12283,10 @@ function lowerCompoundAssignment(
     rhsFamily === "boolean" &&
     mayBeElementRead(rhs, additiveLaneOf(cx).leafReadsElement);
   if (addsMissing || !compoundWriteAdmissible(compoundOp, slotFamily, rhsFamily, toNumber)) {
-    // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an
-    // externref value yielded by a generator in `s += v`) is a typed refusal,
-    // not a producer contradiction, so legacy compiles it.
-    throw new IrUnsupportedError(
+    // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an externref value yielded by a generator in
+    // `s += v`) is a typed refusal.
+    demoteToLegacy(
       "compound-assign-unsupported",
-      "build",
       `ir/from-ast: compound assign RHS has no numeric carrier (got ${describeIrType(rhsType)}) in ${cx.funcName}`,
     );
   }
