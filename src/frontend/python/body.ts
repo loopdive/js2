@@ -29,7 +29,8 @@ export type ListValue = PythonValue & { readonly type: ListType };
 export type Bound = ReadonlySet<string> | undefined;
 
 export interface Loop {
-  readonly label: IrLabelId;
+  readonly continueLabel: IrLabelId;
+  readonly breakLabel: IrLabelId;
   /** What was bound at each `break`. */
   readonly breaks: Bound[];
 }

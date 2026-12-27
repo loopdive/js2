@@ -69,6 +69,9 @@ classes with `__init__`, `__str__`, `__repr__` and methods; `is`; `if`, `while`,
 `sqrt`, `floor`, `sin`, `cos`, `tan`, `atan`, `atan2`, `pi`, `tau`, `e`, `inf`, `nan`.
 The angle functions are those of js2's own math library, so their last digit can
 differ from CPython's, which takes them from the operating system.
+An `else` after `for` or `while` runs when the loop finishes normally, even
+after zero iterations. A `break` skips that loop's `else`.
+
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, `try`, dictionaries, tuples, lists of `bool`, closures,
 generators, slices, and everything else.
@@ -172,8 +175,8 @@ playground. Without kernels, `imported/` takes the residual program like any typ
 `compileWithKernels` does. If both ways refuse a program, the message is that of the evaluation, which knows more of the
 language. A Python file that TypeScript imports needs types: its callers are not known to it.
 
-`--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
-that only the run knows.
+`--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with
+`return`, `break` or `continue` that only the run knows.
 
 ## Modules
 

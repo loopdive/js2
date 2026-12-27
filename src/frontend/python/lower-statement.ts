@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's statements as IR. */
-import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
+import type { IrInstr, IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { RAISED_MARK } from "../../shared/contracts/native-output.js";
 import { requireBound, requireMembers, requireSignature } from "./annotations.js";
@@ -94,14 +94,14 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     body.bound = meet(afterThen, body.bound);
     body.builder.emitIfStmt({ cond, then: thenCode, else: elseCode });
   },
-  while: (body, { condition, body: statements }) => {
+  while: (body, { condition, body: statements, otherwise }) => {
     const { builder } = body;
     let condValue!: IrValueId;
     const cond = builder.collectBodyInstrs(() => {
       condValue = truth(body, lowerExpression(body, condition));
     });
     const endless = condition.kind === "bool" && condition.value;
-    loop(body, endless ? undefined : body.bound, (loopLabel) => {
+    loop(body, otherwise, endless ? undefined : body.bound, (loopLabel) => {
       builder.emitWhileLoop({
         cond,
         condValue,
@@ -153,12 +153,12 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   break: (body, at) => {
     const innermost = body.loops.at(-1) ?? refuse("'break' outside loop", at);
     innermost.breaks.push(body.bound);
-    body.builder.emitBrLabel(innermost.label, "break");
+    body.builder.emitBrLabel(innermost.breakLabel, "break");
     body.bound = undefined;
   },
   continue: (body, at) => {
     const innermost = body.loops.at(-1) ?? refuse("'continue' not properly in loop", at);
-    body.builder.emitBrLabel(innermost.label, "continue");
+    body.builder.emitBrLabel(innermost.continueLabel, "continue");
     body.bound = undefined;
   },
 };
@@ -179,18 +179,27 @@ export function lowerStatements(body: PythonBody, statements: readonly Statement
 const lowerBlock = (body: PythonBody, statements: readonly Statement[]): IrInstr[] =>
   body.builder.collectBodyInstrs(() => lowerStatements(body, statements, true));
 
-/** Emit a loop, behind which `after` is bound besides what every `break` had bound. */
+/** Only exhaustion reaches else. A break skips it, and jumps within else belong to the enclosing loop. */
 function loop(
   body: PythonBody,
-  after: Bound,
-  emit: (label: ReturnType<PythonBody["builder"]["freshLoopLabel"]>) => void,
+  otherwise: readonly Statement[],
+  exhausted: Bound,
+  emit: (label: IrLabelId) => void,
 ): void {
-  const label = body.builder.freshLoopLabel();
+  const { builder } = body;
+  const continueLabel = builder.freshLoopLabel();
+  const breakLabel = otherwise.length && exhausted ? builder.freshLoopLabel() : continueLabel;
   const breaks: Bound[] = [];
-  body.loops.push({ label, breaks });
-  emit(label);
-  body.loops.pop();
-  body.bound = breaks.reduce(meet, after);
+  const write = (): void => {
+    body.loops.push({ continueLabel, breakLabel, breaks });
+    emit(continueLabel);
+    body.loops.pop();
+    body.bound = exhausted;
+    lowerStatements(body, otherwise, true);
+  };
+  if (breakLabel === continueLabel) write();
+  else builder.emitLabeledBlock({ label: breakLabel, body: builder.collectBodyInstrs(write) });
+  body.bound = breaks.reduce(meet, body.bound);
 }
 
 /** How a `for` counts, in a variable of its own that the loop's body cannot reach. */
@@ -204,7 +213,7 @@ interface Counting {
 
 function counted(
   body: PythonBody,
-  { target, body: statements, position }: StatementOf<"for">,
+  { target, body: statements, otherwise, position }: StatementOf<"for">,
   counting: Counting,
 ): void {
   const name = nameOf(target);
@@ -215,9 +224,10 @@ function counted(
   const cond = builder.collectBodyInstrs(() => {
     condValue = counting.goesOn(builder.emitSlotRead(slot));
   });
-  loop(body, body.bound, (loopLabel) => {
+  loop(body, otherwise, body.bound, (loopLabel) => {
     const code = builder.collectBodyInstrs(() => {
-      body.assign(name, counting.value(builder.emitSlotRead(slot)), { position }, true);
+      // When else returns, the loop variable can escape along a break.
+      body.assign(name, counting.value(builder.emitSlotRead(slot)), { position }, !otherwise.length);
       lowerStatements(body, statements, true);
     });
     const update = builder.collectBodyInstrs(() =>

@@ -14,7 +14,7 @@ import { classOf } from "./classes.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, functionOf, truthOf } from "./expressions.js";
 import { contained, runRaise, runTry } from "./exceptions.js";
-import { runFor, runWhile } from "./loops.js";
+import { runLoop } from "./loops.js";
 import { operated, SPECIAL } from "./operators.js";
 import type { Scope } from "./scope.js";
 import { assign, reference, remove } from "./targets.js";
@@ -40,8 +40,8 @@ const CONTROL = {
           ? refuse("'return', 'break' and 'continue' under a condition known only at run time are not supported", at)
           : undefined,
     ),
-  while: runWhile,
-  for: runFor,
+  while: runLoop,
+  for: runLoop,
   with: (run, scope, at) => {
     const contexts = at.items.map(({ context, target }) => {
       const value = evaluate(run, scope, context);

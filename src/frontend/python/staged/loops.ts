@@ -42,7 +42,14 @@ type NextPass = (index: number) => Pass | undefined;
 /** A loop of the residual program, which starts with the pass `from` of the known ones. */
 type Rest = (from: number) => void;
 
-export function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completion {
+/** A residual loop can only finish normally or raise. Its synthetic break on a false condition is exhaustion. */
+export function runLoop(run: Evaluator, scope: Scope, at: StatementOf<"for" | "while">): Completion {
+  const end = at.kind === "for" ? runFor(run, scope, at) : runWhile(run, scope, at);
+  if (end === "break") return undefined;
+  return end ?? runStatements(run, scope, at.otherwise);
+}
+
+function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completion {
   const given = evaluate(run, scope, at.iterable);
   const iterable = given.kind === "instance" ? iteratorOf(run, given, at.iterable) : given;
   const pass = (value: Value): Completion => {
@@ -69,13 +76,13 @@ export function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Co
   );
 }
 
-export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Completion {
+function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Completion {
   const { residual } = run;
   const rest = (): void =>
     loop(
       run,
       at,
-      (body) => ({ kind: "while", condition: residual.make({ kind: "bool", value: true }), body }),
+      (body) => ({ kind: "while", condition: residual.make({ kind: "bool", value: true }), body, otherwise: [] }),
       () => {
         const mark = run.heap.mark();
         const condition = truthOf(run, scope, at.condition);
@@ -140,7 +147,6 @@ function repeated(run: Evaluator, at: Node, next: NextPass, rest?: Rest): Comple
       if (tried.error) throw tried.error;
     }
     if (copies > MAX_COPIES) refuse("a loop that runs at compile time leaves too much code", at);
-    if (tried.end === "break") return undefined;
     if (tried.end && tried.end !== "continue") return tried.end;
   }
   return refuse("a loop at compile time has too many passes", at);
@@ -171,27 +177,29 @@ function startingAt(run: Evaluator, range: Range, index: number, at: Node): Rang
 
 function overRange(run: Evaluator, { start, stop, step }: Range, at: Node, pass: (value: Value) => Completion): void {
   const { residual } = run;
-  const count = residual.fresh("int");
   const iterable = residual.call(
     "range",
     [start, stop, step].map((bound) => residual.of(bound)),
   );
-  loop(
-    run,
-    at,
-    (body) => ({ kind: "for", target: residual.name(count.name), iterable, body }),
-    () => pass(count),
-  );
+  overItems(run, residual.fresh("int"), iterable, at, pass);
 }
 
 function overList(run: Evaluator, list: Dynamic, at: Node, pass: (value: Value) => Completion): undefined {
   const { residual } = run;
-  const item = residual.fresh(elementType(list));
-  const iterable = residual.of(list);
+  overItems(run, residual.fresh(elementType(list)), residual.of(list), at, pass);
+}
+
+function overItems(
+  run: Evaluator,
+  item: Dynamic,
+  iterable: Expression,
+  at: Node,
+  pass: (value: Value) => Completion,
+): void {
   loop(
     run,
     at,
-    (body) => ({ kind: "for", target: residual.name(item.name), iterable, body }),
+    (body) => ({ kind: "for", target: run.residual.name(item.name), iterable, body, otherwise: [] }),
     () => pass(item),
   );
 }
@@ -377,6 +385,6 @@ export function collected(
     annotation: { kind: "list", element: { kind: "name", name: type!, position }, position },
     value: residual.make({ kind: "list", elements: [] }),
   });
-  residual.emit({ kind: "for", target: residual.name(item.name), iterable: values, body });
+  residual.emit({ kind: "for", target: residual.name(item.name), iterable: values, body, otherwise: [] });
   return { ...result, type: `list[${type as Exclude<ScalarType, "bool">}]` };
 }

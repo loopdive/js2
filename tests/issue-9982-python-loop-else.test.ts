@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
+
+const fixture = (ext: string) => readFileSync(new URL(`fixtures/python/loop-else.${ext}`, import.meta.url), "utf8");
+const evaluate = (text: string) => compileEvaluatedPython({ name: "main.py", text }, () => undefined);
+
+describe.each(["wasmgc", "linear", "evaluated"] as const)("Python loop else on %s", (backend) => {
+  const compile = (text: string) => (backend === "evaluated" ? evaluate(text) : compilePython(text, { backend }));
+
+  it("matches CPython for empty, nested and interrupted loops", async () => {
+    const { output, error, exports } = await runPython(compile(fixture("py")));
+    expect(error).toBeUndefined();
+    expect(output).toBe(fixture("txt"));
+    if (backend !== "evaluated") {
+      // The target survives a break even when the only other path returns.
+      expect(exports.search!(100, 89)).toBe(89);
+      expect(exports.search!(100, 100)).toBe(-1);
+      expect(exports.walk!(7, 5)).toBe(6);
+    }
+  });
+
+  it("skips else when a pass raises", async () => {
+    const { output, error } = await runPython(
+      compile(`for i in range(1):
+    print("before")
+    raise ValueError("stop")
+else:
+    print("after")
+`),
+    );
+    expect({ output, error }).toEqual({ output: "before\n", error: "ValueError: stop" });
+  });
+
+  it("rejects jumps in else without an enclosing loop", () => {
+    expect(() => compile("while False: pass\nelse: break")).toThrow("line 2, column 7: 'break' outside loop");
+    expect(() => compile("for i in range(1): pass\nelse: continue")).toThrow(
+      "line 2, column 7: 'continue' not properly in loop",
+    );
+  });
+});
+
+it("does not assume an assignment in else reached a break", () => {
+  const source = `def missing(n: int) -> int:
+    for i in range(n):
+        if i == 0:
+            break
+    else:
+        value = 42
+    return value
+print(missing(1))`;
+  expect(() => compilePython(source, { backend: "wasmgc" })).toThrow("'value' may have no value here");
+  expect(() => evaluate(source)).toThrow("UnboundLocalError");
+});
+
+it("runs else once after range, while and list loops left for Wasm", async () => {
+  const { output, error } = await runPython(
+    evaluate(`import torch
+n = torch.tensor([3]).item()
+total = 0
+for i in range(n):
+    total += i
+else:
+    print("for", total)
+while n:
+    n -= 1
+else:
+    print("while", n)
+for x in torch.tensor([2, 5]).tolist():
+    print(x)
+else:
+    print("list")
+`),
+  );
+  expect(error).toBeUndefined();
+  expect(output).toBe("for 3\nwhile 0\n2\n5\nlist\n");
+});
+
+it("refuses a data-dependent break in an evaluated loop", () => {
+  expect(() =>
+    evaluate(`import torch
+n = torch.tensor([3]).item()
+for i in range(n):
+    if i == 1: break
+else:
+    print("exhausted")
+`),
+  ).toThrow("under a condition known only at run time");
+});
