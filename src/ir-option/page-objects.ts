@@ -135,7 +135,7 @@ const askAbout = (operation, target, key) => askEmpty(operation, target.${B}id, 
 
 /** Whether each object keeps a value under any name, so that an entry may have the name of a method. */
 const stores = [];
-const isStore = (target) => (stores[target.${B}id] ??= askAbout(${operation("takes")}, target, ""));
+const isStore = (target) => (stores[target.${B}id] ??= askOne(${operation("takes")}, target.${B}id, "", true));
 
 /** The target has the number of the page's object and the properties that the program added. */
 const traps = {

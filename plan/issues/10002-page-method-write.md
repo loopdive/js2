@@ -37,3 +37,7 @@ The type check and 11/11 tests in four DOM suites passed on that base, including
 ## Review follow-up
 
 Review found that ordinary assignment can fail on a read-only method or a non-extensible receiver. Read the descriptors without evaluating the member or Symbol.toStringTag. Exercise both constant and computed keys, including inherited non-writable methods. The type check and 113 tests in 7 suites passed on 650081626f563 with the fix. Rechecked the pinned if-defined file with the final code. All 14 original cases passed in native JS and standalone Wasm (2,199,688 bytes, 17.116 seconds compiling, no diagnostics).
+
+## Borrowed methods
+
+A non-extensible element rejected writes correctly, but the old empty-key store probe then confused it with Storage and bound a borrowed method to the wrong receiver. A focused Wasm test returned null instead of "yes" and the pre-push check stopped that revision. The explicit store probe leaves the operation codes intact and distinguishes a genuine empty-key write. With the final change on 650081626f563, the type check and 119 tests in 9 suites pass, including the borrowed method, inherited and own non-writable methods, non-extensible receivers, getter counts and both request formats. The pinned if-defined file passed all 14 cases in native JS and standalone Wasm (2,199,723 bytes, 22.226 seconds compiling, no diagnostics).

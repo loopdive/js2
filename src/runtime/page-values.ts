@@ -56,10 +56,12 @@ function descriptorOf(holder: Holder, key: PropertyKey): PropertyDescriptor | un
 }
 
 /** Only shadow a method where an ordinary write can succeed. Let the host invoke setters or reject the write. */
-export function takesValue(holder: Holder, member: string): boolean {
-  const descriptor = descriptorOf(holder, member);
-  if (descriptor && (!descriptor.writable || typeof descriptor.value !== "function")) return true;
-  if (!Object.hasOwn(holder, member) && !Object.isExtensible(holder)) return true;
+export function takesValue(holder: Holder, member: string, storeProbe = false): boolean {
+  if (!storeProbe) {
+    const descriptor = descriptorOf(holder, member);
+    if (descriptor && (!descriptor.writable || typeof descriptor.value !== "function")) return true;
+    if (!Object.hasOwn(holder, member) && !Object.isExtensible(holder)) return true;
+  }
   return STORES.has(descriptorOf(holder, Symbol.toStringTag)?.value);
 }
 

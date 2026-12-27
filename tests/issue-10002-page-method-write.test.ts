@@ -22,6 +22,12 @@ export function shadow() {
   remove("second");
   return [calls, after, element.hasAttribute("second"), element.removeAttribute === null].join();
 }
+export function borrow() {
+  const other = document.createElement("div");
+  const set = document.body.setAttribute;
+  set.call(other, "data-borrowed", "yes");
+  return other.getAttribute("data-borrowed");
+}
 export function replace() {
   try { document.body.removeAttribute = null; } catch (error) { return error.name; }
   return "succeeded";
@@ -59,6 +65,10 @@ it.each([
           if (kind === "sealed") Object.preventExtensions(el);
           else Object.defineProperty(owner, "removeAttribute", { value: el.removeAttribute, writable: false });
           const guest = run(compiled, {}, locked);
+          if (kind === "sealed" && extra === dynamic) {
+            expect(guest.api.borrow!()).toBe("yes");
+            expect(el.hasAttribute("data-borrowed")).toBe(false);
+          }
           expect(guest.api.replace!()).toBe("TypeError");
           expect(el.removeAttribute).toBe(locked.window.Element.prototype.removeAttribute);
         } finally {
@@ -97,4 +107,10 @@ it("checks a method write without reading the tag or unrelated accessors", () =>
   Object.preventExtensions(holder);
   expect(takesValue(holder, "removeAttribute")).toBe(false);
   expect(takesValue(holder, "absent")).toBe(true);
+  expect(takesValue(holder, "")).toBe(true);
+  expect(takesValue(holder, "", true)).toBe(false);
+  expect(reads).toBe(0);
+  for (const tag of ["Storage", "DOMStringMap"]) {
+    expect(takesValue({ [Symbol.toStringTag]: tag }, "", true)).toBe(true);
+  }
 });
