@@ -28,6 +28,7 @@ import { withoutTypeHints } from "./type-hints.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
 import { shadowedLibTypes, withoutLibTypes } from "./shadowed-lib-types.js";
+import { sourceProgram, type SourceProgram } from "./source-program.js";
 import { separateDefaultExport } from "./written-default-export.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
@@ -107,7 +108,7 @@ function getFileURLToPath() {
 export interface TypedAST {
   sourceFile: ts.SourceFile;
   checker: ts.TypeChecker;
-  program: ts.Program;
+  program: SourceProgram;
   diagnostics: ts.Diagnostic[];
   syntacticDiagnostics: readonly ts.Diagnostic[];
 }
@@ -350,7 +351,7 @@ export function isDomDeclaration(declaration: ts.Node): boolean {
  * the eager full-lib walk is skipped.
  */
 export function getUserSemanticDiagnostics(
-  program: ts.Program,
+  program: SourceProgram,
   { skipSemanticDiagnostics: skipped }: AnalyzeOptions = {},
 ): ts.Diagnostic[] {
   const out: ts.Diagnostic[] = [];
@@ -405,7 +406,7 @@ export interface AnalyzeOptions {
   skipSemanticDiagnostics?: boolean | "of-javascript";
   /** (#8886, #9065) What a graph's parameters and results surely hold; the result's checker types them so. */
   provenTypes?: (
-    program: ts.Program,
+    program: SourceProgram,
     sources: readonly ts.SourceFile[],
     entry: ts.SourceFile,
   ) => readonly ProvenDeclaration[];
@@ -1118,7 +1119,7 @@ export interface MultiTypedAST {
   /** What the names mean. It knows no proven type, so it is there before the program is analyzed for them. */
   readonly names: ts.TypeChecker;
   readonly checker: ts.TypeChecker;
-  readonly program: ts.Program;
+  readonly program: SourceProgram;
   diagnostics: ts.Diagnostic[];
   syntacticDiagnostics: readonly ts.Diagnostic[];
   /** (#8930) Where the source uses a fixed-width number type that cannot be given to it. */
@@ -1228,7 +1229,7 @@ export function analyzeMultiSource(
     compilerOptions.checkJs = true;
   }
 
-  const written = createProgram(rootNames, compilerOptions, compilerHost);
+  const written = sourceProgram(rootNames, compilerOptions, compilerHost);
 
   const syntacticDiagnostics = written.getSyntacticDiagnostics();
   // The program's files, not the root names: TypeScript leaves a `.js` root out without `allowJs` (#8717).

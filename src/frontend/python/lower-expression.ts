@@ -358,7 +358,7 @@ export function operated(
     const hasLong = isInteger(left) || isInteger(right);
     const hasFloat = left.type === "float" || right.type === "float";
     if (hasLong && hasFloat)
-      return operated(body, operator, floatOfInteger(body, left, at), floatOfInteger(body, right, at), at);
+      return operated(body, operator, floatOfInteger(body, left), floatOfInteger(body, right), at);
     const canGetLong = isBitOperator(operator)
       ? body.hasLongIntegers && canBeTooLong(operator, left, right)
       : !isCalculable(operator, left, right, body.hasLongIntegers);
@@ -591,7 +591,7 @@ function lowerAttributeCall(
     refuseKeywords(at);
     const args = at.args.map((arg) => {
       const value = lowerExpression(body, arg);
-      return value.type === OBJECT ? numberOfObject(body, value) : floatOfInteger(body, value, arg);
+      return value.type === OBJECT ? numberOfObject(body, value) : floatOfInteger(body, value);
     });
     return memberOf(library, callee, ({ functions }) => functions)(body, args, at);
   }

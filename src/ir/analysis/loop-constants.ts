@@ -41,9 +41,10 @@ export const READS_OBJECTS: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind
   "coerce.to_externref",
 ]);
 
-export function instructionsOf(loop: IrLoop): ReadonlySet<IrInstr> {
+/** `root` and all in it, from the outside in. */
+export function instructionsOf(root: IrInstr): ReadonlySet<IrInstr> {
   const inside = new Set<IrInstr>();
-  forEachInstrDeep(loop, (instr) => void inside.add(instr));
+  forEachInstrDeep(root, (instr) => void inside.add(instr));
   return inside;
 }
 

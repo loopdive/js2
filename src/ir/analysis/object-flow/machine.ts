@@ -30,7 +30,7 @@ export interface Machine {
   store(into: Known, key: Key, value: Known): void;
   /** The same for a property that the language itself creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void;
-  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known): void;
+  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void;
   ownKey(key: Key): Key;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
@@ -50,5 +50,5 @@ export interface Machine {
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
   readonly conversions: Pick<Conversions, "answersAs">;
-  readonly outside: Pick<Outside, "anything" | "changed" | "touch" | "handOutLoose">;
+  readonly outside: Pick<Outside, "anything" | "changed" | "has" | "touch" | "handOutLoose">;
 }
