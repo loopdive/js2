@@ -38,4 +38,5 @@ Not part of this issue: why the bundle needs that much.
 ## Result
 
 On main 95f5e2ddc, 4 cores, Node 25.9.0, the build finishes in 131 s and its
-process takes 6.3 GB at its peak.
+process takes 6.3 GB at its peak. `tests/issue-10159-website-build-memory.test.ts`
+checks the limit.
