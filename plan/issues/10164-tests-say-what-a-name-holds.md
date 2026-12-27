@@ -38,7 +38,8 @@ Measured on 2026-12-27 (main a1cd73b90, Node 25.9, `--target wasi -O`): ten sums
 - `src/ir/analysis/object-flow/conditions.ts`: what a condition says of a value, next to `decided`, which asks the
   opposite.
 - `Names.tested` puts the two together. It says nothing of names that unseen code can reach (`with`, `eval`, `arguments`,
-  the global object).
+  the global object), nor of a caught error, in which a `var` of the same name stores. A test does not count for a
+  variable that is declared behind it, because that is another one of the same name.
 - Not in this step: tests for null or truth, `Array.isArray`, `instanceof`, and properties (`typeof x.y`).
 - Quality: no second analysis, a read asks for a narrower value; no new parameter on the way.
 - Acceptance: every claim holds when the program runs (`checkClaims`), for each form and for programs made to mislead it.

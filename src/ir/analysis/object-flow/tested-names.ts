@@ -4,8 +4,9 @@
 // string for as long as nothing can store in it.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { leavesEarly } from "../../control-flow/jumps.js";
 import { isInside } from "../loop-shape.js";
-import { afterTest, inClause, jumpsAway } from "./conditions.js";
+import { afterTest, inClause } from "./conditions.js";
 import type { Known } from "./known.js";
 import { codeAround } from "./start-up.js";
 
@@ -57,7 +58,7 @@ function* exitsBefore(node: ts.Node): Generator<Tested> {
   const { statements } = parent;
   for (let index = statements.indexOf(node as ts.Statement) - 1; index >= 0; index--) {
     const exit = statements[index]!;
-    if (api.isIfStatement(exit) && !exit.elseStatement && jumpsAway(exit.thenStatement))
+    if (api.isIfStatement(exit) && !exit.elseStatement && leavesEarly(exit.thenStatement))
       yield tested(exit.expression, false, statements[index + 1]!, statements.at(-1));
   }
 }
@@ -80,13 +81,13 @@ const mentions = (code: ts.Node, name: string): boolean =>
  */
 export function testsOn(name: ts.Identifier, declaration: ts.Node, stores: readonly ts.Node[]): readonly Tested[] {
   const code = codeAround(name);
-  const isOwn = stores.length === 0 || [declaration, ...stores].every((each) => codeAround(each) === code);
-  const isBetween = (store: ts.Node, { condition, first, last }: Tested): boolean =>
-    isInside(store, condition) || (store.pos >= first.pos && store.pos < last.end);
-  if (!isOwn) return [];
-  return [...testsBefore(name)].filter(
-    (test) =>
-      mentions(test.condition, name.text) &&
-      (stores.length === 0 || (codeAround(test.first) === code && !stores.some((store) => isBetween(store, test)))),
-  );
+  if (stores.length > 0 && [declaration, ...stores].some((each) => codeAround(each) !== code)) return [];
+  const isKept = ({ condition, first, last }: Tested): boolean => {
+    const isBehind = (node: ts.Node): boolean => node.pos >= first.pos && node.pos < last.end;
+    // A variable that is declared behind the test hides the one that the test is about.
+    if (isBehind(declaration) || !mentions(condition, name.text)) return false;
+    const isBetween = (store: ts.Node): boolean => isBehind(store) || isInside(store, condition);
+    return stores.length === 0 || (codeAround(first) === code && !stores.some(isBetween));
+  };
+  return [...testsBefore(name)].filter(isKept);
 }

@@ -140,7 +140,8 @@ export class Names {
     const { valueDeclaration: declaration } = symbol;
     if (!declaration || !isBinding(declaration)) return [];
     const root = api.isBindingElement(declaration) ? api.walkUpBindingElementsAndPatterns(declaration) : declaration;
-    if (this.isAliased(root.parent)) return [];
+    // The checker takes `var e` in `catch (e)` for another variable, but it stores in this one.
+    if (this.isAliased(root.parent) || api.isCatchClause(root.parent)) return [];
     const stores = this.index.stores.get(symbol) ?? [];
     return testsOn(
       at,

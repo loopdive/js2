@@ -6,7 +6,7 @@ import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { ts as api } from "../../../ts-api.js";
-import { alwaysEndsIn } from "../../control-flow/jumps.js";
+import { leavesEarly } from "../../control-flow/jumps.js";
 import { isNullish, isPrimitive, keep, type Known, type Type } from "./known.js";
 
 const { SyntaxKind } = api;
@@ -90,26 +90,26 @@ export function afterTest(name: string, value: Known, condition: ts.Expression, 
     : value;
 }
 
-const isJump = (statement: ts.Statement): boolean =>
-  api.isReturnStatement(statement) || api.isThrowStatement(statement) || api.isBreakOrContinueStatement(statement);
+/** The text that a clause of `switch (typeof x)` compares with. */
+const tagOf = (clause: ts.CaseOrDefaultClause): string | undefined =>
+  api.isCaseClause(clause) && api.isStringLiteralLike(clause.expression) ? clause.expression.text : undefined;
 
-/** Whether nothing behind `statement` runs after it. */
-export const jumpsAway = (statement: ts.Statement | undefined): boolean =>
-  statement !== undefined && alwaysEndsIn(statement, isJump);
+/** The clauses up to `clause` from which control runs into it. */
+function clausesInto(clause: ts.CaseOrDefaultClause): readonly ts.CaseOrDefaultClause[] {
+  const { clauses } = clause.parent;
+  const last = clauses.indexOf(clause);
+  let first = last;
+  while (first > 0 && !clauses[first - 1]!.statements.some(leavesEarly)) first--;
+  return clauses.slice(first, last + 1);
+}
 
-/** The same in a clause of `switch (typeof name)`, which a clause above may run into. */
-export function inClause(name: string, value: Known, at: ts.CaseOrDefaultClause): Known {
-  const { parent: block } = at;
-  const operand = skipOuterExpressions(block.parent.expression);
+/** What the variable `name`, which is `value`, is in `clause`, where the `switch` is over its `typeof`. */
+export function inClause(name: string, value: Known, clause: ts.CaseOrDefaultClause): Known {
+  const operand = skipOuterExpressions(clause.parent.parent.expression);
   if (!api.isTypeOfExpression(operand) || !isName(skipOuterExpressions(operand.expression), name)) return value;
-  const tagOf = (each: ts.CaseOrDefaultClause): string | undefined =>
-    api.isCaseClause(each) && api.isStringLiteralLike(each.expression) ? each.expression.text : undefined;
-  const { clauses } = block;
-  const clause = clauses.indexOf(at);
-  let first = clause;
-  while (first > 0 && !jumpsAway(clauses[first - 1]!.statements.at(-1))) first--;
-  const tags = clauses.slice(first, clause + 1).map(tagOf);
+  const tags = clausesInto(clause).map(tagOf);
   if (tags.every((tag) => tag !== undefined)) return withTypeof(value, tags, false);
-  const others = clauses.map(tagOf).filter((tag) => tag !== undefined);
-  return first === clause && api.isDefaultClause(at) ? withTypeof(value, others, true) : value;
+  if (!api.isDefaultClause(clause) || tags.length > 1) return value;
+  const others = clause.parent.clauses.map(tagOf).filter((tag) => tag !== undefined);
+  return withTypeof(value, others, true);
 }

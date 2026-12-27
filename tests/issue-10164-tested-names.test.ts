@@ -64,9 +64,32 @@ const UNKNOWN: readonly (readonly [why: string, code: string])[] = [
     `if (typeof x !== "string") return; else other = 1; if (other === 1) x = other; see(x);`,
   ],
   ["a clause above runs on", `switch (typeof x) { case other: case "string": see(x); }`],
+  ["a caught error hides it", `if (typeof x === "string") try { throw other; } catch (x) { see(x); }`],
+  [
+    "a var stores in a caught error",
+    `try { throw x; } catch (x) { if (typeof x === "string") { var x = other; see(x); } }`,
+  ],
+  [
+    "a generator hands over in between",
+    `const all = (function* () { if (typeof x === "string") { yield; see(x); } })(); all.next(); x = other; all.next();`,
+  ],
   ["the test is about another variable", `{ let y = x; if (typeof y === "string") see(x); }`],
   ["the test is about one of the same name", `const f = (x) => typeof x === "string"; if (f("a")) see(x);`],
   ["a do loop tests after its code", `do { see(x); } while (typeof x === "string" && other === 2);`],
+];
+
+/** Programs that read another variable of the same name, which holds `other`. */
+const HIDDEN: [name: string, code: string][] = [
+  ["a constant hides the variable", `if (typeof x === "string") { const x = other; see(x); }`],
+  ["a pattern hides it", `if (typeof x === "string") { const { x } = { x: other }; see(x); }`],
+  ["a parameter hides it", `if (typeof x !== "string") return; [other].map((x) => see(x));`],
+  ["a parameter behind && hides it", `typeof x === "string" && ((x) => see(x))(other);`],
+  ["a clause's constant hides it", `switch (typeof x) { case "string": const x = other; see(x); }`],
+  ["a loop's variable hides it", `if (typeof x === "string") for (const x of [other]) see(x);`],
+  [
+    "a constant above in a switch hides it",
+    `switch (typeof x) { case "number": const x = other; case "string": see(x); }`,
+  ],
 ];
 const inFunction = (code: string) => `function test(x, other) { ${code} }`;
 
@@ -78,6 +101,11 @@ describe("#10164 what a test says about a name", () => {
 
   it.each(UNKNOWN)("says nothing where %s", async (_, code) => {
     expect(seen(inFunction(code))).toEqual(["any"]);
+    expect((await checkClaims(runs(inFunction(code)))).wrong).toEqual([]);
+  });
+
+  it.each(HIDDEN)("is not mistaken where %s", async (_, code) => {
+    expect(seen(inFunction(code))).toEqual(["number | string"]);
     expect((await checkClaims(runs(inFunction(code)))).wrong).toEqual([]);
   });
 
