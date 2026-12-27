@@ -2232,7 +2232,7 @@ export interface IrModule extends IrModuleDeclarations {
 // that let `while.loop`/`for.loop` body buffers go unwalked by DCE (#1922), so
 // the most ordinary loop shape silently demoted off the IR path. Consumers now
 // route their structural traversal through `forEachNestedBuffer`; what a kind
-// carries is one row of `IR_INSTR_FIELDS`, which the compiler checks for gaps.
+// carries is one row of `instruction-fields.ts`, which the compiler checks for gaps.
 // ---------------------------------------------------------------------------
 
 type FieldsOf<T> = { readonly [name: string]: T };

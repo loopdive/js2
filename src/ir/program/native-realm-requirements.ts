@@ -1296,8 +1296,11 @@ function globalObjectKeys(
   if (stored.length || readsUnstored || bindingKeys.length || makesRealms) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
   // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
-  if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
-    for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
+  // (#10175) So does code that reads the value of every key, for which every other built-in is stored.
+  const readsFunction = uses.some(
+    ({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey),
+  );
+  if (readsFunction || names.length === HELD_GLOBALS.size) for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
   if (!readsUnstored && !uses.some(({ feature }) => WALKS_GLOBAL_KEYS.has(feature)))
     return { declared: stored, builtins: names, live, unseeded };
   const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;

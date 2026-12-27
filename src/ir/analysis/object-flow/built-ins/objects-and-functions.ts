@@ -86,8 +86,12 @@ const lookupAccessor =
 const setPrototype =
   (result: (call: Call) => Known): Row =>
   (call) => {
-    for (const { prototypes } of call.in.machine.outside.changed(first(call), "__proto__"))
-      prototypes.add(argument(call.args, 1));
+    const { machine } = call.in;
+    const prototype = argument(call.args, 1);
+    for (const object of machine.outside.changed(first(call), "__proto__")) {
+      object.prototypes.add(prototype);
+      machine.keptIn(object, prototype);
+    }
     return result(call);
   };
 

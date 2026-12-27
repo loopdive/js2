@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * What an instruction does with each value it uses: the one table the ownership (#1587) and the escape analysis (#747)
- * ask. An instruction kind without a row lets go of its operands (`opaque`), so a new kind cannot make either analysis
- * claim too much. The buffers of a control-flow instruction are the caller's to walk.
+ * What an instruction does with each value it uses, for the ownership (#1587) and the escape analysis (#747). The
+ * buffers of a control-flow instruction are the caller's to walk.
  */
-import { isDescribed, rowOf, runsCode, valuesOf, type DescribedInstr } from "../core/instruction-fields.js";
-import { directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { rowOf, runsCode, valuesOf } from "../core/instruction-fields.js";
+import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
 import type { OperandFate } from "../core/operations/operation.js";
 
 export interface OperandUse {
@@ -21,75 +20,23 @@ function converted({ resultType }: IrInstr): OperandFate {
   return isNumber ? "read" : "carried";
 }
 
-function describedUses(instr: DescribedInstr): readonly OperandUse[] {
+const NO_USES: readonly OperandUse[] = [];
+const COMPARES_REFERENCES: ReadonlySet<IrBinop> = new Set(["i32.eq", "i32.ne"]);
+
+/** What `instr` does with the values it uses at its own level. */
+export function operandUses(instr: IrInstr): readonly OperandUse[] {
+  const isIdentity =
+    instr.kind === "binary"
+      ? COMPARES_REFERENCES.has(instr.op)
+      : instr.kind === "intrinsic" && instr.id === "js.value.strict_eq";
+  // Every other operator takes numbers and bits.
+  if (instr.kind === "binary" && !isIdentity) return NO_USES;
   const uses: OperandUse[] = [];
   const row = rowOf(instr.kind);
   const isAnyCode = runsCode(instr, row);
   for (const { name, fate: usual } of row.operands) {
-    const fate = isAnyCode ? "opaque" : usual === "converted" ? converted(instr) : usual;
-    for (const value of valuesOf(instr, name)) uses.push({ value, fate });
+    const own = isIdentity ? "identity" : usual === "converted" ? converted(instr) : usual;
+    for (const value of valuesOf(instr, name)) uses.push({ value, fate: isAnyCode ? "opaque" : own });
   }
   return uses;
-}
-
-/** What `instr` does with the values it uses at its own level. */
-export function operandUses(instr: IrInstr): readonly OperandUse[] {
-  if (isDescribed(instr)) return describedUses(instr);
-  const all = (fate: OperandFate): OperandUse[] => directUses(instr).map((value) => ({ value, fate }));
-  switch (instr.kind) {
-    case "object.get":
-    case "fnctor.get":
-    case "class.get":
-    case "class.instanceof":
-    case "refcell.get":
-    case "closure.cap":
-    case "if.stmt":
-    case "switch":
-    case "while.loop":
-    case "for.loop":
-      return all("read");
-    case "binary":
-      // Every other operator takes numbers and bits.
-      return instr.op === "i32.eq" || instr.op === "i32.ne" ? all("identity") : [];
-    case "intrinsic":
-      if (instr.id === "js.value.strict_eq") return all("identity");
-      return all(converted(instr));
-    case "unary":
-      return all(converted(instr));
-    case "select":
-      return [
-        { value: instr.condition, fate: "read" },
-        { value: instr.whenTrue, fate: "carried" },
-        { value: instr.whenFalse, fate: "carried" },
-      ];
-    case "if":
-      return [
-        { value: instr.cond, fate: "read" },
-        { value: instr.thenValue, fate: "carried" },
-        { value: instr.elseValue, fate: "carried" },
-      ];
-    case "slot.write": // the slot carries it to its reads
-      return all("carried");
-    case "object.set":
-    case "class.set":
-      return [
-        { value: instr.value, fate: "write" },
-        { value: instr.newValue, fate: "stored" },
-      ];
-    case "refcell.set":
-      return [
-        { value: instr.cell, fate: "write" },
-        { value: instr.value, fate: "stored" },
-      ];
-    case "object.new":
-    case "refcell.new":
-      return all("stored");
-    case "closure.new":
-      return all("captured");
-    case "early.return":
-    case "async.return":
-      return all("returned");
-    default:
-      return all("opaque");
-  }
 }

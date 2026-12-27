@@ -27,11 +27,11 @@ export class ConstantObjects {
   /** Arrays of numbers that are too long for their elements to be in the code: they hold zeros so far. */
   readonly unfilled = new Set<number>();
   readonly #heap: StartedHeap;
-  readonly #program: readonly GlobalDef[];
+  readonly #program: readonly GlobalDef<unknown>[];
   readonly #types: ObjectTypes;
   readonly #references = new Map<number, Reference>();
 
-  constructor(heap: StartedHeap, program: readonly GlobalDef[], types: ObjectTypes) {
+  constructor(heap: StartedHeap, program: readonly GlobalDef<unknown>[], types: ObjectTypes) {
     this.#heap = heap;
     this.#program = program;
     this.#types = types;

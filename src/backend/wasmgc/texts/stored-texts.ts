@@ -10,10 +10,12 @@
 
 import { call, get, I32, op, when } from "../../../wasm/model/instruction-builders.js";
 import { rewriteInstructions, withBody } from "../../../wasm/model/instruction-walk.js";
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef, ProgramTextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { gcInstruction } from "../../../wasm/physical/neutral-to-gc.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { importCount, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { ModuleAdditions } from "../module-additions.js";
@@ -24,7 +26,7 @@ import { type KeepsText, type LiteralText, literalTexts } from "./literal-texts.
 import { decodeText, readText, storedTextType, type StringForm, TEXT_BYTES, unreadText } from "./text-reader.js";
 import { storeTexts, type TextStore } from "./text-store.js";
 
-type ProgramModule = PhysicalModuleStorage & { readonly programTexts?: ProgramTextSlots };
+type ProgramModule = PhysicalModuleStorage<LoweredInstr> & { readonly programTexts?: ProgramTextSlots };
 
 /** `started`: whether the program's top-level code ran already, and put together the strings it needed. */
 export function withStoredTexts<M extends ProgramModule>(module: M, started: boolean): M {
@@ -46,7 +48,8 @@ function sourceTextKeepers(module: ProgramModule): KeepsText {
   if (keeper === undefined) return () => false;
   const target = physicalFunctionIndex(module, keeper);
   return (body, at) => {
-    const next = body[at + 1]?.op === "extern.convert_any" ? body[at + 2] : body[at + 1];
+    const op = body[at + 1]?.op;
+    const next = body[op === "value.from_object" || op === "extern.convert_any" ? at + 2 : at + 1];
     return next?.op === "call" && physicalFunctionIndex(module, next.funcIdx) === target;
   };
 }
@@ -102,13 +105,13 @@ class StoredTexts<M extends ProgramModule> {
         return [physicalFunctionIndex(module, make), this.#added.free.global + index];
       }),
     );
-    const textOf = (instr: Instr): number | undefined => {
+    const textOf = (instr: LoweredInstr): number | undefined => {
       if (instr.op === "global.get" && literals.has(instr.index)) return instr.index;
       return instr.op === "call" ? makers.get(physicalFunctionIndex(module, instr.funcIdx)) : undefined;
     };
     const rewritten = this.#code(textOf, keepsText);
     const imported = importCount(module, "func");
-    const functions = module.functions.map((fn, index): WasmFunction => {
+    const functions = module.functions.map((fn, index): WasmFunction<LoweredInstr> => {
       const text = makers.get(imported + index);
       return text === undefined
         ? withBody(fn, rewritten(fn.body))
@@ -135,7 +138,10 @@ class StoredTexts<M extends ProgramModule> {
   }
 
   /** Rewrites code: `textOf` answers the global of the text that an instruction pushes. */
-  #code(textOf: (instr: Instr) => number | undefined, keepsText: KeepsText): (body: Instr[]) => Instr[] {
+  #code(
+    textOf: (instr: LoweredInstr) => number | undefined,
+    keepsText: KeepsText,
+  ): (body: LoweredInstr[]) => LoweredInstr[] {
     const kept = this.#keptSourceText();
     return rewriteInstructions((body, at) => {
       const instr = body[at]!;
@@ -147,13 +153,14 @@ class StoredTexts<M extends ProgramModule> {
   }
 
   /** The type of the value, where an instruction reads what a function keeps as its source text. */
-  #keptSourceText(): (instr: Instr) => ValType | undefined {
+  #keptSourceText(): (instr: LoweredInstr) => ValType | undefined {
     const { entries } = indexPhysicalTypes(this.#module.types);
     return (instr) => {
-      if (instr.op !== "struct.get") return undefined;
-      const definition = entries[instr.typeIdx]?.definition;
+      if (instr.op !== "record.get" && instr.op !== "struct.get") return undefined;
+      const read = gcInstruction(instr) as Extract<Instr, { op: "struct.get" }>;
+      const definition = entries[read.typeIdx]?.definition;
       const type = definition?.kind === "sub" ? definition.type : definition;
-      const field = type?.kind === "struct" ? type.fields[instr.fieldIdx] : undefined;
+      const field = type?.kind === "struct" ? type.fields[read.fieldIdx] : undefined;
       return field?.name === SOURCE_TEXT_SLOT.name ? field.type : undefined;
     };
   }
