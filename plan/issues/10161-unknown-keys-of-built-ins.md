@@ -47,8 +47,12 @@ Acceptance:
    Node does, and 48 whose calls Node confirms.
 2. The speed guard's programs keep their speed.
 
-**Not in programs that JavaScript code calls** (2026-12-27, found after merging main, by the tests of #9864): the value bridge
-reads keys of anything and calls what it finds. Followed through the stand-ins, a function of four lines took over 2,000,000 steps, where
-the analysis gives up, instead of 2,545. There such a key still gives an unknown value (`BuiltIns.#isBridged`); 2,619 steps. Steps on main and
-with the whole stack: Acorn 1,287,916 and 931,484, marked 320,665 and 263,540, `hono/utils/url` 31,393 and 21,605, React 16,412 and 14,595.
-Without the bridge, marked takes 325,460 and 326,705.
+**Given up where it takes too many steps** (2026-12-27, found after merging main, by the tests of #9864 and #10215). In Lodash,
+marked and every program that JavaScript code calls, whose value bridge reads keys of anything and calls what it finds, the calls
+through all functions of the language had no end within 2,000,000 steps, where the analysis gives up. Now an analysis that follows
+such a key has 100,000 steps left (`CallLimit`). When they run out, it starts again, and such a key gives an unknown value. The
+same holds for `constructor` under a key of any object (#10051), which stopped Lodash. In addition, a call of all functions runs once per round:
+EarleyBoyer takes 3,952 steps, with the same binary.
+
+Steps in all, on main and with the whole stack: Lodash 267,067 and 399,329, marked 46,680 and 161,381, React 16,412 and 14,597.
+The attempt that ends early is included.

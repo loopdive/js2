@@ -8,6 +8,7 @@ import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
+import { CallLimit } from "./call-limit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
@@ -92,7 +93,8 @@ type IsUseful = (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean;
 /**
  * The same, or undefined as soon as `IsUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
  * long before the end that nothing it wants will come of it. It is asked after each round; what only an export reaches
- * has run after those from outside. `start` gives it for each analysis: there can be two (#10182).
+ * has run after those from outside. `start` gives it for each analysis: there can be several
+ * (#10182, #10161).
  */
 export function knownTypesWhile(
   start: () => IsUseful,
@@ -101,18 +103,37 @@ export function knownTypesWhile(
   assumptions: Assumptions = {},
 ): KnownTypes | undefined {
   const { isScript = !api.isExternalModule(source), modules = onlyModule(source), audit } = assumptions;
-  const run = (goesOn: IsUseful, runsDynamicCode: boolean): KnownTypes | undefined =>
-    knownTypesOf(goesOn, source, checker, { ...assumptions, isScript, modules, runsDynamicCode });
+  const { mostCalls = Number.POSITIVE_INFINITY } = assumptions;
+  const run = (goesOn: () => IsUseful, runsDynamicCode: boolean, followsKeys = true): KnownTypes | undefined => {
+    const limit = new CallLimit(mostCalls, followsKeys);
+    const found = knownTypesOf(goesOn(), source, checker, {
+      ...assumptions,
+      isScript,
+      modules,
+      runsDynamicCode,
+      limit,
+    });
+    return limit.endedByKeys ? run(goesOn, runsDynamicCode, false) : found;
+  };
   const dynamic = audit ? undefined : functionsWithDynamicCode(modules.sources, isScript);
-  if (!dynamic) return run(start(), true);
-  const isUseful = start();
+  if (!dynamic) return run(start, true);
   let doesRun = false;
   // (#10182) The first analysis leaves such code out, and goes on until it turns out to run.
-  const found = run((flow, hasRunFromOutside) => {
-    doesRun = dynamic.some((fn) => flow.functions.isEverReached(fn));
-    return !doesRun && isUseful(flow, hasRunFromOutside);
-  }, false);
-  return doesRun ? run(start(), true) : found;
+  const untilItRuns = (): IsUseful => {
+    const isUseful = start();
+    return (flow, hasRunFromOutside) => {
+      doesRun = dynamic.some((fn) => flow.functions.isEverReached(fn));
+      return !doesRun && isUseful(flow, hasRunFromOutside);
+    };
+  };
+  const found = run(untilItRuns, false);
+  return doesRun ? run(start, true) : found;
+}
+
+/** What differs between the analyses of one program. */
+interface Attempt {
+  readonly runsDynamicCode: boolean;
+  readonly limit: CallLimit;
 }
 
 function knownTypesOf(
@@ -128,9 +149,9 @@ function knownTypesOf(
     guardsKeys = false,
     suppliedGlobals = [],
     audit,
-    mostCalls = Number.POSITIVE_INFINITY,
+    limit,
     work,
-  }: Assumptions & Required<Pick<Assumptions, "isScript" | "modules">> & { readonly runsDynamicCode: boolean },
+  }: Assumptions & Required<Pick<Assumptions, "isScript" | "modules">> & Attempt,
 ): KnownTypes | undefined {
   const index = indexSources(source, checker, isScript, modules, { isAudit: audit !== undefined, runsDynamicCode });
   const refine = (node: ts.Node, value: Known): Known => {
@@ -149,10 +170,10 @@ function knownTypesOf(
     (flow) => new Names(flow, checker, index, refine, isCompiled, new Set(suppliedGlobals)),
     isScript,
     guardsKeys,
+    limit,
     audit,
   );
   const { flow, names } = evaluation;
-  flow.callsLeft = mostCalls;
   flow.work = work;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
@@ -164,7 +185,7 @@ function knownTypesOf(
       flow.growth.round++;
       if (audit) flow.outside.gatherShared();
       evaluation.round(functions, audit !== undefined || (isFull && isFirst));
-      if (flow.callsLeft <= 0 || !isUseful(flow, hasRunFromOutside)) return false;
+      if (limit.left <= 0 || !isUseful(flow, hasRunFromOutside)) return false;
     }
     return true;
   };
@@ -194,7 +215,7 @@ function knownTypesOf(
     if (!settle(isFull)) return undefined;
     if (isFull && before === flow.growth.count) break;
     isFull = runFromOutside();
-    if (flow.callsLeft <= 0) return undefined;
+    if (limit.left <= 0) return undefined;
     if (isFull && audit && evaluation.tested.hasAll) break;
     evaluation.tested.hasAll ||= isFull;
   }

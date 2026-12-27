@@ -7,6 +7,7 @@ import type { Clock } from "./clock.js";
 import type { Conversions } from "./conversions.js";
 import type { Known } from "./known.js";
 import type { Growth } from "./facts.js";
+import type { CallLimit } from "./call-limit.js";
 import type { LeadingKey } from "./keys.js";
 import type { AbstractObject, Accessor, Arguments, Cell, Key, Shape } from "./objects.js";
 import type { Outside } from "./outside.js";
@@ -52,6 +53,7 @@ export interface Machine {
   /** Every built-in that puts a value into an object in another way than `store` and `define` tells so. */
   keptIn(object: AbstractObject, value: Known): void;
   readonly audit?: Audit;
+  readonly limit: CallLimit;
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
   readonly conversions: Pick<Conversions, "addOperands" | "answersAs">;

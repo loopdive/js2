@@ -8,6 +8,7 @@ import { isStrictContext } from "../../../shared/is-strict-function.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
+import type { CallLimit } from "./call-limit.js";
 import type { Machine } from "./machine.js";
 import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
@@ -104,8 +105,6 @@ export class ProgramFlow implements Machine {
   readonly thrown = new Cell(this.growth);
   /** (#9383) What the language itself reads properties of, or gives some: no expression of the program shows that. */
   readonly takenApart = new Cell(this.growth);
-  /** How many calls it still follows; at none it gives up, and what it knows is not all there is. */
-  callsLeft = Number.POSITIVE_INFINITY;
   /** (#9974) Counts for a report. */
   work?: AnalysisWork;
   readonly conversions = new Conversions(this);
@@ -127,6 +126,7 @@ export class ProgramFlow implements Machine {
     keysAt: BuiltIns["keysAt"],
     refine: (node: ts.Node, value: Known) => Known,
     private readonly isScript: boolean,
+    readonly limit: CallLimit,
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
@@ -432,8 +432,8 @@ export class ProgramFlow implements Machine {
 
   /** `selfOutside`: what a function gets for `this` that the file does not create. */
   call(callee: Known, self: Known, args: Arguments, at: ts.Node, selfOutside = self): Known {
-    if (this.callsLeft <= 0) return NONE;
-    this.callsLeft -= callee.types.size;
+    if (this.limit.left <= 0) return NONE;
+    this.limit.left -= callee.types.size;
     this.work?.callsFrom(at, callee);
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
@@ -446,7 +446,7 @@ export class ProgramFlow implements Machine {
   }
 
   #runAccessor(accessor: Known, self: Known, args: Arguments, at: ts.Node): Known {
-    if (this.callsLeft > 0) this.work?.runs(accessor, at);
+    if (this.limit.left > 0) this.work?.runs(accessor, at);
     return this.call(accessor, self, args, at);
   }
 

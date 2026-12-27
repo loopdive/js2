@@ -3,7 +3,6 @@
 // (#8869) The objects and functions of the language. Which properties they have is in `engine-properties.ts`, what
 // their functions do in the tables of `built-ins/`.
 import type ts from "typescript";
-import { isValueBridgeFile } from "../../../shared/contracts/value-bridge-abi.js";
 import { ts as api } from "../../../ts-api.js";
 import {
   ARRAY,
@@ -144,11 +143,6 @@ export class BuiltIns {
       Object.entries(table),
     ),
   );
-  /**
-   * (#10161) Whether JavaScript code calls the program. The bridge reads keys of anything and calls what it finds, and to
-   * follow that through all functions of the language takes too many steps: they count as unknown there.
-   */
-  readonly #isBridged: boolean;
   /** (#9765) The buffers that views are made on. */
   readonly buffers: Cell;
   /** What a method finds in a typed array whose buffer another function has shortened: undefined, where one can. */
@@ -160,7 +154,6 @@ export class BuiltIns {
     /** The keys that an argument of a call spells. */
     readonly keysAt: (at: ts.Node | undefined, index: number, value: Known) => readonly Key[],
   ) {
-    this.#isBridged = isValueBridgeFile(source.fileName);
     this.runs = new Runs(machine);
     this.buffers = machine.cell();
     this.missing = machine.cell();
@@ -356,11 +349,12 @@ export class BuiltIns {
         if (key === NUMBERED) return this.#numberedProperty(path);
         const { audit } = this.machine;
         if (audit && !audit.canLeadAway(ANY)) return undefined;
-        if (path !== "Object.prototype" && this.#isBridged)
-          return open("built-in property under a key that is not spelled", this.source);
-        if (audit || path !== "Object.prototype") return this.anyProperty(path);
         // Nearly every value has these: an unknown key is taken to mean none of them, (#10051) but for the one that leads on.
-        return this.machine.isGiven("constructor") ? this.#property(path, "constructor") : undefined;
+        const isCommon = !audit && path === "Object.prototype";
+        if (isCommon && !this.machine.isGiven("constructor")) return undefined;
+        if (!audit && !this.machine.limit.followKey())
+          return open("built-in property under a key that is not spelled", this.source);
+        return isCommon ? this.#property(path, "constructor") : this.anyProperty(path);
       },
     });
   }

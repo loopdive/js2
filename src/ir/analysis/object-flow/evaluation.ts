@@ -48,6 +48,7 @@ import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import { type Audit, isGlobalObjectName } from "./audit.js";
+import type { CallLimit } from "./call-limit.js";
 import type { Names } from "./names.js";
 import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
@@ -102,11 +103,12 @@ export class Evaluation {
     private readonly isScript: boolean,
     /** A key counts as known only where the source spells it. */
     readonly guardsKeys: boolean,
+    limit: CallLimit,
     audit?: Audit,
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
-    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, audit);
+    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, limit, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
