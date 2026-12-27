@@ -111,21 +111,23 @@ export class FunctionTable {
     return this.#intervals.get(this.#types.range(type).first) ?? { first: 0, count: 0 };
   }
 
-  /** The table and its content. Without a function value there is still slot 0: a call through null needs it. */
-  resources(): Pick<PhysicalModuleStorage, "tables" | "elements" | "declaredFuncRefs"> {
+  /** The table and its content; `positionOf` tells where a function is in the module. Without a function value there is still slot 0: a call through null needs it. */
+  resources(
+    positionOf: (index: number) => number,
+  ): Pick<PhysicalModuleStorage, "tables" | "elements" | "declaredFuncRefs"> {
     return {
       tables: [{ elementType: "funcref", min: this.#size }],
-      elements: this.#segments(),
+      elements: this.#segments(positionOf),
       // Only `ref.func` needs a declaration.
       declaredFuncRefs: [],
     };
   }
-  #segments(): PhysicalModuleStorage["elements"] {
+  #segments(positionOf: (index: number) => number): PhysicalModuleStorage["elements"] {
     const segments: { tableIdx: number; offset: Instr[]; funcIndices: number[] }[] = [];
     this.#functions.forEach((index, slot) => {
       if (index === undefined) return;
       if (this.#functions[slot - 1] === undefined) segments.push({ tableIdx: 0, offset: [i32(slot)], funcIndices: [] });
-      segments.at(-1)!.funcIndices.push(index);
+      segments.at(-1)!.funcIndices.push(positionOf(index));
     });
     return segments;
   }

@@ -100,7 +100,7 @@ export class Collector {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #allocator: BumpAllocator;
-  readonly #roots: readonly Variable[];
+  readonly #roots: readonly ModuleVariable[];
   readonly #blocks: TypeSwitch;
   readonly #static: Pick<StaticImage, "start" | "end">;
   readonly #caches: WeakRecords;
@@ -120,9 +120,7 @@ export class Collector {
     this.#types = types;
     this.#layouts = layouts;
     this.#allocator = allocator;
-    this.#roots = globals
-      .filter(({ type }) => types.isReference(type))
-      .map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
+    this.#roots = globals.filter(({ type }) => types.isReference(type));
     this.#blocks = new TypeSwitch(types);
     this.#static = image;
     this.#caches = caches;
@@ -280,12 +278,14 @@ export class Collector {
   /** `[from] -> [i32]`: the globals move. Answers zero without room for the copies; then everything stays where it is. */
   #begin(): number {
     const { top } = this.#allocator;
+    const roots = (): Variable[] =>
+      this.#roots.map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
     return this.#sink.helper("__collect", [I32], [I32], [], () => [
       ...this.#testStack(),
       ...[get(0), this.#write("from"), top, get(0), op("i32.sub"), this.#write("shift")],
       // The copies take no more than what they are copied from.
       ...[...this.#allocator.reserve([this.#read("shift")]), op("i32.eqz"), when([i32(0), op("return")])],
-      ...[...this.#moveVariables(this.#roots), i32(1)],
+      ...[...this.#moveVariables(roots()), i32(1)],
     ]);
   }
   /** `[] -> []`: stops the program where the stack has no room for the collector. */

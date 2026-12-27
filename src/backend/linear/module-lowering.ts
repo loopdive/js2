@@ -5,7 +5,7 @@
 // the ones the backend adds follow behind them.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
-import type { FuncTypeDef, MemoryDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
+import type { FuncTypeDef, GlobalDef, MemoryDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
 import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import { HELPERS_MEMORY } from "../../shared/contracts/loop-helpers-abi.js";
 import { constant } from "../../wasm/model/constants.js";
@@ -140,9 +140,18 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
   readonly #helpers = new Map<string, number>();
+  readonly #library: LibraryPart;
+  /** The program's own globals, until the library's part of the module is complete. */
+  readonly #ownGlobals: GlobalDef[] = [];
+  /** What the backend added to the library's part, which lies in front of the program's own entries. */
+  #behindLibrary = { functions: 0, globals: 0 };
+  /** Writes the helpers that library code asks for: their code may name entries of the program, which have no place yet. */
+  #waiting: (() => void)[] | undefined;
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>, nested: boolean, reserved: number, library = NO_LIBRARY) {
     this.#program = program;
+    this.#library = library;
+    this.#waiting = library.functions ? [] : undefined;
     const closed = hasNumericInterface(program);
     this.types = new DeclaredTypes(program.types, closed, library.types);
     this.layouts = new Layouts(this.types);
@@ -150,6 +159,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.tests = new TypeTests(this.types, this.functions);
     this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
     this.#globals = this.#lowerGlobals();
+    if (!this.#waiting) this.#output.globals.push(...this.#ownGlobals);
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);
     const free = new FreeRecords(this, this.types, program.functions);
@@ -186,7 +196,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
         desc.kind === "func" ? [physicalFunctionIndex(this.#program, desc.index)] : [],
       ),
     );
-    const lowered = this.#program.functions.map((fn, index) => {
+    const lowerAt = (fn: WasmFunction<NeutralInstr>, index: number): WasmFunction => {
       const signature = this.types.signature(fn.typeIdx);
       const { locals, body } = lowerFunction(this, {
         signature,
@@ -197,18 +207,26 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       });
       const { exported: isExported, runsLoopPasses } = fn;
       return { ...this.#function(fn.name, signature, locals, body), exported: isExported, runsLoopPasses };
-    });
+    };
+    const lowered = this.#program.functions.slice(0, this.#library.functions).map((fn, index) => lowerAt(fn, index));
+    this.#completeLibraryPart();
+    lowered.push(...this.#added.slice(0, this.#behindLibrary.functions));
+    for (let index = this.#library.functions; index < this.#program.functions.length; index++)
+      lowered.push(lowerAt(this.#program.functions[index]!, index));
     if (this.#program.memories.length && this.#allocator.used)
       throw new Error("linear backend: a program that addresses memory itself cannot make objects");
+    const { startFuncIdx } = this.#program;
     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
-    const all = () => ({ types: this.#output.types, functions: [...lowered, ...this.#added] });
+    const functions = () => [...lowered, ...this.#added.slice(this.#behindLibrary.functions)];
+    const all = () => ({ types: this.#output.types, functions: functions() });
     const shares = handOutPasses(lowered, all, this);
     const memory: MemoryDef = { min: pagesOf(this.#image.end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
     if (shares.length) exports.push({ name: HELPERS_MEMORY, desc: { kind: "memory", index: 0 } });
     return {
       ...this.#output,
-      ...this.functions.resources(),
-      functions: [...lowered, ...this.#added],
+      ...this.functions.resources((index) => this.#position(index)),
+      functions: functions(),
+      ...(startFuncIdx !== undefined && { startFuncIdx: this.callee(startFuncIdx).index }),
       ...(shares.length && { loopHelpers: helperModule(all(), shares, this, memory) }),
       tags: this.#program.tags.map((tag) => ({ ...tag, typeIdx: this.signature(this.types.signature(tag.typeIdx)) })),
       exports,
@@ -236,8 +254,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   /** What the host gets: a function that allocates gives its memory back. */
   #exported({ name, desc }: WasmExport): WasmExport["desc"] {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
-    if (desc.kind !== "func" || !this.#allocator.used) return desc;
-    return { ...desc, index: this.#host.entry(name, this.callee(desc.index)) };
+    if (desc.kind !== "func") return desc;
+    const callee = this.callee(desc.index);
+    return { ...desc, index: this.#allocator.used ? this.#host.entry(name, callee) : callee.index };
   }
 
   #function(name: string, signature: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): WasmFunction {
@@ -247,11 +266,26 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   helper(name: string, params: ValType[], results: ValType[], locals: ValType[], body: () => Instr[]): number {
     let index = this.#helpers.get(name);
     if (index === undefined) {
-      const fn = this.#function(name, { kind: "func", params, results }, locals, body());
-      index = this.#program.functions.length + this.#added.push(fn) - 1;
+      const fn = this.#function(name, { kind: "func", params, results }, locals, this.#waiting ? [] : body());
+      this.#waiting?.push(() => (fn.body = body()));
+      index = (this.#waiting ? this.#library.functions : this.#program.functions.length) + this.#added.push(fn) - 1;
       this.#helpers.set(name, index);
     }
     return index;
+  }
+  /** Nothing is added to the library's part any more, so the program's own entries have their places from here on. */
+  #completeLibraryPart(): void {
+    const waiting = this.#waiting;
+    if (!waiting) return;
+    this.#waiting = undefined;
+    const { globals } = this.#output;
+    this.#behindLibrary = { functions: this.#added.length, globals: globals.length - this.#library.globals };
+    globals.push(...this.#ownGlobals);
+    for (const write of waiting) write();
+  }
+  /** Where the function at `index` of the program is in the module. */
+  #position(index: number): number {
+    return index < this.#library.functions ? index : index + this.#behindLibrary.functions;
   }
   addGlobal(global: PhysicalModuleStorage["globals"][number]): number {
     return this.#output.globals.push(global) - 1;
@@ -267,7 +301,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
 
   callee(handle: number): { index: number; signature: FuncTypeDef } {
     const index = physicalFunctionIndex(this.#program, handle);
-    return { index, signature: this.types.signature(this.#program.functions[index]!.typeIdx) };
+    return { index: this.#position(index), signature: this.types.signature(this.#program.functions[index]!.typeIdx) };
   }
   payload(tag: number): readonly ValType[] {
     return this.types.signature(this.#program.tags[tag]!.typeIdx).params;
@@ -276,14 +310,27 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     return this.#globals[index]!;
   }
   #lowerGlobals(): LoweredGlobal[] {
-    return this.#program.globals.map(({ name, type, mutable, init }) => {
+    return this.#program.globals.map(({ name, type, mutable, init }, position) => {
       const initial = this.#image.global(init, type);
       const value = constant(initial);
       // Fields may change, but an immutable binding still names the same allocation.
       const known =
         !mutable && initial.sourceType.kind === "ref" ? { type: initial.sourceType.typeIdx, nonNull: true } : undefined;
-      const index = this.addGlobal({ name, type: this.types.carrier(type), mutable, init: [value] });
-      return { type, index, mutable, known, read: mutable ? readGlobal(index) : value };
+      const ofLibrary = position < this.#library.globals;
+      const definition = { name, type: this.types.carrier(type), mutable, init: [value] };
+      (ofLibrary ? this.#output.globals : this.#ownGlobals).push(definition);
+      const place = (): number => (ofLibrary ? position : position + this.#behindLibrary.globals);
+      return {
+        type,
+        mutable,
+        known,
+        get index() {
+          return place();
+        },
+        get read() {
+          return mutable ? readGlobal(place()) : value;
+        },
+      };
     });
   }
 }
