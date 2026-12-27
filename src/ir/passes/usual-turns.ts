@@ -17,9 +17,7 @@ import { CopyBudget, LabelRanges, LoopCopy, type CopyLabels } from "../analysis/
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import { hasRareArm, usualArm, usualTurnsIn, type UsualTurns } from "../analysis/usual-turns.js";
 import {
-  flatMapArray,
-  mapNestedBuffers,
-  mapArray,
+  forEachNestedBuffer,
   type IrFunction,
   type IrInstr,
   type IrInstrIf,
@@ -29,28 +27,36 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { NOTHING, labeledBlock, leave, readSlot, statementIf, writeSlot } from "../core/statements.js";
-import { NewValues } from "./new-values.js";
+import { changeFunction, insertInFront } from "../packed/edits.js";
+import { onPacked } from "../packed/reading.js";
+import { type NewValues, PackedNewValues } from "./new-values.js";
 
 export function separateUsualTurns(fn: IrFunction): IrFunction {
   const turnsOf = usualTurnsIn(fn);
   if (!turnsOf) return fn;
-  const added = new NewValues(fn.valueCount);
   const slots = [...(fn.slots ?? [])];
   const labels = new LabelRanges(fn);
   const budget = new CopyBudget();
-  const withCopy = (loop: IrLoop): readonly IrInstr[] | undefined => {
-    const turns = budget.allows(loop) ? turnsOf(loop) : undefined;
-    if (!turns) return undefined;
-    budget.spend(loop);
-    return [...new TurnCopy(turns, loop, added, slots, labels.next()).instrs(), loop];
-  };
-  const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) => (isIrLoop(instr) && withCopy(instr)) || mapNestedBuffers(instr, rewrite));
-  const blocks = mapArray(fn.blocks, (block) => {
-    const instrs = rewrite(block.instrs);
-    return instrs === block.instrs ? block : { ...block, instrs };
+  return onPacked(fn, (packed) => {
+    const added = new PackedNewValues(packed);
+    const copies = new Map<IrInstr, readonly IrInstr[]>();
+    const isCopied = (loop: IrLoop): boolean => {
+      const turns = budget.allows(loop) ? turnsOf(loop) : undefined;
+      if (!turns) return false;
+      budget.spend(loop);
+      copies.set(loop, new TurnCopy(turns, loop, added, slots, labels.next()).instrs());
+      return true;
+    };
+    /** Outer loops first: what is inside of one that has a copy stays as it is. */
+    const visit = (buffer: readonly IrInstr[]): void => {
+      for (const instr of buffer) if (!isIrLoop(instr) || !isCopied(instr)) forEachNestedBuffer(instr, visit);
+    };
+    for (const { instrs } of fn.blocks) visit(instrs);
+    if (copies.size === 0) return false;
+    insertInFront(packed, copies);
+    changeFunction(packed, { slots });
+    return true;
   });
-  return blocks === fn.blocks ? fn : { ...fn, blocks, slots, valueCount: added.valueCount };
 }
 
 class TurnCopy extends LoopCopy {

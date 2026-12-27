@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { CompiledLibrary } from "../compiler/program-library.js";
+import type { ts } from "../ts-api.js";
 import type { ProvidedModule } from "./provided-modules.js";
 
 /** Node's modules that a program can import, by the names their import has without `node:`. */
@@ -53,10 +54,15 @@ export function shippedModule(specifier: string, hasSystem: boolean): string | u
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
 
+/** ESM vm imports need the importing Script texts, so vm cannot be a Node image or CommonJS loader module. */
+export const importsVm = (specifier: string): boolean => specifier === "vm" || specifier === "node:vm";
+
 const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
 
 /** The environment of the program that imports. */
 export interface NodeImportOptions {
+  /** A request that cannot be represented, with the original importer's source location. */
+  readonly unsupported?: (what: string, at: ts.Node) => void;
   /** Whether the program is made for Node, so that it has Node's globals as a command has. */
   readonly isForNode?: boolean;
   /**
@@ -81,4 +87,6 @@ export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean 
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) => [...text.matchAll(MODULE_NAME)].some(([, name]) => SHIPPED_MODULES.has(name!)));
+  Object.values(files).some((text) =>
+    [...text.matchAll(MODULE_NAME)].some(([, name]) => importsVm(name!) || SHIPPED_MODULES.has(name!)),
+  );

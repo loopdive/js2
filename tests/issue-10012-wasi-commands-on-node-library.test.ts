@@ -2,7 +2,7 @@
 /** (#10012) A development build puts a WASI command that needs Node's own library on a compiled one, too. */
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { NODE_COMMAND_LIBRARY } from "../src/compiler/node-image.js";
+import { NODE_COMMAND_LIBRARY, NODE_IMAGE } from "../src/compiler/node-image.js";
 import { nodeCommandImageText } from "../src/compiler/node-image-text.js";
 import { type CompiledLibrary, decodeLibrary, encodeLibrary } from "../src/compiler/program-library.js";
 import { type CompileOptions, compile, compileMulti } from "../src/index.js";
@@ -19,7 +19,7 @@ const checksItself = preparedValidationEnabled();
 const LIBRARY = nodeCommandImageText(new Map([...wholeModules(["path"]), ["process", new Set<string>()]]));
 let compiled: Uint8Array;
 beforeAll(async () => {
-  compiled = await storedLibrary(LIBRARY, "mjs", "command");
+  compiled = await storedLibrary(LIBRARY, "mjs", { isForCommands: true, holds: NODE_IMAGE.holds });
 }, 600_000);
 
 describe("a WASI command that needs Node's own library", { timeout: 240_000 }, () => {
@@ -131,7 +131,7 @@ describe("a WASI command that needs Node's own library", { timeout: 240_000 }, (
     });
   });
 
-  it("is not on it where a test may put a clock in place of `Date`", () => {
+  it("is not on it where a test may put a clock in place of `Date`, or a script of `node:vm` has its own realm", () => {
     const onLibrary = (text: string) =>
       joinNodeModules(
         { files: { "a.js": text } },
@@ -140,13 +140,18 @@ describe("a WASI command that needs Node's own library", { timeout: 240_000 }, (
     expect(onLibrary(`import { mock } from "node:test"; mock.timers.enable();`)).toBeUndefined();
     expect(onLibrary(`import { test } from "node:test"; test("a", () => {});`)).toMatchObject({ setsUpProcess: true });
     expect(onLibrary(`import { sep } from "node:path"; const timers = 1;`)).toMatchObject({ setsUpProcess: false });
+    const vm = `import { sep } from "node:path"; import vm from "node:vm";`;
+    expect(onLibrary(`${vm} vm.runInNewContext("[1]");`)).toBeUndefined();
   });
 
-  it("asks for no library that cannot do what an option asks", async () => {
-    const binary = await build(`import { sep } from "node:path"; console.log(sep);`, { hideTime: true });
-    expect(questions).toEqual([]);
-    expect(await runWasiModule(binary)).toEqual({ out: "/\n", err: "", status: 0 });
-  });
+  it.each<CompileOptions>([{ hideTime: true }, { libraryLink: "whole-program" }])(
+    "asks for no library with %o",
+    async (options) => {
+      const binary = await build(`import { sep } from "node:path"; console.log(sep);`, options);
+      expect(questions).toEqual([]);
+      expect(await runWasiModule(binary)).toEqual({ out: "/\n", err: "", status: 0 });
+    },
+  );
 
   it("asks for none where js2's own `process` and `fs` are enough", async () => {
     const binary = await build(`import { writeSync } from "node:fs"; writeSync(1, "own\\n");`);

@@ -129,7 +129,7 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
   let library: CompiledLibrary;
   beforeAll(async () => {
     setPreparedValidation(false);
-    stored = await storedLibrary(LIBRARY, "js", "linear");
+    stored = await storedLibrary(LIBRARY, "js", { besideLinear: true });
     library = decodeLibrary(stored);
   }, 600_000);
 

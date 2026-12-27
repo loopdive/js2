@@ -1,4 +1,5 @@
 tests/issue-9549-library-order.test.ts
+tests/issue-8477.test.ts
 tests/issue-9351-web-classes.test.ts
 tests/issue-8891-integer-words.test.ts
 tests/issue-8963-integers-between-functions.test.ts
@@ -16,3 +17,4 @@ tests/issue-3518-native-realm-requirements.test.ts
 tests/issue-9946-numbers-from-values-of-any-type.test.ts
 tests/issue-9294-program-on-node-library.test.ts
 tests/issue-10012-wasi-commands-on-node-library.test.ts
+tests/issue-9987-functions-in-functions.test.ts

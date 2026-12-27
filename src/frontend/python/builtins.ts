@@ -8,11 +8,20 @@ import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { askFormats } from "./formats.js";
-import { asFloat, compared, floatConstant, numberOf, rangeOf } from "./numbers.js";
+import { asFloat, floatConstant, numberOf, rangeOf } from "./numbers.js";
+import {
+  comparedExactly,
+  floatOfInteger,
+  isInteger,
+  isNumber,
+  shortInteger,
+  sizeOfInteger,
+} from "./objects/integers.js";
 import { writeText } from "./runtime-calls.js";
 import { hasOwnText, reprOf, textOf } from "./texts.js";
 import type { Expression, NumberComparison } from "./syntax.js";
-import { F64, isNumeric } from "./types.js";
+import { F64, INTEGER, isNumeric, OBJECT } from "./types.js";
+import { adapted } from "./unions.js";
 
 type Args = readonly PythonValue[];
 type Builtin = (body: PythonBody, args: Args, at: Expression) => PythonValue;
@@ -31,6 +40,22 @@ const ofValue =
   (body, [value, ...more], at) =>
     value && !more.length ? call(body, value, at) : refuse(`${name} takes one value`, at);
 
+/** A function that gives a text. That of an object can have characters which a `str` of a known type cannot. */
+const ofShown = (name: string, call: typeof textOf): Builtin =>
+  ofValue(name, (body, value, at) =>
+    value.type === OBJECT
+      ? refuse(`${name} of an object is not supported`, at)
+      : { type: "str", id: call(body, value, at) },
+  );
+
+/** For a function that gives an `int`: that of a `float` or a text can be too large for a number where nothing has a type. */
+const ofShortNumber =
+  (call: Builtin): Builtin =>
+  (body, args, at) =>
+    body.objects && body.hasLongIntegers && (args[0]?.type === "float" || args[0]?.type === "str")
+      ? refuse("an integer of any length is not supported", at)
+      : call(body, args, at);
+
 /** `int` or `float`: `ofAny` in `any-code.ts` and `ofText` in the prelude do it for what is no number. */
 const converting =
   (ofAny: string, ofText: string, ofNumber: Builtin): Builtin =>
@@ -40,16 +65,23 @@ const converting =
     return value?.type === "str" && !more ? body.callPrelude(ofText, value) : ofNumber(body, args, at);
   };
 
+/** `ofLong` does it for an integer of any length. */
+const ofInteger =
+  (ofLong: (body: PythonBody, value: PythonValue, at: Expression) => PythonValue, ofShort: Builtin): Builtin =>
+  (body, args, at) =>
+    args.length === 1 && isInteger(args[0]!) ? ofLong(body, args[0]!, at) : ofShort(body, args, at);
+
 /** The first of the arguments that no other one precedes in the order of `operator`. */
 const extreme =
   (name: string, operator: NumberComparison): Builtin =>
   (body, args, at) => {
-    if (args.length < 2 || args.some(({ type }) => type !== args[0]!.type || !isNumeric(type)))
+    const given = args.some(isInteger) ? args.map((arg) => adapted(body, arg, INTEGER)) : args;
+    if (given.length < 2 || given.some((value) => value.type !== given[0]!.type || !isNumber(value)))
       return refuse(`${name} takes two or more numbers of one type`, at);
-    return args.reduce((best, next) =>
+    return given.reduce((best, next) =>
       body.choose(
         best.type,
-        compared(body, operator, next, best),
+        comparedExactly(body, operator, next, best, at),
         () => next.id,
         () => best.id,
       ),
@@ -66,45 +98,48 @@ const ofFormat = (name: string, spec: string): Builtin =>
 
 const BUILTINS: Readonly<Record<string, Builtin>> = {
   len: ofValue("len", lengthOf),
-  str: ofValue("str", (body, value, at) => ({
-    type: "str",
-    id: textOf(body, value, at),
-  })),
-  repr: ofValue("repr", (body, value, at) => ({
-    type: "str",
-    id: reprOf(body, value, at),
-  })),
+  str: ofShown("str", textOf),
+  repr: ofShown("repr", reprOf),
   bool: ofValue("bool", (body, value) => ({
     type: "bool",
     id: truth(body, value),
   })),
-  float: converting("_to_float", "_float_of_text", ofNumber("float", asFloat)),
-  int: converting(
-    "_to_int",
-    "_int_of_text",
-    ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+  float: ofInteger(floatOfInteger, converting("_to_float", "_float_of_text", ofNumber("float", asFloat))),
+  int: ofInteger(
+    (_, value) => value,
+    ofShortNumber(
+      converting(
+        "_to_int",
+        "_int_of_text",
+        ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+      ),
+    ),
   ),
   ord: ofValue("ord", (body, value, at) =>
     value.type === "str" ? body.callPrelude("_ord", value) : refuse("ord takes one character", at),
   ),
-  chr: ofValue("chr", (body, value, at) =>
-    value.type === "int" ? body.callPrelude("_chr", value) : refuse("chr takes one int", at),
-  ),
-  abs: ofNumber("abs", (body, value) => {
-    const id = body.builder.emitUnary("f64.abs", value.id, F64);
-    if (value.type === "float") return { type: "float", id };
-    const { min, max } = rangeOf(value);
-    return {
-      type: "int",
-      id,
-      range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
-    };
+  chr: ofValue("chr", (body, given, at) => {
+    const value = shortInteger(body, given);
+    return value.type === "int" ? body.callPrelude("_chr", value) : refuse("chr takes one int", at);
   }),
-  round: (body, [value, places, ...more], at) => {
+  abs: ofInteger(
+    sizeOfInteger,
+    ofNumber("abs", (body, value) => {
+      const id = body.builder.emitUnary("f64.abs", value.id, F64);
+      if (value.type === "float") return { type: "float", id };
+      const { min, max } = rangeOf(value);
+      return {
+        type: "int",
+        id,
+        range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
+      };
+    }),
+  ),
+  round: ofShortNumber((body, [value, places, ...more], at) => {
     if (!value || more.length || !isNumeric(value.type) || (places && places.type !== "int"))
       return refuse("round takes a number and an int", at);
     return places ? askFormats(body, "round_to", [value, places], at) : askFormats(body, "round", [value], at);
-  },
+  }),
   format: (body, [value, spec, ...more], at) =>
     value && spec?.type === "str" && !more.length
       ? askFormats(body, "format", [value, spec], at)
@@ -170,12 +205,19 @@ export const builtin = (name: string): Builtin | undefined =>
 export function print(body: PythonBody, args: Args, keywords: ReadonlyMap<string, PythonValue>, at: Expression): void {
   const { builder } = body;
   for (const [name, { type }] of keywords)
-    if ((name !== "sep" && name !== "end") || type !== "str") refuse(`print with '${name}' is not supported`, at);
-  const separator = keywords.get("sep")?.id ?? builder.emitStringConst(" ");
-  const end = keywords.get("end")?.id ?? builder.emitStringConst("\n");
+    if ((name !== "sep" && name !== "end") || (type !== "str" && type !== OBJECT))
+      refuse(`print with '${name}' is not supported`, at);
+  const text = (name: string, standard: string): IrValueId => {
+    const value = keywords.get(name);
+    if (value && value.type !== OBJECT) return value.id;
+    const constant = textConstant(body, standard);
+    return value ? body.callPrelude("_str_or", value, constant).id : constant.id;
+  };
+  const separator = text("sep", " ");
+  const end = text("end", "\n");
   const parts = args.flatMap((value, index) => {
-    const text = (): IrValueId => textOf(body, value, at);
-    return index ? [() => separator, text] : [text];
+    const shown = (): IrValueId => textOf(body, value, at);
+    return index ? [() => separator, shown] : [shown];
   });
   parts.push(() => end);
   // Code of the program that makes a text can print or raise itself, behind what stands in front of the text.

@@ -11,7 +11,7 @@ import { askedPosition } from "../runtime/platform/host-functions.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
-import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
+import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
 import { artifactHash } from "./artifact-hash.js";
@@ -20,6 +20,7 @@ import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
 import { buildLimits } from "../shared/contracts/build-preference.js";
+import type { LibraryModule } from "../shared/contracts/library-link.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
@@ -27,7 +28,8 @@ import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
-import { type CompiledLibrary, hostFor, emitOnLibrary, putOnLibrary } from "./program-library.js";
+import { type CompiledLibrary, emitOnLibrary, hostFor, putOnLibrary } from "./program-library.js";
+import { emitBesideLibrary } from "./shared-library.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
 
@@ -88,15 +90,15 @@ function optimizeProgram(
 export interface LoweredPreparedProgram {
   readonly module: WasmModule;
   readonly started: boolean;
-  /** Of a program on a library: the whole module, which `module` alone is not. */
-  readonly emitOnLibrary?: () => Uint8Array;
+  /** Of a program on a library: the whole module, which `module` alone is not, or the program and the library beside it. */
+  readonly emitOnLibrary?: () => { readonly binary: Uint8Array; readonly libraryModule?: LibraryModule };
   readonly regExpModule?: Uint8Array;
 }
 
 export function lowerPreparedProgram(
   mod: WasmModule,
   { backend, environment }: CompileTargetProfile,
-  options: PreparedProfileOptions & Pick<CompileOptions, "prefer">,
+  options: PreparedProfileOptions & Pick<CompileOptions, "prefer" | "libraryLink">,
   library?: CompiledLibrary,
   regExpSlots?: readonly number[],
 ): LoweredPreparedProgram {
@@ -126,14 +128,21 @@ export function lowerPreparedProgram(
     optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
+    const module = finish(finalizeWithoutPasses(program));
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
-    if (backend === "linear") return { module: finish(program), started: false };
-    const placed = putOnLibrary(finish(program), library, hostFor(environment, options));
-    return { module: placed.module, started: false, emitOnLibrary: () => emitOnLibrary(placed) };
+    if (backend === "linear") return { module, started: false };
+    const host = hostFor(environment, options);
+    if (options.libraryLink === "dynamic") {
+      // The library serves programs that reach other functions, too.
+      const beside = putOnLibrary(module, { ...library, onlyReached: false }, host);
+      return { module: beside.module, started: false, emitOnLibrary: () => emitBesideLibrary(beside) };
+    }
+    const placed = putOnLibrary(module, library, host);
+    return { module: placed.module, started: false, emitOnLibrary: () => ({ binary: emitOnLibrary(placed) }) };
   }
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
-  const passed = passes ? optimizeProgram(program, backend, options, finish) : program;
+  const passed = passes ? optimizeProgram(program, backend, options, finish) : finalizeWithoutPasses(program);
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
   if (command) return { module: toWasiCommand(finish(passed), hidesTime), started: false };

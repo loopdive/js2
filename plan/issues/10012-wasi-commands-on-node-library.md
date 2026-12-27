@@ -91,3 +91,7 @@ Not covered:
   have it.
 - `hideTime`, `freezeBuiltIns`, `guardKeys`, `sourceMap`, `webgpu` and `jsStringBuiltins` get no library (#9294).
 - A program on the library carries all of it and imports every call of WASI that a command can make (#9366).
+
+Joined with #9858 (`Intl`), #9862 (`libraryLink`) and #10064 (`node:vm`) on 2026-12-27: the library is made without a second copy of
+the console, timers and web classes (381 s, 6.2 GB of memory at most, 61.8 MB). A command that imports `node:vm` is on no library,
+because the realm of one cannot be made twice, nor is one with `libraryLink: "dynamic"` or `"whole-program"`.

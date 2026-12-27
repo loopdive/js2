@@ -1,0 +1,129 @@
+#tries {
+  margin-top: 24px;
+}
+.desk {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.terminal,
+.files {
+  min-width: 0;
+  height: 460px;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.output div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.output .typed,
+.output .note {
+  color: var(--fg-soft);
+}
+.bad {
+  color: var(--red);
+}
+.line {
+  display: flex;
+  white-space: pre;
+}
+.line.busy {
+  opacity: 0.5;
+}
+.line input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.files select {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.permissions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 12px 0;
+  color: var(--fg-soft);
+  font-size: 12px;
+}
+.permissions label {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+}
+/* Monaco gives its parts a width in pixels, which must not keep the page from getting narrower. */
+.editor > div {
+  contain: inline-size;
+}
+.windows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: 16px;
+}
+.window {
+  min-width: 0;
+  margin-top: 16px;
+  border: 1px solid var(--line-strong);
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  padding: 6px 6px 6px 12px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.bar .speed {
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+.bar button {
+  min-height: 28px;
+  margin-left: auto;
+  padding: 2px 12px;
+}
+.window pre {
+  max-height: none;
+  margin: 0;
+  border: 0;
+  background: none;
+  white-space: pre;
+  overflow-wrap: normal;
+  /* 72 letters fit into the narrowest phone too. */
+  font-size: clamp(7px, 1.9vw, 12px);
+  line-height: 1.2;
+}
+.problem {
+  padding: 8px 12px;
+  color: var(--red);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.notes {
+  list-style: none;
+  max-width: none;
+  max-height: 200px;
+  overflow: auto;
+  font: 12px/1.6 var(--mono);
+}
+section > ul.notes {
+  padding: 0;
+  max-width: none;
+}

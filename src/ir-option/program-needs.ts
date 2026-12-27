@@ -125,6 +125,12 @@ function missingModules(file: ts.SourceFile, checker: ts.TypeChecker, system: Sy
   );
 }
 
+const NEEDS_OF_NODE: ReadonlySet<string> = new Set(["'process'", "'Buffer'"]);
+
+/** (#10057) Whether `needs` are globals that a program made for Node has, and nothing else. */
+export const areMetInNode = (needs: readonly { readonly what: string }[]): boolean =>
+  needs.length > 0 && needs.every(({ what }) => NEEDS_OF_NODE.has(what));
+
 /** What the use of a page's global asks beyond its value, a call, `new` and `instanceof`. */
 function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | undefined {
   const { parent } = name;
