@@ -36,7 +36,7 @@ import {
   type Type,
   UNDEFINED,
 } from "./known.js";
-import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
+import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, NUMBERED, SYMBOL } from "./objects.js";
 import { spelledBuiltIn } from "./only-built-in.js";
 import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
@@ -203,12 +203,19 @@ export class Evaluation {
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
     const constant = symbol && this.flow.contexts.keyOf(symbol, node!);
     if (constant !== undefined) return [constant];
-    const texts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
-    if (texts.length > 0) return texts;
+    const spelledTexts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
+    if (spelledTexts.length > 0) return spelledTexts;
     // (#9943) `modules[names(modules)[0]]`, as esbuild calls a CommonJS module.
     const names = !unknown && node ? nameInList(node, this) : undefined;
-    const ofType = (type: Type): readonly Key[] => (names && type === "string" ? [...names] : keysOfType(type));
+    const texts: readonly Key[] = names ? [...names] : node && this.#endsInDigit(node) ? [NUMBERED] : [ANY];
+    const ofType = (type: Type): readonly Key[] => (type === "string" ? texts : keysOfType(type));
     return unknown ? [ANY] : [...new Set([...types].flatMap(ofType))];
+  }
+
+  /** (#10154) `x + i`, where `i` is an int32: a number, or a text to which the digits of `i` are added. */
+  #endsInDigit(node: ts.Expression): boolean {
+    if (!api.isBinaryExpression(node) || node.operatorToken.kind !== api.SyntaxKind.PlusToken) return false;
+    return isOnlyInt32(this.valueHere(node.right));
   }
 
   nameKeys(name: ts.PropertyName): readonly Key[] {

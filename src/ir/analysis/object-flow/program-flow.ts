@@ -258,7 +258,7 @@ export class ProgramFlow implements Machine {
       else if (type === "string" && (key === INDEX || (typeof key === "string" && isIndexName(key))))
         found.add(join(STRING, absent));
       else {
-        if (type === "string" && key === ANY) found.add(STRING);
+        if (type === "string" && typeof key !== "string") found.add(STRING);
         for (const prototype of objectsOf(this.builtIns.prototype(PROTOTYPE_OWNERS[type]!)))
           prototype.read(key, run, found, absent);
       }
@@ -310,7 +310,7 @@ export class ProgramFlow implements Machine {
       if (key !== "__proto__") object.store(key, value, runOn(self));
       else if (this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
-      if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
+      if (object.isBuiltIn && this.outside.mayRead(object, key)) this.outside.handOut(value, this.outside.anything);
     }
   }
 

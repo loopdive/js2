@@ -27,11 +27,12 @@ import {
   ANY,
   type Arguments,
   argumentsFrom,
+  canMeet,
   type Cell,
   INDEX,
-  isIndex,
   isIndexName,
   type Key,
+  NUMBERED,
   SYMBOL,
 } from "./objects.js";
 import { AFTER_THE_FILE } from "./clock.js";
@@ -48,7 +49,6 @@ const fromOutside = (at: ts.Node): Known => open("value from outside the file", 
  */
 const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
   ANY,
-  INDEX,
   SYMBOL,
   // Conversions, errors and constructors.
   ..."constructor prototype toString toLocaleString toISOString toJSON valueOf join name message cause stack".split(
@@ -123,10 +123,12 @@ export class Outside {
       if (!object.isBuiltIn) this.#give(object, this.#touched, () => this.#touched.add(object));
   }
 
-  /** Whether anything but the file reads what the file stores as `key` of a built-in object. */
-  mayRead(key: Key): boolean {
+  /** Whether anything but the file reads what the file stores as `key` of the object, which is a built-in one. */
+  mayRead({ code }: AbstractObject, key: Key): boolean {
     this.#firstCall.read();
-    return this.#isCalled || READ_BY_BUILT_INS.has(key) || (typeof key === "string" && isIndexName(key));
+    // The language finds an element of `Array.prototype` in the hole of an array, but none of a function.
+    const isElement = key === INDEX || key === NUMBERED || (typeof key === "string" && isIndexName(key));
+    return this.#isCalled || READ_BY_BUILT_INS.has(key) || (isElement && !code);
   }
 
   /** Code outside the file runs with these values, and with what the file adds to built-in objects. */
@@ -166,21 +168,14 @@ export class Outside {
 
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */
   sharedUnder(key: Key): Known {
-    const keys = [...this.#shared.keys()].filter(
-      (each) =>
-        each === key ||
-        each === ANY ||
-        key === ANY ||
-        (each === INDEX && isIndex(key)) ||
-        (key === INDEX && isIndex(each)),
-    );
+    const keys = [...this.#shared.keys()].filter((each) => canMeet(each, key));
     return join(...keys.map((each) => this.#shared.get(each)!));
   }
 
   /** Finds the objects of the language and of the host in what was handed out. */
   gatherShared(): void {
     for (const object of [this.#anyHandedOut, ...this.#handedOut.keys()])
-      for (const [key, value] of [...object.entries(), [INDEX, object.elements] as const]) this.#share(key, value);
+      for (const [key, value] of object.entries()) this.#share(key, value);
   }
 
   #share(key: Key, value: Known): void {
