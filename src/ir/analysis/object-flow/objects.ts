@@ -149,6 +149,8 @@ export interface Shape {
    */
   readonly element?: Known;
   readonly isBuiltIn?: boolean;
+  /** (#9859) The global object as `this` of a sloppy function that other code calls without an object. */
+  readonly isByMistake?: boolean;
 }
 
 /** What has been found so far, and when the code runs that is walked. */
@@ -234,6 +236,10 @@ export class AbstractObject {
 
   get isBuiltIn(): boolean {
     return this.shape.isBuiltIn === true;
+  }
+
+  get isByMistake(): boolean {
+    return this.shape.isByMistake === true;
   }
 
   /** What iterating it gives besides its elements. */

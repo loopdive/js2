@@ -451,6 +451,9 @@ object: a TypeError in strict code, nothing in sloppy code. From JavaScript:
 - The object that `setTimeout` returns cannot get its own property of a timer method's name (`timer.unref = f`).
 - The globals that the program itself adds, and the objects that its modules share, are not frozen.
 
+It can also make a program faster: js2 then calls the methods of strings, such as `charCodeAt`, without
+looking them up. Freezing itself adds code to the program.
+
 It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.
 
 A program that has to change built-ins first can freeze them later, by calling `lockdown()`:
@@ -458,6 +461,19 @@ A program that has to change built-ins first can freeze them later, by calling `
 
 ```bash
 js2wasm main.js --freeze-built-ins --guard-keys
+```
+
+### `--reach`, `--accept-reach <file>`, `--check-reach <file>`
+
+What the code of each npm package in the program can reach: network, files, environment, global variables, built-ins, and
+`unknown` where js2 cannot tell. `--reach` prints the list and `--accept-reach` also writes it to a file; neither builds
+anything. `--check-reach` stops the build with status 1 where a package reaches more than the file says. Give all three
+the options of the build. What the list covers, and what it does not:
+[What each npm package can reach](package-reach.md).
+
+```bash
+js2wasm main.js --accept-reach js2-reach.json
+js2wasm main.js --check-reach js2-reach.json
 ```
 
 ### `--omit-function-source`

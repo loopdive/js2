@@ -389,6 +389,7 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 - `--optimizer llvm` — with `--target linear`: LLVM (clang 18 or newer) optimizes the module before wasm-opt (#10170)
 - `--guard-keys` — `object[key]` finds only what the program stored, never a prototype or a built-in (#9190)
 - `--freeze-built-ins` — freeze `Array.prototype`, `Object.prototype`, `Math` and all other built-ins before the program runs (#9262)
+- `--reach`, `--accept-reach <file>`, `--check-reach <file>` — list what each npm package can reach, write that list, or refuse a build where it grew (#9859, `docs/package-reach.md`)
 - `--omit-function-source` — leave the source texts of functions out; `toString` then answers `function () { [native code] }` (#9894)
 
 `src/cli.ts` (`--help`) is the authority for the flag list;

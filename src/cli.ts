@@ -9,6 +9,7 @@ import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory } from "./cli-cache-directory.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
+import { type ReachRequest, reachRequest, runReach } from "./reach/command-line.js";
 import { isLibraryLink, LIBRARY_LINKS, type LibraryLink } from "./shared/contracts/library-link.js";
 import {
   BUILD_PREFERENCES,
@@ -50,8 +51,14 @@ if (args.includes("--ts7")) {
   process.env.JS2WASM_TS7 = "1";
 }
 
-const { compile, compileProject, entryHasRelativeImports, formatCompileExplanation, validateEmittedBinary } =
-  await import("./index.js");
+const {
+  compile,
+  compileProject,
+  entryHasRelativeImports,
+  formatCompileExplanation,
+  packageReach,
+  validateEmittedBinary,
+} = await import("./index.js");
 const { buildDefaultDefines } = await import("./compiler/define-substitution.js");
 const { cliPerformanceReport } = await import("./cli-performance-report.js");
 const { formatPerformanceReport, performanceSummary } = await import("./ir/text/format-performance-report.js");
@@ -117,6 +124,14 @@ Options:
   --freeze-built-ins Freeze Array.prototype, Object.prototype, Math and all other
                     built-ins before the program runs, so that no code can
                     change what all code shares (#9262).
+  --reach           List what the code of each npm package in the program can
+                    reach (network, files, environment, global variables,
+                    built-ins), and where js2 cannot tell. Builds nothing.
+  --accept-reach <f>
+                    Print that list and write it to the file <f>, to be kept
+                    with the source. Builds nothing.
+  --check-reach <f> Stop the build where a package reaches more than <f> says,
+                    for example after an update.
   --omit-function-source
                     Leave the source text of functions out, which makes the
                     module smaller. A function converted to a string is then
@@ -268,6 +283,7 @@ let quiet = false;
 let ir = false;
 let guardKeys = false;
 let freezeBuiltIns = false;
+let reach: ReachRequest | undefined;
 let omitFunctionSource = false;
 let jsStringBuiltins = false;
 let hideTime = false;
@@ -357,6 +373,13 @@ for (let i = 0; i < args.length; i++) {
     guardKeys = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
+  } else if (["--reach", "--accept-reach", "--check-reach"].includes(arg.split("=")[0]!)) {
+    const request = reachRequest(arg, () => args[++i]);
+    if (typeof request === "string") {
+      console.error(`error: ${request}`);
+      process.exit(1);
+    }
+    reach = request;
   } else if (arg === "--omit-function-source") {
     omitFunctionSource = true;
   } else if (arg === "--js-string-builtins") {
@@ -587,6 +610,13 @@ const compileOptions = {
   fileName: absInput,
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
+
+if (reach) {
+  const { text, refusal } = runReach(reach, packageReach(absInput, compileOptions), compileOptions);
+  if (text !== undefined) await print(text + "\n");
+  if (refusal !== undefined) console.error(`error: ${refusal}`);
+  if (refusal !== undefined || reach.action !== "check") process.exit(refusal === undefined ? 0 : 1);
+}
 
 if (cacheDirectory) useFunctionStore(openFunctionStore(cacheDirectory));
 // (#9263) A development build, whose size does not count, goes on finished libraries where nobody chose.

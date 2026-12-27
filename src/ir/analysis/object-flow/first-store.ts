@@ -6,22 +6,18 @@
  */
 import { isNonPropertyIdentifier } from "../../../shared/identifier-positions.js";
 import type ts from "typescript";
+import { identifierIndex } from "../../../shared/callee-name-index.js";
 import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 
-/** `mentions`: the identifiers of the file with the declaration's name. */
-export function isStoredBeforeRead(
-  declaration: ts.VariableDeclaration,
-  mentions: readonly ts.Identifier[],
-  checker: ts.TypeChecker,
-): boolean {
+export function isStoredBeforeRead(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
   const fn = api.findAncestor(declaration, api.isFunctionLike) as ts.FunctionLikeDeclaration | undefined;
   const body = fn?.body;
   if (!body || !api.isIdentifier(declaration.name)) return false;
   const symbol = checker.getSymbolAtLocation(declaration.name);
   if (!symbol) return false;
-  const uses = mentions.filter(
+  const uses = (identifierIndex(declaration.getSourceFile()).get(declaration.name.text) ?? []).filter(
     (node) => isNonPropertyIdentifier(node) && isInside(node, body) && identifierValueSymbol(checker, node) === symbol,
   );
   const walk = new FirstStore(new Set(uses));
