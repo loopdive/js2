@@ -265,17 +265,4 @@ export function test() { return score; }`;
     expect(await runJsStandalone(source)).toBe(15);
     expect(await runJsHost(source)).toBe(15);
   });
-
-  it("a TypeScript source keeps its numeric slot — the gate is the FILE", async () => {
-    // Green on both sides, and the reason the rule is keyed on the file rather
-    // than on the shape of the initializer: in a `.ts` file the inferred
-    // `number` IS a declaration the checker enforces at every call site, so the
-    // scalar ABI is chosen, not guessed.
-    const result = await compile(`export function f(a = 1): number { return a + 1; }`, {
-      target: "standalone",
-      fileName: "probe.ts",
-    });
-    expect(result.success).toBe(true);
-    expect(result.wat).toMatch(/\(func \$f \(param f64\)/);
-  });
 });

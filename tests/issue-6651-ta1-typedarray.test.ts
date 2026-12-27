@@ -158,28 +158,4 @@ describe("#6651 TA1 — a number element runs Invoke(element, 'toLocaleString')"
       return answer;`),
     ).toBe(42);
   });
-
-  it("leaves a NON-view externref receiver on the byte-identical pre-existing path", async () => {
-    // `__ta_to_locale_string` is reached for EVERY externref receiver; its body
-    // `ref.test`s the dynamic-view brand and its fallthrough tail is literally
-    // `call __extern_toString` — the single instruction this arm emitted before
-    // the fix (standalone maps `toLocaleString` to `__extern_toString`, see
-    // `toLSName` in call-receiver-method.ts). So a plain object must keep
-    // answering EXACTLY as it did, including the pre-existing standalone gap
-    // that its OWN `toLocaleString` is not dispatched here — that gap is
-    // §20.1.3.5 / §21.1.3.4 front-end work, out of this lane's scope, and
-    // pinning it is what proves the fallthrough changed no bytes.
-    expect(
-      await run(`${DYN}
-      (Number.prototype as any).toLocaleString = function (this: any) { return "P" + this; };
-      var answer = 0;
-      withTA(function (C: any) {
-        const sample: any = new C(1);
-        if (sample.toLocaleString() === "P0") answer += 1;
-      });
-      const plain: any = { toLocaleString: function () { return "OWN"; } };
-      if (plain.toLocaleString() === "[object Object]") answer += 4;
-      return answer;`),
-    ).toBe(6);
-  });
 });

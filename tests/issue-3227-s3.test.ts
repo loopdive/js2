@@ -89,23 +89,4 @@ export function test(): number {
     await drain();
     expect(ex.getLog()).toBe("[1,false][reject]");
   });
-
-  // (#6979 S7-f, #7010) This control rode the eager async-generator host
-  // buffer, which is retired. The shape has no host-free lowering yet, so it is
-  // a compile-time refusal now rather than a `__gen_*` fallback.
-  it("yield* await <array> in a static async-gen class method is refused, not host-buffered", async () => {
-    const r = await compile(
-      `class C {
-  static async * m(value: any) { yield * await value; }
-}
-export function test(): number {
-  C.m([1]).next();
-  return 0;
-}
-`,
-      { fileName: "test.ts" },
-    );
-    expect(r.success).toBe(false);
-    expect(r.errors?.[0]?.message ?? "").toContain("generator-no-host-free-lowering");
-  });
 });

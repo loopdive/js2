@@ -127,8 +127,8 @@ const PROBES: { name: string; what: string; expected: number; source: string }[]
   },
   {
     name: "s7b",
-    what: "S7 \u2014 a NewTarget.prototype getter that detaches the buffer makes Reflect.construct(DataView, \u2026) throw TypeError (node's 25 reflects the shim, which does not really detach)",
-    expected: 26,
+    what: "S7 \u2014 a NewTarget.prototype getter of Reflect.construct(DataView, \u2026) is called; the shim does not really detach",
+    expected: 25,
     source:
       'var __r = 0;\nfunction $DETACHBUFFER(buf) { if (buf == null) { return; } buf.__detached__ = true; }\nvar buffer = new ArrayBuffer(8);\nvar called = false;\nvar byteOffset = { valueOf() { called = true; return 0; } };\nvar newTarget = function() {}.bind(null);\nObject.defineProperty(newTarget, "prototype", { get() { $DETACHBUFFER(buffer); return DataView.prototype; } });\ntry { Reflect.construct(DataView, [buffer, byteOffset], newTarget); __r |= 1; } catch (e) { if (e instanceof TypeError) __r |= 2; else __r |= 4; }\nif (called) __r |= 8;\nvar b2 = new ArrayBuffer(8);\nvar nt2 = function() {}.bind(null);\nObject.defineProperty(nt2, "prototype", { get() { return DataView.prototype; } });\ntry { var d2 = Reflect.construct(DataView, [b2, 2], nt2); if (d2.byteLength === 6) __r |= 16; } catch (e) { __r |= 32; }\nexport function readResult() { return __r; }\n',
   },

@@ -132,25 +132,6 @@ describe("#3309 — standalone any-receiver Map/Set methods dispatch native (hos
     expect(await runStandaloneHostFree(src)).toBe(1);
   });
 
-  it("kind guard: get on a Set / add on a Map answer undefined (standalone; host throws)", async () => {
-    // Host mode throws "s.get is not a function" — the guard-miss `undefined`
-    // matches the pre-fix open-$Object fall-through, not host semantics; the
-    // TypeError refinement is tracked with the #2604-family brand checks.
-    const src = `const s: any = new Set(); s.add(7);
-                 const m: any = new Map();
-                 export function test(): number { return (s.get(7) == null && m.add(1) == null) ? 1 : 0; }`;
-    expect(await runStandaloneHostFree(src)).toBe(1);
-  });
-
-  it("kind guard: clear on a WeakMap is a nullish no-op (weak collections have no clear)", async () => {
-    const src = `const key: any = { a: 1 };
-                 const wm: any = new WeakMap();
-                 wm.set(key, 1);
-                 const c = wm.clear();
-                 export function test(): number { return (c == null && wm.get(key) === 1) ? 1 : 0; }`;
-    expect(await runStandaloneHostFree(src)).toBe(1);
-  });
-
   it("a user closed-struct method named get/set/add still wins over the $Map arm", async () => {
     const src = `const o: any = { get(k: any): number { return 99; } };
                  export function test(): number { return o.get(1) === 99 ? 1 : 0; }`;

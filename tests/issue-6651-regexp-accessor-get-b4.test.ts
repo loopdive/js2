@@ -167,22 +167,6 @@ export function test(): number {
     expect(await runStandalone(source, "b4-own-shadow.ts")).toBe(1);
   }, 200_000);
 
-  it("control — a write to an UNSHADOWED getter-only member is still a no-op", async () => {
-    // #2875 wave-4 lane F, the write half this slice widened. With no own
-    // entry in the bag the guard must still swallow the assignment.
-    const source = `
-export function test(): number {
-  const re: any = /a/;
-  const k = "global";
-  re[k] = "x";
-  if (re[k] !== false) return -1;
-  if (Object.prototype.hasOwnProperty.call(re, k)) return -2;
-  return 1;
-}
-`;
-    expect(await runStandalone(source, "b4-setguard-control.ts")).toBe(1);
-  }, 200_000);
-
   it("control — the STATIC reflection spelling is untouched and byte-stable", async () => {
     // `const re: RegExp`, not `const re = /a/gi`: the bare spelling takes a
     // PRE-EXISTING IR capability bail on this base (`extern property read

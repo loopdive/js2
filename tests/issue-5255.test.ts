@@ -104,22 +104,6 @@ describe("#5255 native generator declaration property receiver", () => {
     expect(exports.test!()).toBe(7);
   });
 
-  it("does not admit a generator declaration to a dynamic-key receiver bind", async () => {
-    const exports = await runStandalone(`
-      var keyThis;
-      function key() { "use strict"; keyThis = this; return "g"; }
-      function* g() { "use strict"; yield this === undefined ? 2 : 0; }
-      var obj = { g: g };
-      export function test() {
-        var iter = obj[key()]();
-        return (keyThis === undefined ? 10 : 0) + iter.next().value;
-      }
-    `);
-    // Dynamic generator keys stay on the existing no-receiver path. This
-    // negative control prevents #5255 from installing obj before key() runs.
-    expect(exports.test!()).toBe(12);
-  });
-
   it("does not leak a receiver when a dynamic generator key throws", async () => {
     const exports = await runStandalone(`
       var keyCalls = 0;

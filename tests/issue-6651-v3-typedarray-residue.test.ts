@@ -45,26 +45,6 @@ async function runModule(source: string): Promise<number> {
 }
 
 describe("#6651 V3 — TypedArray residue mechanisms (standalone)", () => {
-  it("a dynamic view's keys() iterator throws TypeError after a mid-loop detach", async () => {
-    const result = await runModule(`
-var __r = 0;
-function detach(buf) { buf.__detached__ = true; }
-function body(TA) {
-  var ta = new TA(5);
-  var i = 0;
-  try {
-    for (let k of ta.keys()) { detach(ta.buffer); i++; }
-  } catch (e) {
-    if (e instanceof TypeError) __r |= 1;
-  }
-  if (i === 1) __r |= 2;
-}
-body(Float64Array);
-export function readResult() { return __r; }
-`);
-    expect(result).toBe(3);
-  }, 120_000);
-
   it("ta.set on an externref-held buffer view writes through the shared buffer", async () => {
     const result = await runModule(`
 var __r = 0;

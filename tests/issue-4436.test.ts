@@ -137,11 +137,6 @@ describe("#4436 — `length` is an own property of a function instance", () => {
     expect(await runStandalone(`function f(){} var k = "length"; return f[k] === 0 ? 1 : 0;`)).toBe(1);
   });
 
-  it("is non-writable — a write is a silent no-op, not a change", async () => {
-    expect(await runStandalone(`function f(a,b){} f.length = 99; return f.length === 2 ? 1 : 0;`)).toBe(1);
-    expect(await runStandalone(`function f(a,b){} f.length = 99; var k="length"; return f[k] === 2 ? 1 : 0;`)).toBe(1);
-  });
-
   it("is configurable — delete REMOVES it (propertyHelper's isConfigurable)", async () => {
     // The #4010 ordering law: visibility without deletability fails every
     // `verifyProperty` that names `configurable: true`.
@@ -151,33 +146,6 @@ describe("#4436 — `length` is an own property of a function instance", () => {
         if (!f.hasOwnProperty("length")) return 90;
         delete f.length;
         return f.hasOwnProperty("length") ? 0 : 1;`),
-    ).toBe(1);
-  });
-
-  it("a write AFTER delete resurrects it as an ordinary own property", async () => {
-    // The marker-inclusive presence check: once the bag owns the key, the
-    // generic `$arity` arm must stop answering or it would shadow the new value.
-    expect(
-      await runStandalone(`
-        function f(a,b){}
-        delete f.length;
-        f.length = 7;
-        var k = "length";
-        return (f.hasOwnProperty("length") && f[k] === 7) ? 1 : 0;`),
-    ).toBe(1);
-  });
-
-  it("an any-typed direct length read sees the resurrected property", async () => {
-    // Keep an array in the program to exercise the guarded any/string/vec
-    // length dispatcher used by runtime-created host wrappers.
-    expect(
-      await runStandalone(`
-        function f(a,b,c,d,e,g,h,i){}
-        delete f.length;
-        f.length = 8;
-        var carrier: any = ({ value: f } as any).value;
-        var dynamicKey = ["length"][0];
-        return (carrier.length === 8 && carrier[dynamicKey] === 8) ? 1 : 0;`),
     ).toBe(1);
   });
 

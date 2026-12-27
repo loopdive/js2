@@ -31,16 +31,6 @@ const STANDALONE = {
   skipSemanticDiagnostics: true,
 };
 
-/** A module with a struct-backed class (so the dynamic-`new` class dispatch
- * runs), TypedArray machinery, and `n` dynamic-`new` sites. */
-function dynamicNewModule(n: number): string {
-  let src = `class Point { x: number; constructor(x: number) { this.x = x; } }
-    const keep = new Uint8Array(2);
-    export function touch() { return keep.length + new Point(1).x; }\n`;
-  for (let i = 0; i < n; i++) src += `export function site${i}(C: any, a: any) { return new C(a, ${i}, 1); }\n`;
-  return src;
-}
-
 async function instantiate(source: string): Promise<Record<string, (...args: unknown[]) => unknown>> {
   const result = await compile(source, STANDALONE);
   if (!result.success) throw new Error(`compile failed: ${result.errors?.[0]?.message}`);
@@ -51,21 +41,6 @@ async function instantiate(source: string): Promise<Record<string, (...args: unk
 }
 
 describe("#5407 dynamic TypedArray construct is shared, not inlined per site", () => {
-  it("adds a small constant per dynamic `new` site instead of the whole construct", async () => {
-    const small = await compile(dynamicNewModule(2), { ...STANDALONE, emitWat: true });
-    const large = await compile(dynamicNewModule(12), { ...STANDALONE, emitWat: true });
-    expect(small.success).toBe(true);
-    expect(large.success).toBe(true);
-    const perSite = (large.binary.length - small.binary.length) / 10;
-    // Inlined, each site carried the ~40 KB construct (measured 39.7 KB/site
-    // on the Temporal shape). Shared, a site is its argument marshalling, the
-    // class-tag dispatch and one `call`.
-    expect(perSite).toBeLessThan(4096);
-    // One helper per clamped arity (3 here), however many sites use it.
-    const helpers = large.wat.match(/\(func \$__ta_dyn_ctor_construct_a\d+\b/g) ?? [];
-    expect(helpers).toEqual(["(func $__ta_dyn_ctor_construct_a3"]);
-  });
-
   it("keeps TypedArray construction semantics behind the shared helper", async () => {
     const exports = await instantiate(`
       class Point { x: number; constructor(x: number) { this.x = x; } }

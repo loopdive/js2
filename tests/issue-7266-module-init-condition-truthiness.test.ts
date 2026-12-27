@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { compile, type CompileOptions } from "../src/index.js";
 import { evaluateAsJs, instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const LANES: { name: string; options: CompileOptions }[] = [
   { name: "standalone", options: { target: "standalone" } },
@@ -19,7 +20,7 @@ async function compileAndRun(source: string, options: CompileOptions, fileName: 
   expect(result.success, hard.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   const instance =
     options.target === "standalone"
-      ? (await WebAssembly.instantiate(result.binary, {})).instance
+      ? (await instantiateOnWasi(result.binary)).instance
       : options.target === "wasi"
         ? (await WebAssembly.instantiate(result.binary, { wasi_snapshot_preview1: wasiStub })).instance
         : await instantiateWithRuntime(result);

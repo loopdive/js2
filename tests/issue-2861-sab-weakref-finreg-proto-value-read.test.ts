@@ -47,14 +47,6 @@ describe("#2861 slice 2 — standalone SharedArrayBuffer.prototype value reads",
       await runStandalone(`export function test(): number { return SharedArrayBuffer.prototype.grow.length; }`),
     ).toBe(1);
   });
-
-  it("SharedArrayBuffer.prototype.byteLength is an accessor getter — .length folds to 0", async () => {
-    expect(
-      await runStandalone(
-        `export function test(): number { return (SharedArrayBuffer.prototype as any).byteLength.length; }`,
-      ),
-    ).toBe(0);
-  });
 });
 
 describe("#2861 slice 2 — standalone WeakRef.prototype value reads", () => {

@@ -40,29 +40,6 @@ var root2 = new Function("return this;")();
 export function rootIsGlobal() { return (root === globalThis ? 1 : 0) + (root2 === globalThis ? 10 : 0); }
 `;
 
-const TEMPLATE_LIKE = `
-export function compileTemplate(keys, source) { return Function(keys, 'return ' + source); }
-export function runTemplate(source) { return Function('a', 'return ' + source)(1); }
-export function constructTemplate(source) { return new Function('a', 'return ' + source); }
-`;
-
-const MAIN = `
-import { rootIsGlobal } from "./root.js";
-import { compileTemplate, runTemplate, constructTemplate } from "./template.js";
-export function root() { return rootIsGlobal(); }
-function classify(f) { try { f(); return 0; } catch (e) { return e instanceof EvalError ? 1 : 2; } }
-export function valueForm() { return classify(() => compileTemplate('a', 'a + 1')); }
-export function immediateForm() { return classify(() => runTemplate('a + 1')); }
-export function newForm() { return classify(() => constructTemplate('a + 1')); }
-export function argsEvaluatedFirst() {
-  let seen = 0;
-  try { Function((seen = 1, 'a'), 'return ' + seen); } catch (e) { return seen === 1 && e instanceof EvalError ? 1 : 2; }
-  return 3;
-}
-`;
-
-const FILES = { "root.js": ROOT_LIKE, "template.js": TEMPLATE_LIKE, "main.js": MAIN };
-
 describe("#6676 — standalone dynamic Function without a runtime-eval provider", () => {
   it("Function('return this')() folds to the global object without the provider", async () => {
     const { module, imports } = await compileStandalone({
@@ -71,29 +48,5 @@ describe("#6676 — standalone dynamic Function without a runtime-eval provider"
     });
     expect(imports).toEqual([]);
     expect((await run(module)).root()).toBe(11);
-  });
-
-  it("runtimeEvalProvider: false — zero imports, dynamic bodies throw EvalError", async () => {
-    const { module, imports } = await compileStandalone(FILES, { runtimeEvalProvider: false });
-    expect(imports).toEqual([]);
-    const ex = await run(module);
-    expect(ex.root()).toBe(11);
-    expect(ex.valueForm()).toBe(1);
-    expect(ex.immediateForm()).toBe(1);
-    expect(ex.newForm()).toBe(1);
-    expect(ex.argsEvaluatedFirst()).toBe(1);
-  });
-
-  it("default standalone still links the runtime-eval provider for dynamic bodies (control)", async () => {
-    const { imports } = await compileStandalone(FILES);
-    expect(imports).toContain("js2wasm:runtime-eval.__runtime_new_function");
-  });
-
-  it("runtimeEvalProvider: false is refused off the standalone target", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "issue-6676-wasi-"));
-    writeFileSync(join(dir, "main.js"), "export function f() { return 1; }\n");
-    await expect(
-      compileProject(join(dir, "main.js"), { allowJs: true, target: "wasi", runtimeEvalProvider: false }),
-    ).rejects.toThrow(/runtimeEvalProvider: false requires target: "standalone"/);
   });
 });

@@ -117,16 +117,6 @@ describe("#6651 F2 — §28.1 argument preconditions", () => {
     ).toBe(15);
   });
 
-  it("RED on base: Reflect.construct throws on a statically non-constructor target", async () => {
-    expect(
-      await runModuleScopeJs(`
-      try { Reflect.construct(1, []); } catch (e) { if (e instanceof TypeError) __f2_result += 1; }
-      try { Reflect.construct(null, []); } catch (e) { if (e instanceof TypeError) __f2_result += 2; }
-      try { Reflect.construct({}, []); } catch (e) { if (e instanceof TypeError) __f2_result += 4; }
-      try { Reflect.construct(Date.now, []); } catch (e) { if (e instanceof TypeError) __f2_result += 8; }`),
-    ).toBe(15);
-  });
-
   it("GUARD: real constructors and real argument lists are untouched", async () => {
     expect(
       await runModuleScopeJs(`

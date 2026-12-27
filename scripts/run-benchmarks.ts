@@ -217,7 +217,7 @@ async function runPerfSuite(): Promise<PerfBenchResult[]> {
     try {
       const t0 = performance.now();
       // #6776: `validate: false` keeps compileMs comparable with pre-validation runs.
-      const compileResult = await compile(workload.source, { fast: false, validate: false });
+      const compileResult = await compile(workload.source, { validate: false });
       const compileMs = performance.now() - t0;
 
       if (!compileResult.success) {

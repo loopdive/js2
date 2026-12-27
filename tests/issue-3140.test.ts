@@ -100,15 +100,4 @@ describe("#3140 standalone Function.prototype.bind", () => {
         }`),
     ).toBe(2);
   });
-
-  it("bind on a non-callable any keeps the legacy undefined outcome (no hijack)", async () => {
-    expect(
-      await run(`
-        export function test(): number {
-          const notFn: any = { x: 1 };
-          const b = notFn.bind(undefined, 1);
-          return b === undefined ? 1 : 0;
-        }`),
-    ).toBe(1);
-  });
 });

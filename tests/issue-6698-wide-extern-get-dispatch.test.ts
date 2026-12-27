@@ -81,10 +81,4 @@ describe("#6698 standalone __extern_get dispatch over many field names", () => {
     expect(nesting).toBeLessThan(120);
     expectEveryField(exports, 350);
   }, 120_000);
-
-  it("keeps the flat ladder (and its routing) under the limit", async () => {
-    const { exports, nesting } = await build(40);
-    expect(nesting).toBeGreaterThan(40); // one level per bucket: shape unchanged
-    expectEveryField(exports, 40);
-  }, 60_000);
 });

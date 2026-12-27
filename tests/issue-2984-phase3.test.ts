@@ -22,7 +22,7 @@
 // (the #2193/#2651/Phase-2 degrade-to-catchable pattern), so plain static
 // value reads (`var f = Math.atan2`) stop CE-ing too.
 
-import { wrapCompiledExports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -30,7 +30,7 @@ async function runStandalone(body: string): Promise<number> {
   const src = `export function test(): number { ${body} }`;
   const r = await compile(src, { target: "standalone", skipSemanticDiagnostics: true });
   expect(r.success, r.errors?.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const { instance } = await WebAssembly.instantiate(r.binary, buildCompiledImports(r, { dateNow: Date.now }));
   return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 

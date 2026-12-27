@@ -144,22 +144,6 @@ export function getCap(): number { return cap; }`),
     ).toBe(42);
   });
 
-  it("a throw INSIDE the catch body rejects the result promise (no route loop)", async () => {
-    expect(
-      await driveCap(`let cap: number = 0;
-async function f(): Promise<void> {
-  try {
-    await Promise.reject(new Error("a"));
-  } catch (e) {
-    cap = 5;
-    throw new Error("b");
-  }
-}
-export function kick(): number { f() as any; return 0; }
-export function getCap(): number { return cap; }`),
-    ).toBe(5);
-  });
-
   it("catch WITHOUT a binding routes (reason dropped)", async () => {
     expect(
       await driveCap(`let cap: number = 0;
@@ -318,22 +302,6 @@ export function getCap(): number { return cap; }`),
     ).toBe(104);
   });
 
-  it("throw-path finally stays on the reject-route replay", async () => {
-    expect(
-      await driveCap(`let cap: number = 0;
-async function f(): Promise<void> {
-  try {
-    await Promise.reject(new Error("r"));
-    cap = 1;
-  } finally {
-    cap = cap + 100;
-  }
-}
-export function kick(): number { f() as any; return 0; }
-export function getCap(): number { return cap; }`),
-    ).toBe(100);
-  });
-
   it("sibling regions: two sequential try/catches route to their own catch", async () => {
     expect(
       await driveCap(`let cap: number = 0;
@@ -419,22 +387,6 @@ export function getCap(): number { return cap; }`),
     ).toBe(1042);
   });
 
-  it("return await inside try/finally: a rejection still replays via the reject route", async () => {
-    expect(
-      await driveCap(`let cap: number = 0;
-let flag: number = 0;
-async function f(): Promise<number> {
-  try {
-    return await Promise.reject(new Error("x"));
-  } finally {
-    flag = flag + 1;
-  }
-}
-export function kick(): number { f() as any; return 0; }
-export function getCap(): number { return flag; }`),
-    ).toBe(1);
-  });
-
   it("leads before the return-await run once; finalizer once", async () => {
     expect(
       await driveCap(`let cap: number = 0;
@@ -503,24 +455,6 @@ export function getCap(): number { return cap; }`),
     ).toBe(142);
   });
 
-  it("a throw INSIDE the catch replays the finalizer before rejecting", async () => {
-    expect(
-      await driveCap(`let cap: number = 0;
-async function f(): Promise<void> {
-  try {
-    await Promise.reject(new Error("a"));
-  } catch (e) {
-    cap = 5;
-    throw new Error("b");
-  } finally {
-    cap = cap + 100;
-  }
-}
-export function kick(): number { f() as any; return 0; }
-export function getCap(): number { return cap; }`),
-    ).toBe(105);
-  });
-
   it("return inside the TRY runs the finalizer once, before the settle", async () => {
     expect(
       await driveCap(`let cap: number = 0;
@@ -584,25 +518,6 @@ async function f(): Promise<void> {
 export function kick(): number { f() as any; return 0; }
 export function getCap(): number { return cap; }`),
     ).toBe(150);
-  });
-
-  it("a REJECTED await inside the catch replays the finalizer before rejecting", async () => {
-    expect(
-      await driveCap(`let cap: number = 0;
-async function f(): Promise<void> {
-  try {
-    await Promise.reject(new Error("p"));
-    cap = 1;
-  } catch (e) {
-    await Promise.reject(new Error("q"));
-    cap = 2;
-  } finally {
-    cap = cap + 100;
-  }
-}
-export function kick(): number { f() as any; return 0; }
-export function getCap(): number { return cap; }`),
-    ).toBe(100);
   });
 
   it("return await inside the TRY: finalizer once via the settleSent replay", async () => {

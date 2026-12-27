@@ -140,13 +140,6 @@ export function test(): number {
 }`;
     expect(await run(src)).toBe(11143);
   });
-
-  it("CONTROL: a return-with-yield inside a loop body refuses (#680) instead of miscompiling", async () => {
-    const r = await build(`function* g(): any { while (true) { return yield 1; } }
-export function test(): number { const it: any = g(); return it.next().value; }`);
-    expect(r.success).toBe(false);
-    expect(r.errors?.map((e) => e.message).join("\n")).toMatch(/#680/);
-  });
 });
 
 describe("#6651 A6 — booleans and sent values keep their identity", () => {

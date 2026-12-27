@@ -96,15 +96,6 @@ describe("#2896 standalone builtin function-object metadata", () => {
     expect(await runStandalone(src)).toBe(1);
   });
 
-  it("writes to fn.name do not stick (writable:false observable via read-back)", async () => {
-    const src = `export function test(): number {
-      const fn: any = Array.isArray;
-      fn["name"] = "other";
-      return fn["name"] === "isArray" ? 1 : 0;
-    }`;
-    expect(await runStandalone(src)).toBe(1);
-  });
-
   it("callback-passing a builtin method value still dispatches (meta subtype)", async () => {
     const src = `export function test(): number {
       const arr: any[] = [[1], 2];

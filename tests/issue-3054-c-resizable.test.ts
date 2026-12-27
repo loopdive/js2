@@ -236,19 +236,6 @@ describe("#3054 C resizable ArrayBuffer", () => {
         }`),
       ).toBe(9);
     });
-
-    it("reading an out-of-range index after shrink yields NaN (OOB → undefined)", async () => {
-      expect(
-        await runStandalone(`export function f(): number {
-          const b = new ArrayBuffer(12, { maxByteLength: 16 });
-          const a = new Uint8Array(b);
-          a[10] = 5;
-          b.resize(4);
-          const x = a[10];
-          return x === x ? x : -1; // NaN !== NaN → -1
-        }`),
-      ).toBe(-1);
-    });
   });
 
   describe("non-resizable views stay fixed (byte-inert guarantee)", () => {

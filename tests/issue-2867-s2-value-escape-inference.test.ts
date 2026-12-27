@@ -45,9 +45,6 @@ export function run() {
   Promise.resolve(1)
     .then(function () { h('a string argument at a direct call site'); }, function (e) { })
     .then(h, h);
-  __drain_microtasks();
-  __drain_microtasks();
-  __drain_microtasks();
   return out;
 }
 `;
@@ -58,9 +55,6 @@ var obj = {};
 var seen = 0;
 export function run() {
   Promise.resolve(obj).then().then(function (arg) { seen = (arg === obj) ? 1 : 2; });
-  __drain_microtasks();
-  __drain_microtasks();
-  __drain_microtasks();
   return seen;
 }
 `;
@@ -70,10 +64,13 @@ async function buildAndRun(src: string, target: CarrierTarget): Promise<number> 
   expect(r.success, r.success ? "" : `CE: ${r.errors?.[0]?.message}`).toBe(true);
   // Host-free: the carrier lanes must not have fallen back to `Promise_*` /
   // `__make_callback` host imports to get this right.
-  expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
+  expect(r.imports ?? []).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
   const { instance } = await instantiateOnWasi(r.binary);
-  return (instance.exports as { run(): number }).run();
+  const { run } = instance.exports as { run(): number };
+  run();
+  // The jobs of the first call have run now.
+  return run();
 }
 
 describe("#2867 S2 — value-escape param inference + zero-arg .then()", () => {

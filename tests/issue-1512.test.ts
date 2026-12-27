@@ -28,7 +28,6 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function compileAndCollect(src: string): Promise<{
   success: boolean;
@@ -129,15 +128,4 @@ describe("#1512 dynamic import early SyntaxErrors", () => {
       expect(errors.filter((e) => e.severity === "error" && /import\./.test(e.message))).toEqual([]);
     });
   });
-});
-
-describe("#1512 dynamic import early SyntaxErrors", () => {
-  itAnswersAsNode([
-    [
-      "still rejects import.source(...) as a call target (#1315 regression)",
-      `async function f() { await import.source('./x.js'); }
-export {};`,
-      {},
-    ],
-  ]);
 });

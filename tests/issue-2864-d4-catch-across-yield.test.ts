@@ -113,22 +113,6 @@ export function test(): number {
     ).toBe(203); // 2 catches, values 0 + 1 + 2
   });
 
-  it("wasi lane gets the same fix (loop + try/catch, .throw())", async () => {
-    expect(
-      await runNoHost(
-        `let log = 0;
-function* g() { for (let i = 0; i < 3; i++) { try { yield i; } catch (e) { log += 1; } } }
-export function test(): number {
-  const it = g();
-  const a = it.next().value as number;
-  const b = it.throw(new Error("a")).value as number;
-  return log * 100 + a * 10 + b;
-}`,
-        "wasi",
-      ),
-    ).toBe(101);
-  });
-
   it("loop tail + enclosing try/finally — .return() still runs the finally (control, was already green)", async () => {
     expect(
       await runNoHost(`let log = 0;

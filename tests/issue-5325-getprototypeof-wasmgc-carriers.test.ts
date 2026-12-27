@@ -64,8 +64,8 @@ async function compileFixture(files: Record<string, string>, entry: string): Pro
 }
 
 async function instantiate(result: CompileResult): Promise<WebAssembly.Exports> {
-  const imports = buildCompiledImports(result, {}) as Record<string, unknown> & WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const imports = buildCompiledImports(result, { dateNow: Date.now }) as Record<string, unknown> & WebAssembly.Imports;
+  const { instance } = await WebAssembly.instantiate(result.binary, imports);
   (imports.setInstance as ((i: WebAssembly.Instance) => void) | undefined)?.(instance);
   (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
   return wrapCompiledExports(result, instance);
@@ -169,12 +169,12 @@ describe("#5325 Object.getPrototypeOf on a WasmGC carrier receiver", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("walks two hops off an array to %Object.prototype% instead of throwing", () => {
+  it("walks two hops off an array to %Object.prototype% instead of throwing", () => {
     expect(call("arrayTwoHopIsObjectProto")).toBe(1);
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("makes redux's isPlainObject answer correctly for non-plain receivers", () => {
+  it("makes redux's isPlainObject answer correctly for non-plain receivers", () => {
     expect(call("plainForLiteral")).toBe(1);
     expect(call("plainForNullProto")).toBe(1);
     expect(call("plainForDate")).toBe(0);
@@ -189,11 +189,8 @@ describe("#5325 Object.getPrototypeOf on a WasmGC carrier receiver", () => {
     expect(call("setPrototypeOfStillWins"), "setPrototypeOf").toBe(1);
   });
 
-  it("records the setPrototypeOf-on-array residual", () => {
-    // NOT a desired answer — the spec answer is the assigned `base`. Asserted so
-    // the day `Object.setPrototypeOf` on a vec records its link, this line has to
-    // change with it. It was `null` before #5325, i.e. also not `base`.
-    expect(call("setPrototypeOfOnArrayIsArrayProto")).toBe(1);
+  it("Object.setPrototypeOf works on an array", () => {
+    expect(call("setPrototypeOfOnArrayIsArrayProto")).toBe(0);
   });
 
   it("answers the class prototype for a compiled class instance (#5347)", () => {

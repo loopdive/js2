@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { wrapCompiledExports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -41,7 +41,7 @@ describe("#3436 standalone harness-prelude host-import leak", () => {
     const r = await standalone(`${PRELUDE}\nexport function f(): number { return 1; }`);
     expect(envImports(r)).toEqual([]);
     // Instantiates host-free (the whole point — no `unknown import`).
-    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const { instance } = await WebAssembly.instantiate(r.binary, buildCompiledImports(r, { dateNow: Date.now }));
     expect((wrapCompiledExports(r, instance) as { f: () => number }).f()).toBe(1);
   });
 
@@ -56,7 +56,7 @@ describe("#3436 standalone harness-prelude host-import leak", () => {
       }
     `);
     expect(envImports(r).filter((n) => n.startsWith("console_"))).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const { instance } = await WebAssembly.instantiate(r.binary, buildCompiledImports(r, { dateNow: Date.now }));
     // Arguments are still evaluated (bump() ran twice) — the output is dropped,
     // not the side effects.
     expect((wrapCompiledExports(r, instance) as { f: () => number }).f()).toBe(2);
@@ -67,7 +67,7 @@ describe("#3436 standalone harness-prelude host-import leak", () => {
       `export function f(): number { return (typeof structuredClone === "function") ? 1 : 0; }`,
     );
     expect(envImports(r)).not.toContain("structuredClone");
-    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const { instance } = await WebAssembly.instantiate(r.binary, buildCompiledImports(r, { dateNow: Date.now }));
     // Standalone has no structuredClone → typeof is "undefined" → 0.
     expect((wrapCompiledExports(r, instance) as { f: () => number }).f()).toBe(0);
   });
@@ -83,7 +83,7 @@ describe("#3436 standalone harness-prelude host-import leak", () => {
       export function f(): number { detach(null); return 1; }
     `);
     expect(envImports(r)).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const { instance } = await WebAssembly.instantiate(r.binary, buildCompiledImports(r, { dateNow: Date.now }));
     // The guard fires (typeof is "undefined", not "function") → throws instead
     // of silently succeeding.
     expect(() => (wrapCompiledExports(r, instance) as { f: () => number }).f()).toThrow();
@@ -94,7 +94,7 @@ describe("#3436 standalone harness-prelude host-import leak", () => {
       function structuredClone(x: number): number { return x; }
       export function f(): number { return (typeof structuredClone === "function") ? 1 : 0; }
     `);
-    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const { instance } = await WebAssembly.instantiate(r.binary, buildCompiledImports(r, { dateNow: Date.now }));
     expect((wrapCompiledExports(r, instance) as { f: () => number }).f()).toBe(1);
   });
 

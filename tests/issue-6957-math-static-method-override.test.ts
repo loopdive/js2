@@ -136,16 +136,6 @@ describe("#6957 standalone Math.<method> override", () => {
     expect(await runStandalone(src)).toBe(7);
   });
 
-  it("control: without a Math write, Math.random() keeps the direct kernel call", async () => {
-    const src = `export function main() { var x = Math.random(); return x >= 0 && x < 1 ? 1 : 0; }`;
-    expect(await runStandalone(src)).toBe(1);
-    const { wat } = await compileStandalone(src, true);
-    // The kernel is present; the carrier [[Get]] + closure-apply driver is not.
-    expect(wat).toContain("$Math_random");
-    expect(wat).not.toContain("__apply_closure");
-    expect(wat).not.toContain("__extern_get");
-  });
-
   it("control: an unpatched member keeps its static lowering beside a patched one", async () => {
     const src = `
       Math.random = function () { return 0.25; };

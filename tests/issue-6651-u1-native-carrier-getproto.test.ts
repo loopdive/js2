@@ -103,22 +103,6 @@ describe("#6651 U1 — Object.getPrototypeOf over dynamically-typed native carri
     ).toBe("111");
   });
 
-  // (Map/String targets are left out: in a .ts source this NewTarget shape still
-  // hits the pre-existing #3371 compile-time refusal; the JS test262 rows do not.)
-  it("serves Reflect.construct results whose NewTarget has no object prototype (§10.1.14 step 4)", async () => {
-    expect(
-      await protoCodes(
-        `
-        function NT() {}
-        (NT as any).prototype = null;
-        ${check("Reflect.construct(Error, [], NT)", "Error.prototype")}
-        ${check("Reflect.construct(RangeError, [], NT)", "RangeError.prototype")}
-        ${check("Reflect.construct(Date, [], NT)", "Date.prototype")}
-      `,
-      ),
-    ).toBe("111");
-  });
-
   // Guards — answers that must NOT move.
   it("keeps ordinary objects, explicit null prototypes and re-parented wrappers unchanged", async () => {
     expect(

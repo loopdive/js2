@@ -198,22 +198,6 @@ ${DRIVE}`),
     ).toBe(7);
   });
 
-  it("BOUNDARY: a destructuring DEFAULT stays on the host path (conditional suspension)", async () => {
-    // `const [a = yield 1] = vals` only evaluates the yield when the element is
-    // undefined. The continuation model suspends UNCONDITIONALLY, so admitting
-    // this shape would yield where the spec does not.
-    const r = await compile(
-      `function* g(): Generator<number, void, number> {
-  const [a = yield 1] = [];
-  yield a as number;
-}
-${DRIVE}`,
-      { fileName: "test.ts", target: "standalone" },
-    );
-    expect(r.success).toBe(false);
-    expect(r.errors?.[0]?.message ?? "").toContain("#680");
-  });
-
   // (#6979 S7-f, #7010) The gc lane's eager host buffer is retired: the same
   // shape lowers natively there too, with no `__gen_*` import.
   it("GATING: the gc lane lowers the newly-admitted shape without a __gen_* buffer", async () => {

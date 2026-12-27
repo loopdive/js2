@@ -1960,7 +1960,6 @@ export async function runHarness({
         result = await compile(moduleSource, {
           fileName: "react-dom.js",
           skipSemanticDiagnostics: true,
-          experimentalIR: process.env.DOGFOOD_REACT_DOM_LEGACY !== "1",
           sourceMap: true,
         });
       } catch (thrown) {

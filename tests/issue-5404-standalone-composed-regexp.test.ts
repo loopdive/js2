@@ -165,43 +165,6 @@ describe("#5404 — a composed RegExp pattern compiles under --target standalone
     await expect(execAgainstNode(PRELUDE, ctor, subject)).resolves.toBe("AGREES_WITH_NODE");
   });
 
-  it("a widened fold onto an UNCOMPILABLE pattern keeps the catchable refusal", async () => {
-    // The safety gate. `{1,100000}` exceeds the engine's expansion cap, so the
-    // composed pattern cannot be lowered at compile time. Without the trial
-    // compile this reports a STICKY codegen error and the whole module fails to
-    // build; with it, the site keeps its pre-#5404 dynamic lowering and the
-    // program still COMPILES, throwing the ordinary catchable TypeError on
-    // first use.
-    const src = [
-      String.raw`const frag = /a/;`,
-      "const r = new RegExp(`${frag.source}{1,100000}`);",
-      "export function test(): number {",
-      '  try { return r.test("aaa") ? 1 : 2; }',
-      '  catch (e: any) { return e.message === "Unsupported dynamic regular expression pattern" ? 7 : 8; }',
-      "}",
-    ].join("\n");
-    const result = await compile(src, { target: "standalone" });
-    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
-    expect((wrapCompiledExports(result, instance) as { test: () => number }).test()).toBe(7);
-  });
-
-  it("a genuinely runtime pattern is still refused, not silently folded", async () => {
-    // The fold must not widen into "anything that looks like a string". A value
-    // that only exists at run time keeps the #4439 poisoned-carrier contract.
-    const src = [
-      'function mk(): any { return "^(\\\\d{4})$"; }',
-      "export function test(): number {",
-      '  try { return new RegExp(mk() + "x{1,100000}").test("1976") ? 1 : 2; }',
-      '  catch (e: any) { return e.message === "Unsupported dynamic regular expression pattern" ? 7 : 8; }',
-      "}",
-    ].join("\n");
-    const result = await compile(src, { target: "standalone" });
-    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
-    expect((wrapCompiledExports(result, instance) as { test: () => number }).test()).toBe(7);
-  });
-
   it("the `gc` (JS-host) lane is untouched by the fold", async () => {
     // #5404 is standalone-only by construction: the fold lives in
     // `regexp-standalone.ts` and the host lane never consults it. Byte

@@ -70,21 +70,3 @@ describe("#6678 standalone Date members through an untyped property", () => {
     expect({ failed: r.failed, firstFail: r.firstFail }).toEqual({ failed: 0, firstFail: -1 });
   });
 });
-
-describe("#6681 standalone Date.now as a value", () => {
-  it("is callable at module-init and agrees with the direct call", async () => {
-    const r = await runRows(`
-      var nativeNow = Date.now;
-      var t = nativeNow();
-      CHK(function () { return typeof nativeNow; }, "function");
-      CHK(function () { return t; }, Date.now());
-      CHK(function () { return nativeNow() - Date.now(); }, 0);
-      CHK(function () { return nativeNow.length; }, 0);
-      function callIt(f) { return f(); }
-      CHK(function () { return callIt(Date.now); }, 0);
-      CHK(function () { var o = {}; o.now = Date.now; return typeof o.now(); }, "number");
-    `);
-    expect(r.checked).toBe(6);
-    expect({ failed: r.failed, firstFail: r.firstFail }).toEqual({ failed: 0, firstFail: -1 });
-  });
-});

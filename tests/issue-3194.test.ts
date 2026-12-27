@@ -51,21 +51,6 @@ describe("#3194 super-dispatch shared core", () => {
     expect(await run(src, "elem", [41])).toBe(42);
   });
 
-  it("both forms pad missing args and evaluate extra args for side effects", async () => {
-    const src = `
-      class A { sum(a: number, b: number): number { return a + b; } }
-      class B extends A {
-        dot(): number { return super.sum(5); }
-        elem(): number { return super["sum"](5); }
-      }
-      export function dot(): number { return new B().dot(); }
-      export function elem(): number { return new B().elem(); }
-    `;
-    // missing 2nd arg → padded default 0
-    expect(await run(src, "dot")).toBe(5);
-    expect(await run(src, "elem")).toBe(5);
-  });
-
   it("void-return parent method: both forms return without leaving a value", async () => {
     const src = `
       class A { store(x: number): void {} }

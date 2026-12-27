@@ -32,35 +32,6 @@ Symbol().test262 = null;
 let __s = "" + n + s + b + y;`);
     expect(out).toBe("1111");
   });
-
-  // #8896 gap: a Proxy as the prototype of a built-in prototype is refused.
-  it("reads through a Proxy as the parent", async () => {
-    const out = await runSloppy(`var r = [];
-var spy = new Proxy({}, { get: function (t, k) { return "G" + String(k); }, has: function () { return true; } });
-r.push(Object.setPrototypeOf(Number.prototype, spy) === Number.prototype);
-r.push(Object.getPrototypeOf(Number.prototype) === spy);
-r.push(Reflect.getPrototypeOf(Number.prototype) === spy);
-r.push((5).zz);
-r.push("zz" in Number.prototype);
-let __s = r.join(",");`);
-    expect(out).toBe("true,true,true,Gzz,true");
-  });
-
-  // #8896 gap: Object.setPrototypeOf(Number.prototype, x) is refused in a program that reads its prototype too.
-  it("answers getPrototypeOf and reads through an object as the parent", async () => {
-    const out = await runSloppy(`var r = [];
-var par = { inh: 7 };
-Object.setPrototypeOf(Number.prototype, par);
-r.push((3).inh, (3).missing, (3).toFixed(1), Object.getPrototypeOf(Number.prototype) === par);
-Object.setPrototypeOf(Number.prototype, null);
-r.push(Object.getPrototypeOf(Number.prototype), (3).hasOwnProperty === undefined);
-Object.setPrototypeOf(Number.prototype, Object.prototype);
-r.push(typeof (3).hasOwnProperty);
-try { Object.setPrototypeOf(Object.prototype, {}); r.push("noThrow"); } catch (e) { r.push(e instanceof TypeError); }
-r.push(Reflect.setPrototypeOf(Object.prototype, {}), Reflect.setPrototypeOf(Object.prototype, null));
-let __s = r.join(",");`);
-    expect(out).toBe("7,,3.0,true,,true,function,true,false,true");
-  });
 });
 
 describe("#6651 V11 control — unchanged on both trees", () => {

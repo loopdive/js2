@@ -34,7 +34,6 @@ import { compile } from "../src/index.js";
 
 const STANDALONE = {
   target: "standalone" as const,
-  hostBridge: "off" as const,
   fileName: "/p.ts",
   allowJs: true,
   skipSemanticDiagnostics: true,
@@ -114,7 +113,7 @@ describe("#6608 — per-name method dispatch on an unknown receiver, standalone"
       runStandaloneString(`(() => {${SLOTTED}
       const x = new (ce("%A%"))(1);
       return x.uniqB(); })()`),
-    ).resolves.toBe("!called value is not a function");
+    ).resolves.toBe("!Value is not callable");
   });
 
   it("fixes the ToPrimitive ladder too, which picks the FIRST declarer", async () => {

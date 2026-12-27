@@ -15,6 +15,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function run(source: string): Promise<unknown> {
   const r = await compile(source, { fileName: "t.mjs", skipSemanticDiagnostics: true, target: "standalone" });
@@ -22,7 +23,7 @@ async function run(source: string): Promise<unknown> {
   const module = await WebAssembly.compile(r.binary as BufferSource);
   expect(WebAssembly.Module.imports(module).length).toBe(0);
   const { exports } = await WebAssembly.instantiate(module, r.importObject);
-  return (exports as { test?: () => unknown }).test?.();
+  return (wrapCompiledExports(r, exports) as { test?: () => unknown }).test?.();
 }
 
 const Q = `function Q(){ this.v = 9; } Q.prototype.inc = function(){ return 1000; };`;

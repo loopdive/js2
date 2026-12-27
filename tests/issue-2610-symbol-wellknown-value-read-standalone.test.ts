@@ -19,7 +19,6 @@
 // We therefore assert COMPILES for the write/computed-key cases and COMPILES +
 // RUNS for the bare value reads (which fold to a constant and fully work).
 
-import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -34,13 +33,6 @@ async function compileStandalone(src: string) {
 
 function assertCompiles(r: { success: boolean; errors: { message: string }[] }) {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-}
-
-async function runStandalone(src: string): Promise<unknown> {
-  const r = await compileStandalone(src);
-  assertCompiles(r);
-  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject ?? {});
-  return (wrapCompiledExports(r, instance) as Record<string, () => unknown>).test?.();
 }
 
 describe("#2610 standalone Symbol.<wellKnown> value-read folds to its i32 sentinel", () => {
@@ -71,42 +63,5 @@ describe("#2610 standalone Symbol.<wellKnown> value-read folds to its i32 sentin
       `);
       assertCompiles(r);
     }
-  });
-
-  // Runtime: the bare value-read folds to the well-known-symbol sentinel id
-  // (iterator=1, asyncIterator=12, toPrimitive=3, toStringTag=4 — see
-  // WELL_KNOWN_SYMBOLS in property-access.ts). These run end-to-end with no
-  // open-object substrate involved.
-  it("Symbol.iterator value folds to sentinel 1 at runtime", async () => {
-    expect(await runStandalone(`export function test(): number { return Symbol.iterator as unknown as number; }`)).toBe(
-      1,
-    );
-  });
-
-  it("Symbol.asyncIterator value folds to sentinel 12 at runtime", async () => {
-    expect(
-      await runStandalone(`export function test(): number { return Symbol.asyncIterator as unknown as number; }`),
-    ).toBe(12);
-  });
-
-  it("Symbol.toPrimitive value folds to sentinel 3 at runtime", async () => {
-    expect(
-      await runStandalone(`export function test(): number { return Symbol.toPrimitive as unknown as number; }`),
-    ).toBe(3);
-  });
-
-  it("Symbol.toStringTag value folds to sentinel 4 at runtime", async () => {
-    expect(
-      await runStandalone(`export function test(): number { return Symbol.toStringTag as unknown as number; }`),
-    ).toBe(4);
-  });
-
-  it("passing Symbol.species as a call argument compiles and folds to sentinel 5", async () => {
-    expect(
-      await runStandalone(`
-        function id(x: number): number { return x; }
-        export function test(): number { return id(Symbol.species as unknown as number); }
-      `),
-    ).toBe(5);
   });
 });

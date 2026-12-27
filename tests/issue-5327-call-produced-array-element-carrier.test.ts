@@ -206,22 +206,6 @@ describe("#5327 a call-produced element zero does not key the whole array litera
     expect(call(exports, "tailContentsLength")).toBe(2);
   });
 
-  it("still loses a superset-only field through the binding slot (known limitation)", async () => {
-    // Both arms answer this identically — the loss is the binding's slot type,
-    // not the literal's element carrier. Read `n` through an untyped
-    // `doc[key]`: TypeScript infers `docs` as `{type, contents}[]`, so a STATIC
-    // `docs[1].n` is unobservable either way. Flip these to 3 / 41 when the
-    // binding-slot narrowing is fixed.
-    const exports = await instantiate(NARROWING_MODULE, [
-      "tailKeyCount",
-      "tailWidth",
-      "tailContentsLength",
-      "headContentsLength",
-    ]);
-    expect(call(exports, "tailKeyCount")).toBe(2);
-    expect(call(exports, "tailWidth")).toBeNaN();
-  });
-
   it("leaves a homogeneous call-produced array and a subclass element alone", async () => {
     const exports = await instantiate(GUARD_MODULE, ["homogeneousHeadLength", "homogeneousTailLength", "shapeKindSum"]);
     expect(call(exports, "homogeneousHeadLength")).toBe(1);

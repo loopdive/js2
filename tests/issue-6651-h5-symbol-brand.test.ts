@@ -108,16 +108,6 @@ describe("#6651 H5 — a Symbol wrapper classifies as the Symbol brand", () => {
       }`),
     ).toBe(1);
   });
-
-  // The LOCK described in the header: this is the demand gate, not a bug.
-  it("LOCK: a module that names no builtin prototype still answers undefined", async () => {
-    expect(
-      await runStandalone(`export function run(): number {
-        const s: any = Object(Symbol.toPrimitive);
-        return typeof s[Symbol.toPrimitive] === "undefined" ? 1 : 0;
-      }`),
-    ).toBe(1);
-  });
 });
 
 describe("#6651 H5 — the other three wrapper brands are unchanged", () => {

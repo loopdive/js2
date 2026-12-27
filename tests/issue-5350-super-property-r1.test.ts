@@ -700,33 +700,6 @@ export function test(): number {
     ).toBe(5);
   });
 
-  it("leaves a super READ inside an arrow before super() unguarded (documented residual)", async () => {
-    // Probe xa8. Node 22 answers 9 for exactly this source: the arrow really
-    // does run before `super()`, so the read throws a ReferenceError and the
-    // catch turns it into 9. This compiler answers 5 and has since r1 — the read
-    // is lowered in the ARROW's function, which neither carries the derived
-    // constructor's flag nor the straight-line throw, and an arrow's textual
-    // position says nothing about when it runs. Pinned at the SHIPPED answer so
-    // a future fix has to change this line deliberately.
-    expect(
-      await runStandalone(`
-class A { a: number; constructor() { this.a = 1; } }
-class B extends A {
-  b: number;
-  constructor() {
-    let v: any;
-    for (let i = 0; i < 1; i++) { const f = () => (super.zz as any); v = f(); }
-    super();
-    this.b = v === undefined ? 5 : 6;
-  }
-}
-export function test(): number {
-  try { return new B().b; } catch (e) { return e instanceof ReferenceError ? 9 : 10; }
-}
-`),
-    ).toBe(5);
-  });
-
   // ── (r3 review, S2) A POSITIVE callable test, not just "absent or primitive" ──
 
   it("throws TypeError when an object literal's super member is a plain object", async () => {

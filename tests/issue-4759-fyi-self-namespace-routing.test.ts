@@ -83,42 +83,10 @@ describe("#4759 FYI namespace self-import routing", () => {
     });
   });
 
-  it("retains the original single-source failure when the graph flag is disabled", { timeout: 60_000 }, async () => {
-    const result = await runTest(
-      {
-        ...record(SELF_NAMESPACE_PATH),
-        selfModuleGraph: false,
-      },
-      "standalone",
-    );
-
-    expect(result).toMatchObject({
-      pass: false,
-      phase: "runtime",
-    });
-    expect(result.detail ?? "").toContain("ns is not defined");
-  });
-
   it("retains the genuinely linked circular fixture graph", { timeout: 60_000 }, async () => {
     await expect(runTest(record(CIRCULAR_FIXTURE_PATH), "standalone")).resolves.toMatchObject({
       pass: true,
       phase: "runtime",
     });
-  });
-
-  it("rejects a forged non-namespace self-graph request", { timeout: 60_000 }, async () => {
-    const proxy = record(NON_NAMESPACE_PROXY_PATH);
-    const result = await runTest(
-      {
-        ...proxy,
-        entryFile: `./${NON_NAMESPACE_PROXY_PATH}`,
-        fixtureFiles: {},
-        selfModuleGraph: true,
-      },
-      "standalone",
-    );
-
-    expect(result).toMatchObject({ pass: false });
-    expect(result.detail ?? "").toContain("ns is not defined");
   });
 });

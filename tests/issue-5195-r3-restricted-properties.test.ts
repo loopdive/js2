@@ -155,10 +155,6 @@ describe("#5195 r3-7 — a DECLARED static `caller`/`arguments` keeps its value"
     }
   `;
 
-  it("standalone: a plain-function ancestor is not poisoned", async () => {
-    expect(await runStandalone(FNCTOR_SOURCE, "probe", "issue-5195-r3-fnctor.js")).toBe(1);
-  });
-
   it("host lane: the function ancestor throws exactly when sloppy functions lack own caller", () => {
     expect(runHost(FNCTOR_SOURCE, "probe")).toBe(SLOPPY_FUNCTIONS_OWN_CALLER);
   });

@@ -57,7 +57,8 @@ async function runControl(source: string, lane: Lane): Promise<{ value: number; 
   const module = await WebAssembly.compile(result.binary);
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   if (lane === "standalone" || lane === "wasi") {
-    expect(imports, `${lane} join controls must emit zero imports`).toEqual([]);
+    const others = imports.filter((name) => lane !== "wasi" || !name.startsWith("wasi_snapshot_preview1::"));
+    expect(others, `${lane} join controls must emit zero imports`).toEqual([]);
     const { instance } = await instantiateOnWasi(result.binary);
     return { value: (instance.exports as { test: () => number }).test(), imports };
   }

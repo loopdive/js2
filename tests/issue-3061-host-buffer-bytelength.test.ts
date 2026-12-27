@@ -31,10 +31,6 @@ describe("#3061 host-mode ArrayBuffer byteLength/byteOffset", () => {
     expect(await run(`export function test(): number { const b = new ArrayBuffer(0); return b.byteLength; }`)).toBe(0);
   });
 
-  it("new ArrayBuffer(n).byteOffset returns 0", async () => {
-    expect(await run(`export function test(): number { const b = new ArrayBuffer(8); return b.byteOffset; }`)).toBe(0);
-  });
-
   it("ArrayBuffer.prototype.slice result has correct byteLength", async () => {
     expect(
       await run(

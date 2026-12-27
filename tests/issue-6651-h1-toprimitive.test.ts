@@ -71,30 +71,6 @@ te(16, function () { "".indexOf({ valueOf: {}, toString: {} }); });
 __r = b;`),
     ).toBe(31);
   });
-
-  // Negative controls: the shapes that already worked must keep their answers.
-  it("controls — callable toString, absent own toString, a user @@toPrimitive on a wrapper; String() residual pin", async () => {
-    expect(
-      await run(`var b = 0;
-if ("__foo__".indexOf({ toString: function () { return "foo"; }, valueOf: function () { throw 1; } }) === 2) b |= 1;
-// no OWN toString: Object.prototype.toString answers, valueOf is unreachable
-if ("x[object Object]".indexOf({ valueOf: function () { return "q"; } }) === 1) b |= 2;
-var w = Object(Symbol("s"));
-w[Symbol.toPrimitive] = function () { return "a"; };
-if ("xa".indexOf(w) === 1) b |= 4;
-// RESIDUAL pin, spec-WRONG on purpose: String(wrapper) is ToString(object), so
-// §7.1.1 answers the Symbol and it should throw. This slice leaves String()
-// on the lenient provider; the lane that fixes it must update this line.
-if (String(Object(Symbol("z"))) === "Symbol(z)") b |= 8;
-// a toString returning a BOOLEAN renders "true", not the number its i32 carries
-// (the one regression the first cut of this slice had: String/concat S15.5.4.6_A1_T10)
-if ("lego".concat({ toString: function () { return true; } }) === "legotrue") b |= 16;
-// …and a valueOf returning NULL (after a skipped own toString) is the primitive null
-// (the second: indexOf/searchstring-tostring-wrapped-values)
-if ("__null__".indexOf({ valueOf: function () { return null; }, toString: null }) === 2) b |= 32;
-__r = b;`),
-    ).toBe(63);
-  });
 });
 
 describe("#6651 H1 — ToIntegerOrInfinity(position) through ToPrimitive(number)", () => {

@@ -178,7 +178,9 @@ describe("#682 standalone RegExp literal-substring backend", () => {
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(r.imports.some((i) => HOST_REGEXP_IMPORT_RE.test(`${i.module}::${i.name}`))).toBe(false);
     const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
-    expect(() => (wrapCompiledExports(r, instance) as { test(re: RegExp): number }).test(/abc/)).toThrow();
+    expect(() => (wrapCompiledExports(r, instance) as { test(re: RegExp): number }).test(/abc/)).toThrow(
+      "cannot take a RegExp",
+    );
   });
 
   it("runtime-brand-checks mutable RegExp receivers after an opaque overwrite", async () => {
@@ -199,7 +201,9 @@ describe("#682 standalone RegExp literal-substring backend", () => {
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(r.imports.some((i) => HOST_REGEXP_IMPORT_RE.test(`${i.module}::${i.name}`))).toBe(false);
     const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
-    expect(() => (wrapCompiledExports(r, instance) as { test(re: RegExp): number }).test(/abc/)).toThrow();
+    expect(() => (wrapCompiledExports(r, instance) as { test(re: RegExp): number }).test(/abc/)).toThrow(
+      "cannot take a RegExp",
+    );
   });
 
   it("RegExp-consuming string methods (String.prototype.replace) compile standalone (no host import)", async () => {

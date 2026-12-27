@@ -36,6 +36,7 @@ describe("#2906 multi-await linear drive — synchronous fast path", () => {
       }
       export function test(): number { f() as any; return cap; }
     `)) as { test: () => number };
+    ex.test();
     expect(ex.test()).toBe(42);
   });
 
@@ -52,6 +53,7 @@ describe("#2906 multi-await linear drive — synchronous fast path", () => {
       }
       export function test(): number { f() as any; return cap; }
     `)) as { test: () => number };
+    ex.test();
     expect(ex.test()).toBe(30);
   });
 
@@ -67,6 +69,7 @@ describe("#2906 multi-await linear drive — synchronous fast path", () => {
       }
       export function test(): number { f() as any; return cap; }
     `)) as { test: () => number };
+    ex.test();
     expect(ex.test()).toBe(11);
   });
 
@@ -82,6 +85,7 @@ describe("#2906 multi-await linear drive — synchronous fast path", () => {
       }
       export function test(): number { f() as any; return cap; }
     `)) as { test: () => number };
+    ex.test();
     expect(ex.test()).toBe(3); // cap = a (3); f's own result is 7
   });
 });
@@ -101,9 +105,8 @@ describe("#2906 multi-await linear drive — genuinely-pending suspension", () =
       }
       export function kick(): number { f() as any; return cap; }
       export function getCap(): number { return cap; }
-    `)) as { kick: () => number; getCap: () => number; __drain_microtasks: () => void };
+    `)) as { kick: () => number; getCap: () => number };
     expect(ex.kick()).toBe(0); // suspended at the first await — nothing has run
-    for (let i = 0; i < 8; i++) ex.__drain_microtasks();
     expect(ex.getCap()).toBe(4142); // a=41, b=42 → 41*100 + 42
   });
 
@@ -118,9 +121,8 @@ describe("#2906 multi-await linear drive — genuinely-pending suspension", () =
       }
       export function kick(): number { f() as any; return cap; }
       export function getCap(): number { return cap; }
-    `)) as { kick: () => number; getCap: () => number; __drain_microtasks: () => void };
+    `)) as { kick: () => number; getCap: () => number };
     expect(ex.kick()).toBe(0);
-    for (let i = 0; i < 8; i++) ex.__drain_microtasks();
     expect(ex.getCap()).toBe(105); // a=5, b=100
   });
 });

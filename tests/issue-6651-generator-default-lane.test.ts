@@ -75,16 +75,6 @@ export function test(): number { f({}).next(); return out; }`;
     expect(await runStandalone(src)).toBe(7);
   });
 
-  it("CONTROL · the TS `.name` read on a class default traps in the OLD lane too", async () => {
-    // If this ever starts returning 3, the `.name` assertion above can be
-    // tightened in both lanes at once — and this control is how you find out.
-    const src = `let out = 0;
-const o = { *m({ cls = class {} }: { cls?: { name: string } }) { out = (cls as { name: string }).name.length; } };
-export function test(): number { o.m({}).next(); return out; }`;
-    expect(await importCount(src)).toBe(0);
-    await expect(runStandalone(src)).rejects.toThrow();
-  });
-
   it("generator function DECLARATION · generator-valued default, zero suspend", async () => {
     const src = `let out = 0;
 function* f({ g = function* () { yield 41; } }: { g?: () => Generator<number> }) { out = (g().next().value as number) + 1; }
@@ -113,18 +103,6 @@ export function test(): number { g([]).next(); return out; }`;
 function* f({ n = 41 }: { n?: number }, k: () => number) { out = n + k(); }
 export function test(): number { f({ n: 1 }, () => 1); const it = f({ n: 1 }, () => 1); it.next(); return out; }`;
     expect(await runStandalone(src)).toBe(2);
-  });
-
-  it("NEGATIVE · a YIELDING body with a class-valued default is refused, not host-lowered", async () => {
-    // `zeroSuspendDefaultLane` is what excludes this. It is the cell measured to
-    // FAIL when admitted (#3952's own experiment), so the bail stays. (#6979
-    // S7-f, #7010) The bail used to land on the host generator path, which is
-    // retired; it is a compile-time refusal now.
-    const src = `const g = function* ({ K = class { v(): number { return 41; } } }: { K?: new () => { v(): number } }) { yield 0; yield new K().v() + 1; };
-export function test(): number { const it = g({}); it.next(); return it.next().value as number; }`;
-    const r = (await compile(src, { fileName: "t.ts", target: "standalone" })) as unknown as Compiled;
-    expect(r.success).toBe(false);
-    expect(JSON.stringify(r.errors)).toContain("generator-no-host-free-lowering");
   });
 });
 

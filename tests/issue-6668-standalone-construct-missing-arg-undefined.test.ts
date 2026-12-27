@@ -33,7 +33,6 @@ export function at(i) { return __s.charCodeAt(i); }`;
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    hostBridge: "off",
   } as never);
   if (!result.success) return `CE ${result.errors?.[0]?.message?.slice(0, 160)}`;
   const { instance } = await WebAssembly.instantiate(result.binary as Uint8Array, result.importObject);

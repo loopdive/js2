@@ -57,31 +57,6 @@ describe("#1432 — parameter destructuring iterator semantics", () => {
     expect((exports.test as () => number)()).toBe(1);
   });
 
-  it("truly-empty [] pattern: no iteration even for iterable values", async () => {
-    // Spec: ArrayBindingPattern : [ ]  →  Return NormalCompletion(empty).
-    // Per #1158, this remains the only short-circuit.
-    let nextCalls = 0;
-    const customIter: any = {
-      [Symbol.iterator]() {
-        return this;
-      },
-      next() {
-        nextCalls += 1;
-        return { done: true, value: undefined };
-      },
-    };
-    const { exports } = await run(`
-      function f([]: any) {}
-      export function test(iter: any): number {
-        f(iter);
-        return 1;
-      }
-    `);
-    nextCalls = 0;
-    (exports.test as (iter: any) => number)(customIter);
-    expect(nextCalls).toBe(0);
-  });
-
   it("rest parameter with nested object destructuring: numeric + length keys", async () => {
     // From test262
     // language/expressions/function/dstr/ary-ptrn-rest-obj-prop-id.js

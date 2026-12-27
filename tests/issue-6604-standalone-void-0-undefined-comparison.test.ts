@@ -43,7 +43,6 @@ export function prepare() {
 export function at(i) { return __s.charCodeAt(i); }`;
   const result = (await compile(source, {
     target: "standalone",
-    hostBridge: "off",
     fileName: "/p.ts",
     allowJs: true,
     skipSemanticDiagnostics: true,

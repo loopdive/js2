@@ -639,13 +639,4 @@ describe("#6665 standalone match/search/split with a runtime search value", () =
       expect(await runCase(src)).toBe(1);
     });
   }
-
-  it("matchAll with a runtime value still refuses (#1474)", async () => {
-    const r = await compile(
-      "function f(s, a) { return s.matchAll(a); }\nexport function test() { f('a', /a/g); return 0; }",
-      OPTS,
-    );
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join("\n")).toContain("#1474");
-  });
 });

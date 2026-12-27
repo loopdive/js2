@@ -27,7 +27,6 @@ import { compileMulti } from "../src/index.js";
 async function run(source: string, target: "standalone" | "gc"): Promise<string> {
   const entry = "/main.js";
   const options: Record<string, unknown> = { allowJs: true, skipSemanticDiagnostics: true, target };
-  if (target === "standalone") options.hostBridge = "off";
   const result = await compileMulti({ [entry]: source }, entry, options as never);
   if (!result.success) return `CE ${result.errors?.[0]?.message?.slice(0, 160)}`;
   const { instance } = await WebAssembly.instantiate(result.binary as Uint8Array, result.importObject);

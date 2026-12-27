@@ -48,7 +48,8 @@ describe("#2906 slice 3a — while-with-await drive machine", () => {
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
     `)) as { kick: () => number; getCap: () => number };
-    expect(ex.kick()).toBe(33); // 10 + 11 + 12, no suspension needed
+    ex.kick();
+    expect(ex.getCap()).toBe(33); // 10 + 11 + 12, no suspension needed
   });
 
   it("GENUINELY-PENDING loop suspends each iteration; the drain resumes and the accumulator survives (frame spill)", async () => {
@@ -66,9 +67,8 @@ describe("#2906 slice 3a — while-with-await drive machine", () => {
       }
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
-    `)) as { kick: () => number; getCap: () => number; __drain_microtasks: () => void };
+    `)) as { kick: () => number; getCap: () => number };
     expect(ex.kick()).toBe(0); // suspended on the first iteration's pending await
-    ex.__drain_microtasks(); // resumes each iteration in turn across the back-edge
     expect(ex.getCap()).toBe(33); // 10 + 11 + 12 — sum + i survived every suspension
   });
 
@@ -84,7 +84,8 @@ describe("#2906 slice 3a — while-with-await drive machine", () => {
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
     `)) as { kick: () => number; getCap: () => number };
-    expect(ex.kick()).toBe(99); // condGoto false → straight to exit, cap set synchronously
+    ex.kick();
+    expect(ex.getCap()).toBe(99); // condGoto false → straight to exit, cap set synchronously
   });
 
   it("a prefix local is carried across the back-edge and combined with each resumed value", async () => {
@@ -103,9 +104,8 @@ describe("#2906 slice 3a — while-with-await drive machine", () => {
       }
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
-    `)) as { kick: () => number; getCap: () => number; __drain_microtasks: () => void };
+    `)) as { kick: () => number; getCap: () => number };
     expect(ex.kick()).toBe(0);
-    ex.__drain_microtasks();
     // i=0: base(100)+v(1)=101; i=1: base(100)+v(2)=102 → 203
     expect(ex.getCap()).toBe(203);
   });
@@ -125,9 +125,8 @@ describe("#2906 slice 3a — while-with-await drive machine", () => {
       }
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
-    `)) as { kick: () => number; getCap: () => number; __drain_microtasks: () => void };
+    `)) as { kick: () => number; getCap: () => number };
     expect(ex.kick()).toBe(0);
-    ex.__drain_microtasks();
     expect(ex.getCap()).toBe(4);
   });
 

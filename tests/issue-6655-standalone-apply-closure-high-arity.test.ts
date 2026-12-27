@@ -65,7 +65,6 @@ async function runCase(decl: string, read: string): Promise<string> {
 
   const result = (await compile(source, {
     target: "standalone",
-    hostBridge: "off",
     allowJs: true,
     skipSemanticDiagnostics: true,
   } as never)) as unknown as { success: boolean; errors: { message: string }[]; binary: Uint8Array };

@@ -151,6 +151,7 @@ import {
   tryLowerRealmStaticCall,
 } from "./realm/realm-static-call.js";
 import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee } from "./realm/math-method-table.js";
+import { isOwnMathKey } from "./realm/unreached-math.js";
 import { mathParameters, realmAnswersMathCall } from "../shared/contracts/math-methods.js";
 import { callTemplateTag, lowerPreparedTemplate } from "./arrays/prepared-tagged-template.js";
 import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
@@ -7859,7 +7860,8 @@ function staticPredicateHost(cx: LowerCtx): IrStaticPredicateHost {
 
 /**
  * (#7883) `Math.<m>(…)` or `Math["<m>"](…)` off the ambient `Math`: its intrinsic, or the realm's on the Prepared lane.
- * `undefined` for another callee, a spread argument (#8532: a call through the value), or a `pow` the realm declines.
+ * `undefined` for another callee, a spread argument (#8532: a call through the value), an inherited method (#8896:
+ * `Math.hasOwnProperty`), or a `pow` the realm declines.
  */
 function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
   const callee = mathCallee(expr.expression);
@@ -7870,7 +7872,7 @@ function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId 
   const host = functionObjectLoweringHost(cx);
   if (host.createsFunctionObjects()) {
     const value = lowerRealmMathCall(expr, host);
-    if (value === undefined && !realmAnswersMathCall(callee.method))
+    if (value === undefined && isOwnMathKey(callee.method) && !realmAnswersMathCall(callee.method))
       demoteToLegacy("method-call-unsupported", unlisted);
     return value;
   }

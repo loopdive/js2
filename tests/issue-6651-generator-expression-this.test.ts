@@ -103,27 +103,6 @@ describe("#6651 A1 — `this` in a standalone native generator function expressi
     expect(value).toBe(11);
   });
 
-  it("A2 — a YIELDING method is refused (the default would cross a suspension)", async () => {
-    // The zero-suspend precondition is load-bearing, not incidental: with a
-    // `yield` in the body the binding must survive the suspension, which is
-    // the #3952 cross-suspend shape this deliberately does NOT admit. In
-    // standalone that surfaces as a `__gen_*` host-import requirement — which
-    // the test262 standalone lane scores as a compile_error rather than as a
-    // silently wrong value. (`compile()` itself succeeds; the refusal lives in
-    // the runner's host-import check, so assert on the import list.)
-    const src = `
-      export function test(): number {
-        let n = 0;
-        const C: any = class { *method([gen = function*() {}]: any[]) { yield 1; n = (gen as any).name === "gen" ? 1 : 0; } };
-        const it = new C().method([]); it.next(); it.next();
-        return n;
-      }
-    `;
-    // (#7010) No longer a `__gen_*` host-import requirement: compile() itself
-    // refuses the shape, naming #7010.
-    await expect(runStandalone(src)).rejects.toThrow(/#7010/);
-  });
-
   it("two receivers get two independent frames", async () => {
     const src = `
       export function test(): number {

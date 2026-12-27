@@ -10,6 +10,7 @@ import {
   HOST_ONLY_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
+import { bindingNames } from "../resolve/module-specifiers.js";
 import { isImportExpression } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
 import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
@@ -28,14 +29,17 @@ const isDeclaredOnly = (node: ts.Node): boolean =>
   ts.canHaveModifiers(node) &&
   ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.DeclareKeyword) === true;
 
-/** The names of variables, functions and classes that the statements declare. */
-function declaredNames(statements: readonly ts.Statement[]): string[] {
-  return statements
-    .flatMap((statement): readonly ts.Node[] =>
-      ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement],
-    )
-    .map((declaration) => (declaration as Partial<ts.NamedDeclaration>).name)
-    .flatMap((name) => (name && ts.isIdentifier(name) ? [name.text] : []));
+/** The names of variables, functions and classes that the statements declare, those in patterns too. */
+function declaredNames(statements: readonly ts.Statement[]): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const statement of statements)
+    if (ts.isVariableStatement(statement))
+      for (const { name } of statement.declarationList.declarations) bindingNames(name, names);
+    else {
+      const { name } = statement as Partial<ts.NamedDeclaration>;
+      if (name && ts.isIdentifier(name)) bindingNames(name, names);
+    }
+  return names;
 }
 
 /**
@@ -53,7 +57,9 @@ function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
   const values = [...declared, ...inGlobal].filter(
     (statement) => !ts.isInterfaceDeclaration(statement) && !ts.isEnumDeclaration(statement),
   );
-  return new Set(declaredNames(values).filter((name) => !GLOBAL_VALUE_NAMES.has(name) && !LIBRARY_GLOBALS.has(name)));
+  return new Set(
+    [...declaredNames(values)].filter((name) => !GLOBAL_VALUE_NAMES.has(name) && !LIBRARY_GLOBALS.has(name)),
+  );
 }
 
 /** The names Node, Deno and Bun define beyond the ones the checker's library or {@link HOST_ONLY_GLOBAL_NAMES} has. */
@@ -153,7 +159,7 @@ export function programNeeds(
     ...(joined.library ?? []),
     ...sourceFiles
       .filter((file) => !ts.isExternalModule(file))
-      .flatMap((file) => declaredNames(file.statements.filter((statement) => !isDeclaredOnly(statement)))),
+      .flatMap((file) => [...declaredNames(file.statements.filter((statement) => !isDeclaredOnly(statement)))]),
   ]);
   const comesFromProgram = (symbol: ts.Symbol | undefined): boolean =>
     symbol?.declarations?.some(

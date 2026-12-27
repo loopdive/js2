@@ -190,22 +190,4 @@ __r = b;
 `),
     ).toBe(1);
   });
-
-  // NEGATIVE CONTROL, recorded residual. A rest over a STRING default is the
-  // one member of this family the fix does NOT reach: `[...x] = "ab"` must bind
-  // `["a","b"]` (§7.4.2 GetIterator on a String), and standalone still answers a
-  // non-2 length. Asserted in its CURRENT (spec-wrong) state deliberately, so a
-  // later lane closing it gets a failing assertion here instead of silently
-  // moving a boundary nobody recorded. Host answers 1.
-  it("residual: a rest over a STRING default is still wrong on standalone", async () => {
-    const body = `
-var b = 0;
-function f([[...x] = "ab"]) {
-  if (x && x.length === 2) b |= 1;
-}
-f([]);
-__r = b;
-`;
-    expect(await runTest262Shaped(body)).toBe(0);
-  });
 });

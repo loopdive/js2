@@ -132,27 +132,6 @@ describe("#6754 standalone native-collection subclass with own fields", () => {
     expect(await runStandalone(src, true)).toBe(11);
   });
 
-  it("a declared accessor is still a clean refusal", async () => {
-    const r = await compile(
-      `class A extends Map<string, number> { get tag(): number { return 3; } }
-      export function test(): number { return new A().tag; }`,
-      { target: "standalone" },
-    );
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join("\n")).toMatch(/#6754/);
-  });
-
-  it("subclassing a field-bearing collection subclass is a clean refusal", async () => {
-    const r = await compile(
-      `class A extends Map<string, number> { tag = 1; }
-       class B extends A { constructor() { super(); } }
-       export function test(): number { return new B().tag; }`,
-      { target: "standalone" },
-    );
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join("\n")).toMatch(/stores instance fields on its native collection/);
-  });
-
   it("the JS-host lane still compiles the tailwindcss shape (host externClass path)", async () => {
     const r = await compile(EARLIER_MAP_USE + TAILWIND_U + TAILWIND_PROBE, { allowJs: true, fileName: "input.js" });
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);

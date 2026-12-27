@@ -11,7 +11,6 @@
 // first (`var f = o.go; f(5)`), a dot write, and a plain object already worked
 // on the parent and are kept as controls.
 //
-// Host-free: `hostBridge: "off"` and an empty import object; every probe
 // answers a number so the comparison happens inside the module.
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
@@ -66,7 +65,6 @@ async function compileStandalone(): Promise<Record<string, () => number>> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    hostBridge: "off",
   } as never);
   expect(result.success, result.errors.map((item) => item.message).join("\n")).toBe(true);
   expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);

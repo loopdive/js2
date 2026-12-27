@@ -160,14 +160,14 @@ const CASES: Record<string, [string, number]> = {
     }`,
     0,
   ],
-  "C2 NON-empty ARRAY Properties -> still refuses loudly [2]": [
+  "C2 NON-empty ARRAY Properties [0]": [
     `export function test(): number {
       const obj: any = {};
       const props: any = [{ value: 1 }];
       props.prop = { value: 8, enumerable: true };
       try { Object.defineProperties(obj, props); return obj.hasOwnProperty("prop") ? 0 : 1; } catch (e) { return 2; }
     }`,
-    2,
+    0,
   ],
   "D1 ARRAY receiver O with $Object Properties [0]": [
     `export function test(): number {

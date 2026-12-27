@@ -62,7 +62,7 @@ export function test(): number {
 `;
 
 async function runModule(target: "standalone"): Promise<number> {
-  const result = await compileMulti({ "./self.js": SELF_IMPORT_MODULE }, "./self.js", {
+  const result = await compileMulti({ "./self.ts": SELF_IMPORT_MODULE }, "./self.ts", {
     allowJs: true,
     skipSemanticDiagnostics: true,
     emitWat: false,

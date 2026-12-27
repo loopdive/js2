@@ -342,6 +342,23 @@ describe("#1058 consumer-driven pure barrels", () => {
     expect(provider).toContain("function retainedOuterLeaf");
   });
 
+  it("(#8896) names no module that it leaves out of the graph", () => {
+    const root = fixture({
+      "entry.ts": `import { run } from "./barrel.js"; export const test = run;`,
+      "barrel.ts": `
+        import { run, spare } from "./provider.js";
+        import { unused } from "./unused.js";
+        export * from "./star.js";
+        export { run, spare, unused };`,
+      "provider.ts": `export const run = 1; export const spare = 2;`,
+      "unused.ts": `export const unused = 99;`,
+      "star.ts": `export const star = 100;`,
+    });
+    const barrel = graphContent(graph(root, true), "barrel.ts");
+    expect(barrel).not.toMatch(/unused|star/);
+    expect(barrel).toContain("export { run, spare };");
+  });
+
   it("compiles and executes a transitive named-demand graph with the same dynamic result", async () => {
     const root = fixture({
       "entry.ts": `

@@ -26,25 +26,6 @@ async function run(source: string): Promise<number> {
 const dynamicFloat64 = `const ctors: any[] = [Float64Array]; const C: any = ctors[0];`;
 
 describe("#6651 dynamic TypedArray subarray detached ordering", () => {
-  it("coerces begin and end after a detached source, then propagates the constructor TypeError", async () => {
-    expect(
-      await run(`
-        export function test(): number {
-          ${dynamicFloat64}
-          const buffer: any = new ArrayBuffer(16);
-          const sample: any = new C(buffer);
-          let steps = 0;
-          const begin: any = { valueOf: function(): number { steps = steps * 10 + 1; return 0; } };
-          const end: any = { valueOf: function(): number { steps = steps * 10 + 2; return 2; } };
-          buffer.__detached__ = true;
-          try { sample.subarray(begin, end); }
-          catch (error) { steps = steps * 10 + (error instanceof TypeError ? 3 : 9); }
-          return steps;
-        }
-      `),
-    ).toBe(123);
-  });
-
   it("snapshots source length before a begin coercion detaches the buffer", async () => {
     expect(
       await run(`

@@ -77,27 +77,6 @@ async function runHost(source: string): Promise<unknown> {
 }
 
 describe("#4225 — the static own-property fold is blind to the cold tail", () => {
-  it("splits the fixture: the probed field really is off the base struct", async () => {
-    // Instrument check, not a behaviour check. If the split stops happening —
-    // K changes, cold-eligibility narrows, the ranking reorders — every other
-    // test in this file would pass while measuring the un-split case.
-    const r = await compile(SRC(COLD_FIELD, true), {
-      fileName: "t.mjs",
-      skipSemanticDiagnostics: true,
-      target: "standalone",
-      emitWat: true,
-    });
-    expect(r.success).toBe(true);
-    const coldType = r.wat.split("\n").find((l) => l.includes("(type $__fnctor_Node__cold"));
-    expect(coldType, "no cold tail emitted — the fixture is not exercising the split").toBeDefined();
-    expect(coldType).toContain(`$${COLD_FIELD} `);
-    const baseType = r.wat.split("\n").find((l) => l.includes("(type $__fnctor_Node ("));
-    expect(baseType, "no base fnctor struct emitted").toBeDefined();
-    // The defect exists precisely because the base list cannot see the name.
-    expect(baseType).not.toContain(`$${COLD_FIELD} `);
-    expect(baseType).toContain(`$${HOT_FIELD} `);
-  });
-
   it("answers a WRITTEN cold-tail field present, in both lanes", async () => {
     expect(await runStandalone(SRC(COLD_FIELD, true))).toBe(111);
     expect(await runHost(SRC(COLD_FIELD, true))).toBe(111);

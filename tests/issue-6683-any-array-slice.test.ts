@@ -16,6 +16,7 @@
 //     through the runtime-eval provider and imported `js2wasm:runtime-eval`.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runStandalone(src: string, opts: Record<string, unknown> = {}): Promise<unknown> {
   const r = await compile(src, { target: "standalone", ...opts } as never);
@@ -23,7 +24,7 @@ async function runStandalone(src: string, opts: Record<string, unknown> = {}): P
   const mod = new WebAssembly.Module(r.binary);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
   const { exports } = new WebAssembly.Instance(mod, r.importObject);
-  return (exports as { test: () => unknown }).test();
+  return wrapCompiledExports(r, exports).test();
 }
 
 const ID = `function id(v: any): any { return v; }`;

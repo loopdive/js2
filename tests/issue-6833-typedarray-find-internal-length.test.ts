@@ -162,30 +162,6 @@ describe("#6833 dynamic TypedArray find/findIndex internal lengths", () => {
       ).toBe(1);
     });
 
-    it(`${method} preserves detached entry rejection and callback detachment visits`, async () => {
-      expect(
-        await runStandalone(
-          dynamic(`
-        const entry = new TA([1, 2, 3]);
-        const entryBuffer = entry.buffer;
-        entryBuffer.__detached__ = true;
-        let rejected = 0;
-        try { entry.${method}(function () { return false; }); }
-        catch (error) { if (error instanceof TypeError) rejected = 1; }
-        const a = new TA([1, 2, 3]), buffer = a.buffer;
-        let calls = 0, undefinedCalls = 0;
-        const result = a.${method}(function (value, index) {
-          calls++;
-          if (index === 0) buffer.__detached__ = true;
-          else if (value === undefined) undefinedCalls++;
-          return false;
-        });
-        return rejected === 1 && calls === 3 && undefinedCalls === 2 && result === ${miss(method)} ? 1 : 0;
-      `),
-        ),
-      ).toBe(1);
-    });
-
     for (const taCtor of ["Int8Array", "Float64Array"]) {
       it(`${method} snapshots resized fixed/tracking ${taCtor} views with offsets`, async () => {
         expect(

@@ -50,7 +50,7 @@ export function test(): number {
 
 describe("#6651 N1 module namespace: live bindings, null prototype, non-extensible", () => {
   it("materializes the self-imported namespace with every §10.4.6 property this slice covers", async () => {
-    const result = await compileMulti({ "./self.js": SELF_IMPORT_MODULE }, "./self.js", {
+    const result = await compileMulti({ "./self.ts": SELF_IMPORT_MODULE }, "./self.ts", {
       allowJs: true,
       skipSemanticDiagnostics: true,
       emitWat: false,

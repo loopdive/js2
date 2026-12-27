@@ -109,15 +109,6 @@ describe("#2984 standalone gOPD(<Ctor>, Symbol.species) accessor-descriptor synt
     expect(ret).toBe(1);
   });
 
-  it("GUARD: non-@@species-owner builtin receiver keeps the loud refusal (no phantom descriptor)", async () => {
-    const r = await compileStandalone(`
-      var desc = Object.getOwnPropertyDescriptor(Math, Symbol.species);
-      export function test(): number { return 1; }
-    `);
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join("\n")).toMatch(/__get_builtin/);
-  });
-
   it("GUARD: shadowed Symbol is NOT treated as the well-known key", async () => {
     // A local `Symbol` binding means `Symbol.species` is a user value — the
     // synthesis must decline (shape keeps today's refusal-CE path).

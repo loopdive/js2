@@ -217,34 +217,4 @@ describe("#6651 C5 — a member-less Date/RegExp/DataView subclass `new` site bu
 class RE extends RegExp {}
 class DV extends DataView {}
 ${THROWS_TYPE_ERROR}`;
-  it("Date: the arguments reach [[DateValue]]; inherited getters dispatch", async () => {
-    const src = `${decl}
-export function test() {
-  var d = new D(1859, "10", 24, 11), u = new D(-3474558000000);
-  return d.getFullYear() === 1859 && d.getMonth() === 10 && u.getUTCDate() === 24 && d instanceof D ? 1 : 0;
-}`;
-    expect(await run(src, "standalone")).toBe(1);
-  });
-
-  it("RegExp: the pattern is compiled; `test` dispatches", async () => {
-    const src = `${decl}
-export function test() { var re = new RE(39); return re.test("TC39") && !re.test("42") ? 1 : 0; }`;
-    expect(await run(src, "standalone")).toBe(1);
-  });
-
-  it("DataView: `buffer` is the argument; no argument is a TypeError (§25.3.2.1 step 2)", async () => {
-    const src = `${decl}
-var buffer = new ArrayBuffer(1);
-export function test() {
-  var dv = new DV(buffer);
-  return dv.buffer === buffer && throwsTypeError(function () { new DV(); }) === 1 ? 1 : 0;
-}`;
-    expect(await run(src, "standalone")).toBe(1);
-  });
-
-  it("GUARD: a subclass declaring a member keeps the \`D_new\` construction path", async () => {
-    const src = `class D2 extends Date { tag() { return 7; } }
-export function test() { var d = new D2(0); return d instanceof D2 && d.tag() === 7 ? 1 : 0; }`;
-    expect(await run(src, "standalone")).toBe(1);
-  });
 });

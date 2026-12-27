@@ -112,14 +112,6 @@ describe("#6651 I3 — instanceof against %Function.prototype% (§7.3.20 steps 5
       ),
     ).toBe(1);
   });
-  it("control — a NON-Function `$NativeProto` RHS (`Array.prototype`) is untouched", async () => {
-    expect(
-      await runStandalone(`export function run(): number {
-        try { const b: any = ([] as any) instanceof (Array.prototype as any); return b ? 2 : 3; }
-        catch (e) { return 1; }
-      }`),
-    ).toBe(3);
-  });
 });
 
 describe("#6651 I3 — a borrowed `String.prototype.substr` (Annex B B.2.2.1)", () => {

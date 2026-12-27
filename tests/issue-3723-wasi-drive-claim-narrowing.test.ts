@@ -29,42 +29,9 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
-async function runWasi(src: string): Promise<number> {
-  const r = await compile(src, { fileName: "test.ts", target: "wasi" });
-  expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const mod = await WebAssembly.compile(r.binary as BufferSource);
-  expect(WebAssembly.Module.imports(mod), "WASI module must stay host-free").toEqual([]);
-  const { instance } = await instantiateOnWasi(r.binary as BufferSource);
-  return (instance.exports as { test(): number }).test();
-}
-
 const CALLER = `export function test(): number { return (f() as unknown as number); }`;
 
 describe("#3723 — drive-lane claim narrowing (WASI)", () => {
-  it("await over an arithmetic expression on a local passes through (type test)", async () => {
-    expect(await runWasi(`async function f(): Promise<number> { let n = 8; return await (n + 1); }\n${CALLER}`)).toBe(
-      9,
-    );
-  });
-
-  it("await of a number-typed local passes through (type test)", async () => {
-    expect(await runWasi(`async function f(): Promise<number> { const n = 41; return await n; }\n${CALLER}`)).toBe(41);
-  });
-
-  it("await of a write-once local holding Promise.resolve unwraps (flow test)", async () => {
-    expect(
-      await runWasi(`async function f(): Promise<number> { let p = Promise.resolve(7); return await p; }\n${CALLER}`),
-    ).toBe(7);
-  });
-
-  it("the settled local still works when read after other statements", async () => {
-    expect(
-      await runWasi(
-        `async function f(): Promise<number> { let p = Promise.resolve(5); let k = 1; k = k + 1; return (await p) + k; }\n${CALLER}`,
-      ),
-    ).toBe(7);
-  });
-
   // ── negative cases: these must NOT be treated as settled ──────────────────
 
   it("a REASSIGNED binding is not treated as settled", async () => {

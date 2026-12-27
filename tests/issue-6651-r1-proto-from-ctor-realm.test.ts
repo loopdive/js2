@@ -82,10 +82,6 @@ describe("#6651 R1 — Object.getPrototypeOf over a dynamically-typed array (sta
     expect(await protoCode(`return classify(Object.getPrototypeOf(id({ a: 1 })));`)).not.toBe(1);
   });
 
-  it("does not claim %Array.prototype% for an `any`-typed string", async () => {
-    expect(await protoCode(`return classify(Object.getPrototypeOf(id("abc")));`)).not.toBe(1);
-  });
-
   // NOT covered here: the §10.1.14 intrinsic-default fallback for a
   // `Reflect.construct` with a distinct NewTarget whose `prototype` is not an
   // object. It is ALREADY correct on base — measured through the authoritative

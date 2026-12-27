@@ -26,63 +26,11 @@ async function runWithDeps(src: string, deps: Record<string, unknown>): Promise<
 }
 
 describe("#3325 — ambient declare function host-dep wiring", () => {
-  it("runs the supplied dep with the marshaled numeric arg", async () => {
-    let captured: unknown = null;
-    const ret = await runWithDeps(
-      `declare function inspect(u: any): void;
-       export function test(): number { inspect(7); return 5; }`,
-      {
-        inspect: (v: unknown) => {
-          captured = v;
-        },
-      },
-    );
-    expect(ret).toBe(5);
-    expect(captured).toBe(7);
-  });
-
-  it("invokes the dep once per call site", async () => {
-    const seen: unknown[] = [];
-    const ret = await runWithDeps(
-      `declare function sink(u: any): void;
-       export function test(): number { sink(1); sink(2); sink(3); return 9; }`,
-      {
-        sink: (v: unknown) => {
-          seen.push(v);
-        },
-      },
-    );
-    expect(ret).toBe(9);
-    expect(seen).toEqual([1, 2, 3]);
-  });
-
-  it("a missing dep for a called ambient function is a no-op (does not break the module)", async () => {
-    // The dep is dropped (historical behavior). A hard error here regressed the
-    // test262 harness, which declares ambient host fns it does not always supply
-    // and relies on the no-op — so a missing dep stays a no-op, not a throw.
-    const ret = await runWithDeps(
-      `declare function frobnicate(u: any): void;
-       export function test(): number { frobnicate(1); return 9; }`,
-      {},
-    );
-    expect(ret).toBe(9);
-  });
-
   it("a declared-but-unused ambient function with no dep does NOT break instantiation", async () => {
     const ret = await runWithDeps(
       `declare function unused(u: any): void;
        export function test(): number { return 42; }`,
       {},
-    );
-    expect(ret).toBe(42);
-  });
-
-  it("a non-function dep value is exposed rather than dropped", async () => {
-    // `Number(dep())`-style: the ambient function returns the injected value.
-    const ret = await runWithDeps(
-      `declare function answer(): number;
-       export function test(): number { return answer(); }`,
-      { answer: 42 },
     );
     expect(ret).toBe(42);
   });

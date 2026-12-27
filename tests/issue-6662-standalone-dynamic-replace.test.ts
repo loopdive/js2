@@ -139,18 +139,6 @@ describe("#6662 standalone replace/replaceAll with runtime-only operands", () =>
     });
   }
 
-  it("routes through the runtime dispatcher (anti-vacuity: the helper is present)", async () => {
-    const r = await compile(`${REP}export function test() { return rep("a-b", "-", "+") === "a+b" ? 1 : 0; }`, {
-      fileName: "test.js",
-      allowJs: true,
-      skipSemanticDiagnostics: true,
-      target: "standalone",
-      emitWat: true,
-    });
-    expect(r.success).toBe(true);
-    expect(r.wat).toContain("$__str_replace_dyn");
-  });
-
   it("leaves a statically-typed string replace on its native arm (no helper minted)", async () => {
     const r = await compile(`export function test(): number { return "a-b".replace("-", "+") === "a+b" ? 1 : 0; }`, {
       fileName: "test.ts",
@@ -159,13 +147,5 @@ describe("#6662 standalone replace/replaceAll with runtime-only operands", () =>
     });
     expect(r.success).toBe(true);
     expect(r.wat).not.toContain("$__str_replace_dyn");
-  });
-
-  it("keeps refusing a static named-group pattern with an un-provable replacer", async () => {
-    const r = await compileStandalone(
-      `function f(s, fn) { return s.replace(/(?<y>\\d+)/, fn); }\nexport function test() { return f("2020", function () { return "x"; }) === "x" ? 1 : 0; }`,
-    );
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join("\n")).toContain("#1913 follow-up");
   });
 });

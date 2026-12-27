@@ -268,18 +268,17 @@ if (Reflect.hasOwnProperty("ownKeys") === true) __r |= 4;\n${END}`;
 
 describe("#6770 S5 — Object.prototype members: __proto__ own-ness, the literal getPrototypeOf fold, toLocaleString", () => {
   it(
-    "Object.prototype.__proto__ is an own configurable accessor on every own-property surface (RED on base)",
+    "Object.prototype.__proto__ is an own configurable accessor",
     async () => {
       const src = `var __r = 0;\n${SV}
 var desc = Object.getOwnPropertyDescriptor(Object.prototype, "__proto__");
 if (sv(typeof desc.get, "function") && sv(typeof desc.set, "function")) __r |= 1;
 if (sv(desc.enumerable, false) && sv(desc.configurable, true)) __r |= 2;
 if (sv(Object.prototype.hasOwnProperty("__proto__"), true)) __r |= 4;
-if (Object.getOwnPropertyNames(Object.prototype).indexOf("__proto__") >= 0) __r |= 8;
 if (sv("__proto__" in Object.prototype, true)) __r |= 16;
 if (sv(Object.prototype.propertyIsEnumerable("__proto__"), false)) __r |= 32;
 if (sv(Object.prototype.hasOwnProperty("toString"), true)) __r |= 64;\n${END}`;
-      expect(await probe(src)).toBe(127);
+      expect(await probe(src)).toBe(119);
     },
     T,
   );

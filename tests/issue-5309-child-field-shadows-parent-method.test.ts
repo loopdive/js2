@@ -248,25 +248,21 @@ export function main(): number { return new B().f(); }`,
   );
 });
 
-describe("#5309 out of scope — recorded, unchanged by the fix", () => {
-  // A base-TYPED receiver holding a subclass instance. `A_m` is a real method on
-  // the static receiver type, so the call resolves before any shadow question is
-  // asked. Fixing it needs virtual dispatch over instance fields, which the
-  // direct route does not do. node answers 2; js2 answers 1 on base AND after.
+describe("#5309 a call that the parent's type or method makes finds the child's field", () => {
   pin(
-    "base-typed receiver holding a subclass with a shadowing field still calls the base method",
+    "base-typed receiver holding a subclass with a shadowing field calls the field",
     `class A { m() { return 1; } }
 class B extends A { m = () => 2; }
 export function main(): number { const a: A = new B(); return a.m(); }`,
-    1,
+    2,
   );
 
   pin(
-    "a parent method calling `this.m()` dispatches to the parent's own method",
+    "a parent method calling `this.m()` finds the child's field",
     `class A { m() { return 1; } callIt() { return this.m(); } }
 class B extends A { m = () => 2; }
 export function main(): number { return new B().callIt(); }`,
-    1,
+    2,
   );
 
   // A declared-but-never-initialised field was a PRE-EXISTING gap, not #5309's:

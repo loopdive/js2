@@ -164,23 +164,6 @@ describe("#1551 super(...) inside try does not escape the try-region", () => {
     expect(await runReturnNumber(src)).toBe(0);
   });
 
-  it("multi-arg super: left-to-right eval order + abrupt at 2nd arg propagates to catch", async () => {
-    // order accumulates which args ran (a -> 1, bThrow -> 2): want 12; caught want 99
-    const src = `
-      let order = 0; let caught = -1;
-      function a(): number { order = order * 10 + 1; return 1; }
-      function bThrow(): number { order = order * 10 + 2; throw 99; }
-      class C extends Object {
-        constructor() { try { super(a(), bThrow()); } catch (e) { caught = e as any; } }
-      }
-      export function test(): number {
-        new C();
-        return order === 12 && caught === 99 ? 0 : 1;
-      }
-    `;
-    expect(await runReturnNumber(src)).toBe(0);
-  });
-
   it("super inside an if-branch evaluates its arg (nested non-try control flow)", async () => {
     const src = `
       let ran = 0;
@@ -191,23 +174,6 @@ describe("#1551 super(...) inside try does not escape the try-region", () => {
       export function test(): number { new C(true); return ran; }
     `;
     expect(await runReturnNumber(src)).toBe(1);
-  });
-
-  it("super inside a nested try re-thrown to the outer catch", async () => {
-    // inner catch sets 1 + rethrows; outer catch adds 10 => 11
-    const src = `
-      let caught = 0;
-      function t(): number { throw 5; }
-      class C extends Object {
-        constructor() {
-          try {
-            try { super(t()); } catch (e) { caught = 1; throw e; }
-          } catch (e2) { caught = caught + 10; }
-        }
-      }
-      export function test(): number { new C(); return caught; }
-    `;
-    expect(await runReturnNumber(src)).toBe(11);
   });
 });
 

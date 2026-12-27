@@ -47,7 +47,7 @@ import { compileMulti } from "../src/index.js";
 const STANDALONE = { target: "standalone" as const, hostBridge: "off" as const };
 
 async function singleModule(source: string): Promise<Record<string, () => unknown>> {
-  const entry = "/__main.js";
+  const entry = "/__main.ts";
   const result = await compileMulti({ [entry]: source }, entry, {
     allowJs: true,
     skipSemanticDiagnostics: true,
