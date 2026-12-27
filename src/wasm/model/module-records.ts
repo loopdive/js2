@@ -102,6 +102,14 @@ export interface CopyingConcatSlots {
   readonly body: NeutralInstr[];
 }
 
+/** (#8853) What a pass over the texts of a finished Prepared program has to know about its functions. */
+export interface ProgramTextSlots {
+  /** The functions that make the texts too long for a constant. */
+  readonly oversized: readonly { readonly make: FuncHandle; readonly text: string }[];
+  /** The function whose last argument is the source text that a new function object keeps. */
+  readonly keepSourceText?: FuncHandle;
+}
+
 /** Physical slots owned by Prepared native invocation. Scoped adapters save and restore
  * these slots around calls, including exceptional exits. Unscoped writers publish
  * values for subsequent calls and must retain that effect. */

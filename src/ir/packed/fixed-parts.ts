@@ -82,6 +82,9 @@ export class FixedParts {
   readonly writeCount = new GrowingWords();
   readonly kinds = new GrowingWords();
 
+  /** How many characters the texts have that tell the parts apart. */
+  textLength = 0;
+
   readonly #numbers = new WeakMap<IrInstr, number>();
   readonly #byText = new Map<string, number>();
   readonly #kindNumbers = new Map<IrMemoryKind, number>();
@@ -95,7 +98,10 @@ export class FixedParts {
     let number = text === undefined ? undefined : this.#byText.get(text);
     if (number === undefined) {
       number = this.#add(instr);
-      if (text !== undefined) this.#byText.set(text, number);
+      if (text !== undefined) {
+        this.#byText.set(text, number);
+        this.textLength += text.length;
+      }
     }
     this.#numbers.set(instr, number);
     return number;
