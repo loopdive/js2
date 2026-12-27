@@ -59,7 +59,7 @@ export function enter(dict: DictObject, key: Value, value: Value, at: Node, heap
 }
 
 export const missingKey = (run: Evaluator, key: Value, at: Node): never =>
-  run.raiseText("KeyError", reprOf(run, key, at), at);
+  run.raiseText("KeyError", reprOf(run, key, at), at, { args: [key] });
 
 /** A dict that nothing else can hold yet. */
 export function dictOf(entries: Iterable<readonly [string, Value]>): DictObject {
