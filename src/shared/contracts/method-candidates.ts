@@ -18,3 +18,10 @@ export function methodIds(fileName: string): (name: string) => string {
     return `${fileName}:${name}${earlier ? `#${earlier}` : ""}`;
   };
 }
+
+const BUILTIN = "builtin|";
+
+/** (#10031) The hint of a call whose callee is probably the built-in method `name`; the legalization of the call takes it. */
+export const builtinCandidate = (name: string): string => BUILTIN + name;
+export const builtinOfCandidate = (hint: string | undefined): string | undefined =>
+  hint?.startsWith(BUILTIN) ? hint.slice(BUILTIN.length) : undefined;

@@ -2,6 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
+import { builtinCandidate } from "../../shared/contracts/method-candidates.js";
 import {
   allocateSealedInstance,
   constructedBy,
@@ -13,6 +14,7 @@ import {
   NATIVE_REALM_CATALOG,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
+import { borrowedMethod } from "../analysis/borrowed-methods.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
 import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
@@ -756,7 +758,13 @@ export function lowerDynamicMemberCall(
   const receiver = evaluateReceiver();
   const callee = dynamicMemberRead(access, receiver, cx);
   const ordinary = (method: IrValueId) =>
-    nativeClosureCall(method, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
+    nativeClosureCall(
+      method,
+      receiver,
+      expr.arguments,
+      cx,
+      prototypeMethodCandidate(access) ?? borrowedCandidate(access),
+    );
   if (ts.isPropertyAccessExpression(access) && access.name.text === "replace") {
     const fast = lowerRegExpLiteralReplaceNoMatch(cx.builder, expr.arguments, receiver, callee, () => ordinary(callee));
     if (fast !== undefined) return fast;
@@ -848,6 +856,12 @@ export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder):
   return throwRealmError("%ReferenceError%", name + " is not defined", builder);
 }
 
+/** (#10031) The hint of a call through a value that is probably a built-in method. */
+function borrowedCandidate(callee: ts.Expression): string | undefined {
+  const method = borrowedMethod(callee);
+  return method === undefined ? undefined : builtinCandidate(method);
+}
+
 /**
  * (#7106 Stage 4) `f(…)` through a binding that holds a dynamic value (`func()` in assert.js's `assert.throws`): a
  * dynamic local or parameter, or a script `var`'s dynamic home (`scriptVar`, its declaration). No Reference base, so
@@ -869,7 +883,7 @@ export function lowerBindingCall(
   refuseCallShape(expr, false, "call-resolution-unsupported", "optional/spread dynamic value call is unsupported", cx);
   const receiver = cx.builder.emitDynUndefined();
   return createsFunctionObjects(cx)
-    ? nativeClosureCall(callee, receiver, expr.arguments, cx)
+    ? nativeClosureCall(callee, receiver, expr.arguments, cx, borrowedCandidate(expr.expression))
     : applyDynamicCallee(callee, receiver, expr.arguments, scriptVarCalleeNotCallableMessages(scriptVar), cx);
 }
 
