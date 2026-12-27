@@ -7,9 +7,13 @@ import { ownEffectsOf } from "./effects.js";
 import { leastFixpoint } from "./least-fixpoint.js";
 
 /** `functions` are all of the program. The answer tells for one of them whether an instruction of it can start it again. */
-export function reentryIn(functions: readonly IrFunction[]): (fn: IrFunction) => (instr: IrInstr) => boolean {
-  // Read at once: the answer outlives the functions, which later passes replace.
-  const calls = new Map(functions.map((fn) => [fn.unitId, callsOf(fn)]));
+export const reentryIn = (functions: readonly IrFunction[]) => reentryAmong(callsOfProgram(functions));
+
+/** What each of `functions` calls. It keeps none of them, so passes can replace them before the question is asked. */
+export const callsOfProgram = (functions: readonly IrFunction[]): ReadonlyMap<IrUnitId, Calls> =>
+  new Map(functions.map((fn) => [fn.unitId, callsOf(fn)]));
+
+export function reentryAmong(calls: ReadonlyMap<IrUnitId, Calls>): (fn: IrFunction) => (instr: IrInstr) => boolean {
   return ({ unitId: own }) => {
     const leadsBack = (called: Calls): boolean => called === "unknown" || [...called].some(startsAgain);
     const startsAgain = leastFixpoint((unitId: IrUnitId): boolean => unitId === own || leadsBack(calls.get(unitId)!));
