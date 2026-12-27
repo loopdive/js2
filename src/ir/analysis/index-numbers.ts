@@ -4,11 +4,13 @@
  * round. An i64 answers for them, although it holds another number then: where the two differ, both are too far from 0
  * for an index, and on the same side of it.
  */
-import type { IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
-import type { FunctionUses } from "./function-uses.js";
+import type { IrValueId } from "../core/nodes.js";
+import { Op } from "../packed/codes.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+import type { Users } from "../packed/users.js";
 import type { IntegerRange } from "./integer-range.js";
 import type { IntegerRanges } from "./value-ranges.js";
-import { isArithmetic } from "./word-operations.js";
+import { ARITHMETIC } from "./word-operations.js";
 
 /** A number as f64 computes it, and as i64 does. */
 interface Magnitude {
@@ -27,28 +29,30 @@ export class IndexNumbers {
   private readonly magnitudes = new Map<IrValueId, Magnitude | undefined>();
   private readonly found = new Map<IrValueId, boolean>();
 
-  /** `indexes`: the conversions to an i32 that only make an index. */
+  /** `isIndexConversion`: 1 for the i32 that only make an index. */
   constructor(
+    private readonly packed: PackedFunction,
     private readonly ranges: IntegerRanges,
-    private readonly uses: FunctionUses,
-    private readonly indexes: ReadonlySet<IrInstrUnary>,
+    private readonly uses: Users,
+    private readonly isIndexConversion: Uint8Array,
   ) {}
 
   has(number: IrValueId): boolean {
     let answer = this.found.get(number);
     if (answer === undefined) {
-      const def = this.ranges.defs.get(number);
-      answer = def !== undefined && isArithmetic(def) && this.makesIndex(number) && this.isApart(number);
+      const isComputed = ARITHMETIC.has(this.ranges.defs.operationOf(number));
+      answer = isComputed && this.makesIndex(number) && this.isApart(number);
       this.found.set(number, answer);
     }
     return answer;
   }
 
   private makesIndex(number: IrValueId): boolean {
-    const users = this.uses.users.get(number) ?? [];
-    const isIndex = (user: IrInstr): boolean =>
-      user.kind === "unary" ? this.indexes.has(user) : isArithmetic(user) && this.has(user.result!);
-    return !this.uses.passedOn.has(number) && users.every(isIndex);
+    const isIndex = (user: number): boolean => {
+      const result = this.packed.result[user]! as IrValueId;
+      return this.isIndexConversion[result] === 1 || this.has(result);
+    };
+    return this.uses.isPassedOn[number] === 0 && this.uses.users.of(number).every(isIndex);
   }
 
   private isApart(number: IrValueId): boolean {
@@ -65,10 +69,12 @@ export class IndexNumbers {
     const range = this.ranges.numbersOf(number);
     const most = range && !range.orNaN ? magnitudeIn(range) : Infinity;
     if (Number.isFinite(most)) return { most, apartFrom: Infinity };
-    const def = this.ranges.defs.get(number);
-    const lhs = def && isArithmetic(def) ? this.magnitudeOf(def.lhs) : undefined;
-    const rhs = lhs && this.magnitudeOf((def as IrInstrBinary).rhs);
-    return rhs && computed((def as IrInstrBinary).op === "f64.mul", lhs!, rhs);
+    const { defs } = this.ranges;
+    const operator = defs.operationOf(number);
+    if (!ARITHMETIC.has(operator)) return undefined;
+    const lhs = this.magnitudeOf(defs.operandOf(number, 0));
+    const rhs = lhs && this.magnitudeOf(defs.operandOf(number, 1));
+    return rhs && computed(operator === Op["f64.mul"], lhs, rhs);
   }
 }
 
