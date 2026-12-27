@@ -13,39 +13,23 @@
  * stays as it is.
  */
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { MAX_CHECKED_BOUND } from "../analysis/counter-bounds.js";
 import { effectsOf } from "../analysis/effects.js";
 import { instructionsOf } from "../analysis/loop-constants.js";
-import { CopyBudget, LabelRanges, LoopCopy, type CopyLabels, withoutInstructions } from "../analysis/loop-copies.js";
+import { CopyBudget } from "../analysis/loop-copies.js";
 import { seesEarlierRun, seesLoop } from "../analysis/loop-slots.js";
 import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa } from "../analysis/slot-ssa.js";
 import { savedConversions, unprovenBoundsOf, type UnprovenBounds } from "../analysis/unproven-bounds.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { labelOf } from "../core/labels.js";
-import {
-  flatMapArray,
-  forEachNestedBuffer,
-  mapArray,
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrLabelId,
-  type IrSlotDef,
-  type IrValueId,
-} from "../core/nodes.js";
-import { statementIf, writeSlot } from "../core/statements.js";
+import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrLabelId, type IrValueId } from "../core/nodes.js";
 import { readingOf, usersIn } from "../packed/reading.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
-import { forkAllocInInstr } from "./alloc-discipline.js";
-import { countInstrs, renameInstrOperands } from "./inline-small.js";
-import { NewValues } from "./new-values.js";
-import { rewriteBuffer } from "./rewriting.js";
+import { areFinite, areWhole, type EmitCheck } from "./bound-checks.js";
+import { withChecks, type CheckedLoop, type UnprovenLoop } from "./checked-loop-copies.js";
+import { countInstrs } from "./inline-small.js";
 
 /** Each round goes through the whole function. In a nest, the next round is about the loops one level further in. */
 const MAX_ROUNDS = 4;
-
-/** The index `(y * n + x) * 4` of two counters below a size `n` is an int32 for all sizes up to this. */
-const GREATEST_SIZE = 2 ** 14 - 1;
 
 type RangesOf = (fn: IrFunction) => IntegerRanges;
 
@@ -60,30 +44,6 @@ export function checkLoopBounds(
   const ssa = slotSsaOf(fn);
   const chosen = ssa ? new LoopChoice(fn, rangesOf, ssa).chosen() : [];
   return chosen.length > 0 ? withChecks(fn, chosen, allocations) : fn;
-}
-
-/** What a check tests of the bounds in front of the loop, and what the checked copy reads in place of them. */
-interface BoundCheck {
-  readonly cond: IrValueId;
-  readonly replaced: ReadonlyMap<IrValueId, IrValueId>;
-}
-type EmitCheck = (bounds: readonly IrValueId[], loop: IrLoop, values: NewValues, out: IrInstr[]) => BoundCheck;
-
-/** A loop that a check may serve. */
-interface UnprovenLoop {
-  readonly loop: IrLoop;
-  readonly unproven: UnprovenBounds;
-  /** What the checked copy keeps in slots of its own, each with whether it hands it back. */
-  readonly variables: ReadonlyMap<number, boolean>;
-  /** The labels that the loop sets. */
-  readonly labels: ReadonlySet<IrLabelId>;
-  readonly isInTry: boolean;
-}
-
-/** One with a check, and how many conversions that saves. */
-interface CheckedLoop extends UnprovenLoop {
-  readonly check: EmitCheck;
-  readonly saved: number;
 }
 
 const isServed = ({ unproven, saved }: CheckedLoop): boolean => saved === unproven.conversions.length;
@@ -124,12 +84,19 @@ class LoopChoice {
     });
   }
 
-  /** Each of `loops` with the check that saves more. Where both do, the one that also lets fractions through. */
+  /**
+   * Each of `loops` with the better check. Only a finite bound can be a large one. So a loop with one counter, which may
+   * well make a million passes, keeps that check where it saves something.
+   */
   private best(loops: readonly UnprovenLoop[]): readonly CheckedLoop[] {
     const finite = this.tried(loops, areFinite);
     if (finite.every(isServed)) return finite;
     const whole = this.tried(loops, areWhole);
-    return finite.map((checked, index) => (whole[index]!.saved > checked.saved ? whole[index]! : checked));
+    return finite.map((checked, index) => {
+      const other = whole[index]!;
+      const mayBeLong = checked.saved > 0 && checked.unproven.counters.size === 1;
+      return other.saved > checked.saved && !mayBeLong ? other : checked;
+    });
   }
 
   private tried(loops: readonly UnprovenLoop[], check: EmitCheck): readonly CheckedLoop[] {
@@ -155,25 +122,26 @@ class LoopChoice {
 
   private unprovenLoop(loop: IrLoop, isInTry: boolean): UnprovenLoop | undefined {
     const unproven = new CopyBudget().allows(loop) ? unprovenBoundsOf(loop, this.ranges) : undefined;
-    if (!unproven || this.isUsedOutside(loop, unproven)) return undefined;
+    if (!unproven) return undefined;
+    const inside = instructionsOf(loop);
+    if (this.isUsedOutside(inside, unproven)) return undefined;
     const labels = labelsIn(loop);
     // A handler or a `finally` runs before the copy could hand a variable of its own on.
     const keepsShared = isInTry || leavesThroughFinally(loop, labels);
     const written = [...effectsOf(loop).writeSlots].filter((slot) => usersIn(this.fn).isPlainSlot[slot]);
-    const variables = new Map(written.map((slot) => [slot, this.outlives(slot, loop)]));
+    const variables = new Map(written.map((slot) => [slot, this.outlives(slot, loop, inside)]));
     if (keepsShared) for (const [slot, outlives] of variables) if (outlives) variables.delete(slot);
     const ownsCounters = [...unproven.counters.keys()].every((slot) => variables.has(slot));
     return ownsCounters ? { loop, unproven, variables, labels, isInTry } : undefined;
   }
 
   /**
-   * Whether code behind `loop` uses a value of it, which only one of the copies would define: the condition runs in any
-   * case, so that code may read what it computed. The computations of the bounds leave the loop.
+   * Whether code behind a loop uses a value from `inside` it, which only one of the copies would define: the condition
+   * runs in any case, so that code may read what it computed. The computations of the bounds leave the loop.
    */
-  private isUsedOutside(loop: IrLoop, { computations }: UnprovenBounds): boolean {
+  private isUsedOutside(inside: ReadonlySet<IrInstr>, { computations }: UnprovenBounds): boolean {
     const { users, isPassedOn } = usersIn(this.fn);
     const { sources } = readingOf(this.fn);
-    const inside = instructionsOf(loop);
     const moved = new Set(computations);
     return [...inside].some(
       (instr) =>
@@ -184,8 +152,7 @@ class LoopChoice {
   }
 
   /** Whether something behind `loop`, or its next run, reads what it wrote to `slot`. */
-  private outlives(slot: number, loop: IrLoop): boolean {
-    const inside = instructionsOf(loop);
+  private outlives(slot: number, loop: IrLoop, inside: ReadonlySet<IrInstr>): boolean {
     return [...usersIn(this.fn).reads.of(slot)].some((value) => {
       const read = value as IrValueId;
       const seesOlder = inside.has(this.ranges.defs.get(read)!) ? seesEarlierRun : seesLoop;
@@ -193,131 +160,6 @@ class LoopChoice {
     });
   }
 }
-
-/** `fn` with each of `loops` in two copies. Without `allocations` it is only good for a look at its ranges. */
-function withChecks(fn: IrFunction, loops: readonly CheckedLoop[], allocations?: AllocSiteRegistry): IrFunction {
-  const values = new NewValues(fn.valueCount);
-  const slots = [...fn.slots!];
-  const labels = new LabelRanges(fn);
-  const copies = new Map<IrInstr, readonly IrInstr[]>();
-  for (const checked of loops) {
-    const second = new SecondCopy(labels.next(), values, checked.labels, allocations);
-    copies.set(checked.loop, inTwoCopies(checked, second, slots, values));
-  }
-  const replaced = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) => copies.get(instr) ?? mapNestedBuffers(instr, replaced));
-  const blocks = mapArray(fn.blocks, (block) => {
-    const instrs = replaced(block.instrs);
-    return instrs === block.instrs ? block : { ...block, instrs };
-  });
-  return { ...fn, blocks, slots, valueCount: values.valueCount };
-}
-
-/** The check, and the copies behind it. The first one keeps the values of the loop. */
-function inTwoCopies(
-  { loop, unproven: { bounds, computations }, variables, labels, check }: CheckedLoop,
-  second: SecondCopy,
-  slots: IrSlotDef[],
-  values: NewValues,
-): readonly IrInstr[] {
-  const kept = withoutInstructions(loop, new Set(computations));
-  const out = [...computations];
-  const { cond, replaced } = check(bounds, loop, values, out);
-  const first = withOwnSlots(renameInstrOperands(kept, replaced), variables, labels, slots, values);
-  out.push({ ...statementIf(cond, first, second.of(kept)), site: loop.site });
-  return out;
-}
-
-/** The loop once more. A jump out of it still finds its target. */
-class SecondCopy extends LoopCopy {
-  constructor(
-    labels: CopyLabels,
-    values: NewValues,
-    private readonly own: ReadonlySet<IrLabelId>,
-    private readonly allocations: AllocSiteRegistry | undefined,
-  ) {
-    super(labels, () => values.next());
-  }
-
-  of(loop: IrInstr): IrInstr[] {
-    return this.copied(loop);
-  }
-
-  protected copied(instr: IrInstr): IrInstr[] {
-    return [forkAllocInInstr(this.renamed(instr), this.allocations)];
-  }
-
-  protected override withOwnLabel(instr: IrInstr): IrInstr {
-    const label = labelOf(instr);
-    return label !== undefined && this.own.has(label) ? super.withOwnLabel(instr) : instr;
-  }
-}
-
-/**
- * `loop` with slots of its own for `variables`, which it adds to `slots`. They get what the variables hold in front of the
- * loop, and hand it back at each end of the loop where `variables` says so. `labels` are the ones that it sets.
- */
-function withOwnSlots(
-  loop: IrInstr,
-  variables: ReadonlyMap<number, boolean>,
-  labels: ReadonlySet<IrLabelId>,
-  slots: IrSlotDef[],
-  values: NewValues,
-): readonly IrInstr[] {
-  const ownOf = new Map<number, number>();
-  for (const slot of variables.keys()) {
-    ownOf.set(slot, slots.length);
-    slots.push({ ...slots[slot]!, index: slots.length, name: `${slots[slot]!.name}#checked` });
-  }
-  const move = (from: number, to: number, out: IrInstr[]): void => {
-    const value = values.number({ kind: "slot.read", slotIndex: from }, loop, out);
-    out.push({ ...writeSlot(to, value), site: loop.site });
-  };
-  const moveOut = (out: IrInstr[]): void => {
-    for (const [slot, outlives] of variables) if (outlives) move(ownOf.get(slot)!, slot, out);
-  };
-  const out: IrInstr[] = [];
-  for (const [slot, own] of ownOf) move(slot, own, out);
-  out.push(
-    ...rewriteBuffer([loop], (instr, rewritten) => {
-      if (instr.kind === "br.label" && !labels.has(instr.label)) moveOut(rewritten);
-      const own = instr.kind === "slot.read" || instr.kind === "slot.write" ? ownOf.get(instr.slotIndex) : undefined;
-      rewritten.push(own === undefined ? instr : ({ ...instr, slotIndex: own } as IrInstr));
-    }),
-  );
-  moveOut(out);
-  return out;
-}
-
-/** Each bound is finite, by a limit that `CheckedMagnitudes` finds behind this. */
-const areFinite: EmitCheck = (bounds, loop, values, out) => {
-  const limit = values.constantNumber(MAX_CHECKED_BOUND, loop, out);
-  const tests = bounds.map((rand) => {
-    const lhs = values.number({ kind: "unary", op: "f64.abs", rand }, loop, out);
-    return values.word({ kind: "binary", op: "f64.le", lhs, rhs: limit }, loop, out);
-  });
-  return { cond: allOf(tests, loop, values, out), replaced: new Map() };
-};
-
-/**
- * Each bound is an integer from 0 to `GREATEST_SIZE`, which the copy reads as `n & GREATEST_SIZE`. So `y * n + x` is one
- * too. Their bits also tell -0 from 0.
- */
-const areWhole: EmitCheck = (bounds, loop, values, out) => {
-  const rhs = values.constantWord(GREATEST_SIZE, loop, out);
-  const replaced = new Map<IrValueId, IrValueId>();
-  const bitsOf = (rand: IrValueId): IrValueId =>
-    values.wide({ kind: "unary", op: "i64.reinterpret_f64", rand }, loop, out);
-  const tests = bounds.map((bound) => {
-    const whole = values.number({ kind: "binary", op: "js.bitand", lhs: bound, rhs }, loop, out);
-    replaced.set(bound, whole);
-    return values.word({ kind: "binary", op: "i64.eq", lhs: bitsOf(whole), rhs: bitsOf(bound) }, loop, out);
-  });
-  return { cond: allOf(tests, loop, values, out), replaced };
-};
-
-const allOf = (tests: readonly IrValueId[], loop: IrLoop, values: NewValues, out: IrInstr[]): IrValueId =>
-  tests.reduce((lhs, rhs) => values.word({ kind: "binary", op: "i32.and", lhs, rhs }, loop, out));
 
 /** Whether a jump out of `loop` may pass a `finally` in it, which can still write a variable. */
 function leavesThroughFinally(loop: IrLoop, labels: ReadonlySet<IrLabelId>): boolean {

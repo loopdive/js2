@@ -356,7 +356,7 @@ function constantStored(node: ts.Node): number | undefined {
 }
 
 /** The function, class static block or file whose `var`s `stmt` sees first. */
-export function varScopeOf(stmt: ts.ForStatement): ts.Node {
+function varScopeOf(stmt: ts.ForStatement): ts.Node {
   let scope: ts.Node = stmt.parent;
   while (!ts.isSourceFile(scope) && !opensVarScope(scope)) scope = scope.parent;
   return scope;

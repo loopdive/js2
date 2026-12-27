@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 
 async function compiled(body: string): Promise<{ run: (n: number) => unknown; wat: string }> {
-  const result = await compile(`export function run(p: number): number { const n = +("" + p); ${body} }`, {
+  const result = await compile(`export function run(n: number): number { ${body} }`, {
     target: "standalone",
     fileName: "loop-bounds.ts",
     emitWat: true,
@@ -15,38 +15,65 @@ async function compiled(body: string): Promise<{ run: (n: number) => unknown; wa
   return { run: instance.exports.run as (n: number) => unknown, wat: result.wat };
 }
 
-/** How often a program checks a bound. The limit is in no source below. */
-const checksIn = (wat: string): number => wat.match(/f64\.const 1073741824\b/g)?.length ?? 0;
+/** Whether a program asks if a bound is finite, or if it is a whole number. The two limits are in no source below. */
+const checkIn = (wat: string): "finite" | "whole" | undefined =>
+  /f64\.const 1073741824\b/.test(wat) ? "finite" : /i32\.const 16383\b/.test(wat) ? "whole" : undefined;
 
 const ITEMS = "const a = [3, 1, 4, 1, 5, 9, 2, 6]; let s = 0;";
+/** A number that differs in each pass of a loop, for all that the compiler knows. So only the loops in that one are checked. */
+const ANEW = `+("" + n)`;
 const BOUNDS = [0, -0, 1, 3, 7.5, 8, -4, NaN];
 
 const inJs = (body: string, n: number): unknown => new Function("n", body)(n);
 
 describe("#9659 a loop is checked in front", () => {
-  it.each<[string, string, number]>([
-    ["a masked counter", `${ITEMS} for (let i = 0; i < n; i++) s += a[i & 7]; return s;`, 1],
-    ["an element", `${ITEMS} for (let i = 0; i < n; i++) { if (i < 8) s += a[i]; } return s;`, 1],
-    ["`while`", `${ITEMS} let i = 0; while (i < n) { s += a[i] | 0; i++; } return s + i;`, 1],
-    ["a computed bound", `${ITEMS} for (let i = 0; i < n / 2; i++) s += a[i * 2] | 0; return s;`, 1],
-    ["counting down", `${ITEMS} for (let i = 0; i > -n; i--) s += a[7 + i] | 0; return s;`, 1],
-    ["a nest", `${ITEMS} for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) s += a[i + j] | 0; return s;`, 1],
+  it.each<[string, string, ReturnType<typeof checkIn>]>([
+    ["a masked counter", `${ITEMS} for (let i = 0; i < n; i++) s += a[i & 7]; return s;`, "finite"],
+    ["an element", `${ITEMS} for (let i = 0; i < n; i++) { if (i < 8) s += a[i]; } return s;`, "finite"],
+    ["`while`", `${ITEMS} let i = 0; while (i < n) { s += a[i] | 0; i++; } return s + i;`, "finite"],
+    ["a computed bound", `${ITEMS} for (let i = 0; i < n / 2; i++) s += a[i * 2] | 0; return s;`, "finite"],
+    ["counting down", `${ITEMS} for (let i = 0; i > -n; i--) s += a[7 + i] | 0; return s;`, "finite"],
+    [
+      "a nest",
+      `${ITEMS} for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) s += a[i + j] | 0; return s;`,
+      "finite",
+    ],
     [
       "a bound that changes",
       `${ITEMS} let m = n; for (let i = 0; i < m; i++) { s += a[i] | 0; m -= 0.5; } return s;`,
-      0,
+      undefined,
     ],
     [
       "a sum that is read behind a `try`",
       `${ITEMS} try { for (let i = 0; i < n; i++) s += a[i] | 0; if (s < 0) throw 1; } catch { return -1; } return s;`,
-      1,
+      "finite",
     ],
-    ["`do`", `${ITEMS} let i = 0; do { s += a[i] | 0; i++; } while (i < n); return s;`, 0],
-    ["no index", `let s = 0; for (let i = 0; i < n; i++) s += i / 3; return s;`, 0],
-  ])("%s", async (_name, body, checks) => {
+    ["`do`", `${ITEMS} let i = 0; do { s += a[i] | 0; i++; } while (i < n); return s;`, undefined],
+    ["no index", `let s = 0; for (let i = 0; i < n; i++) s += i / 3; return s;`, undefined],
+    [
+      "an index of two dimensions",
+      `${ITEMS} for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) s += a[y * n + x] | 0; return s;`,
+      "whole",
+    ],
+    [
+      "an index of two dimensions in a variable",
+      `${ITEMS} for (let y = 0; y < 3; y++) { const row = y * n; for (let x = 0; x < n; x++) s += a[(row + x) * 2 + 1] | 0; s += 1 / n; } return s;`,
+      "whole",
+    ],
+    [
+      "a long loop with one index of two dimensions",
+      `${ITEMS} for (let i = 0; i < n; i++) s += a[i & 7] + (a[i * n] | 0); return s;`,
+      "finite",
+    ],
+    [
+      "a second bound that changes",
+      `${ITEMS} let q = 3; for (let i = 0; i < n * q; i++) { s += a[i] | 0; q -= 0.5; } return s;`,
+      undefined,
+    ],
+  ])("%s", async (_name, body, check) => {
     const { run, wat } = await compiled(body);
     for (const n of BOUNDS) expect(run(n)).toBe(inJs(body, n));
-    expect(checksIn(wat)).toBe(checks);
+    expect(checkIn(wat)).toBe(check);
   });
 
   it.each<[string, string]>([
@@ -60,7 +87,7 @@ describe("#9659 a loop is checked in front", () => {
     ],
     [
       "a variable that a handler reads",
-      `${ITEMS} let k = 5; try { for (let i = 0; i < n; i++) { k = i; s += a[i] | 0; if (i > 2) throw 1; } } catch { s += 1000; } return s + k * 100;`,
+      `${ITEMS} let k = 5; try { for (let i = 0; i < n; i++) { k = i; s += a[i] | 0; if (i > 2) JSON.parse("{"); } } catch { s += 1000; } return s + k * 100;`,
     ],
     [
       "a variable that a `finally` writes on the way out",
@@ -69,6 +96,22 @@ describe("#9659 a loop is checked in front", () => {
     [
       "a counter that a `finally` raises on the way out",
       `${ITEMS} let i = 0; b: { for (; i < n; i++) { try { s += a[i & 7]; if (i > 1) break b; } finally { i += 1; } } s += 1000; } return s * 1000 + i;`,
+    ],
+    [
+      "a variable that only the next run of the loop reads",
+      `${ITEMS} let k = 0; for (let r = 0; r < 3; r++) { const m = ${ANEW}; for (let i = 0; i < m; i++) { s += a[i & 7] * k; k++; } } return s;`,
+    ],
+    [
+      "such a variable when the loop throws",
+      `${ITEMS} let k = 0; for (let r = 0; r < 3; r++) { const m = ${ANEW}; try { for (let i = 0; i < m; i++) { s += a[i & 7] * k; k++; if (i > 1) JSON.parse("{"); } } catch { s += 1000; } } return s;`,
+    ],
+    [
+      "a variable behind a jump out of the loop alone",
+      `${ITEMS} let k = 5; outer: for (let r = 0; r < 3; r++) { const m = ${ANEW}; for (let i = 0; i < m; i++) { k = i + r; s += a[i & 7]; if (s > 9) continue outer; } k += 50; } return s + k * 100;`,
+    ],
+    [
+      "a number that the condition and the code behind it compute",
+      `${ITEMS} const m = ${ANEW}; for (let i = 0; m * 3 + 1 !== s && i < n; i++) s += a[i & 7]; return s + (m * 3 + 1);`,
     ],
     [
       "a value of the condition behind the loop",
@@ -87,6 +130,8 @@ describe("#9659 a loop is checked in front", () => {
     const body = `${ITEMS} for (let i = 2147483640; i < n; i++) s += (a[i - 2147483640] | 0) + (i - 2147483640); return s;`;
     const { run } = await compiled(body);
     for (const n of [2147483650, 2147483640, 2 ** 30]) expect(run(n)).toBe(inJs(body, n));
+    const rows = `${ITEMS} for (let y = 0; y < 2; y++) for (let x = 0; x < n; x += 1000) s += a[(y * n + x) & 7] | 0; return s;`;
+    for (const n of [16383, 16384, 2 ** 24 + 1]) expect((await compiled(rows)).run(n)).toBe(inJs(rows, n));
     const left = `${ITEMS} for (let i = 0; i < n; i++) { s += a[i] | 0; if (i > 9) return s; } return -1;`;
     expect((await compiled(left)).run(Infinity)).toBe(inJs(left, Infinity));
   });
