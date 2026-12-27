@@ -37,8 +37,8 @@
       "files": [
         {
           "file": "python-linear.wasm",
-          "bytes": 134274,
-          "gzipBytes": 51180
+          "bytes": 134595,
+          "gzipBytes": 51331
         }
       ]
     },
@@ -102,8 +102,8 @@
       "files": [
         {
           "file": "app.wasm",
-          "bytes": 17298485,
-          "gzipBytes": 5963524
+          "bytes": 17281660,
+          "gzipBytes": 5948023
         }
       ]
     },
@@ -111,8 +111,8 @@
       "files": [
         {
           "file": "rustpython.wasm",
-          "bytes": 33595155,
-          "gzipBytes": 12903713
+          "bytes": 33595209,
+          "gzipBytes": 12911132
         }
       ]
     },
@@ -138,52 +138,52 @@
     "samples": 15,
     "times": {
       "javascript": {
-        "cold": 1.27,
-        "warm": 7.72
+        "cold": 1.44,
+        "warm": 7.79
       },
       "typescript": {
-        "cold": 2.87,
-        "warm": 19.5
+        "cold": 3.01,
+        "warm": 19.4
       },
       "python": {
-        "cold": 2.8,
-        "warm": 12.3
+        "cold": 2.94,
+        "warm": 12.4
       },
       "linear": {
-        "cold": 2.14,
+        "cold": 2.32,
         "warm": 11.8
       },
       "inside": {
-        "cold": 0.967,
-        "warm": 8.08
+        "cold": 1.03,
+        "warm": 8.14
       },
       "waspy": {
-        "cold": 1.13,
-        "warm": 10.2
+        "cold": 1.11,
+        "warm": 10.7
       },
       "py2wasm": {
-        "cold": 132,
-        "warm": 605
+        "cold": 135,
+        "warm": 614
       },
       "pyodide": {
-        "cold": 2120,
-        "warm": 363
+        "cold": 2320,
+        "warm": 367
       },
       "componentize": {
-        "cold": 103,
-        "warm": 355
+        "cold": 114,
+        "warm": 363
       },
       "rustpython": {
-        "cold": 234,
-        "warm": 1020
+        "cold": 244,
+        "warm": 1040
       },
       "micropython": {
-        "cold": 31.6,
-        "warm": 1940
+        "cold": 35.4,
+        "warm": 1960
       },
       "cpython": {
-        "cold": 20.1,
-        "warm": 167
+        "cold": 20.2,
+        "warm": 171
       }
     }
   }
