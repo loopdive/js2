@@ -288,10 +288,11 @@ export function withHostServices<M extends Module>(program: M, hidesTime: boolea
  * (#9595) What a compiled library may ask for. It is finished before its programs are known, so its first functions stand
  * for these: a program that needs the first of them imports those in their place, and no other index moves.
  */
-const LIBRARY_HOSTS: readonly Host[] = [CLOCK, MONOTONIC_CLOCK, WAKE];
+const LIBRARY_HOSTS: readonly Host[] = [CLOCK, MONOTONIC_CLOCK, WAKE, RANDOM];
 export const HOST_SLOTS = LIBRARY_HOSTS.length;
-/** The slots of a program that asks for the date alone. */
+/** The slots of a program that asks for the date alone, and of one that asks for any time or waits. */
 export const DATE_SLOTS = 1;
+export const TIME_SLOTS = 3;
 
 /** Turns the imports of the open `module` from the one at `first` into functions of its own, which keep their indices. */
 function fillSlots(module: Module, first: number): void {
