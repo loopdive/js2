@@ -108,7 +108,14 @@ export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
   input: Pick<
     IrProgramSourceInput,
-    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "policy" | "prefer"
+    | "checker"
+    | "entrySource"
+    | "entrySourceGoal"
+    | "libraryRole"
+    | "guardsKeys"
+    | "policy"
+    | "prefer"
+    | "tellLinearOnlyStep"
   >,
   exports: ModuleExports,
 ): ProgramObjectFacts {
@@ -135,6 +142,7 @@ export function programObjectFacts(
     return typedArrays.groupOf(allocation) !== undefined;
   };
   const facts = sealedFacts(known.types, isVector);
+  if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
     ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,

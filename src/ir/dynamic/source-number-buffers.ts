@@ -27,7 +27,7 @@ import { ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
-import { staticIntegerRange } from "../analysis/static-numeric-range.js";
+import { staticIntegerConstant, staticIntegerRange } from "../analysis/static-numeric-range.js";
 import {
   type ArrayCopy,
   type ArrayFill,
@@ -46,7 +46,7 @@ import { countedLoopProvesElementRead } from "../control-flow/fixed-literal-loop
 import { enclosingFunction } from "../functions/function-declaration-values.js";
 import type { SealedMemory } from "../classes/sealed-facts.js";
 import type { TypedArrayFlow, TypedArrayGroup, TypedArrayPlace } from "../functions/typed-array-flow.js";
-import { constantInteger, type ModuleNumberBuffers } from "./module-number-buffers.js";
+import type { ModuleNumberBuffers } from "./module-number-buffers.js";
 import type { MissingNumbers } from "./missing-numbers.js";
 import type { NumberSources } from "./proven-numbers.js";
 import { isUpdate } from "./number-consumers.js";
@@ -206,7 +206,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   };
   const allocatedLength = (source: ts.Expression | View | undefined): number | undefined => {
     if (!source || isView(source)) return undefined;
-    return isTable(source) ? source.elements.length : constantInteger(source, oracle);
+    return isTable(source) ? source.elements.length : staticIntegerConstant({ oracle }, source);
   };
   /** (#9091) What the constructor gets, if it is a length or a literal of numbers. */
   const numbersFor = (allocation: ts.NewExpression): ts.Expression | undefined => {

@@ -13,7 +13,7 @@ import type { IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-
 import { createIrClassId } from "../../shared/contracts/identity-values.js";
 import { PythonBody } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
-import { type PythonPosition, refuse } from "./diagnostics.js";
+import { PythonCompileError, type PythonPosition, refuse } from "./diagnostics.js";
 import { Suspension } from "./generators.js";
 import { Inference } from "./inference.js";
 import { none, present } from "./instances.js";
@@ -35,7 +35,7 @@ import { isOptional, nothing, type OptionalType, OptionalTypes } from "./optiona
 import { UnionTypes } from "./unions.js";
 import { DictTypes } from "./dictionaries.js";
 import { SetTypes } from "./sets.js";
-import type { ObjectKnowledge } from "./objects/knowledge.js";
+import { type ObjectKnowledge, TRANSLATE_AGAIN } from "./objects/knowledge.js";
 import type { ObjectLibrary } from "./objects/library.js";
 import { ObjectRuntime, type ObjectStorage } from "./objects/runtime.js";
 import { parsePython } from "./parser.js";
@@ -56,6 +56,7 @@ import {
   sharedStorage,
   type ValueType,
 } from "./types.js";
+import { UNFINISHED } from "./versions.js";
 
 type UnitName = Pick<IrFunction, "unitId" | "name">;
 
@@ -160,6 +161,7 @@ export class PythonCode implements ModuleStorage {
     module.requireAll();
     this.finish();
     if (this.objectStart) {
+      if (!this.objects!.isUsed && this.home.objects!.knowledge.drop()) throw TRANSLATE_AGAIN;
       this.begin(this.objectStart);
       this.finish();
     }
@@ -204,8 +206,14 @@ export class PythonCode implements ModuleStorage {
       return type;
     }
     const body = this.openBody(builder, owner);
-    if (!owner.definition.returns) body.inferred = new Inference(this.optionals);
-    lowerStatements(body, owner.definition.body, false);
+    if (!owner.definition.returns) body.inferred = new Inference(this.optionals, owner.versionOf !== undefined);
+    try {
+      lowerStatements(body, owner.definition.body, false);
+    } catch (thrown) {
+      if (thrown !== UNFINISHED || !body.inferred) throw thrown;
+      body.inferred.isPartial = true;
+      return body.inferred.type;
+    }
     if (body.bound) body.inferred?.addNothing("None", owner.definition);
     return body.inferred?.type ?? owner.returns;
   }
@@ -230,7 +238,9 @@ export class PythonCode implements ModuleStorage {
 
   private placeFunction(display: string, owner: BodyOwner, exported: boolean): IrFuncRef {
     const traits = { exported, needsLayout: false };
-    return this.place(display, owner.definition, traits, (id) => this.lowerFunction(owner, id, exported)).ref;
+    return this.place(display, owner.definition, traits, (id) =>
+      owner.versionOf ? this.lowerVersion(owner, id) : this.lowerFunction(owner, id, exported),
+    ).ref;
   }
 
   /** The function that makes the iterator, beside the one with the code. */
@@ -451,11 +461,20 @@ export class PythonCode implements ModuleStorage {
     return body;
   }
 
+  private lowerVersion(owner: BodyOwner, id: UnitName): IrFunction {
+    try {
+      return this.lowerFunction(owner, id, false);
+    } catch (thrown) {
+      if (!(thrown instanceof PythonCompileError)) throw thrown;
+      return this.objects!.knowledge.refuseVersion(owner.name);
+    }
+  }
+
   private lowerFunction(owner: BodyOwner, id: UnitName, exported: boolean): IrFunction {
     const { name, definition, returns } = owner;
     const builder = this.functionBuilder(id, returns, exported);
     const body = this.openBody(builder, owner);
-    checkDefaults(body, owner);
+    if (!owner.versionOf) checkDefaults(body, owner);
     lowerStatements(body, definition.body, false);
     body.initialization?.share(body.bound, definition);
     body.initialization?.check();

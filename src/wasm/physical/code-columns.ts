@@ -194,6 +194,15 @@ export function forgetCode(): void {
   columns = new CodeColumns();
 }
 
+/** What `passes` over one program answer. What they write down is given up behind them, also where they fail. */
+export function forgettingCode<R>(passes: () => R): R {
+  try {
+    return passes();
+  } finally {
+    forgetCode();
+  }
+}
+
 /** The lists {@link describe} is at, the innermost last. */
 const unwritten: NeutralInstr[][] = [];
 const noteUnwritten = (buffer: NeutralInstr[]): void => {
