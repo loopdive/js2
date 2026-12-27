@@ -57,6 +57,8 @@ Everything else:
   side.
 - A program with QuickJS asks its host for the time (the import `env.__date_now`), as every program with `Date` does.
 
+It is no sandbox: the code can do what the program can do.
+
 ## How it works
 
 `eval(text)` becomes a call of a library in js2's own JavaScript (`src/stdlib/run-time-code/`), half of which is compiled
