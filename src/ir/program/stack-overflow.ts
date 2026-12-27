@@ -18,8 +18,8 @@ import { hasProgramAccessors } from "./program-accessors.js";
 
 /**
  * `functions`, with that function where a `try` of `sources` can catch that a recursion goes too deep. The runtime has
- * handlers, too, around the body of an async function for one: with only those a program keeps its whole depth. It belongs to `owner`, the
- * code that runs first, and is added to `derivedUnits`.
+ * handlers, too, around the body of an async function for one: with only those a program keeps its whole depth. The
+ * function belongs to `owner`, the code that runs first, and is added to `derivedUnits`.
  */
 export function withStackOverflow(
   functions: readonly IrFunction[],
