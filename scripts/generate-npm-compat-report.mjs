@@ -810,7 +810,7 @@ function packagePerfFailure(spec, diagnostic) {
       ? failedLane(inputMode, "compile-error", diagnostic, { phase: "setup" })
       : skippedPerfLane("standalone", inputMode);
   }
-  return packagePerfRecord(spec.sampleOp, lanes);
+  return packagePerfRecord(spec.sampleOp, lanes, spec.workloadId);
 }
 
 const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-report.mjs");
@@ -920,7 +920,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     inProcess: measureLane,
     inChild: (lane) => perfLaneInChild(name, lane),
   });
-  return packagePerfRecord(spec.sampleOp, lanes);
+  return packagePerfRecord(spec.sampleOp, lanes, spec.workloadId);
 }
 
 // ---------------------------------------------------------------------------
@@ -930,7 +930,6 @@ function knownBugsFor(name) {
   const map = {
     acorn: [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }],
     marked: [{ issue: 3715, summary: "TS 'evolving array type' inference unimplemented — blocks compile entirely" }],
-    clsx: [{ issue: 3749, summary: "for...in over an array of heterogeneously-shaped object literals derefs null" }],
     cookie: [
       {
         issue: 3750,

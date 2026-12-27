@@ -36,10 +36,10 @@ describe("npm compatibility performance coverage", () => {
       ]) {
         const driver = buildNpmCompatPerfDriver(spec, "./package/index.js", lane);
         expect(driver, `${name} ${lane}`).toContain(`export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params})`);
-        // (#8054) The Prepared path refuses top-level driver state: only the import and the export are top level.
+        // (#8054) The Prepared path refuses top-level driver state: only imports and the export are top level.
         const topLevel = driver.split("\n").filter((line) => /^\S/.test(line) && line !== "}");
         expect(topLevel, `${name} ${lane}`).toEqual([
-          expect.stringMatching(/^import /),
+          ...Array.from({ length: name === "lodash-es" ? 2 : 1 }, () => expect.stringMatching(/^import /)),
           expect.stringMatching(/^export function /),
         ]);
       }
