@@ -6110,12 +6110,11 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // (#7557, #8266) A string-literal key on a raw externref or primitive receiver is the named read `recv.key`.
   if (dynamicElementReceiver(recvType, arg, cx)) {
     const carrier = memberCarrier(recv, expr.expression, cx);
-    if (!isStringLitKey) {
-      const site = cx.resolver?.sealedSites?.member(expr);
-      if (site) return site.read(cx.builder, carrier, lowerSiteKey(arg, cx));
-      return cx.builder.emitDynMemberGet(carrier, elementKey(arg, cx));
-    }
-    return dynamicNamedRead(expr, carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
+    const site = cx.resolver?.sealedSites?.member(expr);
+    if (site) return site.read(cx.builder, carrier, lowerSiteKey(arg, cx));
+    return ts.isStringLiteralLike(arg)
+      ? dynamicNamedPropertyRead(carrier, arg.text, cx)
+      : cx.builder.emitDynMemberGet(carrier, elementKey(arg, cx));
   }
 
   // (#3565) DESIGNED slice-12 residual demote — an element READ on a

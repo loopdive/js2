@@ -39,7 +39,8 @@ ordinary object: "property whose name is not spelled". No pair is ever indexed.
 - **Lowering:** one new `MemberSite` (`src/ir/classes/indexed-instances.ts`) beside those of fields and arrays. A struct
   has no place for elements. The first store makes an ordinary object that holds them, inherits from the prototype and
   takes the prototype's place in the struct. Every lookup that starts there finds the elements and then the prototype's
-  properties, so reads need nothing new, and no struct gets larger.
+  properties, so reads need nothing new, and no struct gets larger. A property `#elements` tells that object from a prototype; where a
+  prototype has one by chance, there is no struct.
 - **Reuse:** the test for an instance or its prototype was a private method of `SealedMember`; both use `prototypeOr`.
 - **Quality:** no site asks twice what the analysis knows; no second kind of layout; no flag on layouts.
 

@@ -82,7 +82,7 @@ interface Alternative {
   readonly read: () => IrValueId;
 }
 
-/** The operations at an access whose receiver has a struct. An element access gives the dynamic value of its `key`. */
+/** The operations at an access whose receiver has a struct. An element access always gives the dynamic value of its `key`. */
 export interface MemberSite {
   /** The [[Get]]: a number, a Boolean or a string where every receiver holds one, else the dynamic value. */
   read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;

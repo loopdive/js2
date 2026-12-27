@@ -29,6 +29,7 @@ const KEPT: Record<string, string> = {
   "elements of two instances": `set(p, 1, "p"); set(q, 1, "q"); out.push(get(p, 1), get(q, 1));`,
   "a name that ends in a digit": `setNamed(p, 7, "seven"); out.push(getNamed(p, 7), getNamed(q, 7));`,
   "a spelled index": `(out.length ? p : a)[3] = "three"; out.push(get(p, 3), (out.length ? p : a)[3], get(a, 3));`,
+  "an index as a text": `function first(o) { return o["0"]; } function put(o) { o["0"] += "+"; return typeof o["0"]; } set(p, 0, "p"); out.push(first(p), first(q), first(a), put(p), put(a), first(p), get(p, 0));`,
   "a field and an element": `p.x = 11; set(p, 0, "zero"); p.y = 21; out.push(p.x, get(p, 0), p.y);`,
   "an instance as an element": `function at(o, i) { return o[i]; } function put(o, i, v) { o[i] = v; } var b = [0]; put(b, 0, p); put(p, 0, q); out.push(at(b, 0).x, at(p, 0).x, at(at(b, 0), 0).y);`,
   "what the prototype has": `P.prototype[2] = "above"; out.push(get(p, 2)); set(p, 2, "own"); out.push(get(p, 2), get(q, 2));`,
@@ -58,6 +59,7 @@ const REFUSED: Record<string, string> = {
   "`Reflect`": `Reflect.set(p, 1, "r"); out.push(get(p, 1), Reflect.get(p, 1));`,
   "`Object.defineProperty`": `Object.defineProperty(p, 1, { get() { return this.x; } }); out.push(get(p, 1));`,
   "a method of arrays": `p.length = 0; Array.prototype.push.call(p, 8); out.push(get(p, 0), p.length);`,
+  "the mark of elements in a prototype": `P.prototype["#elements"] = 1; set(p, 1, "only p"); out.push(get(p, 1), get(q, 1));`,
   "a method under an index": `function call(o, i) { return o[i] && o[i](); } set(p, 1, function () { return this.x; }); set(a, 2, function () { return this.length; }); out.push(call(p, 1), call(a, 2));`,
   "`Object.freeze`": `Object.freeze(p); try { set(p, 1, 1); } catch (e) { out.push(e instanceof TypeError); } out.push(get(p, 1));`,
 };
@@ -75,6 +77,14 @@ describe("#10187 instances that code indexes", () => {
         `set(p, 1, 8); out.push(get(p, 1), p.x);`,
         `Object.defineProperty(P.prototype, 1, { get() { return this.x; }, set(v) { this.x = v; } });`,
       ),
+      [],
+    ));
+
+  it("run the accessor of a class for an element", () =>
+    check(
+      `class C { constructor() { this.x = 1; } get 1() { return this.x; } }
+function get(o, i) { return o[i]; }
+function test() { return get(new C(), 1) + "," + get([5, 6], 1); }`,
       [],
     ));
 

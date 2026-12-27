@@ -106,6 +106,13 @@ export const isBesideFields = (object: AbstractObject, name: string): boolean =>
 const runsForElements = (object: AbstractObject): boolean =>
   [...object.chain()].some((above) => [...above.accessorNames()].some((name) => isBesideFields(object, name)));
 
+/** The property that tells the object with the elements of a struct from a prototype (`indexed-instances.ts`). */
+export const HOLDS_ELEMENTS = "#elements";
+
+/** Whether the file stores elements in the object, one of whose prototypes has such a property by chance. */
+const looksLikeHolder = (object: AbstractObject): boolean =>
+  (object.names()?.some(isIndexName) ?? true) && [...object.chain()].some((above) => above.offers(HOLDS_ELEMENTS));
+
 /** Why the fields of `object` are not fixed. */
 function refusalOf(object: AbstractObject): string | undefined {
   if (object.isHandedOut) return "code outside the file gets it";
@@ -115,6 +122,7 @@ function refusalOf(object: AbstractObject): string | undefined {
   if (object.prototypes.open) return "unknown prototype";
   if (!isPlainBelow(object)) return "built-in parent";
   if (runsForElements(object)) return "accessor of an element";
+  if (looksLikeHolder(object)) return `\`${HOLDS_ELEMENTS}\` in a prototype`;
   const fixed = names.find((name) => object.isFixed(name));
   if (fixed) return `\`${fixed}\` is not a plain field`;
   const changed = names.find((name) => inheritedFrom(object, name).some((above) => canChange(above, name, object)));
