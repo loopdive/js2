@@ -12,7 +12,7 @@ caught again
 else 0
 finally 0
 finally 1
-2 integer division or modulo by zero
+2 division by zero
 finally 2
 finally 3
 99

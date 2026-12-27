@@ -24,16 +24,8 @@ import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { bindingOf, bindsBelow, lexicalVariableDeclarationOf, namesakesOf, unwrittenBindingOf } from "./ast-scope.js";
-import {
-  fitsInt32,
-  I32_MAX,
-  I32_MIN,
-  lastCounterValue,
-  MAX_CHECKED_BOUND,
-  mirroredRelation,
-} from "./counter-bounds.js";
+import { fitsInt32, lastCounterValue, MAX_CHECKED_BOUND, mirroredRelation } from "./counter-bounds.js";
 import { isStoredTo } from "./loop-shape.js";
-import { isBitwiseOperator } from "./operand-admissibility.js";
 import { staticIntegerRange, type StaticIntegerRange, type StaticIntegerRangeContext } from "./static-numeric-range.js";
 import { stepOf } from "./update-step.js";
 import { isFunctionScopeBoundary, opensVarScope } from "../../shared/var-scopes.js";
@@ -63,7 +55,6 @@ function rangeOf(expression: ts.Expression): StaticIntegerRange | undefined {
     const isShort = name.text === "length" && ts.isIdentifier(receiver) && hasShortLength(receiver);
     return isShort ? { min: 0, max: MAX_CHECKED_BOUND } : undefined;
   }
-  if (ts.isBinaryExpression(expression)) return bitwiseRange(expression);
   if (!ts.isIdentifier(expression)) return undefined;
   const binding = unwrittenBindingOf(expression);
   return binding ? initialRangeOf(binding) : loopVarRangeOf(expression);
@@ -138,16 +129,6 @@ function isReadOrPush(array: ts.Identifier): boolean {
   if (!ts.isPropertyAccessExpression(parent) || parent.expression !== array) return false;
   if (parent.name.text === "length") return !isStoreTarget(parent);
   return parent.name.text === "push" && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
-}
-
-/** The range of a bitwise operation. One operand must be a known Number: two BigInts make a BigInt. */
-function bitwiseRange({ left, operatorToken: { kind }, right }: ts.BinaryExpression): StaticIntegerRange | undefined {
-  if (!isBitwiseOperator(kind)) return undefined;
-  if (!staticIntegerRange(RANGES, right) && !staticIntegerRange(RANGES, left)) return undefined;
-  const shift = integerLiteral(right) ?? 0;
-  if (kind === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken) return { min: 0, max: -1 >>> shift };
-  if (kind === ts.SyntaxKind.GreaterThanGreaterThanToken) return { min: I32_MIN >> shift, max: I32_MAX >> shift };
-  return { min: I32_MIN, max: I32_MAX };
 }
 
 /** The counter of `stmt`, if it always holds an int32. */
