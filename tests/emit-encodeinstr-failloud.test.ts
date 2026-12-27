@@ -9,7 +9,8 @@
 // flushed three latent union members (`i32.trunc_f64_u`, `br_table`, `end`).
 import { describe, it, expect } from "vitest";
 import { WasmEncoder } from "../src/emit/encoder.js";
-import { encodeInstr, encodeValType } from "../src/emit/binary.js";
+import { encodeValType } from "../src/emit/binary.js";
+import { encodeInstr } from "./helpers/encode-instruction.js";
 import type { Instr, ValType } from "../src/ir/types.js";
 
 function encodeOne(instr: Instr): Uint8Array {
