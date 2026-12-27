@@ -2,7 +2,17 @@
 /** Which arguments Python's built-in functions and methods take here. What they would overlook is refused. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import type { Arguments } from "./values.js";
+import type { Evaluator } from "./evaluator.js";
+import type { Arguments, Value } from "./values.js";
+
+/** A method of a value of the kind `T`. */
+export type MethodOf<T> = (
+  run: Evaluator,
+  self: T,
+  args: readonly Value[],
+  at: Node,
+  keywords: Arguments["keywords"],
+) => Value;
 
 export interface Signature<C> {
   /** How many arguments without a name. */

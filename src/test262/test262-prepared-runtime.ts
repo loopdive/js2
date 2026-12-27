@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { buildCompiledAdapterImports, type BuildImportsOptions } from "../runtime.js";
+import { sameBytes } from "./same-bytes.js";
 import { requiredPreparedFinalArtifactObservation } from "./test262-prepared-entry.js";
 import type { CompileResult } from "../index.js";
 
@@ -35,12 +36,6 @@ interface ExecutionRecord {
 }
 
 const executions = new WeakMap<object, ExecutionRecord>();
-
-function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
-  if (left.byteLength !== right.byteLength) return false;
-  for (let i = 0; i < left.byteLength; i++) if (left[i] !== right[i]) return false;
-  return true;
-}
 
 function ownData(object: object, key: string): PropertyDescriptor {
   const descriptor = Object.getOwnPropertyDescriptor(object, key);

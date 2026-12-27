@@ -18,11 +18,15 @@
  *
  * (#9534) A name in a pattern is a local like any other. It is created with the value its pattern takes out of a
  * literal (`let [a, b] = [1, 2]`); what it takes out of anything else counts as the dynamic value.
+ *
+ * (#10144) A local without an initializer starts as `undefined`, the dynamic value, unless no read finds that and each
+ * store is a number: `var i; for (i = 0; …)` is then a local of numbers, as with `var i = 0`.
  */
 import { ts } from "../../ts-api.js";
 import type { JsTag } from "../../checker/oracle.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
+import { isStoredBeforeRead } from "../analysis/object-flow/first-store.js";
 import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
 import { type BindingLeaf, bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
 import { literalLeafSource } from "../bindings/literal-pattern-plan.js";
@@ -30,6 +34,7 @@ import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isEntryLexical } from "../functions/entry-lexicals.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
+import { remembered } from "./remembered-answers.js";
 
 /** A local's declaration, or its name in the pattern of one. */
 export type LocalDeclaration = ts.VariableDeclaration | BindingLeaf;
@@ -39,6 +44,8 @@ export interface SourceDynamicLocals {
   readonly carries: (declaration: LocalDeclaration) => boolean;
   /** from-ast widens the local, which then carries. */
   readonly widened: (declaration: LocalDeclaration) => boolean;
+  /** (#10144) The local has no initializer, and all that a read finds in it are numbers. */
+  readonly holdsLateNumbers: (declaration: LocalDeclaration) => boolean;
   /** (#9382) A store may be of another type than `first`, the type the initializer turned out to have. */
   readonly storesOther: (declaration: LocalDeclaration, first: JsTag) => boolean;
 }
@@ -93,20 +100,37 @@ export function sourceDynamicLocals(
         (stores ?? []).some(storeCarries))
     );
   });
+  // Whether the local holds numbers if no store is the dynamic value (`widens`). This rests on no answer of the fixpoint,
+  // which takes only questions whose "yes" never makes another one "no".
+  const storesNumbersFirst = remembered((declaration: LocalDeclaration): boolean => {
+    if (!dynamicCarrier || !ts.isVariableDeclaration(declaration) || declaration.initializer) return false;
+    const { parent: list } = declaration;
+    if (!ts.isVariableDeclarationList(list) || ts.isForInStatement(list.parent) || ts.isForOfStatement(list.parent))
+      return false;
+    const stores = laterStores(declaration);
+    return (
+      !!stores?.length &&
+      !stores.some((write) => storeRetypes("number", write)) &&
+      isStoredBeforeRead(declaration, checker)
+    );
+  });
   const mayCarry = solved((declaration: LocalDeclaration): boolean => {
     const initializer = createdWith(declaration);
     if (widens(declaration)) return true;
     if (initializer !== undefined) return initialCarries(initializer);
+    if (storesNumbersFirst(declaration)) return false;
     if (ts.isBindingElement(declaration)) return true;
-    // Without an initializer a local starts as `undefined`, but its loop binds a head: to a string by for-in, and
-    // (#9109) on the lane to the dynamic value by for-of.
+    // Without an initializer a local starts as `undefined`, but its loop binds a head: on the lane to the dynamic value,
+    // by for-of (#9109) and by for-in, whose keys are strings to the checker. Off
+    // the lane the slot has the type of what the loop gives.
     const { parent: loop } = declaration.parent;
-    const isTypedHead = ts.isForInStatement(loop) || (ts.isForOfStatement(loop) && !dynamicCarrier);
-    return !isTypedHead;
+    return dynamicCarrier || !(ts.isForInStatement(loop) || ts.isForOfStatement(loop));
   });
   return {
     carries: (declaration) => isUnannotated(declaration) && mayCarry(declaration),
     widened: (declaration) => isUnannotated(declaration) && widens(declaration),
+    holdsLateNumbers: (declaration) =>
+      isUnannotated(declaration) && storesNumbersFirst(declaration) && !widens(declaration),
     storesOther: (declaration, first) => laterStores(declaration)?.some((write) => storeRetypes(first, write)) ?? true,
   };
 }

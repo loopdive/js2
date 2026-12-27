@@ -94,6 +94,8 @@ export interface CompileResult {
   binary: Uint8Array;
   /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
   linear?: CompileResult;
+  /** The module that a native program is made of, where `besideNative` asked for it: `buildExecutable` takes it. */
+  native?: CompileResult;
   /** WAT text representation (debug) */
   wat: string;
   /** TypeScript declaration file for exports and imports */
@@ -179,7 +181,7 @@ export interface CompileError {
   /** Whether the diagnostic is fatal (`"error"`) or advisory (`"warning"`). */
   severity: "error" | "warning";
   /** TS diagnostic code (number), or a compiler-owned string code: `"invalid-module"` /
-   *  `"validation-skipped"` (see {@link CompileOptions.validate}). */
+   *  `"validation-skipped"` (see {@link CompileOptions.validate}), `"optimizer-warning"`. */
   code?: number | string;
   /**
    * Source file the diagnostic originated in (#1929). Populated from
@@ -246,8 +248,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   moduleName?: string;
   /** Generate source map (default: false) */
   sourceMap?: boolean;
-  /** Set `false` to leave out {@link CompileResult.performanceReport}. */
-  performanceReport?: boolean;
+  /** `false` leaves out {@link CompileResult.performanceReport}; `"unknowns"` adds the causes of slow code (#9864). */
+  performanceReport?: boolean | "unknowns";
   /** Preserve the Wasm name section through optimization for profiling. */
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
@@ -260,10 +262,15 @@ export interface CompileOptions extends PreparedProfileOptions {
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
    * (#9824) Compile for linear memory as well: {@link CompileResult.linear}. The two share all work up to the target's
-   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript. Only with
-   * target "standalone".
+   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript or if linear
+   * memory has a faster form of its loops. Only with target "standalone" or, for a command, "wasi".
    */
   besideLinear?: boolean;
+  /**
+   * (#9915) The same for a command as a native program, {@link CompileResult.native}: what a compile with target "linear",
+   * environment "wasi" and laneWidth "open" gives. Only with target "wasi".
+   */
+  besideNative?: boolean;
   /**
    * (#8980) What to do with a program that needs something js2 lacks, such as the page's `document`. Left out, that is an
    * error that names it. With `true` the program compiles without it, with a warning, and that code throws an Error with
@@ -585,6 +592,7 @@ import { failResult } from "./compiler/output.js";
 import { resolveProject } from "./project-resolution.js";
 import { buildCompiledImports } from "./runtime.js";
 import { printConsoleOutput } from "./runtime/console-output.js";
+import { keptBuild } from "./ir-option/build-store.js";
 import { compileOnIrPath, type IrPathProgram } from "./ir-option/compile.js";
 import { linkLibrary } from "./runtime/library-link.js";
 
@@ -610,7 +618,7 @@ export async function compile(source: string, options?: CompileOptions): Promise
 }
 
 const compileProgram = async (program: IrPathProgram, options: CompileOptions = {}): Promise<CompileResult> => {
-  const result = await compileOnIrPath(program, options);
+  const result = await keptBuild({ program, options }, () => compileOnIrPath(program, options));
   if (result.linear) withImportObject(result.linear);
   return withImportObject(result);
 };
@@ -740,6 +748,8 @@ export type { WitGeneratorOptions } from "./wit-generator.js";
 // (dogfood harnesses, npm-compat, self-host probes) can ask "is this a module
 // the engine accepts?" without growing another private copy of the idiom.
 export { validateEmittedBinary } from "./optimize.js";
+export { type PackageReach, packageReach, type UnknownReach } from "./reach/package-reach.js";
+export { type ReachGrowth, reachGrowth } from "./reach/reach-growth.js";
 export type { EmittedBinaryValidation } from "./optimize.js";
 
 // #2527 / #2514 — canonical runtime-type rec-group identity primitive for

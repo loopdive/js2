@@ -6,16 +6,22 @@
  */
 import type { IrValueId } from "../../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "../body.js";
-import { I32, OBJECT } from "../types.js";
+import { floatConstant, isNaNumber } from "../numbers.js";
+import { I32, irTypeOf, isAddress, isCounted, OBJECT, type ValueType } from "../types.js";
 import { i32 } from "./runtime.js";
 
-const givesObject = (result: unknown): result is PythonValue =>
-  typeof result === "object" && (result as Partial<PythonValue>).type === OBJECT;
+const givesReference = (result: unknown): result is PythonValue =>
+  typeof result === "object" && isCounted((result as Partial<PythonValue>).type);
+
+interface Slot {
+  readonly slot: number;
+  readonly type: ValueType;
+}
 
 export class Ownership {
   private temporaries = new Set<IrValueId>();
   /** The variables that hold references, each of which is null from the start of the function on. */
-  private readonly slots = new Map<string, number>();
+  private readonly slots = new Map<string, Slot>();
 
   /** How many `finally` the code here stands in front of. */
   private finallies = 0;
@@ -25,50 +31,64 @@ export class Ownership {
   constructor(private readonly body: PythonBody) {}
 
   /** The statement here has the reference `id`. */
-  own(id: IrValueId): PythonValue {
+  own(id: IrValueId, type: ValueType = OBJECT): PythonValue {
     this.temporaries.add(id);
-    return { type: OBJECT, id };
+    return { type, id };
+  }
+
+  /** The references that the statement here has of `values`, for `within`. */
+  take(values: readonly PythonValue[]): readonly IrValueId[] {
+    return values.flatMap(({ id }) => (this.temporaries.delete(id) ? [id] : []));
   }
 
   /** The object with a reference that whoever asks takes over. */
-  claim({ id }: PythonValue): IrValueId {
-    if (!this.temporaries.delete(id)) this.retain(id);
+  claim({ id, range }: PythonValue): IrValueId {
+    // An integer with a range is a number.
+    if (!this.temporaries.delete(id) && !range) this.retain(id);
     return id;
   }
 
   /** The object of a variable that other code can change: with a reference, in case it does. */
-  retained(id: IrValueId): PythonValue {
+  retained(id: IrValueId, type: ValueType = OBJECT): PythonValue {
     this.retain(id);
-    return this.own(id);
+    return this.own(id, type);
   }
 
   /** `value`, whatever the statement here does to the variable that it can come from. */
   kept(value: PythonValue): PythonValue {
-    return value.type !== OBJECT || this.temporaries.has(value.id) ? value : this.retained(value.id);
+    const { type, id, range } = value;
+    return !isCounted(type) || range || this.temporaries.has(id) ? value : this.retained(id, type);
   }
 
   /** Run `use`, which can claim `value` and change the variable that it comes from. The statement here has it afterwards. */
   lend(value: PythonValue, use: () => void): void {
-    const { type, id } = this.kept(value);
-    const isCounted = type === OBJECT;
-    if (isCounted) this.retain(id);
+    const { type, id, range } = this.kept(value);
+    const hasReference = isCounted(type) && !range;
+    if (hasReference) this.retain(id);
     use();
-    if (!isCounted) return;
+    if (!hasReference) return;
     if (this.temporaries.has(id)) this.release(id);
     else this.temporaries.add(id);
   }
 
+  /** What `use` answers, which needs `values` but does not take over the references that the statement here has. */
+  borrowed<T>(values: readonly PythonValue[], use: () => T): T {
+    const owned = this.take(values);
+    const result = use();
+    for (const id of owned) this.temporaries.add(id);
+    return result;
+  }
+
   /**
    * What `lower` answers, without the objects it needed for that. An object that is the answer is claimed for whoever
-   * asks. The reference of `given` is for `lower`.
+   * asks. The references `given`, which `take` answered, are for `lower`.
    */
-  within<T>(lower: () => T, given?: PythonValue): T {
-    if (!this.body.objects) return lower();
+  within<T>(lower: () => T, given: readonly IrValueId[] = []): T {
+    if (!this.body.runtime) return lower();
     const outer = this.temporaries;
-    this.temporaries = new Set();
-    if (given && outer.delete(given.id)) this.temporaries.add(given.id);
+    this.temporaries = new Set(given);
     const result = lower();
-    if (givesObject(result)) this.claim(result);
+    if (givesReference(result)) this.claim(result);
     this.releaseTemporaries();
     this.temporaries = outer;
     return result;
@@ -76,25 +96,28 @@ export class Ownership {
 
   /** Declare the variables of the function that hold objects. */
   begin(): void {
-    for (const name of this.body.objectVariables) this.slotOf(name);
+    for (const [name, type] of this.body.objectVariables) this.slotOf(name, type);
   }
 
-  slotOf(name: string): number {
+  slotOf(name: string, type: ValueType): number {
     const { builder } = this.body;
-    let slot = this.slots.get(name);
-    if (slot === undefined) {
-      this.body.addObjectVariable(name);
-      slot = builder.declareSlot(name, { kind: "i32" });
-      this.slots.set(name, slot);
-      builder.emitSlotWrite(slot, i32(this.body, 0));
-    }
+    const known = this.slots.get(name);
+    if (known) return known.slot;
+    this.body.addObjectVariable(name, type);
+    const slot = builder.declareSlot(name, { kind: type === OBJECT ? "i32" : "f64" });
+    this.slots.set(name, { slot, type });
+    builder.emitSlotWrite(slot, this.nothing(type));
     return slot;
+  }
+
+  private nothing(type: ValueType): IrValueId {
+    return type === OBJECT ? i32(this.body, 0) : floatConstant(this.body, 0);
   }
 
   write(slot: number, value: PythonValue): void {
     const { builder } = this.body;
     const claimed = this.claim(value);
-    const before = builder.emitSlotReadAs(slot, I32);
+    const before = builder.emitSlotReadAs(slot, irTypeOf(value.type));
     builder.emitSlotWrite(slot, claimed);
     this.release(before);
   }
@@ -114,7 +137,7 @@ export class Ownership {
 
   /** Emit the code in front of a `finally`, which still needs the variables after a `return` there. */
   beforeFinally(lower: () => void): void {
-    if (!this.body.objects?.knowledge.isUsed) {
+    if (!this.body.runtime?.knowledge.isUsed) {
       lower();
       return;
     }
@@ -147,11 +170,18 @@ export class Ownership {
 
   /** Null has no reference to release. */
   release(id: IrValueId): void {
-    this.body.objects!.callWithoutResult(this.body, "Py_DecRef", id);
+    this.count(id, "Py_DecRef", "js2_release_integer");
   }
 
   private retain(id: IrValueId): void {
-    this.body.objects!.callWithoutResult(this.body, "Py_IncRef", id);
+    this.count(id, "Py_IncRef", "js2_retain_integer");
+  }
+
+  private count(id: IrValueId, ofObject: string, ofInteger: string): void {
+    const { body } = this;
+    const { builder } = body;
+    if (isAddress(builder.typeOf(id))) body.runtime!.callWithoutResult(body, ofObject, id);
+    else body.rarely(isNaNumber(body, id), () => body.runtime!.callWithoutResult(body, ofInteger, id));
   }
 
   private note(slot: number, value: number): void {
@@ -159,7 +189,8 @@ export class Ownership {
   }
 
   private releaseVariables(): void {
-    for (const slot of this.slots.values()) this.release(this.body.builder.emitSlotReadAs(slot, I32));
+    for (const { slot, type } of this.slots.values())
+      this.release(this.body.builder.emitSlotReadAs(slot, irTypeOf(type)));
   }
 
   private releaseTemporaries(): void {

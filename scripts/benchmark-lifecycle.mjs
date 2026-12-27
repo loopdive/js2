@@ -16,6 +16,7 @@ import {
 import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ACORN_BENCHMARK_FILE, validateAcornBenchmark } from "./lib/acorn-benchmark.mjs";
+import { MODULE_SIZE_LANES } from "./lib/landing-benchmark-corpus.mjs";
 
 export const BENCHMARK_MANIFEST_VERSION = 2;
 
@@ -304,23 +305,21 @@ function validateRuntimeRows(rows, label, keyOf, expectedMode) {
   });
 }
 
+/** (#10056) What tells the rows of an Octane run apart. Runs before #10056 measured WasmGC alone and name no target. */
+const octaneBuild = ({ name, target = "standalone" }) => name && `${name} (${target})`;
+
 /** (#9435) Every Octane program has figures or says why not. A program that ran warm says the same about cold. */
 function validateOctane(document) {
   const label = "benchmarks/results/octane.json";
   if (!isIsoTimestamp(document?.generatedAt)) throw new Error(`${label}.generatedAt must be an ISO 8601 UTC timestamp`);
   validateSourceSha(document.js2Commit);
   assertPreparedRow(document, label);
-  validateUniqueRows(
-    document.programs,
-    `${label}.programs`,
-    (row) => row.bench,
-    (row, rowLabel) => {
-      if (row.error !== undefined) return assertFailedError(row, rowLabel);
-      for (const field of ["wasmUs", "jsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
-      if (typeof row.coldError === "string") return;
-      for (const field of ["coldWasmUs", "coldJsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
-    },
-  );
+  validateUniqueRows(document.programs, `${label}.programs`, octaneBuild, (row, rowLabel) => {
+    if (row.error !== undefined) return assertFailedError(row, rowLabel);
+    for (const field of ["wasmUs", "jsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
+    if (typeof row.coldError === "string") return;
+    for (const field of ["coldWasmUs", "coldJsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
+  });
   validateOctaneHistory(document, `${label}.history`);
 }
 
@@ -334,7 +333,7 @@ function validateOctaneHistory({ history = [], generatedAt }, label) {
       throw new Error(`${runLabel} is out of timestamp order`);
     }
     previous = run.generatedAt;
-    validateRuntimeRows(run.programs, `${runLabel}.programs`, ({ name }) => name);
+    validateRuntimeRows(run.programs, `${runLabel}.programs`, octaneBuild);
   }
 }
 
@@ -403,16 +402,6 @@ function assertPreparedRow(row, label) {
   if (row.compilerPath !== PREPARED_COMPILER_PATH) throw new Error(`${label}.compilerPath must be "prepared-ir"`);
 }
 
-/**
- * (#8054) Wasmtime rows are still compiled by the ordinary pipeline (#8054 leaves this lane for a follow-up). A row
- * says so; artifacts from before the tag carry no `compilerPath`.
- */
-function assertOrdinaryRow(row, label) {
-  if (row.compilerPath !== undefined && row.compilerPath !== "ordinary") {
-    throw new Error(`${label}.compilerPath must be "ordinary" until this lane moves to the Prepared path`);
-  }
-}
-
 function validateWasmtimeRows(rows) {
   const scenariosByName = new Map();
   validateRuntimeRows(rows, "benchmarks/results/wasm-host-wasmtime-hot-runtime.json", (row) =>
@@ -422,7 +411,8 @@ function validateWasmtimeRows(rows) {
     if (row.scenario !== "cold" && row.scenario !== "warm") {
       throw new Error(`benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}].scenario must be cold or warm`);
     }
-    assertOrdinaryRow(row, `benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}]`);
+    assertPreparedRow(row, `benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}]`);
+    finitePositive(row.linearUs, `benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}].linearUs`);
     if (!scenariosByName.has(row.name)) scenariosByName.set(row.name, new Set());
     scenariosByName.get(row.name).add(row.scenario);
     finitePositive(row.javyUs, `benchmarks/results/wasm-host-wasmtime-hot-runtime.json[${index}].javyUs`);
@@ -477,7 +467,7 @@ function validateWasmtimeModuleSizeRows(rows) {
     label,
     (row) => (row.name && row.path ? `${row.path}:${row.name}` : null),
     (row, rowLabel) => {
-      if (!["AOT compiled", "Interpreter", "Engine"].includes(row.name)) {
+      if (!Object.hasOwn(MODULE_SIZE_LANES, row.name)) {
         throw new Error(`${rowLabel}.name is not a displayed module-size lane`);
       }
       if (!Number.isSafeInteger(row.value) || row.value <= 0) {
@@ -494,9 +484,8 @@ function validateWasmtimeModuleSizeRows(rows) {
     },
   );
   for (const [program, lanes] of lanesByProgram) {
-    const names = lanes.map((row) => row.name).sort();
-    if (JSON.stringify(names) !== JSON.stringify(["AOT compiled", "Engine", "Interpreter"])) {
-      throw new Error(`Wasmtime module-size benchmark ${program} must contain all three displayed lanes`);
+    if (lanes.length !== Object.keys(MODULE_SIZE_LANES).length) {
+      throw new Error(`Wasmtime module-size benchmark ${program} must contain all displayed lanes`);
     }
     if (new Set(lanes.map((row) => row.jsUs)).size !== 1) {
       throw new Error(`Wasmtime module-size benchmark ${program} has inconsistent JavaScript byte baselines`);
@@ -739,6 +728,8 @@ function loadtimeArtifactPaths(root, document, preSwitch) {
   return [...new Set(paths)].sort();
 }
 
+const wasmtimeRuntimeRows = (root) => readJson(resultPath(root, "wasm-host-wasmtime-hot-runtime.json"));
+
 /**
  * (#8054) The lanes that moved to the Prepared path, each with the rows that name a Wasm module's compile path.
  * `history.json` is not here: its points label the switch themselves (`validateInternalHistory`).
@@ -754,6 +745,9 @@ const SWITCHED_LANES = Object.freeze({
     const document = readJson(resultPath(root, "size-benchmarks.json"));
     return [...Object.values(document?.howItWorks ?? {}), ...(document?.benchmarks ?? [])];
   },
+  "wasmtime-hot-runtime": wasmtimeRuntimeRows,
+  // One run writes both files, and only the runtime rows name the path.
+  "wasmtime-module-size": wasmtimeRuntimeRows,
 });
 
 /**
@@ -805,18 +799,20 @@ function validateCanonicalArtifacts(root, preSwitch = new Set()) {
   if (JSON.stringify([...playgroundWarmPaths].sort()) !== JSON.stringify([...playgroundNoJitPaths].sort())) {
     throw new Error("Playground warm and no-JIT artifacts must contain the same benchmark paths");
   }
-  validateWasmtimeRows(
-    readJson(
-      resultPath(absoluteRoot, "wasm-host-wasmtime-hot-runtime.json"),
-      "benchmarks/results/wasm-host-wasmtime-hot-runtime.json",
-    ),
-  );
-  validateWasmtimeModuleSizeRows(
-    readJson(
-      resultPath(absoluteRoot, "wasm-host-wasmtime-module-size-per-test.json"),
-      "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json",
-    ),
-  );
+  if (!preSwitch.has("wasmtime-hot-runtime")) {
+    validateWasmtimeRows(
+      readJson(
+        resultPath(absoluteRoot, "wasm-host-wasmtime-hot-runtime.json"),
+        "benchmarks/results/wasm-host-wasmtime-hot-runtime.json",
+      ),
+    );
+    validateWasmtimeModuleSizeRows(
+      readJson(
+        resultPath(absoluteRoot, "wasm-host-wasmtime-module-size-per-test.json"),
+        "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json",
+      ),
+    );
+  }
   validateAcornBenchmark(readJson(resultPath(absoluteRoot, "acorn-benchmark.json"), ACORN_BENCHMARK_FILE));
 
   const loadtimeDocument = readJson(
