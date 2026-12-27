@@ -12,8 +12,7 @@ import {
   ERROR_STACK,
 } from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_LEGACY_NAMES } from "../../runtime/contracts/realm-regexp-legacy.js";
-import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
-import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
+import { WELL_KNOWN_SYMBOLS } from "../../runtime/contracts/well-known-symbols.js";
 import {
   isNamedConstructor,
   LAZY_ITERATOR_NAMES,
@@ -77,12 +76,12 @@ const FAMILIES: Readonly<Record<RealmFamily, true>> = {
 export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts>> = {
   present: true,
   functions: true,
-  regexpSymbolMethods: new Set(REGEXP_SYMBOL_METHODS.map(({ name }) => name)),
+  reachableSymbols: WELL_KNOWN_SYMBOLS,
   iteratorKey: true,
   holdsIterators: true,
   reachesIterator: true,
   storesIntoIterators: true,
-  symbolKeys: new Set(Object.keys(WELL_KNOWN_SYMBOL_IDS) as WellKnownSymbolName[]),
+  symbolKeys: WELL_KNOWN_SYMBOLS,
   delegatesYield: true,
   derivedClasses: true,
   rawJson: true,
@@ -121,6 +120,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   linksFresh: true,
   recompilesRegExp: true,
   resizableBuffers: true,
+  spellsDecomposed: true,
   immutableBuffers: true,
   onlyRegExpPatterns: false,
 };

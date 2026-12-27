@@ -28,6 +28,7 @@ import {
   resolveForWrite,
 } from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
+import { lowerRealmIntrinsicRead } from "./realm/realm-intrinsics.js";
 import { counterPlansOf, i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
 import { emitScannerLookahead, readScannerLookahead } from "./strings/scanner-lookahead-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
@@ -50,7 +51,6 @@ import {
   isPresentBufferInteger,
   lowerBufferInteger,
   lowerMissingEquality,
-  lowerNumberBufferFill,
   lowerNumberBufferRead,
   lowerNumberBufferStore,
   lowerNumberBufferUpdate,
@@ -58,6 +58,7 @@ import {
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
+import { lowerNumberBufferWrite } from "./arrays/number-buffer-writes.js";
 import { elementsInTurn, numbersInTurn } from "./arrays/place-loops.js";
 import { lowerSizedVector } from "./arrays/sized-vector-lowering.js";
 import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
@@ -4022,7 +4023,6 @@ function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId |
 function lowerProvenArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
   if (cx.resolver?.numberVectors?.isVector(expr)) return undefined;
   return cx.resolver?.sealedSites?.array(expr, cx.builder, {
-    lower: (element) => lowerExpr(element, cx, irDynamic()),
     value: (element) => lowerDynamicStoreOperand(element, cx),
     callFunction: (callee, args) => functionObjects.callWithoutThis(cx.builder, callee, args),
     makeOrdinary: (length) =>
@@ -4150,7 +4150,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         return lowerResolvedModuleBindingRead(expr.text, binding, cx);
       }
       case "realm-intrinsic":
-        return functionObjects.lowerRealmIntrinsicRead(read.id, cx.builder);
+        return lowerRealmIntrinsicRead(read.id, cx.builder);
       case "global-object":
         return cx.builder.emitDynGlobalObject();
       case "global-undefined":
@@ -4161,12 +4161,9 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       case "host-global": {
         // The `global_<name>` handle import, typed as the global's extern class so member access dispatches
         // through the extern arms; the capability gate keeps host-free modes from claiming it.
-        const { global } = read;
+        const { importName, className } = read.global;
         assertNotDeferred(domSurfaceCapability(read.certifiedDom), `host global "${expr.text}"`, cx);
-        return cx.builder.emitCall(irImportFuncRef("env", global.importName), [], {
-          kind: "extern",
-          className: global.className,
-        });
+        return cx.builder.emitCall(irImportFuncRef("env", importName), [], { kind: "extern", className });
       }
       case "global-object-property":
         return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead, read.inherited);
@@ -6463,8 +6460,10 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (expr.questionDotToken)
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`);
   const known = cx.resolver?.knownCallSignature?.(expr);
-  if (known)
-    return lowerClosureCall(lowerExpr(expr.expression, cx, irDynamic()), known, expr.arguments, cx, statementPosition);
+  if (known) {
+    const callee = lowerExpr(expr.expression, cx, irDynamic());
+    return lowerClosureCall(callee, known, expr.arguments, cx, statementPosition, /* isKnown */ true);
+  }
   const globalEval = exactGlobalEvalStatement(expr);
   if (globalEval && cx.resolver?.globalEvalTarget)
     return lowerCertifiedGlobalEval(expr, globalEval, statementPosition, cx, (source) =>
@@ -6748,6 +6747,7 @@ function lowerClosureCall(
   argExprs: readonly ts.Expression[],
   cx: LowerCtx,
   statementPosition = false,
+  isKnown = false,
 ): IrValueId | null {
   if (signature.returnType === null && !statementPosition) {
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
@@ -6783,9 +6783,8 @@ function lowerClosureCall(
     }
     args.push(argVal);
   }
-  // (#9173) No callee of a known call, whose value is dynamic here, reads its count.
-  if (cx.builder.typeOf(callee).kind !== "dynamic" && cx.resolver?.closuresReadArgumentsEntry?.())
-    cx.builder.emitDynPublishArgc(expandedArgExprs.length);
+  // (#9173) No callee of a known call reads its count.
+  if (!isKnown && cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   // (#9173) After the arguments: a generator may suspend in one, and its frame holds no callable.
   return cx.builder.emitClosureCall(
     functionObjects.knownCallee(callee, signature, cx.builder),
@@ -7725,7 +7724,7 @@ function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAc
   // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
   const direct = cx.directCalls?.get(expr);
   if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
-  if (lowerNumberBufferFill(expr, numberBufferHost(cx))) return;
+  if (lowerNumberBufferWrite(expr, numberBufferHost(cx))) return;
   if (tryLowerNativeBufferOperation(expr, cx) === undefined) {
     void lowerMethodCallWithSourcePlan(expr, cx, /* statementPosition */ true);
   }

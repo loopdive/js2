@@ -312,7 +312,7 @@ static PyObject *caught;
 PyObject *
 JS2_API(js2_failure)(void)
 {
-    caught = PyErr_GetRaisedException();
+    Py_XSETREF(caught, PyErr_GetRaisedException());
     return PyUnicode_FromString(Py_TYPE(caught)->tp_name);
 }
 

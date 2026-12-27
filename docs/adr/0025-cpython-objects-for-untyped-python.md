@@ -38,6 +38,16 @@ A list can change, so a copy would be wrong. If a list has to be an object somew
 it are objects from the start: the program is translated again with that knowledge. A list whose type is declared
 is refused there.
 
+### Which way comes first
+
+The typed translation also knows values of several types: `X | None`, unions and `Any`, whose arms are `bool`, `int`,
+`float`, `str` and lists and dictionaries of those. Each expression and each target goes that way first
+(`objects/fallback.ts`). Only what it refuses is translated with objects, so a new typed feature takes work from the
+objects without a change to them. `Any` stays that type until the program puts a value of another one into an `Any`;
+then all of them are objects. The operations that `any.ts` asks for by name are the same for both.
+
+An error of CPython is raised as the exception of its name with its text, so `except` catches it as one of ours.
+
 ### Two heaps
 
 An instance of a class, or a typed list, cannot hold an object yet, and an object cannot hold an instance. That is on
@@ -81,7 +91,7 @@ its time and 12 to 55 times that of a program with types.
 ## Consequences
 
 - An untyped program grows by about 660 KB once, not per function. The library is only offered where a caller passes it.
-- The license of CPython (`third_party/cpython/LICENSE`) covers a part of such programs.
+- The license of CPython (`third_party/cpython/objects.LICENSE`) covers a part of such programs.
 - Types that the compiler finds by itself pay off most: a function that every call gives numbers needs no objects.
 
 ## Not decided
@@ -89,8 +99,6 @@ its time and 12 to 55 times that of a program with types.
 - **TypeScript and Python.** Both sides agree on types today. For a value of unknown type the plan is to hand over an
   object that is opaque to the other side, with the operations as calls (`handle.get("x")`), and to copy numbers, truth
   values and texts, as above. It needs an owner on the garbage-collected side, thus the question of the two heaps.
-- **`Any`.** A parallel branch gives `typing.Any` a representation of its own. It could become an object where the
-  library is there.
 - **Linear memory.** Objects are natural there and both heaps become one. It needs our allocator to share the memory with
   the library's.
 - **NumPy.** Its C source needs 313 functions of CPython's API. They can be exported from the same file.

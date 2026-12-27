@@ -57,5 +57,10 @@ types keep their bytes, with and without the library; a program holds only what 
 - Two independent reviews compared 474 small programs with CPython 3.14. Fixed: the text of large floats, assignments to
   several targets, halves of surrogate pairs, unpacking into more than 64 targets, conversions that changed the type. No
   leak was found. What still differs is in the README's list.
-- Next: types found from the calls of a function, objects in fields (the question of two heaps), comprehensions, `try` around
-  errors of CPython's code, the linear backend, NumPy's part of the C API.
+- 2026-12-27, merged with the typed tuples, dictionaries, sets, unions, exceptions, generators and library modules of
+  main: these stay in front, and `objects/fallback.ts` is the only place that decides for objects. 250 programs of the
+  Python tests keep their bytes with the library. 76 that main refuses compile now and give CPython's output and errors.
+  Comprehensions, `try` around CPython's errors and bit operators work with objects. A caught exception no longer stays
+  in the memory. A program of 100 untyped functions is translated twice instead of over 400 times, in 2.5 s.
+- Next: types found from the calls of a function, objects in fields (the question of two heaps), objects as arguments of
+  the library's functions, the linear backend, NumPy's part of the C API.

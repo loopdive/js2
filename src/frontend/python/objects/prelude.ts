@@ -2,7 +2,6 @@
 /** The part of the prelude (`../prelude.ts`) for programs with objects of CPython, and the functions it is written with. */
 import { irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
 import type { IrValueId } from "../../../ir/core/nodes.js";
-import { RAISED_MARK } from "../../../shared/contracts/native-output.js";
 import type { PythonBody, PythonValue } from "../body.js";
 import { EXTERNREF, F64, I32, OBJECT, STRING } from "../types.js";
 import { i32 } from "./runtime.js";
@@ -12,18 +11,17 @@ import { i32 } from "./runtime.js";
  * two places there.
  */
 export const OBJECT_PRELUDE = `
+def _failure() -> Exception:
+    return Exception(_failure_name(), _failure_text())
+
 def _object_error() -> None:
-    name = _failure_name()
-    text = _failure_text()
-    report = name + ": " + text if text else name
-    _write(report + "${RAISED_MARK}" + str(len(report)))
-    _throw(report)
+    raise _failure()
 
 def _object_of_text(text: str) -> object:
     size = len(text)
     units = _units(size)
     for place in range(size):
-        _put_unit(units, place, _unit_of(text, place))
+        _put_unit(units, place, _code_at(text, place))
     return _object_of_units(size)
 
 def _text_of_object(value: object) -> str:
@@ -37,7 +35,7 @@ def _text_of_object(value: object) -> str:
 def _str_of_object(value: object) -> str:
     text = _text_of_object(value)
     for place in range(len(text)):
-        if 55296 <= _unit_of(text, place) <= 57343:
+        if 55296 <= _code_at(text, place) <= 57343:
             raise ValueError("characters beyond U+FFFF are not supported in a value of type str")
     return text
 
@@ -66,7 +64,7 @@ def _bool_of_object(value: object) -> bool:
     return _as_bool(value)
 `;
 
-type Call = (body: PythonBody, args: readonly IrValueId[]) => PythonValue | undefined;
+type Call = (body: PythonBody, args: readonly IrValueId[]) => PythonValue;
 
 const toI32 = ({ builder }: PythonBody, value: IrValueId): IrValueId =>
   builder.emitUnary("i32.trunc_sat_f64_s", value, I32);
@@ -84,7 +82,7 @@ const unitAddress = (body: PythonBody, units: IrValueId, place: IrValueId): IrVa
 const failureText =
   (symbol: string): Call =>
   (body) =>
-    body.callPrelude("_text_of_object", { type: OBJECT, id: body.objects!.call(body, symbol) });
+    body.callPrelude("_text_of_object", body.ownership.own(body.objects!.call(body, symbol)));
 
 const number =
   (symbol: string): Call =>
@@ -93,10 +91,6 @@ const number =
 export const OBJECT_CALLS: Readonly<Record<string, Call>> = {
   _failure_name: failureText("js2_failure"),
   _failure_text: failureText("js2_failure_text"),
-  _throw: ({ builder }, [text]) => {
-    builder.emitThrow(builder.emitCoerceToExternref(text!));
-    return undefined;
-  },
   _units: (body, [size]) => fromI32(body, body.objects!.call(body, "js2_units", toI32(body, size!))),
   _take_units: (body, [value]) => fromI32(body, body.objects!.checked(body, "js2_as_text", value!)),
   _object_of_units: (body, [size]) => body.objects!.object(body, "js2_text", toI32(body, size!)),
@@ -104,12 +98,8 @@ export const OBJECT_CALLS: Readonly<Record<string, Call>> = {
     fromI32(body, body.builder.emitMemoryLoad("uint16", unitAddress(body, units!, place!))),
   _put_unit: (body, [units, place, unit]) => {
     body.builder.emitMemoryStore("uint16", unitAddress(body, units!, place!), toI32(body, unit!));
-    return undefined;
+    return { type: "int", id: unit! };
   },
-  _unit_of: (body, [text, place]) => ({
-    type: "int",
-    id: body.builder.emitCall(irIntrinsicFuncRef("js.object.string-char-code-at"), [text!, toI32(body, place!)], F64),
-  }),
   /** A text that `_append_unit` fills before anyone else sees it. */
   _new_text: ({ builder }, [size]) => {
     const buffer = builder.emitCall(irIntrinsicFuncRef("js.object.string-buffer"), [size!], EXTERNREF);
@@ -118,7 +108,7 @@ export const OBJECT_CALLS: Readonly<Record<string, Call>> = {
   _append_unit: ({ builder }, [text, place, unit]) => {
     const buffer = builder.emitCoerceToExternref(text!);
     builder.emitCall(irIntrinsicFuncRef("js.object.string-buffer-put"), [buffer, place!, unit!], null);
-    return undefined;
+    return { type: "int", id: unit! };
   },
   _as_int: number("js2_as_int"),
   _as_float: number("js2_as_float"),

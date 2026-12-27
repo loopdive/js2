@@ -3,8 +3,15 @@
 import { irVal, irVec, type IrType } from "../../ir/core/types.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { InstanceType } from "./classes.js";
+import type { IteratorType } from "./iterators.js";
+import type { OptionalType } from "./optionals.js";
+import type { UnionType } from "./unions.js";
+import type { DictType, ViewType } from "./dictionaries.js";
+import type { SetType } from "./sets.js";
+import type { TupleType } from "./tuples.js";
 
 export const F64 = irVal({ kind: "f64" });
+export const I64 = irVal({ kind: "i64" });
 export const I32 = irVal({ kind: "i32" });
 export const EXTERNREF = irVal({ kind: "externref" });
 export const STRING: IrType = { kind: "string" };
@@ -14,47 +21,86 @@ const SCALARS = { int: F64, float: F64, bool: irBool(), str: STRING } as const s
 
 export type ScalarType = keyof typeof SCALARS;
 /** Every type exists once, so `===` compares them. */
-export type ValueType = ScalarType | ListType | InstanceType | ObjectType;
+export type ValueType =
+  | ScalarType
+  | ListType
+  | TupleType
+  | InstanceType
+  | IteratorType
+  | OptionalType
+  | UnionType
+  | DictType
+  | SetType
+  | ViewType
+  | ObjectType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 
 export const isNumeric = (type: ValueType): boolean => type === "int" || type === "float" || type === "bool";
 export const irTypeOf = (type: ValueType): IrType => (typeof type === "string" ? SCALARS[type] : type.irType);
 
-/** What a list or a variable of the module holds: a number, or a reference in the one form for all types. */
+export const keyOf = (type: ValueType): string => (typeof type === "string" ? type : type.key);
+
+/** What a variable of the module holds: a number, or a reference in the one form for all types. */
 export const sharedStorage = (type: ValueType): IrType =>
   isNumeric(type) || type === OBJECT ? irTypeOf(type) : EXTERNREF;
 
-/** The address of one of CPython's objects (`objects/`): a value whose type is not known. */
-class ObjectType {
-  readonly irType = I32;
+/** What a list holds: a bool as a number, since lists have no `i32`. */
+export const elementStorage = (type: ValueType): IrType => (type === "bool" ? F64 : sharedStorage(type));
 
-  toString(): string {
-    return "object";
-  }
+/** The type with the key `key` among `known`, which gets the one that `make` makes if there is none. */
+export function unique<T extends ReferenceType>(known: Map<string, T>, key: string, make: () => T): T {
+  let found = known.get(key);
+  if (!found) known.set(key, (found = make()));
+  return found;
 }
-
-export const OBJECT = new ObjectType();
 
 export abstract class ReferenceType {
   abstract readonly irType: IrType;
   private listed: ListType | undefined;
 
   /** The type of the lists of such values. */
-  asElement(this: ListType | InstanceType): ListType {
+  asElement(this: Exclude<ValueType, ScalarType>): ListType {
     this.listed ??= new ListType(this);
     return this.listed;
   }
 
+  /** Whether its values have a hash. */
+  get canBeKey(): boolean {
+    return false;
+  }
+
+  /** The same for no other type, as its text can be for two classes with one name. */
+  abstract readonly key: string;
   abstract toString(): string;
 }
+
+/** The address of one of CPython's objects (`objects/`): a value whose type is not known. */
+class ObjectType extends ReferenceType {
+  readonly irType = I32;
+  readonly key = "object";
+
+  override get canBeKey(): boolean {
+    return true;
+  }
+
+  override toString(): string {
+    return this.key;
+  }
+}
+
+export const OBJECT = new ObjectType();
 
 export class ListType extends ReferenceType {
   readonly irType: IrType;
 
   constructor(readonly element: ValueType) {
     super();
-    this.irType = irVec(sharedStorage(element));
+    this.irType = irVec(elementStorage(element));
+  }
+
+  override get key(): string {
+    return `list[${keyOf(this.element)}]`;
   }
 
   override toString(): string {
@@ -62,20 +108,20 @@ export class ListType extends ReferenceType {
   }
 }
 
-const SCALAR_LISTS: Readonly<Record<Exclude<ScalarType, "bool">, ListType>> = {
+const SCALAR_LISTS: Readonly<Record<ScalarType, ListType>> = {
   int: new ListType("int"),
   float: new ListType("float"),
   str: new ListType("str"),
+  bool: new ListType("bool"),
 };
 
+export const canBeKey = (type: ValueType): boolean => typeof type === "string" || type.canBeKey;
 export const isScalar = (type: string): type is ScalarType => Object.hasOwn(SCALARS, type);
 export const isList = (type: ValueType): type is ListType => type instanceof ListType;
 
-/** Undefined: there are no such lists yet. */
-export function listOf(element: ValueType): ListType | undefined {
-  if (element === "bool" || element instanceof ObjectType) return undefined;
+export function listOf(element: ValueType): ListType {
   return typeof element === "string" ? SCALAR_LISTS[element] : element.asElement();
 }
 
-/** What a local variable or a field holds: an instance keeps its type there. */
+/** What a local variable or a field holds: an instance and a tuple keep their type there. */
 export const ownStorage = (type: ValueType): IrType => (type === "str" || isList(type) ? EXTERNREF : irTypeOf(type));

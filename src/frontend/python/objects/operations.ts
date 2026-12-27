@@ -4,11 +4,11 @@ import type { IrValueId } from "../../../ir/core/nodes.js";
 import { irBool } from "../../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "../body.js";
 import { refuse } from "../diagnostics.js";
-import type { ComparisonOperator, Node, NumberComparison, NumberOperator } from "../syntax.js";
+import { type ArithmeticOperator, type ComparisonOperator, type Node, type NumberComparison } from "../syntax.js";
 import { F64, OBJECT } from "../types.js";
 import { i32 } from "./runtime.js";
 
-const ARITHMETIC: Readonly<Record<Exclude<NumberOperator, "@">, string>> = {
+const ARITHMETIC: Readonly<Record<Exclude<ArithmeticOperator, "@">, string>> = {
   "+": "Add",
   "-": "Subtract",
   "*": "Multiply",
@@ -16,24 +16,32 @@ const ARITHMETIC: Readonly<Record<Exclude<NumberOperator, "@">, string>> = {
   "//": "FloorDivide",
   "%": "Remainder",
   "**": "Power",
+  "&": "And",
+  "|": "Or",
+  "^": "Xor",
+  "<<": "Lshift",
+  ">>": "Rshift",
 };
 
-/** `inPlace`: a list that is on the left changes. */
+/** `inPlace`: a list or a set on the left changes. */
 export function arithmetic(
   body: PythonBody,
-  operator: Exclude<NumberOperator, "@">,
+  operator: ArithmeticOperator,
   left: PythonValue,
   right: PythonValue,
-  inPlace: boolean,
+  at: Node,
+  inPlace = false,
 ): PythonValue {
+  if (operator === "@") return refuse(`'${operator}' between objects is not supported yet`, at);
   const objects = body.objects!;
   const symbol = `PyNumber_${inPlace ? "InPlace" : ""}${ARITHMETIC[operator]}`;
   const modulus = operator === "**" ? [objects.none(body).id] : [];
   return objects.object(body, symbol, left.id, right.id, ...modulus);
 }
 
-export const negative = (body: PythonBody, operand: PythonValue): PythonValue =>
-  body.objects!.object(body, "PyNumber_Negative", operand.id);
+/** `-operand`, `+operand` or `~operand` */
+export const signed = (body: PythonBody, sign: "Negative" | "Positive" | "Invert", operand: PythonValue): PythonValue =>
+  body.objects!.object(body, `PyNumber_${sign}`, operand.id);
 
 /** The numbers of `Py_LT` and those behind it. */
 const COMPARISONS: Readonly<Record<NumberComparison, number>> = { "<": 0, "<=": 1, "==": 2, "!=": 3, ">": 4, ">=": 5 };
@@ -53,12 +61,18 @@ export function comparison(
         id: body.builder.emitBinary(operator === "is" ? "i32.eq" : "i32.ne", left.id, right.id, irBool()),
       };
     case "in":
-    case "not in":
-      return objects.object(body, "js2_contains", right.id, left.id, i32(body, operator === "in" ? 0 : 1));
-    default:
-      return objects.object(body, "PyObject_RichCompare", left.id, right.id, i32(body, COMPARISONS[operator]));
+    case "not in": {
+      const isNegated = i32(body, operator === "in" ? 0 : 1);
+      return asBool(body, objects.object(body, "js2_contains", right.id, left.id, isNegated));
+    }
+    default: {
+      const order = i32(body, COMPARISONS[operator]);
+      return asBool(body, objects.object(body, "PyObject_RichCompare", left.id, right.id, order));
+    }
   }
 }
+
+const asBool = (body: PythonBody, value: PythonValue): PythonValue => ({ type: "bool", id: truth(body, value) });
 
 export function truth(body: PythonBody, value: PythonValue): IrValueId {
   const answer = body.objects!.checked(body, "PyObject_IsTrue", value.id);
@@ -176,12 +190,14 @@ export function requireRoom(body: PythonBody, values: readonly Node[], what: str
   if (values.length > most) refuse(`more than ${most} ${what} are not supported here`, values[most]!);
 }
 
-/** One value for each of `targets` out of `iterable`. */
-export function unpacked(body: PythonBody, iterable: PythonValue, targets: readonly Node[]): PythonValue[] {
-  requireRoom(body, targets, "targets");
+/** The `count` values that `iterable` has to give. */
+export function unpacked(body: PythonBody, iterable: PythonValue, count: number, at: Node): PythonValue[] {
+  requireRoom(body, new Array<Node>(count).fill(at), "targets");
   const objects = body.objects!;
-  objects.checked(body, "js2_unpack", iterable.id, i32(body, targets.length));
-  return targets.map((_, index) => body.ownership.own(objects.call(body, "js2_unpacked", i32(body, index))));
+  objects.checked(body, "js2_unpack", iterable.id, i32(body, count));
+  return Array.from({ length: count }, (_, index) =>
+    body.ownership.own(objects.call(body, "js2_unpacked", i32(body, index))),
+  );
 }
 
 export const iterator = (body: PythonBody, iterable: PythonValue): PythonValue =>

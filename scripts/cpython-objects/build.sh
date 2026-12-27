@@ -75,5 +75,5 @@ mapfile -t exports < <(sed 's/^/-Wl,--export=/' "$here/exports.txt")
   -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \
   -Wl,--gc-sections,--allow-multiple-definition,--stack-first,-z,stack-size=1048576,--strip-debug,--emit-relocs \
   "${exports[@]}" -o "$out/objects.wasm" 2> >(grep -v "Wno-\|warning: function signature" >&2)
-cp "$source/LICENSE" "$out/LICENSE"
+cp "$source/LICENSE" "$out/objects.LICENSE"
 ls -l "$out/objects.wasm"

@@ -2,80 +2,106 @@
 /** Python's built-in functions and those of `math`. */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
+import { askAny, hasAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
+import { askFormats } from "./formats.js";
 import { asFloat, compared, floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
 import { hasOwnText, reprOf, textOf } from "./texts.js";
 import type { Expression, NumberComparison } from "./syntax.js";
-import { F64, isNumeric, OBJECT, type ValueType } from "./types.js";
+import { F64, isNumeric, OBJECT } from "./types.js";
 
 type Args = readonly PythonValue[];
-interface Builtin {
-  /** Whether it has a translation for arguments of these types. `hasLongIntegers`: also for a result of any length. */
-  takes(args: Args, hasLongIntegers: boolean): boolean;
-  /** Refuses what it does not take. */
-  lower(body: PythonBody, args: Args, at: Expression): PythonValue;
-}
+type Builtin = (body: PythonBody, args: Args, at: Expression) => PythonValue;
 
-/** A function of exactly one value that is `supported`. */
-function ofOne(
-  problem: string,
-  supported: (type: ValueType) => boolean,
-  call: (body: PythonBody, value: PythonValue, at: Expression) => PythonValue,
-): Builtin {
-  const takes = (args: Args): boolean => args.length === 1 && supported(args[0]!.type);
-  return { takes, lower: (body, args, at) => (takes(args) ? call(body, args[0]!, at) : refuse(problem, at)) };
-}
+/** A function of exactly one number. */
+const ofNumber =
+  (name: string, call: (body: PythonBody, value: PythonValue) => PythonValue): Builtin =>
+  (body, [value, ...more], at) =>
+    value && !more.length && isNumeric(value.type)
+      ? call(body, numberOf(body, value))
+      : refuse(`${name} takes one number`, at);
 
-const ofNumber = (name: string, call: (body: PythonBody, value: PythonValue) => PythonValue): Builtin =>
-  ofOne(`${name} takes one number`, isNumeric, (body, value) => call(body, numberOf(body, value)));
+/** A function of exactly one value. */
+const ofValue =
+  (name: string, call: (body: PythonBody, value: PythonValue, at: Expression) => PythonValue): Builtin =>
+  (body, [value, ...more], at) =>
+    value && !more.length ? call(body, value, at) : refuse(`${name} takes one value`, at);
 
-const ofValue = (
-  name: string,
-  call: (body: PythonBody, value: PythonValue, at: Expression) => PythonValue,
-  supported: (type: ValueType) => boolean = () => true,
-): Builtin => ofOne(`${name} takes one value`, supported, call);
+/** A function that gives a text. That of an object can have characters which a `str` of a known type cannot. */
+const ofShown = (name: string, call: typeof textOf): Builtin =>
+  ofValue(name, (body, value, at) =>
+    value.type === OBJECT
+      ? refuse(`${name} of an object is not supported`, at)
+      : { type: "str", id: call(body, value, at) },
+  );
+
+/** For a function that gives an `int`: that of a `float` can be too large for a number where nothing has a type. */
+const ofShortNumber =
+  (call: Builtin): Builtin =>
+  (body, args, at) =>
+    body.objects && body.isUntyped && args[0]?.type === "float"
+      ? refuse("an integer of any length is not supported", at)
+      : call(body, args, at);
+
+/** `int` or `float`: `ofAny` in `any-code.ts` and `ofText` in the prelude do it for what is no number. */
+const converting =
+  (ofAny: string, ofText: string, ofNumber: Builtin): Builtin =>
+  (body, args, at) => {
+    const [value, more] = args;
+    if (value && !more && hasAny(value)) return askAny(body, ofAny, [value], at);
+    return value?.type === "str" && !more ? body.callPrelude(ofText, value) : ofNumber(body, args, at);
+  };
 
 /** The first of the arguments that no other one precedes in the order of `operator`. */
-function extreme(name: string, operator: NumberComparison): Builtin {
-  const takes = (args: Args): boolean =>
-    args.length >= 2 && args.every(({ type }) => type === args[0]!.type && isNumeric(type));
-  const smaller = (body: PythonBody, best: PythonValue, next: PythonValue): PythonValue =>
-    body.choose(
-      best.type,
-      compared(body, operator, next, best).id,
-      () => next.id,
-      () => best.id,
+const extreme =
+  (name: string, operator: NumberComparison): Builtin =>
+  (body, args, at) => {
+    if (args.length < 2 || args.some(({ type }) => type !== args[0]!.type || !isNumeric(type)))
+      return refuse(`${name} takes two or more numbers of one type`, at);
+    return args.reduce((best, next) =>
+      body.choose(
+        best.type,
+        compared(body, operator, next, best),
+        () => next.id,
+        () => best.id,
+      ),
     );
-  return {
-    takes,
-    lower: (body, args, at) =>
-      takes(args)
-        ? args.reduce((best, next) => smaller(body, best, next))
-        : refuse(`${name} takes two or more numbers of one type`, at),
   };
-}
 
-/** The text of an object can have characters that a `str` of a known type cannot. */
-const isNoObject = (type: ValueType): boolean => type !== OBJECT;
-
-const int = ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value)));
+/** A function of one `int`, which gives its text in the format `spec`. */
+const ofFormat = (name: string, spec: string): Builtin =>
+  ofValue(name, (body, value, at) =>
+    value.type === "int" || value.type === "bool"
+      ? askFormats(body, "format", [value, textConstant(body, spec)], at)
+      : refuse(`${name} takes an int`, at),
+  );
 
 const BUILTINS: Readonly<Record<string, Builtin>> = {
   len: ofValue("len", lengthOf),
-  str: ofValue("str", (body, value, at) => ({ type: "str", id: textOf(body, value, at) }), isNoObject),
-  repr: ofValue("repr", (body, value, at) => ({ type: "str", id: reprOf(body, value, at) }), isNoObject),
+  str: ofShown("str", textOf),
+  repr: ofShown("repr", reprOf),
   bool: ofValue("bool", (body, value) => ({
     type: "bool",
     id: truth(body, value),
   })),
-  float: ofNumber("float", asFloat),
-  int: {
-    ...int,
-    takes: (args, hasLongIntegers) => int.takes(args, false) && !(hasLongIntegers && args[0]!.type === "float"),
-  },
+  float: converting("_to_float", "_float_of_text", ofNumber("float", asFloat)),
+  int: ofShortNumber(
+    converting(
+      "_to_int",
+      "_int_of_text",
+      ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+    ),
+  ),
+  ord: ofValue("ord", (body, value, at) =>
+    value.type === "str" ? body.callPrelude("_ord", value) : refuse("ord takes one character", at),
+  ),
+  chr: ofValue("chr", (body, value, at) =>
+    value.type === "int" ? body.callPrelude("_chr", value) : refuse("chr takes one int", at),
+  ),
   abs: ofNumber("abs", (body, value) => {
     const id = body.builder.emitUnary("f64.abs", value.id, F64);
     if (value.type === "float") return { type: "float", id };
@@ -86,37 +112,42 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
       range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
     };
   }),
+  round: ofShortNumber((body, [value, places, ...more], at) => {
+    if (!value || more.length || !isNumeric(value.type) || (places && places.type !== "int"))
+      return refuse("round takes a number and an int", at);
+    return places ? askFormats(body, "round_to", [value, places], at) : askFormats(body, "round", [value], at);
+  }),
+  format: (body, [value, spec, ...more], at) =>
+    value && spec?.type === "str" && !more.length
+      ? askFormats(body, "format", [value, spec], at)
+      : refuse("format takes a value and a text", at),
+  bin: ofFormat("bin", "#b"),
+  oct: ofFormat("oct", "#o"),
+  hex: ofFormat("hex", "#x"),
   min: extreme("min", "<"),
   max: extreme("max", ">"),
 };
 
 /** A function of `math` that takes every number, as JavaScript's function of the name does. */
-function ofFloats(name: "atan" | "atan2" | "cos" | "sin" | "tan", count = 1): Builtin {
-  const takes = (args: Args): boolean => args.length === count && args.every(({ type }) => isNumeric(type));
-  return {
-    takes,
-    lower: (body, args, at) => {
-      if (!takes(args)) return refuse(`math.${name} takes ${count === 1 ? "one number" : "two numbers"}`, at);
-      const numbers = args.map((value) => numberOf(body, value).id);
-      return { type: "float", id: body.builder.emitIntrinsic(`math.${name}`, numbers) };
-    },
+const ofFloats =
+  (name: "atan" | "atan2" | "cos" | "sin" | "tan", count = 1): Builtin =>
+  (body, args, at) => {
+    if (args.length !== count || !args.every(({ type }) => isNumeric(type)))
+      return refuse(`math.${name} takes ${count === 1 ? "one number" : "two numbers"}`, at);
+    const numbers = args.map((value) => numberOf(body, value).id);
+    return { type: "float", id: body.builder.emitIntrinsic(`math.${name}`, numbers) };
   };
-}
 
 /** The same for one that takes no infinite angle: there it has no number to give, which Python reports. */
-function ofAngle(name: "cos" | "sin" | "tan"): Builtin {
-  const { takes, lower } = ofFloats(name);
-  return {
-    takes,
-    lower: (body, args, at) => {
-      const { builder } = body;
-      const result = lower(body, args, at);
-      const size = builder.emitUnary("f64.abs", numberOf(body, args[0]!).id, F64);
-      body.failIf(builder.emitBinary("f64.eq", size, floatConstant(body, Infinity), irBool()), "_math_domain_error");
-      return result;
-    },
+const ofAngle =
+  (name: "cos" | "sin" | "tan"): Builtin =>
+  (body, args, at) => {
+    const { builder } = body;
+    const result = ofFloats(name)(body, args, at);
+    const size = builder.emitUnary("f64.abs", numberOf(body, args[0]!).id, F64);
+    body.failIf(builder.emitBinary("f64.eq", size, floatConstant(body, Infinity), irBool()), "_math_domain_error");
+    return result;
   };
-}
 
 const MATH: Readonly<Record<string, Builtin>> = {
   sin: ofAngle("sin"),
@@ -156,8 +187,8 @@ export function print(body: PythonBody, args: Args, keywords: ReadonlyMap<string
   const text = (name: string, standard: string): IrValueId => {
     const value = keywords.get(name);
     if (value && value.type !== OBJECT) return value.id;
-    const id = builder.emitStringConst(standard);
-    return value ? body.callPrelude("_str_or", value, { type: "str", id }).id : id;
+    const constant = textConstant(body, standard);
+    return value ? body.callPrelude("_str_or", value, constant).id : constant.id;
   };
   const separator = text("sep", " ");
   const end = text("end", "\n");

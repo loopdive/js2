@@ -53,10 +53,14 @@ export class Ownership {
     else this.temporaries.add(id);
   }
 
-  /** What `lower` answers, without the objects it needed for that. An object that is the answer is claimed for whoever asks. */
-  within<T>(lower: () => T): T {
+  /**
+   * What `lower` answers, without the objects it needed for that. An object that is the answer is claimed for whoever asks. The reference of `given` is for `lower`.
+   */
+  within<T>(lower: () => T, given?: PythonValue): T {
+    if (!this.body.objects) return lower();
     const outer = this.temporaries;
     this.temporaries = new Set();
+    if (given && outer.delete(given.id)) this.temporaries.add(given.id);
     const result = lower();
     if (isObject(result)) this.claim(result);
     this.releaseTemporaries();

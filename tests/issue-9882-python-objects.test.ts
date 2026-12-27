@@ -21,7 +21,7 @@ const SURROGATE =
 const run = (source: string) => runPython(compile(source));
 
 describe("Python values without a known type", () => {
-  it.each(["values", "typed-and-untyped", "everyday", "floats", "assignments"])(
+  it.each(["values", "typed-and-untyped", "everyday", "floats", "assignments", "control-flow"])(
     "print what CPython prints: %s",
     async (name) => {
       const { output, error } = await run(fixture(`objects/${name}.py`));

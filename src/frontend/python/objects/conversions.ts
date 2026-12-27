@@ -1,10 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Values of a known type as objects and back. A number or a text is copied, so it is another object each time. */
+import type { IrValueId } from "../../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "../body.js";
-import { refuse } from "../diagnostics.js";
+import { PythonCompileError, refuse } from "../diagnostics.js";
+import { isOptional, isOptionalValue, mapped } from "../optionals.js";
 import type { Node } from "../syntax.js";
 import { isScalar, OBJECT, type ScalarType, type ValueType } from "../types.js";
+import { elementsOf, isTuple, isTupleValue } from "../tuples.js";
+import { partsOf } from "../type-parts.js";
+import { eachArm, isAny, isUnion, isUnionValue } from "../unions.js";
 import { TRANSLATE_AGAIN } from "./knowledge.js";
+import { tuple } from "./operations.js";
 import type { ObjectRuntime } from "./runtime.js";
 
 type Conversion = (body: PythonBody, objects: ObjectRuntime, value: PythonValue) => PythonValue;
@@ -22,16 +28,40 @@ const BOX: Readonly<Record<ScalarType, Conversion>> = {
     typeof value.literal === "string" ? objects.text(body, value.literal) : body.callPrelude("_object_of_text", value),
 };
 
+/** Whether a copy of a value of `type` is as good as the value: nothing can change it. */
+const isCopied = (type: ValueType): boolean =>
+  !isAny(type) &&
+  (typeof type === "string" || ((isTuple(type) || isOptional(type) || isUnion(type)) && partsOf(type).every(isCopied)));
+
 /** The value as an object. */
 export function boxed(body: PythonBody, value: PythonValue, at: Node): PythonValue {
-  const objects = body.objects!;
+  const objects = body.objects ?? refuse("an object in a generator is not supported yet", at);
   const { type, source } = value;
   if (type === OBJECT) return value;
-  if (typeof type === "string") return BOX[type](body, objects, value);
+  if (isCopied(type)) return copied(body, objects, value, at);
+  const refusal = `a value of type ${type} cannot be used as an object yet`;
+  const { knowledge } = objects;
+  if (isAny(type) && knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;
   // A copy would not see what changes the original, so what holds it has to hold an object from the start.
-  if (source?.kind === "name" ? body.holdObject(source.name) : source && objects.knowledge.addExpression(source))
-    throw TRANSLATE_AGAIN;
-  return refuse(`a value of type ${type} cannot be used as an object yet`, at);
+  const isNew =
+    source?.kind === "name"
+      ? body.holdObject(source.name)
+      : source && knowledge.refuseTypes(source, new PythonCompileError(refusal, at.position));
+  if (isNew) throw TRANSLATE_AGAIN;
+  return refuse(refusal, at);
+}
+
+function copied(body: PythonBody, objects: ObjectRuntime, value: PythonValue, at: Node): PythonValue {
+  const { type } = value;
+  const inside = (part: PythonValue): IrValueId => copied(body, objects, part, at).id;
+  if (isOptionalValue(value)) return mapped(body, value, OBJECT, inside, () => objects.none(body).id);
+  if (isUnionValue(value)) return eachArm(body, value, OBJECT, inside);
+  if (isTupleValue(value))
+    return tuple(
+      body,
+      value.type.elements.map((_, index) => copied(body, objects, elementsOf(body, value)(index), at)),
+    );
+  return BOX[type as ScalarType](body, objects, value);
 }
 
 const UNBOX: Readonly<Record<ScalarType, string>> = {
@@ -44,8 +74,9 @@ const UNBOX: Readonly<Record<ScalarType, string>> = {
 /** Refuse `is` for a copy: Python answers it by how it stores numbers and texts. */
 export function requireIdentity(values: readonly PythonValue[], at: Node): void {
   const isSingle = ({ type, source }: PythonValue): boolean => type === "bool" || source?.kind === "none";
-  const isCopied = ({ type }: PythonValue): boolean => type === "int" || type === "float" || type === "str";
-  if (values.some(isCopied) && !values.some(isSingle)) refuse("'is' between numbers or texts is not supported", at);
+  const hasNoIdentity = ({ type }: PythonValue): boolean => type !== "bool" && isCopied(type);
+  if (values.some(hasNoIdentity) && !values.some(isSingle))
+    refuse("'is' between numbers or texts is not supported", at);
 }
 
 /** The number that `value` is for a function of `math`. */
