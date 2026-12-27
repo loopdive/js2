@@ -20,7 +20,7 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { asVal, irTypeIsBoolean } from "../core/types.js";
-import { usesOf, type FunctionUses } from "./function-uses.js";
+import { passedOnBy, usesOf, type FunctionUses } from "./function-uses.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { isWordOperator } from "../core/number-operators.js";
 import type { IntegerRanges } from "./value-ranges.js";
@@ -32,6 +32,7 @@ export class WordValues {
   private readonly parameterTypes: ReadonlyMap<IrValueId, IrType>;
   private readonly wordParameters: ReadonlySet<IrValueId>;
   private readonly uses: FunctionUses;
+  private readonly passedOn: ReadonlySet<IrValueId>;
   /** What the function returns behind its last instruction. */
   private readonly answers: ReadonlySet<IrValueId>;
 
@@ -52,7 +53,11 @@ export class WordValues {
     this.answers = new Set(
       fn.blocks.flatMap(({ terminator }) => (terminator.kind === "return" ? terminator.values : [])),
     );
-    this.uses = usesOf(fn, ({ terminator }) => !this.signature.result || terminator.kind !== "return");
+    this.uses = usesOf(fn);
+    // A result that is a word is no use of the f64.
+    this.passedOn = this.signature.result
+      ? passedOnBy(fn.blocks.filter(({ terminator }) => terminator.kind !== "return"))
+      : this.uses.passedOn;
   }
 
   isF64(value: IrValueId): boolean {
@@ -125,7 +130,7 @@ export class WordValues {
   /** Some user takes the f64, which is widened from the word if the number has one. */
   readonly isReadAsNumber = this.solved(
     (number: IrValueId): boolean =>
-      this.uses.passedOn.has(number) || this.usersOf(number).some((user) => this.takesNumber(user, number)),
+      this.passedOn.has(number) || this.usersOf(number).some((user) => this.takesNumber(user, number)),
   );
 
   /** The number is computed as an f64. */
