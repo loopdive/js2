@@ -8,8 +8,6 @@ async function instantiate(source: string, script = false): Promise<WebAssembly.
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    inferModuleStrictArguments: false,
-    runtimeEvalProvider: false,
     deferTopLevelInit: script,
   } as never);
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);

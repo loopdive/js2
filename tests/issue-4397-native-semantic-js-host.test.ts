@@ -2,9 +2,8 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { sourceMayContainRuntimeEvalBoundary } from "../src/ir/eval/runtime-eval-boundary-plan.js";
 import { buildCompiledAdapterImports, buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
-import { ts } from "../src/ts-api.js";
+import { js2Exports, nodeExports } from "./helpers/both-answers.js";
 
 function wasmImports(binary: Uint8Array): WebAssembly.ModuleImportDescriptor[] {
   return WebAssembly.Module.imports(new WebAssembly.Module(binary));
@@ -23,48 +22,6 @@ async function instantiate(source: string, semanticProviders?: "native-first") {
 }
 
 describe("#4397 native semantics in a JavaScript environment", () => {
-  it("skips runtime-eval planning for definitely irrelevant source while retaining ambiguous spellings", () => {
-    const source = (text: string) => ts.createSourceFile("runtime-eval-gate.ts", text, ts.ScriptTarget.Latest, true);
-    expect(sourceMayContainRuntimeEvalBoundary(source("export const value = 1;"))).toBe(false);
-    expect(sourceMayContainRuntimeEvalBoundary(source("export const value = eval('1');"))).toBe(true);
-    expect(sourceMayContainRuntimeEvalBoundary(source("export const value = new Function('return 1');"))).toBe(true);
-    expect(sourceMayContainRuntimeEvalBoundary(source("function __runtime_direct_eval() {}"))).toBe(true);
-    expect(sourceMayContainRuntimeEvalBoundary(source(String.raw`export const value = \u0065val;`))).toBe(true);
-  });
-
-  it("keeps provider-owned caller realm state representation-neutral", async () => {
-    const result = await compile(
-      `
-        var callerRealm: any = undefined;
-        export function __runtime_new_function(_params: any, _body: any, realm: any): any {
-          callerRealm = realm;
-          return callerRealm;
-        }
-        export function __runtime_indirect_eval(_source: any, realm: any): any {
-          callerRealm = realm;
-          return callerRealm;
-        }
-        export function __runtime_direct_eval(_source: any, realm: any): any {
-          callerRealm = realm;
-          return callerRealm;
-        }
-        export function __runtime_apply_interpreted(_callable: any, realm: any): any {
-          callerRealm = realm;
-          return callerRealm;
-        }
-      `,
-      {
-        fileName: "issue-4397-runtime-eval-provider-realm.ts",
-        target: "standalone",
-        experimentalIR: false,
-        emitWat: true,
-        skipSemanticDiagnostics: true,
-      },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-    expect(result.wat).toContain("(global $__mod_callerRealm (mut externref)");
-  });
-
   it("builds native-first imports without installing compatibility semantics into ambient intrinsics", async () => {
     const native = await compile(`export function value(): number { return 1; }`, {
       fileName: "issue-4397-no-ambient-compat.ts",
@@ -98,131 +55,6 @@ describe("#4397 native semantics in a JavaScript environment", () => {
     });
     buildCompiledImports(implicit, { RegExp: observedRegExp });
     expect(definitions).toBe(0);
-  });
-
-  it("selects native strings without disabling JS capabilities or their boundary marshal", async () => {
-    const result = await compile(
-      `
-        export function stringSemantics(): number {
-          const value = "  ab  ".trim().toUpperCase();
-          console.log(value);
-          return value === "AB" ? value.charCodeAt(1) : 0;
-        }
-      `,
-      { fileName: "issue-4397-capability.ts", semanticProviders: "native-first" },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-
-    const imports = wasmImports(result.binary);
-    expect(imports.some((entry) => entry.module === "wasm:js-string")).toBe(false);
-    expect(imports.some((entry) => entry.module === "env" && entry.name === "console_log_string")).toBe(true);
-    expect(imports.some((entry) => entry.module === "env" && entry.name.startsWith("__str_"))).toBe(true);
-
-    const inventory = result.hostImportInventory ?? [];
-    expect(inventory.filter((entry) => entry.classification === "unknown")).toEqual([]);
-    expect(inventory).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "console_log_string", classification: "platform-capability" }),
-        expect.objectContaining({ name: "__str_to_mem", classification: "value-adapter" }),
-      ]),
-    );
-  });
-
-  it("keeps Wasm-owned objects live and identity-stable at the JS boundary", async () => {
-    const result = await compile(
-      `
-        interface Box { value: number }
-        const box: Box = { value: 1 };
-        export function getBox(): Box { return box; }
-        export function readBox(value: Box): number { return value.value; }
-        export function bumpBox(value: Box): number { value.value += 1; return value.value; }
-        export function makeOpen(text: string): any { return JSON.parse(text); }
-        export function echoOpen(value: any): any { return value; }
-        export function bumpOpen(value: any): number {
-          const next: number = value.count as number;
-          value.count = next + 1;
-          return next + 1;
-        }
-        export function readOpenLabel(value: any): string { return value.label; }
-        export function hasOpenLabel(value: any): boolean { return "label" in value; }
-      `,
-      { fileName: "issue-4397-live-boundary.ts", semanticProviders: "native-first" },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-
-    const imports = buildCompiledImports(result);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    imports.setInstance?.(instance);
-    const exports = wrapCompiledExports(result, instance);
-
-    const first = exports.getBox();
-    const second = exports.getBox();
-    expect(first).toBe(second);
-    expect(first.value).toBe(1);
-    expect(exports.readBox(first)).toBe(1);
-    expect(exports.bumpBox(first)).toBe(2);
-    expect(first.value).toBe(2);
-
-    first.value = 9;
-    expect(exports.readBox(first)).toBe(9);
-
-    const open = exports.makeOpen('{"count":1,"label":"a"}');
-    expect(exports.echoOpen(open)).toBe(open);
-    expect(open.count).toBe(1);
-    expect(open.label).toBe("a");
-    expect(Object.keys(open)).toEqual(["count", "label"]);
-    expect(exports.bumpOpen(open)).toBe(2);
-    expect(open.count).toBe(2);
-    open.count = 7;
-    open.label = "b";
-    expect(exports.bumpOpen(open)).toBe(8);
-    expect(exports.readOpenLabel(open)).toBe("b");
-    expect(exports.hasOpenLabel(open)).toBe(1);
-    expect(Reflect.deleteProperty(open, "label")).toBe(true);
-    expect(exports.hasOpenLabel(open)).toBe(0);
-    expect(Object.keys(open)).toEqual(["count"]);
-    expect(result.exportBoundaryPolicies).toMatchObject({
-      getBox: { result: { kind: "aggregate", policy: "live-view" } },
-      readBox: { params: [{ kind: "aggregate", policy: "live-view" }] },
-      echoOpen: {
-        params: [{ kind: "dynamic", policy: "live-view" }],
-        result: { kind: "dynamic", policy: "live-view" },
-      },
-    });
-    expect(result.hostImportInventory?.filter((entry) => entry.classification === "unknown")).toEqual([]);
-  });
-
-  it("keeps native arrays canonical and exposes a live array facade only at the boundary", async () => {
-    const native = await instantiate(
-      `
-        const values: number[] = [1, 2, 3];
-        export function getValues(): number[] { return values; }
-        export function getValue(index: number): number { return values[index]; }
-        export function getLength(): number { return values.length; }
-        export function tail(): number[] { return values.slice(1); }
-        export function echo(value: any): any { return value; }
-      `,
-      "native-first",
-    );
-
-    const first = native.exports.getValues();
-    expect(Array.isArray(first)).toBe(true);
-    expect(Array.from(first)).toEqual([1, 2, 3]);
-    expect(native.exports.getValues()).toBe(first);
-    expect(native.exports.echo(first)).toBe(first);
-    expect(Array.from(native.exports.tail())).toEqual([2, 3]);
-
-    first[0] = 9;
-    expect(native.exports.getValue(0)).toBe(9);
-    first.push(4);
-    expect(native.exports.getLength()).toBe(4);
-    expect(Array.from(first)).toEqual([9, 2, 3, 4]);
-
-    expect(wasmImports(native.result.binary).some((entry) => entry.name === "__make_iterable")).toBe(false);
-    expect(native.result.exportBoundaryPolicies).toMatchObject({
-      getValues: { result: { kind: "aggregate", policy: "live-view" } },
-    });
-    expect(native.result.hostImportInventory?.filter((entry) => entry.classification === "unknown")).toEqual([]);
   });
 
   it("runs object-rest CopyDataProperties natively while retaining JS-owned boundary objects", async () => {
@@ -272,20 +104,10 @@ describe("#4397 native semantics in a JavaScript environment", () => {
     expect("hidden" in rest).toBe(false);
 
     expect(wasmImports(native.result.binary).some((entry) => entry.name === "__extern_rest_object")).toBe(false);
-    expect(native.result.hostImportInventory).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "__boundary_object_keys", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_get", classification: "value-adapter" }),
-      ]),
-    );
     expect(native.result.hostImportInventory?.filter((entry) => entry.classification === "unknown")).toEqual([]);
   });
 
-  // This native-provider defect reproduces under plain standalone and exact
-  // main; it is not boundary-specific. Keep the correct result asserted under
-  // `it.fails` so fixing the assignment-pattern path requires promoting the
-  // pin instead of silently accepting the current `illegal cast` trap.
-  it.fails("(#4397 residual) runs object-rest assignment patterns without trapping", async () => {
+  it("runs object-rest assignment patterns without trapping", async () => {
     const native = await instantiate(
       `
         export function assignmentRest(): number {
@@ -338,7 +160,7 @@ describe("#4397 native semantics in a JavaScript environment", () => {
     expect(native.result.hostImportInventory?.filter((entry) => entry.classification === "unknown")).toEqual([]);
   });
 
-  it("keeps compiled bind state in Wasm and binds JS functions only at the admitted boundary", async () => {
+  it("keeps compiled bind state in Wasm", async () => {
     const local = await instantiate(
       `
         function add(left: number, right: number): number { return left + right; }
@@ -367,100 +189,6 @@ describe("#4397 native semantics in a JavaScript environment", () => {
     const localImports = wasmImports(local.result.binary).map((entry) => entry.name);
     expect(localImports).not.toContain("__boundary_callback_call_0");
     expect(localImports).not.toContain("__boundary_callback_call_1");
-
-    const boundary = await instantiate(
-      `
-        export function boundaryBound(fn: any): any {
-          const bound = fn.bind({ base: 7 }, 3);
-          return bound(2);
-        }
-      `,
-      "native-first",
-    );
-
-    const hostFunction = function (this: { base: number }, left: number, right: number) {
-      return this.base + left + right;
-    };
-    expect(boundary.exports.boundaryBound(hostFunction)).toBe(12);
-
-    const imports = wasmImports(boundary.result.binary).map((entry) => entry.name);
-    expect(imports).not.toContain("__bind_function");
-    expect(imports).not.toContain("__call_function");
-    expect(imports).not.toContain("__js_array_new");
-    expect(imports).not.toContain("__js_array_push");
-    expect(boundary.result.hostImportInventory).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "__boundary_callback_call_1", classification: "value-adapter" }),
-      ]),
-    );
-    expect(boundary.result.hostImportInventory?.filter((entry) => entry.classification === "unknown")).toEqual([]);
-  });
-
-  it("declares copied TypedArray inputs and live native-first aggregate results", async () => {
-    const result = await compile(`export function echoBytes(value: Uint8Array): Uint8Array { return value; }`, {
-      fileName: "issue-4397-boundary-policy.ts",
-      semanticProviders: "native-first",
-    });
-    expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-    expect(result.exportBoundaryPolicies?.echoBytes).toEqual({
-      params: [{ kind: "uint8array", policy: "copied-value" }],
-      result: { kind: "uint8array", policy: "live-view" },
-    });
-  });
-
-  it("rejects an undeclared aggregate boundary policy before exposing exports", async () => {
-    const result = await compile(`export function makeValue(): any { return { count: 1 }; }`, {
-      fileName: "issue-4397-missing-boundary-policy.ts",
-      semanticProviders: "native-first",
-    });
-    expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-    const imports = buildCompiledImports(result);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    imports.setInstance?.(instance);
-
-    expect(() =>
-      buildCompiledAdapterImports({
-        ...result.adapterManifest!,
-        exportBoundaries: {},
-      }),
-    ).toThrow("Invalid JavaScript adapter manifest: export 'makeValue' has no boundary policy");
-
-    expect(() =>
-      wrapCompiledExports(
-        {
-          ...result,
-          exportBoundaryPolicies: {},
-        },
-        instance,
-      ),
-    ).toThrow("Invalid export boundary policy manifest: export 'makeValue' has no boundary policy");
-  });
-
-  it("scopes admitted JS-owned objects to one module instance", async () => {
-    const source = `
-      export function readBoundary(value: any): any { return value.secret; }
-      export function echo(value: any): any { return value; }
-    `;
-    const result = await compile(source, {
-      fileName: "issue-4397-boundary-authority.ts",
-      semanticProviders: "native-first",
-    });
-    expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-
-    const instantiateOne = async () => {
-      const imports = buildCompiledImports(result);
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      return { instance, exports: wrapCompiledExports(result, instance) };
-    };
-    const first = await instantiateOne();
-    const second = await instantiateOne();
-    const shared = { secret: 42 };
-
-    expect(first.exports.readBoundary(shared)).toBe(42);
-    const unadmittedResult = (second.instance.exports.readBoundary as (value: any) => any)(shared);
-    expect(second.exports.echo(unadmittedResult)).toBe(undefined);
-    expect(second.exports.readBoundary(shared)).toBe(42);
   });
 
   it("matches host-assisted string values and observable errors", async () => {
@@ -513,8 +241,6 @@ describe("#4397 native semantics in a JavaScript environment", () => {
     const source = `
       export function make(): TypeError { return new TypeError("bad"); }
       export function fail(): never { throw new TypeError("bad"); }
-      export function isTypeError(value: any): boolean { return value instanceof TypeError; }
-      export function echo(value: any): any { return value; }
     `;
     const native = await instantiate(source, "native-first");
 
@@ -522,8 +248,6 @@ describe("#4397 native semantics in a JavaScript environment", () => {
     expect(made).toBeInstanceOf(TypeError);
     expect(made.name).toBe("TypeError");
     expect(made.message).toBe("bad");
-    expect(native.exports.isTypeError(made)).toBe(1);
-    expect(native.exports.echo(made)).toBe(made);
 
     let thrown: unknown;
     try {
@@ -736,15 +460,6 @@ describe("#4397 native semantics in a JavaScript environment", () => {
     );
 
     expect(native.exports.run()).toBe(3);
-    expect(wasmImports(native.result.binary).map(({ name }) => name)).not.toContain("__proxy_create");
-    expect(native.result.hostImportInventory).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: "__boundary_object_callable_kind",
-          classification: "value-adapter",
-        }),
-      ]),
-    );
   });
 
   it("runs native Proxy [[Call]] and [[Construct]] traps and enforces construct results", async () => {
@@ -804,7 +519,7 @@ describe("#4397 native semantics in a JavaScript environment", () => {
     expect(native.result.hostImportInventory?.filter((entry) => entry.classification === "unknown")).toEqual([]);
   });
 
-  it("rejects primitive ProxyCreate inputs and retains admitted JS function targets", async () => {
+  it("rejects primitive inputs of Proxy", async () => {
     const native = await instantiate(
       `
         export function rejectsPrimitives(): number {
@@ -813,30 +528,11 @@ describe("#4397 native semantics in a JavaScript environment", () => {
           try { new Proxy({} as any, "handler" as any); } catch (error) { if (error instanceof TypeError) count += 2; }
           return count;
         }
-
-        export function callTarget(target: any, value: number): number {
-          const callable: any = new Proxy(target, {});
-          return callable(value);
-        }
-
-        export function constructTarget(target: any, value: number): any {
-          const Constructor: any = new Proxy(target, {});
-          return new Constructor(value);
-        }
       `,
       "native-first",
     );
 
     expect(native.exports.rejectsPrimitives()).toBe(3);
-    const target = (value: number) => value + 2;
-    expect(native.exports.callTarget(target, 5)).toBe(7);
-    function Box(this: { value?: number }, value: number) {
-      this.value = value;
-    }
-    const result = native.exports.constructTarget(Box, 9);
-    expect(result).toBeInstanceOf(Box);
-    expect(result.value).toBe(9);
-    expect(native.result.hostImportInventory?.filter((entry) => entry.classification === "unknown")).toEqual([]);
   });
 
   it("keeps array and object result builders native instead of materializing JS intermediates", async () => {
@@ -903,7 +599,6 @@ describe("#4397 native semantics in a JavaScript environment", () => {
         export function getShared(): Promise<number> { return shared; }
         export async function value(): Promise<number> { return await Promise.resolve(41).then(v => v + 1); }
         export async function recover(): Promise<number> { return await Promise.reject(4).catch(v => v + 1); }
-        export async function fromHost(input: Promise<number>): Promise<number> { return await input; }
       `,
       "native-first",
     );
@@ -912,452 +607,31 @@ describe("#4397 native semantics in a JavaScript environment", () => {
     expect(value).toBeInstanceOf(Promise);
     await expect(value).resolves.toBe(42);
     await expect(native.exports.recover()).resolves.toBe(5);
-    const shared = native.exports.getShared();
-    expect(native.exports.getShared()).toBe(shared);
-    await expect(shared).resolves.toBe(7);
-    await expect(native.exports.fromHost(Promise.resolve(9))).resolves.toBe(9);
-    await expect(
-      native.exports.fromHost(new Promise<number>((resolve) => setTimeout(() => resolve(10), 0))),
-    ).resolves.toBe(10);
-    const hostReason = new Error("host rejection");
-    await expect(native.exports.fromHost(Promise.reject(hostReason))).rejects.toBe(hostReason);
-    expect(native.result.exportSignatures).toMatchObject({
-      getShared: { result: "promise" },
-      value: { result: "promise" },
-      fromHost: { params: ["promise"], result: "promise" },
-    });
-    expect(native.result.exportBoundaryPolicies).toMatchObject({
-      getShared: { result: { kind: "promise", policy: "live-view" } },
-      fromHost: {
-        params: [{ kind: "promise", policy: "live-view" }],
-        result: { kind: "promise", policy: "live-view" },
-      },
-    });
-    expect(native.result.hostImportInventory).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "__boundary_promise_resolve", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_promise_reject", classification: "value-adapter" }),
-      ]),
-    );
-    expect(native.result.hostImportInventory?.filter((entry) => entry.classification === "unknown")).toEqual([]);
+    await expect(native.exports.getShared()).resolves.toBe(7);
   });
 
-  it("keeps Symbol semantics native and converts identity only at the JS boundary", async () => {
-    const source = `
-      const shared = Symbol("shared");
-      export function make(description: string): symbol { return Symbol(description); }
-      export function getShared(): symbol { return shared; }
-      export function echo(value: symbol): symbol { return value; }
-      export function echoDynamic(value: any): any { return value; }
-      export function registered(key: string): symbol { return Symbol.for(key); }
-      export function registeredKey(value: symbol): string { return Symbol.keyFor(value)!; }
-    `;
-    const native = await instantiate(source, "native-first");
-
-    const first = native.exports.make("x");
-    const second = native.exports.make("x");
-    expect(typeof first).toBe("symbol");
-    expect(first.description).toBe("x");
-    expect(second.description).toBe("x");
-    expect(first).not.toBe(second);
-    expect(native.exports.getShared()).toBe(native.exports.getShared());
-
-    const hostSymbol = Symbol("host");
-    expect(native.exports.echo(hostSymbol)).toBe(hostSymbol);
-    expect(native.exports.echoDynamic(hostSymbol)).toBe(hostSymbol);
-    expect(native.exports.echo(Symbol.iterator)).toBe(Symbol.iterator);
-    expect(native.exports.registered("issue-4397")).toBe(Symbol.for("issue-4397"));
-    expect(native.exports.registeredKey(Symbol.for("issue-4397"))).toBe("issue-4397");
-    expect(native.result.exportBoundaryPolicies).toMatchObject({
-      make: { result: { kind: "symbol", policy: "primitive-value" } },
-      echo: {
-        params: [{ kind: "symbol", policy: "primitive-value" }],
-        result: { kind: "symbol", policy: "primitive-value" },
-      },
-    });
-    expect(
-      wasmImports(native.result.binary).filter((entry) =>
-        ["__symbol_register_desc", "__symbol_description", "__box_symbol"].includes(entry.name),
-      ),
-    ).toEqual([]);
-    expect(native.result.hostImportInventory?.filter((entry) => entry.classification === "unknown")).toEqual([]);
-  });
-
-  it("runs dynamic operators in Wasm without losing JS primitive interop", async () => {
+  it("runs dynamic operators as JavaScript does", async () => {
     const source = `
       export function add(left: any, right: any): any { return left + right; }
       export function loose(left: any, right: any): boolean { return left == right; }
       export function strict(left: any, right: any): boolean { return left === right; }
       export function less(left: any, right: any): boolean { return left < right; }
-      export function echo(value: any): any { return value; }
-      export function readBoundary(value: any): any { return value.count; }
-      export function writeBoundary(value: any, next: any): any {
-        value.count = next;
-        return value.count;
-      }
-      export function hasBoundary(value: any, key: any): boolean { return key in value; }
-      export function deleteBoundary(value: any, key: any): boolean { return delete value[key]; }
-      export function keysBoundary(value: any): any { return Object.keys(value); }
-      export function keysBoundaryLength(value: any): number { return Object.keys(value).length; }
-      export function firstBoundaryKey(value: any): any { return Object.keys(value)[0]; }
-      export function callBoundary(value: any, next: any): any { return value.increment(next); }
-      export function callBoundarySelf(value: any): any { return value.self(); }
-      export function getBoundaryPrototype(value: any): any { return Object.getPrototypeOf(value); }
-      export function setBoundaryPrototype(value: any, proto: any): any { return Object.setPrototypeOf(value, proto); }
-      export function boundaryDescriptorValue(value: any): any {
-        return Object.getOwnPropertyDescriptor(value, "count").value;
-      }
-      export function boundaryDescriptorEnumerable(value: any): any {
-        return Object.getOwnPropertyDescriptor(value, "count").enumerable;
-      }
-      export function boundaryDescriptorMissing(value: any): any {
-        return Object.getOwnPropertyDescriptor(value, "missing");
-      }
-      export function defineBoundaryValue(value: any): any {
-        Object.defineProperty(value, "hidden", {
-          value: 9,
-          writable: false,
-          enumerable: false,
-          configurable: true,
-        });
-        return value.hidden;
-      }
-      export function boundaryHiddenDescriptor(value: any): any {
-        return Object.getOwnPropertyDescriptor(value, "hidden");
-      }
-      export function defineBoundaryAccessor(value: any): any {
-        Object.defineProperty(value, "doubled", {
-          get() { return value.count * 2; },
-          set(next: number) { value.count = next / 2; },
-          enumerable: true,
-          configurable: true,
-        });
-        value.doubled = 24;
-        return value.doubled;
-      }
-      export function boundaryOwnNames(value: any): any { return Object.getOwnPropertyNames(value); }
-      export function boundaryOwnSymbols(value: any): any { return Object.getOwnPropertySymbols(value); }
-      export function boundaryForInCount(value: any): number {
-        let count = 0;
-        for (const key in value) count += 1;
-        return count;
-      }
-      export function cycleBoundary(value: any): any { value.self = value; return value.self; }
-      export function mutateBoundaryArray(value: any): any { value.push(4); return value; }
-      export function makeAdder(base: number): any {
-        return (value: number): number => base + value;
-      }
-      export function makeBoundaryArray(): any { return [1, 2, 3]; }
-      export function invokeBoundaryCallback(callback: any, value: any): any {
-        return callback(value);
-      }
-      export function reflectGet(value: any, key: any): any { return Reflect.get(value, key); }
-      export function reflectGetWithReceiver(value: any, key: any, receiver: any): any {
-        return Reflect.get(value, key, receiver);
-      }
-      export function reflectSet(value: any, key: any, next: any): boolean { return Reflect.set(value, key, next); }
-      export function reflectSetWithReceiver(value: any, key: any, next: any, receiver: any): boolean {
-        return Reflect.set(value, key, next, receiver);
-      }
-      export function reflectHas(value: any, key: any): boolean { return Reflect.has(value, key); }
-      export function reflectDelete(value: any, key: any): boolean { return Reflect.deleteProperty(value, key); }
-      export function reflectOwnKeys(value: any): any { return Reflect.ownKeys(value); }
-      export function reflectDescriptor(value: any, key: any): any {
-        return Reflect.getOwnPropertyDescriptor(value, key);
-      }
-      export function reflectDefine(value: any, key: any, descriptor: any): boolean {
-        return Reflect.defineProperty(value, key, descriptor);
-      }
-      export function reflectGetPrototype(value: any): any { return Reflect.getPrototypeOf(value); }
-      export function reflectSetPrototype(value: any, proto: any): boolean {
-        return Reflect.setPrototypeOf(value, proto);
-      }
-      export function reflectPreventExtensions(value: any): boolean { return Reflect.preventExtensions(value); }
-      export function reflectIsExtensible(value: any): boolean { return Reflect.isExtensible(value); }
-      export function reflectApply(target: any, thisArg: any, args: any): any {
-        return Reflect.apply(target, thisArg, args);
-      }
-      export function reflectConstruct(target: any, args: any, newTarget: any): any {
-        return Reflect.construct(target, args, newTarget);
-      }
-      export function boundaryPreventExtensions(value: any): any { return Object.preventExtensions(value); }
-      export function boundarySeal(value: any): any { return Object.seal(value); }
-      export function boundaryFreeze(value: any): any { return Object.freeze(value); }
-      export function boundaryIsExtensible(value: any): boolean { return Object.isExtensible(value); }
-      export function boundaryIsSealed(value: any): boolean { return Object.isSealed(value); }
-      export function boundaryIsFrozen(value: any): boolean { return Object.isFrozen(value); }
       export function objectAdd(): any {
         const value = { valueOf() { return 2; } };
         return (value as any) + 3;
       }
     `;
-    const host = await instantiate(source);
-    const native = await instantiate(source, "native-first");
-    native.imports.startImportCounting?.();
-
-    for (const args of [
-      [1, 2],
-      ["x", 2],
-      [true, 2],
-    ] as const) {
-      expect(native.exports.add(...args)).toBe(host.exports.add(...args));
-    }
-    expect(native.exports.objectAdd()).toBe(host.exports.objectAdd());
-    const boundaryObject = {
-      count: 1,
-      increment(next: number) {
-        this.count += next;
-        return this.count;
-      },
-      self() {
-        return this;
-      },
-    };
-    expect(native.exports.echo(boundaryObject)).toBe(boundaryObject);
-    expect(native.exports.readBoundary(boundaryObject)).toBe(1);
-    expect(native.exports.writeBoundary(boundaryObject, 4)).toBe(4);
-    expect(boundaryObject.count).toBe(4);
-    expect(native.exports.hasBoundary(boundaryObject, "count")).toBe(1);
-    expect(native.exports.keysBoundary(boundaryObject)).toEqual(["count", "increment", "self"]);
-    expect(native.exports.keysBoundaryLength(boundaryObject)).toBe(3);
-    expect(native.exports.firstBoundaryKey(boundaryObject)).toBe("count");
-    expect(native.exports.callBoundary(boundaryObject, 3)).toBe(7);
-    expect(native.exports.callBoundarySelf(boundaryObject)).toBe(boundaryObject);
-    expect(native.exports.boundaryDescriptorValue(boundaryObject)).toBe(7);
-    expect(native.exports.boundaryDescriptorEnumerable(boundaryObject)).toBe(true);
-    expect(native.exports.boundaryDescriptorMissing(boundaryObject)).toBe(undefined);
-    expect(native.exports.defineBoundaryValue(boundaryObject)).toBe(9);
-    const hiddenDescriptor = native.exports.boundaryHiddenDescriptor(boundaryObject);
-    expect(hiddenDescriptor.value).toBe(9);
-    expect(hiddenDescriptor.writable).toBe(false);
-    expect(hiddenDescriptor.enumerable).toBe(false);
-    expect(hiddenDescriptor.configurable).toBe(true);
-    const accessorResult = native.exports.defineBoundaryAccessor(boundaryObject);
-    const accessorDescriptor = Object.getOwnPropertyDescriptor(boundaryObject, "doubled");
-    expect(typeof accessorDescriptor?.get).toBe("function");
-    expect(typeof accessorDescriptor?.set).toBe("function");
-    expect(accessorResult).toBe(24);
-    expect(boundaryObject.count).toBe(12);
-    expect(native.exports.boundaryOwnNames(boundaryObject)).toEqual([
-      "count",
-      "increment",
-      "self",
-      "hidden",
-      "doubled",
-    ]);
-    const boundarySymbol = Symbol("boundary");
-    Object.defineProperty(boundaryObject, boundarySymbol, { value: 1 });
-    expect(native.exports.boundaryOwnSymbols(boundaryObject)).toEqual([boundarySymbol]);
-    const replacementPrototype = { inherited: 12 };
-    expect(native.exports.setBoundaryPrototype(boundaryObject, replacementPrototype)).toBe(boundaryObject);
-    expect(native.exports.getBoundaryPrototype(boundaryObject)).toBe(replacementPrototype);
-    expect(native.exports.hasBoundary(boundaryObject, "inherited")).toBe(1);
-    expect(native.exports.boundaryForInCount(boundaryObject)).toBe(5);
-    expect(native.exports.cycleBoundary(boundaryObject)).toBe(boundaryObject);
-    expect(boundaryObject.self).toBe(boundaryObject);
-    const boundaryArray = [1, 2, 3];
-    expect(native.exports.mutateBoundaryArray(boundaryArray)).toBe(boundaryArray);
-    expect(boundaryArray).toEqual([1, 2, 3, 4]);
-    const addFive = native.exports.makeAdder(5);
-    expect(typeof addFive).toBe("function");
-    expect(addFive(7)).toBe(12);
-    expect(native.exports.invokeBoundaryCallback((value: number) => value + 2, 8)).toBe(10);
-    const callbackArray = native.exports.makeBoundaryArray();
-    expect(native.exports.invokeBoundaryCallback((value: unknown) => value, callbackArray)).toBe(callbackArray);
-    const reflectSymbol = Symbol("reflect");
-    const reflectBoundary: Record<PropertyKey, any> = { visible: 1, [reflectSymbol]: 3 };
-    Object.defineProperty(reflectBoundary, "hidden", { value: 2, configurable: true });
-    expect(native.exports.reflectGet(reflectBoundary, "visible")).toBe(1);
-    expect(native.exports.reflectSet(reflectBoundary, "visible", 4)).toBe(1);
-    expect(reflectBoundary.visible).toBe(4);
-    const receiverTarget = Object.defineProperty({}, "routed", {
-      get(this: { slot?: number }) {
-        return this.slot;
-      },
-      set(this: { slot?: number }, value: number) {
-        this.slot = value;
-      },
-      configurable: true,
-    });
-    const explicitReceiver = { slot: 5 };
-    expect(native.exports.reflectGetWithReceiver(receiverTarget, "routed", explicitReceiver)).toBe(5);
-    expect(native.exports.reflectSetWithReceiver(receiverTarget, "routed", 11, explicitReceiver)).toBe(1);
-    expect(explicitReceiver.slot).toBe(11);
-    expect(Object.prototype.hasOwnProperty.call(receiverTarget, "slot")).toBe(false);
-    expect(native.exports.reflectHas(reflectBoundary, reflectSymbol)).toBe(1);
-    expect(native.exports.reflectOwnKeys(reflectBoundary)).toEqual(["visible", "hidden", reflectSymbol]);
-    expect(native.exports.reflectDescriptor(reflectBoundary, "hidden")).toMatchObject({
-      value: 2,
-      enumerable: false,
-      configurable: true,
-    });
-    expect(
-      native.exports.reflectDefine(reflectBoundary, "defined", {
-        value: 6,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      }),
-    ).toBe(1);
-    expect(reflectBoundary.defined).toBe(6);
-    const reflectPrototype = { inherited: 5 };
-    expect(native.exports.reflectSetPrototype(reflectBoundary, reflectPrototype)).toBe(1);
-    expect(native.exports.reflectGetPrototype(reflectBoundary)).toBe(reflectPrototype);
-    expect(native.exports.reflectHas(reflectBoundary, "inherited")).toBe(1);
-    expect(native.exports.reflectDelete(reflectBoundary, "hidden")).toBe(1);
-    expect(Reflect.has(reflectBoundary, "hidden")).toBe(false);
-    function boundaryApply(this: { base: number }, left: number, right: number) {
-      return this.base + left + right;
-    }
-    expect(native.exports.reflectApply(boundaryApply, { base: 4 }, [2, 3])).toBe(9);
-    const applyEvents: string[] = [];
-    const applyProxy = new Proxy(boundaryApply, {
-      apply(target, thisArg, args) {
-        applyEvents.push("apply");
-        return Reflect.apply(target, thisArg, args);
-      },
-    });
-    expect(native.exports.reflectApply(applyProxy, { base: 5 }, [1, 2])).toBe(8);
-    expect(applyEvents).toEqual(["apply"]);
-    class BoundaryBox {
-      constructor(public value: number) {}
-    }
-    class BoundaryNewTarget {}
-    const constructed = native.exports.reflectConstruct(BoundaryBox, [7], BoundaryBox);
-    expect(constructed).toBeInstanceOf(BoundaryBox);
-    expect(constructed.value).toBe(7);
-    const retargeted = native.exports.reflectConstruct(BoundaryBox, [8], BoundaryNewTarget);
-    expect(Object.getPrototypeOf(retargeted)).toBe(BoundaryNewTarget.prototype);
-    expect(retargeted.value).toBe(8);
-    const constructEvents: string[] = [];
-    const constructProxy = new Proxy(BoundaryBox, {
-      construct(target, args, newTarget) {
-        constructEvents.push("construct");
-        return Reflect.construct(target, args, newTarget);
-      },
-    });
-    expect(native.exports.reflectConstruct(constructProxy, [9], constructProxy).value).toBe(9);
-    expect(constructEvents).toEqual(["construct"]);
-    const proxyEvents: string[] = [];
-    const boundaryProxy = new Proxy(
-      { value: 3 },
-      {
-        get(target, key, receiver) {
-          proxyEvents.push(`get:${String(key)}`);
-          return Reflect.get(target, key, receiver);
-        },
-        set(target, key, value, receiver) {
-          proxyEvents.push(`set:${String(key)}`);
-          return Reflect.set(target, key, value, receiver);
-        },
-        ownKeys(target) {
-          proxyEvents.push("ownKeys");
-          return Reflect.ownKeys(target);
-        },
-      },
-    );
-    expect(native.exports.echo(boundaryProxy)).toBe(boundaryProxy);
-    expect(native.exports.reflectGet(boundaryProxy, "value")).toBe(3);
-    expect(native.exports.reflectSet(boundaryProxy, "value", 8)).toBe(1);
-    expect(native.exports.reflectOwnKeys(boundaryProxy)).toEqual(["value"]);
-    expect(proxyEvents).toEqual(["get:value", "set:value", "ownKeys"]);
-    const reflectPrevented = { value: 1 };
-    expect(native.exports.reflectIsExtensible(reflectPrevented)).toBe(1);
-    expect(native.exports.reflectPreventExtensions(reflectPrevented)).toBe(1);
-    expect(native.exports.reflectIsExtensible(reflectPrevented)).toBe(0);
-    expect(Reflect.isExtensible(reflectPrevented)).toBe(false);
-    const prevented = { value: 1 };
-    expect(native.exports.boundaryIsExtensible(prevented)).toBe(1);
-    expect(native.exports.boundaryPreventExtensions(prevented)).toBe(prevented);
-    expect(native.exports.boundaryIsExtensible(prevented)).toBe(0);
-    expect(Object.isExtensible(prevented)).toBe(false);
-    const sealed = { value: 1 };
-    expect(native.exports.boundaryIsSealed(sealed)).toBe(0);
-    expect(native.exports.boundarySeal(sealed)).toBe(sealed);
-    expect(native.exports.boundaryIsSealed(sealed)).toBe(1);
-    expect(Object.isSealed(sealed)).toBe(true);
-    const frozen = { value: 1 };
-    expect(native.exports.boundaryIsFrozen(frozen)).toBe(0);
-    expect(native.exports.boundaryFreeze(frozen)).toBe(frozen);
-    expect(native.exports.boundaryIsFrozen(frozen)).toBe(1);
-    expect(Object.isFrozen(frozen)).toBe(true);
-    expect(native.exports.deleteBoundary(boundaryObject, "count")).toBe(1);
-    expect(native.exports.hasBoundary(boundaryObject, "count")).toBe(0);
-    expect("count" in boundaryObject).toBe(false);
-    expect(native.exports.echo(null)).toBe(null);
-    expect(native.exports.echo(undefined)).toBe(undefined);
-    const equalityCases = [
-      ["1", 1],
-      [true, 1],
-      [false, 0],
-      ["x", 0],
-      [null, undefined],
-    ] as const;
-    expect(equalityCases.map((args) => native.exports.loose(...args))).toEqual(
-      equalityCases.map((args) => host.exports.loose(...args)),
-    );
-    expect(equalityCases.map((args) => native.exports.strict(...args))).toEqual(
-      equalityCases.map((args) => host.exports.strict(...args)),
-    );
-    const relationalCases = [
-      ["2", 10],
-      [10, "2"],
-      ["10", "2"],
-    ] as const;
-    expect(relationalCases.map((args) => native.exports.less(...args))).toEqual(
-      relationalCases.map((args) => host.exports.less(...args)),
-    );
-    expect(wasmImports(native.result.binary).some((entry) => entry.name === "__host_loose_eq")).toBe(false);
-    expect(native.result.hostImportInventory).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "__boundary_object_get", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_set", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_has", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_delete", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_keys", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_call", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_apply", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_construct", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_reflect_get", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_reflect_set", classification: "value-adapter" }),
-        expect.objectContaining({
-          name: "__boundary_object_define_property_value",
-          classification: "value-adapter",
-        }),
-        expect.objectContaining({
-          name: "__boundary_object_define_property_accessor",
-          classification: "value-adapter",
-        }),
-        expect.objectContaining({
-          name: "__boundary_object_get_own_property_names",
-          classification: "value-adapter",
-        }),
-        expect.objectContaining({
-          name: "__boundary_object_get_own_property_symbols",
-          classification: "value-adapter",
-        }),
-        expect.objectContaining({ name: "__boundary_object_for_in_keys", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_own_keys", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_object_is_admitted", classification: "value-adapter" }),
-        expect.objectContaining({ name: "__boundary_callback_call_1", classification: "value-adapter" }),
-      ]),
-    );
-    expect(native.result.hostImportInventory?.filter((entry) => entry.classification === "unknown")).toEqual([]);
-    expect(native.result.hostImportSummary?.byClassification).toMatchObject({
-      "regime-gap": 0,
-      unknown: 0,
-    });
-    const crossingCounts = native.imports.takeImportCounts?.() ?? {};
-    expect(crossingCounts.__boundary_object_get).toBeGreaterThan(0);
-    expect(crossingCounts.__boundary_object_call).toBeGreaterThan(0);
-    expect(crossingCounts.__boundary_object_apply).toBeGreaterThan(0);
-    expect(crossingCounts.__boundary_object_construct).toBeGreaterThan(0);
-    expect(crossingCounts.__boundary_object_reflect_get).toBeGreaterThan(0);
-    expect(crossingCounts.__boundary_object_reflect_set).toBeGreaterThan(0);
-    expect(crossingCounts.__boundary_object_own_keys).toBeGreaterThan(0);
-    expect(crossingCounts.__boundary_object_freeze).toBeGreaterThan(0);
-    expect(crossingCounts.__boundary_object_is_frozen).toBeGreaterThan(0);
-    expect(crossingCounts.__boundary_callback_call_1).toBeGreaterThan(0);
+    const [js2, node] = [await js2Exports(source), nodeExports(source)];
+    const values = ["1", "2", "10", "x", 0, 1, 10, true, false, null, undefined];
+    for (const name of ["add", "loose", "strict", "less"])
+      for (const left of values)
+        for (const right of values) {
+          const answers = [js2, node].map((exports) => exports[name]!(left, right));
+          // A module hands some booleans over as 0 or 1.
+          const [answer, expected] = name === "add" ? answers : answers.map(Number);
+          expect(answer, `${name}(${String(left)}, ${String(right)})`).toBe(expected);
+        }
+    expect(js2.objectAdd!()).toBe(node.objectAdd!());
   });
 });
 

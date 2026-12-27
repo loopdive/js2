@@ -1,7 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-export const DATE_HOST_METHOD_UNHANDLED = Symbol("date-host-method-unhandled");
-
 /** The compiler's in-band sentinel for a Date whose time value is NaN. */
 const INVALID_TIMESTAMP = -0x8000000000000000n;
 
@@ -94,31 +92,4 @@ export function wasmDateHostView(
   _dateHostViews.set(carrier, hostDate);
   onCreate?.(hostDate, carrier);
   return hostDate;
-}
-
-/** Invoke a native Date method for the compiler-owned WasmGC Date carrier. */
-export function tryCallWasmDateHostMethod(
-  obj: unknown,
-  method: string,
-  args: unknown[],
-  exports: Record<string, Function> | undefined,
-  isWasmStruct: (value: unknown) => boolean,
-): unknown {
-  if (!exports || !isWasmStruct(obj)) return DATE_HOST_METHOD_UNHANDLED;
-  const ms = wasmDateCarrierValue(obj, exports, isWasmStruct);
-  if (ms === undefined) return DATE_HOST_METHOD_UNHANDLED;
-
-  const invalidTimestamp = INVALID_TIMESTAMP;
-  const hostDate = new Date(ms);
-  const dateMethod = (hostDate as unknown as Record<string, any>)[method];
-  if (typeof dateMethod !== "function") return DATE_HOST_METHOD_UNHANDLED;
-  const result = dateMethod.apply(hostDate, args);
-  if (method.startsWith("set")) {
-    const setDateValue = exports["__\0js2_date_set_value"] as ((value: unknown, timestamp: bigint) => void) | undefined;
-    if (typeof setDateValue === "function") {
-      const timestamp = hostDate.getTime();
-      setDateValue(obj, Number.isNaN(timestamp) ? invalidTimestamp : BigInt(Math.trunc(timestamp)));
-    }
-  }
-  return result;
 }

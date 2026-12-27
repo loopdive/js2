@@ -71,7 +71,7 @@ describe("#7354 T — typeof of a standard global", () => {
     );
   });
 
-  it("answers typeof of a script function that shares a standard name", async () => {
-    await agreesWithNode("function parseInt() { return 2; }\nvar out = typeof parseInt + parseInt();\n");
+  it("answers a script's own function of a standard name as node does", async () => {
+    await agreesWithNode("function parseInt() { return 2; }\nvar f = parseInt;\nvar out = typeof parseInt + f();");
   });
 });

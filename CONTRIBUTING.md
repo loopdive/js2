@@ -30,18 +30,17 @@ npm test -- tests/issue-9824-beside-linear-option.test.ts
 ```
 
 Choose the relevant test files and add a focused regression test. Check a
-returned value, output or exception. Many older tests run the direct compiler
-by default. See [how to test the IR path](docs/compiler.md#diagnose-and-test-a-change)
-and the [development policy](plan/method/ir-only-development-freeze.md).
+returned value, output or exception. See [how to diagnose and
+test a change](docs/compiler.md#diagnose-and-test-a-change).
 
 ## Test262
 
-For an ECMAScript change, initialize the pinned corpus and select the target
-**and** the compiler path. This example selects one original Test262 file.
+For an ECMAScript change, initialize the pinned corpus and select the target.
+This example selects one original Test262 file.
 
 ```bash
 git submodule update --init --checkout test262
-TEST262_TARGET=standalone TEST262_COMPILER_PATH=ir \
+TEST262_TARGET=standalone \
   TEST262_PATH_FILTER=built-ins/Array/isArray/name.js pnpm run test:262
 ```
 
@@ -49,7 +48,7 @@ The [runner](scripts/run-test262-vitest.sh) normally builds in an isolated
 worktree. With local edits or if worktree creation fails, it uses the current
 checkout. Check the selected file and its verdict
 under `benchmarks/results/`. A green process exit alone cannot tell you that
-the test ran and passed. Compare like-for-like runs with the same target, path,
+the test ran and passed. Compare like-for-like runs with the same target,
 harness and file list. Record failures as well as improvements.
 
 ## Contribution Expectations

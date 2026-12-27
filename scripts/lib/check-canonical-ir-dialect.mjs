@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// #3518: the canonical assembly edge and the exact legacy type forwarder.
+// #3518: the canonical assembly edge.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
@@ -55,7 +55,6 @@ export const DIALECT_NAMES = Object.freeze(
 export function checkCanonicalIrDialect(sourceRoot) {
   const root = path.resolve(sourceRoot);
   const canonical = path.join(root, "ir/core/dialect/js.ts");
-  const legacy = path.join(root, "ir/dialect/js.ts");
   const host = path.join(root, "ir/core/nodes.ts");
   const failures = [];
   const files = new Map();
@@ -81,7 +80,7 @@ export function checkCanonicalIrDialect(sourceRoot) {
   } catch (error) {
     failures.push(`cannot inventory ${sourceRoot}: ${error.message}`);
   }
-  for (const file of [canonical, legacy, host])
+  for (const file of [canonical, host])
     if (!files.has(file)) fail(file, null, "required canonical dialect boundary source is missing");
 
   function target(specifier, from) {
@@ -121,15 +120,8 @@ export function checkCanonicalIrDialect(sourceRoot) {
     fail(canonical, null, `requires exactly the ${DIALECT_NAMES.length} reviewed dialect interfaces`);
   if (!sameNames(typeExports(files.get(host), canonical)))
     fail(host, null, "does not explicitly type-re-export every canonical dialect declaration exactly once");
-  const legacySource = files.get(legacy);
-  if (legacySource?.statements.length !== 1 || !sameNames(typeExports(legacySource, canonical)))
-    fail(
-      legacy,
-      null,
-      `must be the exact ${DIALECT_NAMES.length}-name type-only compatibility forwarder, with no implementation`,
-    );
 
-  const dialectDirectories = [path.dirname(canonical), path.dirname(legacy)];
+  const dialectDirectory = path.dirname(canonical) + path.sep;
   for (const [file, sf] of files) {
     function visit(node) {
       let specifier;
@@ -148,14 +140,9 @@ export function checkCanonicalIrDialect(sourceRoot) {
         specifier = node.moduleReference.expression;
       if (specifier && (ts.isStringLiteral(specifier) || ts.isNoSubstitutionTemplateLiteral(specifier))) {
         const destination = target(specifier.text, file);
-        if (destination && dialectDirectories.some((directory) => destination.startsWith(`${directory}${path.sep}`))) {
-          const allowed = destination === canonical && typeOnly && (file === host || file === legacy);
-          if (!allowed)
-            fail(
-              file,
-              node,
-              "imports the JS dialect outside the sole canonical type-assembly edge or exact legacy forwarder",
-            );
+        if (destination?.startsWith(dialectDirectory)) {
+          const allowed = destination === canonical && typeOnly && file === host;
+          if (!allowed) fail(file, node, "imports the JS dialect outside the sole canonical type-assembly edge");
         }
       }
       ts.forEachChild(node, visit);

@@ -1,38 +1,22 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #6951 — standalone: (G2) a DYNAMIC `ctor.prototype = v` write landed in the
 // closure's own-property bag, which `new ctor()` never reads; (G3) an
 // instance's `[[Prototype]]` was resolved LIVE through the per-fnctor global,
 // so reassigning `F.prototype` re-linked every instance already constructed
 // (§10.1.14 GetPrototypeFromConstructor reads it once, at `new`). Octane
-// deltablue's `inheritsFrom` needs both. Real JS through the public
-// `compile()` on standalone, compared with node.
+// deltablue's `inheritsFrom` needs both.
 import { describe, expect, it } from "vitest";
-import { tryNativeExnRender } from "../scripts/lib/wasm-exn-render.mjs";
-import { compile } from "../src/index.ts";
+import { js2Exports, nodeExports, printedLines } from "./helpers/both-answers.js";
 
-function runNode(src: string): string {
-  const main = new Function(`${src.replace(/^export /gm, "")}\nreturn main;`)() as () => unknown;
-  return String(main());
+/** What `main` answers in Node, where a script may hold a sloppy function. */
+function runNode(src: string, sloppy: boolean): string {
+  if (!sloppy) return String(nodeExports(src).main!());
+  return String(new Function(`${src.replace(/^export /gm, "")}\nreturn main();`)());
 }
 
-async function runStandalone(src: string, opts: { sloppy?: boolean } = {}): Promise<string> {
-  const result = await compile(src, {
-    fileName: "case.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    target: "standalone",
-    // A source with `export` is module code (always strict) unless the caller
-    // says otherwise; the sloppy controls need the script-goal strictness that
-    // node's `new Function` runs them under.
-    ...(opts.sloppy ? { inferModuleStrictArguments: false } : {}),
-  });
-  expect(result.success, result.errors.map((e) => e.message).join("; ")).toBe(true);
-  try {
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const v = (instance.exports.main as () => unknown)();
-    return v !== null && typeof v === "object" ? (tryNativeExnRender(instance, v) ?? "[wasm-object]") : String(v);
-  } catch (e) {
-    return `threw: ${String((e as Error)?.message ?? e)}`;
-  }
+async function runJs2(src: string, sloppy: boolean): Promise<string> {
+  if (sloppy) return (await printedLines(`${src.replace(/^export /gm, "")}\nconsole.log(main());`)).join("\n");
+  return String((await js2Exports(src, { fileName: "case.js", allowJs: true, skipSemanticDiagnostics: true })).main!());
 }
 
 const CASES: Record<string, string> = {
@@ -184,18 +168,18 @@ export function main(){ F.prototype={tag:1}; set(F,null); var a=new F();
 describe("#6951 standalone dynamic prototype write and construction-time snapshot", () => {
   for (const { name, src, sloppy, expected } of DESCRIPTOR_CASES) {
     it(`descriptor ${name} answers ${expected}`, async () => {
-      expect(runNode(src)).toBe(expected);
-      expect(await runStandalone(src, { sloppy })).toBe(expected);
+      expect(runNode(src, sloppy)).toBe(expected);
+      expect(await runJs2(src, sloppy)).toBe(expected);
     });
   }
   for (const [name, src] of Object.entries(CASES)) {
     it(`case ${name} matches node`, async () => {
-      expect(await runStandalone(src)).toBe(runNode(src));
+      expect(await runJs2(src, false)).toBe(runNode(src, false));
     });
   }
   for (const [name, src] of Object.entries(CONTROLS)) {
     it(`control ${name} matches node`, async () => {
-      expect(await runStandalone(src)).toBe(runNode(src));
+      expect(await runJs2(src, false)).toBe(runNode(src, false));
     });
   }
 });

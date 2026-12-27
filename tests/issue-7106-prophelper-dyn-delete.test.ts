@@ -1,19 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7106 propertyHelper arm 3 — a statement-position `delete` through a
-// dynamic parameter (`delete obj[name];`, propertyHelper's `isConfigurable`
-// and `isWritable`). #6842 keeps every `delete` off the IR because the old
-// lowering answered a constant `true`. This arm re-admits exactly the dynamic
-// statement form and lowers it through `__ir_dyn_delete_{strict,sloppy}`,
-// legacy's generic externref delete arm:
-// - RequireObjectCoercible (a TypeError for null/undefined);
-// - `__delete_property`;
-// - in strict code, a TypeError for a refused delete.
-// Every result is compared with node.
+// #7106 — `delete` of a property whose name is known only at run time: a TypeError for null and undefined, and in
+// strict code for a property that cannot be deleted. Every result is compared with Node.
 
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-
 import { compile, type CompileResult } from "../src/index.js";
 
 const ALIAS = "var __hasOwnProperty = Function.prototype.call.bind(Object.prototype.hasOwnProperty);";
@@ -36,9 +27,7 @@ const STRICT_MODULE = `${ALIAS}
     delete obj[0];
     return !__hasOwnProperty(obj, "b") && !__hasOwnProperty(obj, 0);
   }
-  // Deletes nested in a try body and in if/else arms (propertyHelper's
-  // isConfigurable / isWritable shapes). The nested statement lowering must
-  // take the same delete arm as the top-level one, or the claim demotes.
+  // Deletes inside a try and the arms of an if.
   /** @param {object} obj @param {string|number|symbol} name */
   function removeNested(obj, name) {
     var ok = true;
@@ -92,12 +81,6 @@ const SLOPPY_SCRIPT = `${ALIAS}
   if (!nullThrew) { throw "#4 delete on null throws a TypeError"; }
 `;
 
-const DELETERS = ["removeKey", "removeA", "removeLiteralKeys", "removeNested"];
-
-function irBodies(result: CompileResult): string[] {
-  return (result.irOutcomes ?? []).filter((o) => o.kind === "emitted" && o.irBodyEmitted).map((o) => o.displayName);
-}
-
 function nodeProbe(source: string): unknown {
   const js = ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
   const exports: Record<string, () => unknown> = {};
@@ -108,22 +91,14 @@ function nodeProbe(source: string): unknown {
 async function compileModule(target?: "standalone" | "wasi", source: string = STRICT_MODULE): Promise<CompileResult> {
   const result = await compile(source, {
     ...(target ? { target } : {}),
-    experimentalIR: true,
     skipSemanticDiagnostics: true,
     allowJs: true,
     fileName: "issue-7106-dyn-delete.ts",
-    trackIrOutcomes: true,
   } as never);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   return result;
 }
 
-// Unannotated sloppy-script predicates over the Object aliases. These are NOT
-// IR-claimed: the selector's single boolean certification
-// (`declaredExpressionHasExactFamily(…, "boolean")`) does not cover them, and a
-// wider pre-claim certification was measured to claim-then-demote both bodies
-// ("function typeIdx parity mismatch"). Node runs the same script without
-// throwing; so must the Wasm module's initializer, from the legacy bodies.
 const SLOPPY_ALIAS_SCRIPT = `${ALIAS}
   var __gopd = Object.getOwnPropertyDescriptor;
   function hasK(obj, k) { if (__hasOwnProperty(obj, k)) { return 1; } return 0; }
@@ -137,7 +112,7 @@ const SLOPPY_ALIAS_SCRIPT = `${ALIAS}
 `;
 
 // The four strict delete shapes (dynamic key, named key, missing key, array
-// index) beside the expression-position delete that stays off the IR.
+// index) and the value of a delete.
 const DELETE_SHAPES_MODULE = `${ALIAS}
   /** @param {object} obj @param {string|number|symbol} name */
   function delKey(obj, name) { delete obj[name]; return !__hasOwnProperty(obj, name); }
@@ -165,76 +140,56 @@ const DELETE_SHAPES_MODULE = `${ALIAS}
   }
 `;
 
-const DELETE_SHAPES = ["delKey", "delNamed", "delMissing", "delArrIdx"];
-
 async function compileScript(target?: "standalone", source: string = SLOPPY_SCRIPT): Promise<CompileResult> {
   const result = await compile(source, {
     ...(target ? { target } : {}),
     fileName: "test.js",
     allowJs: true,
     skipSemanticDiagnostics: true,
-    scriptGoal: true,
-    inferModuleStrictArguments: false,
     deferTopLevelInit: true,
-    hostBridge: "always",
-    trackIrOutcomes: true,
   } as never);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   return result;
 }
 
 describe("#7106 propertyHelper — statement-position dynamic delete", () => {
-  for (const lane of ["standalone", "gc"] as const) {
-    const target = lane === "standalone" ? "standalone" : undefined;
+  const target = "standalone";
+  it("strict deletes answer as in Node", async () => {
+    const result = await compileModule(target);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
+    const got = (instance.exports.probe as () => number)();
+    expect(got).toBe(nodeProbe(STRICT_MODULE));
+    expect(got).toBe(255);
+  });
 
-    it(`${lane}: strict deletes ship IR bodies and answer like node`, async () => {
-      const result = await compileModule(target);
-      expect(irBodies(result)).toEqual(expect.arrayContaining(DELETERS));
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
-      const got = (instance.exports.probe as () => number)();
-      expect(got).toBe(nodeProbe(STRICT_MODULE));
-      expect(got).toBe(255);
-    });
+  it("a delete of a frozen key in a script answers false, as in Node", async () => {
+    const result = await compileScript(target);
+    expect(() => new Function(SLOPPY_SCRIPT)()).not.toThrow();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
+    expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
+  });
 
-    it(`${lane}: a sloppy script's delete reports false for a frozen key, like node`, async () => {
-      const result = await compileScript(target);
-      expect(irBodies(result)).toContain("removeKey");
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      expect(() => new Function(SLOPPY_SCRIPT)()).not.toThrow();
-      const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
-      expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
-    });
+  it("every form of delete answers as in Node", async () => {
+    const result = await compileModule(target, DELETE_SHAPES_MODULE);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
+    const got = (instance.exports.probe as () => number)();
+    expect(got).toBe(nodeProbe(DELETE_SHAPES_MODULE));
+    expect(got).toBe(127);
+  });
 
-    it(`${lane}: the four delete shapes claim without post-claim errors and answer like node`, async () => {
-      const result = await compileModule(target, DELETE_SHAPES_MODULE);
-      expect(irBodies(result)).toEqual(expect.arrayContaining(DELETE_SHAPES));
-      expect(irBodies(result)).not.toContain("delUsed");
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
-      const got = (instance.exports.probe as () => number)();
-      expect(got).toBe(nodeProbe(DELETE_SHAPES_MODULE));
-      expect(got).toBe(127);
-    });
+  it("predicates over functions of Object under other names answer as in Node", async () => {
+    const result = await compileScript(target, SLOPPY_ALIAS_SCRIPT);
+    expect(() => new Function(SLOPPY_ALIAS_SCRIPT)()).not.toThrow();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
+    expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
+  });
 
-    it(`${lane}: unannotated sloppy alias predicates stay legacy, with no claim-then-demote`, async () => {
-      const result = await compileScript(target, SLOPPY_ALIAS_SCRIPT);
-      expect(irBodies(result)).not.toContain("hasK");
-      expect(irBodies(result)).not.toContain("notEnum");
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      expect(() => new Function(SLOPPY_ALIAS_SCRIPT)()).not.toThrow();
-      const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
-      expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
-    });
-  }
-
-  it("wasi: the strict deletes ship IR bodies and validate", async () => {
+  it("wasi: the strict deletes make a valid module", async () => {
     const result = await compileModule("wasi");
-    expect(irBodies(result)).toEqual(expect.arrayContaining(DELETERS));
     expect(WebAssembly.validate(result.binary)).toBe(true);
   });
 
-  it("keeps a delete on a concrete receiver and an expression-position delete off the IR (#6842)", async () => {
+  it("a delete of an array's length throws, and the value of a delete is a boolean (#6842)", async () => {
     const source = `
       function deleteArrayLength(): number { const a = [1, 2]; return delete (a as any).length ? 1 : 0; }
       /** @param {object} obj */
@@ -248,16 +203,11 @@ describe("#7106 propertyHelper — statement-position dynamic delete", () => {
     `;
     const result = await compile(source, {
       target: "standalone",
-      experimentalIR: true,
       skipSemanticDiagnostics: true,
       allowJs: true,
       fileName: "issue-7106-dyn-delete-refused.ts",
-      trackIrOutcomes: true,
     } as never);
     expect(result.success).toBe(true);
-    expect(irBodies(result)).not.toContain("deleteArrayLength");
-    expect(irBodies(result)).not.toContain("deleteAsValue");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     expect((instance.exports.probe as () => number)()).toBe(nodeProbe(source));
   });

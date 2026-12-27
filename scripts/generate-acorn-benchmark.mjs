@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9235) Acorn, a real parser as published on npm: plain JavaScript in Node.js against the same file compiled by js2,
- * for WasmGC and for linear memory, in Node.js and in Wasmtime. What each figure means: `SCENARIOS` in
+ * for WasmGC and for linear memory, in Node.js and in Wasmtime, and as a native program (#10056). What each figure means: `SCENARIOS` in
  * scripts/lib/acorn-benchmark.mjs. Every sample of a first parse is a fresh process; starting Node.js or Wasmtime
  * itself is not in it. Node.js translates the module to machine code while it runs; Wasmtime loads machine code made
  * beforehand, which is how each is used.
@@ -12,24 +12,33 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setupAcorn } from "../tests/dogfood/setup-acorn.mjs";
-import { compilePreparedBenchmark, PREPARED_COMPILER_PATH } from "./compiler-bundle.mjs";
+import {
+  buildNativeBenchmark,
+  compilePreparedBenchmark,
+  NATIVE_COMPILE,
+  PREPARED_COMPILER_PATH,
+  runNativeBenchmark,
+} from "./compiler-bundle.mjs";
 import {
   ACORN_BENCHMARK_FILE,
   acornProgram,
+  COMPILED_LANES,
   JAVASCRIPT_LANE,
   laneRows,
   validateAcornBenchmark,
-  WASM_LANES,
 } from "./lib/acorn-benchmark.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const COLD_PROCESSES = 9;
 const WARM_PARSES = 11;
-/** Node.js needs repetitions to reach its fastest code; Wasmtime's code does not change. */
-const WARMUP_PARSES = { node: 100, wasmtime: 5 };
+/** Node.js needs repetitions to reach its fastest code; the code of the others does not change. */
+const WARMUP_PARSES = { node: 100, wasmtime: 5, native: 5 };
+
+/** How a target is compiled, where that is not its name alone. */
+const COMPILE = { native: NATIVE_COMPILE };
 
 const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
 
@@ -51,7 +60,19 @@ try {
   writeFileSync(oneLine, "export const answer = 42;\n");
   const wasmtimeHost = buildWasmtimeHost();
 
+  /** The native program reads the text as the host's strings are, in UTF-16. */
+  const inUtf16 = (source) => {
+    const file = join(work, `${basename(source)}.utf16`);
+    writeFileSync(file, readFileSync(source, "utf8"), "utf16le");
+    return file;
+  };
+
   const measureOnce = (host, parser, source, warmup, measured) => {
+    if (host === "native") {
+      const run = { textFile: inUtf16(source), warmup, samples: measured };
+      const { us, result, samplesUs } = runNativeBenchmark(parser, run);
+      return { coldMs: us / 1000, statements: Number(result), warmMs: samplesUs.map((sample) => sample / 1000) };
+    }
     const [command, first] =
       host === "wasmtime" ? [wasmtimeHost, "run"] : [process.execPath, join(ROOT, "scripts/acorn-bench-child.mjs")];
     return JSON.parse(run(command, [first, parser, source, warmup, measured]));
@@ -68,15 +89,19 @@ try {
   };
 
   const builds = {};
-  for (const target of new Set(WASM_LANES.map((lane) => lane.target))) {
-    const build = await compilePreparedBenchmark(acornProgram(acornSource), { target, optimizeLevel: 3 });
+  for (const target of new Set(COMPILED_LANES.map((lane) => lane.target))) {
+    const build = await compilePreparedBenchmark(acornProgram(acornSource), {
+      target,
+      ...COMPILE[target],
+      optimizeLevel: 3,
+    });
     console.log(`[acorn] ${target}: ${build.ok ? `${build.binary.length} bytes` : build.error}`);
     if (build.ok) writeFileSync(join(work, `${target}.wasm`), build.binary);
     builds[target] = build;
   }
 
   const javascript = measureLane("node", acornFile);
-  const measureWasm = ({ target, host }) => {
+  const measureCompiled = ({ target, host }) => {
     const build = builds[target];
     if (!build.ok) return { error: build.error };
     try {
@@ -84,6 +109,9 @@ try {
       if (host === "wasmtime") {
         run(wasmtimeHost, ["compile", parser, join(work, `${target}.cwasm`)]);
         parser = join(work, `${target}.cwasm`);
+      } else if (host === "native") {
+        parser = join(work, "acorn");
+        buildNativeBenchmark(build.binary, parser, { entry: "parseSource", takesText: true });
       }
       const lane = measureLane(host, parser);
       if (lane.statements === javascript.statements) return lane;
@@ -103,7 +131,7 @@ try {
     wasmBytes: Object.fromEntries(Object.entries(builds).map(([target, build]) => [target, build.binary?.length])),
     benchmarks: [
       ...laneRows(JAVASCRIPT_LANE, javascript, javascript.times),
-      ...WASM_LANES.flatMap((lane) => laneRows(lane.name, measureWasm(lane), javascript.times)),
+      ...COMPILED_LANES.flatMap((lane) => laneRows(lane.name, measureCompiled(lane), javascript.times)),
     ],
   };
   validateAcornBenchmark(document);

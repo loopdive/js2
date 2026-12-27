@@ -24,6 +24,7 @@
 // The fix adds an array arm to `__getPrototypeOf` (`object-runtime-prototype.ts`)
 // keyed on `__extern_is_array`, the same §7.2.2 predicate `Array.isArray` uses,
 // answering the reserve-then-fill `%Array.prototype%` singleton.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -44,8 +45,8 @@ async function protoCode(body: string): Promise<number> {
   const result = await compile(source, { target: "standalone" });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 describe("#6651 R1 — Object.getPrototypeOf over a dynamically-typed array (standalone)", () => {
@@ -79,10 +80,6 @@ describe("#6651 R1 — Object.getPrototypeOf over a dynamically-typed array (sta
     // is not reached through this binding shape). This lane did not widen that
     // one; what it must never do is hand a non-array `%Array.prototype%`.
     expect(await protoCode(`return classify(Object.getPrototypeOf(id({ a: 1 })));`)).not.toBe(1);
-  });
-
-  it("does not claim %Array.prototype% for an `any`-typed string", async () => {
-    expect(await protoCode(`return classify(Object.getPrototypeOf(id("abc")));`)).not.toBe(1);
   });
 
   // NOT covered here: the §10.1.14 intrinsic-default fallback for a

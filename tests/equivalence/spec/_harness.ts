@@ -21,12 +21,6 @@
 // host JS values into externref params is NOT a standalone scenario and would
 // give a misleading result (see #2059 resolution note). The snippet returns an
 // `f64`/`i32` `number` (booleans encode as `? 1 : 0`) so the diff is exact.
-//
-// Open-bug repros are landed RED-BUT-BASELINED: add a row with `bug: <issue#>`
-// and the lanes it currently fails, then register the generated test id(s) in
-// scripts/equivalence-baseline.json (the equivalence-gate known-failures
-// mechanism). A deliberately-reverted fix then turns the suite red in exactly
-// the lane that regressed.
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../../../src/index.js";
@@ -54,14 +48,6 @@ export interface SpecRow {
    * snippet as JS itself.
    */
   readonly expect?: number;
-  /**
-   * Open-bug marker. When set, the row is expected to FAIL in `failsIn` lanes
-   * and those generated test ids must be in scripts/equivalence-baseline.json.
-   * Documents the owning issue so a reverted fix points at the right bug.
-   */
-  readonly bug?: number;
-  /** Lanes where a `bug` row currently fails (subset of ALL_LANES). */
-  readonly failsIn?: readonly Lane[];
   /** Lanes to skip entirely (e.g. a feature genuinely unsupported standalone). */
   readonly skipLanes?: readonly Lane[];
 }

@@ -22,6 +22,8 @@ export class Input {
   private flows = false;
   private isRunning = false;
   private isAtEnd = false;
+  /** A `read` asked for more than is held. */
+  private isShort = false;
 
   setEncoding(encoding: Encoding): this {
     this.encoding = encodingOf(encoding);
@@ -89,7 +91,11 @@ export class Input {
     if (size === undefined || size === all.length) this.held = [];
     else if (size < all.length) this.held = [all.slice(size) as Chunk];
     else if (this.isAtEnd) this.held = [];
-    else return null;
+    else {
+      this.isShort = true;
+      this.run();
+      return null;
+    }
     this.run();
     return size === undefined || size >= all.length ? all : (all.slice(0, size) as Chunk);
   }
@@ -132,6 +138,7 @@ export class Input {
   /** Hands over what is there. In between the timers and promises of the program have their turn. */
   private turn(): void {
     this.isRunning = false;
+    const takesMore = this.flows || this.held.length === 0 || this.isShort;
     if (this.readableEnded) return;
     if (this.flows && this.held.length > 0) this.emit("data", this.read()!);
     else if (this.isAtEnd) {
@@ -140,13 +147,14 @@ export class Input {
       this.emit("end");
       this.emit("close");
       return;
-    } else if ((this.flows || this.held.length === 0) && waitFor(0, READ, PATIENCE))
-      this.take(readBytes(0, BYTES_SIZE));
-    if (this.flows || (this.listensTo("readable") && this.held.length === 0) || this.isAtEnd) this.run();
+    } else if (takesMore && waitFor(0, READ, PATIENCE)) this.take(readBytes(0, BYTES_SIZE));
+    if (this.flows || (this.listensTo("readable") && (this.held.length === 0 || this.isShort)) || this.isAtEnd)
+      this.run();
   }
 
   private take(bytes: Uint8Array<ArrayBuffer>): void {
     this.isAtEnd = bytes.length === 0;
+    this.isShort = false;
     const chunk = this.decoded(bytes);
     if (chunk.length > 0) this.held.push(chunk);
     if (this.flows && chunk.length > 0) this.emit("data", this.read()!);

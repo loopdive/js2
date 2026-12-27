@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
 
 async function run(body: string): Promise<number> {
   const result = await compile(`export function test(): number { ${body} }`, {
@@ -11,11 +10,7 @@ async function run(body: string): Promise<number> {
     target: "standalone",
   });
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
-  const instance = await instantiateTest262Module(
-    result.binary,
-    {},
-    { target: "standalone", providerLabel: "es5-call-deepequal" },
-  );
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   return (instance.exports as { test(): number }).test();
 }
 

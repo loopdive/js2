@@ -5,19 +5,12 @@
 import { describe, expect, it } from "vitest";
 
 import { compile, type CompileResult } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function instantiate(result: CompileResult): Promise<WebAssembly.Exports> {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await instantiateWasm(
-    result.binary,
-    imports.env,
-    imports.string_constants,
-    imports.string_constants16,
-  );
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  return instance.exports;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance);
 }
 
 async function run(source: string): Promise<number> {

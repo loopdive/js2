@@ -5,9 +5,7 @@ export {
   irGlobalReferenceProblem,
   irTypeReferenceProblem,
   verifyIrFunction,
-  TYPE_RULE_CATEGORIES,
-  typeRuleCategoryOf,
   TYPE_RULE_STATUS,
   typeRuleCoverageProblem,
 } from "./runtime/verify.js";
-export type { IrVerifyError, IrVerificationOptions, TypeRuleStatus, TypeRuleCategory } from "./runtime/verify.js";
+export type { IrVerifyError, IrVerificationOptions, TypeRuleStatus } from "./runtime/verify.js";

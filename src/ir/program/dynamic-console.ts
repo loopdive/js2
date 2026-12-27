@@ -106,7 +106,7 @@ function vectorArguments(
   ];
 }
 
-/** How node's console prints `value` (ToString of a primitive, but `-0`); anything else aborts (the module doc). */
+/** How node's console prints `value` (ToString, but `-0` and `1n`); anything else aborts (the module doc). */
 function consoleText(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -121,11 +121,13 @@ function consoleText(
     (kind, r) =>
       kind === "number"
         ? numberText(b, instr, value, r)
-        : kind === "string" && formats !== false
-          ? unlessFormat(b, instr, value, r, formats)
-          : TO_STRING_ARM[kind] === "to-primitive"
-            ? b.abortText(instr, `${CONSOLE_ABORT_PREFIX}${article(kind)}: node prints it by inspection`, r)
-            : b.stringOf(instr, value, r, [kind]),
+        : kind === "bigint"
+          ? bigintText(b, instr, value, r)
+          : kind === "string" && formats !== false
+            ? unlessFormat(b, instr, value, r, formats)
+            : TO_STRING_ARM[kind] === "to-primitive"
+              ? b.abortText(instr, `${CONSOLE_ABORT_PREFIX}${article(kind)}: node prints it by inspection`, r)
+              : b.stringOf(instr, value, r, [kind]),
     b.kinds.kindsOf(value),
   );
 }
@@ -165,6 +167,12 @@ function unlessFormat(
     ];
   };
   return formats === true ? formatted(result) : [b.branch(formats, formatted, plain, result)];
+}
+
+/** A BigInt prints with its suffix, `1n`. */
+function bigintText(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+  const [digits, suffix] = [b.fresh(), b.fresh()];
+  return [...b.stringOf(instr, value, digits, ["bigint"]), b.text("n", suffix), b.concat(digits, suffix, result)];
 }
 
 function numberText(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {

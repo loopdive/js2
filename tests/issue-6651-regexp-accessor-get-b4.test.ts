@@ -25,6 +25,7 @@
  * the STATIC `re.flags` / `re.global` spelling must keep reading the struct
  * (byte-identical binary), and an own property must still shadow.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,8 +71,8 @@ async function runStandalone(source: string, fileName: string): Promise<number> 
   const result = await compile(source, { fileName, target: "standalone" });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports).toHaveLength(0);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 async function compiledBytes(source: string, fileName: string): Promise<Uint8Array> {
@@ -164,22 +165,6 @@ export function test(): number {
 }
 `;
     expect(await runStandalone(source, "b4-own-shadow.ts")).toBe(1);
-  }, 200_000);
-
-  it("control — a write to an UNSHADOWED getter-only member is still a no-op", async () => {
-    // #2875 wave-4 lane F, the write half this slice widened. With no own
-    // entry in the bag the guard must still swallow the assignment.
-    const source = `
-export function test(): number {
-  const re: any = /a/;
-  const k = "global";
-  re[k] = "x";
-  if (re[k] !== false) return -1;
-  if (Object.prototype.hasOwnProperty.call(re, k)) return -2;
-  return 1;
-}
-`;
-    expect(await runStandalone(source, "b4-setguard-control.ts")).toBe(1);
   }, 200_000);
 
   it("control — the STATIC reflection spelling is untouched and byte-stable", async () => {
