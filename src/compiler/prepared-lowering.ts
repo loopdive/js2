@@ -25,6 +25,7 @@ import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
+import { type CompiledLibrary, emitOnLibrary, putOnLibrary } from "./program-library.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
 
@@ -83,6 +84,8 @@ function optimizeProgram(
 export interface LoweredPreparedProgram {
   readonly module: WasmModule;
   readonly started: boolean;
+  /** Of a program on a library: the whole module, which `module` alone is not. */
+  readonly emitOnLibrary?: () => Uint8Array;
   readonly regExpModule?: Uint8Array;
 }
 
@@ -91,15 +94,15 @@ export function lowerPreparedProgram(
   { backend, environment }: CompileTargetProfile,
   options: PreparedProfileOptions & Pick<CompileOptions, "prefer">,
   relocatableObject: boolean,
-  onLibrary: boolean,
+  library?: CompiledLibrary,
   regExpSlots?: readonly number[],
 ): LoweredPreparedProgram {
-  if (backend === "linear" && onLibrary) throw new Error("a compiled library is for WasmGC only");
+  if (backend === "linear" && library) throw new Error("a compiled library is for WasmGC only");
   const emitted = neutralProgram(mod);
   const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
   const command = environment === "wasi";
   const separate = options.regExpLink === "separate";
-  if (separate && (command || onLibrary || relocatableObject || !regExpSlots))
+  if (separate && (command || library || relocatableObject || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
   const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
   const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule => {
@@ -116,7 +119,10 @@ export function lowerPreparedProgram(
   const finish = (passed: NeutralProgram, start?: StartModule): WasmModule =>
     optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
   // The passes are for a closed module, and a library (#8635) is finished already.
-  if (onLibrary) return { module: finish(program), started: false };
+  if (library) {
+    const placed = putOnLibrary(finish(program), library, options.hostServices === true);
+    return { module: placed.module, started: false, emitOnLibrary: () => emitOnLibrary(placed) };
+  }
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
   const passed = passes ? optimizeProgram(program, backend, options, relocatableObject, finish) : program;
