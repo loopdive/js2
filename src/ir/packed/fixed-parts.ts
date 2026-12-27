@@ -4,18 +4,21 @@
  * types, names, constants. Two instructions with the same number and the same operands do the same, and what the passes
  * ask about an instruction is a look into a column.
  */
-import { changesAnything, ownEffectsOf, type IrEffects } from "../analysis/effects.js";
+import { changesAnything, ownEffectsOf, stateSlotsOf, type IrEffects } from "../analysis/effects.js";
 import type { IrMemory } from "../analysis/memory-kinds.js";
 import { isFoldable, isNaNConstant } from "../analysis/operator-results.js";
 import { asksKind } from "../analysis/runtime-operations.js";
 import { mayAnswerRead } from "../analysis/stored-reads.js";
 import type { IrMemoryKind } from "../core/call-effects.js";
-import { isBufferList, operandFields, bufferFields, type BufferValue } from "../core/instruction-fields.js";
+import { isBufferList, kindNumber, operandFields, bufferFields, type BufferValue } from "../core/instruction-fields.js";
 import { labelOf } from "../core/labels.js";
 import { hasNestedBuffers, isBranch, isComparison, isLoop } from "../core/node-questions.js";
-import { mapNestedBuffers, type IrInstr } from "../core/nodes.js";
+import { mapNestedBuffers, type IrConst, type IrInstr } from "../core/nodes.js";
 import { containsDynamic, irTypeIsBoolean } from "../core/types.js";
+import { Held, heldIn } from "./codes.js";
 import { GrowingWords } from "./growing-words.js";
+import { operationOf } from "./operations.js";
+import { NONE } from "./packed-function.js";
 import { ValueNumbers } from "./value-numbers.js";
 
 export const NO_LABEL = -1;
@@ -57,9 +60,21 @@ export const Part = {
   mayThrow: 1 << 19,
   /** An operation of the JS dialect, which only the legalization knows. */
   isDynamicOperation: 1 << 20,
+  /** It touches slots that it does not name. */
+  hidesSlots: 1 << 21,
+  /** It keeps something of its own in slots, see `stateSlotsOf`. */
+  keepsState: 1 << 22,
   /** A type or a constant of it has the dynamic value in it. */
   namesDynamic: 1 << 23,
 } as const;
+
+const CONSTANTS: ReadonlyMap<IrConst["kind"] | undefined, number> = new Map([
+  ["i32", Held.i32],
+  ["i64", Held.i64],
+  ["f64", Held.f64],
+  ["bool", Held.truth],
+  ["f32", Held.other],
+]);
 
 const JUMPS: ReadonlySet<IrInstr["kind"]> = new Set(["br.label", "early.return", "throw"]);
 
@@ -84,6 +99,8 @@ const listOf = (count: number): number => -2 - count;
 
 export class FixedParts {
   readonly flags = new GrowingWords();
+  /** What it does, see `operation`. */
+  readonly operation = new GrowingWords();
   /** The label of a loop or of a jump, or `NO_LABEL`. */
   readonly label = new GrowingWords();
   /** Which kinds of memory it reads and writes itself: from where on in `kinds`, and how many. */
@@ -92,6 +109,15 @@ export class FixedParts {
   readonly writes = new GrowingWords();
   readonly writeCount = new GrowingWords();
   readonly kinds = new GrowingWords();
+
+  /** Its kind, and what its result is held in, see `codes.ts`. */
+  readonly kind = new GrowingWords();
+  readonly held = new GrowingWords();
+  /** The slot that a `slot.read` or a `slot.write` names, or `NONE`. */
+  readonly slot = new GrowingWords();
+  /** What a number or a truth value that is a constant is held in, `Held.none` for any other instruction, and its value. */
+  readonly constantIn = new GrowingWords();
+  readonly constant: number[] = [];
 
   /** How much is kept to tell the parts apart: characters of texts, and words. */
   size = 0;
@@ -182,7 +208,14 @@ export class FixedParts {
 
   #add(instr: IrInstr): number {
     const effects = ownEffectsOf(instr);
+    this.operation.push(operationOf(instr));
     this.label.push(labelOf(instr) ?? NO_LABEL);
+    this.kind.push(kindNumber(instr.kind));
+    this.held.push(heldIn(instr.resultType));
+    this.slot.push(instr.kind === "slot.read" || instr.kind === "slot.write" ? instr.slotIndex : NONE);
+    const constant = instr.kind === "const" ? instr.value : undefined;
+    this.constantIn.push(CONSTANTS.get(constant?.kind) ?? Held.none);
+    this.constant.push(constant && "value" in constant ? Number(constant.value) : NaN);
     this.#list(effects.reads, this.reads, this.readCount);
     this.#list(effects.writes, this.writes, this.writeCount);
     return this.flags.push(flagsOf(instr, effects));
@@ -223,6 +256,8 @@ function flagsOf(instr: IrInstr, effects: IrEffects): number {
     isFoldable: isFoldable(instr),
     mayAnswerRead: mayAnswerRead(instr),
     mayThrow: effects.throws,
+    hidesSlots: effects.allSlots,
+    keepsState: stateSlotsOf(instr).length > 0,
     namesDynamic: containsDynamic(mapNestedBuffers(instr, () => [])),
     isDynamicOperation: instr.kind.startsWith("dyn."),
   };

@@ -63,6 +63,7 @@ import { globalNumberPredicate, numberPredicate } from "./dynamic-number-predica
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
+  COLLECTION_DEFAULT_ITERATION,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   LAZY_ITERATOR_METHODS,
   lazyIteratorMethodId,
@@ -164,6 +165,7 @@ import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
   canMakeWrapper,
   holdsFamily,
+  madeObjectKinds,
   reachesSymbol,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
@@ -493,14 +495,22 @@ const typedArrayRungs = (): BuiltinRung[] => [
   ),
 ];
 
-/** (#7933) The methods of the keyed collections, and (#9201) Map.groupBy. */
-const collectionRungs = (): BuiltinRung[] => [
+const defaultIteration: Partial<Record<string, string>> = COLLECTION_DEFAULT_ITERATION;
+
+/**
+ * (#7933) The methods of the keyed collections, and (#9201) Map.groupBy. (#9795) An iteration of a collection below a proxy
+ * calls the default one through the value that the proxy answers.
+ */
+const collectionRungs = (program: LegalizationProgram): BuiltinRung[] => [
   ...KEYED_COLLECTIONS.flatMap((collection) =>
     nativeCollectionMembers(collection).map(([name, method]) =>
       identityRung(
         realmMethodId(`${collection.name}.prototype`, method),
         (b, call, r) => collectionMethod(b, collection, method, call, r),
-        { name },
+        {
+          name,
+          realmCalls: madeObjectKinds(program).includes("proxy") && method === defaultIteration[collection.name],
+        },
       ),
     ),
   ),
@@ -701,7 +711,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): readonly Builtin
           ...regexpInputRungs(objects),
         ]
       : []),
-    ...(holdsFamily(program, "collection") ? collectionRungs() : []),
+    ...(holdsFamily(program, "collection") ? collectionRungs(program) : []),
     ...(holdsFamily(program, "weakHolder")
       ? WEAK_HOLDERS.flatMap(({ name: holder, methods }) =>
           methods.map(([name]) =>

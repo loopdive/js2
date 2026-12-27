@@ -15,13 +15,13 @@ import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { adapted, eachArm, isAny, isUnionValue } from "./unions.js";
+import { truth as truthOfObject, unpacked as partsOfObject } from "./objects/operations.js";
+import { i32 } from "./objects/runtime.js";
 import { partOfText } from "./runtime-calls.js";
 import { isSet } from "./sets.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
-import { elementStorage, F64, I32, isList, type ListType, type ValueType } from "./types.js";
-
-const i32 = (body: PythonBody, value: number): IrValueId => body.builder.emitConst({ kind: "i32", value }, I32);
+import { elementStorage, F64, I32, isList, type ListType, OBJECT, type ValueType } from "./types.js";
 
 /** The length as an `i32`; undefined for a value that has none. */
 function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
@@ -95,6 +95,7 @@ function tupleElement(body: PythonBody, tuple: TupleValue, index: PythonValue, a
 
 /** The values of `count` targets that `value` is assigned to. */
 export function unpacked(body: PythonBody, given: PythonValue, count: number, at: Node): readonly PythonValue[] {
+  if (given.type === OBJECT) return partsOfObject(body, given, count, at);
   const value = hasAny(given) ? askAny(body, "_listed", [given], at) : given;
   const places = Array.from({ length: count }, (_, index) => index);
   if (isTupleValue(value)) {
@@ -132,6 +133,10 @@ export function storeElement(
   given: PythonValue,
   at: Node,
 ): void {
+  if (of.type === OBJECT) {
+    runAny(body, "_set_item", [of, index, given], at);
+    return;
+  }
   if (isAny(of.type)) {
     const value = adapted(body, given, body.module.any);
     if (!isAny(value.type)) refuse(`an Any cannot hold a value of type ${given.type}`, at);
@@ -177,6 +182,7 @@ export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonVal
 
 export function truth(body: PythonBody, value: PythonValue): IrValueId {
   if (value.type === "bool") return value.id;
+  if (value.type === OBJECT) return truthOfObject(body, value);
   const { builder } = body;
   if (isInstanceValue(value)) return isNotNone(body, value);
   if (isOptionalValue(value)) {
