@@ -270,7 +270,8 @@ describe("what the analysis answers", () => {
     expect(mathIsDirect(program)).toBe(true);
   });
   it.each(Object.entries(HIDDEN))("Math may be replaced where %s, unspelled", (_name, [module, body]) => {
-    const use = "\nfunction use(v) { return v ? Math.trunc(1.5) : Math.trunc(2.5); }";
+    // `typeof Math` names the object without a member: (#9631) no store reaches a Math that only has its methods called.
+    const use = "\nfunction use(v) { return v && typeof Math ? Math.trunc(1.5) : Math.trunc(2.5); }";
     expect(mathIsDirect([module + use, body])).toBe(false);
     const harmless = [module + use, body].map((text) => text.replaceAll("'define'", "'x'")) as [string, string];
     expect(mathIsDirect(harmless)).toBe(!/__pro|proto/i.test(body));
