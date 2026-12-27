@@ -20,7 +20,7 @@ related: [9550, 9883, 9887]
 
 ## Problem
 
-A GPT with 10.65M parameters took about 1,070 ms per letter on the CPU, PyTorch 2.9.1 takes 53 ms on one core of the same
+A GPT with 10.65M parameters took about 1,070 ms per letter on the CPU, PyTorch 2.15 takes 53 ms on one core of the same
 container. Our kernels in C calculated one number at a time. The project lead wants the original source where possible: "C can
 be compiled to wasm".
 
@@ -54,7 +54,7 @@ Cloud container, 10.65M parameters, 200 letters of context, Node 25, two runs ea
 | PyTorch's C++ | 1,254 to 1,316 ms | 9,319 to 9,331 ms | 405 ms |
 | with XNNPACK's matrix product | 1,074 to 1,086 ms | 5,736 to 5,767 ms | 235 ms |
 | with PyTorch's random numbers | 560 to 579 ms | 5,143 ms | 230 ms |
-| PyTorch 2.9.1, 1 core / 4 cores | | 1,109 / 436 ms | 53 / 21 ms |
+| PyTorch 2.15, 1 core / 4 cores | | 1,109 / 436 ms | 53 / 21 ms |
 
 - Making the model with its 10.65M parameters takes 170 to 178 ms instead of 770 to 782 (PyTorch: 131 ms).
 - The program grows from 55 KB to 91 KB; layer norm is 13 KB of that, the random numbers 12 KB.
