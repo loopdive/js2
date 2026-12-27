@@ -13,13 +13,13 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { ownsProperty, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
-import { appendAt, createDataProperty, emptyArray } from "./dynamic-array-like.js";
+import { appendAt, createDataProperty, emptyArray, unlessAnsweredByRealm } from "./dynamic-array-like.js";
 import { indexKey } from "./dynamic-index-operations.js";
 import { INDEX, forEachArgument, indexLoop, writeSlot } from "./dynamic-index-loop.js";
 import type { ValueStep } from "./dynamic-iterator-protocol.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { toObjectOrThrow } from "./dynamic-object-constructors.js";
-import { ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { isOneOfKeys, ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, objectKinds, propertyKeyKinds, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -106,7 +106,10 @@ export function objectPropertyList(
     value,
     (kind) => kind === "undefined" || kind === "null",
     (r) => typeErrorAnswer(b, instr, TO_OBJECT, r),
-    (held) => list((store) => copyOwnEnumerable(b, instr, value, { keys: "js.object.own-names", held }, store)),
+    (held) => {
+      const listed = list((store) => copyOwnEnumerable(b, instr, value, { keys: "js.object.own-names", held }, store));
+      return name === "values" ? unlessAnsweredByRealm(b, "js.object.try-own-values", value, listed) : listed;
+    },
     result,
     CARRIER,
   );
@@ -207,22 +210,13 @@ function copyOwnEnumerable(
 function keyFilter(b: ObjectStaticBuilders, instr: IrInstr, excluded: readonly IrValueId[]) {
   const names = excluded.map(() => b.fresh());
   names.forEach((name) => b.kinds.learn(name, propertyKeyKinds(b.admitted)));
-  const isExcluded = (key: IrValueId): Arm =>
-    names.reduce<Arm>(
-      (rest, name) => (r) => {
-        const same = b.fresh();
-        return [
-          b.intrinsic(instr, "js.value.strict_eq", [key, name], same),
-          b.branch(same, (s) => [booleanConst(true, s)], rest, r, BOOLEAN),
-        ];
-      },
-      (r) => [booleanConst(false, r)],
-    );
   return {
     instrs: excluded.flatMap((value, position) => toPropertyKey(b, instr, value, names[position]!)),
     unlessExcluded: (key: IrValueId, step: IrInstr[]): IrInstr[] => {
       const skipped = b.fresh();
-      return names.length === 0 ? step : [...isExcluded(key)(skipped), statementIf(skipped, [], step)];
+      return names.length === 0
+        ? step
+        : [...isOneOfKeys(b, instr, key, names)(skipped), statementIf(skipped, [], step)];
     },
   };
 }

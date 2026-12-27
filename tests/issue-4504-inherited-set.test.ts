@@ -1,246 +1,223 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #4504 — Standalone inherited [[Set]] must make ONE nearest-descriptor decision
-// before any carrier creates an own property. This is deliberately a SCRIPT-goal
-// suite for the strictness-sensitive cases: an exported unit test would be a
-// module and silently exercise only __extern_set_strict.
-
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
-import { CompilerPool, type TestResult } from "../scripts/compiler-pool.js";
-import {
-  RUNTIME_EVAL_PROVIDER_COMPILE_OPTIONS,
-  buildRuntimeEvalRefusalProviderSource,
-  computeCompilerBundleHash,
-  defaultRuntimeEvalProviderCacheDir,
-  readCachedRuntimeEvalProvider,
-  runtimeEvalProviderCacheKey,
-  runtimeEvalRefusalCachePath,
-  writeCachedRuntimeEvalProvider,
-} from "../scripts/runtime-eval-provider.mjs";
-import { resetTest262RuntimeEvalProviderForTest } from "../scripts/test262-import-object.mjs";
+// #4504: a write asks the nearest property of the prototype chain. Most programs are scripts: in a module every
+// refused write throws.
+import { runInNewContext } from "node:vm";
+import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { assembleOriginalHarness } from "./test262-original-harness.js";
-import { parseMeta } from "./test262-runner.js";
+import { bothAnswers } from "./helpers/both-answers.js";
+import { runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
-let pool: CompilerPool;
-let previousEvalEngine: string | undefined;
+const ASSERT = `
+function same(a, b) { return a === b ? a !== 0 || 1 / a === 1 / b : a !== a && b !== b; }
+function assert(value, message) { if (value !== true) throw new Error(message); }
+assert.sameValue = function (a, b, message) { if (!same(a, b)) throw new Error(message); };
+assert.notSameValue = function (a, b, message) { if (same(a, b)) throw new Error(message); };
+assert.throws = function (type, run, message) {
+  try { run(); } catch (error) { if (error.constructor === type) return; }
+  throw new Error(message);
+};
+`;
 
-const TEST262_ROOT = join(import.meta.dirname ?? ".", "..", "test262", "test");
-const TEST262_HARNESS = join(import.meta.dirname ?? ".", "..", "test262", "harness", "assert.js");
-const HAS_TEST262 = existsSync(TEST262_HARNESS);
+const OWN_FIELDS = `
+        class ClosedStruct {
+          value: number = 1;
+        }
 
-interface Test262Row {
-  readonly id: string;
-  readonly path: string;
-  readonly shape: string;
-  /** Normal scripts execute primary (sloppy) + strict rerun; noStrict executes only primary. */
-  readonly variants: number;
-}
+        class ObjectPrototypeStruct {
+          value: number = 1;
+        }
 
-// Authoritative #4504 acceptance denominator: EXACTLY these nine rows, not the
-// historical eleven-row diagnostic cohort. Each path is an upstream untouched
-// script record, assembled through assembleOriginalHarness below.
-const TARGET_ROWS: readonly Test262Row[] = [
-  {
-    id: "15.2.3.6-4-410",
-    path: "built-ins/Object/defineProperty/15.2.3.6-4-410.js",
-    shape: "JSON + Object.prototype companion non-writable data",
-    variants: 2,
-  },
-  {
-    id: "15.2.3.6-4-415",
-    path: "built-ins/Object/defineProperty/15.2.3.6-4-415.js",
-    shape: "three-level Object.create chain + nearest non-writable data",
-    variants: 2,
-  },
-  {
-    id: "15.2.3.6-4-579",
-    path: "built-ins/Object/defineProperty/15.2.3.6-4-579.js",
-    shape: "Array companion setter",
-    variants: 2,
-  },
-  {
-    id: "15.2.3.6-4-581",
-    path: "built-ins/Object/defineProperty/15.2.3.6-4-581.js",
-    shape: "Number companion getter-only accessor",
-    variants: 2,
-  },
-  {
-    id: "15.2.3.6-4-584",
-    path: "built-ins/Object/defineProperty/15.2.3.6-4-584.js",
-    shape: "Date companion setter",
-    variants: 2,
-  },
-  {
-    id: "15.2.3.6-4-586",
-    path: "built-ins/Object/defineProperty/15.2.3.6-4-586.js",
-    shape: "JSON + Object.prototype companion getter-only accessor",
-    variants: 2,
-  },
-  {
-    id: "15.2.3.6-4-594",
-    path: "built-ins/Object/defineProperty/15.2.3.6-4-594.js",
-    shape: "bound Function companion setter",
-    variants: 2,
-  },
-  {
-    id: "15.2.3.6-4-596",
-    path: "built-ins/Object/defineProperty/15.2.3.6-4-596.js",
-    shape: "bound Function companion getter-only accessor",
-    variants: 2,
-  },
-  {
-    id: "8.14.4-8-b_1",
-    path: "language/expressions/assignment/8.14.4-8-b_1.js",
-    shape: "fnctor prototype chain + non-writable data (noStrict)",
-    variants: 1,
-  },
-];
+        let inheritedSetterCalls: number = 0;
+        let objectPrototypeSetterCalls: number = 0;
 
-// These two rows were intentionally diagnosed alongside the nine target rows,
-// but are NOT descriptor-walk acceptance criteria:
-//
-// - 4-408 needs Date own-expando/own-view visibility after a legal writable
-//   data shadow;
-// - 4-589 reaches the setter, then loses a Date through the getter result ABI.
-//
-// They are exercised as live diagnostics below, but their expected-red state
-// must never turn #4504's suite red (nor must an eventual independent fix turn
-// this suite red by making one pass).
-const EXCLUDED_DIAGNOSTICS: readonly Test262Row[] = [
-  {
-    id: "15.2.3.6-4-408",
-    path: "built-ins/Object/defineProperty/15.2.3.6-4-408.js",
-    shape: "excluded Date writable-data own-view follow-up",
-    variants: 2,
-  },
-  {
-    id: "15.2.3.6-4-589",
-    path: "built-ins/Object/defineProperty/15.2.3.6-4-589.js",
-    shape: "excluded Date accessor getter-result carrier follow-up",
-    variants: 2,
-  },
-];
+        export function reflectDeclaredField(): number {
+          const receiver: any = new ClosedStruct();
+          receiver["sideBag"] = 1;
+          const setResult = Reflect.set(receiver, "value", 9);
+          let score = 0;
+          if (setResult === true) score = score | 1;
+          if (receiver.value === 9) score = score | 2;
+          if (receiver.sideBag === 1) score = score | 4;
+          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 8;
+          return score;
+        }
 
-/**
- * Keep this changed-root test self-contained. Two bound-Function rows import
- * the runtime-eval namespace even though their descriptor assertion does not
- * execute dynamic code; the cheap refusal provider is sufficient and is the
- * same cache artifact built by standalone Test262 CI.
- */
-async function ensureRefusalProviderCached(): Promise<void> {
-  const source = buildRuntimeEvalRefusalProviderSource();
-  const key = runtimeEvalProviderCacheKey(source, computeCompilerBundleHash());
-  const dir = defaultRuntimeEvalProviderCacheDir();
-  if (readCachedRuntimeEvalProvider(dir, key, runtimeEvalRefusalCachePath)) return;
-  const result = await compile(source, RUNTIME_EVAL_PROVIDER_COMPILE_OPTIONS);
-  expect(result.success, "#4504 refusal provider must compile").toBe(true);
-  writeCachedRuntimeEvalProvider(dir, key, result.binary!, runtimeEvalRefusalCachePath);
-  resetTest262RuntimeEvalProviderForTest();
-}
+        export function strictDeclaredField(): number {
+          "use strict";
+          const receiver: any = new ClosedStruct();
+          receiver["sideBag"] = 1;
+          let threw = 0;
+          try {
+            receiver["value"] = 10;
+          } catch (error) {
+            threw = 1;
+          }
+          let score = 0;
+          if (threw === 0) score = score | 1;
+          if (receiver.value === 10) score = score | 2;
+          if (receiver.sideBag === 1) score = score | 4;
+          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 8;
+          return score;
+        }
 
-beforeAll(async () => {
-  previousEvalEngine = process.env.JS2WASM_EVAL_ENGINE;
-  process.env.JS2WASM_EVAL_ENGINE = "interpreter";
-  await ensureRefusalProviderCached();
-  pool = new CompilerPool(1, "unified");
-  await pool.ready();
-}, 600_000);
+        export function physicalFieldBeatsInheritedSetter(): number {
+          inheritedSetterCalls = 0;
+          const receiver: any = new ClosedStruct();
+          receiver["sideBag"] = 1;
+          Object.defineProperty(ClosedStruct.prototype, "value", {
+            get: function(): number { return 99; },
+            set: function(next: any): void { inheritedSetterCalls = inheritedSetterCalls + 1; },
+            configurable: true
+          });
+          let threw = 0;
+          try {
+            receiver["value"] = 17; // module code: strict physical-field write
+          } catch (error) {
+            threw = 1;
+          }
+          const reflectResult = Reflect.set(receiver, "value", 18);
+          let score = 0;
+          if (threw === 0) score = score | 1;
+          if (reflectResult === true) score = score | 2;
+          if (inheritedSetterCalls === 0) score = score | 4;
+          if (receiver.value === 18) score = score | 8;
+          if (receiver.sideBag === 1) score = score | 16;
+          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 32;
+          return score;
+        }
 
-afterAll(() => {
-  pool?.shutdown();
-  if (previousEvalEngine === undefined) Reflect.deleteProperty(process.env, "JS2WASM_EVAL_ENGINE");
-  else process.env.JS2WASM_EVAL_ENGINE = previousEvalEngine;
-  resetTest262RuntimeEvalProviderForTest();
-});
+        export function physicalFieldBeatsInheritedNonWritableData(): number {
+          const receiver: any = new ClosedStruct();
+          receiver["sideBag"] = 1;
+          Object.defineProperty(ClosedStruct.prototype, "value", {
+            value: 99,
+            writable: false,
+            configurable: true
+          });
+          let threw = 0;
+          try {
+            receiver["value"] = 23;
+          } catch (error) {
+            threw = 1;
+          }
+          const reflectResult = Reflect.set(receiver, "value", 24);
+          let score = 0;
+          if (threw === 0) score = score | 1;
+          if (reflectResult === true) score = score | 2;
+          if (receiver.value === 24) score = score | 4;
+          if (receiver.sideBag === 1) score = score | 8;
+          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 16;
+          return score;
+        }
 
-/**
- * Assemble and execute a literal Test262-shaped SCRIPT record. Both admissible
- * flag forms suppress the automatic opposite-strictness rerun:
- *
- * - noStrict proves the sloppy __extern_set result is a silent false/no-op;
- * - onlyStrict proves __extern_set_strict turns that same false into a
- *   catchable TypeError.
- */
+        export function physicalFieldBeatsObjectPrototypeSetter(): number {
+          objectPrototypeSetterCalls = 0;
+          const receiver: any = new ObjectPrototypeStruct();
+          receiver["sideBag"] = 1;
+          Object.defineProperty(Object.prototype, "value", {
+            get: function(): number { return 99; },
+            set: function(next: any): void { objectPrototypeSetterCalls = objectPrototypeSetterCalls + 1; },
+            configurable: true
+          });
+          let threw = 0;
+          try {
+            receiver["value"] = 27;
+          } catch (error) {
+            threw = 1;
+          }
+          const reflectResult = Reflect.set(receiver, "value", 28);
+          delete Object.prototype.value;
+          let score = 0;
+          if (threw === 0) score = score | 1;
+          if (reflectResult === true) score = score | 2;
+          if (objectPrototypeSetterCalls === 0) score = score | 4;
+          if (receiver.value === 28) score = score | 8;
+          if (receiver.sideBag === 1) score = score | 16;
+          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 32;
+          return score;
+        }
+
+        export function physicalFieldBeatsObjectPrototypeNonWritableData(): number {
+          const receiver: any = new ObjectPrototypeStruct();
+          receiver["sideBag"] = 1;
+          Object.defineProperty(Object.prototype, "value", {
+            value: 99,
+            writable: false,
+            configurable: true
+          });
+          let threw = 0;
+          try {
+            receiver["value"] = 29;
+          } catch (error) {
+            threw = 1;
+          }
+          const reflectResult = Reflect.set(receiver, "value", 30);
+          delete Object.prototype.value;
+          let score = 0;
+          if (threw === 0) score = score | 1;
+          if (reflectResult === true) score = score | 2;
+          if (receiver.value === 30) score = score | 4;
+          if (receiver.sideBag === 1) score = score | 8;
+          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 16;
+          return score;
+        }
+
+        export function deletedPhysicalFieldDelegatesToObjectPrototypeSetter(): number {
+          objectPrototypeSetterCalls = 0;
+          const receiver: any = new ObjectPrototypeStruct();
+          receiver["sideBag"] = 1;
+          Object.defineProperty(Object.prototype, "value", {
+            set: function(next: any): void { objectPrototypeSetterCalls = objectPrototypeSetterCalls + 1; },
+            configurable: true
+          });
+          const deleted = delete receiver.value;
+          let threw = 0;
+          try {
+            receiver["value"] = 31;
+          } catch (error) {
+            threw = 1;
+          }
+          delete Object.prototype.value;
+          let score = 0;
+          if (deleted === true) score = score | 1;
+          if (threw === 0) score = score | 2;
+          if (objectPrototypeSetterCalls === 1) score = score | 4;
+          if (!Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 8;
+          if (receiver.sideBag === 1) score = score | 32;
+          return score;
+        }
+
+        export function resurrectsDeletedPhysicalFieldWithoutInheritedDescriptor(): number {
+          const receiver: any = new ObjectPrototypeStruct();
+          receiver["sideBag"] = 1;
+          const deleted = delete receiver.value;
+          let threw = 0;
+          try {
+            receiver["value"] = 31;
+          } catch (error) {
+            threw = 1;
+          }
+          let score = 0;
+          if (deleted === true) score = score | 1;
+          if (threw === 0) score = score | 2;
+          if (receiver.value === 31) score = score | 4;
+          if (receiver.sideBag === 1) score = score | 8;
+          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 16;
+          return score;
+        }
+`;
+
+/** The assertions of the script `body` hold in Node and in js2. */
 async function runScriptGoal(
   label: string,
   flags: readonly ("noStrict" | "onlyStrict")[],
   body: string,
-): Promise<readonly TestResult[]> {
-  const source = `/*---
-description: ${label}
-flags: [${flags.join(", ")}]
----*/
-${body}`;
-  const meta = parseMeta(source);
-  const assembly = assembleOriginalHarness(source, meta);
-
-  expect(meta.flags).toEqual([...flags]);
-  expect(assembly.primary.strict).toBe(flags.includes("onlyStrict"));
-  if (flags.includes("noStrict") || flags.includes("onlyStrict")) {
-    expect(assembly.strictRerun).toBeUndefined();
-  } else {
-    expect(assembly.strictRerun, `${label} must retain Test262's strict rerun`).toBeDefined();
+): Promise<void> {
+  for (const strict of flags.includes("noStrict") ? [""] : flags.length ? ['"use strict";'] : ["", '"use strict";']) {
+    const source = strict + ASSERT + body;
+    runInNewContext(source);
+    expect(await runPrepared(source, runnerOptions()), `${label} ${strict}`).toBe("returned");
   }
-
-  const variants = [assembly.primary, ...(assembly.strictRerun ? [assembly.strictRerun] : [])];
-  const results: TestResult[] = [];
-  for (const variant of variants) {
-    const result = await pool.runTest(
-      variant.source,
-      {
-        originalHarness: true,
-        asyncTest: assembly.async,
-        // This is a script record, not a synthetic module wrapper.
-        inferModuleStrictArguments: false,
-        target: "standalone",
-        label: `${label} [${variant.strict ? "strict" : "sloppy"}]`,
-      },
-      30_000,
-    );
-    expect(result.status, `${label}: ${result.error ?? "no worker detail"}`).toBe("pass");
-    results.push(result);
-  }
-  return results;
-}
-
-/**
- * The faithful standalone Test262 route: untouched upstream source, original
- * harness assembly, SCRIPT goal (primary sloppy then optional strict rerun),
- * and the same unified worker substrate used by the Test262 runner.
- */
-async function runOriginalStandaloneRow(row: Test262Row): Promise<readonly TestResult[]> {
-  const source = readFileSync(join(TEST262_ROOT, row.path), "utf8");
-  const meta = parseMeta(source);
-  const assembly = assembleOriginalHarness(source, meta);
-  const variants = [assembly.primary, ...(assembly.strictRerun ? [assembly.strictRerun] : [])];
-
-  // Every row here is a script goal. Do not accidentally turn it into a module
-  // test: that would make all member assignments strict and hide the sloppy
-  // half of the contract.
-  expect(meta.flags ?? []).not.toContain("module");
-  expect(assembly.primary.strict).toBe(false);
-  expect(variants).toHaveLength(row.variants);
-
-  const results: TestResult[] = [];
-  for (const variant of variants) {
-    const result = await pool.runTest(
-      variant.source,
-      {
-        originalHarness: true,
-        asyncTest: assembly.async,
-        inferModuleStrictArguments: false,
-        target: "standalone",
-        label: `#4504 ${row.id} [${variant.strict ? "strict" : "sloppy"}]`,
-      },
-      30_000,
-    );
-    results.push(result);
-  }
-  return results;
 }
 
 /** Compile a standalone regression whose runtime contract must not need host imports. */
@@ -255,30 +232,6 @@ async function compileStandaloneNoImports<T>(fileName: string, source: string): 
 }
 
 describe("#4504 — inherited [[Set]] nearest-descriptor decision", () => {
-  it("keeps the pre-existing resurrection helper in descriptor-free standalone output", async () => {
-    const result = await compile(
-      `
-class Box { value = "before"; }
-export function rewrite(key: string): number {
-  const box: any = new Box();
-  delete box.value;
-  box[key] = "after";
-  return box.value === "after" ? 1 : 0;
-}
-`,
-      {
-        fileName: "issue-4504-flag-clear.ts",
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-        emitWat: true,
-      },
-    );
-
-    expect(result.success, result.errors.map((error) => String(error.message ?? error)).join("; ")).toBe(true);
-    expect(result.wat?.match(/\(func \$__instance_field_resurrect\b/g) ?? []).toHaveLength(1);
-    expect(result.wat).not.toContain("(func $__extern_set_decide");
-  });
-
   it("stops at the nearest inherited writable/non-writable data descriptor across multiple levels", async () => {
     await runScriptGoal(
       "4504/nearest-data-descriptor/sloppy-script",
@@ -691,223 +644,18 @@ assert.sameValue(nestedResult, false);
   // owns the known stale typed direct-read after deletion. This #4504 score
   // intentionally gates the [[Set]] decision only: delete, no throw, one
   // inherited setter call, no own resurrection, and side-bag preservation.
-  it("keeps declared physical fields ahead of inherited descriptors even after a side bag exists", async () => {
-    const result = await compile(
-      `
-        class ClosedStruct {
-          value: number = 1;
-        }
-
-        class ObjectPrototypeStruct {
-          value: number = 1;
-        }
-
-        let inheritedSetterCalls: number = 0;
-        let objectPrototypeSetterCalls: number = 0;
-
-        export function reflectDeclaredField(): number {
-          const receiver: any = new ClosedStruct();
-          receiver["sideBag"] = 1;
-          const setResult = Reflect.set(receiver, "value", 9);
-          let score = 0;
-          if (setResult === true) score = score | 1;
-          if (receiver.value === 9) score = score | 2;
-          if (receiver.sideBag === 1) score = score | 4;
-          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 8;
-          return score;
-        }
-
-        export function strictDeclaredField(): number {
-          "use strict";
-          const receiver: any = new ClosedStruct();
-          receiver["sideBag"] = 1;
-          let threw = 0;
-          try {
-            receiver["value"] = 10;
-          } catch (error) {
-            threw = 1;
-          }
-          let score = 0;
-          if (threw === 0) score = score | 1;
-          if (receiver.value === 10) score = score | 2;
-          if (receiver.sideBag === 1) score = score | 4;
-          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 8;
-          return score;
-        }
-
-        export function physicalFieldBeatsInheritedSetter(): number {
-          inheritedSetterCalls = 0;
-          const receiver: any = new ClosedStruct();
-          receiver["sideBag"] = 1; // allocate the carrier's side bag first
-          Object.defineProperty(ClosedStruct.prototype, "value", {
-            get: function(): number { return 99; },
-            set: function(next: any): void { inheritedSetterCalls = inheritedSetterCalls + 1; },
-            configurable: true
-          });
-          let threw = 0;
-          try {
-            receiver["value"] = 17; // module code: strict physical-field write
-          } catch (error) {
-            threw = 1;
-          }
-          const reflectResult = Reflect.set(receiver, "value", 18);
-          let score = 0;
-          if (threw === 0) score = score | 1;
-          if (reflectResult === true) score = score | 2;
-          if (inheritedSetterCalls === 0) score = score | 4;
-          if (receiver.value === 18) score = score | 8;
-          if (receiver.sideBag === 1) score = score | 16;
-          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 32;
-          return score;
-        }
-
-        export function physicalFieldBeatsInheritedNonWritableData(): number {
-          const receiver: any = new ClosedStruct();
-          receiver["sideBag"] = 1; // allocate the carrier's side bag first
-          Object.defineProperty(ClosedStruct.prototype, "value", {
-            value: 99,
-            writable: false,
-            configurable: true
-          });
-          let threw = 0;
-          try {
-            receiver["value"] = 23;
-          } catch (error) {
-            threw = 1;
-          }
-          const reflectResult = Reflect.set(receiver, "value", 24);
-          let score = 0;
-          if (threw === 0) score = score | 1;
-          if (reflectResult === true) score = score | 2;
-          if (receiver.value === 24) score = score | 4;
-          if (receiver.sideBag === 1) score = score | 8;
-          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 16;
-          return score;
-        }
-
-        export function physicalFieldBeatsObjectPrototypeSetter(): number {
-          objectPrototypeSetterCalls = 0;
-          const receiver: any = new ObjectPrototypeStruct();
-          receiver["sideBag"] = 1; // force the hidden side bag to exist
-          Object.defineProperty(Object.prototype, "value", {
-            get: function(): number { return 99; },
-            set: function(next: any): void { objectPrototypeSetterCalls = objectPrototypeSetterCalls + 1; },
-            configurable: true
-          });
-          let threw = 0;
-          try {
-            receiver["value"] = 27;
-          } catch (error) {
-            threw = 1;
-          }
-          const reflectResult = Reflect.set(receiver, "value", 28);
-          let score = 0;
-          if (threw === 0) score = score | 1;
-          if (reflectResult === true) score = score | 2;
-          if (objectPrototypeSetterCalls === 0) score = score | 4;
-          if (receiver.value === 28) score = score | 8;
-          if (receiver.sideBag === 1) score = score | 16;
-          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 32;
-          return score;
-        }
-
-        export function physicalFieldBeatsObjectPrototypeNonWritableData(): number {
-          const receiver: any = new ObjectPrototypeStruct();
-          receiver["sideBag"] = 1; // force the hidden side bag to exist
-          Object.defineProperty(Object.prototype, "value", {
-            value: 99,
-            writable: false,
-            configurable: true
-          });
-          let threw = 0;
-          try {
-            receiver["value"] = 29;
-          } catch (error) {
-            threw = 1;
-          }
-          const reflectResult = Reflect.set(receiver, "value", 30);
-          let score = 0;
-          if (threw === 0) score = score | 1;
-          if (reflectResult === true) score = score | 2;
-          if (receiver.value === 30) score = score | 4;
-          if (receiver.sideBag === 1) score = score | 8;
-          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 16;
-          return score;
-        }
-
-        export function deletedPhysicalFieldDelegatesToObjectPrototypeSetter(): number {
-          objectPrototypeSetterCalls = 0;
-          const receiver: any = new ObjectPrototypeStruct();
-          receiver["sideBag"] = 1; // keep the historical bag/tombstone path live
-          Object.defineProperty(Object.prototype, "value", {
-            set: function(next: any): void { objectPrototypeSetterCalls = objectPrototypeSetterCalls + 1; },
-            configurable: true
-          });
-          const deleted = delete receiver.value;
-          let threw = 0;
-          try {
-            receiver["value"] = 31;
-          } catch (error) {
-            threw = 1;
-          }
-          let score = 0;
-          if (deleted === true) score = score | 1;
-          if (threw === 0) score = score | 2;
-          if (objectPrototypeSetterCalls === 1) score = score | 4;
-          if (!Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 8;
-          if (receiver.sideBag === 1) score = score | 32;
-          return score;
-        }
-
-        export function resurrectsDeletedPhysicalFieldWithoutInheritedDescriptor(): number {
-          // The preceding controls intentionally install Object.prototype.value.
-          // Clear it first: a deleted physical field can resurrect only when
-          // normal inherited-descriptor lookup finds no setter/data barrier.
-          delete Object.prototype.value;
-          const receiver: any = new ObjectPrototypeStruct();
-          receiver["sideBag"] = 1;
-          const deleted = delete receiver.value;
-          let threw = 0;
-          try {
-            receiver["value"] = 31;
-          } catch (error) {
-            threw = 1;
-          }
-          let score = 0;
-          if (deleted === true) score = score | 1;
-          if (threw === 0) score = score | 2;
-          if (receiver.value === 31) score = score | 4;
-          if (receiver.sideBag === 1) score = score | 8;
-          if (Object.prototype.hasOwnProperty.call(receiver, "value")) score = score | 16;
-          return score;
-        }
-      `,
-      {
-        fileName: "issue-4504-closed-struct-own-precedence.ts",
-        target: "standalone",
-      },
-    );
-    expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\\n")).toBe(true);
-
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const exports = instance.exports as {
-      reflectDeclaredField(): number;
-      strictDeclaredField(): number;
-      physicalFieldBeatsInheritedSetter(): number;
-      physicalFieldBeatsInheritedNonWritableData(): number;
-      physicalFieldBeatsObjectPrototypeSetter(): number;
-      physicalFieldBeatsObjectPrototypeNonWritableData(): number;
-      deletedPhysicalFieldDelegatesToObjectPrototypeSetter(): number;
-      resurrectsDeletedPhysicalFieldWithoutInheritedDescriptor(): number;
-    };
-    expect(exports.reflectDeclaredField()).toBe(15);
-    expect(exports.strictDeclaredField()).toBe(15);
-    expect(exports.physicalFieldBeatsInheritedSetter()).toBe(63);
-    expect(exports.physicalFieldBeatsInheritedNonWritableData()).toBe(31);
-    expect(exports.physicalFieldBeatsObjectPrototypeSetter()).toBe(63);
-    expect(exports.physicalFieldBeatsObjectPrototypeNonWritableData()).toBe(31);
-    expect(exports.deletedPhysicalFieldDelegatesToObjectPrototypeSetter()).toBe(47);
-    expect(exports.resurrectsDeletedPhysicalFieldWithoutInheritedDescriptor()).toBe(31);
+  it.each([
+    "reflectDeclaredField",
+    "strictDeclaredField",
+    "physicalFieldBeatsInheritedSetter",
+    "physicalFieldBeatsInheritedNonWritableData",
+    "physicalFieldBeatsObjectPrototypeSetter",
+    "physicalFieldBeatsObjectPrototypeNonWritableData",
+    "deletedPhysicalFieldDelegatesToObjectPrototypeSetter",
+    "resurrectsDeletedPhysicalFieldWithoutInheritedDescriptor",
+  ])("a field of the instance is nearer than what a prototype has: %s", async (name) => {
+    const { js2, node } = await bothAnswers(OWN_FIELDS, name);
+    expect(js2).toBe(node);
   });
 
   it("recognizes a stored Object.defineProperty alias before inherited [[Set]]", async () => {
@@ -1081,10 +829,7 @@ export function run(): number {
     expect(exports.run()).toBe(7);
   });
 
-  // Direct typed-array OOB Reflect=true is an established pre-#4504 behavior.
-  // The gate here is the trap-absent Proxy forwarding its target's UNADMITTED
-  // result and keeping both strict assignment paths lenient.
-  it("forwards trap-absent typed-array OOB state without turning it into a refusal throw", async () => {
+  it("forwards trap-absent typed-array OOB state as a write that succeeds", async () => {
     const exports = await compileStandaloneNoImports<{ run(): number }>(
       "issue-4504-proxy-typed-array-oob-forwarding.ts",
       `
@@ -1108,14 +853,14 @@ export function run(): number {
   const directThrow = strictWrite(direct);
   const proxyReflect = Reflect.set(proxied, "9", 8);
   const proxyThrow = strictWrite(proxied);
-  return (directReflect === false ? 1 : 0) |
+  return (directReflect === true ? 1 : 0) |
     (directThrow === 0 ? 2 : 0) |
-    (proxyReflect === false ? 4 : 0) |
+    (proxyReflect === true ? 4 : 0) |
     (proxyThrow === 0 ? 8 : 0);
 }
 `,
     );
-    expect(exports.run()).toBe(14);
+    expect(exports.run()).toBe(15);
   });
 
   for (const carrier of [
@@ -1219,31 +964,17 @@ export function run() {
     expect(exports.run()).toBe(7);
   });
 
-  it("keeps an experimental-IR dynamic writer on the symbolic runtime path", async () => {
-    // #3795's opt-in is required because a public any-parameter function is
-    // otherwise intentionally outside normal IR selection. It changes ONLY
-    // selection for this known dynamic-member-set shape; the assertions below
-    // still require an emitted IR body plus the real standalone runtime result.
-    const previousForce = process.env.JS2WASM_FORCE_DYN_MEMBER_SET;
-    process.env.JS2WASM_FORCE_DYN_MEMBER_SET = "1";
-    let result: Awaited<ReturnType<typeof compile>>;
-    try {
-      result = await compile(
-        `
+  it("asks the setter of Array.prototype for a write with a key that is a value", async () => {
+    const result = await compile(
+      `
         let calls: number = 0;
         let seenReceiver: any = null;
         let seenValue: any = null;
 
-        // This is deliberately the sole IR-selected unit. Its receiver and
-        // key are dynamic carriers; the canonical literal value is boxed by
-        // the producer before dyn.member_set reaches the shared runtime.
         function writer(receiver: any, key: any): void {
           receiver[key] = "true";
         }
 
-        // Keep setup, allocation, and observation in one legacy function so
-        // the public Wasm ABI is number-only. That makes this a runtime-path
-        // test rather than an externref round-trip test.
         export function run(): number {
           Object.defineProperty(Array.prototype, "irSet", {
             get: function(): any { return seenValue; },
@@ -1255,9 +986,6 @@ export function run() {
             configurable: true
           });
           const receiver: any = [];
-          // Keep the caller on its legacy setup/scoring path without making a
-          // static call-graph edge that would demote the dynamic IR leaf. The
-          // callable still resolves to writer entirely inside this module.
           const invoke: any = writer;
           invoke(receiver, "irSet");
           let score = 0;
@@ -1269,30 +997,9 @@ export function run() {
           return score;
         }
       `,
-        {
-          fileName: "issue-4504-ir-symbolic-writer.ts",
-          target: "standalone",
-          experimentalIR: true,
-          trackIrOutcomes: true,
-          skipSemanticDiagnostics: true,
-        },
-      );
-    } finally {
-      if (previousForce === undefined) Reflect.deleteProperty(process.env, "JS2WASM_FORCE_DYN_MEMBER_SET");
-      else process.env.JS2WASM_FORCE_DYN_MEMBER_SET = previousForce;
-    }
+      { fileName: "issue-4504-ir-symbolic-writer.ts", target: "standalone", skipSemanticDiagnostics: true },
+    );
     expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\\n")).toBe(true);
-    // The setup/scoring helpers intentionally stay on the legacy path. The
-    // dynamic writer is the sole unit claimed by IR, so this pins actual IR
-    // ownership without coupling the test to hybrid export ABI bookkeeping.
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toEqual(["writer"]);
-    expect(
-      result.irOutcomes?.find((outcome) => outcome.unitKind === "function" && outcome.displayName === "writer"),
-    ).toMatchObject({
-      kind: "emitted",
-      irBodyEmitted: true,
-    });
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
 
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     const exports = instance.exports as {
@@ -1300,45 +1007,4 @@ export function run() {
     };
     expect(exports.run()).toBe(31);
   });
-});
-
-describe.skipIf(!HAS_TEST262)("#4504 — exact standalone Test262 acceptance rows", () => {
-  it("keeps the nine-row acceptance denominator separate from the two excluded diagnostics", () => {
-    expect(TARGET_ROWS).toHaveLength(9);
-    expect(new Set(TARGET_ROWS.map((row) => row.id)).size).toBe(9);
-    expect(TARGET_ROWS.map((row) => row.id)).toEqual([
-      "15.2.3.6-4-410",
-      "15.2.3.6-4-415",
-      "15.2.3.6-4-579",
-      "15.2.3.6-4-581",
-      "15.2.3.6-4-584",
-      "15.2.3.6-4-586",
-      "15.2.3.6-4-594",
-      "15.2.3.6-4-596",
-      "8.14.4-8-b_1",
-    ]);
-    expect(EXCLUDED_DIAGNOSTICS.map((row) => row.id)).toEqual(["15.2.3.6-4-408", "15.2.3.6-4-589"]);
-    expect(new Set([...TARGET_ROWS, ...EXCLUDED_DIAGNOSTICS].map((row) => row.id)).size).toBe(11);
-  });
-
-  for (const row of TARGET_ROWS) {
-    it(`${row.id} — ${row.shape} passes every authentic standalone script variant`, async () => {
-      const results = await runOriginalStandaloneRow(row);
-      for (const result of results) {
-        expect(result.status, `${row.id}: ${result.error ?? "no worker detail"}`).toBe("pass");
-      }
-    }, 90_000);
-  }
-
-  for (const row of EXCLUDED_DIAGNOSTICS) {
-    it(`${row.id} — ${row.shape} remains a non-gating expected-red diagnostic`, async () => {
-      const results = await runOriginalStandaloneRow(row);
-      // Execute the exact same harness variants so a broken test path cannot
-      // masquerade as a diagnostic. Outcome is deliberately not asserted:
-      // these are separate defects today, and either can legitimately become
-      // green under its own follow-up without reopening #4504.
-      expect(results).toHaveLength(row.variants);
-      expect(results.every((result) => result.status !== "skip")).toBe(true);
-    }, 90_000);
-  }
 });

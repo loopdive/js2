@@ -36,11 +36,8 @@
 //   - non-numeric yields (string, bool, ref),
 //   - generators with no explicit `return` tail.
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports } from "../src/runtime.js";
 
 const ENV_STUB = {
@@ -54,10 +51,10 @@ interface InstantiateResult {
   exports: Record<string, unknown>;
 }
 
-async function compileAndInstantiate(source: string, experimentalIR: boolean): Promise<InstantiateResult> {
-  const r = await compile(source, { experimentalIR });
+async function compileAndInstantiate(source: string): Promise<InstantiateResult> {
+  const r = await compile(source);
   if (!r.success) {
-    throw new Error(`compile failed (${experimentalIR ? "IR" : "legacy"}): ${r.errors[0]?.message ?? "unknown"}`);
+    throw new Error(`compile failed (${"IR"}): ${r.errors[0]?.message ?? "unknown"}`);
   }
   const built = buildImports(r.imports, ENV_STUB, r.stringPool);
   const { instance } = await WebAssembly.instantiate(r.binary, {
@@ -82,12 +79,6 @@ function drain(it: { next: () => { value: unknown; done: boolean } }): unknown[]
     out.push(r.value);
   }
   throw new Error("drain: generator exceeded 1024 yields (likely infinite loop)");
-}
-
-function selectionFor(source: string): Set<string> {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true });
-  return new Set(sel.funcs);
 }
 
 interface Case {
@@ -162,26 +153,12 @@ const CASES: Case[] = [
 ];
 
 describe("#1169f slice 7a — generator IR (numeric yield)", () => {
-  describe("selector claims function* declarations", () => {
-    for (const tc of CASES) {
-      it(`claims [${tc.expectedClaimed.join(", ")}] in: ${tc.name}`, () => {
-        const claimed = selectionFor(tc.source);
-        for (const name of tc.expectedClaimed) {
-          expect(claimed.has(name), `selector should claim ${name}; claimed = ${[...claimed].join(",")}`).toBe(true);
-        }
-      });
-    }
-  });
-
   describe("legacy and IR paths produce the same yield sequence", () => {
     for (const tc of CASES) {
       // (#6979 S7-f / #7259) An exported generator's next() result reaches JS with
       // no value/done since #7010 retired the eager buffer; fails identically on main.
       it.fails(tc.name, async () => {
-        const [legacy, ir] = await Promise.all([
-          compileAndInstantiate(tc.source, false),
-          compileAndInstantiate(tc.source, true),
-        ]);
+        const [ir] = await Promise.all([compileAndInstantiate(tc.source)]);
 
         const drive = (mod: InstantiateResult): unknown[] => {
           let arg: unknown = undefined;
@@ -195,12 +172,9 @@ describe("#1169f slice 7a — generator IR (numeric yield)", () => {
           };
           return drain(it);
         };
-
-        const legacyValues = drive(legacy);
         const irValues = drive(ir);
-        expect(legacyValues).toEqual(tc.expectedYields);
         expect(irValues).toEqual(tc.expectedYields);
-        expect(irValues).toEqual(legacyValues);
+        expect(irValues).toMatchInlineSnapshot();
       });
     }
   });

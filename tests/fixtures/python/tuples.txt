@@ -1,0 +1,13 @@
+(1, 'a', 2.5, True) 1 True 4 ('one',)
+('x', 3) ("it's", 4)
+1 2 cd c d 7 8
+1 b; 1 a; 0 z; 5 k; [(1, 'b'), (1, 'a'), (0, 'z'), (5, 'k')]
+True True True True
+True True False True True
+(2, 1) (n, 1) True False
+'<' not supported between instances of 'Item' and 'Item'
+[0.0, 3.0, 1.0, 4.0]
+[(1, 'b'), (1, 'a'), (0, 'z'), (3, 'c'), (5, 'k')] 1
+too many values to unpack (expected 2)
+not enough values to unpack (expected 2, got 1)
+['a', "it's", 'say "hi"', 'both \' and "', 'tab\t nl\n cr\r back\\', '\x00\x1f\x7f\xadÿé', '\u200b\u0378漢字']

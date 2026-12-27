@@ -4,7 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { forEachBodyInstruction } from "../src/ir/core/node-questions.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { irVal, verifyIrFunction, type IrFunction, type IrInstr } from "../src/ir/index.js";
+import { irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
 import { splitNumbers } from "../src/ir/passes/split-numbers.js";
 import { laneOptions } from "./helpers/backend-parity.js";

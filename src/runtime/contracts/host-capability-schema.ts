@@ -133,8 +133,6 @@ export type RuntimeHostCapabilityGlobalModule = (typeof RUNTIME_HOST_CAPABILITY_
 
 export const RUNTIME_HOST_CAPABILITY_KINDS = Object.freeze(["export", "func", "func-family", "global"] as const);
 
-export type RuntimeHostCapabilityKind = (typeof RUNTIME_HOST_CAPABILITY_KINDS)[number];
-
 /**
  * (#3526 F2-S2) How a global capability's import FIELD is derived from the
  * literal it carries — not a field name, because the field IS the literal.
@@ -357,22 +355,3 @@ export type RuntimeHostCapabilityRecord<
   | RuntimeHostCapabilityFuncFamilyRecord<Extract<Id, RuntimeHostCapabilityFuncFamilyId>, Value>
   | RuntimeHostCapabilityGlobalRecord<Extract<Id, RuntimeHostCapabilityGlobalId>, Value>
   | RuntimeHostCapabilityExportRecord<Extract<Id, RuntimeHostCapabilityExportId>, Value>;
-
-/**
- * (#3526 F2-S6) One CONCRETE row synthesized from a family record and an arity.
- *
- * Structurally the `module` / `field` / `params` / `results` a caller would
- * have gotten from a plain func record — deliberately NOT a
- * {@link RuntimeHostCapabilityFuncRecord}, because it is not a catalogue
- * object: `assertCanonicalRuntimeHostCapabilityRecord` would (correctly)
- * refuse it, and nothing may pass a synthesized row where a canonical one is
- * required.
- */
-export interface ResolvedRuntimeHostCapabilityFuncFamilyRow<
-  Value extends RuntimeHostCapabilityValueType = RuntimeHostCapabilityValueType,
-> {
-  readonly module: RuntimeHostCapabilityFuncModule;
-  readonly field: string;
-  readonly params: readonly Value[];
-  readonly results: readonly Value[];
-}

@@ -3,6 +3,7 @@
 // #7087 — the native repeat kernel used to double past the requested length
 // and then substring the rope. Substring flattened the whole result, making
 // the native-first string benchmark ~20x slower than the host-string lane.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -65,8 +66,8 @@ describe("#7087 native exact-rope repeat kernel", () => {
     };
     const { instance } = await WebAssembly.instantiate(result.binary, importObject);
     importObject.__setInstance?.(instance);
-    const benchmark = instance.exports.benchmark as () => number;
-    const dynamicLength = instance.exports.dynamicLength as (count: number) => number;
+    const benchmark = wrapCompiledExports(result, instance).benchmark as () => number;
+    const dynamicLength = wrapCompiledExports(result, instance).dynamicLength as (count: number) => number;
     expect(benchmark()).toBe(5000);
     for (const count of [0, 1, 2, 3, 7, 32, 1000]) {
       expect(dynamicLength(count), `count=${count}`).toBe(5 * count);

@@ -26,7 +26,7 @@ export default defineConfig(async () => {
     plugins,
     optimizeDeps: {
       // Pre-bundle heavy deps so Vite doesn't transform them on each page load.
-      // compiler-bundle.mjs (3.2MB) and runtime-bundle.mjs (3.2MB) cause OOM without this.
+      // compiler-bundle.mjs (3.2MB) causes OOM without this.
       include: ["typescript", "monaco-editor/esm/vs/editor/editor.api"],
       esbuildOptions: {
         target: "esnext",

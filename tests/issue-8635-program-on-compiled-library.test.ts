@@ -13,6 +13,9 @@ import { linearResult } from "../src/test262/test262-prepared-entry.js";
 import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
 import { compileOnLibrary } from "./helpers/program-on-library.js";
 import { storedLibrary } from "./helpers/stored-library.js";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
+
+afterEach(yieldToRpc);
 
 const FOR_LINEAR_MEMORY = { target: "linear", backend: "linear" } as const;
 
@@ -125,8 +128,6 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     stored = await storedLibrary(LIBRARY, "js", { besideLinear: true });
     library = decodeLibrary(stored);
   }, 600_000);
-  // A compile does not yield, and vitest gives up on a worker it does not hear from.
-  afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 
   it("gives the result of both texts compiled together", async () => {
     expect(await outcome(LIBRARY + RIGHT)).toBe("passes");

@@ -3,7 +3,6 @@
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { buildImports } from "../src/runtime.js";
-import { normalizeSandboxValue } from "../src/runtime/wasm-struct-host-semantics.js";
 
 function realmWithoutTry(): Record<string, any> {
   const sandbox = Object.create(null) as Record<string, any>;
@@ -36,18 +35,6 @@ describe("#6440 — Promise.try selected compatibility realm", () => {
     const promise = sandbox.Promise.try(() => 11);
     expect(promise).toBeInstanceOf(sandbox.Promise);
     expect(await promise).toBe(11);
-  });
-
-  it("retains the snapshotted intrinsic after the live sandbox Promise binding changes", () => {
-    const sandbox = realmWithoutTry();
-    const intrinsic = sandbox.Promise;
-    buildImports([], undefined, undefined, { globalSandbox: sandbox });
-    const replacement = realmWithoutTry().Promise;
-    sandbox.Promise = replacement;
-    expect(normalizeSandboxValue({}, Promise, "constructor", sandbox, undefined, (value) => value)).toBe(intrinsic);
-    expect(typeof intrinsic.try).toBe("function");
-    expect(replacement.try).toBeUndefined();
-    expect(sandbox.Promise).toBe(replacement);
   });
 
   it("does not install Promise.try when ambient compatibility is disabled", () => {

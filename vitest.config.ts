@@ -112,13 +112,14 @@ export default defineConfig({
     // `compile_timeout` status can be recorded before vitest force-kills the
     // test. With describe.concurrent (see PR #14), a 10s ceiling flipped
     // tests from pass→compile_timeout under CPU contention (issue #1171).
-    testTimeout: 35000,
+    // (#8896) A program that prints an object compiles the console library, 10 to 20 seconds alone and more than a minute
+    // beside other tests.
+    testTimeout: isTest262Run ? 35_000 : 120_000,
+    hookTimeout: isTest262Run ? 10_000 : 120_000,
     // (#7380) Tests run the Prepared path's self-checks, which a production compile skips
     // (src/shared/contracts/prepared-validation.ts). `JS2WASM_VALIDATE_PREPARED=0` turns them off for a measurement.
     env: {
       JS2WASM_VALIDATE_PREPARED: process.env.JS2WASM_VALIDATE_PREPARED ?? "1",
-      // (#9177) A test that names no path tests the direct one; most of the suite was written for it.
-      JS2WASM_DEFAULT_PATH: process.env.JS2WASM_DEFAULT_PATH ?? "direct",
     },
   },
 });

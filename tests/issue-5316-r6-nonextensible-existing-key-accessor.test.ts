@@ -23,6 +23,7 @@
  * Expectations are node-parity except where noted; every standalone probe also
  * asserts `result.imports` is `[]`.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -261,8 +262,8 @@ async function runProbe(source: string, name: string): Promise<unknown> {
   ).toBe(true);
   if (!result.success) return -1;
   expect(result.imports, `${name}: a standalone define probe must emit zero imports`).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => unknown }).test();
 }
 
 describe("#5316 r6 accessor define on an existing key of a non-extensible carrier", () => {

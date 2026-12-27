@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 type Lane = "native-first" | "standalone" | "wasi";
 
@@ -41,7 +42,7 @@ async function runNativeFirst(source: string): Promise<unknown> {
 async function runStandalone(source: string): Promise<number> {
   const result = await compileLane(source, "standalone");
   expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const { instance } = await instantiateOnWasi(result.binary);
   return (instance.exports as { test(): number }).test();
 }
 

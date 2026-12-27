@@ -36,6 +36,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile, compileProject, entryHasRelativeImports } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 // wasmtime feature flags for the WasmGC + exception-handling binaries js2wasm
 // emits (structs/arrays + the exception tag).
@@ -219,7 +220,7 @@ async function runFdShim(binary: Uint8Array, stdin: Uint8Array): Promise<Uint8Ar
     },
   };
   const { instance } = await WebAssembly.instantiate(binary, {
-    wasi_snapshot_preview1: wasi as unknown as WebAssembly.ModuleImports,
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi } as unknown as WebAssembly.ModuleImports,
     env: {},
   });
   ref.mem = instance.exports.memory as WebAssembly.Memory;

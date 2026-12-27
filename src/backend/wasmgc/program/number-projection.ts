@@ -2,11 +2,13 @@
 import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf, containsAny } from "../../../wasm/physical/body-contents.js";
+import { callersOf, holding } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { localGet as get, i32Const as bit } from "../../../runtime/wasmgc/values/emit-idioms.js";
+
+const convertsIntegers = holding("f64.convert_i32_s");
 
 export interface NativeNumberSlots {
   readonly methodIdentity?: {
@@ -161,7 +163,8 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
     /** Whether a body can test a value for being a Number or box one. */
     testsOrBoxes: callersOf(closed, [slots.isNumber, boxNumber]),
     /** Whether a body can turn a value or a code unit into an f64, or an integer into one and back. */
-    readsNumbers: (body: readonly NeutralInstr[]) => containsAny(body, "f64.convert_i32_s") || takesNumbers(body),
+    readsNumbers: (body: readonly NeutralInstr[]) => convertsIntegers(body) || takesNumbers(body),
+    codeUnitAt: slots.codeUnitAt,
     isCodeUnitAt: (op?: NeutralInstr) => slots.codeUnitAt !== undefined && call(op, slots.codeUnitAt),
     /** The read of a code unit that answers what `use` makes of the f64. */
     codeUnitAs(use: CodeUnitUse): NeutralInstr {

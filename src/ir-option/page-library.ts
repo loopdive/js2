@@ -322,7 +322,7 @@ export function pageLibrary(names: PageNames): string {
 ${pageObjects({ members, accessors: prototype, symbols, hasNames: parts.has("names"), hasPrototypes })}
 
 ${LINE(parts, hasPrototypes)}
-const objects = [];
+const objects = ${when("names", "slots()", "[]")};
 const functions = [];
 const numbers = new Map();
 
@@ -394,7 +394,7 @@ ${hasPrototypes ? `    case ${TAG.object}: return prototypes[value.content] ?? o
     case ${TAG.error}: return errorOf(value.content);
 ${when("promises", PROMISES)}${when("iterators", ITERATORS.fromPage)}${when("bigints", BIGINTS.fromPage)}    case ${TAG.record}: return recordOf(value.content);
   }
-  throw new TypeError("The IR path does not take this value from the page yet");
+  throw new TypeError("js2 does not take this value from the page yet");
 }
 
 /** How many requests of the program are being answered. */

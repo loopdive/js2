@@ -11,9 +11,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
 import { describe, expect, it } from "vitest";
-
 import { compileProject } from "../src/index.js";
 import { buildCompiledImports, wrapExports } from "../src/runtime.js";
 
@@ -44,7 +42,6 @@ async function compileFixture() {
     skipSemanticDiagnostics: true,
     target: "standalone",
     platform: "web",
-    experimentalIR: true,
     emitWat: false,
     deferTopLevelInit: true,
   });
@@ -65,8 +62,7 @@ async function compileFixture() {
 }
 
 describe("#4536 optional JSDoc scalar ABI", () => {
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves omitted and explicit NaN while retaining numeric calls", async () => {
+  it("preserves omitted and explicit NaN while retaining numeric calls", async () => {
     const exports = await compileFixture();
     expect(exports.run()).toBe("undefined");
     expect(exports.runNumber()).toBe("7");

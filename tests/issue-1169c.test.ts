@@ -1,72 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #1169c — IR Phase 4 Slice 3: closures (captures, ref cells, transitive
-// captures) through the IR path.
-//
-// Each case compiles the same source twice — once with the legacy path
-// (experimentalIR off) and once through the IR (experimentalIR on) — and
-// asserts the exported function returns the same value for the same
-// inputs. Both string backends are exercised for cases whose result is
-// JS-representable.
+// #1169c: closures and captured variables answer what Node answers.
 
 import { describe, expect, it } from "vitest";
-
-import { compile, type CompileResult } from "../src/index.js";
-import { irFallbacks } from "./helpers/ir-fallbacks.js";
-import { buildImports } from "../src/runtime.js";
-
-const ENV_STUB = {
-  env: {
-    console_log_number: () => {},
-    console_log_string: () => {},
-    console_log_bool: () => {},
-  },
-};
-
-type Outcome =
-  | { kind: "ok"; value: unknown }
-  | { kind: "compile_fail"; firstMessage: string }
-  | { kind: "instantiate_fail" }
-  | { kind: "invoke_fail" };
-
-async function runOnce(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<string | number | boolean>,
-  experimentalIR: boolean,
-  nativeStrings: boolean,
-): Promise<Outcome> {
-  const r = await compile(source, { nativeStrings, experimentalIR });
-  if (!r.success) {
-    return { kind: "compile_fail", firstMessage: r.errors[0]?.message ?? "" };
-  }
-  let instance: WebAssembly.Instance;
-  try {
-    const imports = buildImports(r.imports, ENV_STUB.env, r.stringPool);
-    ({ instance } = await WebAssembly.instantiate(r.binary, imports));
-  } catch {
-    return { kind: "instantiate_fail" };
-  }
-  try {
-    const fn = instance.exports[fnName] as (...a: unknown[]) => unknown;
-    return { kind: "ok", value: fn(...args) };
-  } catch {
-    return { kind: "invoke_fail" };
-  }
-}
-
-async function dualRun(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<string | number | boolean>,
-  options: { nativeStrings: boolean },
-): Promise<{ legacy: Outcome; ir: Outcome }> {
-  const [legacy, ir] = await Promise.all([
-    runOnce(source, fnName, args, false, options.nativeStrings),
-    runOnce(source, fnName, args, true, options.nativeStrings),
-  ]);
-  return { legacy, ir };
-}
+import { bothAnswers } from "./helpers/both-answers.js";
 
 interface Case {
   name: string;
@@ -169,47 +105,11 @@ const CASES: Case[] = [
   },
 ];
 
-// (#6979) host-strings variant removed with the host-assisted profile.
-
-// Native-strings: skip string-returning cases (opaque (ref $NativeString)
-// values choke vitest's toStrictEqual).
-const NATIVE_STRING_RETURNING = new Set(["arrow 1-capture string"]);
-
-describe("#1169c — IR slice 3 (native strings, legacy-parity)", () => {
+describe("#1169c: closures and captured variables", () => {
   for (const c of CASES) {
-    if (NATIVE_STRING_RETURNING.has(c.name)) continue;
     it(c.name, async () => {
-      const { legacy, ir } = await dualRun(c.source, c.fn, c.args, { nativeStrings: true });
-      expect(ir).toStrictEqual(legacy);
-    });
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Coverage assertions — every slice-3 source must compile cleanly with
-// `experimentalIR: true` AND emit no IR-fallback errors. If the selector
-// claimed a function and the lowerer threw mid-emission, those messages
-// would show up in `result.errors`.
-// ---------------------------------------------------------------------------
-
-const COVERAGE_SOURCES = [
-  // nested fn with capture
-  `export function f(x: number): number { function inner(y: number): number { return x + y; } return inner(2); }`,
-  // arrow with read-only capture
-  `export function f(x: number): number { const inc = (y: number): number => x + y; return inc(2); }`,
-  // mutable capture
-  `export function f(): number { let c = 0; const inc = (): number => { c = c + 1; return c; }; inc(); return c; }`,
-  // transitive
-  `export function f(x: number): number { const a = (y: number): number => x + y; const b = (z: number): number => a(z); return b(3); }`,
-];
-
-describe("#1169c — slice 3 functions reach the IR path without errors", () => {
-  for (const src of COVERAGE_SOURCES) {
-    const label = src.slice(0, 80);
-    it(`native: ${label}`, async () => {
-      const r = await compile(src, { experimentalIR: true, nativeStrings: true });
-      expect(r.success).toBe(true);
-      expect(irFallbacks(r)).toEqual([]);
+      const { js2, node } = await bothAnswers(c.source, c.fn, c.args);
+      expect(js2).toEqual(node);
     });
   }
 });
