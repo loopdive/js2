@@ -26,7 +26,7 @@ export function buildSymbolMethodRead(d: BuiltinFunctionPrototypeOperands): Buil
     get(owner),
     { op: "record.get", type: d.objectTypeIdx, field },
   ];
-  // (#9968) A usual array: its `length` is its only property that is no element.
+  // (#9968) The table of an array always holds `length`, which nothing can delete. With one entry it holds no symbol.
   const hasOnlyLength: NeutralInstr[] = [
     ...testBrand(ownerField(OBJECT_FIELD.flags), REALM_BRAND.array),
     n(0),

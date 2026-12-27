@@ -488,14 +488,14 @@ export const KEY_LIST_ROWS: Record<
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
   "js.object.try-own-values": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, arrays }, tx) =>
-      arrays
-        ? buildPlainOwnValues({
-            ...nativeBuiltinFunctionOperands(tx, kernel),
-            createArray: arrays.create.handle,
-            dense: arrays.dense.types,
-          })
-        : missed(NULL_MISS),
+    body: ({ kernel, arrays }, tx) => {
+      if (!arrays) throw new Error("native realm arrays: a list of values requires the realm's arrays");
+      return buildPlainOwnValues({
+        ...nativeBuiltinFunctionOperands(tx, kernel),
+        createArray: arrays.create.handle,
+        dense: arrays.dense.types,
+      });
+    },
   },
   "js.object.built-ins": builtInListRow([], buildBuiltInsDefinition),
   "js.object.built-in-keys": builtInListRow([EXTERNREF], buildBuiltInKeysDefinition),

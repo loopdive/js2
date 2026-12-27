@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9968) The entries of a plain object, read off its table: what the quick answers of for-in (`plain-for-in-keys.ts`)
- * and `Object.values` (`plain-own-values.ts`) share. An entry holds the number it was created by, which is its place in
- * the order of the object's names unless one of them is an array index.
+ * and `Object.values` (`plain-own-values.ts`) share. An entry holds the number it was
+ * created by. Names have the order of these numbers, which have gaps where a property was deleted.
  */
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArgumentVectorTypes } from "./argument-vector-bodies.js";
@@ -28,8 +28,8 @@ import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
 export type PlainObjectOperands = BuiltinFunctionPrototypeOperands &
   ArgumentVectorTypes & { readonly globalObject?: GlobalObjectOperands };
 
-/** The locals of a scan over the entries of the object in `owner`. */
-export type EntryScanLocals = Readonly<Record<"owner" | "map" | "entry" | "cursor" | "capacity", number>>;
+/** The locals of a scan over the entries of an object. */
+export type EntryScanLocals = Readonly<Record<"map" | "entry" | "cursor" | "capacity", number>>;
 
 /** Marks that change neither which keys an object has nor their order. */
 export const ALLOWED_MARKS = flags.nonExtensible | flags.sealed | flags.frozen | flags.nullPrototype;

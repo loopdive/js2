@@ -51,6 +51,7 @@ export function buildPlainOwnValues(
     locals,
     body: orNull([
       ...admitPlainObject(d, owner),
+      // As many properties as numbers given: these are 0 to `count - 1`, without a gap.
       ...objectField(d, owner, OBJECT_FIELD.count),
       tee(count),
       ...objectField(d, owner, OBJECT_FIELD.nextSeq),
