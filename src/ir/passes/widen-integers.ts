@@ -12,6 +12,7 @@ import { mayHoldWideValues, WideValues } from "../analysis/wide-values.js";
 import { ARITHMETIC } from "../analysis/word-operations.js";
 import type { IrFunction, IrInstr, IrInstrBinary, IrValueId } from "../core/nodes.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
+import { Op } from "../packed/codes.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
 import {
   dropInstruction,
@@ -81,7 +82,7 @@ class IntegerWidening {
     const { packed, values } = this;
     const instr = packed.sources[row]!;
     const toWide = (value: IrValueId): IrValueId => this.wideOf(value, instr, out);
-    const test = indexTestOf(instr, this.ranges.defs);
+    const test = instr.result === null ? undefined : indexTestOf(instr.result, this.ranges.defs);
     if (test && values.isWide(test.number)) {
       const { result, resultType, site } = instr;
       const rhs = this.added.constantWide(BigInt(test.length), instr, out);
@@ -90,16 +91,16 @@ class IntegerWidening {
     } else if (instr.kind === "slot.write" && values.isWideSlot(instr.slotIndex)) {
       this.mapOperands(row, toWide);
       out.add(row);
-    } else if (instr.kind === "unary" && values.isWideConversion(instr)) {
+    } else if (instr.kind === "unary" && values.isWideConversion(instr.result!)) {
       this.passOn(row, toWide(instr.rand));
     } else if (instr.result !== null && values.isWide(instr.result)) {
       this.defineWide(row, instr, out);
-    } else if (instr.kind === "unary" && values.isWide(instr.rand) && values.takesLowBits(instr)) {
+    } else if (instr.kind === "unary" && values.isWide(instr.rand) && values.takesLowBits(instr.result!)) {
       const { rand, result, resultType, site } = instr;
-      const word = values.isIndex(instr) ? lowBits(toWide(rand)) : this.wordFrom(rand, instr, out);
+      const word = values.isIndex(instr.result!) ? lowBits(toWide(rand)) : this.wordFrom(rand, instr, out);
       this.replace(row, { ...word, result, resultType, site } as IrInstr, out);
-    } else if (instr.kind === "binary" && values.wideRelationOf(instr)) {
-      this.compare(row, instr, values.wideRelationOf(instr)!, out);
+    } else if (instr.kind === "binary" && values.wideRelationOf(instr.result!)) {
+      this.compare(row, instr, values.wideRelationOf(instr.result!)!, out);
     } else if (instr.kind === "if" && (values.isWide(instr.thenValue) || values.isWide(instr.elseValue))) {
       this.mapArms(row, (operand, arm) => this.numberOf(operand, instr, arm));
       out.add(row);
@@ -160,7 +161,7 @@ class IntegerWidening {
       this.mapOperands(row, (value) => (value === condition ? value : toWide(value)));
     } else if (wide.kind === "binary") {
       this.mapOperands(row, (value) => toWide(value));
-      wide = { ...wide, op: ARITHMETIC.get(wide.op)!.wide };
+      wide = { ...wide, op: ARITHMETIC.get(Op[wide.op])!.wide };
     }
     recastInstruction(this.packed, row, wide);
     out.add(row);

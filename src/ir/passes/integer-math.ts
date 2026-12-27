@@ -4,7 +4,6 @@
  * this one compute those as i32 or i64, and have no such form of the f64 operators.
  */
 import { numberComparisonOperator, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
-import type { FunctionUses } from "../analysis/function-uses.js";
 import { int32Range } from "../analysis/integer-range.js";
 import { extremeRelationOf } from "../analysis/number-choices.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
@@ -13,13 +12,14 @@ import type { IrInstr, IrInstrIntrinsic, IrInstrUnary, IrValueId } from "../core
 import { irVal } from "../core/types.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
 import { replaceInstruction, rewriteInstructions } from "../packed/edits.js";
+import type { NumberLists } from "../packed/number-lists.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { type Computation, PackedNewValues } from "./new-values.js";
 
 const BOOLEAN = irVal({ kind: "i32", boolean: true });
 
 /** `users` are those of the values. Answers whether anything changed. */
-export function mathOfIntegers(packed: PackedFunction, ranges: IntegerRanges, users: FunctionUses["users"]): boolean {
+export function mathOfIntegers(packed: PackedFunction, ranges: IntegerRanges, users: NumberLists): boolean {
   const integers = new IntegerMath(packed, ranges, users);
   let changed = false;
   rewriteInstructions(packed, (instr, out) => {
@@ -40,9 +40,9 @@ class IntegerMath {
   private readonly operations: WordOperations;
 
   constructor(
-    packed: PackedFunction,
+    private readonly packed: PackedFunction,
     private readonly ranges: IntegerRanges,
-    private readonly users: FunctionUses["users"],
+    private readonly users: NumberLists,
   ) {
     this.fresh = new PackedNewValues(packed);
     this.operations = new WordOperations(ranges);
@@ -65,10 +65,18 @@ class IntegerMath {
   private magnitude(instr: IrInstrUnary, out: BufferWriter): Computation | undefined {
     const { rand, result } = instr;
     // `abs(x) > 0` is one test of the word.
-    if (!this.isInt32(rand) || this.users.get(result!)?.every(this.operations.isTruthTest)) return undefined;
+    if (!this.isInt32(rand) || this.isOnlyTested(result!)) return undefined;
     const zero = this.zero(instr, out);
     const negated = this.fresh.number({ kind: "binary", op: "f64.sub", lhs: zero, rhs: rand }, instr, out);
     return this.choice(["gt", rand, zero], negated, instr, out);
+  }
+
+  /** The users of a value all come behind it, so they are as they were. */
+  private isOnlyTested(magnitude: IrValueId): boolean {
+    const users = this.users.of(magnitude);
+    return (
+      users.length > 0 && users.every((user) => this.operations.isTruthTest(this.packed.result[user]! as IrValueId))
+    );
   }
 
   private extreme(instr: IrInstrIntrinsic, out: BufferWriter): Computation | undefined {

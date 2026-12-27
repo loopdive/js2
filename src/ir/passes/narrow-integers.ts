@@ -128,7 +128,7 @@ class IntegerNarrowing {
     const { packed, values, rename } = this;
     const instr = packed.sources[row]!;
     const toWord = (value: IrValueId): IrValueId => this.wordOf(value, instr, out);
-    if (values.isLeftOver(instr)) {
+    if (instr.result !== null && values.isLeftOver(instr.result)) {
       this.drop(row);
       return;
     }
@@ -143,7 +143,7 @@ class IntegerNarrowing {
       this.defineWord(row, instr, instr.result, out);
     } else if (instr.kind === "binary" && this.passesWord(instr, out)) {
       this.drop(row);
-    } else if (instr.kind === "unary" && values.isWordConversion(instr)) {
+    } else if (instr.kind === "unary" && values.isWordConversion(instr.result!)) {
       this.convertWord(row, instr, toWord(instr.rand), out);
     } else if (
       (instr.kind === "slot.write" && values.isWordSlot(instr.slotIndex)) ||
@@ -151,11 +151,11 @@ class IntegerNarrowing {
     ) {
       this.mapOperands(row, toWord);
       out.add(row);
-    } else if (instr.kind === "binary" && values.testedWord(instr) !== undefined) {
-      const lhs = toWord(values.testedWord(instr)!);
+    } else if (instr.kind === "binary" && values.testedWord(instr.result!) !== undefined) {
+      const lhs = toWord(values.testedWord(instr.result!)!);
       this.replace(row, { ...instr, op: "i32.ne", lhs, rhs: this.added.constantWord(0, instr, out) }, out);
     } else {
-      if (instr.kind === "call" || (instr.kind === "binary" && values.wordOperatorOf(instr)))
+      if (instr.kind === "call" || (instr.kind === "binary" && values.wordOperatorOf(instr.result!)))
         this.takeWords(row, instr, out);
       else this.mapOperands(row, (value) => rename.get(value) ?? value);
       out.add(row);
@@ -241,7 +241,7 @@ class IntegerNarrowing {
       this.mapOperands(row, (arg, index) => (parameters[index] ? toWord(arg) : (this.rename.get(arg) ?? arg)));
     } else {
       this.mapOperands(row, (value) => toWord(value));
-      const op = instr.kind === "binary" ? this.values.wordOperatorOf(instr) : undefined;
+      const op = instr.kind === "binary" ? this.values.wordOperatorOf(instr.result!) : undefined;
       if (op) taking = { ...(instr as IrInstrBinary), op };
     }
     recastInstruction(this.packed, row, taking);
