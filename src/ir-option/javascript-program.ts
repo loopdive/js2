@@ -90,13 +90,20 @@ function javaScriptText(source: ts.SourceFile, program: TypeErasure, stores?: So
   return editText(source.text, edits);
 }
 
+/** What the caller says about the JavaScript form of a program. */
+export interface JavaScriptForm {
+  readonly resolutions?: ProjectModuleResolutions;
+  /** (#10162) Whether the decorators of its TypeScript files are the older ones (`experimentalDecorators`). */
+  readonly olderDecorators?: boolean;
+}
+
 export function javaScriptProgram(
   files: Readonly<Record<string, string>>,
   entry: string,
   ast: MultiTypedAST,
   /** (#8930) What the stores into fixed-width number types convert. */
   stores: ReadonlyMap<ts.SourceFile, SourceEdits>,
-  resolutions?: ProjectModuleResolutions,
+  { resolutions, olderDecorators = false }: JavaScriptForm = {},
 ): JavaScriptProgram {
   const sources = new Map(ast.sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
   const keys = Object.keys(files);
@@ -107,6 +114,7 @@ export function javaScriptProgram(
     javaScriptName: rename,
     hasEnum: ast.sourceFiles.some(({ text }) => /\benum\b/.test(text)),
     hasJavaScript: ownSources(ast).some(({ fileName }) => !isTypeScriptName(fileName)),
+    olderDecorators,
   };
   const placed = new Map<string, PlacedSource>();
   const output: Record<string, string> = {};

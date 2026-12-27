@@ -13,6 +13,7 @@ import { parameterFields } from "./class-members.js";
 import { Holders, isEmptyHolder, isExported } from "./holders.js";
 import { meanings } from "./meanings.js";
 import { isCommonJsSyntax, isRead, keepNames, renameModule } from "./module-syntax.js";
+import { isOlderDecorator, OLDER_DECORATOR_HELPERS, olderDecorators, removeDecorator } from "./older-decorators.js";
 import { TextEdits } from "./text-edits.js";
 
 /** What the files of a program have in common. */
@@ -24,6 +25,8 @@ export interface TypeErasure {
   readonly hasEnum: boolean;
   /** Whether a file of the program is written in JavaScript. */
   readonly hasJavaScript: boolean;
+  /** (#10162) Whether decorators are TypeScript's older ones. */
+  readonly olderDecorators: boolean;
 }
 
 /** Without these words there is no holder, and no name needs a look. */
@@ -32,7 +35,7 @@ const HOLDER_WORD = /\b(?:enum|namespace|module)\b/;
 /** The edits, in source order. */
 export function typeErasure(
   source: ts.SourceFile,
-  { checker, javaScriptName, hasEnum, hasJavaScript }: TypeErasure,
+  { checker, javaScriptName, hasEnum, hasJavaScript, olderDecorators: isOlder }: TypeErasure,
 ): readonly TextEdit[] {
   const edits = new TextEdits(source);
   const holders = new Holders(edits, checker, meanings(checker));
@@ -53,13 +56,21 @@ export function typeErasure(
     (!namesValue(checker, checker.getSymbolAtLocation(node.name)) ||
       (!isExported(node as ts.ImportEqualsDeclaration) && !isRead(node.name)));
 
+  let decorates = false;
+  const textOf = (expression: ts.Expression): string => edits.textWith(expression, () => visit(expression));
+
   const visit = (node: ts.Node): void => {
     if (ts.isTypeParameterDeclaration(node) || (ts.isTypeNode(node) && isTypeOnly(node))) return;
     if (isGone(node)) {
       removeWhole(node, edits);
       return;
     }
+    if (isOlder && isOlderDecorator(node)) {
+      removeDecorator(node, edits);
+      return;
+    }
     write(node);
+    if (isOlder && ts.isClassDeclaration(node) && olderDecorators(node, { edits, textOf })) decorates = true;
     edits.end(node);
   };
   const write = (node: ts.Node): void => {
@@ -104,11 +115,10 @@ export function typeErasure(
       edits.end(statement);
       return;
     }
-    if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) {
-      removeModifiers(statement, IN_NAMESPACE, edits);
-      holders.exportedDeclaration(statement);
-    }
+    const isMember = ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement);
+    if (isMember) removeModifiers(statement, IN_NAMESPACE, edits);
     visit(statement);
+    if (isMember) holders.exportedDeclaration(statement);
   };
 
   const edit = (node: ts.Node): void => {
@@ -133,6 +143,7 @@ export function typeErasure(
   // A file whose imports and exports were all types is still a module.
   if (ts.isExternalModule(source) && !source.statements.some(isModule))
     edits.insert(source.text.length, "\nexport {};");
+  if (decorates) edits.insert(source.text.length, OLDER_DECORATOR_HELPERS);
   return edits.inOrder();
 }
 

@@ -55,5 +55,6 @@ const refusal = (decorator: ts.Decorator, reason: string): ts.Diagnostic => ({
   length: decorator.getWidth(),
   messageText:
     `\`${decorator.getText()}\` is written for TypeScript's older decorators (\`experimentalDecorators\`): it ${reason}. ` +
-    "js2 runs the decorators of ECMAScript, which get the decorated value and a context object.",
+    "js2 runs the decorators of ECMAScript, which get the decorated value and a context object, unless the option " +
+    "`experimentalDecorators` (--experimental-decorators) is on.",
 });

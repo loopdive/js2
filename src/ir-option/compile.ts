@@ -428,6 +428,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
       platform: options.platform,
       emulateNode: options.emulateNode,
+      experimentalDecorators: options.experimentalDecorators,
     },
     program.resolutions,
   );
@@ -439,7 +440,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (refusal) return failResult(refusal.map(undefine));
   const typed = ast.sourceFiles.filter(isTypeScriptSource);
   const stores = planFixedWidthTypes(ast.checker, typed);
-  const refusals = [...stores.refusals, ...olderDecoratorErrors(ast.checker, typed)];
+  const olderDecorators = options.experimentalDecorators === true;
+  const refusals = [...stores.refusals, ...(olderDecorators ? [] : olderDecoratorErrors(ast.checker, typed))];
   if (refusals.length > 0)
     return failResult(refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));
 
@@ -457,7 +459,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const joined = { page: page?.globals, library: provides };
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
   if (lacks.length > 0) return failResult(lackRows(lacks));
-  const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, program.resolutions);
+  const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, {
+    resolutions: program.resolutions,
+    olderDecorators,
+  });
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
   if (webgpu) joinWebgpu(javaScript, webgpu);

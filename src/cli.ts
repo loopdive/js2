@@ -103,6 +103,9 @@ Options:
   --ir              Compile a program without what the compiler does not support
                     yet: that code throws when it is reached (#8980). Without the
                     flag such code is an error.
+  --experimental-decorators
+                    Run the decorators of TypeScript files as TypeScript's older
+                    ones, as the setting experimentalDecorators does (#10162).
   --guard-keys      Let object[key] find only what the program stored, never
                     __proto__, constructor or a member of a built-in, so that
                     data cannot reach what all code shares (#9190).
@@ -254,6 +257,7 @@ let target: "linear" | "wasi" | "standalone" = "standalone";
 let quiet = false;
 let ir = false;
 let guardKeys = false;
+let experimentalDecorators = false;
 let freezeBuiltIns = false;
 let omitFunctionSource = false;
 let jsStringBuiltins = false;
@@ -335,6 +339,8 @@ for (let i = 0; i < args.length; i++) {
     ir = true;
   } else if (arg === "--guard-keys") {
     guardKeys = true;
+  } else if (arg === "--experimental-decorators") {
+    experimentalDecorators = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
   } else if (arg === "--omit-function-source") {
@@ -532,6 +538,7 @@ const compileOptions = {
       }
     : {}),
   ...(ir ? { ir } : {}),
+  ...(experimentalDecorators ? { experimentalDecorators: true } : {}),
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(omitFunctionSource ? { omitFunctionSource } : {}),

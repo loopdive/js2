@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9854) Edits of a source's text that leave the rest of it the program it was. */
-import type { TextEdit } from "../edited-text.js";
+import { editText, type TextEdit } from "../edited-text.js";
 import { ts } from "../../ts-api.js";
 
 const TRIVIA = /(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)*/y;
@@ -23,6 +23,9 @@ const ENDED_BY_LINE: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.PropertyDeclaration,
 ]);
 
+const inOrder = (edits: readonly TextEdit[]): readonly TextEdit[] =>
+  [...edits].sort(([start, end], [other, otherEnd]) => start - other || end - otherEnd);
+
 export class TextEdits {
   private readonly edits: TextEdit[] = [];
   readonly text: string;
@@ -33,7 +36,7 @@ export class TextEdits {
 
   /** The edits in source order; what is inserted at a place stands behind the text that is replaced in front of it. */
   inOrder(): readonly TextEdit[] {
-    return [...this.edits].sort(([start, end], [other, otherEnd]) => start - other || end - otherEnd);
+    return inOrder(this.edits);
   }
 
   /** The place of the first token at or after `position`. */
@@ -52,6 +55,18 @@ export class TextEdits {
 
   insert(position: number, text: string): void {
     this.replace(position, position, text);
+  }
+
+  /** What `write` makes of the text of `node`, which itself gets no edit. */
+  textWith(node: ts.Node, write: () => void): string {
+    const before = this.edits.length;
+    write();
+    const edits = inOrder(this.edits.splice(before));
+    const start = this.startOf(node);
+    return editText(
+      this.text.slice(start, node.end),
+      edits.map(([from, to, text]) => [from - start, to - start, text]),
+    ).text;
   }
 
   /** Takes text away. The names around it stay two. */
