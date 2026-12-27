@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of Object, Reflect, Function and JSON give, store and call.
+import type ts from "typescript";
 import {
   BOOLEAN,
   From,
@@ -47,7 +48,7 @@ function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, 
   for (const object of machine.outside.changed(target, key))
     typeof key === "string" ? object.fix(key) : object.freeze();
   for (const accessor of ["get", "set"] as const)
-    machine.defineAccessor(target, key, accessor, present(machine.read(descriptor, accessor, at)));
+    machine.defineAccessor(target, key, accessor, present(machine.read(descriptor, accessor, at)), at);
 }
 
 function defineAll(call: Call, target: Known, descriptors: Known): void {
@@ -70,7 +71,7 @@ const defineAccessor =
   (call) => {
     const { machine } = call.in;
     for (const key of keysOf(path, call, 0))
-      machine.defineAccessor(call.self, machine.ownKey(key), accessor, present(argument(call.args, 1)));
+      machine.defineAccessor(call.self, machine.ownKey(key), accessor, present(argument(call.args, 1)), call.at);
     return only("undefined");
   };
 
@@ -85,8 +86,12 @@ const lookupAccessor =
 const setPrototype =
   (result: (call: Call) => Known): Row =>
   (call) => {
-    for (const { prototypes } of call.in.machine.outside.changed(first(call), "__proto__"))
-      prototypes.add(argument(call.args, 1));
+    const { machine } = call.in;
+    const prototype = argument(call.args, 1);
+    for (const object of machine.outside.changed(first(call), "__proto__")) {
+      object.prototypes.add(prototype);
+      machine.keptIn(object, prototype);
+    }
     return result(call);
   };
 

@@ -12,6 +12,8 @@ export const writeGlobal = (index: number): Instr => ({ op: "global.set", index 
 /** `[condition] -> []`: traps when the condition holds. */
 export const trapIf = (): Instr => when([op("unreachable")]);
 
+/** `[condition] -> []`: leaves the `loop` around it when the condition holds. */
+export const LEAVE: Instr = { op: "br_if", depth: 1 };
 /** `block { loop { body; br 0 } }`: `br 1` in `body` leaves, `br 0` repeats. */
 export const loop = (body: Instr[]): Instr => ({
   op: "block",

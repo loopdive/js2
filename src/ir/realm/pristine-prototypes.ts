@@ -20,6 +20,7 @@
 import {
   mayReadGlobalBindingWriter,
   sourceConstructorMembers,
+  sourceNamesIterationRoute,
   sourceOnlyReadsMember,
   sourcePrototypeRoutes,
   sourceRunsDynamicCode,
@@ -36,6 +37,8 @@ import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { localVarStores } from "../analysis/ast-scope.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { keyValues } from "../objects/key-values.js";
+import { isCompiledAhead } from "../realm-library/program-parts.js";
+import { makesRealms } from "./realm-entry.js";
 import { computedReadKey } from "./realm-member-writes.js";
 import { isStrictEqualityOperand } from "../analysis/condition-position.js";
 
@@ -121,6 +124,19 @@ export function prototypeRoutes(
     return places;
   });
 }
+
+/**
+ * (#9598) Whether every array is iterated as the realm iterates it: by index, with no `return` to call at the end. All
+ * code that runs in the program must be in `sourceFiles`. The program on a library compiled ahead is not, nor is the
+ * code of another realm, whose arrays may come here.
+ */
+export const arrayIterationIsRealms = (
+  sourceFiles: readonly ts.SourceFile[],
+  isNumber: (key: ts.Expression) => boolean,
+): boolean =>
+  !makesRealms(sourceFiles) &&
+  !sourceFiles.some((file) => isCompiledAhead(file) || sourceNamesIterationRoute(file)) &&
+  prototypesArePristine("Array", sourceFiles, isNumber);
 
 /**
  * (#8624) Whether no object of the program has a member named `name` but the ones the realm made: whatever `x` is, `x.m`

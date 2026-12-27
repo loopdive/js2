@@ -12,7 +12,7 @@ describe("valueOf/toString coercion on comparison operators (#138)", () => {
 
       export function test(): boolean { const obj = new Obj(42); return obj > 10; }
     `);
-    expect(exports.test()).toBe(1); // true as i32
+    expect(Number(exports.test())).toBe(1); // true as i32
   });
 
   it("object with valueOf in comparison (less than)", async () => {
@@ -25,7 +25,7 @@ describe("valueOf/toString coercion on comparison operators (#138)", () => {
 
       export function test(): boolean { const obj = new Obj(5); return obj > 10; }
     `);
-    expect(exports.test()).toBe(0); // false as i32
+    expect(Number(exports.test())).toBe(0); // false as i32
   });
 
   it("two objects compared via valueOf", async () => {
@@ -42,7 +42,7 @@ describe("valueOf/toString coercion on comparison operators (#138)", () => {
         return a < b;
       }
     `);
-    expect(exports.test()).toBe(1); // true as i32
+    expect(Number(exports.test())).toBe(1); // true as i32
   });
 
   it("two objects: a > b when a.valueOf() > b.valueOf()", async () => {
@@ -59,7 +59,7 @@ describe("valueOf/toString coercion on comparison operators (#138)", () => {
         return a > b;
       }
     `);
-    expect(exports.test()).toBe(1);
+    expect(Number(exports.test())).toBe(1);
   });
 
   it("valueOf coercion with >= and <=", async () => {

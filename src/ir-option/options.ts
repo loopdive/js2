@@ -63,6 +63,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   allowJs: "read",
   checkTypes: "read",
   skipSemanticDiagnostics: "forwarded",
+  experimentalDecorators: "read",
   enforceJsEarlyErrors: "forwarded",
   strictJsSyntax: refused("Use 'enforceJsEarlyErrors', which stops on every early error.", false),
   safe: refused(undefined, false),
@@ -150,6 +151,10 @@ export const unsupported = ({ what, instead, at }: Lack): string =>
   [`js2 does not support ${what}${at ? " yet" : ""}.`, instead, at ? OLDER_COMPILER_OR_WITHOUT : OLDER_COMPILER]
     .filter(Boolean)
     .join(" ");
+
+/** (#10180) The sentence for what only an installed package asks for, often in code that never runs. */
+export const unsupportedInPackage = (what: string, name: string): string =>
+  `js2 does not support ${what} yet. The package '${name}' uses it: that code throws an error if it is reached.`;
 
 /** Something the caller asks for and this path does not have; for a need of the program its place, for an option a hint. */
 export interface Lack {

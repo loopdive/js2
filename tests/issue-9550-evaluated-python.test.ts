@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";
+import type { SourceBackend } from "../src/compiler/source-program.js";
 import { residualProgram, type SourceFile } from "../src/frontend/python/staged/program.js";
 import type { Statement } from "../src/frontend/python/syntax.js";
 
@@ -17,13 +18,16 @@ const besides =
     const file = new URL(`${name}.py`, new URL(path, FIXTURES));
     return existsSync(file) ? { name: `${name}.py`, text: readFileSync(file, "utf8") } : undefined;
   };
-const run = (text: string) => runPython(compileEvaluatedPython({ name: "main.py", text }, () => undefined));
+const run = (text: string, backend: SourceBackend = "wasmgc") =>
+  runPython(compileEvaluatedPython({ name: "main.py", text }, () => undefined, { backend }));
 
-describe("evaluated Python", () => {
+describe.each(["wasmgc", "linear"] as const)("evaluated Python on %s", (backend) => {
   it.each(["evaluated/language", "evaluated/tensors", "nanogpt/generate"])(
     "prints what Python prints: %s",
     async (name) => {
-      const module = compileEvaluatedPython({ name: `${name}.py`, text: read(`${name}.py`) }, besides(name));
+      const module = compileEvaluatedPython({ name: `${name}.py`, text: read(`${name}.py`) }, besides(name), {
+        backend,
+      });
       const { output, error } = await runPython(module);
       expect(error).toBeUndefined();
       expect(output).toBe(read(`${name}.txt`));
@@ -37,10 +41,12 @@ describe("evaluated Python", () => {
       .slice(0, -1)
       .map((each) => each.split("\n-->\n")),
   )("does what the original does: %j", async (program, expected) => {
-    const { output, error } = await run(program!);
+    const { output, error } = await run(program!, backend);
     expect(output + (error === undefined ? "" : `!${error}`)).toBe(expected);
   });
+});
 
+describe("evaluated Python", () => {
   it("leaves one loop over the tokens of nanoGPT, and no class or dictionary", () => {
     const name = "nanogpt/generate";
     const { statements: program } = residualProgram({ name, text: read(`${name}.py`) }, besides(name));
@@ -75,7 +81,7 @@ describe("evaluated Python", () => {
     ["import os\nos.getcwd()", "line 2, column 1: os.getcwd is not supported"],
 
     ["class A:\n    __slots__ = ('x',)", "line 1, column 1: __slots__ in a class is not supported"],
-    ["print(list({3, 1, 2}))", "the order of this set is not supported"],
+    ["print(list({30, 1, 2}))", "the order of this set is not supported"],
     ["print(2.5 ** 0.3)", "line 1, column 7: a power with this exponent is not supported"],
     ["import torch\nprint(torch.ones(3) @ torch.ones(3))", "line 2, column 7: "],
     ["import torch\nx = torch.ones(2, 2)\nx += x.t()", "line 3, column 1: a change of a tensor by a part of itself"],

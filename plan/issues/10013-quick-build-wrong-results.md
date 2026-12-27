@@ -62,3 +62,11 @@ Test: `tests/issue-10013-quick-build-results.test.ts`.
 - Live heap after 40 quick builds in one process: 348 MB on main, 353 MB here; buffers 69 MB on both.
 - The 46 test262 files that only quick builds failed on 2026-12-27, sloppy and strict: main `ef1956a9b` passes 6, this branch
   46, also with the compiled library for programs that print objects.
+
+## Reads whose value nothing uses (2026-12-27)
+
+The first fault above also hid property reads. `o.z;` with a getter `z` that sets a variable to `undefined` left the
+variable as it was: a quick build of `f7c9fd57d` did it, one of `d2091fe61`, which has this issue's change, does not. Other
+builds never did. The test now reads getters of objects, classes and prototypes, a Proxy, `null` and `undefined`. 75 small
+programs with unused reads and conversions agree with Node in quick builds for WasmGC and linear memory, and in the default
+build for linear memory.

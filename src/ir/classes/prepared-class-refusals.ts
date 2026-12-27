@@ -128,7 +128,7 @@ function classRefusal(
     code: "class-value-unsupported",
     detail: `class ${name} ${detail}`,
   });
-  const decorator = decoratorRefusal(node, sources);
+  const decorator = decoratorRefusal(node);
   if (decorator)
     return {
       code: "class-definition-evaluation",

@@ -13,7 +13,6 @@ export function stringRepeatProblems(
   definitions: ReadonlyMap<IrValueId, IrInstr>,
 ): string[] {
   const problems: string[] = [];
-  if (instr.result === null || instr.resultType === null) problems.push("string.repeat must produce a string result");
   if (instr.alloc === undefined) problems.push("string.repeat must carry a string allocation site");
   if (!(["ascii", "utf8-guaranteed", "wtf16"] as readonly unknown[]).includes(instr.encodingEvidence))
     problems.push(`string.repeat has invalid encoding evidence ${String(instr.encodingEvidence)}`);

@@ -7,6 +7,7 @@
 import type { IrMemoryKind } from "../call-effects.js";
 import type { IrInstr, IrInstrBase, IrValueId } from "../nodes.js";
 import type { IrNumberBuffer } from "../number-buffers.js";
+import type { IrGlobalRef } from "../value-references.js";
 
 export type IrInstrKind = IrInstr["kind"];
 export type IrInstrOf<K extends IrInstrKind> = Extract<IrInstr, { readonly kind: K }>;
@@ -43,35 +44,56 @@ type FieldOf<K extends IrInstrKind, Value, Name extends string = string> = {
 export type OperandFate = "read" | "write" | "identity" | "carried" | "stored" | "captured" | "returned" | "opaque";
 
 /** What a value is, as `describeKind` names it. */
-type ValueKind = "i32" | "f64" | "string";
+type ValueKind = "i32" | "f64" | "string" | "dynamic";
 
 export interface OperandRule {
-  readonly fate: OperandFate;
+  /** `converted`: `carried`, or `read` where the result is a number. */
+  readonly fate: OperandFate | "converted";
   /** Absent where the other operands or the instruction decide. */
   readonly type?: ValueKind;
 }
 
 /**
- * Kinds of memory by name, all memory (`any`), the buffer in a field of the instruction, or what a program addresses
- * itself: the place of the `access`, or all of it without one. `copied` is `addressed` for an instruction that copies.
+ * Kinds of memory by name, all memory (`any`), the buffer, the global or the field of an object that a field of the
+ * instruction names, or what a program addresses itself: the place of the `access`, or all of it without one. `copied` is
+ * `addressed` for an instruction that copies.
  */
-export type MemoryRule<BufferName extends string = string> =
+export type MemoryRule<
+  BufferName extends string = string,
+  GlobalName extends string = string,
+  FieldName extends string = string,
+> =
   | "any"
   | "addressed"
   | "copied"
   | readonly IrMemoryKind[]
-  | { readonly buffer: BufferName };
-type MemoryOf<K extends IrInstrKind> = MemoryRule<FieldOf<K, IrNumberBuffer>>;
+  | { readonly buffer: BufferName }
+  | { readonly global: GlobalName }
+  | { readonly field: FieldName };
+type MemoryOf<K extends IrInstrKind> = MemoryRule<
+  FieldOf<K, IrNumberBuffer>,
+  FieldOf<K, IrGlobalRef>,
+  FieldOf<K, string>
+>;
 
 export type IrPartialBackend = "linear";
 
 export type Operation<K extends IrInstrKind = IrInstrKind> = {
   /** In evaluation order. */
   readonly operands: { readonly [F in OperandField<K>]-?: OperandRule };
-  /** Absent if it has no result, or one whose type depends on the instruction. */
-  readonly result?: ValueKind;
+  /** Absent if the instruction decides. */
+  readonly result?: ValueKind | "none";
+  /** It may run code of the program, always or where this field is set: any memory changes, and anything has the operands. */
+  readonly runsCode?: true | FieldOf<K, boolean>;
   readonly reads?: MemoryOf<K>;
   readonly writes?: MemoryOf<K>;
+  /** The slot of the function that a field names, which any other instruction may use too. */
+  readonly slotRead?: FieldOf<K, number>;
+  readonly slotWritten?: FieldOf<K, number>;
+  /** It touches slots that it does not name. */
+  readonly anySlots?: true;
+  /** A jump, a throw or a suspension: nothing that touches memory crosses it, and it is never dropped. */
+  readonly control?: true;
   /** It may throw or end the program. */
   readonly throws?: true;
   /** It makes an object with an identity of its own. */
@@ -94,3 +116,6 @@ export const READ_I32: OperandRule = { fate: "read", type: "i32" };
 export const WRITE: OperandRule = { fate: "write" };
 export const CARRIED: OperandRule = { fate: "carried" };
 export const STORED: OperandRule = { fate: "stored" };
+export const CONVERTED: OperandRule = { fate: "converted" };
+/** Code of the program, or its caller's own, has it afterwards. */
+export const OPAQUE: OperandRule = { fate: "opaque" };

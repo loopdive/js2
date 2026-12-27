@@ -23,7 +23,7 @@ const SEPARATOR: Message = ["must be str or None, not ?", "None"];
 const PART: Message = ["must be str, not ?", "NoneType"];
 
 /** The parameters for texts, by method. */
-const TEXTS: Readonly<Record<string, Readonly<Record<string, Message>>>> = {
+export const TEXT_PARAMETERS: Readonly<Record<string, Readonly<Record<string, Message>>>> = {
   center: { fill: FILL },
   count: { part: first("count") },
   endswith: { suffix: affix("endswith") },
@@ -45,8 +45,8 @@ const TEXTS: Readonly<Record<string, Readonly<Record<string, Message>>>> = {
   startswith: { prefix: affix("startswith") },
   strip: { characters: characters("strip") },
 };
-const PLACES: ReadonlySet<string> = new Set(["start", "stop"]);
-const NUMBERS: ReadonlySet<string> = new Set(["count", "maxsplit", "tabsize", "width"]);
+export const PLACE_PARAMETERS: ReadonlySet<string> = new Set(["start", "stop"]);
+export const NUMBER_PARAMETERS: ReadonlySet<string> = new Set(["count", "maxsplit", "tabsize", "width"]);
 
 const isTexts = (type: ValueType): type is TupleType => isTuple(type) && type.elements.every((each) => each === "str");
 
@@ -58,7 +58,7 @@ export function textArgument(
   value: PythonValue,
   at: Node,
 ): PythonValue {
-  const message = TEXTS[name]?.[parameter];
+  const message = TEXT_PARAMETERS[name]?.[parameter];
   if (message) {
     // The message says what else the parameter takes.
     const canBeNone = message[0].includes("None");
@@ -66,8 +66,8 @@ export function textArgument(
     const ask = canBeNone ? "_text_or_none_for" : "_text_for";
     return argument(body, value, "str", canBeNone, [ask, ...message], at);
   }
-  if (PLACES.has(parameter)) return argument(body, value, "int", true, ["_place_or_none_for"], at);
-  return NUMBERS.has(parameter) ? argument(body, value, "int", false, ["_int_for"], at) : value;
+  if (PLACE_PARAMETERS.has(parameter)) return argument(body, value, "int", true, ["_place_or_none_for"], at);
+  return NUMBER_PARAMETERS.has(parameter) ? argument(body, value, "int", false, ["_int_for"], at) : value;
 }
 
 function argument(

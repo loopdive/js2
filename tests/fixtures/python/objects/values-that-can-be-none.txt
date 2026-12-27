@@ -1,0 +1,24 @@
+[1, 3, 4, 5, 8, 9]
+[1, 2, 1152921504606846976]
+10 4
+2 True 0
+3 False 1
+'NoneType' object is not subscriptable
+'NoneType' object is not iterable
+object of type 'NoneType' has no len()
+argument of type 'NoneType' is not a container or iterable
+'NoneType' object does not support item assignment
+'NoneType' object has no attribute 'pop'
+3
+6 7 True 2
+unsupported operand type(s) for +: 'NoneType' and 'int'
+'<' not supported between instances of 'int' and 'NoneType'
+unsupported operand type(s) for -=: 'NoneType' and 'int'
+9 18 -9
+1 None 4
+can only concatenate str (not "NoneType") to str
+None 3 text None [1]
+5
+1.5
+can only join an iterable
+a,b

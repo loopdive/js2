@@ -449,6 +449,13 @@ export type AtomicOp =
 
 export type Instr = InstrBase & Positioned;
 
+/** The instruction with the operation `Op`. `Extract` would miss one that is declared for several operations at once. */
+export type InstrOf<Op, I = Instr> = I extends { op: infer Ops } ? (Op extends Ops ? I : never) : never;
+/** The fields that an instruction always has. One that can be missing is a mark of the optimizer. */
+export type FieldOf<Op, I = InstrOf<Op>> = {
+  [Name in keyof I & string]-?: Name extends "op" ? never : undefined extends I[Name] ? never : Name;
+}[keyof I & string];
+
 export type BlockType = { kind: "empty" } | { kind: "val"; type: ValType } | { kind: "type"; typeIdx: TypeHandle };
 
 export interface CatchClause {

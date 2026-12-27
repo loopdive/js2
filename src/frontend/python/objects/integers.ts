@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Integers of any length (`INTEGER`), where nobody says that they stay short: a number up to ±`MAX_INT`, else a NaN with
- * the address of CPython's object in it (`Integer` in `scripts/cpython-objects/objects.c`). The program calculates with
+ * the address of CPython's object in it (`Integer` in `scripts/cpython-objects/integers.c`). The program calculates with
  * numbers, and a NaN that comes in or a result that is too long takes it to CPython's code. A `range` says that the
  * integer is surely short.
  */
@@ -29,9 +29,10 @@ import {
   type Node,
   type NumberComparison,
 } from "../syntax.js";
-import { F64, INTEGER, irTypeOf, isNumeric, type ValueType } from "../types.js";
+import { F64, INTEGER, irTypeOf, isInt, isNumeric, type ValueType } from "../types.js";
 import { boxed } from "./conversions.js";
-import { arithmetic, comparison, text } from "./operations.js";
+import { asInt, canBeLong, isInteger } from "./integer-values.js";
+import { comparison } from "./operations.js";
 
 const OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "/" | "**" | "@">, string>> = {
   "+": "js2_add",
@@ -48,14 +49,6 @@ const OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "/" | "**" | "@">,
 
 /** Each further one needs more code. */
 const MAX_LONG_EXPONENT = 1024;
-
-export const isInteger = ({ type }: PythonValue): boolean => type === INTEGER;
-export const isNumber = (value: PythonValue): boolean => isInteger(value) || isNumeric(value.type);
-
-/** An `int`, or a value that is no integer, as the operations on numbers take it: a long integer is none. */
-const asInt = (value: PythonValue): PythonValue => (isInteger(value) ? { ...value, type: "int" } : value);
-
-const canBeLong = (value: PythonValue): boolean => isInteger(value) && !value.range;
 
 /**
  * What `whenShort` answers for `values` as an `int` each, or `whenLong` if one of them is no number. The references
@@ -84,12 +77,15 @@ function split(
   return made(id);
 }
 
-/** Let CPython calculate. */
-function long(body: PythonBody, operator: keyof typeof OPERATIONS, left: PythonValue, right: PythonValue): IrValueId {
-  const id = body.runtime!.call(body, OPERATIONS[operator], left.id, right.id);
+/** Let CPython's function `symbol` calculate a number or an integer. */
+function called(body: PythonBody, symbol: string, ...args: readonly PythonValue[]): IrValueId {
+  const id = body.runtime!.call(body, symbol, ...args.map(({ id }) => id));
   body.runtime!.requireSuccess(body);
   return id;
 }
+
+const long = (body: PythonBody, operator: keyof typeof OPERATIONS, left: PythonValue, right: PythonValue): IrValueId =>
+  called(body, OPERATIONS[operator], left, right);
 
 /** `left operator right` for two integers; undefined if the result can be of another type. */
 export function calculatedExactly(
@@ -111,10 +107,7 @@ export function calculatedExactly(
         [left, right],
         "float",
         (a, b) => calculated(body, operator, [a!, b!], at).id,
-        () => {
-          const quotient = arithmetic(body, operator, boxed(body, left, at), boxed(body, right, at), at);
-          return body.callPrelude("_float_of_object", quotient).id;
-        },
+        () => called(body, "js2_divide", left, right),
       );
     case "+":
     case "-":
@@ -226,7 +219,12 @@ export const comparedExactly = (
     [left, right],
     "bool",
     (a, b) => compared(body, operator, a!, b!),
-    () => comparison(body, operator, boxed(body, left, at), boxed(body, right, at)).id,
+    () => {
+      if (![left, right].every(({ type }) => isInt(type)))
+        return comparison(body, operator, boxed(body, left, at), boxed(body, right, at)).id;
+      const order = body.runtime!.call(body, "js2_compare", left.id, right.id);
+      return compared(body, operator, { type: "int", id: order }, intConstant(body, 0));
+    },
   ).id;
 
 /** The nearest integer that a number holds exactly. */
@@ -258,28 +256,24 @@ export function sizeOfInteger(body: PythonBody, value: PythonValue, at: Expressi
   );
 }
 
-export const textOfInteger = (body: PythonBody, value: PythonValue, at: Node): IrValueId =>
+export const textOfInteger = (body: PythonBody, value: PythonValue): IrValueId =>
   split(
     body,
     [value],
     "str",
     (short) => numberText(body, short!.id),
-    () => body.callPrelude("_text_of_object", text(body, boxed(body, value, at), false)).id,
+    () => body.callPrelude("_text_of_object", body.runtime!.object(body, "js2_text_of_integer", value.id)).id,
   ).id;
 
 /** `value` as a `float` if it is an integer. */
-export const floatOfInteger = (body: PythonBody, value: PythonValue, at: Expression): PythonValue =>
+export const floatOfInteger = (body: PythonBody, value: PythonValue): PythonValue =>
   isInteger(value)
     ? split(
         body,
         [value],
         "float",
         (short) => short!.id,
-        () => {
-          const id = body.runtime!.call(body, "PyLong_AsDouble", boxed(body, value, at).id);
-          body.runtime!.requireSuccess(body);
-          return id;
-        },
+        () => called(body, "js2_float_of_integer", value),
       )
     : value;
 
@@ -296,9 +290,3 @@ export const hashOfInteger = (
     (short) => hash(short!).id,
     () => long(body, "%", value, intConstant(body, 2 ** 31 - 1)),
   );
-
-/** `value` as an `int` if it is an integer. A long one raises an exception with the message of `failure`. */
-export function shortInteger(body: PythonBody, value: PythonValue, failure = "_integer_too_long"): PythonValue {
-  if (canBeLong(value)) body.failIf(isNaNumber(body, value.id), failure);
-  return asInt(value);
-}
