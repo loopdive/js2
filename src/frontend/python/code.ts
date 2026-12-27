@@ -35,6 +35,9 @@ import { isOptional, nothing, type OptionalType, OptionalTypes } from "./optiona
 import { UnionTypes } from "./unions.js";
 import { DictTypes } from "./dictionaries.js";
 import { SetTypes } from "./sets.js";
+import type { ObjectKnowledge } from "./objects/knowledge.js";
+import type { ObjectLibrary } from "./objects/library.js";
+import { ObjectRuntime, type ObjectStorage } from "./objects/runtime.js";
 import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
 import { reporting } from "./exception-values.js";
@@ -47,6 +50,7 @@ import {
   irTypeOf,
   isNumeric,
   listOf,
+  OBJECT,
   ownStorage,
   type ResultType,
   sharedStorage,
@@ -70,6 +74,8 @@ export interface CodeHome {
   /** Absent for the program itself, `__main__`. */
   readonly moduleName?: string;
   readonly raise?: ModuleStorage["raise"];
+  /** For values whose types are not known. */
+  readonly objects?: { readonly library: ObjectLibrary; readonly knowledge: ObjectKnowledge };
   /** What the code can import from files in other languages. */
   readonly foreign?: ForeignCode;
   /** The unit of the function `ordinal`. */
@@ -102,16 +108,18 @@ export interface PlacedFunction {
 export class PythonCode implements ModuleStorage {
   readonly functions: PlacedFunction[] = [];
   readonly globals: TypedIrProgramGlobal[] = [];
+  readonly objects: ObjectRuntime | undefined;
   readonly prelude: PythonModule;
   readonly module: PythonModule;
   readonly canHandle: boolean;
+  private objectStart: PlacedFunction | undefined;
   private readonly byRef = new Map<IrFuncRef, PlacedFunction>();
   private readonly constructors = new Map<InstanceType, PlacedFunction>();
   private readonly libraries = new Map<string, PythonModule>();
   readonly tuples = new TupleTypes(() => this.classId());
   readonly dicts = new DictTypes((elements) => this.tuples.of(elements));
   readonly sets = new SetTypes((elements) => this.tuples.of(elements));
-  readonly exceptions = new Exceptions();
+  readonly exceptions: Exceptions;
   readonly unions = new UnionTypes(() => this.classId());
   readonly optionals = new OptionalTypes((element) => this.tuples.of([element]));
   private anyType: OptionalType | undefined;
@@ -128,7 +136,11 @@ export class PythonCode implements ModuleStorage {
     // What another language throws is no object of ours.
     const callsOut = home.raise && home.foreign;
     this.canHandle = !callsOut && (hasTry(statements) || raisesStop(statements));
-    this.prelude = new PythonModule(parsePython(PRELUDE), this, "prelude", "python");
+    const { objects } = home;
+    // CPython can raise each of them.
+    this.exceptions = new Exceptions(objects?.knowledge.isUsed ?? false);
+    this.objects = objects && new ObjectRuntime(objects.library, objects.knowledge, this);
+    this.prelude = new PythonModule(objects?.knowledge.prelude ?? parsePython(PRELUDE), this, "prelude", "python");
     this.module = new PythonModule(statements, this, "program", "__main__");
   }
 
@@ -147,6 +159,10 @@ export class PythonCode implements ModuleStorage {
     const start = this.start();
     module.requireAll();
     this.finish();
+    if (this.objectStart) {
+      this.begin(this.objectStart);
+      this.finish();
+    }
     return start;
   }
 
@@ -154,7 +170,8 @@ export class PythonCode implements ModuleStorage {
   finish(): void {
     // Translating one asks for the functions it calls.
     for (const needsLayout of [false, true])
-      for (const placed of this.functions) if (placed.needsLayout === needsLayout) translate(placed);
+      for (const placed of this.functions)
+        if (placed.needsLayout === needsLayout && placed !== this.objectStart) this.begin(placed);
     for (const body of this.moduleBodies) checkModuleCalls(body);
   }
 
@@ -326,7 +343,14 @@ export class PythonCode implements ModuleStorage {
   }
 
   lower({ ref }: PythonFunction): void {
-    translate(this.byRef.get(ref)!);
+    this.begin(this.byRef.get(ref)!);
+  }
+
+  /** Translate `placed`, if that has not begun yet. */
+  private begin(placed: PlacedFunction): void {
+    const { begin } = placed;
+    placed.begin = undefined;
+    if (begin) placed.code = this.objects ? this.objects.knowledge.settleFunction(begin) : begin();
   }
 
   variableRef(module: PythonModule, name: string, type: ValueType): IrGlobalRef {
@@ -339,6 +363,20 @@ export class PythonCode implements ModuleStorage {
     });
     return globalRef;
   }
+
+  objectVariable(name: string): IrGlobalRef {
+    return this.variableRef(this.prelude, name, OBJECT);
+  }
+
+  libraryFunction: ObjectStorage["libraryFunction"] = (name, parameters, result, write) =>
+    this.place(name, NO_PLACE, { exported: false, needsLayout: false }, (id) => {
+      // As if it were exported: its callers are not looked at either, so it keeps its parameters and its result.
+      const builder = new IrFunctionBuilder(id, result ? [result] : [], true, this.home.allocations);
+      parameters.forEach((type, index) => builder.addParam(`arg${index}`, type));
+      builder.openBlock();
+      builder.terminate({ kind: "return", values: [...write(builder)] });
+      return builder.finish();
+    }).ref;
 
   private place(
     name: string,
@@ -361,6 +399,11 @@ export class PythonCode implements ModuleStorage {
     builder.openBlock();
     home.foreign?.begin?.(builder);
     const body = this.moduleBody(builder);
+    if (home.objects?.knowledge.isUsed) {
+      this.objectStart = this.startOfObjects();
+      builder.emitCall(this.objectStart.ref, [], null);
+      body.ownership.begin();
+    }
     const run = (): void => lowerStatements(body, statements, false);
     // Else the entry that calls this function does.
     if (this.raise) run();
@@ -368,6 +411,20 @@ export class PythonCode implements ModuleStorage {
     this.bound = body.bound ?? this.bound;
     builder.terminate({ kind: "return", values: [] });
     return builder.finish();
+  }
+
+  /** The function that starts CPython's objects. It makes the constants of the program, so its code comes last. */
+  private startOfObjects(): PlacedFunction {
+    const name = "python.start of objects";
+    return this.place(name, NO_PLACE, { exported: false, needsLayout: false }, (id) => {
+      const builder = this.functionBuilder(id, "None", false);
+      builder.openBlock();
+      const body = this.newBody(builder, this.prelude);
+      this.objects!.start(body);
+      this.objects!.makeConstants(body);
+      builder.terminate({ kind: "return", values: [] });
+      return builder.finish();
+    });
   }
 
   /** The body of `owner` with its parameters. */
@@ -383,7 +440,9 @@ export class PythonCode implements ModuleStorage {
   private bodyWith(builder: IrFunctionBuilder, owner: BodyOwner, read: (index: number) => IrValueId): PythonBody {
     const { module, definition, parameters } = owner;
     const body = this.newBody(builder, module, owner);
+    if (body.objects) body.ownership.begin();
     definition.parameters.forEach((parameter, index) => {
+      if (parameter.annotation) body.declareType(parameter.name);
       const id = read(index);
       // A method is only called on an instance.
       const self = index === 0 && owner.receiver && present(body, { type: owner.receiver, id });
@@ -401,7 +460,11 @@ export class PythonCode implements ModuleStorage {
     body.initialization?.share(body.bound, definition);
     body.initialization?.check();
     if (!body.bound) builder.terminate({ kind: "unreachable" });
-    else if (returns === "None") builder.terminate({ kind: "return", values: [] });
+    else if (returns === "None") {
+      if (body.objects) body.ownership.releaseAll();
+      builder.terminate({ kind: "return", values: [] });
+    } else if (returns === OBJECT)
+      body.returnValue(this.objects!.none(body), (id) => builder.terminate({ kind: "return", values: [id] }));
     else if (isInstance(returns)) builder.terminate({ kind: "return", values: [none(body, returns).id] });
     else if (isOptional(returns) && returns.nothing === "None")
       builder.terminate({ kind: "return", values: [nothing(body, returns).id] });
@@ -467,7 +530,8 @@ export function globalBindings(
 function checkDefaults(body: PythonBody, { definition, parameters }: FunctionSignature): void {
   body.builder.collectBodyInstrs(() =>
     definition.parameters.forEach(({ name, standard }, index) => {
-      if (standard) lowerAs(body, standard, parameters[index]!, `the default of '${name}'`);
+      if (standard)
+        body.ownership.within(() => lowerAs(body, standard, parameters[index]!, `the default of '${name}'`));
     }),
   );
 }
@@ -479,11 +543,8 @@ function checkModuleCalls({ module, moduleCalls }: PythonBody): void {
   }
 }
 
-function translate(placed: PlacedFunction): void {
-  const { begin } = placed;
-  placed.begin = undefined;
-  if (begin) placed.code = begin();
-}
+/** The place of what no message names. */
+const NO_PLACE: Node = { position: { line: 1, column: 1 } };
 
 /** A new struct whose fields have the values of `content`, or are empty. */
 const newStruct = (

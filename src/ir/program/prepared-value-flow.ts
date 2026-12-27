@@ -6,11 +6,7 @@ import { irValueTypes } from "../analysis/value-types.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import {
-  flatMapArray,
-  forEachInstrDeep,
-  forEachNestedBuffer,
-  mapArray,
-  mapNestedBuffers,
+  asBlockId,
   type IrBlockId,
   type IrBranch,
   type IrFunction,
@@ -18,8 +14,13 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../core/nodes.js";
-import { isBranch, isPlainCarrier } from "../core/node-questions.js";
+import { isPlainCarrier } from "../core/node-questions.js";
 import type { IrType } from "../core/types.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
+import { Part } from "../packed/fixed-parts.js";
+import { operation } from "../packed/operations.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { readingOf } from "../packed/reading.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
 import {
@@ -198,10 +199,12 @@ function aliasSlotReads(
   reaching: ReadonlyMap<IrValueId, SlotDef>,
   aliases: PreparedFlow["aliases"],
 ): void {
-  const pending = fn.blocks.map((block) => block.instrs);
-  for (const buffer of pending) {
+  const packed = readingOf(fn);
+  const pending = [...packed.blockFirst.subarray(0, packed.blockCount)];
+  for (const first of pending) {
     const writes = new Set<IrInstr>();
-    for (const op of buffer) {
+    for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
+      const op = packed.sources[instr]!;
       if (op.kind === "slot.write") writes.add(op);
       if (op.kind === "slot.read") {
         const def = reaching.get(op.result!);
@@ -215,7 +218,7 @@ function aliasSlotReads(
         )
           aliases.set(op.result!, def.write.value);
       }
-      forEachNestedBuffer(op, (child) => pending.push(child));
+      packed.forEachBuffer(instr, (nested) => pending.push(nested));
     }
   }
 }
@@ -328,17 +331,16 @@ function addKindFlow(graph: KindGraph, body: FlowBody): void {
     if (value === null || value === undefined || !edges.carrier(types.get(value))) graph.seedUnknown(returned);
     else edges.connect(value, returned);
   };
-  for (const block of fn.blocks) {
-    for (const root of block.instrs)
-      forEachInstrDeep(root, (i) => {
-        const fact = definedFact(body, i);
-        if (fact && i.result !== null) graph.seed(offset + i.result, fact);
-        if (i.kind === "early.return") returnValue(i.value);
-        if (i.kind === "raw.wasm" && returned !== undefined) graph.seedUnknown(returned);
-        if (!fn.asyncPlan) results.visit(i);
-      });
-    if (block.terminator.kind === "return") returnValue(block.terminator.values[0]);
+  const packed = readingOf(fn);
+  for (const instr of packed.inOrder()) {
+    const i = packed.sources[instr]!;
+    const fact = definedFact(body, i);
+    if (fact && i.result !== null) graph.seed(offset + i.result, fact);
+    if (i.kind === "early.return") returnValue(i.value);
+    if (i.kind === "raw.wasm" && returned !== undefined) graph.seedUnknown(returned);
+    if (!fn.asyncPlan) results.visit(i);
   }
+  for (const { terminator } of fn.blocks) if (terminator.kind === "return") returnValue(terminator.values[0]);
   results.finish();
   if (!fn.asyncPlan && fn.blocks.length > 1) addBlockArguments(graph, body, edges);
 }
@@ -394,6 +396,14 @@ type Equality = { left: IrValueId; right: IrValueId; equal: boolean };
 type PathState = { values: Map<IrValueId, PathFact>; equals: Map<string, Equality> };
 const emptyPath = (): PathState => ({ values: new Map(), equals: new Map() });
 const copyPath = ({ values, equals }: PathState): PathState => ({ values: new Map(values), equals: new Map(equals) });
+/** A function with one of these goes on in the middle of a block, or in no way that its edges show. */
+const ENTERED_OTHERWISE: ReadonlySet<number> = new Set([
+  operation("try"),
+  operation("raw.wasm"),
+  operation("await"),
+  operation("gen.yield"),
+  operation("gen.yieldStar"),
+]);
 const pairKey = (a: IrValueId, b: IrValueId) => (a < b ? a + "/" + b : b + "/" + a);
 const maxPathFacts = 64;
 type Literal = { kind: CarrierKind; value: null | undefined | boolean | number | string };
@@ -587,17 +597,11 @@ function joinPath(path: PathState, other: PathState): PathState {
 }
 
 /** Whether every way into a block is an edge of the block graph. */
-function entersOnlyByEdges(fn: IrFunction, definitions: Definitions): boolean {
-  if (fn.asyncPlan || fn.funcKind === "async" || fn.funcKind === "generator") return false;
-  for (const op of definitions.values())
-    if (op.kind === "await" || op.kind === "gen.yield" || op.kind === "gen.yieldStar") return false;
-  let opaque = false;
-  for (const block of fn.blocks)
-    for (const op of block.instrs)
-      forEachInstrDeep(op, (i) => {
-        if (i.kind === "try" || i.kind === "raw.wasm") opaque = true;
-      });
-  return !opaque;
+function entersOnlyByEdges(packed: PackedFunction): boolean {
+  const { asyncPlan, funcKind } = packed.fn;
+  if (asyncPlan || funcKind === "async" || funcKind === "generator") return false;
+  for (const instr of packed.inOrder()) if (ENTERED_OTHERWISE.has(packed.operationOf(instr))) return false;
+  return true;
 }
 
 /** The targets of edges that go back in `rpo`. This cut includes every cycle. */
@@ -614,7 +618,7 @@ function backedgeTargets(fn: IrFunction, rpo: readonly number[]): ReadonlySet<Ir
 // A path fact describes an evaluated SSA snapshot. Effects can change fields
 // or future reads, but cannot change that value or strict equality on it.
 function preparedPath(
-  fn: IrFunction,
+  packed: PackedFunction,
   facts: KnownKinds,
   types: ValueTypes,
   definitions: Definitions,
@@ -627,8 +631,9 @@ function preparedPath(
     branch: (condition, taken) => scope(refinePath(reader, definitions, path, condition, taken)),
     strictEqual: (left, right) => strictEqualOn(reader, path, left, right),
   });
+  const { fn } = packed;
   const initial = scope(emptyPath());
-  if (fn.blocks.length < 2 || !entersOnlyByEdges(fn, definitions)) return () => initial;
+  if (fn.blocks.length < 2 || !entersOnlyByEdges(packed)) return () => initial;
   const { rpo } = dominanceOf(fn);
   const cut = backedgeTargets(fn, rpo);
   const incoming = new Map<IrBlockId, PathState>();
@@ -675,7 +680,8 @@ export interface PreparedValues extends KnownKinds {
   readonly definitions: Definitions;
   readonly fn: IrFunction;
   readonly types: ValueTypes;
-  readonly path: ReturnType<typeof preparedPath>;
+  /** What is known on the way to each block of `packed`, which is the function as it was. */
+  readonly pathsOf: (packed: PackedFunction) => ReturnType<typeof preparedPath>;
 }
 
 /** Solve kinds and bounds on the legalized Prepared IR. Only nominal unit references
@@ -718,42 +724,63 @@ export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (v
     const facts = lookup(offset);
     const types = irValueTypes(fn);
     const definitions = definitionsOf(fn);
-    // Argument and return summaries need no branch or dominance information.
-    let path: PreparedValues["path"] | undefined;
     return visit({
       fn,
       types,
       definitions,
       ...facts,
-      path: (block) => (path ??= preparedPath(fn, facts, types, definitions, aliases))(block),
+      pathsOf: (packed) => preparedPath(packed, facts, types, definitions, aliases),
     });
   });
 }
 
 /**
- * The function of `values` with what `replace` answers in the place of an instruction. It is asked before the buffers in
- * one, with the kinds as they are known on the way there, and `undefined` keeps the instruction. `valueCount` is that of
- * the function afterwards.
+ * Puts something else in the place of `instr`: adds that to `out` and answers yes. A no keeps the instruction. `scope`
+ * knows the kinds as they are on the way there. It is asked before the buffers in an instruction, and not for branches.
  */
-export function rewriteByPath(
-  { fn, path }: PreparedValues,
-  replace: (instr: IrInstr, scope: PreparedPath) => readonly IrInstr[] | undefined,
-  valueCount: () => number,
-): IrFunction {
-  const rewrite = (buffer: readonly IrInstr[], scope: PreparedPath): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) => {
-      if (isBranch(instr)) {
-        const arm = (ops: readonly IrInstr[], taken: boolean) =>
-          ops.length > 0 ? rewrite(ops, scope.branch(instr.cond, taken)) : ops;
-        const then = arm(instr.then, true);
-        const otherwise = arm(instr.else, false);
-        return then === instr.then && otherwise === instr.else ? instr : { ...instr, then, else: otherwise };
+export type ReplaceOnPath = (instr: number, scope: PreparedPath, out: BufferWriter) => boolean;
+
+/** Changes `packed`, the function of `values`, in place, and answers whether `replace` replaced anything. */
+export function rewriteByPath(values: PreparedValues, packed: PackedFunction, replace: ReplaceOnPath): boolean {
+  const pathTo = values.pathsOf(packed);
+  const rewriting = new PathRewriting(packed, replace);
+  for (let block = 0; block < packed.blockCount; block++) {
+    const first = rewriting.buffer(packed.blockFirst[block]!, pathTo(asBlockId(block)));
+    packed.blockFirst[block] = first;
+  }
+  return rewriting.changed;
+}
+
+class PathRewriting {
+  changed = false;
+
+  constructor(
+    private readonly packed: PackedFunction,
+    private readonly replace: ReplaceOnPath,
+  ) {}
+
+  /** Answers the first instruction of the buffer afterwards. */
+  buffer(first: number, scope: PreparedPath): number {
+    const { packed } = this;
+    const out = new BufferWriter(packed);
+    for (let instr = first; instr !== NONE; ) {
+      const following = packed.next[instr]!;
+      if (packed.flagsOf(instr) & Part.isBranch) {
+        const condition = packed.operandOf(instr, 0);
+        for (const arm of [0, 1])
+          if (packed.bufferOf(instr, arm) !== NONE) this.#nested(instr, arm, scope.branch(condition, arm === 0));
+        out.add(instr);
+      } else if (this.replace(instr, scope, out)) this.changed = true;
+      else {
+        for (let place = 0; place < packed.bufferCount[instr]!; place++) this.#nested(instr, place, scope);
+        out.add(instr);
       }
-      return replace(instr, scope) ?? mapNestedBuffers(instr, (nested) => rewrite(nested, scope));
-    });
-  const blocks = mapArray(fn.blocks, (block) => {
-    const instrs = rewrite(block.instrs, path(block.id));
-    return instrs === block.instrs ? block : { ...block, instrs };
-  });
-  return blocks === fn.blocks ? fn : { ...fn, blocks, valueCount: valueCount() };
+      instr = following;
+    }
+    return out.first;
+  }
+
+  #nested(instr: number, place: number, scope: PreparedPath): void {
+    this.packed.setBuffer(instr, place, this.buffer(this.packed.bufferOf(instr, place), scope));
+  }
 }

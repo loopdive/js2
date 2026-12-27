@@ -122,6 +122,7 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.has-index": FINDS_PROPERTY,
   "js.object.has-own": FINDS_PROPERTY,
   "js.object.has-source-text": FINDS_PROPERTY,
+  "js.object.iterates-by-indices": FINDS_PROPERTY,
   "js.object.source-text": FINDS_PROPERTY,
   "js.object.unheld": FINDS_PROPERTY,
   "js.object.key-path-unresolved": FINDS_PROPERTY,

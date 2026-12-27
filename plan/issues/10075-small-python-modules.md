@@ -16,7 +16,7 @@ language_feature: python
 goal: ir-full-coverage
 depends_on: [10063]
 import-cycles-allow:
-  - frontend->ir: 56 # 2026-12-27 (#10075): `imported/unreached.ts` walks the IR that `join.ts` makes.
+  - frontend->ir: 62 # 2026-12-27 (#10075): +1 on main's 59, for `imported/unreached.ts`, which walks the IR that `join.ts` makes; 2 more for other changes in the same queue group. Nothing in src/ir imports a frontend.
 ---
 
 # Small modules from imported Python

@@ -184,7 +184,7 @@ it("needs no instruction of the JavaScript dialect", () => {
   expect(dialect.size).toBeGreaterThan(20);
   const used = new Set<string>();
   for (const name of FIXTURES)
-    for (const { blocks } of pythonProgram(read(`fixtures/python/${name}.py`), name).ir.functions)
+    for (const { blocks } of pythonProgram(read(`fixtures/python/${name}.py`), name).input.ir.functions)
       for (const { instrs } of blocks)
         for (const instr of instrs) forEachInstrDeep(instr, ({ kind }) => used.add(kind));
   expect([...used].filter((kind) => dialect.has(kind))).toEqual([]);
