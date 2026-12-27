@@ -16,7 +16,14 @@ export type Constant =
 /** A variable of the residual program, which has its value only when that runs. */
 export interface Dynamic {
   readonly kind: "dynamic";
-  readonly type: ScalarType | "list[int]" | "list[float]" | "list[str]";
+  readonly type: ScalarType;
+  readonly name: string;
+}
+
+/** What a list holds that only the residual program knows: a variable of it with a list of its own. */
+export interface LaterList {
+  readonly kind: "later list";
+  readonly element: ScalarType;
   readonly name: string;
 }
 
@@ -59,7 +66,7 @@ export class Cells extends Map<string, Value> {
 
   override get(name: string): Value | undefined {
     const value = this.peek(name);
-    if (value?.kind !== "unclear") return value;
+    if (value?.kind !== "unclear") return value as Value | undefined;
     if (value.loop) throw new NeedsFirstPass(value.loop);
     return refuse(value.detail, value.at);
   }
@@ -68,8 +75,8 @@ export class Cells extends Map<string, Value> {
     return this.get(name) !== undefined;
   }
 
-  /** Also a value that the program must not use. */
-  peek(name: string): Value | Unclear | undefined {
+  /** Also what is no value of the program, or one that it must not use. */
+  peek(name: string): Stored | undefined {
     return super.get(name);
   }
 }
@@ -83,15 +90,26 @@ export interface Unclear {
   readonly loop?: Node;
 }
 
+/** What `Cells` can hold. */
+export type Stored = Value | Unclear | LaterList;
+
+/** The one cell of a list, `items`. */
+export class ListCells extends Cells {}
+
 export class ListObject {
   readonly kind = "list";
-  /** One tuple, under `items`. */
-  readonly cells: Cells;
-  constructor(items: readonly Value[]) {
-    this.cells = new Cells([["items", tuple(items)]]);
+  readonly cells: ListCells = new ListCells();
+  constructor(items: readonly Value[] | LaterList) {
+    // Only this class reads it.
+    this.cells.set("items", ("kind" in items ? items : tuple(items)) as Tuple);
   }
-  get items(): readonly Value[] {
-    return (this.cells.get("items") as Tuple).items;
+  get content(): Tuple | LaterList {
+    return this.cells.get("items") as Tuple | LaterList;
+  }
+  /** The content, if it is known how many items there are. */
+  get known(): readonly Value[] | undefined {
+    const { content } = this;
+    return content.kind === "tuple" ? content.items : undefined;
   }
 }
 
@@ -129,7 +147,22 @@ export class IteratorObject {
   constructor(
     readonly name: string,
     readonly next: (at: Node) => Value | undefined,
+    /** For a loop of the residual program, which takes them all. */
+    readonly places?: Places,
+    /** The same values at once, for a function that needs them all. */
+    readonly all?: (at: Node) => ListObject,
   ) {}
+}
+
+/** The values of an iterator by their places, which only the run knows. */
+export interface Places {
+  /** Whether it is known how many there are. */
+  readonly isKnown: boolean;
+  /** Whether there is none at `place` any more. */
+  readonly isOver: (place: Scalar, at: Node) => Scalar;
+  readonly item: (place: Scalar, at: Node) => Value;
+  /** Before the first: nothing else can use the iterator from now on. */
+  readonly take: (at: Node) => void;
 }
 
 /** What `keys()`, `values()` and `items()` of a dict give, which follows the dict. */
@@ -327,14 +360,13 @@ export const str = (value: string): Constant => ({ kind: "str", value });
 
 const SCALARS: ReadonlySet<string> = new Set(["int", "float", "bool", "str"]);
 
-export const isConstant = (value: Value): value is Constant => SCALARS.has(value.kind);
+export const isConstant = (value: Stored): value is Constant => SCALARS.has(value.kind);
 
-export const isScalar = (value: Value): value is Scalar =>
-  isConstant(value) || (value.kind === "dynamic" && SCALARS.has(value.type));
+export const isScalar = (value: Value): value is Scalar => isConstant(value) || value.kind === "dynamic";
 
 /** `int` for a constant and for a variable of that type; the name of the class for an instance. */
 export function typeName(value: Value): string {
-  if (value.kind === "dynamic") return value.type.replace(/\[.*/, "");
+  if (value.kind === "dynamic") return value.type;
   if (value.kind === "instance") {
     const { type } = value;
     const module = type.isFromLibrary ? type.find("__module__") : undefined;
@@ -355,9 +387,10 @@ export const isNumber = (value: Value): value is Scalar =>
   isScalar(value) && ["int", "float", "bool"].includes(typeName(value));
 
 /** Whether both are surely the same value, or the same object. */
-export function isSame(left: Value, right: Value): boolean {
+export function isSame(left: Value | LaterList, right: Value | LaterList): boolean {
   if (left === right) return true;
   if (left.kind !== right.kind) return false;
+  if (left.kind === "later list") return left.name === (right as LaterList).name;
   if (isConstant(left)) return Object.is(left.value, (right as Constant).value);
   if (left.kind === "none" || left.kind === "ellipsis") return true;
   if (left.kind === "dynamic") return left.name === (right as Dynamic).name;

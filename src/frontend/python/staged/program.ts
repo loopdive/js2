@@ -4,15 +4,18 @@
  * the configuration and the calls between modules. It is Python in the types that `code.ts` translates.
  */
 import { parsePython } from "../parser.js";
-import { refuse } from "../diagnostics.js";
+import { PythonCompileError, refuse } from "../diagnostics.js";
+import { RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
-import { builtins, mathModule } from "./builtins.js";
-import { NeedsFirstPass, Raised } from "./errors.js";
+import { builtins } from "./builtins.js";
+import { Ended, NeedsFirstPass, Raised } from "./errors.js";
 import { isSubclass } from "./attributes.js";
 import { Evaluator, type LoopMemory, positional } from "./evaluator.js";
+import { type FindForeign, foreignModule } from "./foreign.js";
 import { libraryWith } from "./libraries.js";
+import { mathModule } from "./math.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
-import { type Accelerator, kernelModule, stagedModule } from "./support.js";
+import { type Accelerator, KERNELS, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
@@ -32,7 +35,40 @@ export interface ResidualProgram {
   readonly callsKernels: boolean;
 }
 
-export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
+/** Lists of the residual program lose what the evaluation knows of their items, so a program that needs it does without. */
+export function residualProgram(
+  main: SourceFile,
+  find: FindModule,
+  accelerator?: Accelerator,
+  findForeign?: FindForeign,
+): ResidualProgram {
+  try {
+    return evaluatedWith(true, main, find, accelerator, findForeign);
+  } catch (error) {
+    if (!(error instanceof PythonCompileError)) throw error;
+    try {
+      return evaluatedWith(false, main, find, accelerator, findForeign);
+    } catch (second) {
+      // The first one knows more of what the program does.
+      throw second instanceof PythonCompileError ? error : second;
+    }
+  }
+}
+
+/** What stays the same while the evaluation starts again because a loop needs its first pass ahead of it. */
+interface Attempt {
+  readonly hasLaterLists: boolean;
+  readonly parse: (text: string) => readonly Statement[];
+  readonly firstPassAhead: ReadonlySet<Node>;
+}
+
+function evaluatedWith(
+  hasLaterLists: boolean,
+  main: SourceFile,
+  find: FindModule,
+  accelerator: Accelerator | undefined,
+  findForeign: FindForeign | undefined,
+): ResidualProgram {
   const firstPassAhead = new Set<Node>();
   const parsed = new Map<string, readonly Statement[]>();
   const parse = (text: string): readonly Statement[] => {
@@ -42,7 +78,7 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
   };
   for (;;)
     try {
-      return evaluated(main, find, accelerator, parse, firstPassAhead);
+      return evaluated({ hasLaterLists, parse, firstPassAhead }, main, find, accelerator, findForeign);
     } catch (error) {
       if (!(error instanceof NeedsFirstPass)) throw error;
       firstPassAhead.add(error.loop);
@@ -50,11 +86,11 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
 }
 
 function evaluated(
+  { hasLaterLists, parse, firstPassAhead }: Attempt,
   main: SourceFile,
   find: FindModule,
   accelerator: Accelerator | undefined,
-  parse: (text: string) => readonly Statement[],
-  firstPassAhead: ReadonlySet<Node>,
+  findForeign: FindForeign | undefined,
 ): ResidualProgram {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
@@ -78,16 +114,22 @@ function evaluated(
     for (const text of library?.kernels ?? []) kernels.add(text);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
-    if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
-    const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
+    const definitionOf = own ? undefined : findForeign?.(name);
+    if (!own && !definitionOf && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
+    const module = own
+      ? load(name, own, library !== undefined, at)
+      : definitionOf
+        ? foreignModule(name, definitionOf, () => run)
+        : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(modules, name, module);
     if (parent) run.heap.set(parent.cells, name.slice(name.lastIndexOf(".") + 1), module);
-    if (module.cells.has("_begin_loop")) run.memories.push(loopMemory(run, module));
+    if (library && module.cells.has("_begin_loop")) run.memories.push(loopMemory(run, module));
     return module;
   };
 
   const names = builtins(() => run);
   const run: Evaluator = new Evaluator(
+    hasLaterLists,
     names,
     importModule,
     ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
@@ -107,16 +149,20 @@ function evaluated(
     kernelModule("webgpu_", () => run, kernels),
   );
   modules.set(
+    "_twister",
+    typedModule(RANDOM_MODULE, () => run),
+  );
+  modules.set(
     "_staged",
     stagedModule(() => run, accelerator),
   );
   try {
     load("__main__", main, false, start);
   } catch (error) {
-    if (!(error instanceof Raised)) throw error;
-    run.raiseLater(error);
+    if (error instanceof Raised) run.raiseLater(error);
+    else if (!(error instanceof Ended)) throw error;
   }
-  return { statements: run.residual.program(), kernels, callsKernels: run.residual.kernels.size > 0 };
+  return { statements: run.residual.program(), kernels, callsKernels: run.residual.uses(KERNELS) };
 }
 
 const parsed = new Map<string, readonly Statement[]>();

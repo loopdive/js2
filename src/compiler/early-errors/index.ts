@@ -8,7 +8,7 @@
 // an EarlyErrorContext. Behaviour is identical — this is a pure refactor.
 import type { ts } from "../../ts-api.js";
 import type { CompileError } from "../../index.js";
-import { createEarlyErrorContext } from "./context.js";
+import { createEarlyErrorContext, type EarlyErrorOptions } from "./context.js";
 import { runNodeChecks } from "./node-checks.js";
 import { checkDuplicateLabels } from "./labels.js";
 import {
@@ -34,10 +34,7 @@ import {
  * The order of the passes below is preserved exactly from the original
  * monolithic implementation.
  */
-export function detectEarlyErrors(
-  sourceFile: ts.SourceFile,
-  opts?: { moduleGoal?: boolean; scriptGoal?: boolean; scriptTopLevel?: boolean },
-): CompileError[] {
+export function detectEarlyErrors(sourceFile: ts.SourceFile, opts?: EarlyErrorOptions): CompileError[] {
   const ctx = createEarlyErrorContext(sourceFile, opts);
 
   // Per-node walk: update/assignment targets, strict-mode rules, duplicate
@@ -88,11 +85,7 @@ export function detectEarlyErrors(
  * is harmless in the intended use: a false positive only means a dead binding
  * is KEPT, never that an error reaches the user's diagnostics.
  */
-export function subtreeHasEarlyError(
-  sourceFile: ts.SourceFile,
-  node: ts.Node,
-  opts?: { moduleGoal?: boolean; scriptGoal?: boolean; scriptTopLevel?: boolean },
-): boolean {
+export function subtreeHasEarlyError(sourceFile: ts.SourceFile, node: ts.Node, opts?: EarlyErrorOptions): boolean {
   const ctx = createEarlyErrorContext(sourceFile, opts);
   runNodeChecks(ctx, node);
   return ctx.errors.some((error) => error.severity !== "warning");

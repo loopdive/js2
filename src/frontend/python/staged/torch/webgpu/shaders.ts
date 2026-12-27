@@ -4,7 +4,9 @@
  * their numbers. It has 32 bit floats and integers under the same names, so every access says which it means. WGSL
  * promises nothing about infinities and NaN, so what depends on one looks at its bits.
  */
-interface Shader {
+import { TRAINING_ELEMENTS, TRAINING_ROWS } from "./training.js";
+
+export interface Shader {
   readonly name: string;
   /** The names of the first arguments, which are integers; `number(n)` reads the argument `n` as a float. */
   readonly takes: string;
@@ -12,6 +14,9 @@ interface Shader {
   readonly count: string;
   readonly body: string;
 }
+
+/** `step`: how far apart its rows lie. */
+export type RowShader = Shader & { readonly step: string };
 
 const COMMON = `
 struct Arguments { words: array<vec4<u32>, 6> }
@@ -222,7 +227,7 @@ const ELEMENTS: readonly Shader[] = [
 ];
 
 /** These have a workgroup for each row of \`n\` elements, whose invocations share the work on it. */
-const ROWS: readonly (Shader & { readonly step: string })[] = [
+const ROWS: readonly RowShader[] = [
   {
     name: "layer_norm",
     takes: "firstTo firstSource scales offsets rows n",
@@ -281,8 +286,8 @@ ${names.join("")}  ${start}
 
 export const SHADERS = [
   COMMON,
-  ...ELEMENTS.map((shader) => entryPoint(shader, "let index = group * 64u + local;")),
-  ...ROWS.map((shader) => {
+  ...[...ELEMENTS, ...TRAINING_ELEMENTS].map((shader) => entryPoint(shader, "let index = group * 64u + local;")),
+  ...[...ROWS, ...TRAINING_ROWS].map((shader) => {
     const row = `row * ${shader.step}`;
     return entryPoint(shader, `let row = group;\n  let to = firstTo + ${row};\n  let source = firstSource + ${row};`);
   }),

@@ -32,7 +32,7 @@ export async function runPython(module: Uint8Array, device?: GPUDevice): Promise
     device && webgpuKernelHost(device, (): WebAssembly.Memory => instance.exports.memory as WebAssembly.Memory);
   const { instance }: WebAssembly.WebAssemblyInstantiatedSource = await WebAssembly.instantiate(
     module as BufferSource,
-    { env: SERVICES, ...(host && kernelImports(host)) },
+    { [EMBEDDER_RANDOM.module]: SERVICES, ...(host && kernelImports(host)) },
   );
   const exports = instance.exports as PythonRun["exports"];
   const start = exports.__module_init!;

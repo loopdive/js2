@@ -48,9 +48,15 @@ def islice(iterable, *bounds):
         following += step or 1
 
 
+def accumulate(iterable):
+    result = []
+    for value in iterable:
+        result.append(result[-1] + value if result else value)
+    return iter(result)
+
+
 def repeat(value, times):
-    for _ in range(times):
-        yield value
+    return iter([value] * times)
 
 
 def product(*iterables, repeat=1):
