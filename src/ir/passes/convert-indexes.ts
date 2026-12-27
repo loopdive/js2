@@ -30,8 +30,11 @@ import type {
   IrValueId,
 } from "../core/nodes.js";
 import { INTEGER_BIAS } from "../../shared/contracts/integer-bias.js";
-import { I64, NewValues } from "./new-values.js";
-import { rewriteBlocks } from "./rewriting.js";
+import type { BufferWriter } from "../packed/buffer-writer.js";
+import { replaceInstruction, rewriteInstructions } from "../packed/edits.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+import { onPacked } from "../packed/reading.js";
+import { I64, type InstrSink, type NewValues, PackedNewValues } from "./new-values.js";
 
 /** Less than any integer that steps from an int32 come to. */
 const NO_INDEX = -(1n << 62n);
@@ -42,7 +45,8 @@ export function convertIndexes(fn: IrFunction): IrFunction {
   const uses = usesOf(fn);
   const conversions = indexConversionsOf(fn, defs, uses);
   if (conversions.size === 0) return fn;
-  return new IndexConverting(fn, defs, conversions, indexVariablesOf(fn, defs, uses, conversions)).apply();
+  const variables = indexVariablesOf(fn, defs, uses, conversions);
+  return onPacked(fn, (packed) => new IndexConverting(packed, defs, conversions, variables).run());
 }
 
 class IndexConverting {
@@ -53,42 +57,53 @@ class IndexConverting {
   private readonly added: NewValues;
 
   constructor(
-    private readonly fn: IrFunction,
+    private readonly packed: PackedFunction,
     private readonly defs: IrDefinitions,
     private readonly conversions: ReadonlySet<IrInstrUnary>,
     variables: ReadonlySet<number>,
   ) {
-    const first = fn.slots?.length ?? 0;
+    const before = packed.fn.slots ?? [];
     this.slots = new Map(
       [...variables].map((slot, at) => [
         slot,
-        { index: first + at, name: `${fn.slots![slot]!.name}$index`, type: { kind: "i64" } },
+        { index: before.length + at, name: `${before[slot]!.name}$index`, type: { kind: "i64" } },
       ]),
     );
-    this.added = new NewValues(fn.valueCount);
+    this.added = new PackedNewValues(packed);
   }
 
-  apply(): IrFunction {
-    const { fn } = this;
-    const blocks = rewriteBlocks(fn, this.rewrite);
-    return { ...fn, blocks, slots: [...(fn.slots ?? []), ...this.slots.values()], valueCount: this.added.valueCount };
+  /** There is a conversion, and every one changes. */
+  run(): boolean {
+    const { packed, slots } = this;
+    rewriteInstructions(packed, this.rewrite);
+    packed.fn = { ...packed.fn, slots: [...(packed.fn.slots ?? []), ...slots.values()] };
+    return true;
   }
 
-  private readonly rewrite = (instr: IrInstr, out: IrInstr[]): void => {
-    if (instr.kind === "unary" && this.conversions.has(instr)) {
-      const rand = this.indexes.get(instr.rand) ?? this.biasedBits(instr.rand, instr, out);
-      out.push({ ...instr, op: "i32.wrap_i64", rand });
-      return;
-    }
-    if (instr.kind === "binary" && this.testIndex(instr, out)) return;
-    out.push(instr);
+  private readonly rewrite = (row: number, out: BufferWriter): void => {
+    const instr = this.packed.sources[row]!;
+    const next =
+      instr.kind === "unary"
+        ? this.convert(instr, out)
+        : instr.kind === "binary"
+          ? this.testIndex(instr, out)
+          : undefined;
+    if (next) replaceInstruction(this.packed, row, next);
+    out.add(row);
+    if (next) return;
     const step = indexStepOf(instr, this.defs);
     if (instr.kind === "slot.read") this.readIndex(instr, out);
     else if (instr.kind === "slot.write") this.writeIndex(instr, out);
     else if (step) this.moveIndex(instr.result!, step, instr, out);
   };
 
-  private readIndex(read: IrInstrSlotRead, out: IrInstr[]): void {
+  private convert(instr: IrInstrUnary, out: BufferWriter): IrInstr | undefined {
+    if (!this.conversions.has(instr)) return undefined;
+    const rand = this.indexes.get(instr.rand) ?? this.biasedBits(instr.rand, instr, out);
+    return { ...instr, op: "i32.wrap_i64", rand };
+  }
+
+  private readIndex(read: IrInstrSlotRead, out: BufferWriter): void {
     const slot = this.slots.get(read.slotIndex);
     if (!slot) return;
     const result = this.added.next();
@@ -96,14 +111,14 @@ class IndexConverting {
     this.indexes.set(read.result!, result);
   }
 
-  private writeIndex(write: IrInstrSlotWrite, out: IrInstr[]): void {
+  private writeIndex(write: IrInstrSlotWrite, out: BufferWriter): void {
     const slot = this.slots.get(write.slotIndex);
     if (!slot) return;
     const value = this.indexes.get(write.value) ?? this.indexOf(write.value, write, out);
     out.push({ ...write, slotIndex: slot.index, value });
   }
 
-  private moveIndex(number: IrValueId, { from, by }: IndexStep, user: IrInstr, out: IrInstr[]): void {
+  private moveIndex(number: IrValueId, { from, by }: IndexStep, user: IrInstr, out: BufferWriter): void {
     const lhs = this.indexes.get(from);
     if (lhs === undefined) return;
     const { added } = this;
@@ -118,18 +133,16 @@ class IndexConverting {
   }
 
   /** `test` on the i64 beside its key: whether that is an int32, or an index below a length. */
-  private testIndex(test: IrInstrBinary, out: IrInstr[]): boolean {
+  private testIndex(test: IrInstrBinary, out: BufferWriter): IrInstr | undefined {
     const below = this.testBelowLength(test);
     if (below) {
       const rhs = this.widened("i64.extend_i32_u", below.length, test, out);
-      out.push({ ...test, op: "i64.lt_u", lhs: below.index, rhs });
-      return true;
+      return { ...test, op: "i64.lt_u", lhs: below.index, rhs };
     }
     const conversion = testedConversion(test, this.defs);
     const rhs = conversion && this.indexes.get(conversion.rand);
-    if (rhs === undefined) return false;
-    out.push({ ...test, op: "i64.eq", lhs: this.widened("i64.extend_i32_s", conversion!.result!, test, out), rhs });
-    return true;
+    if (rhs === undefined) return undefined;
+    return { ...test, op: "i64.eq", lhs: this.widened("i64.extend_i32_s", conversion!.result!, test, out), rhs };
   }
 
   /** The operands of `f64(i32(key)) == key && i32(key) < length`, where the length is one of a vector. */
@@ -144,7 +157,7 @@ class IndexConverting {
   }
 
   /** The i64 of a number that nothing is known of. */
-  private indexOf(number: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
+  private indexOf(number: IrValueId, user: IrInstr, out: InstrSink): IrValueId {
     const { added } = this;
     const bits = this.biasedBits(number, user, out);
     const word = added.word({ kind: "unary", op: "i32.wrap_i64", rand: bits }, user, out);
@@ -156,7 +169,7 @@ class IndexConverting {
   }
 
   /** An i64 with the low 32 bits of an int32 `number`, and with any others for another number. */
-  private biasedBits(number: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
+  private biasedBits(number: IrValueId, user: IrInstr, out: InstrSink): IrValueId {
     const { added } = this;
     const bias = added.constantNumber(INTEGER_BIAS, user, out);
     const biased = added.number({ kind: "binary", op: "f64.add", lhs: number, rhs: bias }, user, out);
@@ -167,7 +180,7 @@ class IndexConverting {
     op: "i64.extend_i32_s" | "i64.extend_i32_u",
     word: IrValueId,
     user: IrInstr,
-    out: IrInstr[],
+    out: InstrSink,
   ): IrValueId {
     return this.added.wide({ kind: "unary", op, rand: word }, user, out);
   }

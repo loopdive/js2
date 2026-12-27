@@ -6,6 +6,7 @@ import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
+import { usesOf } from "../analysis/function-uses.js";
 import { reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
@@ -76,6 +77,7 @@ export function optimizePreparedIrProgramIr(
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
   const {
     hygiene,
+    cleanedAfter,
     foldAnswers,
     validate,
     validateStep,
@@ -177,13 +179,17 @@ export function optimizePreparedIrProgramIr(
   // A checked program computes with f64.
   const { checkProofs: checked } = controls;
   const divided = (fn: IrFunction): IrFunction => {
+    if (fn.asyncPlan) return fn;
     const integers = foldedRanges.rangesOf(fn);
-    const next = divideIntegers(mathOfIntegers(fn, integers), integers);
-    return next === fn ? fn : hygiene(next);
+    const { users } = usesOf(fn);
+    return cleanedAfter(fn, (packed) => {
+      const hasMath = mathOfIntegers(packed, integers, users);
+      return divideIntegers(packed, integers) || hasMath;
+    });
   };
   const functions = checked ? folded : mapArray(folded, divided);
   const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions, exported);
-  const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
+  const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges, cleanedAfter)));
   const numbered = checked ? checkProofs : narrowIntegers;
   const optimized = numbered(functions, ranges).map((fn) => {
     const leadsBack = reentryOf(fn);
