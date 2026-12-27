@@ -850,8 +850,9 @@ The sweep now merges a ready PR with the queued ones that share a file with it, 
 leaves it out while one conflicts: `skip (conflicts-with-queued:#9405 (shared: …))`.
 It writes a comment on the PR, once per head, also for a conflict with `main`.
 
-**What to do:** merge the PR named there into your branch at once and push. Your PR is
-then queued right behind it and lands in the same round.
+**What to do:** wait until the PR named there has landed, then merge `main` once and
+push. Do not merge the other PR itself: GitHub merges from one common ancestor, and a
+PR with two of them can stay conflicting there while git merges it cleanly (#9907).
 
 ### The labels `priority` and `queue-check` (#9498)
 
@@ -1342,7 +1343,8 @@ goes through §8, not through a workflow edit.
 `quality-lane (speed)` compiles six Octane programs and Acorn (WasmGC and linear memory) with the compiler of the
 commit a queue entry is built on and with the entry's own, and times both builds in turns on the same runner
 (`benchmarks/speed-guard/`). It fails when a program takes 1.25 times as long or no longer runs. Only entries that
-change `src/` are measured. It runs in the queue, not on main.
+change `src/` are measured. It runs in the queue, not on main. A timed call has to contain several garbage collections
+(#9914), so keep `CALL_MS` far above the 25 ms that one takes in Splay.
 
 - Reproduce: `pnpm run check:speed --base <commit> [--only richards,acorn-linear]`.
 - Accept a loss in the PR's own issue file, by program and with a reason:

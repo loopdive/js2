@@ -394,6 +394,13 @@ function inferElementTypes(
   };
   visitEvidence(fn.body!);
 
+  // An assumption too: `isProvenUse` of `source-number-vectors.ts` asks whether the receiver, or the callback, gives
+  // numbers.
+  for (const call of arrayCalls) {
+    const group = methodOf(call)?.method.result === "vector" ? groupForExpression(call) : undefined;
+    if (group?.concrete.size === 0) group.concrete.add("number");
+  }
+
   const results = new Map<string, EmptyArrayInferenceResult>();
   for (const [root, group] of groups) {
     const evidence = [...group.concrete].sort();
