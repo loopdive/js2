@@ -14,7 +14,8 @@
 import type { SlotFacts } from "../analysis/affine-index.js";
 import { type DivisibleLoop, divisibleLoop, isBuffer, LEAST_WORK, type LoopArray } from "../analysis/divisible-loop.js";
 import { atomsOf, type Polynomial } from "../analysis/integer-polynomial.js";
-import { instructionsOf, type LoopConstant } from "../analysis/loop-constants.js";
+import type { LoopConstant } from "../analysis/loop-constants.js";
+import type { Expected } from "../analysis/loop-reads.js";
 import { type NumberFunctions, numberFunctionsOf } from "../analysis/number-functions.js";
 import { type IrLoop, isIrLoop, slotSsaOf } from "../analysis/slot-ssa.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
@@ -28,13 +29,15 @@ import {
   flatMapArray,
   type IrFunction,
   type IrInstr,
+  type IrInstrIf,
   type IrValueId,
   mapArray,
   mapNestedBuffers,
 } from "../core/nodes.js";
+import { irBool } from "../numeric/boolean-brand.js";
+import { renameDirectOperands } from "./inline-small.js";
 import { type LoopPasses, loopPassesFunction } from "./loop-passes-function.js";
 import { type Computation, F64, NewValues } from "./new-values.js";
-import { RenamedCopy } from "./renamed-copy.js";
 
 /** `functions` with calls beside their divisible loops, and the functions that those call. `added` gets to know the latter. */
 export function divideLoops(
@@ -69,9 +72,9 @@ function divided(
     flatMapArray(buffer, (instr) => {
       const found = isIrLoop(instr) && divisibleLoop(instr, facts, types, costOfCall);
       if (!found) return mapNestedBuffers(instr, rewrite);
-      const passes = loopPassesFunction(fn, instr, found.range, facts, types, added.length);
+      const passes = loopPassesFunction(fn, found, facts, added.length);
       added.push(passes);
-      return new LoopFront(instr, values, facts.defs).offer(found, passes);
+      return new LoopFront(instr, found, values, facts.defs).offer(passes);
     });
   const blocks = mapArray(fn.blocks, (block) => {
     const instrs = rewrite(block.instrs);
@@ -83,31 +86,52 @@ function divided(
 /** What a divisible loop asks and computes before it begins. */
 class LoopFront {
   readonly #loop: IrLoop;
+  readonly #found: DivisibleLoop;
   readonly #values: NewValues;
   readonly #definitions: SlotFacts["defs"];
-  /** What the loop computes anew in each pass. */
-  readonly #inside: ReadonlySet<IrInstr>;
 
-  constructor(loop: IrLoop, values: NewValues, definitions: SlotFacts["defs"]) {
+  constructor(loop: IrLoop, found: DivisibleLoop, values: NewValues, definitions: SlotFacts["defs"]) {
     this.#loop = loop;
+    this.#found = found;
     this.#values = values;
     this.#definitions = definitions;
-    this.#inside = instructionsOf(loop);
   }
 
   /** What stands in the place of the loop. */
-  offer(found: DivisibleLoop, passes: LoopPasses): readonly IrInstr[] {
+  offer(passes: LoopPasses): readonly IrInstr[] {
     const loop = this.#loop;
     const out: IrInstr[] = [];
-    const numbers = new Map([...found.numbers].map(([atom, constant]) => [atom, this.#numberOf(constant, out)]));
-    const work = this.#sum(found.work, numbers, out);
-    const least = this.#values.constantNumber(LEAST_WORK, loop, out);
-    const isLong = this.#values.word({ kind: "binary", op: "f64.ge", lhs: work, rhs: least }, loop, out);
-    const areIndependent = this.#and(isLong, (then) => this.#allHold(found, numbers, then), out);
-    const isDone = this.#and(areIndependent, (then) => this.#call(found, passes, numbers, work, then), out);
+    const isDone = this.#ifExpected(this.#found.reads.expected, (then) => this.#shared(passes, then), out);
     const cond = this.#values.word({ kind: "unary", op: "i32.eqz", rand: isDone }, loop, out);
     out.push({ kind: "if.stmt", cond, then: [loop], else: [], result: null, resultType: null, site: loop.site });
     return out;
+  }
+
+  /** `next()`, if all is as expected. */
+  #ifExpected([first, ...rest]: readonly Expected[], next: (out: IrInstr[]) => IrValueId, out: IrInstr[]): IrValueId {
+    return first ? this.#and(this.#holds(first, out), (then) => this.#ifExpected(rest, next, then), out) : next(out);
+  }
+
+  #holds(expected: Expected, out: IrInstr[]): IrValueId {
+    const word = (computation: Computation): IrValueId => this.#values.word(computation, this.#loop, out);
+    if ("error" in expected) return word({ kind: "unary", op: "i32.eqz", rand: this.#valueOf(expected.error, out) });
+    const value = this.#valueOf(expected.object, out);
+    return expected.shapes
+      .map((targetShape) =>
+        this.#values.define({ kind: "class.instanceof", value, targetShape }, irBool(), this.#loop, out),
+      )
+      .reduce((lhs, rhs) => word({ kind: "binary", op: "i32.or", lhs, rhs }));
+  }
+
+  /** Whether the passes are independent, worth it and done. */
+  #shared(passes: LoopPasses, out: IrInstr[]): IrValueId {
+    const { numbers: constants, work: products } = this.#found;
+    const numbers = new Map([...constants].map(([atom, constant]) => [atom, this.#numberOf(constant, out)]));
+    const work = this.#sum(products, numbers, out);
+    const least = this.#values.constantNumber(LEAST_WORK, this.#loop, out);
+    const isLong = this.#values.word({ kind: "binary", op: "f64.ge", lhs: work, rhs: least }, this.#loop, out);
+    const areIndependent = this.#and(isLong, (then) => this.#allHold(numbers, then), out);
+    return this.#and(areIndependent, (then) => this.#call(passes, numbers, work, then), out);
   }
 
   /** `cond && next()` */
@@ -121,12 +145,12 @@ class LoopFront {
 
   /** Whether the function has run the passes. */
   #call(
-    { first, end, range }: DivisibleLoop,
     { fn, captures }: LoopPasses,
     numbers: ReadonlyMap<number, IrValueId>,
     work: IrValueId,
     out: IrInstr[],
   ): IrValueId {
+    const { first, end, range } = this.#found;
     const wordOf = (sum: Polynomial): IrValueId => {
       const rand = this.#sum(sum, numbers, out);
       return this.#values.word({ kind: "unary", op: "i32.trunc_sat_f64_s", rand }, this.#loop, out);
@@ -142,7 +166,8 @@ class LoopFront {
   }
 
   /** Whether the numbers are whole and not negative, the sums greater than zero, and the arrays different ones. */
-  #allHold({ positive, distinct }: DivisibleLoop, numbers: ReadonlyMap<number, IrValueId>, out: IrInstr[]): IrValueId {
+  #allHold(numbers: ReadonlyMap<number, IrValueId>, out: IrInstr[]): IrValueId {
+    const { positive, distinct } = this.#found;
     const word = (computation: Computation): IrValueId => this.#values.word(computation, this.#loop, out);
     const zero = this.#values.constantNumber(0, this.#loop, out);
     const tests: IrValueId[] = [];
@@ -192,14 +217,38 @@ class LoopFront {
   #valueOf(constant: LoopConstant, out: IrInstr[]): IrValueId {
     if (constant.slot !== undefined)
       return this.#values.define({ kind: "slot.read", slotIndex: constant.slot }, constant.type, this.#loop, out);
-    const copy = new RenamedCopy(() => this.#values.next());
-    const compute = (value: IrValueId): void => {
-      const def = this.#definitions.get(value);
-      if (!def || !this.#inside.has(def) || copy.values.has(value)) return;
-      collectUses(def).forEach(compute);
-      out.push(...copy.of(def));
-    };
-    compute(constant.value);
-    return copy.values.get(constant.value) ?? constant.value;
+    return this.#computed(constant.value, new Map(), out);
+  }
+
+  /** `value` as it is in all passes, where `known` has what `out` computed before. */
+  #computed(value: IrValueId, known: Map<IrValueId, IrValueId>, out: IrInstr[]): IrValueId {
+    const { constants } = this.#found;
+    const def = this.#definitions.get(value);
+    if (!def || !constants.inside.has(def)) return value;
+    const before = known.get(value);
+    if (before !== undefined) return before;
+    // The object is known to be of the class that a guard asks for.
+    const result =
+      def.kind !== "if"
+        ? this.#repeated(def, known, out)
+        : constants.isGuard(def)
+          ? this.#computed(def.thenValue, known, out)
+          : this.#chosen(def, known, out);
+    known.set(value, result);
+    return result;
+  }
+
+  #repeated(instr: IrInstr, known: Map<IrValueId, IrValueId>, out: IrInstr[]): IrValueId {
+    const operands = new Map(collectUses(instr).map((operand) => [operand, this.#computed(operand, known, out)]));
+    return this.#values.define(renameDirectOperands(instr, operands), instr.resultType!, this.#loop, out);
+  }
+
+  #chosen(choice: IrInstrIf, known: Map<IrValueId, IrValueId>, out: IrInstr[]): IrValueId {
+    const cond = this.#computed(choice.cond, known, out);
+    const [then, otherwise]: [IrInstr[], IrInstr[]] = [[], []];
+    const thenValue = this.#computed(choice.thenValue, new Map(known), then);
+    const elseValue = this.#computed(choice.elseValue, new Map(known), otherwise);
+    const arms = { then, thenValue, else: otherwise, elseValue };
+    return this.#values.define({ kind: "if", cond, ...arms }, choice.resultType!, this.#loop, out);
   }
 }
