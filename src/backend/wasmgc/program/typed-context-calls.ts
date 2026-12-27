@@ -2,7 +2,7 @@
 
 import { buildClosureMethodCallBody } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import { i32Const as n, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { isLocalAccess, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, rewriteChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, NO_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, StructTypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -14,7 +14,7 @@ import {
   CLOSURE_BAG_FIELD_IDX,
   CLOSURE_FUNC_FIELD_IDX,
 } from "../../../runtime/wasmgc/values/closure-layouts.js";
-import { canonicalTypes } from "./canonical-gc-types.js";
+import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { inspectReceiverSites } from "./receiver-helper-sites.js";
 import { privateMethodTag } from "./guarded-prototype-methods.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
@@ -100,25 +100,9 @@ export function planTypedContextCall(
     return;
 
   const arm = (ops: NeutralInstr[]) => {
-    // The projected dispatcher can test only the immutable code pointer.
-    // Our fast path still checks the carrier before loading that pointer.
-    let allocation = carrier;
-    if (ops.length === 6) {
-      const [value, test, , , both] = ops;
-      if (!isGet(value, saveCallee.index) || test?.op !== "object.is" || both?.op !== "i32.and") return;
-      allocation = test.type;
-    } else if (ops.length !== 3) return;
-    const [raw, codeTest, select] = ops.length === 3 ? ops : [ops[2], ops[3], ops[5]];
-    if (
-      !isGet(raw, saveCode.index) ||
-      codeTest?.op !== "object.is" ||
-      codeTest.nullable ||
-      select?.op !== "if" ||
-      select.blockType.kind !== "val" ||
-      select.blockType.type.kind !== "anyref"
-    )
-      return;
-    const type = codeTest.type;
+    const match = dispatchArm(ops, saveCallee.index, saveCode.index);
+    if (!match) return;
+    const { allocation = carrier, type, branch: select } = match;
     const callable = signature(types, type);
     if (callable?.kind !== "func" || callable.params.length !== 3 || callable.results.length !== 1) return;
     const [self, arg, context] = callable.params;
@@ -187,36 +171,42 @@ export function planTypedContextCall(
 const constI32 = (op: NeutralInstr | undefined, value: number) => op?.op === "i32.const" && op.value === value;
 type TypedPlan = NonNullable<ReturnType<typeof planTypedContextCall>>;
 
+// A projected dispatcher tests the immutable code pointer alone. The six-instruction
+// form additionally checks the allocation. Preserve which of the two supplied the proof.
+function dispatchArm(ops: NeutralInstr[], callee: number, target: number) {
+  let allocation: number | undefined;
+  if (ops.length === 6) {
+    const [arg, test, , , both] = ops;
+    if (!isGet(arg, callee) || test?.op !== "object.is" || both?.op !== "i32.and") return;
+    allocation = test.type;
+  } else if (ops.length !== 3) return;
+  const [code, test, branch] = ops.length === 3 ? ops : [ops[2], ops[3], ops[5]];
+  if (
+    !isGet(code, target) ||
+    test?.op !== "object.is" ||
+    test.nullable ||
+    branch?.op !== "if" ||
+    branch.blockType.kind !== "val" ||
+    branch.blockType.type.kind !== "anyref"
+  )
+    return;
+  return { allocation, type: test.type, branch };
+}
+
 /** Authenticate the actual generic dispatcher arm that packages one extra
  * argument for a plain, zero-formal closure after invocation-context lifting. */
 function zeroFormalArm(mod: PhysicalModuleStorage<NeutralInstr>, plan: TypedPlan) {
   const types = indexPhysicalTypes(mod.types).entries;
   const earlier: number[] = [];
   let ops: NeutralInstr[] | undefined = mod.functions[plan.dispatcher]!.body.slice(11);
-  while (ops?.length === 6) {
-    const [arg, carrierTest, code, codeTest, join, branch]: readonly NeutralInstr[] = ops;
-    if (
-      !isGet(arg, plan.callee) ||
-      carrierTest?.op !== "object.is" ||
-      !isGet(code, plan.codeLocal) ||
-      codeTest?.op !== "object.is" ||
-      codeTest.nullable ||
-      join?.op !== "i32.and" ||
-      branch?.op !== "if" ||
-      branch.blockType.kind !== "val" ||
-      branch.blockType.type.kind !== "anyref"
-    )
-      return;
-    const type = codeTest.type;
+  while (ops) {
+    const arm = dispatchArm(ops, plan.callee, plan.codeLocal);
+    if (!arm) return;
+    const { type, branch, allocation } = arm;
     const sig = types[type]?.definition;
     if (sig?.kind !== "func") return;
     const self = sig.params[0];
-    const carrier = types[carrierTest.type]?.definition;
     if (
-      carrier?.kind === "struct" &&
-      carrier.superTypeIdx === plan.carrier &&
-      !carrier.final &&
-      carrier.fields.length === 3 &&
       sig.params.length === 4 &&
       (self?.kind === "ref" || self?.kind === "ref_null") &&
       self.typeIdx === plan.carrier &&
@@ -227,33 +217,52 @@ function zeroFormalArm(mod: PhysicalModuleStorage<NeutralInstr>, plan: TypedPlan
       sig.results[0]?.kind === "anyref" &&
       preservesZeroFormalCall(branch.then, plan, type)
     ) {
-      const field = carrier.fields[CLOSURE_FUNC_FIELD_IDX];
-      const arity = carrier.fields[CLOSURE_ARITY_FIELD_IDX];
-      const bag = carrier.fields[CLOSURE_BAG_FIELD_IDX];
-      if (
-        plan.code.field !== CLOSURE_FUNC_FIELD_IDX ||
-        field?.mutable !== false ||
-        field.type.kind !== "funcref" ||
-        arity?.mutable !== false ||
-        arity.type.kind !== "i32" ||
-        bag?.mutable !== true ||
-        bag.type.kind !== "anyref"
-      )
-        return;
-      const marker: StructTypeDef = {
-        ...carrier,
-        fields: [{ ...field, type: { kind: "ref", typeIdx: type } }, arity, bag],
-        superTypeIdx: carrierTest.type,
-        final: true,
-      };
+      if (plan.code.field !== CLOSURE_FUNC_FIELD_IDX) return;
+      // A tagged target proves its own identity. It needs the dispatch signature
+      // even when all plain allocations have already been tagged for profiling.
+      const plain = argumentFreeMarker(mod, types, plan.carrier, type, allocation);
+      const ids = canonicalTypes(plain ? [...mod.types, plain.marker] : mod.types, new Map(), { id: 0 });
+      if (earlier.some((prior) => ids[prior] === ids[type])) return;
       const index = types.length;
-      const ids = canonicalTypes([...mod.types, marker], new Map(), { id: 0 });
-      if (ids.indexOf(ids[index]!) !== index || earlier.some((prior) => ids[prior] === ids[type])) return;
-      return { index, marker, type };
+      const marker = plain && ids.indexOf(ids[index]!) === index ? { ...plain, index, type } : undefined;
+      return { type, allocation, marker };
     }
     earlier.push(type);
     ops = branch.else;
   }
+}
+
+function argumentFreeMarker(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  types: ReturnType<typeof indexPhysicalTypes>["entries"],
+  root: number,
+  type: number,
+  allocation: number | undefined,
+) {
+  const sites = argumentFreeAllocations(mod, type, allocation);
+  if (!sites) return;
+  const carrier = types[sites.type]?.definition;
+  if (carrier?.kind !== "struct" || carrier.superTypeIdx !== root || carrier.final || carrier.fields.length !== 3)
+    return;
+  const field = carrier.fields[CLOSURE_FUNC_FIELD_IDX];
+  const arity = carrier.fields[CLOSURE_ARITY_FIELD_IDX];
+  const bag = carrier.fields[CLOSURE_BAG_FIELD_IDX];
+  if (
+    field?.mutable !== false ||
+    field.type.kind !== "funcref" ||
+    arity?.mutable !== false ||
+    arity.type.kind !== "i32" ||
+    bag?.mutable !== true ||
+    bag.type.kind !== "anyref"
+  )
+    return;
+  const marker: StructTypeDef = {
+    ...carrier,
+    fields: [{ ...field, type: { kind: "ref", typeIdx: type } }, arity, bag],
+    superTypeIdx: sites.type,
+    final: true,
+  };
+  return { marker, sites };
 }
 
 function preservesZeroFormalCall(ops: NeutralInstr[], p: TypedPlan, type: number): boolean {
@@ -342,16 +351,17 @@ function readsExtraArguments(body: NeutralInstr[]): boolean {
 
 function argumentFreeAllocations(
   mod: PhysicalModuleStorage<NeutralInstr>,
-  plan: NonNullable<ReturnType<typeof zeroFormalArm>>,
+  signature: number,
+  carrier: number | undefined,
 ) {
   const eligible = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
-    if (fn.typeIdx !== plan.type) continue;
+    if (fn.typeIdx !== signature) continue;
     if (!readsExtraArguments(fn.body)) eligible.add(i);
   }
   const matches = (ops: NeutralInstr[], i: number): boolean => {
     const op = ops[i];
-    if (op?.op !== "record.new" || op.type !== plan.marker.superTypeIdx || i < 3) return false;
+    if (op?.op !== "record.new" || (carrier !== undefined && op.type !== carrier) || i < 3) return false;
     const [code, arity, bag] = ops.slice(i - 3, i);
     return (
       code?.op === "function.value" &&
@@ -361,15 +371,23 @@ function argumentFreeAllocations(
       (bag.type === COMPARABLE_OBJECT || bag.type === NO_OBJECT)
     );
   };
+  // Once the carrier check is gone, recover the parent from the actual fresh
+  // allocations. Never merge distinct parents just because their code types agree.
+  const parents = new Set<number>();
   const owners = new Set<number>();
   if (eligible.size) {
     for (const [i, fn] of mod.functions.entries()) {
       inspectReceiverSites(fn, (ops, j, op) => {
-        if (op.op === "record.new" && matches(ops, j)) owners.add(i);
+        if (op.op === "record.new" && matches(ops, j)) {
+          parents.add(op.type);
+          owners.add(i);
+        }
       });
     }
   }
-  return { owners, matches };
+  if (parents.size !== 1) return;
+  const [type] = parents;
+  return { type: type!, owners, matches };
 }
 
 /** Reuse the already evaluated call operands only on the builtin identity hit. */
@@ -389,8 +407,7 @@ export function specializeTypedContextCalls(
   const types = indexPhysicalTypes(mod.types).entries;
   const match = directCallMatcher(mod);
   const zero = mod.imports.length ? undefined : zeroFormalArm(mod, plan);
-  const allocations = zero && argumentFreeAllocations(mod, zero);
-  const argless = allocations?.owners.size ? zero : undefined;
+  const argless = zero?.marker;
   const originalCallers = new Set(callers);
   const selectedCallers = new Set(originalCallers);
   const profileTargets = new Map<
@@ -408,6 +425,7 @@ export function specializeTypedContextCalls(
     return site && profile?.get(site.unitId)?.get(site.value);
   };
   if (profile) {
+    const carriers = subtypesOf(types, profileTypes!, plan.carrier);
     const entries = new Map(resources.targets.map((target) => [physicalFunctionIndex(mod, target.handle), target]));
     const allTargets = new Set([...profile.values()].flatMap((values) => [...values.values()].flat()));
     for (const [index, fn] of mod.functions.entries()) {
@@ -420,6 +438,8 @@ export function specializeTypedContextCalls(
         const target = entries.get(callee);
         if (
           !target?.unitId ||
+          !carriers.has(tag.type) ||
+          profileTypes![target.self] !== profileTypes![plan.carrier] ||
           !allTargets.has(target.unitId) ||
           profileTargets.has(target.unitId) ||
           tag.tag !== callee
@@ -431,6 +451,7 @@ export function specializeTypedContextCalls(
           !(
             target.arity === 0 &&
             zero &&
+            (zero.allocation === undefined || zero.allocation === target.allocation) &&
             profileTypes![fn.typeIdx] === profileTypes![zero.type] &&
             !readsExtraArguments(fn.body)
           )
@@ -607,7 +628,8 @@ export function specializeTypedContextCalls(
       };
     }
   }
-  if (usedArgless && argless && allocations) {
+  if (usedArgless && argless) {
+    const allocations = argless.sites;
     mod.types.push(argless.marker);
     for (const index of allocations.owners) {
       const fn = mod.functions[index]!;
@@ -619,14 +641,14 @@ export function specializeTypedContextCalls(
         memo.set(ops, next);
         for (const [i, op] of ops.entries()) {
           next.push(
-            op.op === "record.new" && allocations.matches(ops, i)
+            op.op === "record.new" && op.type === allocations.type && allocations.matches(ops, i)
               ? { ...op, type: argless.index }
               : rewriteChildren(op, rewrite),
           );
         }
         return next;
       };
-      mod.functions[index] = { ...fn, body: rewrite(fn.body) };
+      mod.functions[index] = withBody(fn, rewrite(fn.body));
     }
   }
   layouts?.finish();

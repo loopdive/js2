@@ -15,9 +15,10 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { keptList, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -225,7 +226,7 @@ export function planReceiverWrites(
         }
         return out;
       };
-      functions[index] = { ...fn, body: rewrite(fn.body) };
+      functions[index] = withBody(fn, rewrite(fn.body));
     }
     if (!used) return complete;
     const typeIdx = indexPhysicalTypes(complete.types).entries.length;
@@ -270,11 +271,13 @@ export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<Neut
     return previous.value;
   };
   const counts = new Map<number, number>();
+  const writers = callersOf(mod, [setter.target]);
   for (const caller of mod.functions)
-    inspectReceiverSites(caller, (ops, i, op) => {
-      const field = candidate(op, ops[i - 1]);
-      if (field !== undefined) counts.set(field, (counts.get(field) ?? 0) + 1);
-    });
+    if (writers(caller.body))
+      inspectReceiverSites(caller, (ops, i, op) => {
+        const field = candidate(op, ops[i - 1]);
+        if (field !== undefined) counts.set(field, (counts.get(field) ?? 0) + 1);
+      });
   const selected = [...counts]
     .filter(([, count]) => count > 1)
     .sort((a, b) => b[1] - a[1])
@@ -291,32 +294,23 @@ export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<Neut
   function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const known = memo.get(ops);
     if (known) return known;
-    let changed = false;
-    const out = ops.map((op, i): NeutralInstr => {
-      const field = candidate(op, ops[i - 1]);
-      const target = field === undefined ? undefined : targets.get(field);
-      if (target !== undefined && op.op === "call") {
-        changed = true;
-        return { ...op, funcIdx: target };
-      }
-      return rewriteChildren(op, (child) => {
-        const rewritten = rewrite(child);
-        changed ||= rewritten !== child;
-        return rewritten;
-      });
-    });
-    const result = changed ? out : ops;
-    memo.set(ops, result);
-    return result;
+    const rewritten = keptList(
+      ops,
+      ops.map((op, i): NeutralInstr => {
+        const field = candidate(op, ops[i - 1]);
+        const target = field === undefined ? undefined : targets.get(field);
+        if (target !== undefined && op.op === "call") return { ...op, funcIdx: target };
+        return rewriteChildren(op, rewrite);
+      }),
+    );
+    memo.set(ops, rewritten);
+    return rewritten;
   }
 
   return {
     ...mod,
     functions: [
-      ...mod.functions.map((caller) => {
-        const body = rewrite(caller.body);
-        return body === caller.body ? caller : { ...caller, body };
-      }),
+      ...mod.functions.map((caller) => (writers(caller.body) ? withBody(caller, rewrite(caller.body)) : caller)),
       ...extra,
     ],
   };

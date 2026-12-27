@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { keptList, rewriteChildren, walkChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../../../wasm/physical/type-layout.js";
@@ -152,7 +152,6 @@ export function orderProfiledFields<M extends PhysicalModuleStorage<NeutralInstr
   const bodies = new Map<NeutralInstr[], NeutralInstr[]>();
   const body = (ops: NeutralInstr[]) => bodies.get(ops) ?? ops;
   for (const ops of buffers) {
-    let changed = false;
     const out: NeutralInstr[] = [];
     for (const op of ops) {
       if (op.op === "record.new") {
@@ -160,30 +159,23 @@ export function orderProfiledFields<M extends PhysicalModuleStorage<NeutralInstr
         if (plan) {
           const operands = out.splice(out.length - plan.order.length);
           for (const index of plan.order) out.push(operands[index]!);
-          changed = true;
         }
       } else if (op.op === "record.get" || op.op === "record.set") {
         const field = plans.get(op.type)?.ordinals[op.field];
         if (field !== undefined && field !== op.field) {
           out.push({ ...op, field });
-          changed = true;
           continue;
         }
       }
-      let childChanged = false;
-      walkChildren(op, (child) => {
-        childChanged ||= body(child) !== child;
-      });
-      out.push(childChanged ? rewriteChildren(op, body) : op);
-      changed ||= childChanged;
+      out.push(rewriteChildren(op, body));
     }
-    if (changed) bodies.set(ops, out);
+    bodies.set(ops, keptList(ops, out));
   }
 
   return {
     ...mod,
     types,
-    functions: mod.functions.map((f) => (body(f.body) === f.body ? f : { ...f, body: body(f.body) })),
+    functions: mod.functions.map((f) => withBody(f, body(f.body))),
     globals: mod.globals.map((g) => (body(g.init) === g.init ? g : { ...g, init: body(g.init) })),
     elements: mod.elements.map((e) => (body(e.offset) === e.offset ? e : { ...e, offset: body(e.offset) })),
   };

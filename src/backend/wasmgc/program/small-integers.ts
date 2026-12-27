@@ -3,7 +3,7 @@
 // (#9558) A Number that is a small integer stays one: positions and code units are moved by a constant, read from a text
 // and used as an index without becoming an f64 in between. Every other value takes the code that was there before.
 import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -96,10 +96,13 @@ function keepsSmallIntegers(fn: WasmFunction<NeutralInstr>, native: NumericProje
     }
     return out;
   });
-  return { ...fn, body: rewrite(fn.body) };
+  return withBody(fn, rewrite(fn.body));
 }
 
 export function keepSmallIntegers<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, closed: M): M {
   const native = numericProjection(original, closed);
-  return native?.canBox ? native.finish(closed.functions.map((fn) => keepsSmallIntegers(fn, native))) : closed;
+  if (!native?.canBox) return closed;
+  return native.finish(
+    closed.functions.map((fn) => (native.readsNumbers(fn.body) ? keepsSmallIntegers(fn, native) : fn)),
+  );
 }

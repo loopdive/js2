@@ -66039,6 +66039,142 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-26T17:22:10.216Z",
+      "sourceRevision": "22cf5e6fa3e3ada166f8b7b7d7bb3e7d1f32e1dc",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "uuid": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.067840590704024,
+            "dynamic": 1.042773739493141
+          }
+        },
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.41772053935786874
+          },
+          "linear": {
+            "dynamic": 0.4234370736863012
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2080195274152329,
+            "dynamic": 0.2391052575905465
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1773778483402968,
+            "dynamic": 0.364948903984199
+          }
+        },
+        "marked": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.07315720892286688,
+            "dynamic": 0.1790422259753904
+          }
+        },
+        "hono": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.20280141652257094,
+            "dynamic": 0.18074521683393546
+          }
+        },
+        "redux": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.23462323122860876,
+            "dynamic": 0.2481611960673875
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-26T20:20:02.598Z",
+      "sourceRevision": "64ecbe033b5bd3f75c8effc7f89ef9805e580bd0",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "uuid": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.0787503155116758,
+            "dynamic": 1.00626919720942
+          }
+        },
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.36462319786366165
+          },
+          "linear": {
+            "dynamic": 0.30743503025236363
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2372958428489497,
+            "dynamic": 0.32079508702977877
+          }
+        },
+        "react": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.223695302771556,
+            "dynamic": 0.08610084654994037
+          }
+        },
+        "prettier": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.3381152931211417,
+            "dynamic": 0.1788266847024026
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.16661083020700104,
+            "dynamic": 0.4107653449810402
+          }
+        },
+        "marked": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.12603150953398376,
+            "dynamic": 0.363389249437321
+          }
+        },
+        "hono": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14986191318863834,
+            "dynamic": 0.18042480523566798
+          }
+        },
+        "redux": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.2745791859302318,
+            "dynamic": 0.2829485741827978
+          }
+        }
+      }
     }
   ]
 }

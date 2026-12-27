@@ -13,6 +13,7 @@ import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/valu
 import { isWasiCommand, rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import {
   compileMulti,
+  linearResult,
   requiredPreparedPerformanceReport,
   requiredPreparedUnsupportedCode,
   type Test262CompileOptions,
@@ -72,6 +73,7 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
+  if (options.besideLinear && target !== "standalone") reasons.push(`'besideLinear' with target "${target}"`);
   if (options.webgpu && !isWasiCommand(options)) reasons.push("'webgpu' for anything but a WASI command");
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
@@ -334,7 +336,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   const isCommand = isWasiCommand(options);
-  const program = await withNodeModules(python.program, isCommand ? { provided: providedModule } : undefined);
+  const program = await withNodeModules(python.program, {
+    isForNode: options.platform === "node",
+    provided: isCommand ? providedModule : undefined,
+  });
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
@@ -397,16 +402,19 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         hostServices: true,
         libraryImages,
         realmLibraries: library && [library],
+        // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
+        besideLinear: options.besideLinear && !hasBridgeEntry,
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins nor guarded keys, and has no library beside it.
-  const isOther = library !== undefined || options.freezeBuiltIns === true || options.guardKeys === true;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, and has no library beside it.
+  const { freezeBuiltIns = false, guardKeys = false, hideTime = false } = options;
+  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime;
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
-  const compiled: CompileResult = {
+  const present = (result: CompileResult): CompileResult => ({
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [
@@ -436,6 +444,13 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
-  };
-  return applyOptimize(compiled, options, ast.entryFile);
+  });
+  const compiled = await applyOptimize(present(result), options, ast.entryFile);
+  if (!options.besideLinear || !compiled.success) return compiled;
+  const linearOptions: CompileOptions = { ...options, target: "linear", besideLinear: false };
+  const shared = linearResult(result);
+  const linear = shared
+    ? await applyOptimize(present(shared), linearOptions, ast.entryFile)
+    : await compileOnIrPath(given, linearOptions);
+  return { ...compiled, linear };
 }
