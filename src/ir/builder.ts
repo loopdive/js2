@@ -7,6 +7,7 @@
 // come in Phase 2 together with AST→IR lowering for real control-flow.
 
 import type { OwnPropertyTest } from "./nodes.js";
+import { operandFields, valuesOf } from "./core/instruction-fields.js";
 import {
   asBlockId,
   asLabelId,
@@ -743,10 +744,7 @@ export class IrFunctionBuilder {
     }
     const payloadVal: ValType =
       payload === "i32" ? { kind: "i32" } : payload === "f64" ? { kind: "f64" } : { kind: "externref" };
-    const resultType = irVal(payloadVal);
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "unbox", value, tagId, result, resultType });
-    return result;
+    return this.produce({ kind: "unbox", value, tagId }, irVal(payloadVal));
   }
 
   /**
@@ -760,9 +758,113 @@ export class IrFunctionBuilder {
    * numeric-class test in both backends (slice-3 note 3 in the #2949 issue).
    */
   emitTagTest(value: IrValueId, tagId: TagId): IrValueId {
-    const result = this.freshValue(irBool());
-    this.pushInstr({ kind: "tag.test", value, tagId, result, resultType: irBool() });
-    return result;
+    return this.produce({ kind: "tag.test", value, tagId }, irBool());
+  }
+
+  /**
+   * Emit `dyn.undefined` — the JS `undefined` value on the boxed-any carrier
+   * (#7104). Result is `dynamic` refined to the Undefined partition; lowering
+   * routes to the lane's canonical `undefined` representation via
+   * `IrDynamicLowering.emitUndefined`.
+   */
+  emitDynUndefined(tag?: TagId): IrValueId {
+    return this.produce({ kind: "dyn.undefined" }, irDynamic(tag));
+  }
+
+  /**
+   * (#2949) An operation whose operands all have to be dynamic: a concrete one has an operation of its own, or is boxed
+   * first. The verifier asks the same, but here the stack still shows who emits it.
+   */
+  #onDynamic<Instr extends Extract<ProducingInstr, { readonly kind: `dyn.${string}` }>>(instr: Instr): Instr {
+    for (const name of operandFields(instr.kind))
+      for (const value of valuesOf(instr, name))
+        if (this.typeOf(value).kind !== "dynamic")
+          throw new Error(
+            `IrFunctionBuilder: ${instr.kind} ${name} operand ${value} is not dynamic (func ${this.id.name})`,
+          );
+    return instr;
+  }
+
+  /**
+   * Emit `dyn.typeof{value}` — JS `typeof` over every partition of the
+   * boxed-any carrier (#7104); result is `string`. Routes to the lane's
+   * runtime `__typeof` via `IrDynamicLowering.emitTypeof`.
+   */
+  emitDynTypeof(value: IrValueId): IrValueId {
+    return this.produce(this.#onDynamic({ kind: "dyn.typeof", value }), irString);
+  }
+
+  /**
+   * Emit `dyn.to_string{value}` — JS `ToString` over every partition of the
+   * boxed-any carrier (#7106 S1); result is `string`. Routes to the lane's
+   * runtime `__extern_toString` via `IrDynamicLowering.emitToString`.
+   */
+  emitDynToString(value: IrValueId): IrValueId {
+    return this.produce(this.#onDynamic({ kind: "dyn.to_string", value }), irString);
+  }
+
+  /**
+   * Emit `dyn.json_stringify{value}` — one-argument `JSON.stringify` over the
+   * boxed-any carrier (#7106 S1b); the result is `string`, or (#8632) dynamic
+   * on the Prepared path.
+   */
+  emitDynJsonStringify(value: IrValueId, resultType: IrType): IrValueId {
+    return this.produce(this.#onDynamic({ kind: "dyn.json_stringify", value }), resultType);
+  }
+
+  /**
+   * Emit `dyn.object_tag{value}` — `Object.prototype.toString.call(value)` over
+   * the boxed-any carrier (#7106 S1c); result is `string`.
+   */
+  emitDynObjectTag(value: IrValueId): IrValueId {
+    return this.produce(this.#onDynamic({ kind: "dyn.object_tag", value }), irString);
+  }
+
+  /** #7106 S1g — Object.prototype.hasOwnProperty / propertyIsEnumerable over the carrier; result bool. */
+  emitDynOwnProperty(receiver: IrValueId, key: IrValueId, test: OwnPropertyTest): IrValueId {
+    return this.produce(this.#onDynamic({ kind: "dyn.own_property", receiver, key, test }), irBool());
+  }
+
+  /** #7106 S1i — publish a direct call site's actual argument count to the callee's prologue. */
+  emitDynPublishArgc(count: number): void {
+    this.pushInstr({ kind: "dyn.publish_argc", count, result: null, resultType: null });
+  }
+
+  /** #7106 S1e — the invocation's `arguments.length` (actual argument count); result f64. */
+  emitDynArgumentsLength(formals: number): IrValueId {
+    this.requireEntryFrame("arguments.length");
+    return this.produce({ kind: "dyn.arguments_length", formals }, irVal({ kind: "f64" }));
+  }
+
+  /** #7106 S3c — the ordinary function invocation's `this` binding; result dynamic. */
+  emitDynCurrentThis(strict: boolean): IrValueId {
+    this.requireEntryFrame("this");
+    return this.produce({ kind: "dyn.current_this", strict }, irDynamic());
+  }
+
+  /** #7106 — the realm's global object (`globalThis`); result dynamic. */
+  emitDynGlobalObject(): IrValueId {
+    return this.produce({ kind: "dyn.global_object" }, irDynamic());
+  }
+
+  /** #7106 S3c — `value instanceof F` for a known top-level function constructor; result i32. */
+  emitDynInstanceOfFunction(value: IrValueId, target: IrFuncRef): IrValueId {
+    return this.produce(this.#onDynamic({ kind: "dyn.instanceof_fn", value, target }), irBool());
+  }
+
+  /** #7106 — the generic `value instanceof target` over two dynamic carriers; result boolean i32. */
+  emitDynInstanceOf(value: IrValueId, target: IrValueId): IrValueId {
+    return this.produce(this.#onDynamic({ kind: "dyn.instanceof", value, target }), irBool());
+  }
+
+  /** #7106 S1c — checked native-string carrier recovery from a dynamic value; result string. */
+  emitDynStringCarrier(value: IrValueId): IrValueId {
+    return this.produce(this.#onDynamic({ kind: "dyn.string_carrier", value }), irString);
+  }
+
+  /** #7106 S3a — `new callee(...args)` over dynamic carriers; result dynamic. */
+  emitDynConstruct(callee: IrValueId, args: readonly IrValueId[]): IrValueId {
+    return this.produce(this.#onDynamic({ kind: "dyn.construct", callee, args: [...args] }), irDynamic());
   }
 
   /**
@@ -778,211 +880,8 @@ export class IrFunctionBuilder {
    * `IrDynamicLowering.emitToBoolean` → `coercion-engine.emitToBoolean`
    * (`__any_unbox_bool` gc / `__is_truthy` host) — one ToBoolean engine (D4).
    */
-  /**
-   * Emit `dyn.undefined` — the JS `undefined` value on the boxed-any carrier
-   * (#7104). Result is `dynamic` refined to the Undefined partition; lowering
-   * routes to the lane's canonical `undefined` representation via
-   * `IrDynamicLowering.emitUndefined`.
-   */
-  emitDynUndefined(tag?: TagId): IrValueId {
-    const resultType = irDynamic(tag);
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.undefined", result, resultType });
-    return result;
-  }
-
-  /** An operation on the dynamic `value` that answers a string. */
-  private pushStringOf(
-    kind: "dyn.typeof" | "dyn.to_string" | "dyn.object_tag" | "dyn.string_carrier",
-    value: IrValueId,
-  ): IrValueId {
-    const result = this.freshValue(irString);
-    this.pushInstr({ kind, value, result, resultType: irString });
-    return result;
-  }
-
-  /**
-   * Emit `dyn.typeof{value}` — JS `typeof` over every partition of the
-   * boxed-any carrier (#7104); result is `string`. Routes to the lane's
-   * runtime `__typeof` via `IrDynamicLowering.emitTypeof`.
-   */
-  emitDynTypeof(value: IrValueId): IrValueId {
-    if (this.typeOf(value).kind !== "dynamic") {
-      throw new Error(
-        `IrFunctionBuilder: emitDynTypeof operand ${value} is not dynamic — static typeof folds inline (#7104) (func ${this.id.name})`,
-      );
-    }
-    return this.pushStringOf("dyn.typeof", value);
-  }
-
-  /**
-   * Emit `dyn.to_string{value}` — JS `ToString` over every partition of the
-   * boxed-any carrier (#7106 S1); result is `string`. Routes to the lane's
-   * runtime `__extern_toString` via `IrDynamicLowering.emitToString`.
-   */
-  emitDynToString(value: IrValueId): IrValueId {
-    if (this.typeOf(value).kind !== "dynamic") {
-      throw new Error(
-        `IrFunctionBuilder: emitDynToString operand ${value} is not dynamic — static ToString folds inline (#7106) (func ${this.id.name})`,
-      );
-    }
-    return this.pushStringOf("dyn.to_string", value);
-  }
-
-  /**
-   * Emit `dyn.json_stringify{value}` — one-argument `JSON.stringify` over the
-   * boxed-any carrier (#7106 S1b); the result is `string`, or (#8632) dynamic
-   * on the Prepared path.
-   */
-  emitDynJsonStringify(value: IrValueId, resultType: IrType): IrValueId {
-    if (this.typeOf(value).kind !== "dynamic") {
-      throw new Error(
-        `IrFunctionBuilder: emitDynJsonStringify operand ${value} is not dynamic (#7106 S1b) (func ${this.id.name})`,
-      );
-    }
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.json_stringify", value, result, resultType });
-    return result;
-  }
-
-  /**
-   * Emit `dyn.object_tag{value}` — `Object.prototype.toString.call(value)` over
-   * the boxed-any carrier (#7106 S1c); result is `string`.
-   */
-  emitDynObjectTag(value: IrValueId): IrValueId {
-    if (this.typeOf(value).kind !== "dynamic") {
-      throw new Error(
-        `IrFunctionBuilder: emitDynObjectTag operand ${value} is not dynamic (#7106 S1c) (func ${this.id.name})`,
-      );
-    }
-    return this.pushStringOf("dyn.object_tag", value);
-  }
-
-  /** #7106 S1g — Object.prototype.hasOwnProperty / propertyIsEnumerable over the carrier; result bool. */
-  emitDynOwnProperty(receiver: IrValueId, key: IrValueId, test: OwnPropertyTest): IrValueId {
-    for (const [label, operand] of [
-      ["receiver", receiver],
-      ["key", key],
-    ] as const) {
-      if (this.typeOf(operand).kind !== "dynamic") {
-        throw new Error(
-          `IrFunctionBuilder: emitDynOwnProperty ${label} ${operand} is not dynamic (#7106 S1g) (func ${this.id.name})`,
-        );
-      }
-    }
-    const resultType: IrType = irBool();
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.own_property", receiver, key, test, result, resultType });
-    return result;
-  }
-
-  /** #7106 S1i — publish a direct call site's actual argument count to the callee's prologue. */
-  emitDynPublishArgc(count: number): void {
-    if (!Number.isInteger(count) || count < 0) {
-      throw new Error(
-        `IrFunctionBuilder: emitDynPublishArgc count must be a non-negative integer, got ${count} (#7106 S1i) (func ${this.id.name})`,
-      );
-    }
-    this.pushInstr({ kind: "dyn.publish_argc", count, result: null, resultType: null });
-  }
-
-  /** #7106 S1e — the invocation's `arguments.length` (actual argument count); result f64. */
-  emitDynArgumentsLength(formals: number): IrValueId {
-    if (!Number.isInteger(formals) || formals < 0) {
-      throw new Error(
-        `IrFunctionBuilder: emitDynArgumentsLength formals must be a non-negative integer, got ${formals} (#7106 S1e) (func ${this.id.name})`,
-      );
-    }
-    this.requireEntryFrame("arguments.length");
-    const resultType: IrType = irVal({ kind: "f64" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.arguments_length", formals, result, resultType });
-    return result;
-  }
-
-  /** #7106 S3c — the ordinary function invocation's `this` binding; result dynamic. */
-  emitDynCurrentThis(strict: boolean): IrValueId {
-    this.requireEntryFrame("this");
-    const resultType = irDynamic();
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.current_this", strict, result, resultType });
-    return result;
-  }
-
-  /** #7106 — the realm's global object (`globalThis`); result dynamic. */
-  emitDynGlobalObject(): IrValueId {
-    const resultType = irDynamic();
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.global_object", result, resultType });
-    return result;
-  }
-
-  /** #7106 S3c — `value instanceof F` for a known top-level function constructor; result i32. */
-  emitDynInstanceOfFunction(value: IrValueId, target: IrFuncRef): IrValueId {
-    if (this.typeOf(value).kind !== "dynamic") {
-      throw new Error(
-        `IrFunctionBuilder: emitDynInstanceOfFunction operand ${value} is not dynamic (#7106 S3c) (func ${this.id.name})`,
-      );
-    }
-    if (target.binding.kind !== "unit") {
-      throw new Error(
-        `IrFunctionBuilder: emitDynInstanceOfFunction target ${target.name} is not a source unit (#7106 S3c) (func ${this.id.name})`,
-      );
-    }
-    const result = this.freshValue(irBool());
-    this.pushInstr({ kind: "dyn.instanceof_fn", value, target, result, resultType: irBool() });
-    return result;
-  }
-
-  /** #7106 — the generic `value instanceof target` over two dynamic carriers; result boolean i32. */
-  emitDynInstanceOf(value: IrValueId, target: IrValueId): IrValueId {
-    for (const operand of [value, target]) {
-      if (this.typeOf(operand).kind !== "dynamic") {
-        throw new Error(
-          `IrFunctionBuilder: emitDynInstanceOf operand ${operand} is not dynamic (#7106) (func ${this.id.name})`,
-        );
-      }
-    }
-    const resultType: IrType = irBool();
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.instanceof", value, target, result, resultType });
-    return result;
-  }
-
-  /** #7106 S1c — checked native-string carrier recovery from a dynamic value; result string. */
-  emitDynStringCarrier(value: IrValueId): IrValueId {
-    if (this.typeOf(value).kind !== "dynamic") {
-      throw new Error(
-        `IrFunctionBuilder: emitDynStringCarrier operand ${value} is not dynamic (#7106 S1c) (func ${this.id.name})`,
-      );
-    }
-    return this.pushStringOf("dyn.string_carrier", value);
-  }
-
-  /** #7106 S3a — `new callee(...args)` over dynamic carriers; result dynamic. */
-  emitDynConstruct(callee: IrValueId, args: readonly IrValueId[]): IrValueId {
-    for (const [label, v] of [["callee", callee] as const, ...args.map((a, i) => [`arg${i}`, a] as const)]) {
-      if (this.typeOf(v).kind !== "dynamic") {
-        throw new Error(
-          `IrFunctionBuilder: emitDynConstruct ${label} operand ${v} is not dynamic (#7106 S3a) (func ${this.id.name})`,
-        );
-      }
-    }
-    const resultType = irDynamic();
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.construct", callee, args: [...args], result, resultType });
-    return result;
-  }
-
   emitDynTruthy(value: IrValueId): IrValueId {
-    if (this.typeOf(value).kind !== "dynamic") {
-      throw new Error(
-        `IrFunctionBuilder: emitDynTruthy operand ${value} is not dynamic — general truthiness applies only to the boxed-any carrier (#2949 S5.1) (func ${this.id.name})`,
-      );
-    }
-    const result = this.freshValue(irBool());
-    this.pushInstr({ kind: "dyn.truthy", value, result, resultType: irBool() });
-    return result;
+    return this.produce(this.#onDynamic({ kind: "dyn.truthy", value }), irBool());
   }
 
   /**
@@ -1001,17 +900,10 @@ export class IrFunctionBuilder {
    * `IrInstrDynToNumber` node doc).
    */
   emitDynToNumber(value: IrValueId): IrValueId {
-    if (this.typeOf(value).kind !== "dynamic") {
-      throw new Error(
-        `IrFunctionBuilder: emitDynToNumber operand ${value} is not dynamic — carrier ToNumber applies only to the boxed-any carrier (#2949 S5.3) (func ${this.id.name})`,
-      );
-    }
+    const instr = this.#onDynamic({ kind: "dyn.to_number", value });
     const content = this.numberContent(value);
     if (content !== undefined) return this.emitQuietNumber(content);
-    const resultType = irVal({ kind: "f64" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.to_number", value, result, resultType });
-    return result;
+    return this.produce(instr, irVal({ kind: "f64" }));
   }
 
   /**
@@ -1031,20 +923,8 @@ export class IrFunctionBuilder {
    * @param opts.negate `true` = `!==`/`!=` — append `i32.eqz` at lowering.
    */
   emitDynEq(lhs: IrValueId, rhs: IrValueId, opts: { loose: boolean; negate: boolean }): IrValueId {
-    for (const [label, v] of [
-      ["lhs", lhs],
-      ["rhs", rhs],
-    ] as const) {
-      if (this.typeOf(v).kind !== "dynamic") {
-        throw new Error(
-          `IrFunctionBuilder: emitDynEq ${label} operand ${v} is not dynamic — carrier equality applies only to boxed-any operands; box concrete operands first (#2949 S5.2) (func ${this.id.name})`,
-        );
-      }
-    }
-    const resultType: IrType = irBool();
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.eq", lhs, rhs, loose: opts.loose, negate: opts.negate, result, resultType });
-    return result;
+    const { loose, negate } = opts;
+    return this.produce(this.#onDynamic({ kind: "dyn.eq", lhs, rhs, loose, negate }), irBool());
   }
 
   /**
@@ -1069,20 +949,7 @@ export class IrFunctionBuilder {
    * tag-6 breaker in between.
    */
   emitDynMemberGet(recv: IrValueId, key: IrValueId): IrValueId {
-    for (const [label, v] of [
-      ["recv", recv],
-      ["key", key],
-    ] as const) {
-      if (this.typeOf(v).kind !== "dynamic") {
-        throw new Error(
-          `IrFunctionBuilder: emitDynMemberGet ${label} operand ${v} is not dynamic — the dynamic member read applies only to boxed-any carriers; box the receiver/key first (#3053 U1 / #2949 S5.4) (func ${this.id.name})`,
-        );
-      }
-    }
-    const resultType = irDynamic();
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.member_get", recv, key, result, resultType });
-    return result;
+    return this.produce(this.#onDynamic({ kind: "dyn.member_get", recv, key }), irDynamic());
   }
 
   /** Only a direct carrier read preserves a missing key as undefined, unlike a boxed typed load. */
@@ -1097,26 +964,8 @@ export class IrFunctionBuilder {
    * canonical dynamic carrier; conversion is explicit at the AST producer.
    */
   emitDynMemberSet(recv: IrValueId, key: IrValueId, value: IrValueId, sloppy = false): void {
-    for (const [label, v] of [
-      ["recv", recv],
-      ["key", key],
-      ["value", value],
-    ] as const) {
-      if (this.typeOf(v).kind !== "dynamic") {
-        throw new Error(
-          `IrFunctionBuilder: emitDynMemberSet ${label} operand ${v} is not dynamic — the dynamic member write accepts only boxed-any carriers (#3795) (func ${this.id.name})`,
-        );
-      }
-    }
-    this.pushInstr({
-      kind: "dyn.member_set",
-      recv,
-      key,
-      value,
-      ...(sloppy ? { sloppy: true as const } : {}),
-      result: null,
-      resultType: null,
-    });
+    const instr = this.#onDynamic({ kind: "dyn.member_set", recv, key, value, ...(sloppy && { sloppy }) });
+    this.pushInstr({ ...instr, result: null, resultType: null });
   }
 
   // --- object ops (#1169b) ------------------------------------------------
@@ -1345,9 +1194,7 @@ export class IrFunctionBuilder {
    * view: the frame producer derives the value again in every helper that reads it (`async-linear-prepare.ts`).
    */
   emitFrameHeld(view: IrValueId, type: IrType): IrValueId {
-    const result = this.freshValue(type);
-    this.pushInstr({ kind: "coerce.from_externref", value: view, result, resultType: type });
-    return result;
+    return this.produce({ kind: "coerce.from_externref", value: view }, type);
   }
 
   /**
@@ -2035,10 +1882,10 @@ export class IrFunctionBuilder {
    * (i32/f64) cannot be coerced and produce an invalid Wasm body.
    */
   emitCoerceToExternref(value: IrValueId, frameView?: true): IrValueId {
-    const resultType: IrType = irVal({ kind: "externref" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType, ...(frameView && { frameView }) });
-    return result;
+    return this.produce(
+      { kind: "coerce.to_externref", value, ...(frameView && { frameView }) },
+      irVal({ kind: "externref" }),
+    );
   }
 
   /**
@@ -2083,10 +1930,7 @@ export class IrFunctionBuilder {
   }
 
   #callable(value: IrValueId, signature: IrClosureSignature, known?: { readonly isKnownCallable: true }): IrValueId {
-    const resultType: IrType = { kind: "callable", signature };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, ...known, result, resultType });
-    return result;
+    return this.produce({ kind: "coerce.to_externref", value, ...known }, { kind: "callable", signature });
   }
 
   /**
