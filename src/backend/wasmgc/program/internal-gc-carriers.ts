@@ -1,6 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { forgettingCode, seek } from "../../../wasm/physical/code-columns.js";
-import { stepsInColumns, type Packed, packModule, unpackModule } from "../../../wasm/physical/packed-code.js";
+import {
+  type Packed,
+  type PackedCode,
+  packInto,
+  packModule,
+  stepsInColumns,
+  unpackModule,
+} from "../../../wasm/physical/packed-code.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -53,9 +60,12 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
   return forgettingCode(() => runPasses(program, keepsPositions, profiling, compactRecordParentCache));
 }
 
-/** (#10013) For a program that gets no other pass, what its results depend on: its realms, and proper tail calls. */
-export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M, keepsPositions: boolean): Packed<M> =>
-  forgettingCode(() => replaceTailFrames(packModule(copyRealms(program), keepsPositions, "neutral")));
+/**
+ * (#10013) For a program that gets no other pass, what its results depend on: its realms, and proper tail calls. `code`
+ * gets its bodies; one that has those of its library already spares packing them again.
+ */
+export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M, code: PackedCode): Packed<M> =>
+  forgettingCode(() => replaceTailFrames(packInto(code, copyRealms(program))));
 
 function runPasses<M extends ClosedProjection>(
   program: M,

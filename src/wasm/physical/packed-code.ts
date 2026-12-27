@@ -43,6 +43,7 @@ interface Originals {
   readonly bodies: (readonly LoweredInstr[] | undefined)[];
 }
 
+const NOTHING = { lists: 0, rows: 0 };
 const words = new DataView(new ArrayBuffer(8));
 const isWord = (value: unknown): value is number => typeof value === "number" && (value | 0) === value;
 
@@ -60,6 +61,10 @@ export class PackedCode {
   #nested: Int32Array;
   #nestedWords = 0;
   readonly #listOf = new Map<readonly LoweredInstr[], number>();
+  /** The same for the code that this one began with ({@link continued}). */
+  #listOfBefore: ReadonlyMap<readonly LoweredInstr[], number> | undefined;
+  /** How many lists and rows that code had, or 0 once one of them changed. */
+  #finished = NOTHING;
   readonly #positions: (SourcePos | undefined)[] | undefined;
   #originals: Originals | undefined;
   #rows = 0;
@@ -81,8 +86,8 @@ export class PackedCode {
   }
 
   /** The same code without its positions, to change apart from this one. */
-  copy(): PackedCode {
-    const copy = new PackedCode(false, this.#form, 0);
+  copy(keepsPositions = false): PackedCode {
+    const copy = new PackedCode(keepsPositions, this.#form, 0);
     [copy.op, copy.first, copy.second] = withRows([this.op, this.first, this.second], this.op.length);
     [copy.#start, copy.#end] = withRows([this.#start, this.#end], this.#start.length);
     [copy.#nested] = withRows([this.#nested], this.#nested.length);
@@ -90,6 +95,21 @@ export class PackedCode {
     // A fixed part never changes, so both can add to one table.
     copy.#parts = this.#parts;
     return copy;
+  }
+
+  /**
+   * A copy that also knows the objects that this code, which nothing changes any more, was packed from: packing one of
+   * its bodies again answers the list that is there.
+   */
+  continued(keepsPositions: boolean): PackedCode {
+    const next = this.copy(keepsPositions);
+    next.#listOfBefore = this.#listOf;
+    next.#finished = { lists: this.#lists, rows: this.#rows };
+    next.#originals = this.#originals && {
+      instrs: this.#originals.instrs.slice(),
+      bodies: this.#originals.bodies.slice(),
+    };
+    return next;
   }
 
   get lists(): number {
@@ -147,6 +167,15 @@ export class PackedCode {
     if (!part) return (at ? this.second : this.first)[row]!;
     return (part as unknown as Record<string, number>)[this.#shapes.of(part.op).fields[at]!]!;
   }
+  /** Whether `list` and all below it are as in the finished code that this one began with ({@link continued}). */
+  isFinished(list: number): boolean {
+    return list < this.#finished.lists;
+  }
+  /** What a finished `list` was packed from. */
+  finishedBody(list: number): readonly LoweredInstr[] | undefined {
+    return this.isFinished(list) ? this.#originals?.bodies[list] : undefined;
+  }
+
   /** Changes an operand that {@link word} answers. */
   setWord(row: number, at: 0 | 1, value: number): void {
     this.#forget(row);
@@ -157,6 +186,7 @@ export class PackedCode {
   /** Puts `change(part)` in the place of each part that rows have. */
   changeParts(change: (part: LoweredInstr) => LoweredInstr): void {
     this.#originals = undefined;
+    this.#finished = NOTHING;
     const numbers = Int32Array.from({ length: this.#parts.size }, (_, at) => {
       const [part, next] = [this.#parts.at(at), change(this.#parts.at(at))];
       return next === part ? at : this.#parts.numberOf(next);
@@ -182,7 +212,7 @@ export class PackedCode {
 
   /** The list of `body`. A buffer that several instructions share is there once. */
   pack(body: readonly LoweredInstr[]): number {
-    const known = this.#listOf.get(body);
+    const known = this.#listOf.get(body) ?? this.#listOfBefore?.get(body);
     if (known !== undefined) {
       if (this.#end[known]! < 0) throw new Error("Codegen error: cyclic instruction-array graph cannot be emitted");
       return known;
@@ -262,6 +292,7 @@ export class PackedCode {
     for (let list = 0; list < this.lists; list++) if (!isKept[list]) this.#end[list] = this.start(list);
     // Another body that is packed later starts from its own instructions.
     this.#listOf.clear();
+    this.#listOfBefore = undefined;
   }
 
   #addList(start: number, end: number): number {
@@ -302,6 +333,7 @@ export class PackedCode {
   }
 
   #forget(row: number): void {
+    if (row < this.#finished.rows) this.#finished = NOTHING;
     if (this.#originals) this.#originals.instrs[row] = undefined;
   }
 
@@ -372,7 +404,7 @@ export class PackedCode {
       if (nested) this.setNested(row, nested);
       if (first !== undefined) this.setWord(row, 0, first);
     }
-    [this.#start[list], this.#end[list]] = [start, next];
+    this.#place(list, start, next);
   }
 
   /** A new list of `entries`. */
@@ -423,8 +455,13 @@ export class PackedCode {
       if (code) for (const instr of code) this.#write(next++, instr, this.position(row));
       else this.#copyRow(row, next++);
     }
-    this.#start[list] = start;
-    this.#end[list] = next;
+    this.#place(list, start, next);
+  }
+
+  /** Gives `list` other rows. */
+  #place(list: number, start: number, end: number): void {
+    if (this.isFinished(list)) this.#finished = NOTHING;
+    [this.#start[list], this.#end[list]] = [start, end];
   }
 
   #copyRow(from: number, to: number): void {
@@ -457,6 +494,7 @@ export class PackedCode {
   toGcForm(): void {
     if (this.#form === "gc") return;
     this.#originals = undefined;
+    this.#finished = NOTHING;
     /** The rows whose operation depends on more than the one before. */
     const others = new Map<number, LoweredInstr>();
     for (let list = 0; list < this.lists; list++)
@@ -478,6 +516,8 @@ export class PackedCode {
   unpack(list: number, unpacked: Map<number, Instr[]>): Instr[] {
     const known = unpacked.get(list);
     if (known) return known;
+    const finished = this.finishedBody(list);
+    if (finished) return finished as Instr[];
     const original = this.#originals?.bodies[list] as Instr[] | undefined;
     const read: Instr[] = [];
     for (let row = this.start(list); row < this.end(list); row++) read.push(this.#read(row, unpacked));
@@ -541,16 +581,19 @@ export const unpackFunction = (
   lists: Map<number, Instr[]> = new Map(),
 ): WasmFunction<NeutralInstr> => ({ ...fn, body: code.unpack(list, lists) as LoweredInstr[] as NeutralInstr[] });
 
-/** `keepsPositions`: whether a source map is wanted. `keepsObjects`: as for {@link PackedCode}. */
-export function packModule<M extends PhysicalModuleStorage<LoweredInstr>>(
+/** `module` with the bodies of its functions in `code`. */
+export const packInto = <M extends PhysicalModuleStorage<LoweredInstr>>(code: PackedCode, module: M): Packed<M> => ({
+  ...module,
+  code,
+  functions: module.functions.map((fn) => packFunction(code, fn)),
+});
+
+/** `keepsPositions`: whether a source map is wanted. */
+export const packModule = <M extends PhysicalModuleStorage<LoweredInstr>>(
   module: M,
   keepsPositions: boolean,
   form: CodeForm = "gc",
-  keepsObjects = false,
-): Packed<M> {
-  const code = new PackedCode(keepsPositions, form, undefined, keepsObjects);
-  return { ...module, code, functions: module.functions.map((fn) => packFunction(code, fn)) };
-}
+): Packed<M> => packInto(new PackedCode(keepsPositions, form), module);
 
 export function unpackModule<M extends PhysicalModuleStorage<LoweredInstr>>(module: Packed<M>): M {
   const { code, ...rest } = module;
@@ -565,7 +608,7 @@ export function stepsInColumns<M extends PhysicalModuleStorage<LoweredInstr>>(
   module: M,
   step: (module: Packed<M>) => Packed<M>,
 ): M {
-  const packed = packModule(module, true, "neutral", true);
+  const packed = packInto(new PackedCode(true, "neutral", undefined, true), module);
   const next = step(packed);
   return next === packed ? module : unpackModule(next);
 }
@@ -657,12 +700,17 @@ export function withLocals(
   return copy;
 }
 
-/** The functions with lists that no other function has: a list that one before has too is copied. */
+/**
+ * The functions with lists that no other function has: a list that one before has too is copied. So is one that finished
+ * code has, unless the whole function is finished.
+ */
 export function withOwnLists(code: PackedCode, functions: readonly PackedFunction[]): PackedFunction[] {
   const taken = new Set<number>();
   return functions.map((fn) => {
+    if (code.isFinished(fn.list)) return fn;
     const lists = code.innerFirst(fn.list);
-    for (const list of lists) if (taken.has(list)) return { ...fn, list: code.copyOf(fn.list) };
+    for (const list of lists)
+      if (taken.has(list) || code.isFinished(list)) return { ...fn, list: code.copyOf(fn.list) };
     for (const list of lists) taken.add(list);
     return fn;
   });

@@ -28,12 +28,19 @@ import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { countStackDepth } from "../wasm/physical/count-stack-depth.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
-import { type Packed, packModule, type PackedStorage, unpackModule } from "../wasm/physical/packed-code.js";
+import {
+  type Packed,
+  PackedCode,
+  packInto,
+  packModule,
+  type PackedStorage,
+  unpackModule,
+} from "../wasm/physical/packed-code.js";
 import { toGcModule } from "../wasm/physical/packed-gc-form.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
-import { type CompiledLibrary, emitOnLibrary, putOnLibrary } from "./program-library.js";
+import { type CompiledLibrary, emitOnLibrary, libraryPart, putOnLibrary } from "./program-library.js";
 import { emitBesideLibrary } from "./shared-library.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
@@ -126,10 +133,14 @@ export function lowerPreparedProgram(
   const keepsPositions = options.sourceMap === true;
   const lowerToLinear = (neutral: NeutralProgram, start?: StartModule): FinishedModule => {
     const reserved = command ? hostAreaEnd(neutral) : undefined;
-    const lowered = lowerToLinearMemory(neutral, { start, keepsPositions, reserved, nestedCalls });
-    return contractPosition(lowered, UNITS_ADDRESS) === undefined
-      ? lowered
-      : withTextMemory(gcProgram(unpacked(lowered)));
+    const lowered = lowerToLinearMemory(neutral, {
+      ...{ start, keepsPositions, reserved, nestedCalls },
+      library: library && libraryPart(library),
+    });
+    const module =
+      contractPosition(lowered, UNITS_ADDRESS) === undefined ? lowered : withTextMemory(gcProgram(unpacked(lowered)));
+    const kept = library?.bodies?.kept;
+    return kept ? packInto(kept.code(keepsPositions), unpacked(module)) : module;
   };
   const lowerToGc = (neutral: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
     const code = toGcModule(neutral);
@@ -154,9 +165,11 @@ export function lowerPreparedProgram(
       start,
     );
   };
+  const emptyCode = () => new PackedCode(keepsPositions, "neutral");
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
-    const module = finish(finalizeWithoutPasses(program, keepsPositions));
+    const code = backend === "linear" ? library.bodies?.code(keepsPositions) : undefined;
+    const module = finish(finalizeWithoutPasses(program, code ?? emptyCode()));
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
     if (backend === "linear") return { module, started: false };
     const lowered = gcProgram(unpacked(module));
@@ -173,7 +186,7 @@ export function lowerPreparedProgram(
   const passes = optimizes || options.propertyReadProfiling !== undefined;
   const passed = passes
     ? optimizeProgram(program, backend, options, keepsPositions, finish)
-    : finalizeWithoutPasses(program, keepsPositions);
+    : finalizeWithoutPasses(program, emptyCode());
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
   if (command) return { module: toWasiCommand(gcProgram(unpacked(finish(passed))), hidesTime), started: false };

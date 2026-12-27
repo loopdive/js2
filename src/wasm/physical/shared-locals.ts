@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { LocalDef, ValType } from "../model/instructions.js";
+import type { LoweredInstr } from "../model/neutral-instructions.js";
 import { opNumber } from "./operation-numbers.js";
 import { type PackedCode, type PackedFunction, type PackedStorage, withOwnLists } from "./packed-code.js";
 import { indexPhysicalTypes } from "./type-layout.js";
@@ -127,6 +128,9 @@ function slotsFor(before: readonly LocalDef[], parameters: number, { sharable, u
   return { locals, slots };
 }
 
+/** Bodies whose locals, given here, share all they can. Those of a compiled library come again with every program. */
+const shared = new WeakMap<readonly LoweredInstr[], readonly LocalDef[]>();
+
 /**
  * (#8757) Shares the locals of each function of `module`, whose code this changes; V8 refuses a function with more than
  * 50,000. The result depends on that function alone. Steps that add locals run before this one.
@@ -135,16 +139,23 @@ export function shareLocals<M extends PackedStorage>(module: M): M {
   const { code } = module;
   const types = indexPhysicalTypes(module.types).entries;
   const functions = withOwnLists(code, module.functions).map((fn): PackedFunction => {
+    const finished = code.finishedBody(fn.list);
+    if (finished && shared.get(finished) === fn.locals) return fn;
     const definition = types[fn.typeIdx]?.definition;
     const signature = definition?.kind === "sub" ? definition.type : definition;
     if (signature?.kind !== "func") return fn;
     const parameters = signature.params.length;
     const { locals, slots } = slotsFor(fn.locals, parameters, localLifetimes(code, fn.list, parameters));
-    if (locals.length === fn.locals.length) return fn;
-    code.walk(fn.list, (row) => {
-      if (isLocalAccess(code.op[row]!)) code.first[row] = slots.get(code.first[row]!) ?? code.first[row]!;
+    if (locals.length === fn.locals.length) {
+      if (finished) shared.set(finished, fn.locals);
+      return fn;
+    }
+    const list = finished ? code.copyOf(fn.list) : fn.list;
+    code.walk(list, (row) => {
+      const slot = isLocalAccess(code.op[row]!) ? slots.get(code.first[row]!) : undefined;
+      if (slot !== undefined) code.setWord(row, 0, slot);
     });
-    return { ...fn, locals };
+    return { ...fn, list, locals };
   });
   return { ...module, functions };
 }
