@@ -52,7 +52,7 @@ function compare(
         requireIdentity([left, right], at);
         return comparisonOfObjects(body, operator, boxed(body, left, at), boxed(body, right, at)).id;
       }
-      if (isList(left.type) && left.type === right.type)
+      if ((isList(left.type) || isDict(left.type)) && left.type === right.type)
         return unless(
           body,
           operator === "is not",
