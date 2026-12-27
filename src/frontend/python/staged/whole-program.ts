@@ -26,8 +26,12 @@ export function evaluatedProgram(main: SourceFile, find: FindModule): EvaluatedP
   const unitId = (functionAt: () => ProgramFunction) =>
     sourceUnitId(sourceId, "top-level-function", placed.push(functionAt) - 1);
   const home = { sourceId, start, allocations };
-  const kernels = new KernelCode({ ...home, unitId: (ordinal) => unitId(() => kernels.module.functions[ordinal]!) });
-  const python = new PythonCode(residualProgram(main, find), {
+  const residual = residualProgram(main, find);
+  const kernels = new KernelCode(
+    { ...home, unitId: (ordinal) => unitId(() => kernels.module.functions[ordinal]!) },
+    residual.kernels,
+  );
+  const python = new PythonCode(residual.statements, {
     ...home,
     storageOwner: start.unitId,
     firstGlobal: kernels.module.globals.length,

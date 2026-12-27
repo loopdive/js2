@@ -1972,6 +1972,27 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: node scripts/queue-check.mjs report test262-sharded.yml
 
+  publish-full-measurement:
+    # (#9881) GitHub starts no `workflow_run` for the end of a run that GITHUB_TOKEN dispatched, as
+    # test262-ir-site-refresh.yml does. Without this job the results wait for the next merge. It also runs after a
+    # failed measurement: the refresh decides what comes next.
+    name: put the full measurement on the site
+    needs: [merge-ir-measurement]
+    if: |
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.compiler_path_measurement &&
+      github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # start test262-ir-site-refresh.yml
+    steps:
+      - name: Start the site refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run test262-ir-site-refresh.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f ending_run="$GITHUB_RUN_ID"
+
   test262-shard:
     # The legacy standalone matrix (test262-legacy-shards.yml). It gates no PR:
     # the merge queue gates on the IR current edition (#7551), so there is no
