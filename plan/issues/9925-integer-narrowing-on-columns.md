@@ -1,7 +1,8 @@
 ---
 id: 9925
 title: "The steps that narrow integers, and what they ask, work on the columns of a function"
-status: in-progress
+status: done
+completed: 2026-12-27
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
@@ -81,8 +82,10 @@ The gain of the whole build is within the noise.
 - What an instruction is has one number, `operation()` of [9924](9924-boxed-number-steps-on-columns.md); `Kind` and `Op` in
   `packed/codes.ts` are those numbers as constants.
 - `Definitions` is a copy, so a step may ask it while it rewrites. `Users` holds rows, so `onPacked` forgets it with the reading.
-- The ranges have to go through constants as steps of a round, in the order of the program. How often a loop variable grows
-  decides whether it is widened, so a constant that is known one round earlier gives another range, and other code. The 805
-  programs do not show this; random loops do.
+- How often a loop variable grows decides whether its range is widened, so the order of the steps in `value-ranges.ts` and
+  the round in which a constant is known are a part of the output. The 805 programs do not show a change there; random
+  loops do. The steps here are in the order that main has had since 9908.
+- A step that still works on objects asks `instructionsUsing(fn)` for the users of a value.
 
-Left for the next issue: `ProgramRanges`, `KnownFunctions` and `ProgramZeros` keep old versions of all functions alive.
+After merging main of 2026-12-27 06:30 UTC and pieces 9921 and 9930 (b64df0540), everything above was compared with b64df0540
+again: same bytes, and the same ranges for 10,000 random loops and 800 groups of random functions.

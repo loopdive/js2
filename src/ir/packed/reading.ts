@@ -8,8 +8,8 @@ import { readFunction } from "./read-function.js";
 import { unpackFunction } from "./unpack-function.js";
 import { Users } from "./users.js";
 
-/** How much text the parts may hold, in characters. */
-const MOST_TEXT = 10_000_000;
+/** How large the parts may get, in characters and words. */
+const LARGEST_PARTS = 10_000_000;
 
 const readings = new KnownByFunction<PackedFunction>();
 /** They hold rows of the reading, so they are forgotten with it. */
@@ -21,7 +21,7 @@ let parts = new FixedParts();
 export function readingOf(fn: IrFunction): PackedFunction {
   const reading = readings.get(fn);
   if (reading) return reading.known;
-  if (parts.textLength > MOST_TEXT) parts = new FixedParts();
+  if (parts.size > LARGEST_PARTS) parts = new FixedParts();
   return readings.set(fn, readFunction(fn, parts)).known;
 }
 

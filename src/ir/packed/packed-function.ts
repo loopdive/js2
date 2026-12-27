@@ -21,7 +21,7 @@ const MOST_TARGETS = 2;
 const grown = (needed: number): number => Math.max(16, needed + (needed >> 1));
 
 /** How many rows there is room for from the start. */
-export interface Room {
+interface Room {
   readonly instructions: number;
   readonly operands: number;
   readonly buffers: number;

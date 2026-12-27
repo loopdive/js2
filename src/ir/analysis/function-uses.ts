@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** How often the values of a function are used. */
-import { directUses, forEachInstrDeep, type IrFunction, type IrValueId } from "../core/nodes.js";
+/** How often the values of a function are used, and by which instructions. */
+import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
 import type { PackedFunction } from "../packed/packed-function.js";
-import { readingOf } from "../packed/reading.js";
+import { readingOf, usersIn } from "../packed/reading.js";
 
 /** How often each value is used, by the states of a suspended function too. */
 export function useCountsIn(packed: PackedFunction): Uint32Array {
@@ -25,4 +25,11 @@ export function forEachStateUse(fn: IrFunction, count: (value: IrValueId) => voi
     terminatorUses(state.terminator).forEach(count);
     if (state.terminator.kind === "suspend") state.terminator.live.forEach(count);
   }
+}
+
+/** Answers the instructions of `fn` that use a value, for a step that works on objects. */
+export function instructionsUsing(fn: IrFunction): (value: IrValueId) => readonly IrInstr[] {
+  const { sources } = readingOf(fn);
+  const { users } = usersIn(fn);
+  return (value) => Array.from(users.of(value), (user) => sources[user]!);
 }

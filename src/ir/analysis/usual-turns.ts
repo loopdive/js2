@@ -20,10 +20,10 @@ import {
 } from "../core/nodes.js";
 import { isWordOperator } from "../core/number-operators.js";
 import { asVal, type IrType } from "../core/types.js";
-import type { PackedFunction } from "../packed/packed-function.js";
-import { readingOf, usersIn } from "../packed/reading.js";
+import { usersIn } from "../packed/reading.js";
 import type { Users } from "../packed/users.js";
 import { effectsOf, writesMemory, type IrEffects } from "./effects.js";
+import { instructionsUsing } from "./function-uses.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { hidesSlotUses, isIrLoop, type IrLoop } from "./slot-ssa.js";
 import { definitionsOf } from "./value-ranges.js";
@@ -116,16 +116,13 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
 
 /** Where a function uses its values and its slots. */
 class TurnUses {
-  private readonly packed: PackedFunction;
+  /** The instructions that use a value. */
+  readonly usersOf: (value: IrValueId) => readonly IrInstr[];
   private readonly uses: Users;
 
   constructor(fn: IrFunction) {
-    this.packed = readingOf(fn);
+    this.usersOf = instructionsUsing(fn);
     this.uses = usersIn(fn);
-  }
-
-  usersOf(value: IrValueId): readonly IrInstr[] {
-    return Array.from(this.uses.users.of(value), (user) => this.packed.sources[user]!);
   }
 
   readsOf(slot: number): readonly IrValueId[] {

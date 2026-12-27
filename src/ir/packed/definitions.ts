@@ -5,8 +5,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { rememberedByFunction } from "../analysis/function-answers.js";
-import { Held, heldIn } from "./codes.js";
-import type { FixedParts } from "./fixed-parts.js";
+import { Held, heldIn, Kind } from "./codes.js";
+import { Part, type FixedParts } from "./fixed-parts.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
 import { readingOf } from "./reading.js";
 
@@ -46,7 +46,11 @@ export class Definitions {
     for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
       const start = packed.buffers[instr]!;
       const count = packed.bufferCount[instr]!;
-      for (let buffer = start; buffer < start + count; buffer++) this.#read(packed, packed.firsts[buffer]!, order);
+      // The body of such a loop runs in front of its condition.
+      const isBackwards =
+        packed.kindOf(instr) === Kind["while.loop"] && !(packed.flagsOf(instr) & Part.startsWithCondition);
+      for (let buffer = 0; buffer < count; buffer++)
+        this.#read(packed, packed.firsts[start + (isBackwards ? count - 1 - buffer : buffer)]!, order);
       const value = packed.result[instr]!;
       if (value === NONE) continue;
       order[this.#count++] = value;
