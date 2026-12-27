@@ -7,14 +7,14 @@ import { FRESH_RECORD_OPERANDS } from "../../../shared/contracts/ordinary-record
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type {
-  CodeEntry,
-  Packed,
-  PackedCode,
-  PackedFunction,
-  PackedStorage,
+import {
+  type CodeEntry,
+  type Packed,
+  type PackedCode,
+  type PackedFunction,
+  type PackedStorage,
+  packFunction,
 } from "../../../wasm/physical/packed-code.js";
-import { packFunction } from "../../../wasm/physical/packed-code.js";
 import { rowsBetween, writtenLocal } from "../../../wasm/physical/packed-lists.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { calleeIn } from "../../../wasm/physical/validate-module.js";

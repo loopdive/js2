@@ -33,13 +33,14 @@ function undefinedSource(
     if (previous !== undefined) return previous;
     const fn = mod.functions[target];
     const type = fn && types[fn.typeIdx]?.definition;
+    const [only, ...others] = type?.kind === "func" ? bodyOf(target) : [];
     const matches =
       type?.kind === "func" &&
       type.params.length === 0 &&
       type.results.length === 1 &&
       type.results[0]?.kind === "anyref" &&
-      bodyOf(target).length === 1 &&
-      constant(bodyOf(target)[0]);
+      others.length === 0 &&
+      constant(only);
     known.set(target, matches);
     return matches;
   };

@@ -65,9 +65,7 @@ export function readStringMethodsFromCells<M extends PhysicalModuleStorage<Neutr
   const literalKeys = literalKeyRows(mod, slots.hashedString);
   const reader = mod.functions.length;
   const isRead = (row: number) => calls(row, slots.read);
-  const reads = code.holding(isRead);
   const functions = mod.functions.map((fn) => {
-    if (!reads(fn.list)) return fn;
     const literalKey = literalKeys(fn);
     const rewrite = listRewriter(code, isRead, (list, child) => {
       const start = code.start(list);

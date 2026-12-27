@@ -60,13 +60,13 @@ interface Use {
   readonly second?: number;
 }
 
-/** `number` is a row that loads a small integer. */
-const integerOf = (number: number): CodeEntry[] => [
+/** `number` loads a small integer. */
+const integerOf = (number: CodeEntry): CodeEntry[] => [
   number,
   { op: "object.as", type: SMALL_INTEGER },
   { op: "integer.unbox" },
 ];
-const isSmall = (number: number): CodeEntry[] => [number, { op: "object.is", type: SMALL_INTEGER }];
+const isSmall = (number: CodeEntry): CodeEntry[] => [number, { op: "object.is", type: SMALL_INTEGER }];
 const resultType = ({ result }: Use) => ({ kind: "val", type: { kind: result } }) as const;
 
 /**
@@ -240,7 +240,7 @@ function keepsSmallIntegers(
       );
       out.push(
         ...isSmall(row),
-        ...(use.second === undefined ? [] : [...isSmall(use.second), { op: "i32.and" } as const]),
+        ...(use.second === undefined ? [] : [...isSmall(get(code.word(use.second, 0))), { op: "i32.and" } as const]),
         {
           of: { op: "if", blockType: resultType(use), then: [], else: [] },
           nested: [code.add([...integerOf(row), ...use.small()]), code.add(general)],

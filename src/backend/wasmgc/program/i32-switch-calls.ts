@@ -13,7 +13,7 @@ import {
   withReplacedRows,
 } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex, rowCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { calleeIn, physicalFunctionIndex, rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { guardedBridge, type passReceiverArguments } from "./receiver-arguments.js";
 
 type Direct = NonNullable<ReturnType<typeof passReceiverArguments>>["direct"];
@@ -254,10 +254,7 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralIns
     return variant;
   }
 
-  const calleeOf = (row: number) => {
-    const callee = code.callee(row);
-    return callee === undefined ? undefined : physicalFunctionIndex(mod, callee);
-  };
+  const calleeOf = calleeIn(mod);
   const isSought = code.holding((row) => plans.has(calleeOf(row)!));
   const isRead = (row: number) => code.is(row, "local.get") || code.is(row, "i32.const");
   for (const [index, fn] of mod.functions.entries()) {
