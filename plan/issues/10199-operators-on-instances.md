@@ -54,3 +54,10 @@ it calls one known `toString`. Any other conversion made every pair an ordinary 
 
 EarleyBoyer on the unchanged source, `benchmarks/octane/run.mjs`, 2026-12-27, one machine, best run of five: 23 ms before,
 6.0 ms after. The module gets smaller, 369,331 to 331,890 bytes.
+
+With the whole stack on the main of that evening: 5.5 ms, 324,391 bytes; Node 25.9 needs 2.5 ms.
+
+**Acorn, found by the speed guard** (`check:speed`, 2026-12-27): 43.6 ms instead of 21.2. More of its small kinds of objects have
+a layout now, 992 accesses beside 2,994 on general objects, so the rule of #9445 (`areWorthStructs`, at most four times as
+many) took them for worth it, and the bodies for direct calls have none of the caches of the general objects. The rule asks for at
+most twice as many now: Acorn is back at 23.4 ms against 22.6. The Octane programs have at most 0.14 times as many (Box2D).
