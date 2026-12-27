@@ -3,8 +3,16 @@
 // #9908 — the columns of a function are views on shared memory, and a pass can add instructions to them.
 import { describe, expect, it } from "vitest";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
-import { copyInstruction, rewriteInstructions } from "../src/ir/packed/edits.js";
+import {
+  appendTo,
+  changeInstruction,
+  copyInstruction,
+  insertInFront,
+  rewriteInstructions,
+  setBuffers,
+} from "../src/ir/packed/edits.js";
 import { FixedParts } from "../src/ir/packed/fixed-parts.js";
+import { NONE } from "../src/ir/packed/packed-function.js";
 import { readFunction } from "../src/ir/packed/read-function.js";
 import { unpackFunction } from "../src/ir/packed/unpack-function.js";
 import { claimWords, withRows } from "../src/shared/contracts/word-memory.js";
@@ -87,5 +95,54 @@ describe("a pass on columns", () => {
       if (packed.result[instr] === 2) out.add(instr);
     });
     expect(unpackFunction(packed).blocks[0]!.instrs).toEqual([sum(2, 0, 0)]);
+  });
+
+  /** `while (p) {}`, whose condition computes `p + p`. */
+  const loop = (body: IrInstr[]): IrInstr => ({
+    kind: "while.loop",
+    cond: [sum(1, 0, 0)],
+    condValue: v(1),
+    body,
+    result: null,
+    resultType: null,
+  });
+
+  it("changes what an instruction says and keeps what is inside of it", () => {
+    const packed = readFunction(functionOf([loop([sum(2, 0, 0)]), sum(3, 0, 0)]), new FixedParts());
+    const [place] = packed.inOrder();
+    const param: IrInstr = { kind: "loop.param", name: "n", result: v(4), resultType: F64 };
+    setBuffers(packed, place!, [NONE, ...packed.buffersOf(place!)]);
+    changeInstruction(packed, place!, { ...loop([]), params: [], inits: [v(0)], nexts: [v(2)] } as IrInstr);
+    appendTo(packed, packed.buffers[place!]!, [param]);
+    appendTo(packed, packed.buffers[place!]! + 2, [sum(5, 4, 0)]);
+    expect(unpackFunction(packed).blocks[0]!.instrs[0]).toEqual({
+      ...loop([sum(2, 0, 0), sum(5, 4, 0)]),
+      params: [param],
+      inits: [v(0)],
+      nexts: [v(2)],
+    });
+  });
+
+  it("counts the new result of a changed instruction as a value", () => {
+    const packed = readFunction(functionOf([sum(1, 0, 0)]), new FixedParts());
+    changeInstruction(packed, 0, sum(9, 0, 0));
+    expect(packed.valueRange).toBe(10);
+  });
+
+  it("puts instructions in front of others, in nested buffers too", () => {
+    const inner = sum(2, 0, 0);
+    const outer = loop([inner]);
+    const packed = readFunction(functionOf([outer, sum(3, 0, 0)]), new FixedParts());
+    const added = new Map<IrInstr, IrInstr[]>([
+      [inner, [sum(4, 0, 0), sum(5, 4, 0)]],
+      [outer, [sum(6, 0, 0)]],
+    ]);
+    insertInFront(packed, added);
+    expect(unpackFunction(packed).blocks[0]!.instrs).toEqual([
+      sum(6, 0, 0),
+      loop([sum(4, 0, 0), sum(5, 4, 0), inner]),
+      sum(3, 0, 0),
+    ]);
+    expect([...packed.inOrder()].map((instr) => packed.result[instr])).toEqual([6, NONE, 1, 4, 5, 2, 3]);
   });
 });

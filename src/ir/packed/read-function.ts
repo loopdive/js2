@@ -39,8 +39,8 @@ function readBlock(packed: PackedFunction, block: IrBlock): void {
   packed.addBlock(first, uses, targets, terminator, block);
 }
 
-/** Answers the first instruction. */
-function readBuffer(packed: PackedFunction, buffer: readonly IrInstr[]): number {
+/** Rows for the instructions of `buffer`, linked. Answers the first one. */
+export function readBuffer(packed: PackedFunction, buffer: readonly IrInstr[]): number {
   const out = new BufferWriter(packed);
   for (const object of buffer) out.add(readInstruction(packed, object));
   return out.first;
@@ -54,8 +54,7 @@ export function readInstruction(packed: PackedFunction, object: IrInstr): number
     object.alloc ?? NONE,
     object,
   );
-  for (const value of directUses(object)) packed.addOperand(value);
-  packed.useCount[instr] = packed.operandCount - packed.uses[instr]!;
+  readOperands(packed, instr, object);
   const nested = nestedBuffers(object);
   if (nested.length === 0) return instr;
   const start = packed.addBuffers(nested.length);
@@ -65,4 +64,12 @@ export function readInstruction(packed: PackedFunction, object: IrInstr): number
     packed.firsts[start + index] = first;
   });
   return instr;
+}
+
+/** The operands of `instr` are those of `object` from now on. */
+export function readOperands(packed: PackedFunction, instr: number, object: IrInstr): void {
+  const start = packed.operandCount;
+  for (const value of directUses(object)) packed.addOperand(value);
+  packed.uses[instr] = start;
+  packed.useCount[instr] = packed.operandCount - start;
 }

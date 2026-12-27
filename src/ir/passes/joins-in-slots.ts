@@ -3,14 +3,12 @@ import { numberBoxes, numberJoins, numberSlots } from "../analysis/number-homes.
 import { isNumberReader } from "../analysis/tested-numbers.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { endsInLabeledExit, forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
-import {
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrIf,
-  type IrSlotDef,
-  type IrValueId,
-} from "../core/nodes.js";
+import type { IrFunction, IrInstrIf, IrSlotDef, IrValueId } from "../core/nodes.js";
+import { NOTHING } from "../core/statements.js";
+import { appendTo, changeInstruction, rewriteInstructions, setSlots } from "../packed/edits.js";
+import { readInstruction } from "../packed/read-function.js";
+import { onPacked } from "../packed/reading.js";
+import { headOf } from "../packed/unpack-function.js";
 
 /**
  * V8 compiles a function with thousands of locals and branches in time and memory that grow with their product. A
@@ -63,25 +61,31 @@ function handingOn(fn: IrFunction): Set<IrValueId> {
 function inSlots(fn: IrFunction, values: ReadonlySet<IrValueId>) {
   const slots: IrSlotDef[] = [...(fn.slots ?? [])];
   const slotOf = new Map<IrValueId, number>();
-  const rewrite = (ops: readonly IrInstr[]): IrInstr[] =>
-    ops.flatMap((op): IrInstr[] => {
-      const instr = mapNestedBuffers(op, rewrite);
-      if (instr.kind !== "if" || !values.has(instr.result!)) return [instr];
-      const { cond, rare, result, resultType, site } = instr;
+  const assigned = onPacked(fn, (packed) => {
+    rewriteInstructions(packed, (instr, out) => {
+      out.add(instr);
+      const join = headOf(packed, instr);
+      if (join.kind !== "if" || !values.has(join.result!)) return;
+      const { cond, then, else: otherwise, rare, result, resultType, site } = join;
       const slotIndex = slots.length;
       slots.push({ index: slotIndex, name: `join${slotIndex}`, type: { kind: "externref" } });
       slotOf.set(result!, slotIndex);
-      const arm = (body: readonly IrInstr[], value: IrValueId): IrInstr[] => [
-        ...body,
-        { kind: "slot.write", slotIndex, value, result: null, resultType: null, site },
-      ];
-      const then = arm(instr.then, instr.thenValue);
-      const otherwise = arm(instr.else, instr.elseValue);
-      return [
-        { kind: "if.stmt", cond, then, else: otherwise, ...(rare && { rare }), result: null, resultType: null, site },
-        { kind: "slot.read", slotIndex, result, resultType, site },
-      ];
+      [join.thenValue, join.elseValue].forEach((value, arm) =>
+        appendTo(packed, packed.buffers[instr]! + arm, [{ kind: "slot.write", slotIndex, value, ...NOTHING, site }]),
+      );
+      changeInstruction(packed, instr, {
+        kind: "if.stmt",
+        cond,
+        then,
+        else: otherwise,
+        ...(rare && { rare }),
+        ...NOTHING,
+        site,
+      });
+      out.add(readInstruction(packed, { kind: "slot.read", slotIndex, result, resultType, site }));
     });
-  const blocks = fn.blocks.map((block) => ({ ...block, instrs: rewrite(block.instrs) }));
-  return { fn: { ...fn, blocks, slots }, slotOf };
+    setSlots(packed, slots);
+    return true;
+  });
+  return { fn: assigned, slotOf };
 }

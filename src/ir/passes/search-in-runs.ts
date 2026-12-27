@@ -9,22 +9,16 @@
  */
 import { MATCHED_ELEMENTS } from "../../wasm/model/neutral-instructions.js";
 import { searchLoopOf, type SearchBound, type SearchLoop } from "../analysis/search-loops.js";
+import { isIrLoop } from "../analysis/slot-ssa.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
+import { forEachInstr } from "../analysis/value-types.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
-import type {
-  IrBinop,
-  IrFunction,
-  IrInstr,
-  IrInstrForLoop,
-  IrInstrWhileLoop,
-  IrUnop,
-  IrValueId,
-} from "../core/nodes.js";
+import type { IrBinop, IrFunction, IrInstr, IrUnop, IrValueId } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
+import { appendTo } from "../packed/edits.js";
+import { onPacked } from "../packed/reading.js";
 import { type Computation, NewValues } from "./new-values.js";
-import { rewriteBlocks } from "./rewriting.js";
 
-type Loop = IrInstrForLoop | IrInstrWhileLoop;
 type NumberKind = "i32" | "i64" | "f64";
 
 const KINDS = { int32: "i32", int64: "i64", f64: "f64" } as const;
@@ -34,19 +28,23 @@ export function searchInRuns(fn: IrFunction): IrFunction {
   if (fn.asyncPlan) return fn;
   const defs = definitionsOf(fn);
   const added = new NewValues(fn.valueCount);
-  const blocks = rewriteBlocks(fn, (instr, out) => {
-    const isLoop = instr.kind === "while.loop" || instr.kind === "for.loop";
-    const search = isLoop ? searchLoopOf(instr, defs) : undefined;
-    const isLong = search !== undefined && search.buffer.length >= MATCHED_ELEMENTS;
-    out.push(isLong ? withSteps(instr as Loop, new RunSteps(search, instr, added).code()) : instr);
+  /** What each loop does behind the step of its counter. */
+  const steps = new Map<IrInstr, readonly IrInstr[]>();
+  forEachInstr(fn, (loop) => {
+    const search = isIrLoop(loop) ? searchLoopOf(loop, defs) : undefined;
+    if (search && search.buffer.length >= MATCHED_ELEMENTS) steps.set(loop, new RunSteps(search, loop, added).code());
   });
-  return blocks === fn.blocks ? fn : { ...fn, blocks, valueCount: added.valueCount };
+  if (steps.size === 0) return fn;
+  return onPacked(fn, (packed) => {
+    for (const instr of packed.inOrder()) {
+      const code = steps.get(packed.sources[instr]!);
+      // The last buffer of a loop is its update, or its body if it has none.
+      if (code) appendTo(packed, packed.buffers[instr]! + packed.bufferCount[instr]! - 1, code);
+    }
+    packed.valueCount = added.valueCount;
+    return true;
+  });
 }
-
-const withSteps = (loop: Loop, steps: readonly IrInstr[]): Loop =>
-  loop.kind === "for.loop"
-    ? { ...loop, update: [...loop.update, ...steps] }
-    : { ...loop, body: [...loop.body, ...steps] };
 
 /** What runs behind the step of the counter. */
 class RunSteps {

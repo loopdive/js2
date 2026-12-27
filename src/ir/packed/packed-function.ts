@@ -107,14 +107,18 @@ export class PackedFunction {
     const instr = this.instrCount++;
     if (instr === this.part.length) this.#makeInstructionRoom(grown(this.instrCount));
     this.part[instr] = part;
-    this.result[instr] = result;
+    this.setResult(instr, result);
     this.alloc[instr] = alloc;
     this.uses[instr] = this.operandCount;
     this.buffers[instr] = this.firstCount;
     this.next[instr] = NONE;
-    if (result >= this.valueRange) this.valueRange = result + 1;
     this.sources.push(source);
     return instr;
+  }
+
+  setResult(instr: number, result: number): void {
+    this.result[instr] = result;
+    if (result >= this.valueRange) this.valueRange = result + 1;
   }
 
   /** Adds an operand behind those that were added last. */
@@ -165,6 +169,14 @@ export class PackedFunction {
   /** A value that nothing has yet. */
   newValue(): number {
     return this.valueCount++;
+  }
+
+  /** The instructions in program order, those of nested buffers behind the one they are in. For loops without a call. */
+  inOrder(): Int32Array {
+    const order = new Int32Array(this.instrCount);
+    let count = 0;
+    this.forEachInstruction((instr) => (order[count++] = instr));
+    return order.subarray(0, count);
   }
 
   /** Calls `visit` with every instruction, in program order. */
@@ -229,6 +241,12 @@ export class PackedFunction {
 
   flagsOf(instr: number): number {
     return this.parts.flags.at[this.part[instr]!]!;
+  }
+
+  /** The first instruction of each buffer inside of `instr`. */
+  buffersOf(instr: number): Int32Array {
+    const start = this.buffers[instr]!;
+    return this.firsts.subarray(start, start + this.bufferCount[instr]!);
   }
 
   /** The places that `block` goes on to. */

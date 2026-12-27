@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9853) Changes that several passes make to a packed function. */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { asAllocSiteId, type IrInstr } from "../core/nodes.js";
+import { asAllocSiteId, type IrInstr, type IrSlotDef } from "../core/nodes.js";
 import { BufferWriter } from "./buffer-writer.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
+import { readBuffer, readInstruction, readOperands } from "./read-function.js";
 
 /** `instr` and all inside of it are gone. The caller takes it out of its buffer. */
 export function dropInstruction(packed: PackedFunction, instr: number, registry: AllocSiteRegistry | undefined): void {
@@ -22,10 +23,44 @@ export function dropBuffer(packed: PackedFunction, first: number, registry: Allo
 
 /** Puts `object`, which has no operands and no buffers, in the place of `instr`. */
 export function replaceInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
+  packed.bufferCount[instr] = 0;
+  changeInstruction(packed, instr, object);
+}
+
+/** `instr` is what `object` says from now on. It keeps its buffers, so `object` has as many, whatever they hold. */
+export function changeInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
   packed.part[instr] = packed.parts.numberOf(object);
+  packed.setResult(instr, object.result ?? NONE);
   packed.alloc[instr] = object.alloc ?? NONE;
-  packed.useCount[instr] = packed.bufferCount[instr] = 0;
+  readOperands(packed, instr, object);
   packed.sources[instr] = object;
+}
+
+/** The buffers inside of `instr` are those that start with `firsts` from now on. */
+export function setBuffers(packed: PackedFunction, instr: number, firsts: readonly number[]): void {
+  const start = packed.addBuffers(firsts.length);
+  packed.firsts.set(firsts, start);
+  packed.buffers[instr] = start;
+  packed.bufferCount[instr] = firsts.length;
+}
+
+/** Adds `objects`, and what is inside of them, at the end of the nested buffer that `packed.firsts` has at `buffer`. */
+export function appendTo(packed: PackedFunction, buffer: number, objects: readonly IrInstr[]): void {
+  const first = join(packed, packed.firsts[buffer]!, readBuffer(packed, objects));
+  packed.firsts[buffer] = first;
+}
+
+/** Puts in front of each instruction, by the object it was read from, what `added` has for it. */
+export function insertInFront(packed: PackedFunction, added: ReadonlyMap<IrInstr, readonly IrInstr[]>): void {
+  rewriteInstructions(packed, (instr, out) => {
+    for (const object of added.get(packed.sources[instr]!) ?? []) out.add(readInstruction(packed, object));
+    out.add(instr);
+  });
+}
+
+/** The variables of the function from now on. */
+export function setSlots(packed: PackedFunction, slots: readonly IrSlotDef[] | undefined): void {
+  packed.fn = { ...packed.fn, slots };
 }
 
 /** `instr`, which has no buffers, once more for another result. The copy stands in no buffer yet. */
