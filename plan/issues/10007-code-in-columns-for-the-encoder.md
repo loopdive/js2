@@ -30,15 +30,32 @@ start ahead of time, setups removed, texts moved, encoding. For Acorn that is ab
 
 ## Implementation Plan
 
-- `src/emit/packed-code.ts`, new: `PackedCode`, a module's code as columns of 32-bit words. A row is an instruction:
-  its place in `ENCODINGS`, and its two operands or both halves of the only one. An instruction with nested code, and one
+- `src/wasm/physical/packed-code.ts`, new: `PackedCode`, a module's code as columns of 32-bit words. A row is an instruction:
+  the number of its operation, and its two operands or both halves of the only one. An instruction with nested code, and one
   whose operands no row can hold, is kept as an object beside the columns. A list is a range of rows. A step that changes a
   list writes new rows behind the others and keeps the list's number, so what holds the list does not change.
-- `src/emit/operands.ts`: the table of operations becomes a list, so that a row can name an operation by number.
+- `src/wasm/model/instruction-operands.ts`, new: the table of operands of issue 9977 moves here from `src/emit`, because
+  the columns need it too. `src/emit/operands.ts` keeps how each kind of operand is written.
+- `src/wasm/physical/operation-numbers.ts`, new: `code-columns.ts` (#9923) and `PackedCode` share the numbers of
+  operations, and through `withRoomFor` how columns grow. They stay two stores: `code-columns.ts` only describes object
+  operations that stay instruction objects, for the passes before. `PackedCode` is the code itself and takes over those
+  passes from the last to the first.
 - `src/emit/instr-encoding.ts` writes lists of rows. It no longer keeps a cache in a module variable.
 - `src/backend/wasmgc/texts` finds and replaces rows.
 - `FinishedModule` is what can be written: a module with instruction objects, or with columns. `unpacked` gives the
   objects to who reads them: the text form, programs on a library, for WASI or with host services.
-- Acceptance: same bytes. Quality: one encoder for both forms, no second description of an instruction.
+- Acceptance: same bytes. Quality: one encoder for both forms, `src/emit` stays above `src/wasm` and `src/backend`, no second description of an instruction.
 
-RESULT
+## Result
+
+- Same bytes as main for Acorn and for the 805 programs of `scripts/prepared-byte-identity.mts`.
+- Acorn, Node 24, mean of four builds in turn on 2026-12-27, against the branch before (issue 9986): moving the texts,
+  which now includes writing the columns, and the encoding take 153 ms together instead of 197. The whole build (24 s) is
+  not measurably faster. The larger gain is in the start ahead of time, which is next.
+- Source maps gain entries: code that takes the place of an instruction now has the position of that instruction. Before,
+  the read of a moved text belonged to the instruction in front of it.
+- `encodeInstr` on hand-made code reaches the stack limit at about 1,300 nested blocks instead of 1,770. Programs reach
+  other limits long before (between 200 and 400 nested statements), as they did.
+- Tests that take the module from a spied `emitBinary` read it with `lastEmitted`. In three of these files, other tests
+  failed on main and are repaired: 8002 (the conversion of a function to a primitive value asks for the layout, too), 8003
+  and `prepared-array-push` (both expected a trap where the program now does what Node does).
