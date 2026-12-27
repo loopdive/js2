@@ -404,7 +404,7 @@ js2wasm --version</code></pre>
         <section>
           <h2 id="compile"><span class="step">2</span>Compile your first module</h2>
           <p>Save this as <code>add.ts</code>:</p>
-          <pre><code>export function add(a: number, b: number): number {
+          <pre data-snippet="add.ts"><code>export function add(a: number, b: number): number {
   return a + b;
 }</code></pre>
           <p>Compile it:</p>
@@ -472,7 +472,7 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
         <section>
           <h2 id="program"><span class="step">5</span>Compile a complete program</h2>
           <p>Save this as <code>hello.ts</code>:</p>
-          <pre><code>const names: string[] = ["Ada", "Grace"];
+          <pre data-snippet="hello.ts"><code>const names: string[] = ["Ada", "Grace"];
 
 for (const name of names) {
   console.log("Hello, " + name);
@@ -518,7 +518,7 @@ console.log(instance.exports.add(2, 3)); // 5</code></pre>
             in that project. The 0.71 loader lacks this form of wrapped exports.
           </p>
           <p>Save this as <code>greet.ts</code> and run <code>npx js2wasm greet.ts --target standalone</code>.</p>
-          <pre><code>export function greet(names: string[]): { text: string; count: number } {
+          <pre data-snippet="greet.ts"><code>export function greet(names: string[]): { text: string; count: number } {
   return { text: "Hello, " + names.join(" and "), count: names.length };
 }</code></pre>
           <p>Run the JavaScript below in Node.js as an ES module.</p>
@@ -641,5 +641,6 @@ console.log(exports.greet(["Ada", "Grace"])); // { text: 'Hello, Ada and Grace',
     </footer>
 
     <script type="module" src="../components/site-nav.js"></script>
+    <script type="module" src="../playground/snippets.ts"></script>
   </body>
 </html>
