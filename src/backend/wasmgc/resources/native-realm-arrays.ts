@@ -86,7 +86,7 @@ import { APPEND_RANGE_PARAMETERS, buildAppendRange } from "../../../runtime/wasm
 import {
   buildNumberIndexKeyDefinition,
   buildStringIndexKeyDefinition,
-  KEPT_INDEX_KEYS,
+  KEPT_INDEX_TEXTS,
   KEPT_INDEX_TEXT_COUNT,
 } from "../../../runtime/wasmgc/values/string-index-key-body.js";
 
@@ -169,7 +169,7 @@ export function reserveNativeIndexKeys(
   });
   const global = tx.reserveGlobal(
     key + ":arrays:index-cache",
-    KEPT_INDEX_KEYS,
+    KEPT_INDEX_TEXTS.keys,
     { kind: "ref", typeIdx: type.typeIndex },
     false,
   );
