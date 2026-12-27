@@ -3773,6 +3773,31 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/operations/control-flow.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/iteration.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/values.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/objects.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/variables.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/operations/arrays.ts",
       "state": "clean",
       "layer": "ir-core"
