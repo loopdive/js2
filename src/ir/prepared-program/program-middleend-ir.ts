@@ -13,6 +13,7 @@ import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
+import { scalarizeInstances } from "../passes/scalar-instances.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
@@ -208,8 +209,14 @@ function withInlinedCalls(
     const scalar = scalarizeRecords(fn, standalone, expanded?.callbacks);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
+  /** An instance in a field of another one is local once that one is gone. */
+  const withoutLocalInstances = (fn: IrFunction): IrFunction => {
+    const scalar = scalarizeInstances(fn, allocations);
+    return scalar === fn ? fn : withoutLocalInstances(passes.hygiene(scalar));
+  };
   return (expanded?.functions ?? inlined.functions).map((fn, index) => {
-    const whole = fn === functions[index] ? fn : passes.withoutBoxes(fn, joinsInSlots);
+    const plain = withoutLocalInstances(fn);
+    const whole = plain === functions[index] ? plain : passes.withoutBoxes(plain, joinsInSlots);
     const next = passes.hygiene(withoutLocalRecords(whole));
     return next === functions[index] ? next : passes.validateStep(next);
   });
