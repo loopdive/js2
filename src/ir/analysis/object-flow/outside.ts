@@ -39,8 +39,15 @@ import { CONVERSIONS } from "./conversions.js";
 import { Fact } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { handedTo, reachable, sharedPart } from "./provenance.js";
+import { isFunction } from "./source-index.js";
 
 const fromOutside = (at: ts.Node): Known => open("value from outside the file", at, From.given);
+
+/** A call from outside with any values. Which parameters it may leave out, the definition of the function says. */
+const argumentsOf = ({ origin: { at } }: AbstractObject, any: Known): Arguments => ({
+  listed: typeof at === "object" && isFunction(at) ? at.parameters.map(() => any) : [],
+  more: any,
+});
 
 /**
  * What the language looks up by name on objects that it did not get for that purpose, such as `Object.prototype`. Any
@@ -249,8 +256,8 @@ export class Outside {
       if (!this.#unspelled.has(object) && !self.open && !objectsOf(self).some(canConvert)) return;
       this.touch(object.code!.call(self, { listed: [], more: this.anything }, this.source));
     });
-    runEach(this.#exported, ({ code }) =>
-      this.handOut(code!.call(UNDEFINED, { listed: [], more: this.anything }, this.source)),
+    runEach(this.#exported, (object) =>
+      this.handOut(object.code!.call(UNDEFINED, argumentsOf(object, this.anything), this.source)),
     );
     runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
   }
@@ -271,7 +278,7 @@ export class Outside {
     const { code, origin } = object;
     if (!code) return;
     const any = this.given(fromOutside(typeof origin.at === "string" ? this.source : origin.at));
-    const args = { listed: [], more: any };
+    const args = argumentsOf(object, any);
     const isConstructor = this.#isConstructor(object);
     if (isConstructor) this.handOut(this.flow.construct(only(object), args, this.source), self);
     if (isConstructor && !self.open) return;

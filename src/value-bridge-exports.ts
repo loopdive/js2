@@ -99,23 +99,27 @@ export function scalarOf(type: ts.Type, optional = false): Scalar | undefined {
   return every(ts.TypeFlags.VoidLike) ? "void" : undefined;
 }
 
-/** What the functions a program exports take and return. */
-export interface ExportTypes {
-  readonly signaturesOf: (exported: ts.Symbol) => readonly ts.Signature[];
+/** What an exported function takes and returns. */
+export interface ExportedFunction {
+  readonly signatures: readonly ts.Signature[];
   readonly typeOf: (parameter: ts.Symbol) => ts.Type;
   readonly resultOf: (signature: ts.Signature) => ts.Type;
 }
 
+/** What an export is as a function; without signatures where it is none. */
+export type ExportTypes = (exported: ts.Symbol) => ExportedFunction;
+
 /** The checker's own answers, which it also infers. */
-export const checkedExportTypes = (checker: ts.TypeChecker, entry: ts.SourceFile): ExportTypes => ({
-  signaturesOf: (exported) => checker.getTypeOfSymbolAtLocation(exported, entry).getCallSignatures(),
-  typeOf: (parameter) => checker.getTypeOfSymbolAtLocation(parameter, entry),
-  resultOf: (signature) => signature.getReturnType(),
-});
+export const checkedExportTypes =
+  (checker: ts.TypeChecker, entry: ts.SourceFile): ExportTypes =>
+  (exported) => ({
+    signatures: checker.getTypeOfSymbolAtLocation(exported, entry).getCallSignatures(),
+    typeOf: (parameter) => checker.getTypeOfSymbolAtLocation(parameter, entry),
+    resultOf: (signature) => signature.getReturnType(),
+  });
 
 function scalarSignature(
-  signatures: readonly ts.Signature[],
-  { typeOf, resultOf }: ExportTypes,
+  { signatures, typeOf, resultOf }: ExportedFunction,
   required: number,
   hasRest: boolean,
 ): BridgedExport["scalars"] {
@@ -209,20 +213,16 @@ export function callableExports(
 ): CallableExport[] {
   const module = checker.getSymbolAtLocation(entry);
   if (!module) return [];
-  const { signaturesOf, typeOf, resultOf } = exportTypes;
-  const signatureTypes = (signature: ts.Signature): ts.Type[] => [
-    resultOf(signature),
-    ...signature.parameters.map(typeOf),
-  ];
   const callable = (type: ts.Type): boolean => checker.getNonNullableType(type).getCallSignatures().length > 0;
 
   const oracle = checkerOracleOf(checker);
   const exports: CallableExport[] = [];
   for (const exported of checker.getExportsOfModule(module)) {
-    const signatures = signaturesOf(exported);
+    const fn = exportTypes(exported);
+    const { signatures, typeOf, resultOf } = fn;
     // `export { f as "a name" }` has no wrapper: its name would have to be one.
     if (signatures.length === 0 || !/^[\p{ID_Continue}$]+$/u.test(exported.name)) continue;
-    const types = signatures.flatMap(signatureTypes);
+    const types = signatures.flatMap((signature) => [resultOf(signature), ...signature.parameters.map(typeOf)]);
     // A function cannot cross; such an export keeps handing over the module's own closures.
     if (types.some(callable)) continue;
     const from = importSource(entry, checker, exported);
@@ -235,13 +235,7 @@ export function callableExports(
       localName,
       from,
       unaided: isExport && types.every(crossesUnaided),
-      ...describeCall(
-        signatures,
-        exportTypes,
-        oracle,
-        js,
-        localName === undefined ? undefined : claims?.get(localName),
-      ),
+      ...describeCall(fn, oracle, js, localName === undefined ? undefined : claims?.get(localName)),
       result: resultTypedArray(checker, resultOf(signatures[0]!)) ?? "any",
     });
   }
@@ -275,13 +269,12 @@ function looksLikeNumbers(oracle: TypeOracle, signature: ts.Signature, returned:
 
 /** What a wrapper has to know about the parameters to call the function. */
 function describeCall(
-  signatures: readonly ts.Signature[],
-  types: ExportTypes,
+  types: ExportedFunction,
   oracle: TypeOracle,
   js: boolean,
   claims: readonly (DtsSeedAtom | null)[] | undefined,
 ): Pick<BridgedExport, "slots" | "typedArrays" | "required" | "hasRest" | "plainNumbers" | "scalars" | "declaration"> {
-  const { typeOf, resultOf } = types;
+  const { signatures, typeOf, resultOf } = types;
   const longest = signatures.reduce((a, b) => (b.parameters.length > a.parameters.length ? b : a));
   const readsArguments = longest.parameters.length > declaredParameters(longest).length;
   const hasRest =
@@ -315,7 +308,7 @@ function describeCall(
     typedArrays: longest.parameters.map((parameter) => typedArrayOf(typeOf(parameter))),
     required,
     hasRest,
-    scalars: scalarSignature(signatures, types, required, hasRest),
+    scalars: scalarSignature(types, required, hasRest),
     declaration: longest.declaration,
   };
 }

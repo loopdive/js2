@@ -5,7 +5,7 @@ import type ts from "typescript";
 import { decoratorsOf } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
-import { From, join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
+import { From, join, type Known, NONE, OBJECT, objectsOf, only, open, openPart, UNDEFINED } from "./known.js";
 import type { Key } from "./objects.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 
@@ -29,10 +29,11 @@ export class Definitions {
     this.#places.set(this.evaluation.flow.contexts.copy(node, node), this.evaluation.place);
   }
 
-  /** What a caller outside the file passes for the parameter. It may omit one that has a default. */
+  /** What callers pass for the parameter, one of them outside the file. That one may omit what its type does not ask for. */
   #fromOutside(parameter: ts.ParameterDeclaration, given: Known): Known {
-    const mayBeOmitted = parameter.questionToken ?? parameter.initializer;
-    return join(this.evaluation.refine(parameter.name, given), mayBeOmitted ? UNDEFINED : NONE);
+    const passed = this.evaluation.refine(parameter.name, openPart(given));
+    const mayBeOmitted = parameter.questionToken ?? parameter.initializer ?? passed.open;
+    return join({ types: given.types }, passed, mayBeOmitted ? UNDEFINED : NONE);
   }
 
   body(fn: FunctionNode): void {

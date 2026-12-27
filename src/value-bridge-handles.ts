@@ -271,7 +271,7 @@ function addNumberFunction(
   if (mayBeAbsent && !mayAnswerOther) {
     const absent = `${ABSENT_PREFIX}${exportName}`;
     sources.add(`let ${absent} = 0;\n`);
-    const body = `const r = ${call} ${absent} = r === undefined ? 1 : 0; return r;`;
+    const body = `const r = ${call} ${absent} = typeof r === "undefined" ? 1 : 0; return r;`;
     sources.number(exportName, names, "number", asTask(body));
     sources.number(absent, [], "number", `return ${absent};`);
   } else if (result === "void") sources.number(exportName, names, "void", asTask(call));

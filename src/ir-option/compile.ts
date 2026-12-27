@@ -145,7 +145,7 @@ function programExports(ast: MultiTypedAST, options: CompileOptions): BridgedExp
   const { entryFile, checker } = ast;
   const types = exportTypes(ast);
   const isJavaScript = !isTypeScriptName(entryFile.fileName);
-  const targets = callableExports(entryFile, checker, isJavaScript, undefined, types).map((target, index) => ({
+  const targets = callableExports(entryFile, checker, isJavaScript, undefined, types.typesOf).map((target, index) => ({
     ...target,
     localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
   }));
