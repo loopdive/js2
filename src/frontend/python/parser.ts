@@ -29,7 +29,7 @@ class StatementParser extends ExpressionParser {
     if: (at) => this.conditional(at),
     while: (at) => ({
       kind: "while",
-      condition: this.expression(),
+      condition: this.named(),
       body: this.loopBody(),
       ...at,
     }),
@@ -56,11 +56,8 @@ class StatementParser extends ExpressionParser {
       return this.simple({ kind: "raise", error, ...(cause && { cause }), ...at });
     },
     try: (at) => this.guarded(at),
-    global: (at) => {
-      const names = [this.name()];
-      while (this.accept(",")) names.push(this.name());
-      return this.simple({ kind: "global", names, ...at });
-    },
+    global: (at) => this.outerNames("global", at),
+    nonlocal: (at) => this.outerNames("nonlocal", at),
     import: (at) => this.simple(this.importedModule(at)),
     assert: (at) => {
       const condition = this.expression();
@@ -98,6 +95,12 @@ class StatementParser extends ExpressionParser {
     if (!read) return this.simple(this.assignment());
     this.take();
     return read({ position: token.position });
+  }
+
+  private outerNames(kind: "global" | "nonlocal", at: Node): Statement {
+    const names = [this.name()];
+    while (this.accept(",")) names.push(this.name());
+    return this.simple({ kind, names, ...at });
   }
 
   private decorated(): Statement {
@@ -171,8 +174,14 @@ class StatementParser extends ExpressionParser {
     if (this.accept("=")) {
       const values = [this.values()];
       while (this.accept("=")) values.push(this.values());
-      const value = values.pop()!;
-      return { kind: "assign", target, annotation, value, position, ...(values.length && { also: values }) };
+      return {
+        kind: "assign",
+        target,
+        annotation,
+        value: values.pop()!,
+        position,
+        ...(values.length && { also: values }),
+      };
     }
     if (annotation) return { kind: "declaration", target, annotation, position };
     if (token.kind !== "operator" || !AUGMENTED.test(token.text)) return evaluated(target);
@@ -216,7 +225,7 @@ class StatementParser extends ExpressionParser {
   }
 
   private conditional(at: Node): Statement {
-    const condition = this.expression();
+    const condition = this.named();
     const then = this.statements();
     const { position } = this.token;
     const otherwise = this.accept("elif")
@@ -272,18 +281,29 @@ class StatementParser extends ExpressionParser {
     };
   }
 
-  /** A method's first parameter, which has no annotation. */
+  /** A method's first parameter, which mostly has no annotation. */
   private instance(className: string): Parameter {
     const { position } = this.token;
     const name = this.name();
     const type: Annotation = { kind: "name", name: className, position };
+    if (this.accept(":")) return { name, annotation: this.annotation(), standard: undefined, position };
     if (!this.at(",") && !this.at(")")) refuse(`the parameter '${name}' stands for the instance alone`, { position });
     return { name, annotation: { kind: "quoted", type, position }, standard: undefined, position };
   }
 
   private classDefinition(at: Node): ClassDefinition {
     const name = this.name();
-    const bases = this.accept("(") ? this.listUntil(")", () => this.expression()) : [];
+    let metaclass: Expression | undefined;
+    const bases = !this.accept("(")
+      ? []
+      : this.listUntil(")", () => {
+          const base = this.expression();
+          if (!this.accept("=")) return [base];
+          if (base.kind !== "name" || base.name !== "metaclass")
+            refuse("only the keyword 'metaclass' is supported here", base);
+          metaclass = this.expression();
+          return [];
+        }).flat();
     const body = this.block(() => {
       const { position } = this.token;
       return this.accept("def") ? this.definition({ position }, name) : this.statement();
@@ -294,7 +314,7 @@ class StatementParser extends ExpressionParser {
         : [],
     );
     const methods = body.filter((statement): statement is FunctionDefinition => statement.kind === "function");
-    return { kind: "class", name, bases, fields, methods, body, ...at };
+    return { kind: "class", name, bases, ...(metaclass && { metaclass }), fields, methods, body, ...at };
   }
 
   protected override annotation(): Annotation {

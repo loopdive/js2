@@ -49,7 +49,6 @@ import {
   crossesRealms,
   holdsFamily,
   isOrdinaryObject,
-  namesUnheldSymbol,
   reachesIteratorConstructor,
 } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
@@ -207,8 +206,7 @@ function iteratorConstruct(
 /**
  * (#8593) The [[Construct]] of a built-in target of `Reflect.construct` (#9280) of a proxy without a trap or (#9097) of
  * a bound function: a TypedArray constructor, which any value may be, or one the program names; only `known` where the
- * call spells its target. RegExp's construction refuses a program that names a `Symbol` it does not hold: there RegExp
- * is served only as its own newTarget.
+ * call spells its target.
  */
 export const constructBuiltin =
   (
@@ -229,18 +227,9 @@ export const constructBuiltin =
     const operands: Operands = { instr, callee, list, prototype, newTarget, object };
     const mayBeTypedArray =
       holdsFamily(b.program, "typedArray") && (known === undefined || isTypedArrayFamily(known.family));
-    const unserved: Arm = (r) => b.abort(instr, "[[Construct]] of a built-in target", r);
-    const ofItself =
-      (id: string, construct: Arm): Arm =>
-      (r) =>
-        builtinMethodChain(b, [() => identityTest(b, instr, id, newTarget, construct)], unserved, CARRIER)(r);
     const named = namedConstructors(b)
-      .filter(({ id }) => (known?.id ?? id) === id)
-      .map((ctor) => () => {
-        const construct = constructed(b, operands, ctor);
-        const isLimited = ctor.family === "regexp" && namesUnheldSymbol(b.program.objects);
-        return identityTest(b, instr, ctor.id, callee, isLimited ? ofItself(ctor.id, construct) : construct);
-      });
+      .filter((ctor) => (known ?? ctor).id === ctor.id)
+      .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
       (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)
         ? [() => identityTest(b, instr, ITERATOR_ID, callee, iteratorConstruct(b, instr, newTarget, prototype))]
@@ -249,7 +238,7 @@ export const constructBuiltin =
     return builtinMethodChain(
       b,
       [...(mayBeTypedArray ? typedArrayTests(b, operands) : []), ...named, ...iterator, ...functions],
-      unserved,
+      (r) => b.abort(instr, "[[Construct]] of a built-in target", r),
       CARRIER,
     );
   };

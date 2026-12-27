@@ -30,6 +30,7 @@
 //     The body is the one the callee has after its own calls were replaced,
 //     or if that cannot be copied its original one. Last comes the
 //     one for the known classes of the arguments (`instance-versions.ts`).
+//   - (#10001) A callee marked `isForRareCase` has at most 20 calls before the pass.
 //   - Callee body contains no `raw.wasm` — its `ops` may reference
 //     function-local Wasm indices (local.get, etc.) which would be invalid
 //     in a different caller's local frame. Plain SSA ops (const, binary,
@@ -484,6 +485,7 @@ export function inlineBody(callee: IrFunction, calls: number, limit: number, cfg
   if (callee.closureSubtype !== undefined || callee.asyncRuntime !== undefined || suspendsFunction(callee)) return;
   // (#8781) A function that runs in its operand's realm is called there, never copied into a caller's realm.
   if (callee.realmOfParameter !== undefined) return;
+  if (callee.isForRareCase && calls > MAX_RARE_CALLS) return;
   // A string that is built in place costs far more than the call, and its slots name one another.
   if (callee.slots?.some(({ stringBuilder }) => stringBuilder)) return;
   const body = straightBody(callee) ?? (cfg ? planInlineCfg(callee, limit, renameInstrOperands) : undefined);

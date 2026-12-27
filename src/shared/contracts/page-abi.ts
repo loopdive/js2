@@ -224,7 +224,9 @@ export type PageRequest =
    * it takes a value for it, and the kind of own member. For "owns", undefined means absent, a boolean means
    * an own data member's enumerability, and [enumerable, hasGetter, hasSetter] describes an own accessor.
    */
-  | readonly [operation: "has" | "takes" | "owns", object: number, member: string]
+  | readonly [operation: "has" | "owns", object: number, member: string]
+  /** A store probe asks about Storage and DOMStringMap independently of any write to the empty key. */
+  | readonly [operation: "takes", object: number, member: string, storeProbe?: true]
   /** `isCovered`: the program had a value of its own there, which hid the page's. */
   | readonly [operation: "delete", object: number, member: string, isCovered: Wire]
   /** The names of the members that the object lists as its own. */

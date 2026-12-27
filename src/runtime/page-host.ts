@@ -197,7 +197,7 @@ export class PageHost {
       case "has":
         return request[2] in this.receiver(request[1], request[2]);
       case "takes":
-        return takesValue(this.receiver(request[1], request[2]), request[2]);
+        return takesValue(this.receiver(request[1], request[2]), request[2], request[3]);
       case "owns": {
         const own = Object.getOwnPropertyDescriptor(this.receiver(request[1], request[2]), request[2]);
         if (!own || "value" in own) return own?.enumerable;
