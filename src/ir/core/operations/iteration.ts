@@ -31,8 +31,8 @@ export const SUSPENSIONS: Operations<Extract<IrInstrKind, "await" | `${"async" |
   "async.throw": { operands: { reason: OPAQUE }, runsCode: true, control: true, backends: [] },
   "gen.start": { operands: { operand: OPAQUE }, runsCode: true, control: true, backends: [] },
   "gen.yield": { operands: { operand: OPAQUE }, runsCode: true, control: true, backends: [] },
-  "gen.push": { operands: { value: OPAQUE }, runsCode: true, anySlots: true, backends: [] },
+  "gen.push": { operands: { value: OPAQUE }, result: "none", runsCode: true, anySlots: true, backends: [] },
   "gen.epilogue": { operands: {}, runsCode: true, anySlots: true, backends: [] },
-  "gen.yieldStar": { operands: { inner: OPAQUE }, runsCode: true, anySlots: true, backends: [] },
-  "gen.setReturn": { operands: { value: OPAQUE }, runsCode: true, anySlots: true, backends: [] },
+  "gen.yieldStar": { operands: { inner: OPAQUE }, result: "none", runsCode: true, anySlots: true, backends: [] },
+  "gen.setReturn": { operands: { value: OPAQUE }, result: "none", runsCode: true, anySlots: true, backends: [] },
 };

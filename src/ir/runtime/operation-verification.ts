@@ -40,8 +40,9 @@ function slotProblems(instr: IrInstr, names: readonly string[], numSlots: number
 const NONE: readonly string[] = [];
 
 /**
- * Any other kind without a rule of its own does not compile below. The rules of `global.*` and `call` look at the
- * whole function, that of `early.return` at its result.
+ * Any other kind without a rule of its own does not compile below. The rules of `global.*`, `call`, `br.label` and
+ * `loop.param` in `verify.ts` look at the whole function, that of `early.return` at its result. Nobody checks that the slots
+ * exist which the catch clause of `try` and the delegation of `gen.yield` name.
  */
 type RowSaysAll =
   | `${"global" | "slot" | "refcell" | "extern"}.${string}`

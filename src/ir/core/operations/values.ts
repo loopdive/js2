@@ -3,7 +3,8 @@ import { CARRIED, CONVERTED, OPAQUE, READ, READ_I32, type Operations } from "./o
 
 /**
  * Constants, numbers, and calls. What an operator, an intrinsic or a callee does itself is in `number-operators.ts`,
- * `intrinsics.ts` and `call-effects.ts`; the readers ask there.
+ * `intrinsics.ts` and `call-effects.ts`. The readers ask there, and not here for the fates of `binary` or the backends of
+ * `const`, `binary` and `unary`, of which each backend has some.
  */
 export const VALUE_OPERATIONS: Operations<"const" | "call" | "intrinsic" | "binary" | "unary" | "select" | "raw.wasm"> =
   {
@@ -17,5 +18,5 @@ export const VALUE_OPERATIONS: Operations<"const" | "call" | "intrinsic" | "bina
       backends: ["linear", "bytecode", "porffor"],
     },
     // Any Wasm, also an assignment to a local variable.
-    "raw.wasm": { operands: {}, runsCode: true, anySlots: true, backends: [] },
+    "raw.wasm": { operands: {}, result: "none", runsCode: true, anySlots: true, backends: [] },
   };

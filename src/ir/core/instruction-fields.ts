@@ -26,9 +26,7 @@ import { STRING_OPERATIONS } from "./operations/strings.js";
 import { VALUE_OPERATIONS } from "./operations/values.js";
 import { GLOBAL_OPERATIONS, SLOT_OPERATIONS } from "./operations/variables.js";
 
-export type { BufferValue, OperandValue } from "./operations/operation.js";
-
-export type { IrInstrKind, IrInstrOf } from "./operations/operation.js";
+export type { BufferValue, IrInstrKind, IrInstrOf, OperandValue } from "./operations/operation.js";
 
 const OPERATIONS: Operations<IrInstrKind> = {
   ...VALUE_OPERATIONS,
@@ -84,21 +82,38 @@ type RowSource = Omit<OperationRow, "operands" | ListedNames> & {
   readonly slots?: object;
 };
 
-/** The rows as a map: every walk over the IR looks a kind up here, and a keyed read of the large literal is slow. */
+const NO_FIELDS = {
+  result: undefined,
+  runsCode: undefined,
+  reads: undefined,
+  writes: undefined,
+  slotRead: undefined,
+  slotWritten: undefined,
+  anySlots: undefined,
+  control: undefined,
+  throws: undefined,
+  creates: undefined,
+};
+/**
+ * The rows as a map: every walk over the IR looks a kind up here, and a keyed read of the large literal is slow. All rows
+ * have the same fields in the same order, so that the engine reads them as objects of one shape.
+ */
 const ROWS: ReadonlyMap<string, OperationRow> = new Map(
   Object.entries<RowSource>(OPERATIONS).map(([kind, row]) => {
     const operands = Object.entries(row.operands).map(([name, rule]) => ({ name, ...rule }));
     const slots = Object.keys(row.slots ?? {});
     const slotFields = [...slots, row.slotRead, row.slotWritten].filter((name) => name !== undefined);
     const buffers = Object.keys(row.buffers ?? {});
-    return [kind, { ...row, operands, operandNames: operands.map(({ name }) => name), buffers, slots, slotFields }];
+    const operandNames = operands.map(({ name }) => name);
+    return [kind, { ...NO_FIELDS, ...row, operands, operandNames, buffers, slots, slotFields }];
   }),
 );
 export function rowOf(kind: IrInstrKind): OperationRow {
-  const row = ROWS.get(kind);
-  // A walk that skipped an unknown kind would miss its uses, or leave them unrenamed (#4070).
-  if (row === undefined) throw new Error(`ir/instruction-fields: no row for IR instruction kind ${kind}`);
-  return row;
+  return ROWS.get(kind) ?? unknownKind(kind);
+}
+/** A walk that skipped an unknown kind would miss its uses, or leave them unrenamed (#4070). */
+export function unknownKind(kind: IrInstrKind): never {
+  throw new Error(`ir/instruction-fields: no row for IR instruction kind ${kind}`);
 }
 /** Whether `instr`, of the row `row`, may run code of the program. */
 export const runsCode = (instr: IrInstr, { runsCode: when }: OperationRow): boolean =>

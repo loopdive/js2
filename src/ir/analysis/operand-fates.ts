@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * What an instruction does with each value it uses, for the ownership (#1587) and the escape analysis (#747). The buffers of a control-flow instruction are the caller's to walk.
+ * What an instruction does with each value it uses, for the ownership (#1587) and the escape analysis (#747). The
+ * buffers of a control-flow instruction are the caller's to walk.
  */
 import { rowOf, runsCode, valuesOf } from "../core/instruction-fields.js";
 import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";

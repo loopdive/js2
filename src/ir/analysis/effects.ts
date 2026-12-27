@@ -14,9 +14,8 @@
 //     arms may consult effect facets; neither imports this file's consumers
 //     (this imports only the IR core and its own two tables).
 //
-// One table (`ownEffectsOf`) answers all of them (#9052): a new instruction kind is a compile error there (`never`),
-// and a full barrier that is always kept until it is classified. What a `call` does is what it carries (#9857,
-// `call-effects.ts`); the runtime operations that run no code of the program are in `runtime-operations.ts`.
+// `ownEffectsOf` answers all of them (#9052) from the row of the kind in `core/operations/` (#10152). What a `call` does is
+// what it carries (#9857, `call-effects.ts`); the runtime operations that run no code of the program are in `runtime-operations.ts`.
 //
 // Slots are Wasm locals of the current function: nothing but `slot.write`
 // (and the loop headers that own dedicated slot indices) can modify them —
@@ -29,6 +28,7 @@ import {
   INSTRUCTION_KINDS,
   rowOf,
   runsCode,
+  unknownKind,
   type IrInstrKind,
   type OperationRow,
 } from "../core/instruction-fields.js";
@@ -103,7 +103,7 @@ export function addEffects(fx: IrEffects, more: IrEffects): void {
 
 /** What an instruction does itself, without what its nested buffers do. */
 export function ownEffectsOf(instr: IrInstr): IrEffects {
-  const { row, reads, writes } = ROW_READERS.get(instr.kind)!;
+  const { row, reads, writes } = ROW_READERS.get(instr.kind) ?? unknownKind(instr.kind);
   const isAnyCode = runsCode(instr, row);
   const fx: IrEffects = {
     reads: isAnyCode ? "any" : reads(instr),
@@ -115,25 +115,29 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     readSlots: new Set(),
     writeSlots: new Set(),
   };
-  for (const slot of stateSlotsOf(instr)) fx.writeSlots.add(slot);
+  if (row.slots.length > 0 || instr.kind === "try" || instr.kind === "gen.yield")
+    for (const slot of stateSlotsOf(instr)) fx.writeSlots.add(slot);
   if (row.slotRead) fx.readSlots.add(fieldOf<number>(instr, row.slotRead));
   if (row.slotWritten) fx.writeSlots.add(fieldOf<number>(instr, row.slotWritten));
-  if (instr.kind === "call") Object.assign(fx, calleeEffects(instr));
+  if (instr.kind === "call") narrowToCallee(fx, instr);
   else if (instr.kind === "intrinsic") fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
   return fx;
 }
 
-/** What is known about a callee: a pass has described it, or it is a function of the runtime. */
-function calleeEffects(call: IrInstrCall): Partial<IrEffects> | undefined {
+/** Leaves of `fx` what is known about the callee: a pass has described it, or it is a function of the runtime. */
+function narrowToCallee(fx: IrEffects, call: IrInstrCall): void {
   const { effects } = call;
+  const operation = effects ? undefined : closedOperation(call);
   if (effects) {
-    const { reads, writes, throws, creates } = effects;
-    return { reads: memoryOf(...reads), writes: memoryOf(...writes), throws, creates };
+    fx.reads = memoryOf(...effects.reads);
+    fx.writes = memoryOf(...effects.writes);
+  } else if (operation) {
+    fx.reads = operation.reads;
+    fx.writes = operation.writes;
   }
-  const operation = closedOperation(call);
-  if (!operation) return undefined;
-  const { reads, writes, throws, creates } = operation;
-  return { reads, writes, throws, creates };
+  const { throws, creates } = effects ?? operation ?? fx;
+  fx.throws = throws;
+  fx.creates = creates;
 }
 
 type MemoryReader = (instr: IrInstr) => IrMemory;

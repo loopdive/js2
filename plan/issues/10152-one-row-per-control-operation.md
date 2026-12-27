@@ -37,8 +37,8 @@ rest. `IR_INSTR_FIELDS`, `LAYOUTS`, `isDescribed`, `DescribedKind` and the 60 li
    the kind: the callee of a call, the operator, the intrinsic, the constant.
 5. The builder makes the results of these kinds in `produce`. Its five methods for `iter.*`, which nobody calls, go.
 
-Reuses the readers of #10053, #10132 and #10141, `NUMBER_OPERATORS` of #9373 and `call-effects.ts`. Quality criterion: no list
-of all kinds outside the table.
+Reuses the readers of #10053, #10132 and #10141, `NUMBER_OPERATORS` of #9373 and `call-effects.ts`. Quality criterion: no list of
+kinds outside the table, except the one that says which kinds have no rule beyond their row.
 
 **Acceptance:** identical bytes for the 805 programs; the verifier accepts nothing that it refused.
 
@@ -46,14 +46,24 @@ of all kinds outside the table.
 
 - 805 of 805 programs give the same bytes, or the same refusal, as before.
 - About 16,300 samples of the 32 kinds with right and wrong types, lists, slots and results: effects, slots, `operandUses` and
-  the answers of the four backends are the same. The verifier accepts nothing that it refused.
+  the answers of the four backends are the same, but for `unary` operators with a result that is no number, which the
+  verifier refuses. The verifier accepts nothing that it refused.
 - It now also refuses a result of an instruction that has none, `iter.done` without an i32 result, a condition of a type that
   is no Wasm type, and a `discSlot` that the function does not have.
 - One wording changed: `iter.done resultType must be i32, got <type>` (was `i32 (bool)`).
-- About 580 lines less in `src/`, comments included.
+- 552 lines less in `src/` (539 added, 1,091 removed), comments included.
 - The test has tables of its own. Of 27 rows made wrong on purpose it finds 24. The other three change nothing: which
   backend has a constant, and what becomes of the operands of an operator, depends on the constant and the operator.
 - `issue-9373` was red on main in 11 cases, because operators had been added and its lists had not. They have them now.
+
+## Review (fresh context, 2026-12-27)
+
+No wrong output, no lost check. Fixed: `ownEffectsOf` had become up to 50 ns slower (a second lookup, rows of different object
+shapes); four rows did not say that there is no result; an unknown kind gave an unclear error in the effects; two unread
+parts of the rows were not named; stale comments. `ownEffectsOf` now takes 60 to 75 ns, about 5 more than before, and
+`operandUses` a fifth of the time.
+
+Open as before: nobody checks that the slots exist which the catch clause of `try` and the delegation of `gen.yield` name.
 
 ## Left
 

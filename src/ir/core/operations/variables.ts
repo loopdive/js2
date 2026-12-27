@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { OPAQUE, CARRIED, type Operations } from "./operation.js";
+import { CARRIED, OPAQUE, type Operations } from "./operation.js";
 
 export const GLOBAL_OPERATIONS: Operations<"global.get" | "global.set"> = {
   "global.get": { operands: {}, reads: { global: "target" }, backends: ["linear", "bytecode", "porffor"] },

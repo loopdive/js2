@@ -29,7 +29,7 @@ describeRows<keyof (typeof VALUE_OPERATIONS & typeof CONTROL_FLOW & typeof ITERA
     binary: [EVERY, "-,-,-", { op: "f64.add" }],
     unary: [`read; ${EVERY}`, "-,-", { op: "f64.neg" }],
     select: [`read,carried,carried; ${EVERY}`, "i32,-,-,-"],
-    "raw.wasm": [`${RUNS}; any slot`, "-", { ops: [], stackDelta: 0 }],
+    "raw.wasm": [`${RUNS}; any slot`, "none", { ops: [], stackDelta: 0 }],
     if: [`read,carried,carried; ${EVERY}`, "i32,-,-,-", arms],
     "if.stmt": ["read; linear,porffor", "i32,none", arms],
     "labeled.block": ["linear", "none"],
@@ -52,10 +52,10 @@ describeRows<keyof (typeof VALUE_OPERATIONS & typeof CONTROL_FLOW & typeof ITERA
     "async.throw": [`opaque; ${RUNS}; control`, "-,-"],
     "gen.start": [`opaque; ${RUNS}; control`, "-,-"],
     "gen.yield": [`opaque; ${RUNS}; control`, "-,-"],
-    "gen.push": [`opaque; ${RUNS}; any slot`, "-,-"],
+    "gen.push": [`opaque; ${RUNS}; any slot`, "-,none"],
     "gen.epilogue": [`${RUNS}; any slot`, "-"],
-    "gen.yieldStar": [`opaque; ${RUNS}; any slot`, "-,-"],
-    "gen.setReturn": [`opaque; ${RUNS}; any slot`, "-,-"],
+    "gen.yieldStar": [`opaque; ${RUNS}; any slot`, "-,none"],
+    "gen.setReturn": [`opaque; ${RUNS}; any slot`, "-,none"],
   },
 );
 

@@ -79,10 +79,10 @@ function buildDefBlockMap(func: IrFunction): Map<IrValueId, number> {
  *
  * Every SSA value's type is taken from the `resultType` denormalized onto its
  * defining instruction (`nodes.ts`), plus params and per-block `blockArgTypes`.
- * Structural checks historically find the first typed definition in deep
- * traversal order, then consider only the current block's arguments. Keep
- * that precedence even on malformed SSA. The other type rules still see
- * all block arguments and the last definition.
+ * Loop parameters and returned values are checked against the first typed
+ * definition in deep traversal order, then the current block's arguments only;
+ * the other rules see all block arguments and the last definition. The two
+ * differ only where a value is defined twice.
  */
 function buildDefTypeMaps(func: IrFunction) {
   const typeOf = new Map<IrValueId, IrType>();
@@ -1159,8 +1159,9 @@ function verifyInstrTypeRules(
 ): void {
   const numSlots = func.slots?.length ?? 0;
 
-  // (#4603) The context also carries the intra-function coherence state for the lazily-resolved symbolic refs: the first reference
-  // to a binding records its shape and every later one must agree (see
+  // (#4603) The context also carries the intra-function coherence state for the
+  // lazily-resolved symbolic refs: the first reference to a binding records its
+  // shape and every later one must agree (see
   // `bindingKey` for why that — and not declaration-matching — is the
   // derivable rule for `call` / `global.get` / `global.set`).
   const context: RuleContext = {
