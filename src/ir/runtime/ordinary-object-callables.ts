@@ -460,8 +460,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
   // (#9968) A fresh realm array of a plain object's own values, null where reading them could run code.
   "js.object.try-own-values": declaration("js.object.try-own-values", [EXTERNAL], [EXTERNAL]),
-  // (#10000) Copies a plain object's own properties onto a new object, false where that could run code.
-  "js.object.try-copy-own": declaration("js.object.try-copy-own", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#10006) The same of its entries, each a new array of key and value.
+  "js.object.try-own-entries": declaration("js.object.try-own-entries", [EXTERNAL], [EXTERNAL]),
+  // (#10000) Copies a plain object's own properties onto the object of a literal or a rest element, but those whose
+  // keys the argument vector or null after it holds; false where that could run code.
+  "js.object.try-copy-own": declaration("js.object.try-copy-own", [EXTERNAL, EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#10006) One source of `Object.assign` and its target; false where that could run code.
+  "js.object.try-assign-own": declaration("js.object.try-assign-own", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
   "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#9545) Makes a string what `RegExp.input` answers until the next match.
