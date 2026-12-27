@@ -63,12 +63,16 @@ const alone = (file: ts.SourceFile): ts.TypeChecker => namesOf([file], file, () 
 
 /** `import a = require("b")` and `export = a` as a module of the language has them. */
 function moduleSyntax(source: ts.SourceFile): string {
-  const edits = source.statements.filter(isCommonJsSyntax).map((statement): TextEdit => {
-    if (ts.isExportAssignment(statement))
-      return [statement.getStart(), statement.expression.getStart(), "export default "];
-    const { name, moduleReference } = statement as ts.ImportEqualsDeclaration;
+  const edits = source.statements.filter(isCommonJsSyntax).flatMap((statement): readonly TextEdit[] => {
+    const start = statement.getStart();
+    if (ts.isExportAssignment(statement)) return [[start, statement.expression.getStart(), "export default "]];
+    const { name, isTypeOnly, modifiers, moduleReference } = statement as ts.ImportEqualsDeclaration;
+    if (isTypeOnly) return [];
     const { expression } = moduleReference as ts.ExternalModuleReference;
-    return [statement.getStart(), statement.end, `import * as ${name.text} from ${expression.getText()};`];
+    const imported = ts.isStringLiteral(expression)
+      ? `import * as ${name.text} from ${expression.getText()};`
+      : `const ${name.text} = require(${expression.getText()});`;
+    return [[start, statement.end, imported + (modifiers ? ` export { ${name.text} };` : "")]];
   });
   return editText(source.text, edits).text;
 }

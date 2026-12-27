@@ -6,7 +6,7 @@ here because the published package strips source comments.
 ## TypeScript 5.9.3
 
 Used by: `src/frontend/typescript-syntax/` — the parser, scanner, node factory and syntax tests that read every program js2
-compiles. The published package holds them inside its JavaScript files. They are parts of TypeScript, changed: chosen and joined
+compiles, and the declarations of the built-ins. The published package holds them inside its JavaScript files. They are parts of TypeScript, changed: chosen and joined
 by `scripts/import-typescript-syntax.mjs`, which leaves out the type checker, the emitter and the editor services.
 
 ```

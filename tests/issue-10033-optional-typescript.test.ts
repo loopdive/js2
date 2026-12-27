@@ -39,7 +39,9 @@ describe("#10033 without the package", () => {
     ["6.0", /in version 5\.9, but finds 6\.0/],
   ])("says what a check of types needs beside version %s", async (version, message) => {
     const { compile } = await compilerBeside(version);
-    await expect(compile(SOURCE, { fileName: "a.ts", checkTypes: true })).rejects.toThrow(message);
+    const { success, errors } = await compile(SOURCE, { fileName: "a.ts", checkTypes: true });
+    expect(success).toBe(false);
+    expect(errors.map((error) => error.message)).toEqual([expect.stringMatching(message)]);
   });
 });
 
@@ -63,10 +65,21 @@ describe("#10033 the proof that a text is a Script, without TypeScript's checker
     "try {} catch (x) { let x; }",
     "async function f() { var await; }",
     "class C { get constructor() {} }",
+    "let [a, a] = [];",
+    "const { a, b: a } = {};",
+    "let { a } = {}; var a;",
+    "let a; var { a } = {};",
+    "let { a } = {}; { var [a] = []; }",
+    "async function f() { class A { x = await 1; } }",
+    "async function f() { class A { static x = [await 1]; } }",
   ])("refuses %s", (text) => expect(proves(text)).toBe(false));
 
-  it.each(["function f(x, x) {}", "L: { break L; }", "class C { #x; m() { return this.#x; } }", "var let; [a] = [1];"])(
-    "accepts %s",
-    (text) => expect(proves(text)).toBe(true),
-  );
+  it.each([
+    "function f(x, x) {}",
+    "L: { break L; }",
+    "class C { #x; m() { return this.#x; } }",
+    "var let; [a] = [1];",
+    "async function f() { return class { [await 1] = 1; y = async () => await 1; }; }",
+    "var [a, a] = []; { let [a] = []; }",
+  ])("accepts %s", (text) => expect(proves(text)).toBe(true));
 });

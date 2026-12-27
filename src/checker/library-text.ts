@@ -30,8 +30,12 @@ const LIBRARIES: ReadonlyMap<string, () => string> = new Map([
   ["lib.decorators.legacy.d.ts", () => LEGACY_DECORATORS],
 ]);
 
-/** The text of the library `name`; undefined for a file of TypeScript's that repeats a part of these, or that js2 lacks. */
-export const getLibSource = (name: string): string | undefined => LIBRARIES.get(name)?.();
+/** Files of TypeScript's, to which a `/// <reference lib="…" />` leads. */
+const OTHER_LIBRARY = /^lib\.[\w.]+\.d\.ts$/;
+
+/** The text of the library `name`. That of another of TypeScript's is empty: what js2 has is always declared. */
+export const getLibSource = (name: string): string | undefined =>
+  LIBRARIES.get(name)?.() ?? (OTHER_LIBRARY.test(name) ? "" : undefined);
 
 export const isKnownLibName = (name: string): boolean => LIBRARIES.has(name);
 

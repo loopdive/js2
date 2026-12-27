@@ -412,7 +412,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (nodeLacks.length) return failResult(lackRows(nodeLacks));
   const duplicate = duplicateSource(program.files);
   if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
-  if (options.checkTypes) await loadTypescriptPackage();
+  if (options.checkTypes && !options.skipSemanticDiagnostics) {
+    const lacks = await loadTypescriptPackage().catch(({ message }: Error) => message);
+    if (lacks) return failResult([entryRow(program.entry, lacks, "error")]);
+  }
   const ast = analyzeMultiSource(
     program.files,
     program.entry,

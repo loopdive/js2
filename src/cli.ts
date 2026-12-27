@@ -614,14 +614,6 @@ if (cacheDirectory) {
   useBuildStore(openBuildStore(cacheDirectory, { usesLibraries }));
 }
 
-if (checkTypes) {
-  const { loadTypescriptPackage } = await import("./frontend/typescript-package.js");
-  await loadTypescriptPackage().catch((error: Error) => {
-    console.error(error.message);
-    process.exit(1);
-  });
-}
-
 // (#2771) An entry that imports a relative file is a project, whose files are read from disk.
 const result = entryHasRelativeImports(source)
   ? await compileProject(absInput, compileOptions)

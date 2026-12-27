@@ -20,14 +20,13 @@ related: [9862, 9863, 9870, 9988, 10009]
 ## Problem
 
 Since #10009 no compile asks TypeScript's checker, unless the caller wants type errors. The package (23 MB on the disk) was
-still a dependency and was loaded at every start, for three reasons:
+still a dependency and was loaded at every start, for four reasons:
 
 - `type-checker.ts` imported it statically.
 - The declarations of the built-ins (`lib.*.d.ts`) were read from its folder. Four places brought them along where that
   folder is missing: the playground (two loaders), the bundled command line and the `js2` executable.
 - `sloppyScriptCertainlyParses`, a proof about the texts of `eval` and `Function`, made a program of the text to ask for
   the checker's errors.
-
 - `packageReach` (#9859) made a program of a package and asked TypeScript's checker for its names, and TypeScript's emitter
   for the JavaScript of TypeScript files.
 
@@ -50,7 +49,9 @@ still a dependency and was loaded at every start, for three reasons:
 - The built npm package, installed without `typescript`, compiles `.ts`, `.js` and Node modules for all targets.
 - `packageReach` gives the same lists as before for 62 npm packages.
 - The proof about texts was compared with Node on 23,424 test262 files. Together with js2's early errors it accepts no text
-  that Node 22 refuses, except those with `using`, which Node 22 does not know. TypeScript's checker had refused some valid
+  that Node 22 refuses, except those with `using`, which Node 22 does not know. A review found forms that test262 lacks and
+  js2's early errors missed, in every compile: a name bound twice where one is in a pattern (`let [a, a] = []`,
+  `let { a } = {}; var a;`), and `await` in the value of a class field. They are errors now. TypeScript's checker had refused some valid
   texts, such as a comparison of a Boolean object with `true`.
 
 Different from before:

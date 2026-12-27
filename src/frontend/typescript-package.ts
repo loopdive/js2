@@ -3,6 +3,7 @@
  * (#10033) The `typescript` package, an optional one: it is loaded when its checker or its emitter is asked, and its
  * trees are those of js2's copy of its parser, so both must number kinds and flags alike, as patches of a version do.
  */
+import { createRequire } from "node:module";
 import type typescript from "typescript";
 import { versionMajorMinor } from "./typescript-syntax/syntax.js";
 
@@ -34,8 +35,6 @@ export async function loadTypescriptPackage(): Promise<void> {
 
 function required(): Package {
   try {
-    // A web page has neither, and loads the package before.
-    const { createRequire } = process.getBuiltinModule("node:module");
     return createRequire(import.meta.url)("typescript") as Package;
   } catch (error) {
     throw lacksPackage("", error);

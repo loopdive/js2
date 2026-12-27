@@ -39,8 +39,7 @@ describe("#9062 valid awaits", { timeout: 240_000 }, () => {
     expect(await refusal(`${source}\nexport {};`, moduleOptions())).toContain("await");
   });
 
-  // #8896 gap: this SyntaxError is not reported.
-  it.fails("refuses an await in the value of a class field", async () => {
+  it("refuses an await in the value of a class field", async () => {
     expect(await refusal("class C { x = await 1; }\nexport {};", moduleOptions())).toContain("await");
   });
 
