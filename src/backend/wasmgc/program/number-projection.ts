@@ -103,8 +103,8 @@ function atLeaves(
 }
 
 /**
- * What a step has to know about Numbers and the helpers that it can ask for. A predicate takes a row and the end of its
- * list, and is false behind it.
+ * What a step has to know about Numbers and the helpers that it can ask for. A predicate that
+ * takes the end of a list is false behind it.
  */
 export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>(
   original: Pick<PackedStorage, "types">,
@@ -141,7 +141,11 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
 
   const { code } = closed;
   const callee = calleeIn(closed);
-  const calls = (row: number, end: number, target: number) => row < end && callee(row) === target;
+  const names = (row: number, ...targets: (number | undefined)[]) => {
+    const target = callee(row);
+    return target !== undefined && targets.includes(target);
+  };
+  const calls = (row: number, end: number, target: number | undefined) => row < end && names(row, target);
   const boxer = slots.boxNumber === undefined ? undefined : signature(slots.boxNumber);
   const boxNumber = slots.boxNumber;
   const canBox =
@@ -162,11 +166,7 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
   let signedBox: number | undefined;
   const isNumber = (row: number, end: number) => calls(row, end, slots.isNumber);
   const isUnbox = (row: number, end: number) => calls(row, end, slots.unboxNumber);
-  const isPrimitiveTest = (row: number) => code.is(row, "object.is_null") || primitive.has(callee(row) ?? -1);
-  const names = (row: number, ...targets: (number | undefined)[]) => {
-    const target = callee(row);
-    return target !== undefined && targets.includes(target);
-  };
+  const isPrimitiveTest = (row: number) => code.is(row, "object.is_null") || names(row, ...primitive);
   const codeUnits = new Map<CodeUnitUse, number>();
   return {
     signature,

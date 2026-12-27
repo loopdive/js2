@@ -6,7 +6,7 @@ import { i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { CodeEntry, Packed, PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
-import { listRewriter, withNested } from "../../../wasm/physical/packed-lists.js";
+import { listRewriter, rowsBetween, withNested } from "../../../wasm/physical/packed-lists.js";
 import { numericProjection, type NumericProjection } from "./number-projection.js";
 
 /** The sum of a small integer and a constant stays far within an i32. */
@@ -92,8 +92,8 @@ function smallIntegerRewriter(code: PackedCode, native: NumericProjection) {
         ...use.small(),
       ] satisfies CodeEntry[];
       // The matched code itself stays as it is: a second test in it would never find a small integer.
-      const general = Array.from({ length: use.last - row + 1 }, (_, at) =>
-        withNested(code, row + at, (inner, arm) => (arm === 0 ? inner : child(inner))),
+      const general = rowsBetween(row, use.last + 1).map((at) =>
+        withNested(code, at, (inner, arm) => (arm === 0 ? inner : child(inner))),
       );
       out.push(
         row,

@@ -38,6 +38,10 @@ export function localsWrittenIn(code: PackedCode): (list: number) => readonly nu
   };
 }
 
+/** The rows from `from` to in front of `end`. */
+export const rowsBetween = (from: number, end: number): number[] =>
+  Array.from({ length: end - from }, (_, at) => from + at);
+
 /** `list` where `entries` are its rows, or else a new list of them. */
 export function listOf(code: PackedCode, list: number, entries: readonly CodeEntry[]): number {
   const start = code.start(list);

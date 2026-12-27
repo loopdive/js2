@@ -215,7 +215,7 @@ it("handles deep surrounding control flow without exhausting the JavaScript stac
   const { m } = fixture();
   // Deeper code does not get here: the steps before run out of stack at a switch with 1,400 cases.
   for (const fn of m.functions.slice(2))
-    for (let i = 0; i < 800; i++) fn.body = [{ op: "block", blockType: value, body: fn.body }];
+    for (let i = 0; i < 1_300; i++) fn.body = [{ op: "block", blockType: value, body: fn.body }];
   assert.doesNotThrow(() => onColumns(outlineFailureArms, m));
 });
 

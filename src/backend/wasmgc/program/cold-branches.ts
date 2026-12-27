@@ -2,8 +2,8 @@
 
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { I31_DIFFERENCE_MISS } from "../../../shared/contracts/dynamic-operator-helpers.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-import { atPosition, type Instr, SOURCE_POS, type SourcePos, type ValType } from "../../../wasm/model/instructions.js";
+import { withoutOrigin } from "../../../wasm/model/instruction-walk.js";
+import { atPosition, type Instr, type SourcePos, type ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
@@ -129,7 +129,7 @@ function candidate(
   }
 
   const body = lower(arm, 0);
-  if (body && throws >= 3 && size >= 42 && params.length <= 16) return { args, params, body };
+  if (body && throws >= 3 && size >= 42 && params.length <= 16) return { args, params, body: withoutOrigin(body) };
 }
 
 /** Arms are the same where only what the calls pass differs. */
@@ -209,10 +209,6 @@ export function outlineFailureArms<M extends PhysicalModuleStorage<NeutralInstr>
   return outlineGroups(mod, failureArms(mod, entries), entries.length, "__cold_write_", { kind: "anyref" });
 }
 
-/** Code that several places share comes from none of them; the call at each place keeps the place. */
-export const shared = (ops: readonly NeutralInstr[]): NeutralInstr[] =>
-  ops.map((op) => rewriteChildren({ ...op, [SOURCE_POS]: undefined }, shared));
-
 function firstPosition(code: PackedCode, list: number): SourcePos | undefined {
   let position: SourcePos | undefined;
   code.walk(list, (row) => void (position ??= code.position(row)));
@@ -243,7 +239,7 @@ function outlineGroups<M extends PhysicalModuleStorage<NeutralInstr>>(
       locals: arm.locals ?? [],
       typeIdx: nextType++,
       exported: false,
-      list: code.pack(shared(arm.body)),
+      list: code.pack(arm.body),
     });
     for (const { functionIndex, row, args } of sites) {
       const changes = edits.get(functionIndex) ?? new Map<number, number>();
@@ -363,7 +359,7 @@ function closedArm(
   if (!params.every((t) => t.kind === "anyref")) return;
   const map = new Map([...scratch, ...inputs.map((local, i) => [local, i] as const)]);
   const body = remapReceiverLocals(code.unpack(arm, new Map()) as NeutralInstr[], (i) => map.get(i)!);
-  return { args: inputs.map(get), params, body, locals };
+  return { args: inputs.map(get), params, body: withoutOrigin(body), locals };
 }
 
 /** Keep all coercions in their existing order, sharing only identical

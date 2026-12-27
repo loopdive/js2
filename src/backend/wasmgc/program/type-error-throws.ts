@@ -2,6 +2,7 @@
 
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { atPosition, type ValType } from "../../../wasm/model/instructions.js";
+import { withoutOrigin } from "../../../wasm/model/instruction-walk.js";
 import type { FuncTypeDef, InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { CodeEntry, Packed, PackedFunction, PackedStorage } from "../../../wasm/physical/packed-code.js";
@@ -9,7 +10,6 @@ import { calleeIn, listRewriter, withNested } from "../../../wasm/physical/packe
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { shared } from "./cold-branches.js";
 
 const I32: ValType = { kind: "i32" };
 
@@ -195,7 +195,7 @@ export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralIn
       typeIdx,
       exported: false,
       locals: [],
-      list: code.pack([...shared(expression), { op: "call", funcIdx: construct }, { op: "throw", tagIdx: tag }]),
+      list: code.pack([...withoutOrigin(expression), { op: "call", funcIdx: construct }, { op: "throw", tagIdx: tag }]),
     });
     for (const { functionIndex, from, end, args } of sites) {
       const call = atPosition<NeutralInstr>({ op: "call", funcIdx }, code.position(end - 1));

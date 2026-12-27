@@ -48,8 +48,14 @@ packing and unpacking alone in this place changes the bytes of Acorn.
 
 ## Result (2026-12-27)
 
-Same bytes for Acorn and for all 805 programs, those with `JS2WASM_VALIDATE_PREPARED=1`. Acorn takes 39.7 s instead of
-39.3 s, the mean of four alternating builds each, which scatter by 4 s: no difference that can be measured.
+Same bytes for Acorn and for all 805 programs, those with `JS2WASM_VALIDATE_PREPARED=1`. Acorn takes 34.1 s
+instead of 34.7 s, the mean of four alternating builds each, which scatter by 4 s: no difference that can be measured.
 
-`outlineFailureArms` was tested with 12,000 nested blocks and now is with 800. Code that deep did not get to it: a
-switch with 1,400 cases runs out of stack in the driver of the IR.
+`outlineFailureArms` was tested with 12,000 nested blocks and now is with 1,300. Code that deep did not get to it: a
+switch with 1,400 cases runs out of stack in the driver of the IR. Packing and unpacking take fewer frames per level
+than before.
+
+An independent review compared the old and the new steps on 900 random modules. Two differences stay, both valid code:
+
+- A list that stands twice in one parent is rewritten where it stands last, so two helpers can swap their numbers.
+- One instruction object that stands at two places counts as two places.

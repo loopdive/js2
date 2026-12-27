@@ -58,7 +58,7 @@ export class PackedCode {
   #nestedWords = 0;
   readonly #listOf = new Map<readonly LoweredInstr[], number>();
   readonly #positions: (SourcePos | undefined)[] | undefined;
-  readonly #originals: Originals | undefined;
+  #originals: Originals | undefined;
   #rows = 0;
   #form: CodeForm;
   #shapes: Shapes;
@@ -66,7 +66,7 @@ export class PackedCode {
   /**
    * `keepsPositions`: whether each row says where in the source it comes from.
    * `keepsObjects`: whether code that no step changed is unpacked as the objects that it was packed from. A step that
-   * writes to the columns itself or to all parts is not for such code.
+   * writes to the columns itself is not for such code.
    */
   constructor(keepsPositions: boolean, form: CodeForm = "gc", room = 1 << 12, keepsObjects = false) {
     this.#originals = keepsObjects ? { instrs: [], bodies: [] } : undefined;
@@ -145,6 +145,7 @@ export class PackedCode {
   }
   /** Puts `change(part)` in the place of each part that rows have. */
   changeParts(change: (part: LoweredInstr) => LoweredInstr): void {
+    this.#originals = undefined;
     const numbers = Int32Array.from({ length: this.#parts.size }, (_, at) => {
       const [part, next] = [this.#parts.at(at), change(this.#parts.at(at))];
       return next === part ? at : this.#parts.numberOf(next);
@@ -274,8 +275,11 @@ export class PackedCode {
       }
     }
     const kept = form === "neutral" ? written : gcInstruction(written);
+    const children: LoweredInstr[][] = [];
+    walkChildren(kept, (child) => void children.push(child));
     const nested: number[] = [];
-    walkChildren(kept, (child) => void nested.push(this.pack(child)));
+    // Few frames per level: code can be nested deeply.
+    for (const child of children) nested.push(this.pack(child));
     this.op[row] = KEPT;
     this.first[row] = this.#parts.numberOf(kept);
     this.#putNested(row, nested);
@@ -427,6 +431,7 @@ export class PackedCode {
   /** Makes a GC instruction of each object operation, and drops what only the steps before had to know. */
   toGcForm(): void {
     if (this.#form === "gc") return;
+    this.#originals = undefined;
     /** The rows whose operation depends on more than the one before. */
     const others = new Map<number, LoweredInstr>();
     for (let list = 0; list < this.lists; list++)
@@ -449,7 +454,8 @@ export class PackedCode {
     const known = unpacked.get(list);
     if (known) return known;
     const original = this.#originals?.bodies[list] as Instr[] | undefined;
-    const read = this.rowsOf(list).map((row) => this.#read(row, unpacked));
+    const read: Instr[] = [];
+    for (let row = this.start(list); row < this.end(list); row++) read.push(this.#read(row, unpacked));
     const body = original ? keptList(original, read) : read;
     unpacked.set(list, body);
     return body;
@@ -462,16 +468,15 @@ export class PackedCode {
 
   #read(row: number, unpacked: Map<number, Instr[]>): Instr {
     const kept = this.kept(row);
+    const nested: Instr[][] = [];
+    if (kept) for (const list of kept.nested) nested.push(this.unpack(list, unpacked));
+    let next = 0;
     const original = this.#originals?.instrs[row];
-    if (original) {
-      let next = 0;
-      return rewriteChildren(original as Instr, () => this.unpack(kept!.nested[next++]!, unpacked));
-    }
+    if (original) return rewriteChildren(original as Instr, () => nested[next++]!);
     const position = this.position(row);
     let instr: LoweredInstr;
     if (kept) {
-      let next = 0;
-      instr = replaceChildren(kept.instr, () => this.unpack(kept.nested[next++]!, unpacked));
+      instr = replaceChildren(kept.instr as Instr, () => nested[next++]!);
     } else {
       const { op, fields, marks } = this.#shapes.at(this.op[row]!);
       const values: Record<string, unknown> = { op };
