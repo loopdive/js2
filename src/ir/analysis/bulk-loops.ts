@@ -45,7 +45,8 @@ export function bulkLoopOf(
   const range = loopRangeOf(loop, facts);
   if (range?.step !== 1 || asVal(types.get(range.bound)!)?.kind !== "i32") return undefined;
   if (!onlyCounts(loop, range, REPEATABLE)) return undefined;
-  const constants = new LoopConstants(loop, facts, types);
+  // No function counts as one that only computes: `BulkBody` refuses all calls.
+  const constants = new LoopConstants(loop, facts, types, () => undefined);
   if (!constants.of(range.bound)) return undefined;
   return new BulkBody(range, constants, facts).read(loop.body);
 }
