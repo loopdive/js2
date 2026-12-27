@@ -1,0 +1,31 @@
+[package]
+name = "js2-dead-code"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "bench"
+required-features = ["bench"]
+
+[features]
+# The timing program needs the standard library, the core does not.
+bench = []
+# Reads and writes without a check of the bounds, to see what the checks cost.
+unchecked = []
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.small]
+inherits = "release"
+opt-level = "z"
+strip = true
+
+[workspace]
