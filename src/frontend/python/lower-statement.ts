@@ -173,17 +173,26 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
         body.learn(factsWhere(body, condition, true));
         lowerStatements(body, statements, true);
       },
+      loopElse(body, statement),
     );
   },
   for: (body, statement) => {
     const { target, iterable, body: statements } = statement;
     body.forget(assignedNames([statement]).locals);
     const { suspension } = body;
-    if (!suspension?.isIn(statements)) {
-      forEach(body, iterable, (value) => {
-        body.ownership.within(() => store(body, target, value, true), body.ownership.take([value]));
-        lowerStatements(body, statements, true);
-      });
+    if (!suspension?.isIn([statement])) {
+      forEach(
+        body,
+        iterable,
+        (value) => {
+          body.ownership.within(
+            () => store(body, target, value, !statement.otherwise.length),
+            body.ownership.take([value]),
+          );
+          lowerStatements(body, statements, true);
+        },
+        loopElse(body, statement),
+      );
       return;
     }
     // The iterator has to be there still when the code comes back.
@@ -196,6 +205,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
         suspension.unlessReturning(() => store(body, target, current(body, iterator()), false));
         lowerStatements(body, statements, true);
       },
+      loopElse(body, statement),
     );
   },
   return: (body, at) => {
@@ -237,15 +247,19 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   break: (body, at) => {
     const innermost = body.loops.at(-1) ?? refuse("'break' outside loop", at);
     innermost.breaks.push(body.bound);
-    body.builder.emitBrLabel(innermost.label, "break");
+    body.builder.emitBrLabel(innermost.breakLabel, "break");
     body.bound = undefined;
   },
   continue: (body, at) => {
     const innermost = body.loops.at(-1) ?? refuse("'continue' not properly in loop", at);
-    body.builder.emitBrLabel(innermost.label, "continue");
+    body.builder.emitBrLabel(innermost.continueLabel, "continue");
     body.bound = undefined;
   },
 };
+
+function loopElse(body: PythonBody, { otherwise }: StatementOf<"for" | "while">): (() => void) | undefined {
+  return otherwise.length ? () => lowerStatements(body, otherwise, true) : undefined;
+}
 
 function returnedValue(body: PythonBody, value: Expression, type: ValueType): PythonValue {
   const { versionOf, definition, name } = body.owner!;
@@ -431,7 +445,7 @@ function blocksOf(statement: Statement): readonly (readonly Statement[])[] {
       return [statement.then, statement.otherwise];
     case "while":
     case "for":
-      return [statement.body];
+      return [statement.body, statement.otherwise];
     case "try":
       return [statement.body, ...statement.handlers.map(({ body }) => body), statement.otherwise, statement.last];
     default:

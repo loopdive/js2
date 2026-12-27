@@ -91,6 +91,8 @@ export class Outside {
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
   readonly #touched = new Set<AbstractObject>();
+  /** (#9999) The objects of the language among what was handed out, of which nothing else is kept. */
+  readonly #builtInsHandedOut = new Set<AbstractObject>();
   /** Functions that code outside the file calls, and that it can do nothing else with. */
   readonly #exported = new Set<AbstractObject>();
   /** Functions that the language calls by name, and those of them that not only a conversion does. */
@@ -118,6 +120,11 @@ export class Outside {
     add();
     this.#since.set(object, Math.min(since, now));
     this.flow.growth.count++;
+  }
+
+  /** Whether code that the file does not show can get the object. */
+  has(object: AbstractObject): boolean {
+    return this.#handedOut.has(object) || this.#builtInsHandedOut.has(object);
   }
 
   /** Code that gets an object may read and write its properties, which runs the accessors. */
@@ -233,6 +240,7 @@ export class Outside {
     this.touch(values);
     for (const object of objectsOf(values)) {
       if (object.isBuiltIn) {
+        this.#builtInsHandedOut.add(object);
         this.flow.audit?.giveBuiltIn(object, this.flow.at);
         continue;
       }
@@ -302,8 +310,11 @@ export class Outside {
   #use(object: AbstractObject, holders: Known | undefined): void {
     const self = this.#handedOut.get(object)!;
     if (this.mayStore) this.flow.store(only(object), ANY, this.anything);
-    for (const key of [ANY, SYMBOL] as const)
-      this.handOut(withoutBuiltIns(this.flow.read(only(object), key, this.source)), self);
+    const { listsReach } = this.flow.audit ?? {};
+    for (const key of [ANY, SYMBOL] as const) {
+      const value = this.flow.read(only(object), key, this.source);
+      this.handOut(listsReach ? withoutBuiltIns(value) : value, self);
+    }
     this.#giveOwn(object);
     const { code, origin } = object;
     if (!code) return;

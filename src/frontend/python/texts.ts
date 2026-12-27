@@ -30,7 +30,7 @@ export const reprOf = (body: PythonBody, value: PythonValue, at: Node): IrValueI
 /** `methods`: those that can give an instance its text, the first choice first. */
 function textBy(methods: readonly string[], body: PythonBody, value: PythonValue, at: Node): IrValueId {
   const { type } = value;
-  if (isInteger(value)) return textOfInteger(body, value, at);
+  if (isInteger(value)) return textOfInteger(body, value);
   if (isInstance(type)) return instanceText(body, { ...value, type }, textMethod(type, methods, at), at);
   const inner = (inside: PythonValue): IrValueId =>
     inside.type === "str" && methods === STR ? inside.id : textBy(methods, body, inside, at);
