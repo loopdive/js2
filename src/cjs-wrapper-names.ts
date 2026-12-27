@@ -5,7 +5,7 @@
 // below the file binds it. A `var` of the file is the parameter itself, as in Node; a function declaration replaces it.
 
 import { argumentsObjectOwner, bindsBelow, resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
-import { moduleAliasAccess, type ModuleAliasAccess } from "./ir/analysis/cjs-closed-module-alias.js";
+import { moduleAliasAccess, type ModuleAliasAccess } from "./ir/modules/cjs-closed-module-alias.js";
 import { identifierWritesOf, isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 
