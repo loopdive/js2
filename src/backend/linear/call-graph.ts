@@ -2,12 +2,23 @@
 //
 // What the calls of a piece of code may lead to. A call of a function value may reach every function.
 
+import { rememberedByCode } from "../../wasm/model/code-answers.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 
 type DirectCall = Extract<NeutralInstr, { op: "call" }>;
+
+const callsIn = rememberedByCode((code: readonly NeutralInstr[]) => {
+  const direct: (DirectCall | Extract<NeutralInstr, { op: "return_call" }>)[] = [];
+  let any = false;
+  walkInstructionDag(code, (instr) => {
+    if (instr.op === "call" || instr.op === "return_call") direct.push(instr);
+    else any ||= instr.op === "function.call" || instr.op === "function.tail_call";
+  });
+  return { direct, any };
+});
 
 export interface Calls {
   readonly functions: ReadonlySet<number>;
@@ -61,15 +72,9 @@ export class CallGraph {
 
   /** The calls that stand in `code` itself. */
   calls(code: readonly NeutralInstr[]): Calls {
-    const functions = new Set<number>();
-    let any = false;
-    walkInstructionDag(code, (instr) => {
-      if (instr.op === "call" || instr.op === "return_call") {
-        if (instr.op === "return_call" || this.#follows(instr))
-          functions.add(physicalFunctionIndex(this.#program, instr.funcIdx));
-      } else any ||= instr.op === "function.call" || instr.op === "function.tail_call";
-    });
-    return { functions, any };
+    const { direct, any } = callsIn(code);
+    const followed = direct.filter((instr) => instr.op === "return_call" || this.#follows(instr));
+    return { functions: new Set(followed.map(({ funcIdx }) => physicalFunctionIndex(this.#program, funcIdx))), any };
   }
 
   /** The `targets` and every function whose calls may lead to one of them. None of `except` is one, nor leads to one. */

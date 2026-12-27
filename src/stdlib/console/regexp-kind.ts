@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#7172) RegExp. */
-import { getter, slotOf } from "./built-ins.js";
+import { type Reader, getOwnPropertyDescriptor, slotOf } from "./built-ins.js";
 import { namedText } from "./class-prefix.js";
 import { KINDS, standsAlone } from "./printer.js";
 
-const source = getter(RegExp.prototype, "source");
+const source = getOwnPropertyDescriptor(RegExp.prototype, "source")!.get as Reader;
 const regexpText = RegExp.prototype.toString;
 
 KINDS.push(({ value, name, tag, shape }) => {

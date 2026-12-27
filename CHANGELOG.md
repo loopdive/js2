@@ -30,6 +30,11 @@
   - `instance.exports` holds only functions of numbers. Use `wrapExports` for strings,
     arrays and objects.
 
+### Changed: `typescript` is no longer a dependency
+
+- **js2 reads TypeScript files itself.** Install `typescript` 5.9 beside js2 only for `--check-types` (`checkTypes`).
+- `preloadLibFiles` is gone: in a web page the compiler needs no declaration files any more.
+
 ### Changed: no `.wat` file unless you ask for it
 
 - **The command line no longer writes `<name>.wat`.** Pass `--emit-wat` to get it. `--wat`

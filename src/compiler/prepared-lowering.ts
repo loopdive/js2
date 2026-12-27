@@ -23,13 +23,14 @@ import { buildLimits } from "../shared/contracts/build-preference.js";
 import type { LibraryModule } from "../shared/contracts/library-link.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
+import { countStackDepth } from "../wasm/physical/count-stack-depth.js";
 import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
-import { type CompiledLibrary, emitOnLibrary, putOnLibrary } from "./program-library.js";
+import { type CompiledLibrary, emitOnLibrary, hostFor, libraryPart, putOnLibrary } from "./program-library.js";
 import { emitBesideLibrary } from "./shared-library.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
@@ -115,31 +116,41 @@ export function lowerPreparedProgram(
   const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule<LoweredInstr> => {
     if (backend === "linear")
       return withTextMemory(
-        lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start, nestedCalls }),
+        lowerToLinearMemory(
+          neutral,
+          command
+            ? { reserved: hostAreaEnd(neutral) }
+            : { start, nestedCalls, library: library && libraryPart(library) },
+        ),
       );
     const complete = encodableProgram(neutral);
     const lowered = start ? evaluateStartup(complete, start) : complete;
     // Another module that is joined with this one has data of its own, or none.
     return library || separate ? lowered : withStoredTexts(lowered, lowered !== complete);
   };
+  // (#10080) The passes know functions by the shape of their code, and a frame is as large as its locals.
+  const counted = (ready: NeutralProgram): NeutralProgram =>
+    library || ready.stackOverflow === undefined ? ready : countStackDepth(ready, ready.stackOverflow);
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: NeutralProgram, start?: StartModule): WasmModule<LoweredInstr> =>
-    optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
+    optimizes
+      ? lower(counted(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed)), start)
+      : lower(counted(passed));
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
     const module = finish(finalizeWithoutPasses(program));
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
     if (backend === "linear") return { module, started: false };
     const lowered = gcProgram(module);
-    const asksHost = options.hostServices === true;
+    const host = hostFor(environment, options);
     if (options.libraryLink === "dynamic") {
       // The library serves programs that reach other functions, too.
-      const beside = putOnLibrary(lowered, { ...library, onlyReached: false }, asksHost);
+      const beside = putOnLibrary(lowered, { ...library, onlyReached: false }, host);
       return { module: beside.module, started: false, emitOnLibrary: () => emitBesideLibrary(beside) };
     }
-    const placed = putOnLibrary(lowered, library, asksHost);
+    const placed = putOnLibrary(lowered, library, host);
     return { module: placed.module, started: false, emitOnLibrary: () => ({ binary: emitOnLibrary(placed) }) };
   }
   // What a caller asked to be told about property reads comes from those passes too.

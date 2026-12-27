@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as compiler from "../src/compiler.js";
-import { FILES_ON_IMAGE, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../src/compiler/node-image.js";
+import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../src/compiler/node-image.js";
 import { failResult } from "../src/compiler/output.js";
 import * as store from "../src/ir-option/compiled-library-store.js";
 import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
@@ -87,7 +87,7 @@ describe("IR checker handoff", () => {
     const [files, entry, onImage] = prepare.mock.calls[0]!;
     const [retry, again, plain] = prepare.mock.calls[1]!;
     expect(again).toBe(entry);
-    expect(files[LIBRARY_FILE]).toBe(FILES_ON_IMAGE[LIBRARY_FILE]);
+    expect(files[LIBRARY_FILE]).toBe(filesOnImage()[LIBRARY_FILE]);
     expect(retry[LIBRARY_FILE]).toBeTruthy();
     expect(retry[LIBRARY_FILE]).not.toBe(files[LIBRARY_FILE]);
     expect(files[entry]).toBe(retry[entry]! + JOBS_EXPORTS);

@@ -43,8 +43,8 @@ export function handOutPasses(
 ): readonly PassesFunction[] {
   const shares: PassesFunction[] = [];
   functions.forEach((fn, index) => {
-    const { types, functions: all } = program();
     if (!fn.runsLoopPasses) return;
+    const { types, functions: all } = program();
     if (!selfContained(all, [index])) {
       functions[index] = { ...fn, locals: [], body: [i32(0)] };
       return;

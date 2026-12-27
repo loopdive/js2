@@ -5,7 +5,7 @@
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
-import { everyReturn } from "../../functions/function-returns.js";
+import { everyReturn } from "../../../shared/function-returns.js";
 import { type Known, type Open, Reason } from "./known.js";
 import type { KnownTypes } from "./known-types.js";
 

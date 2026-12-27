@@ -25,8 +25,9 @@ export function runRaise(run: Evaluator, scope: Scope, { error, ...at }: Stateme
 
 /** As a report names it. */
 function nameOf(type: ClassObject): string {
-  const module = type.find("__module__");
-  return module?.kind === "str" ? `${module.value}.${type.name}` : type.name;
+  const [module, name] = [type.find("__module__"), type.find("__qualname__")];
+  const shown = name?.kind === "str" ? name.value : type.name;
+  return module?.kind === "str" ? `${module.value}.${shown}` : shown;
 }
 
 export function runTry(run: Evaluator, scope: Scope, at: StatementOf<"try">): Completion {
@@ -102,7 +103,7 @@ export function contained(
       raised = error;
     }
   });
-  if (mayRaise(code, reaches)) refuse(refusal, at);
+  if (mayRaise(run, code, reaches)) refuse(refusal, at);
   run.residual.append(code);
   return raised ? { raised } : { end };
 }
@@ -110,11 +111,11 @@ export function contained(
 const HARMLESS_CALLS = /^((?:kernel|webgpu)_\w+|print|str|len|range|float|abs|min|max|append)$/;
 
 /** Whether some of this code of a residual program can raise what Python would raise there, too. */
-function mayRaise(code: unknown, reaches: (exception: string) => boolean): boolean {
+function mayRaise(run: Evaluator, code: unknown, reaches: (exception: string) => boolean): boolean {
   if (typeof code !== "object" || code === null) return false;
-  if (Array.isArray(code)) return code.some((part) => mayRaise(part, reaches));
+  if (Array.isArray(code)) return code.some((part) => mayRaise(run, part, reaches));
   const node = code as Statement | Expression;
-  if (node.kind === "index") return true;
+  if (node.kind === "index" && !run.residual.found.has(node)) return true;
   if ((node.kind === "arithmetic" || node.kind === "augmented") && !"+-*".includes(node.operator)) return true;
   if (node.kind === "call") {
     const { callee } = node;
@@ -127,7 +128,7 @@ function mayRaise(code: unknown, reaches: (exception: string) => boolean): boole
     const name = nameRaised(node.error!);
     return !name || (name !== "NotImplementedError" && reaches(name));
   }
-  return Object.values(node).some((part) => mayRaise(part, reaches));
+  return Object.values(node).some((part) => mayRaise(run, part, reaches));
 }
 
 const nameRaised = (error: Expression): string | undefined =>
