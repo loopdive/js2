@@ -50,6 +50,7 @@ it.each([
   ["dates", "linear"],
   ["objects of the program", "wasmgc"],
   ["objects beside a BigInt", "wasmgc"],
+  ["objects beside a BigInt", "linear"],
 ] as const)("%s as operands on %s", (operands, backend) => {
   const [module, first, second] = OPERANDS[operands];
   const functions = Object.entries(FUNCTIONS);

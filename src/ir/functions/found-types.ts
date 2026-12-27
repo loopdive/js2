@@ -32,8 +32,8 @@ const NOTHING_FOUND: FoundTypes = {
 
 /**
  * `checker` finds the stores into a variable. An undefined that stands for a missing element is not the value's own, and
- * (#9946) neither is a BigInt that an operator may give because its operands may be anything: who uses the value asks
- * for the one, and who builds the operator (`mayAnswerBigInt`) for the other.
+ * (#9946) neither is a BigInt of a numeric operator that may give a number as well: who uses the value asks for the one,
+ * and who builds the operator (`mayAnswerBigInt`) for the other. What a function answers is a value of any type then.
  */
 export function foundTypes(flow: KnownTypes | undefined, checker: ts.TypeChecker): FoundTypes {
   if (!flow) return NOTHING_FOUND;
@@ -61,29 +61,29 @@ export function foundTypes(flow: KnownTypes | undefined, checker: ts.TypeChecker
     const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
     return !declaration || startsUndefined(declaration);
   };
-  const holdsBigInt = solved((declaration: ts.Declaration): boolean => {
+  const holdsOwnBigInt = solved((declaration: ts.Declaration): boolean => {
     if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return true;
     if (!flow.declared(declaration).types.has("bigint")) return false;
-    if (!declaration.initializer || givesBigInt(declaration.initializer)) return true;
-    return preparedOtherWrites(checker, declaration.name)?.some(storesBigInt) !== false;
+    if (!declaration.initializer || givesOwnBigInt(declaration.initializer)) return true;
+    return preparedOtherWrites(checker, declaration.name)?.some(storesOwnBigInt) !== false;
   });
-  const storesBigInt = (write: IdentifierWrite): boolean =>
-    write.kind === "value" ? givesBigInt(write.expr) : write.kind !== "numeric";
-  /** Whether the expression may give a BigInt of its own. */
-  const givesBigInt = solved((expression: ts.Expression): boolean => {
+  const storesOwnBigInt = (write: IdentifierWrite): boolean =>
+    write.kind === "value" ? givesOwnBigInt(write.expr) : write.kind !== "numeric" && write.kind !== "key";
+  /** Whether the expression may give a BigInt of its own. Remembered, since each part of a long sum is asked for too. */
+  const givesOwnBigInt = solved((expression: ts.Expression): boolean => {
     const node = skipOuterExpressions(expression);
     const { types } = flow.expression(node);
     if (!types.has("bigint")) return false;
     if (isToNumericOperation(node)) return types.size === 1;
     const operands = handedOnOperands(node);
-    if (operands.length > 0) return operands.some(givesBigInt);
+    if (operands.length > 0) return operands.some(givesOwnBigInt);
     const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
-    return !declaration || holdsBigInt(declaration);
+    return !declaration || holdsOwnBigInt(declaration);
   });
   return {
-    ofValue: (node) => oneType(flow.expression(node), givesUndefined(node), givesBigInt(node)),
+    ofValue: (node) => oneType(flow.expression(node), givesUndefined(node), givesOwnBigInt(node)),
     ofDeclaration: (declaration) =>
-      oneType(flow.declared(declaration), startsUndefined(declaration), holdsBigInt(declaration)),
+      oneType(flow.declared(declaration), startsUndefined(declaration), holdsOwnBigInt(declaration)),
     ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), answersUndefined(fn), true) : undefined),
   };
 }

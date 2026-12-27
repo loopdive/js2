@@ -53,25 +53,25 @@ reason, and only what they expect was out of date:
 
 | Change | Where |
 | --- | --- |
-| A BigInt that an operator gives only because its operands may be anything is not the value's own, as an undefined that stands for a missing element is not (PR 9637). Then the value, or a variable that holds only such values, is a number | `givesBigInt` and `holdsBigInt` beside `givesUndefined` and `startsUndefined` in `src/ir/functions/found-types.ts` |
+| A BigInt of a numeric operator that may give a number as well is not the value's own, as an undefined that stands for a missing element is not (PR 9637): who builds the operator asks for it (`mayAnswerBigInt`). So the value, or a variable that holds only such values, is a number | `givesOwnBigInt` and `holdsOwnBigInt` beside `givesUndefined` and `startsUndefined` in `src/ir/functions/found-types.ts` |
 | One question for the numeric operators of a node: binary, unary and as an assignment | `isToNumericOperation` in `src/ir/analysis/operand-admissibility.ts`, beside the ones it asks |
-| One list of the operands that an expression hands on, chooses between or adds up; it was written out in two places | `handedOnOperands` in `src/ir/analysis/carrier-expression.ts`, asked by `found-types.ts`, `proven-numbers.ts` and `vector-number-uses.ts` |
+| One list of the operands that an expression hands on, chooses between or adds up; it was written out in three places | `handedOnOperands` in `src/ir/analysis/carrier-expression.ts`, which `answeringOperands` there shares, asked by `found-types.ts`, `proven-numbers.ts` and `vector-number-uses.ts` |
 | The two tests expect what the compiler does now | the 9058 test passes an array as well, so that the site stays open, and checks that a `Uint8Array` alone needs no call |
-| The merge queue runs the new test for every change of the compiler, about 25 seconds, so the fault can't come back unseen | `scripts/library-guard/root-tests.txt` |
+| The merge queue runs the new test for every change of the compiler, about 30 seconds, so the fault can't come back unseen | `scripts/library-guard/root-tests.txt` |
 
 What a function answers and a parameter stay `any` where they may be a BigInt: they hold a value of any type anyway.
 
 ### Acceptance criteria
 
 - The six cases pass, and so do the operators of the new test on both backends, also where the program holds BigInts.
-- No slower than before #9554.
+- As fast as before #9554, within what two runs differ by.
 - Code quality: the rule stands beside the one for undefined and has its form, no second table of operators.
 
 ## Result
 
 `tests/issue-9946-numbers-from-values-of-any-type.test.ts`: 17 functions over four kinds of operands, the program above,
-variables of the module, and BigInts that a value has of its own, against Node. Five of its seven cases fail without the
-change. Another 945 small functions, 45 uses of a variable that holds such a number, answer as Node does.
+variables of the module, and BigInts that a value has of its own, against Node. Five of its eight cases fail
+without the change. Another 945 small functions, 45 uses of a variable that holds such a number, answer as Node does.
 
 Milliseconds for one call of the function, best of six, Node 25.9 on the cloud machine, 2026-12-27:
 
@@ -82,14 +82,22 @@ Milliseconds for one call of the function, best of six, Node 25.9 on the cloud m
 | 1,000,000 times `s = s + (a.x - b.x) * i + (a.y - b.y)`, parsed JSON | 106.6 | 108.4 |
 | 1,000,000 distances of two parsed points | 105.3 | 107.8 |
 
+Two runs of one build differ by up to 5 %, so these rows show no difference.
+
 ## Review
 
-A fresh reader compared about 150 written programs and 2,300 functions of random ones with Node and found no wrong
-answer. Repaired since: the first version left out variables (`const ms = end - start; ms === undefined` was refused),
-the test wrote `s + a - b` where it meant `s + (a - b)`, a rule for files that the flow gives up on repaired nothing, and
-the list of operands stood in three places.
+A fresh reader compared the first version with Node: about 150 written programs and 2,300 functions of random ones, no
+wrong answer. Repaired since: it left out variables (`const ms = end - start; ms === undefined` was refused), the test
+wrote `s + a - b` where it meant `s + (a - b)`, a rule for files that the flow gives up on repaired nothing, and the list
+of operands stood in three places.
 
-Two faults of #9554 that this leaves open:
+The same reader on the second version: 67 written functions about variables, with and without BigInts, seven programs of
+two modules on both backends, and 1,000 functions of random programs. No wrong answer, and nothing refused that main
+compiles. Repaired since: the new questions had the names of two others in `bigint-values.ts`, the test ran no program
+with a BigInt on linear memory, and `answeringOperands` still had a list of its own.
 
-- `(n ?? undefined) === undefined` is refused, for a plain number `n` too.
+Two faults that this leaves open, both on main before it:
+
+- A number that a test for undefined finds behind `??` is refused where the right side may be something else:
+  `(n ?? undefined) === undefined`, or `const q = n ?? v[0]; q === undefined`, for a plain number `n` too.
 - `const h = (a, b) => a - b` throws a TypeError for objects whose `valueOf` gives a BigInt. A declared function does not.

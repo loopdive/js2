@@ -165,17 +165,20 @@ export function yieldsRight(e: ts.Expression): e is ts.BinaryExpression {
   return op === ts.SyntaxKind.CommaToken || op === ts.SyntaxKind.EqualsToken;
 }
 
-/** The operands that `node` hands on as its value, adds up, or chooses between; none for any other expression. */
-export function handedOnOperands(node: ts.Expression): readonly ts.Expression[] {
+/** The operands that `node` hands on as its value or chooses between; none for any other expression. */
+function chosenOperands(node: ts.Expression): readonly ts.Expression[] {
   if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse];
   if (yieldsRight(node)) return [node.right];
-  return yieldsOperandOrSum(node) ? [node.left, node.right] : [];
+  return yieldsEitherOperand(node) ? [node.left, node.right] : [];
 }
+
+/** The operands that `node` hands on, chooses between or adds up; none for any other expression. */
+export const handedOnOperands = (node: ts.Expression): readonly ts.Expression[] =>
+  yieldsOperandOrSum(node) ? [node.left, node.right] : chosenOperands(node);
 
 /** The expressions one of which gives `value`, under its operators that pass an operand on; else `value` itself. */
 export function answeringOperands(value: ts.Expression): readonly ts.Expression[] {
   const node = skipOuterExpressions(value);
-  if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse].flatMap(answeringOperands);
-  if (yieldsEitherOperand(node)) return [node.left, node.right].flatMap(answeringOperands);
-  return yieldsRight(node) ? answeringOperands(node.right) : [node];
+  const operands = chosenOperands(node);
+  return operands.length > 0 ? operands.flatMap(answeringOperands) : [node];
 }
