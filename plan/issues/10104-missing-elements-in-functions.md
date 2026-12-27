@@ -40,7 +40,12 @@ Of the 198 larger programs, three do this. Rewriting the uses by hand made the t
   can be compared if at most one side may be missing, or if neither is NaN for another reason. It becomes `areComparable`
   of `missing-numbers.ts`, and both callers ask it. Before the types are known, the same module answers from the names
   alone: it reads three questions about declarations off the oracle, which `number-parameters.ts` can answer.
+  `functions/untyped-missing-numbers.ts` is that second caller.
+- Where both sides may be missing, the other side has to be held as a number as well: an element read, or a number by its
+  own proof. A variable of the module keeps `undefined`, which differs from the NaN in the parameter.
+- `isUpdate` moves to `analysis/operand-admissibility.ts`, below the four modules that ask it.
 - `mayBeMissing` learns about parameters, so that `equatesMissing` lowers the comparison to one that finds two NaN equal.
+- `v === v` compares a missing element with itself, so it leaves the list of telling uses in the test of issue 8968.
 - **Acceptance.** Programs that read in front of the arrays and behind them answer as Node does, for each use and for
   each way in which NaN can mix in; random programs too; no program of the 198 gets slower. No second list of uses and no
   second rule for `===`.
@@ -59,10 +64,14 @@ Three programs change, the others keep their bytes.
 | shunting-yard-expr | WasmGC | 0.36 ms | 0.34 ms | 9.6 KB | 5.1 KB |
 | | linear memory | 0.36 ms | 0.33 ms | 13.2 KB | 5.2 KB |
 
-250 random programs that pass elements through two or three functions, on both backends: 245 answer as Node does, five
-stop with a trap, on main as well.
+Random programs that pass elements through functions, on both backends, against Node: 0 of 601 answer differently
+(parameters that are written, variables of the module, `||`, stores under a missing key, comparisons with an element).
+The same generator finds a wrong answer in 12 of 97 programs with the first version of this change. 1,994 simpler
+runs agree as well, 36 stop with a trap that main has too.
 
 ## Left out
 
 - `c ? a : b` that chooses between two parameters, and a variable of the module that takes one.
+- `const b = B[j]; a === b`, with a parameter `a`: whether `b` becomes a number is known only with the types.
 - A function whose result is an element itself (`return label[x]`) stays with #9121.
+- A store of an element that may be missing into a parameter: the parameter stays dynamic.

@@ -21,7 +21,7 @@ const digest = (functions: string, answer: string): NumberProgram => [
 ];
 const PICK = "function pick(m, a, b) { let v = 0; if (m == 1) v = a; else if (m == 2) v = b; return v; }";
 
-/** The program needs no general objects. */
+/** No parameter is a dynamic value, which would make the module several times as large. */
 const NUMBERS: Readonly<Record<string, NumberProgram>> = {
   "two parameters that differ": digest("function f(a, b) { return a !== b ? 1 : 2; }", "f(A[i], B[j])"),
   "two parameters that are loosely equal": digest("function f(a, b) { return a == b ? 1 : 2; }", "f(A[i], B[j])"),
@@ -30,7 +30,7 @@ const NUMBERS: Readonly<Record<string, NumberProgram>> = {
     "f(A[i], B[j], A[j], B[i])",
   ),
   "a parameter and itself": digest("function f(a) { return a === a ? 1 : 2; }", "f(A[i])"),
-  "a parameter and an element": digest("function f(a, j) { const b = B[j]; return a !== b ? 1 : 2; }", "f(A[i], j)"),
+  "a parameter and an element": digest("function f(a, j) { return a !== B[j] ? 1 : 2; }", "f(A[i], j)"),
   "a parameter that also gets a computed number, and one that is never missing": digest(
     "function f(a, b) { return a === b ? 1 : 2; }",
     "f(A[i], j) + f(A[i] + 1, j)",
@@ -66,6 +66,42 @@ const VALUES: Readonly<Record<string, NumberProgram>> = {
     "function f(a, b) { if (b > 1) a = NaN; return a === b ? 1 : 2; }",
     "f(A[i], B[j])",
   ),
+  "a parameter that takes another one": digest(
+    "function f(a, b, c) { a = b; return a === c ? 1 : 2; } function g(a, b, c) { if (a > 0) a = b; return a === c ? 1 : 2; }",
+    "f(1, A[i], B[j]) * 3 + g(A[j], A[i], B[j])",
+  ),
+  "a parameter that takes another one after a test": digest(
+    "function f(a, b) { let n = 0; if (a < 2) { a = b; if (a === undefined) n = 1; } return n; }",
+    "f(1, A[i])",
+  ),
+  "variables of the module": digest(
+    "let m = 0, k = 0; function f(a, b) { return a === b ? 1 : 2; } function g(i, j) { m = A[i]; k = B[j]; return f(m, k); }",
+    "g(i, j)",
+  ),
+  "a parameter and a variable that takes an element": digest(
+    "function f(a, j) { const b = B[j]; return a !== b ? 1 : 2; }",
+    "f(A[i], j)",
+  ),
+  "a parameter compared with a variable of the module": digest(
+    "let m = 0; function f(a) { return a === m ? 1 : 2; } function g(i, j) { m = A[i]; return f(B[j]); }",
+    "g(i, j)",
+  ),
+  "a parameter compared with a variable that may be an object": digest(
+    "function f(a, i) { let v = A[i]; if (i > 7) v = {}; return a === v ? 1 : 2; }",
+    "f(B[j], i)",
+  ),
+  "constants of the module": digest(
+    "const m = A[9], k = B[9]; function f(a, b) { return a === b ? 1 : 2; }",
+    "f(m, k) * 3 + f(m, B[j])",
+  ),
+  "NaN in place of a missing element": digest(
+    "function f(a, b) { return a === b ? 1 : 2; } function g(a) { return a === a ? 1 : 2; }",
+    "f(A[i] || NaN, B[j] || NaN) * 9 + f(A[i] && NaN, B[j]) * 3 + g(A[i] ?? NaN)",
+  ),
+  "NaN under the key `undefined`": digest(
+    "function store(i, x) { A[B[i]] = x; } function f(a, b) { return a === b ? 1 : 2; }",
+    "(store(9, 0 / 0), f(A[B[j]], B[i]))",
+  ),
   "a variable compared with `undefined`": digest(
     "function f(a) { const v = a; return v === undefined ? 1 : 2; }",
     "f(A[i])",
@@ -94,7 +130,7 @@ describe.each(["wasmgc", "linear"] as const)("missing elements in functions on %
     return built;
   };
   it.each(Object.entries(NUMBERS))("%s", async (_name, program) => {
-    expect((await run(program)).realm).toBe(false);
+    expect((await run(program)).bytes).toBeLessThan(4500);
   });
   it.each(Object.entries(VALUES))("%s", async (_name, program) => void (await run(program)));
 });

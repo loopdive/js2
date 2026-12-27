@@ -82,7 +82,6 @@ const ELEMENTS: Readonly<Record<string, NumberProgram>> = {
 /** `undefined` and NaN differ to these, so the parameter keeps the value itself. */
 const TELLS: Readonly<Record<string, string>> = {
   "=== undefined": "v === undefined ? 1 : 2",
-  "=== itself": "v === v ? 1 : 2",
   typeof: "typeof v === 'undefined' ? 1 : 2",
   "a text": "('' + v).length",
   "a copy": "(() => { const w = v; return w === undefined ? 1 : 2; })()",

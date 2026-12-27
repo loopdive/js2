@@ -19,16 +19,17 @@ import {
   isEqualityOperator,
   isNumberCompoundAssignOperator,
   isNumericReaderOperator,
+  isUpdate,
 } from "../analysis/operand-admissibility.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import type { CallsInSight } from "../functions/calls-in-sight.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
-import type { ComparedNumbers, MissingNumbers } from "./missing-numbers.js";
+import { areComparable, type MissingNumbers } from "./missing-numbers.js";
 import { type InitializedLocal, isNumberFact } from "./proven-numbers.js";
 import { answeringFunction, type VectorMethodCalls } from "./vector-method-calls.js";
 
 export interface NumberConsumption
-  extends MissingNumbers, ComparedNumbers, Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
+  extends MissingNumbers, Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
   readonly oracle: TypeOracle;
   readonly solved: FixpointQuestions;
   readonly isNumber: (value: ts.Expression) => boolean;
@@ -53,7 +54,7 @@ export interface NumberConsumption
  * of it is.
  */
 export function numberConsumers(program: NumberConsumption): (value: ts.Expression) => boolean {
-  const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, mayBeNaN, areComparable, tellsMissingApart } = program;
+  const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, mayBeNaN, tellsMissingApart } = program;
   const { answeredTo, argumentOf, convertsArguments, isDiscarded, isBuffer } = program;
   const { isInitializedLocal, onlyHoldsNumbers, calls, mayNameProperty } = program;
 
@@ -101,7 +102,7 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
       );
     if (isNumberCompoundAssignOperator(operator)) return user.right === value && isNumber(other);
     if (isEqualityOperator(operator))
-      return tellsMissingApart(user) || (isNumber(other) && areComparable(value, other));
+      return tellsMissingApart(user) || (isNumber(other) && areComparable(program, value, other));
     return (operator === ts.SyntaxKind.PlusToken || isNumericReaderOperator(operator)) && isNumber(other);
   };
 
@@ -150,13 +151,4 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
   };
 
   return isConsumedAsNumber;
-}
-
-/** `v++`, `--v`. */
-export function isUpdate(node: ts.Node): node is ts.PrefixUnaryExpression | ts.PostfixUnaryExpression {
-  return (
-    ts.isPostfixUnaryExpression(node) ||
-    (ts.isPrefixUnaryExpression(node) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken))
-  );
 }
