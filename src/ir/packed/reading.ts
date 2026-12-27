@@ -5,6 +5,7 @@ import type { IrFunction } from "../core/nodes.js";
 import { FixedParts } from "./fixed-parts.js";
 import type { PackedFunction } from "./packed-function.js";
 import { readFunction } from "./read-function.js";
+import { unpackFunction } from "./unpack-function.js";
 
 /** How much text the parts may hold, in characters. */
 const MOST_TEXT = 10_000_000;
@@ -31,7 +32,7 @@ export function onPacked(fn: IrFunction, change: (packed: PackedFunction) => boo
   if (fn.blocks.some(({ id }, place) => (id as number) !== place)) return fn;
   const packed = readingOf(fn);
   readings.forget(fn);
-  const after = change(packed) ? packed.unpacked() : fn;
+  const after = change(packed) ? unpackFunction(packed) : fn;
   readings.set(after, packed);
   return after;
 }

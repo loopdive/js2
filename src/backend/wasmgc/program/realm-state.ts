@@ -6,9 +6,16 @@ import { canonicalTypes } from "./canonical-gc-types.js";
 import { closedScalarInterface } from "./closed-projection.js";
 import { replaceChildren, walkInstructionDag, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { bodyContents, containsAny } from "../../../wasm/physical/body-contents.js";
+import { codeRows, contains, mayContain, rowsOf, seek, siteAt, valuesIn } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+
+const ALLOCATIONS = seek(["record.new"]);
+const GLOBAL_WRITES = seek(["global.set"]);
+const BRANCHES = seek(["if"]);
+const CALLS = seek(["call", "return_call"]);
+
+const makesRecords = (body: NeutralInstr[]) => contains(body, ALLOCATIONS);
 
 interface Realm {
   readonly state: number;
@@ -269,17 +276,12 @@ function verifiedFactories(mod: PhysicalModuleStorage<NeutralInstr>, d: Factory)
   const promoted = d.view === undefined ? undefined : promotion(mod, d);
   if (d.view !== undefined && !promoted) return;
   if (promoted) {
-    const outside = new WeakSet<NeutralInstr[]>();
-    let shared = false;
-    for (const [i, fn] of mod.functions.entries())
-      if (i !== d.createWithPrototype && containsAny(fn.body, "record.new"))
-        walkInstructionDag(
-          fn.body,
-          (op) => {
-            if (op === promoted) shared = true;
-          },
-          outside,
-        );
+    const shared = mod.functions.some(
+      (fn, i) =>
+        i !== d.createWithPrototype &&
+        makesRecords(fn.body) &&
+        rowsOf(fn.body, BRANCHES).some((row) => siteAt(row).op === promoted),
+    );
     if (shared) return;
   }
   function factory(op: Extract<NeutralInstr, { op: "if" }>) {
@@ -319,7 +321,8 @@ function verifiedFactories(mod: PhysicalModuleStorage<NeutralInstr>, d: Factory)
   };
   const seen = new WeakSet<NeutralInstr[]>();
   function check(ops: NeutralInstr[]) {
-    if (seen.has(ops)) return;
+    // Both the producers and the gates before them hold an allocation.
+    if (seen.has(ops) || !mayContain(ops, ALLOCATIONS)) return;
     seen.add(ops);
     for (const [i, op] of ops.entries()) {
       if (reads(op, state) && literal(ops[i + 1], ready) && ops[i + 2]?.op === "i32.ne" && ops[i + 3]?.op === "br_if")
@@ -335,9 +338,7 @@ function verifiedFactories(mod: PhysicalModuleStorage<NeutralInstr>, d: Factory)
   for (const g of mod.globals) check(g.init);
   for (const e of mod.elements) check(e.offset);
   for (const [id, fn] of mod.functions.entries()) {
-    // Both the producers and the gates before them hold an allocation.
-    if (!containsAny(fn.body, "record.new")) continue;
-    if (id === d.initialize) walkInstructionDag(fn.body, noteProducer);
+    if (id === d.initialize) for (const row of rowsOf(fn.body, ALLOCATIONS)) noteProducer(siteAt(row).op);
     else check(fn.body);
   }
   return valid && gates.size ? gates : undefined;
@@ -380,35 +381,23 @@ export function carryRealmState<M extends PhysicalModuleStorage<NeutralInstr>>(
   for (const { funcIndices } of mod.elements) for (const handle of funcIndices) enter(index(handle));
   for (const handle of mod.declaredFuncRefs) enter(index(handle));
   const candidates = new Set<Factory>();
-  const expose = (op: NeutralInstr) => {
-    if (op.op === "record.new") {
-      const d = factories.get(op);
+  const expose = (ops: NeutralInstr[]) => {
+    for (const handle of valuesIn(ops)) enter(index(handle));
+    for (const row of rowsOf(ops, ALLOCATIONS)) {
+      const d = factories.get(siteAt(row).op);
       if (d && d.state === state && d.initialize === initialize) candidates.add(d);
     }
   };
-  const enterValues = (ops: NeutralInstr[]) => {
-    for (const handle of bodyContents(ops).values) enter(index(handle));
-  };
-  for (const global of mod.globals) {
-    enterValues(global.init);
-    walkInstructionDag(global.init, expose);
-  }
+  for (const global of mod.globals) expose(global.init);
   for (const [id, fn] of mod.functions.entries()) {
     if (fn.exported) enter(id);
-    enterValues(fn.body);
-    if (!containsAny(fn.body, "record.new", "global.set")) continue;
-    let valid = true;
-    walkInstructionDag(fn.body, (op) => {
-      expose(op);
-      if (id !== initialize && writes(op, state)) valid = false;
-    });
-    if (!valid) return mod;
+    expose(fn.body);
+    if (id !== initialize && rowsOf(fn.body, GLOBAL_WRITES).some((row) => codeRows().operand[row] === state))
+      return mod;
   }
   const witness = readyTypes(mod, candidates);
   // No optimization of bootstrap itself. Its calls include failure paths.
-  walkInstructionDag(init.body, (op) => {
-    if (op.op === "call" || op.op === "return_call") enter(index(op.funcIdx));
-  });
+  for (const row of rowsOf(init.body, CALLS)) enter(index(codeRows().operand[row]!));
   const ensures = (op: NeutralInstr | undefined) => {
     if (op?.op !== "if" || op.blockType.kind !== "empty" || op.else?.length || op.then.length !== 1) return false;
     const call = op.then[0];
@@ -425,6 +414,7 @@ export function carryRealmState<M extends PhysicalModuleStorage<NeutralInstr>>(
   function visit(body: NeutralInstr[], entry: number, emit: boolean) {
     const memo = Array.from({ length: 3 }, () => new WeakMap<NeutralInstr[], NeutralInstr[]>());
     function scan(ops: NeutralInstr[], fact: number): NeutralInstr[] {
+      if (!emit && !mayContain(ops, CALLS)) return ops;
       const seen = memo[fact]!;
       const prev = seen.get(ops);
       if (prev) return prev;

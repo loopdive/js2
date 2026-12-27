@@ -5,6 +5,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { isScalar } from "../../../wasm/physical/numeric-signatures.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { mayContain, type Sought } from "../../../wasm/physical/code-columns.js";
 
 /** `WasmModule.javaScriptExports`, for the storage the projections work on. */
 export type JavaScriptReadModule = PhysicalModuleStorage<NeutralInstr> & {
@@ -34,12 +35,16 @@ export function closedScalarInterface(mod: JavaScriptReadModule) {
 }
 
 /** Rewrite the shared instruction graph bottom-up, without recursing on Wasm block depth.
- * A transform may inspect the finished children before deciding how to rewrite their parent. */
+ * A transform may inspect the finished children before deciding how to rewrite their parent. It changes only lists with
+ * something of what is `sought`, at any depth; the others stay as they are. */
 export function projectionRewriter(
+  sought: Sought,
   transform: (ops: NeutralInstr[], child: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr[],
 ) {
   const rewritten = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  const child = (ops: NeutralInstr[]) => rewritten.get(ops) ?? ops;
   function body(root: NeutralInstr[]): NeutralInstr[] {
+    if (!mayContain(root, sought)) return root;
     const pending = [root];
     while (pending.length) {
       const current = pending.at(-1)!;
@@ -49,20 +54,14 @@ export function projectionRewriter(
       }
       const children = new Set<NeutralInstr[]>();
       for (const op of current)
-        walkChildren(op, (child) => {
-          if (!rewritten.has(child)) children.add(child);
+        walkChildren(op, (nested) => {
+          if (!rewritten.has(nested) && mayContain(nested, sought)) children.add(nested);
         });
       if (children.size) {
-        for (const child of children) pending.push(child);
+        for (const nested of children) pending.push(nested);
         continue;
       }
-      rewritten.set(
-        current,
-        keptList(
-          current,
-          transform(current, (child) => rewritten.get(child)!),
-        ),
-      );
+      rewritten.set(current, keptList(current, transform(current, child)));
     }
     return rewritten.get(root)!;
   }
