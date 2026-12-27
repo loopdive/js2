@@ -699,6 +699,7 @@
         "src/runtime/wasmgc/values/builtin-function-prototype-bodies.ts",
         "src/runtime/wasmgc/values/hinted-data-get.ts",
         "src/runtime/wasmgc/values/hashed-own-absence.ts",
+        "src/runtime/wasmgc/values/held-in-part-miss.ts",
         "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
