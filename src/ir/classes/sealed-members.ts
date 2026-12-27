@@ -256,10 +256,9 @@ export class SealedMember implements MemberSite {
   /** Where the lookup of a key that no instance has as its own starts: at the prototype. */
   private prototypeOf(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
     const { header } = this.shapes;
-    if (!this.access.hasOtherReceivers && !this.access.mayBeNullish)
-      return prototypeOfInstance(builder, provenInstance(builder, receiver, header), header);
-    const own = () => prototypeSlot(builder, receiver, header);
-    return builder.emitIfElseValue(builder.emitClassInstanceOf(receiver, header), own, () => receiver, irDynamic());
+    return this.access.hasOtherReceivers || this.access.mayBeNullish
+      ? prototypeOr(builder, receiver, header)
+      : prototypeOfInstance(builder, provenInstance(builder, receiver, header), header);
   }
 }
 
@@ -268,3 +267,12 @@ const prototypeOfInstance = (builder: IrFunctionBuilder, instance: IrValueId, he
 
 export const prototypeSlot = (builder: IrFunctionBuilder, value: IrValueId, header: IrClassShape): IrValueId =>
   prototypeOfInstance(builder, instanceOf(builder, value, header), header);
+
+/** The prototype of an instance, and any other value itself: what the lookup of a key finds that no instance has. */
+export const prototypeOr = (builder: IrFunctionBuilder, value: IrValueId, header: IrClassShape): IrValueId =>
+  builder.emitIfElseValue(
+    builder.emitClassInstanceOf(value, header),
+    () => prototypeSlot(builder, value, header),
+    () => value,
+    irDynamic(),
+  );

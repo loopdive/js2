@@ -210,6 +210,10 @@ export class AbstractObject {
   listed?: Pick<Open, "reason" | "at">;
   /** Something needs all of its properties, and not only those under some index. */
   enumerated = false;
+  /** The keys without a name under which the file's own accesses read and store. */
+  readonly #indexedBy = new Set<Key>();
+  /** Something else than such accesses needs more than its properties by name. */
+  #isListedOtherwise = false;
   /** The first moment at which it can exist. */
   born = AFTER_THE_FILE;
   #shortest = Number.POSITIVE_INFINITY;
@@ -381,12 +385,30 @@ export class AbstractObject {
     this.#state.changed();
   }
 
-  /** `at` needs the list of its properties, or one whose name the file does not spell there. */
-  list(reason: string, at: ts.Node): void {
+  /**
+   * `at` needs the list of its properties, or one whose name the file does not spell there. `key`: what an access of the
+   * file's own code spells.
+   */
+  list(reason: string, at: ts.Node, key?: Key): void {
     this.enumerated ||= reason !== UNSPELLED.read && reason !== UNSPELLED.store;
+    if (key === INDEX || key === NUMBERED) this.#indexedBy.add(key);
+    else this.#isListedOtherwise = true;
     if (this.listed) return;
     this.listed = { reason, at };
     this.#state.changed();
+  }
+
+  /**
+   * (#10187) Whether each name that it is used under is spelled or that of an element, which no spelled one of `names`
+   * can be.
+   */
+  tellsElementsFrom(names: readonly string[]): boolean {
+    return !this.#isListedOtherwise && !names.some((name) => this.isIndexedUnder(name));
+  }
+
+  /** Whether an access that spells no name can mean `name`. */
+  isIndexedUnder(name: string): boolean {
+    return [...this.#indexedBy].some((key) => canMeet(key, name));
   }
 
   /** A property that a store does not change, or not in the usual way. */
@@ -613,10 +635,11 @@ export class AbstractObject {
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */
   names(): string[] | undefined {
-    return isNothing(this.elements) ? this.#namesBesideElements() : undefined;
+    return isNothing(this.elements) ? this.namesBesideElements() : undefined;
   }
 
-  #namesBesideElements(): string[] | undefined {
+  /** The same where only elements can have other names. */
+  namesBesideElements(): string[] | undefined {
     this.#state.read();
     const names = [...this.#properties.names(), ...this.#accessors.get.keys()];
     const others = this.#anyHandedOut ? this.#anyHandedOut.names() : [];
@@ -630,7 +653,7 @@ export class AbstractObject {
    * language gives some objects more.
    */
   spelledKeys(): ReadonlySet<Key> | undefined {
-    const names = this.#namesBesideElements();
+    const names = this.namesBesideElements();
     // What only has a setter is not among the names.
     const setters = [...this.#accessors.set.keys()];
     if (!names || setters.includes("")) return undefined;

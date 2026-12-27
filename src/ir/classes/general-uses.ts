@@ -10,7 +10,7 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject, SYMBOL } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, isIndex, SYMBOL } from "../analysis/object-flow/objects.js";
 import { partKey, spelledName, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
@@ -24,6 +24,18 @@ export function spelledKey(node: Access): string | undefined {
   if (api.isPrivateIdentifier(key)) return key.text;
   const isName = api.isPropertyAccessExpression(node) || api.isStringLiteralLike(key);
   return isName ? spelledName(key) : undefined;
+}
+
+/**
+ * Whether a struct answers the access: it spells a name, or (#10187) it only means elements, those of arrays among others
+ * (`indexed-instances.ts`). An object that code indexes on purpose is better off without a struct.
+ */
+function isAnswered(node: Access, known: KnownTypes): boolean {
+  if (spelledKey(node) !== undefined) return true;
+  if (!api.isElementAccessExpression(node)) return false;
+  const keys = known.keysOf(node);
+  const meansElements = keys.length > 0 && keys.every(isIndex);
+  return meansElements && objectsOf(known.expression(node.expression)).some(({ isIterable }) => isIterable);
 }
 
 /** The function whose `this` and `new.target` the code at `node` means. */
@@ -131,7 +143,7 @@ class Uses {
   #access(node: Access): void {
     // A store through `super` goes into `this`.
     if (node.expression.kind === api.SyntaxKind.SuperKeyword) this.#add(this.#selfAt(node));
-    else if (spelledKey(node) === undefined || (isPrivateAccess(node) && !this.privateNames.isFixed(node.name)))
+    else if (isPrivateAccess(node) ? !this.privateNames.isFixed(node.name) : !isAnswered(node, this.known))
       this.#addAt(node.expression);
   }
 

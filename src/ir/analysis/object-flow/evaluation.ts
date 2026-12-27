@@ -197,6 +197,9 @@ export class Evaluation {
     return this.#keys(node, value);
   }
 
+  /** The same once the analysis has ended. */
+  keysHere = (node: ts.Expression): readonly Key[] => this.#keys(node, this.valueHere(node));
+
   #keys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
     const node = spelled && skipOuterExpressions(spelled);
     if (node && api.isNumericLiteral(node)) return [node.text];

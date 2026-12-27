@@ -14,6 +14,7 @@ import { isPrimitive, join, type Known, NONE, only } from "./known.js";
 import { Names } from "./names.js";
 import { isOnlyInt32 } from "./numbers.js";
 import type { ProgramFlow } from "./program-flow.js";
+import type { Key } from "./objects.js";
 import { onlyModule, type ProgramModules } from "./program-modules.js";
 import { indexSources, isBinding, isFunction, type Solved } from "./source-index.js";
 
@@ -25,6 +26,8 @@ export interface KnownTypes {
   /** What an expression, a name or a function has over all contexts; inside `flow.contexts.within`, in that one. */
   expression(node: ts.Expression): Known;
   declared(node: Solved): Known;
+  /** The keys that the access can spell: none where no value reaches it. */
+  keysOf(node: ts.ElementAccessExpression): readonly Key[];
   /** The initializer that gives the variable the only value it ever gets. A read before it finds undefined. */
   onlyValue(name: ts.Identifier): ts.Expression | undefined;
   /** (#9178) `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
@@ -192,6 +195,7 @@ function knownTypesOf(
     sources: modules.sources,
     covers: (node) => modules.sources.has(node.getSourceFile()),
     expression: (node) => evaluation.valueHere(node),
+    keysOf: (node) => evaluation.keysHere(node.argumentExpression),
     declared: (node) => {
       const declared = (): Known | undefined => {
         if (isFunction(node)) return flow.functions.isReached(node) ? flow.functions.resultOf(node) : undefined;

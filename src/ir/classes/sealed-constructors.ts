@@ -19,6 +19,7 @@ import type { AbstractObject, OnlyAccessors } from "../analysis/object-flow/obje
 import {
   accessorsAbove,
   fieldNames,
+  isBesideFields,
   type SealedLayout,
   type SealedLayouts,
   settledPrototypes,
@@ -198,7 +199,9 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
 
 /** The settled prototypes where no instance has its own property under `key`, and no accessor runs. */
 const prototypesWith = (instance: AbstractObject, key: string): readonly AbstractObject[] | undefined =>
-  fieldNames(instance)!.includes(key) || instance.runsCode(key) ? undefined : settledPrototypes(instance, key);
+  fieldNames(instance)!.includes(key) || isBesideFields(instance, key) || instance.runsCode(key)
+    ? undefined
+    : settledPrototypes(instance, key);
 
 /** Whether every instance finds one value under `key` on its prototypes, which was there before the first instance. */
 export const keepsInherited = (instance: AbstractObject, key: string): boolean =>

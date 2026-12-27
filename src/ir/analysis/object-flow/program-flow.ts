@@ -3,6 +3,7 @@
 // (#8869) Where the values of a file can go: into properties, and through calls into parameters and results.
 // `evaluation.ts` walks the code and reports each value here.
 import type ts from "typescript";
+import { ts as api } from "../../../ts-api.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { BuiltIns } from "./built-ins.js";
 import type { Audit } from "./audit.js";
@@ -249,7 +250,8 @@ export class ProgramFlow implements Machine {
         if (typeof type !== "string" && this.#canBePrototype(ANY)) type.read(ANY, runOn(only(type)), found, absent);
         continue;
       }
-      if (typeof type !== "string" && typeof key !== "string") type.list(UNSPELLED.read, at);
+      if (typeof type !== "string" && typeof key !== "string")
+        type.list(UNSPELLED.read, at, api.isElementAccessExpression(at) ? key : undefined);
       if (this.#canBePrototype(key)) found.add(this.#above(type, at));
       const run = runOn(only(type));
       if (typeof type !== "string") type.read(key, run, found, absent);
@@ -285,8 +287,10 @@ export class ProgramFlow implements Machine {
     );
   }
 
-  store(into: Known, key: Key, value: Known): void {
-    this.#put(into, key, value, (self) => (setter) => this.call(setter, self, { listed: [value] }, this.source));
+  /** `access`: the target, where the file's own code assigns to one. */
+  store(into: Known, key: Key, value: Known, access?: ts.Node): void {
+    const runOn = (self: Known) => (setter: Known) => this.call(setter, self, { listed: [value] }, this.source);
+    this.#put(into, key, value, runOn, access);
   }
 
   /** The same for a property that code or the language creates, which runs no setter. */
@@ -294,13 +298,14 @@ export class ProgramFlow implements Machine {
     this.#put(into, key, value, () => () => NONE);
   }
 
-  #put(into: Known, key: Key, value: Known, runOn: (self: Known) => Run): void {
+  #put(into: Known, key: Key, value: Known, runOn: (self: Known) => Run, access?: ts.Node): void {
     if (into.open) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
     for (const each of this.#aboveOpen(into)) each.runSetters(key, runOn(openPart(into)));
     for (const object of this.outside.changed(into, key)) {
-      if (typeof key !== "string" || key === "__proto__") object.list(UNSPELLED.store, this.source);
+      if (typeof key !== "string" || key === "__proto__")
+        object.list(UNSPELLED.store, access ?? this.source, access && key);
       const self = into.types.has(object) ? only(object) : into.open ? openPart(into) : into;
       // An object without a prototype takes `__proto__` for any other key.
       const isPrototype =

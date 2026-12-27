@@ -89,6 +89,8 @@ export interface SealedArrays {
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
 export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
+  /** (#10187) The accesses of elements that instances reach (`indexed-instances.ts`). */
+  readonly indexed: ReadonlySet<ts.Node>;
   readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
   /** (#9433) The object literals that make a struct. */
   readonly literals: ReadonlyMap<ts.Node, SealedConstructor>;
@@ -243,6 +245,9 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     const use = { isRead: !isStoreOnlyTarget(node), isStored: isStoreTarget(node) };
     return accessOf(known.expression(node.expression), spelledKey(node), use);
   };
+  const isIndexed = (node: Access): boolean =>
+    spelledKey(node) === undefined &&
+    objectsOf(known.expression(node.expression)).some((object) => constructors.of(object));
   const partAt = (node: ts.BindingElement): SealedAccess | undefined => {
     const key = partKey(node);
     const whole = key === undefined ? undefined : takenApart(node.parent, known);
@@ -331,6 +336,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
         ...found(parts, here(partAt)),
         ...found(fields, here(fieldAt)),
       ]),
+      indexed: new Set(accesses.filter(here(isIndexed))),
       isFixed: privateNames.isFixed,
       constructions: found(constructions, here(constructionAt)),
       literals: found(literals, here(makerAt)),
@@ -383,7 +389,9 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     return partKey(node) === undefined ? undefined : takenApart(node.parent, known);
   };
   const isGeneral = (node: Access | ts.BindingElement): boolean =>
-    !all.accesses.has(node) && objectsOf(receiverAt(node) ?? only()).some((object) => layouts.ofInstance.has(object));
+    !all.accesses.has(node) &&
+    !all.indexed.has(node) &&
+    objectsOf(receiverAt(node) ?? only()).some((object) => layouts.ofInstance.has(object));
   const general = [...places.accesses, ...places.parts].filter(isGeneral);
   return {
     ...all,

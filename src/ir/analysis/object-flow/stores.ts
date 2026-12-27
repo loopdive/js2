@@ -70,7 +70,7 @@ export class Stores {
   }
 
   #storeUnder(key: Key, target: Access, into: Known, value: Known): void {
-    this.evaluation.flow.store(into, key, value);
+    this.evaluation.flow.store(into, key, value, target);
     // It passes over the accessors that `this` finds before those of the parent.
     if (isThroughSuper(target) && typeof key === "string")
       for (const object of objectsOf(into)) object.definesItself(key, false);
