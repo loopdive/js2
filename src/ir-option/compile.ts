@@ -37,7 +37,7 @@ import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
-import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
+import { CommandLibrary, compileOnStoredImage, type OnImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
@@ -285,6 +285,19 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
   );
 }
 
+/**
+ * Whether an image has what the options ask: it holds neither frozen built-ins, guarded keys nor a time that stands
+ * still, has no library beside it, and leaves a program neither the host's strings, a source map nor linear memory.
+ */
+const fitsStoredImage = (options: CompileOptions): boolean =>
+  !options.freezeBuiltIns &&
+  !options.guardKeys &&
+  !options.hideTime &&
+  !options.jsStringBuiltins &&
+  !options.sourceMap &&
+  !options.webgpu &&
+  options.target !== "linear";
+
 interface DefinedProgram {
   readonly files: Record<string, string>;
   /** The place in the user's text, whose file has the name the user gave it. */
@@ -357,9 +370,12 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
   }
   const isCommand = isWasiCommand(options);
+  const fitsImage = !usesSes && fitsStoredImage(options);
+  const commandLibrary = new CommandLibrary(fitsImage);
   const program = await withNodeModules(python.program, {
     isForNode: options.platform === "node",
     provided: isCommand ? providedModule : undefined,
+    hasCompiledLibrary: isCommand ? commandLibrary.isThere : undefined,
   });
   const duplicate = duplicateSource(program.files);
   if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
@@ -432,13 +448,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, and
-  // leaves a program neither the host's strings nor a source map.
-  const { freezeBuiltIns = false, guardKeys = false, hideTime = false, jsStringBuiltins = false } = options;
-  const isOther =
-    library !== undefined || freezeBuiltIns || guardKeys || hideTime || jsStringBuiltins || !!options.sourceMap;
-  const usesHost = isCommand || page !== undefined || options.target === "linear";
-  const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
+  const fitsNone = !fitsImage || isCommand || page !== undefined;
+  const { result, warnings: libraryWarnings } = program.onCompiledLibrary
+    ? await commandLibrary.compile(ast, compileWith, program.onCompiledLibrary.setsUpProcess)
+    : await compileOnStoredImage(ast, fitsNone, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
   const present = (result: CompileResult): CompileResult => ({

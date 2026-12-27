@@ -67,6 +67,13 @@ interface TakenModule {
   readonly ofGlobalObject?: true;
 }
 
+/**
+ * (#10012) Whether the program may put a clock in place of `Date` (`mock.timers` of `node:test`). On a compiled library its
+ * bare `Date` stays the realm's.
+ */
+const mayReplaceDate = (imports: readonly NodeImport[], { files }: ProgramFiles): boolean =>
+  imports.some(({ id }) => id === "test") && Object.values(files).some((text) => /\btimers\b/.test(text));
+
 /** The files of a program and which of them each import with a specifier of its own means. */
 export interface ProgramFiles {
   readonly files: Readonly<Record<string, string>>;
@@ -74,6 +81,8 @@ export interface ProgramFiles {
   readonly resolutions?: ProjectModuleResolutions;
   /** (#9899) The globals of Node that the program finds on the global object. */
   readonly onGlobalObject?: readonly string[];
+  /** (#10012) Of a command that takes all its modules of Node from a compiled library. */
+  readonly onCompiledLibrary?: { readonly setsUpProcess: boolean };
 }
 
 /** The members that `statement` takes by name; a namespace takes those that are read of it. */
@@ -224,7 +233,12 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
       ofGlobalObject: ofGlobalObject ?? known?.ofGlobalObject,
     });
   };
-  for (const { file, place, id, ...taking } of notProvided(imports, options.provided)) {
+  const beyond = notProvided(imports, options.provided);
+  const isOnLibrary =
+    beyond.some(({ typeOnly }) => !typeOnly) &&
+    !mayReplaceDate(imports, program) &&
+    options.hasCompiledLibrary?.() === true;
+  for (const { file, place, id, ...taking } of isOnLibrary ? imports : beyond) {
     take(id, taking);
     if (typeof place === "string") {
       append(file, place, moduleFile(id));
@@ -238,7 +252,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
   const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
   const http = uses.get(HTTP);
-  if (http && isLeanEnough(http, uses.keys(), program.files)) {
+  if (http && !isOnLibrary && isLeanEnough(http, uses.keys(), program.files)) {
     uses.delete(HTTP);
     const hasNodesBuffer = uses.has("buffer") || readsBuffers(program.files);
     if (hasNodesBuffer)
@@ -248,6 +262,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     taken.delete(HTTP);
   }
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
+  let onCompiledLibrary: ProgramFiles["onCompiledLibrary"];
   if (uses.size > 0) {
     const ofProcess = uses.get(PROCESS);
     if (ofProcess !== undefined && ofProcess !== "all" && (ofProcess.has("stdout") || ofProcess.has("stderr")))
@@ -260,8 +275,9 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
       for (const file of Object.keys(program.files))
         if (/\bset(Immediate|Interval|Timeout)\b/.test(program.files[file]!)) append(file, "import", LIBRARY_FILE);
     const setUp = ownProcess?.setUp(library, "load") ?? "";
+    if (isOnLibrary) onCompiledLibrary = { setsUpProcess: setUp !== "" };
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;
   }
   const onGlobalObject = GLOBALS.filter(({ id }) => taken.get(id)?.ofGlobalObject).map(({ name }) => name);
-  return { files, resolutions, onGlobalObject };
+  return { files, resolutions, onGlobalObject, onCompiledLibrary };
 }

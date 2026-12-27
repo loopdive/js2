@@ -63,6 +63,11 @@ export interface NodeImportOptions {
    * module stands where the program takes more.
    */
   readonly provided?: (specifier: string) => ProvidedModule | undefined;
+  /**
+   * (#10012) Whether a compiled library with all modules is there for the command. Asked where it takes more than its
+   * environment has: then it takes all of them from there.
+   */
+  readonly hasCompiledLibrary?: () => boolean;
 }
 
 /** Whether a program has the globals of Node that no other environment has. */

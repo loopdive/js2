@@ -11,20 +11,21 @@ import { dirname, join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { shippedLibraryFile } from "../src/cli-library-store.js";
 import { CONSOLE_IMAGE, WEB_IMAGE } from "../src/compiler/library-image.js";
-import { NODE_LIBRARY } from "../src/compiler/node-image.js";
-import { nodeImageText } from "../src/compiler/node-image-text.js";
-import { compileForStore } from "../src/ir-option/compiled-library-store.js";
+import { NODE_COMMAND_LIBRARY, NODE_LIBRARY } from "../src/compiler/node-image.js";
+import { nodeCommandImageText, nodeImageText } from "../src/compiler/node-image-text.js";
+import { compileForStore, compileForCommands } from "../src/ir-option/compiled-library-store.js";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 
 const DIST = join(import.meta.dirname, "../dist");
 
 setPreparedValidation(false);
-for (const [name, question, text] of [
-  ["console", CONSOLE_IMAGE.text, CONSOLE_IMAGE.text],
-  ["web", WEB_IMAGE.text, WEB_IMAGE.text],
-  ["node", NODE_LIBRARY, nodeImageText()],
+for (const [name, question, text, compile] of [
+  ["console", CONSOLE_IMAGE.text, CONSOLE_IMAGE.text, compileForStore],
+  ["web", WEB_IMAGE.text, WEB_IMAGE.text, compileForStore],
+  ["node", NODE_LIBRARY, nodeImageText(), compileForStore],
+  ["node-command", NODE_COMMAND_LIBRARY, nodeCommandImageText(), compileForCommands],
 ] as const) {
-  const compiled = await compileForStore(text);
+  const compiled = await compile(text);
   const shipped = brotliCompressSync(compiled, { params: { [constants.BROTLI_PARAM_LGWIN]: 24 } });
   const file = join(DIST, shippedLibraryFile(question));
   mkdirSync(dirname(file), { recursive: true });

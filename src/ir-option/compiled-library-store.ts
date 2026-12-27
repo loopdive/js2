@@ -32,6 +32,9 @@ function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined 
 /** A library for programs that may ask their host for the time (#9595). */
 export const compileForStore = (text: string): Promise<Uint8Array> => compileRealmLibrary(text, { hostServices: true });
 
+/** (#10012) A library for WASI commands. */
+export const compileForCommands = (text: string): Promise<Uint8Array> => compileRealmLibrary(text, { target: "wasi" });
+
 export const hasLibraryStore = (): boolean => store !== undefined;
 
 /** The library that the store has for `question`. */

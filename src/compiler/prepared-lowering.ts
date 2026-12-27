@@ -27,7 +27,7 @@ import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
-import { type CompiledLibrary, emitOnLibrary, putOnLibrary } from "./program-library.js";
+import { type CompiledLibrary, hostFor, emitOnLibrary, putOnLibrary } from "./program-library.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
 
@@ -131,7 +131,7 @@ export function lowerPreparedProgram(
   if (library) {
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
     if (backend === "linear") return { module: finish(program), started: false };
-    const placed = putOnLibrary(finish(program), library, options.hostServices === true);
+    const placed = putOnLibrary(finish(program), library, hostFor(environment, options));
     return { module: placed.module, started: false, emitOnLibrary: () => emitOnLibrary(placed) };
   }
   // What a caller asked to be told about property reads comes from those passes too.

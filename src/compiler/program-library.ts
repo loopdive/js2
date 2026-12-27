@@ -14,9 +14,11 @@ import { shareLocals } from "../wasm/physical/shared-locals.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embedder/host-services.js";
+import { COMMAND_SLOTS, onCommandSlots, withCommandSlots } from "../runtime/platform/wasi/command-module.js";
 import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
 import { LibraryBodies } from "./library-bodies.js";
+import type { CompileEnvironment } from "../target-profile.js";
 import { widenNonDefaultableTypes } from "./output.js";
 
 export interface CompiledLibrary {
@@ -31,9 +33,14 @@ export interface CompiledLibrary {
    * ask no host.
    */
   readonly slots?: number;
+  /** (#10012) Whether it is for WASI commands. Its programs ask the system by all the slots of such a library. */
+  readonly isForCommands?: boolean;
   /** How many of them at most a program asks, where the one who supplies the library knows. */
   readonly neededSlots?: number;
-  /** Whether a program holds only the functions it can reach: neither it nor the library picks a built-in by a value. */
+  /**
+   * Whether a program holds only the functions it can reach: neither it nor the library picks a built-in by a value. The
+   * links do not tell what the functions of a library for commands reach that ask the system.
+   */
   readonly onlyReached?: boolean;
   /** The names it defines on the global object, where the one who supplies it knows them. */
   readonly globals?: readonly string[];
@@ -41,46 +48,69 @@ export interface CompiledLibrary {
 
 const SECTION_NAME = "js2.library";
 /** Changes with the meaning of the section. */
-const FORMAT = 5;
+const FORMAT = 6;
+
+/** Whom its programs may ask: whoever embeds them for the time, or the system of a WASI command. */
+type LibraryHost = "none" | "embedder" | "system";
+
+export const hostFor = (environment: CompileEnvironment, { hostServices }: { hostServices?: boolean }): LibraryHost =>
+  environment === "wasi" ? "system" : hostServices ? "embedder" : "none";
 
 interface LibraryUses {
-  /** Its programs may ask their host for the time, which they cannot on any other library. */
-  readonly asksHost: boolean;
+  readonly host: LibraryHost;
   /** Its programs can be for linear memory too. They ask no host. */
   readonly besideLinear: boolean;
 }
 
 export function presentLibrary(
   { prefix, module }: Extract<IrLibraryDriverResult, { kind: "library" }>,
-  { asksHost, besideLinear }: LibraryUses,
+  { host, besideLinear }: LibraryUses,
 ): CompiledLibrary {
-  if (asksHost && besideLinear) throw new Error("a library for linear memory cannot ask its host for the time");
+  if (host !== "none" && besideLinear) throw new Error("a library for linear memory cannot ask its host");
   const output = releaseOwnedFunctions(module);
   widenNonDefaultableTypes(output);
   const program = shareLocals(neutralProgram(output));
   const finished = gcProgram(program);
   const links = linksOf(prefix, finished);
-  if (!asksHost)
+  if (host === "none")
     return {
       prefix,
       module: emitBinary(finished),
       links,
       bodies: besideLinear ? LibraryBodies.of(program) : undefined,
     };
-  const { module: slotted, slots } = withHostSlots(finished, new Set(links.functions.flat()));
-  return { prefix: withEntriesOf(slotted, prefix), module: emitBinary(slotted), links, slots };
+  const isForCommands = host === "system";
+  const { module: slotted, slots } = isForCommands
+    ? { module: withCommandSlots(finished), slots: COMMAND_SLOTS }
+    : withHostSlots(finished, new Set(links.functions.flat()));
+  const first = slotsBefore({ slots, isForCommands });
+  return { prefix: withEntriesOf(slotted, first, prefix), module: emitBinary(slotted), links, slots, isForCommands };
 }
+
+/** How many functions of the library's module are slots. */
+const slotsBefore = ({ slots, isForCommands }: Pick<CompiledLibrary, "slots" | "isForCommands">): number => {
+  if (slots === undefined) return 0;
+  return isForCommands ? COMMAND_SLOTS : HOST_SLOTS;
+};
 
 const countOf = ({ resources }: PhysicalModulePrefix, kind: PrefixResource["kind"]): number =>
   resources.filter((resource) => resource.kind === kind).length;
 
-/** `prefix` with the types and globals that `module` got behind its own. */
-function withEntriesOf({ types, globals }: WasmModule, prefix: PhysicalModulePrefix): PhysicalModulePrefix {
-  const added = globals
-    .slice(countOf(prefix, "global"))
-    .map(
-      ({ name, type, mutable }): PrefixResource => ({ key: `host-slots:${name}`, kind: "global", name, type, mutable }),
-    );
+/** `prefix` with the types, functions and globals that `module` got behind its own and its `first` functions. */
+function withEntriesOf(
+  { types, functions, globals }: WasmModule,
+  first: number,
+  prefix: PhysicalModulePrefix,
+): PhysicalModulePrefix {
+  const key = (name: string) => `host-slots:${name}`;
+  const added = [
+    ...functions
+      .slice(first + countOf(prefix, "function"))
+      .map(({ name, typeIdx }): PrefixResource => ({ key: key(name), kind: "function", name, typeIdx })),
+    ...globals
+      .slice(countOf(prefix, "global"))
+      .map(({ name, type, mutable }): PrefixResource => ({ key: key(name), kind: "global", name, type, mutable })),
+  ];
   return {
     ...prefix,
     types: [...prefix.types, ...structuredClone(types.slice(prefix.types.length))],
@@ -96,26 +126,29 @@ export interface ProgramOnLibrary {
 }
 
 /**
- * `program` on `library`, with the imports by which that asks the host. Both wait for a timer in the same way, so both or
- * none may ask (`asksHost`).
+ * `program` on `library`, with the imports by which that asks the host. Both wait for a timer in the same way, so both
+ * have the same one.
  */
-export function putOnLibrary(program: WasmModule, library: CompiledLibrary, asksHost: boolean): ProgramOnLibrary {
+export function putOnLibrary(program: WasmModule, library: CompiledLibrary, host: LibraryHost): ProgramOnLibrary {
   const { links, onlyReached, slots, neededSlots = HOST_SLOTS } = library;
-  if (asksHost !== (slots !== undefined))
-    throw new Error(
-      asksHost
-        ? "the program may ask its host for the time, and the compiled library cannot"
-        : "the compiled library may ask its host for the time, and the program has none",
-    );
+  const libraryHost = hostOf(library);
+  if (host !== libraryHost)
+    throw new Error(`the program asks ${ASKED[host]}, and the compiled library ${ASKED[libraryHost]}`);
   const reached = onlyReached ? reachedFunctions(program, links) : undefined;
-  const module = slots === undefined ? program : onHostSlots(program, Math.min(slots, neededSlots));
+  if (slots === undefined) return { module: program, library, reached };
+  const module = host === "system" ? onCommandSlots(program) : onHostSlots(program, Math.min(slots, neededSlots));
   return { module, library, reached };
 }
 
+const ASKED = { embedder: "its embedder for the time", system: "the system", none: "no host" } as const;
+
+const hostOf = ({ slots, isForCommands }: CompiledLibrary): LibraryHost =>
+  slots === undefined ? "none" : isForCommands ? "system" : "embedder";
+
 /** The module of a program on `library`: the library's entries, and after them the program's. */
 export function emitOnLibrary({ module: program, library, reached }: ProgramOnLibrary): Uint8Array {
-  const { prefix, module, slots } = library;
-  const first = slots === undefined ? 0 : HOST_SLOTS;
+  const { prefix, module } = library;
+  const first = slotsBefore(library);
   const imported = program.imports.length;
   const end = first + countOf(prefix, "function");
   const kept = reached && new Set([...Array(first).keys(), ...[...reached].map((position) => first + position)]);
@@ -143,8 +176,8 @@ const HEAD = /^(\d+) ([0-9a-f]+)\n/;
 
 const digestOf = (module: Uint8Array, text: string): string => bytesDigest(module) + fnv1a64(text);
 
-export function encodeLibrary({ prefix, module, links, slots, bodies }: CompiledLibrary): Uint8Array {
-  const text = [JSON.stringify({ prefix, links, slots }), ...(bodies ? [bodies.text] : [])].join("\n");
+export function encodeLibrary({ prefix, module, links, slots, isForCommands, bodies }: CompiledLibrary): Uint8Array {
+  const text = [JSON.stringify({ prefix, links, slots, isForCommands }), ...(bodies ? [bodies.text] : [])].join("\n");
   const record = `${FORMAT} ${digestOf(module, text)}\n${text}`;
   return withCustomSection(module, SECTION_NAME, new TextEncoder().encode(record));
 }
@@ -162,7 +195,7 @@ export function decodeLibrary(stored: Uint8Array): CompiledLibrary {
   if (digest !== digestOf(module, text)) throw new Error("the compiled library is damaged");
   const [prefix, bodies] = text.split("\n");
   return {
-    ...(JSON.parse(prefix!) as Pick<CompiledLibrary, "prefix" | "links" | "slots">),
+    ...(JSON.parse(prefix!) as Pick<CompiledLibrary, "prefix" | "links" | "slots" | "isForCommands">),
     module,
     bodies: bodies === undefined ? undefined : new LibraryBodies(bodies),
   };
