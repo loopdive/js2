@@ -57,6 +57,24 @@ describe("#10131 — the context of decorators", { timeout: 240_000 }, () => {
       var { whoami, other } = new B(), { last } = new E(), { f } = nested();
       var out = [whoami(), other(), last(), f(), Object.keys(new B()), log].join();`));
 
+  it("gives the static private elements to the class that a decorator answers", () =>
+    agrees(`${LOG}
+      var made, contexts = [];
+      function keep(value, context) { contexts.push(context.access); }
+      function replace(value) { return (made = class extends value {}); }
+      @replace class C {
+        @keep static accessor #a = 4;
+        @keep static #m() { return "m"; }
+        static #f = 5;
+        static { log.push(this === made, #a in this, this.#a, this.#m(), this.#f); }
+        static read(object) { return [object.#a, object.#m(), object.#f]; }
+        static has(object) { return [#a in object, #m in object, #f in object]; }
+        static above() { return super.toString === Function.prototype.toString; }
+      }
+      var original = Object.getPrototypeOf(C);
+      var out = [log, C.read(C), C.has(C), C.has(original), error(() => C.read(original)), C.above(),
+        contexts.map(({ has }) => [has(C), has(original)]), contexts.some(({ get }) => get(C) === 4)].join();`));
+
   it("registers a class once it is complete", () =>
     agrees(`${LOG}
       var registry = new Map();

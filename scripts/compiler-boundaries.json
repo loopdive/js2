@@ -7801,6 +7801,14 @@
       "nextBoundary": "Checker-and-source answer what the NaN in a number may be (#8993); moves with source-number-vectors.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/value-tests.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Tests of dynamic values written with the IR builder (#10131); moves with the lowerings that ask them."
+    },
+    {
       "path": "src/ir/dynamic/vector-index-proof.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

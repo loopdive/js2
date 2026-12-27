@@ -19,6 +19,8 @@ import { decoratorsOf, isDecorated, isStaticElement, type ClassPlacement } from 
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { coerceIrValueToExternref } from "../dynamic/value-coercion.js";
+import { isFunction, isUndefined, not } from "../dynamic/value-tests.js";
 import type { BuiltInFunctionHost } from "../functions/built-in-function.js";
 import {
   callFunctionObject,
@@ -28,7 +30,6 @@ import {
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { boxedString } from "../objects/boxed-constants.js";
-import { emitExternal } from "../objects/define-data-property.js";
 import { createLiteralObject } from "../objects/literal-descriptors.js";
 import { recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { superReference, type SuperReferenceHost } from "../objects/super-references.js";
@@ -36,14 +37,7 @@ import { IS_OBJECT_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-cal
 import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
 import { isAccessorStorage } from "./auto-accessor-text.js";
 import { decoratorContext, defineProperty, type Decorated } from "./decorator-context.js";
-import {
-  emitDecorationState,
-  emitInitializerList,
-  finishDecoration,
-  isFunction,
-  isUndefined,
-  not,
-} from "./extra-initializers.js";
+import { emitDecorationState, emitInitializerList, finishDecoration } from "./extra-initializers.js";
 import { privateReference, type PrivateReferenceHost } from "./private-elements.js";
 
 /** What a decorator's expression evaluated to: its function, and the `this` of its call. */
@@ -87,12 +81,9 @@ export function defineInDecorationOrder(definitions: readonly ElementDefinition[
   for (const { define } of [...definitions].sort((left, right) => order(left) - order(right))) define();
 }
 
-/** Where decorators are called. */
-type DecorationHost = BuiltInFunctionHost;
-
 /** `value`, or the function that the last of `decorators` to answer one put in its place. */
 export function decorateValue(
-  cx: DecorationHost,
+  cx: BuiltInFunctionHost,
   decorators: readonly EvaluatedDecorator[],
   value: IrValueId,
   decorated: Decorated,
@@ -105,7 +96,7 @@ export function decorateValue(
 
 /** Calls the `decorators` of `field` and keeps what each answers in the class's record. */
 export function decorateField(
-  cx: DecorationHost,
+  cx: BuiltInFunctionHost,
   decorators: readonly EvaluatedDecorator[],
   field: ts.PropertyDeclaration,
   decorated: Decorated,
@@ -128,7 +119,7 @@ export interface AccessorPair {
  * and may answer one with others, and with an `init` for the initial value, which the class's record keeps.
  */
 export function decorateAccessor(
-  cx: DecorationHost,
+  cx: BuiltInFunctionHost,
   decorators: readonly EvaluatedDecorator[],
   storage: ts.PropertyDeclaration,
   pair: AccessorPair,
@@ -140,25 +131,22 @@ export function decorateAccessor(
     defineProperty(b, value, "get", current.get);
     defineProperty(b, value, "set", current.set);
     const answer = callDecorator(cx, decorator, value, decorated);
-    const isAbsent = isUndefined(b, answer);
-    const isObject = b.emitCall(irRuntimeFuncRef(IS_OBJECT_HELPER), [answer], irBool())!;
-    const refused = b.emitIfElseValue(
-      isAbsent,
-      () => isObject,
-      () => not(b, isObject),
-      irBool(),
-    );
-    emitThrowTypeErrorIf(b, refused, "A decorator of an accessor must return an object or undefined", REALM_TYPE_ERROR);
-    const member = (name: string) => {
-      const read = () => b.emitDynMemberGet(answer, boxedString(b, name));
-      const found = b.emitIfElseValue(isAbsent, () => b.emitDynUndefined(), read, irDynamic());
-      return requireFunction(b, found, `The \`${name}\` of a decorated accessor must be a function or undefined`);
-    };
-    const [get, set, init] = ["get", "set", "init"].map(member);
+    requireUndefinedOr(b, isObject, answer, "A decorator of an accessor must return an object or undefined");
+    const [get, set, init] = ["get", "set", "init"].map((name) => {
+      const member = whereDefined(b, answer, () => b.emitDynMemberGet(answer, boxedString(b, name)));
+      return requireUndefinedOr(b, isFunction, member, `The \`${name}\` of a decorated accessor must be a function`);
+    });
     setRecordSlot(b, decorated.element!.record, initializerSlot(storage, index), init!);
     return { get: orElse(b, get!, current.get), set: orElse(b, set!, current.set) };
   }, pair);
 }
+
+const isObject = (b: IrFunctionBuilder, value: IrValueId): IrValueId =>
+  b.emitCall(irRuntimeFuncRef(IS_OBJECT_HELPER), [value], irBool())!;
+
+/** What `read` gives where `value` is not `undefined`, else `undefined`. */
+const whereDefined = (b: IrFunctionBuilder, value: IrValueId, read: () => IrValueId): IrValueId =>
+  b.emitIfElseValue(isUndefined(b, value), () => b.emitDynUndefined(), read, irDynamic());
 
 /** `value`, or `other` where it is `undefined`. */
 const orElse = (b: IrFunctionBuilder, value: IrValueId, other: IrValueId): IrValueId =>
@@ -214,14 +202,14 @@ export const initializerList = (
 
 /** The answer of a decorator on `value`; its context's `addInitializer` ends with the call. */
 function callDecorator(
-  cx: DecorationHost,
+  cx: BuiltInFunctionHost,
   { callee, thisValue }: EvaluatedDecorator,
   value: IrValueId,
   decorated: Decorated,
 ): IrValueId {
   const { builder: b } = cx;
   const state = emitDecorationState(b, decorated.initializers);
-  const operands = [emitExternal(b, value), decoratorContext(cx, decorated, state)];
+  const operands = [coerceIrValueToExternref(b, value), decoratorContext(cx, decorated, state)];
   const answer = callFunctionObject(b, callee, thisValue, operands);
   finishDecoration(b, state);
   return answer;
@@ -229,23 +217,29 @@ function callDecorator(
 
 /** The function a decorator answers, or `undefined`; a TypeError for anything else. */
 const functionAnswer = (
-  cx: DecorationHost,
+  cx: BuiltInFunctionHost,
   decorator: EvaluatedDecorator,
   value: IrValueId,
   decorated: Decorated,
 ): IrValueId =>
-  requireFunction(
+  requireUndefinedOr(
     cx.builder,
+    isFunction,
     callDecorator(cx, decorator, value, decorated),
     "A decorator must return a function or undefined",
   );
 
-/** `value`, a TypeError with `message` where it is neither a function nor `undefined`. */
-function requireFunction(b: IrFunctionBuilder, value: IrValueId, message: string): IrValueId {
+/** `value`, a TypeError with `message` where it is not `undefined` and fails the `test`. */
+function requireUndefinedOr(
+  b: IrFunctionBuilder,
+  test: typeof isFunction,
+  value: IrValueId,
+  message: string,
+): IrValueId {
   const isAccepted = b.emitIfElseValue(
     isUndefined(b, value),
     () => b.emitConst({ kind: "bool", value: true }, irBool()),
-    () => isFunction(b, value),
+    () => test(b, value),
     irBool(),
   );
   emitThrowTypeErrorIf(b, not(b, isAccepted), message, REALM_TYPE_ERROR);

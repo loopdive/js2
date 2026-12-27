@@ -3,7 +3,8 @@
  * (#8356) A class's record: what one evaluation of a class keeps for the code of its members, in a realm record
  * (`realm-record.ts`). That is the key of each field whose key the definition evaluates (`class-initializers.ts`), and
  * (#8385) its private methods, (#8901) the home objects of its members that use `super`, and what its elements' decorators
- * (#9161) answered for its fields and (#10131) added as initializers; it is also the identity under which an object lists private elements (`private-elements.ts`).
+ * (#9161) answered for its fields and (#10131) added as initializers; it is also the identity under which an object lists
+ * private elements (`private-elements.ts`).
  *
  * `emitClassValue` makes it. The class's function object holds it for the initializer units; the function object of a
  * member whose unit reads it holds it too, and passes it as a leading parameter (`leadingClassRecord`). In the unit it
@@ -81,12 +82,28 @@ export const keepPrototypeOfRecord = (b: IrFunctionBuilder, record: IrValueId, p
 export const classHome = (b: IrFunctionBuilder, record: IrValueId, placement: ClassPlacement): IrValueId =>
   recordSlot(b, record, HOME_SLOTS[placement]);
 
+/** (#10131) The record slot of the value that the decorators of a class leave, apart from the home object of its elements. */
+const DECORATED_CLASS_SLOT = "decorated class";
+
+/** Keeps the `answer` of the decorators of `node`, which gets its static private elements. */
+export function keepDecoratedClass(
+  b: IrFunctionBuilder,
+  node: ts.ClassLikeDeclaration,
+  record: IrValueId,
+  answer: IrValueId,
+): void {
+  if (isDecorated(node) && privateElements(node).some(isStaticElement))
+    setRecordSlot(b, record, DECORATED_CLASS_SLOT, answer);
+}
+
 /**
- * The identity under which an object has the private elements of `placement`: the record for those of an instance, the
- * class for the static ones, which it alone has.
+ * The identity under which an object has the private `element`: the record for one of an instance, for a static one the
+ * class, which alone has it.
  */
-export const privateElementsKey = (b: IrFunctionBuilder, record: IrValueId, placement: ClassPlacement): IrValueId =>
-  placement === "static" ? classHome(b, record, placement) : record;
+export function privateElementsKey(b: IrFunctionBuilder, record: IrValueId, element: ts.ClassElement): IrValueId {
+  if (!isStaticElement(element)) return record;
+  return isDecorated(element.parent) ? recordSlot(b, record, DECORATED_CLASS_SLOT) : classHome(b, record, "static");
+}
 
 /** The part of a member unit's contract {@link takesClassRecord} decides. */
 export const classRecordContract = (fn: ts.Node, lane: boolean): { readonly leadingClassRecord?: true } =>

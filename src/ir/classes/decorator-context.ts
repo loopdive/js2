@@ -9,10 +9,12 @@ import { ts } from "../../ts-api.js";
 import { when } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { coerceIrValueToExternref } from "../dynamic/value-coercion.js";
+import { isUndefined, not } from "../dynamic/value-tests.js";
 import { emitBuiltInFunction, type BuiltInFunctionHost } from "../functions/built-in-function.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { boxedBoolean, boxedString } from "../objects/boxed-constants.js";
-import { emitDefineDataProperty, emitExternal } from "../objects/define-data-property.js";
+import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { createLiteralObject } from "../objects/literal-descriptors.js";
 import { emitPreparedHasProperty } from "../objects/native-in.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
@@ -20,7 +22,7 @@ import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import { lowerRealmIntrinsicRead } from "../realm/realm-intrinsics.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { classRecordName } from "./class-record.js";
-import { emitAddInitializer, isUndefined, not } from "./extra-initializers.js";
+import { emitAddInitializer } from "./extra-initializers.js";
 import { privateMember, privateNameIn } from "./private-elements.js";
 
 /** What is decorated, as the contexts of its decorators say it. */
@@ -44,7 +46,7 @@ export const defineProperty = (b: IrFunctionBuilder, object: IrValueId, key: str
     b,
     object,
     b.emitCoerceToExternref(b.emitStringConst(key)),
-    emitExternal(b, value),
+    coerceIrValueToExternref(b, value),
     FULL_DATA_DESCRIPTOR,
   );
 
@@ -159,7 +161,7 @@ export function defineMetadata(b: IrFunctionBuilder, metadata: IrValueId, classV
     defineProperty(b, attributes, "value", metadata);
     for (const flag of ["writable", "enumerable", "configurable"])
       defineProperty(b, attributes, flag, boxedBoolean(b, true));
-    const operands = [classValue, metadataKey(b), attributes].map((each) => emitExternal(b, each));
+    const operands = [classValue, metadataKey(b), attributes].map((each) => coerceIrValueToExternref(b, each));
     b.emitCall(irRuntimeFuncRef(objectStaticHelper("defineProperty")), operands, irDynamic());
   };
   when(b, not(b, isUndefined(b, metadata)), define);

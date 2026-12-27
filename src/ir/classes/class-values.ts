@@ -54,6 +54,7 @@ import {
   classRecordName,
   holdsClassRecord,
   keepClassOfRecord,
+  keepDecoratedClass,
   keepPrototypeOfRecord,
   readsHome,
   takesClassRecord,
@@ -312,6 +313,7 @@ function defineClass(
           metadata: metadata!,
           initializers: added,
         });
+  if (record !== undefined) keepDecoratedClass(b, node, record, answer);
   if (metadata !== undefined) defineMetadata(b, metadata, answer);
   initializeBinding?.(answer);
   const initializer = own.callable.initializers?.static ?? initializerClosure(cx, { node, placement: "static" });

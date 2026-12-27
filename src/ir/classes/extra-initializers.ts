@@ -7,27 +7,15 @@
  */
 import { whileLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { isFunction, isUndefined, not } from "../dynamic/value-tests.js";
 import { emitBuiltInFunction, type BuiltInFunctionHost } from "../functions/built-in-function.js";
 import { callFunctionObject } from "../functions/function-object-lowering.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
-import { irBool } from "../numeric/boolean-brand.js";
-import { boxedBoolean, boxedString } from "../objects/boxed-constants.js";
+import { boxedBoolean } from "../objects/boxed-constants.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-
-export const isUndefined = (b: IrFunctionBuilder, value: IrValueId): IrValueId =>
-  b.emitTagTest(value, JS_TAG_IDS.Undefined);
-
-export const not = (b: IrFunctionBuilder, condition: IrValueId): IrValueId =>
-  b.emitUnary("i32.eqz", condition, irBool());
-
-export const isFunction = (b: IrFunctionBuilder, value: IrValueId): IrValueId =>
-  b.emitDynEq(b.emitBox(b.emitDynTypeof(value), irDynamic(JS_TAG_IDS.String)), boxedString(b, "function"), {
-    loose: false,
-    negate: false,
-  });
 
 /** An empty list. */
 export const emitInitializerList = emitRecord;

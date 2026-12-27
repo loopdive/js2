@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
-import { asVal, irVal, type IrValueId } from "../nodes.js";
-
-/** `value` as an operand of the realm, which some values are already. */
-export const emitExternal = (builder: IrFunctionBuilder, value: IrValueId): IrValueId =>
-  asVal(builder.typeOf(value))?.kind === "externref" ? value : builder.emitCoerceToExternref(value);
+import { irVal, type IrValueId } from "../nodes.js";
 
 const defineWith =
   (contract: "js.object.define-data" | "js.object.define-element-data") =>

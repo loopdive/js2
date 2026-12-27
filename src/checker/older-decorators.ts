@@ -27,14 +27,18 @@ function olderArgument({ expression }: ts.Decorator, checker: ts.TypeChecker): s
     .getTypeAtLocation(expression)
     .getCallSignatures()
     .map(({ parameters: [, second, third] }) => {
-      if (second && isKey(checker.getTypeOfSymbol(second)))
+      if (second && isKey(checker.getTypeOfSymbol(second), checker))
         return "takes the name of a property as its second argument";
       return third && isRequired(third) ? "takes a third argument" : undefined;
     });
   return others.every(Boolean) ? reason : undefined;
 }
 
-const isKey = (type: ts.Type): boolean => (type.isUnion() ? type.types.every(isKey) : (type.flags & KEY_TYPE) !== 0);
+/** Whether every value of `type` but `undefined` is a property key; a type parameter and `keyof T` say it by their bound. */
+function isKey(type: ts.Type, checker: ts.TypeChecker): boolean {
+  const bound = checker.getNonNullableType(checker.getBaseConstraintOfType(type) ?? type);
+  return bound.isUnion() ? bound.types.every((each) => isKey(each, checker)) : (bound.flags & KEY_TYPE) !== 0;
+}
 
 const isRequired = ({ valueDeclaration }: ts.Symbol): boolean =>
   valueDeclaration !== undefined &&

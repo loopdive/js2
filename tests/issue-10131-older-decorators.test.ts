@@ -21,6 +21,8 @@ const OLDER: readonly (readonly [string, string, string])[] = [
     "3: `@d(1)` is written",
   ],
   ["one of the library's type", "declare const d: MethodDecorator;\nclass C { @d m() {} }", "2: `@d` is written"],
+  ["an optional name", "function d(target: any, key?: string) {}\nclass C { @d m() {} }", "2: `@d` is written"],
+  ["a key of the class", "function d<T>(target: T, key: keyof T) {}\nclass C { @d m() {} }", "2: `@d` is written"],
   ["a third argument", "function d(a: any, b: any, c: any) {}\nclass C { @d m() {} }", "it takes a third argument"],
   ["a decorator of a parameter", "function d(...a: any[]) {}\nclass C { m(@d x: any) {} }", "it decorates a parameter"],
 ];
