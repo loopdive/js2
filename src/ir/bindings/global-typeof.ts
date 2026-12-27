@@ -5,7 +5,7 @@
  * known when the program is compiled, spelled by its bare name or (#8754) as a member of the global object; and the tag
  * that the type of a lowered operand settles.
  */
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { realmIntrinsicTypeof } from "../functions/function-object-lowering.js";
 import type { IrType } from "../nodes.js";

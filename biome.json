@@ -9,6 +9,7 @@
       "**/node_modules/**",
       "**/dist/**",
       "**/vendor/**",
+      "src/frontend/typescript-syntax/**",
       "test262/**",
       "tests/fixtures/closed-issue-repros/**",
       "tests/dogfood/.acorn/**",
