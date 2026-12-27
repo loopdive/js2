@@ -60,20 +60,15 @@ import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
 import { NUMBER_OPERATORS } from "../core/number-operators.js";
-import { memoryOperandMismatches } from "./verify-memory.js";
+import { DESCRIBED_KINDS, isDescribed, type DescribedKind } from "../core/instruction-fields.js";
+import { checkDescribed, slotProblems } from "./operation-verification.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
-import {
-  IR_COUNTED_STRING_REPEAT_I32_MAX,
-  IR_STRING_REPEAT_COUNTED_NATIVE_FN,
-  IR_STRING_REPEAT_FN,
-  irCountedStringRepeatFitsNativeKernel,
-} from "../core/string-runtime.js";
 import { parseIrCountedStringAppendSiteId } from "../../shared/contracts/ir-counted-string-site-id.js";
 // #4418 — shared, cached dominance analysis (formerly a private set-based
 // computation in this file, #1850).
 import { crossCheckDominance, dominanceOf, type DominanceInfo } from "../analysis/dominance.js";
 import { describeKind, valKindOf } from "./value-kinds.js";
-import { sequenceAsStruct, vectorProblems } from "./vector-verification.js";
+import { sequenceAsStruct } from "./vector-verification.js";
 
 /**
  * #1850 — map every SSA value (instruction result or block arg) to the id of
@@ -1629,7 +1624,8 @@ const bindingKey = irBindingKey;
 
 /**
  * Per-kind type-rule coverage status (#4523). `"checked"` means `checkInstr`
- * below has a `case` arm implementing a real type rule for that kind; a
+ * below has a `case` arm implementing a real type rule for that kind, or that
+ * its row does (`operation-verification.ts`, #10053); a
  * `{ skip }` entry records WHY the kind has no rule *in `checkInstr`*, using
  * one of five categories (see `TYPE_RULE_CATEGORIES`).
  *
@@ -1686,34 +1682,13 @@ export function typeRuleCategoryOf(status: TypeRuleStatus): TypeRuleCategory | n
 }
 
 export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
-  // --- checked here (33 — 16 from #4523, +16 from #4603, + repeat) --------
+  ...(Object.fromEntries(DESCRIBED_KINDS.map((kind) => [kind, "checked"])) as Record<DescribedKind, "checked">),
+  // --- checked here --------------------------------------------------------
   binary: "checked",
   intrinsic: "checked",
   "slot.read": "checked",
   "slot.write": "checked",
-  "string.char_at": "checked",
-  "string.char_code_at": "checked",
-  "string.concat": "checked",
-  "string.repeat": "checked",
-  "string.const": "checked",
-  "string.eq": "checked",
-  "string.len": "checked",
   unary: "checked",
-  "vec.get": "checked",
-  "vec.len": "checked",
-  "vec.new_fixed": "checked",
-  "vec.set": "checked",
-  "vec.set_length": "checked",
-  "buffer.value": "checked",
-  "buffer.get": "checked",
-  "buffer.set": "checked",
-  "buffer.fill": "checked",
-  "buffer.copy": "checked",
-  "buffer.matches": "checked",
-  "memory.load": "checked",
-  "memory.store": "checked",
-  "memory.bulk": "checked",
-  "memory.grow": "checked",
 
   // --- checked-elsewhere (13) --------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
@@ -1850,9 +1825,7 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "coerce.to_externref": "checked",
   "coerce.from_externref": "checked",
   "iter.done": "checked",
-  "forof.vec": "checked",
   "forof.iter": "checked",
-  "forof.string": "checked",
   // (#4603) NOT a rule-worth-adding gap — a MISCLASSIFICATION in #4523's
   // triage. `verifyIrFunction` has walked every `early.return` since #2856
   // and applied exactly the rule the old skip reason described (arity vs
@@ -1935,7 +1908,7 @@ type RoadmapCarrierInstr = Extract<
 type RoadmapAggregateInstr = Extract<
   IrInstr,
   {
-    kind: "object.new" | "closure.new" | "class.new" | "class.super_init" | "forof.vec" | "forof.iter" | "forof.string";
+    kind: "object.new" | "closure.new" | "class.new" | "class.super_init" | "forof.iter";
   }
 >;
 
@@ -1972,9 +1945,7 @@ function checkRoadmapRule(instr: IrInstr, blockId: number, ctx: RoadmapRuleCtx):
     case "closure.new":
     case "class.new":
     case "class.super_init":
-    case "forof.vec":
     case "forof.iter":
-    case "forof.string":
       checkRoadmapAggregateRule(instr, blockId, ctx);
       return true;
     case "call":
@@ -2234,7 +2205,8 @@ function checkRoadmapAggregateRule(instr: RoadmapAggregateInstr, blockId: number
       return;
     }
     default:
-      checkForOfSlots(instr, blockId, ctx);
+      for (const problem of slotProblems(instr, ["iterSlot", "resultSlot", "elementSlot"], ctx.numSlots))
+        roadmapError(ctx, blockId, problem);
   }
 }
 
@@ -2257,55 +2229,6 @@ function checkDeclaredCarrier(
   const got = valKindOf(ctx.typeOf, value);
   if (want !== null && got !== null && got !== want) {
     roadmapError(ctx, blockId, `${label} must be ${want}, got ${got}${suffix}`);
-  }
-}
-
-/**
- * #4603 — every `forof.*` pre-allocates its loop state in `func.slots`, and the
- * lowerer emits a bare `local.get`/`local.set` per index, so an out-of-range
- * index is invalid Wasm exactly like a bad `slot.read`.
- */
-function checkForOfSlots(
-  instr: Extract<IrInstr, { kind: "forof.vec" | "forof.iter" | "forof.string" }>,
-  blockId: number,
-  ctx: RoadmapRuleCtx,
-): void {
-  const slots: readonly (readonly [string, number])[] =
-    instr.kind === "forof.vec"
-      ? [
-          ["counterSlot", instr.counterSlot],
-          ["lengthSlot", instr.lengthSlot],
-          ["vecSlot", instr.vecSlot],
-          ["dataSlot", instr.dataSlot],
-          ["elementSlot", instr.elementSlot],
-        ]
-      : instr.kind === "forof.string"
-        ? [
-            ["counterSlot", instr.counterSlot],
-            ["lengthSlot", instr.lengthSlot],
-            ["strSlot", instr.strSlot],
-            ["elementSlot", instr.elementSlot],
-          ]
-        : [
-            ["iterSlot", instr.iterSlot],
-            ["resultSlot", instr.resultSlot],
-            ["elementSlot", instr.elementSlot],
-          ];
-  for (const [label, idx] of slots) {
-    if (!Number.isSafeInteger(idx) || idx < 0 || idx >= ctx.numSlots) {
-      roadmapError(ctx, blockId, `${instr.kind} ${label} ${idx} out of bounds (function has ${ctx.numSlots} slots)`);
-    }
-  }
-  if (instr.kind !== "forof.vec") return;
-  // The element carrier is read straight out of the vec's backing array, so a
-  // divergent `elementType` mis-types every body use.
-  const vecType = ctx.typeOf.get(instr.vec);
-  if (vecType?.kind === "vec" && !irTypeEquals(instr.elementType, vecType.elementType)) {
-    roadmapError(
-      ctx,
-      blockId,
-      `forof.vec elementType ${describeKind(instr.elementType)} does not match the vec's element type ${describeKind(vecType.elementType)}`,
-    );
   }
 }
 
@@ -2447,71 +2370,6 @@ function verifyCountedStringAppendProvenance(func: IrFunction, errors: IrVerifyE
   for (const state of func.asyncRuntime?.states ?? []) checkBuffer(state.body, `asyncRuntime state ${state.id}`);
 }
 
-/** Full typed contract for the throwing ECMAScript repeat instruction. */
-function checkStringRepeatTypeRule(
-  instr: Extract<IrInstr, { kind: "string.repeat" }>,
-  blockId: number,
-  ctx: RoadmapRuleCtx,
-): void {
-  if (instr.result === null || instr.resultType?.kind !== "string") {
-    roadmapError(ctx, blockId, "string.repeat must produce a string result");
-  }
-  if (instr.alloc === undefined) {
-    roadmapError(ctx, blockId, "string.repeat must carry a string allocation site");
-  }
-  const valueType = ctx.typeOf.get(instr.value);
-  if (valueType && valueType.kind !== "string") {
-    roadmapError(ctx, blockId, `string.repeat value must be string, got ${valueType.kind}`);
-  }
-  const countType = ctx.typeOf.get(instr.count);
-  const countKind = countType ? asVal(countType)?.kind : undefined;
-  if (countType && countKind !== "f64") {
-    roadmapError(ctx, blockId, `string.repeat count must be f64, got ${countKind ?? countType.kind}`);
-  }
-  if (!(["ascii", "utf8-guaranteed", "wtf16"] as readonly unknown[]).includes(instr.encodingEvidence)) {
-    roadmapError(ctx, blockId, `string.repeat has invalid encoding evidence ${String(instr.encodingEvidence)}`);
-  }
-  const providerSymbol = instr.provider?.binding.kind === "intrinsic" ? instr.provider.binding.symbol : undefined;
-  if (
-    instr.provider &&
-    providerSymbol !== IR_STRING_REPEAT_FN &&
-    providerSymbol !== IR_STRING_REPEAT_COUNTED_NATIVE_FN
-  ) {
-    roadmapError(ctx, blockId, "string.repeat carries a non-canonical provider binding");
-  }
-  const exactTripCount = instr.countedStringAppendTripCount;
-  if (exactTripCount === undefined) {
-    if (providerSymbol === IR_STRING_REPEAT_COUNTED_NATIVE_FN) {
-      roadmapError(ctx, blockId, "string.repeat counted-native provider requires an exact counted trip-count proof");
-    }
-    return;
-  }
-  if (instr.countedStringAppendSite === undefined) {
-    roadmapError(ctx, blockId, "string.repeat counted trip-count proof requires counted-loop provenance");
-  }
-  if (
-    !Number.isSafeInteger(exactTripCount) ||
-    exactTripCount < 2 ||
-    exactTripCount > IR_COUNTED_STRING_REPEAT_I32_MAX
-  ) {
-    roadmapError(ctx, blockId, `string.repeat has invalid counted trip-count proof ${String(exactTripCount)}`);
-  }
-  const countDefinition = ctx.definitions.get(instr.count);
-  if (
-    countDefinition?.kind !== "const" ||
-    countDefinition.value.kind !== "f64" ||
-    !Object.is(countDefinition.value.value, exactTripCount)
-  ) {
-    roadmapError(ctx, blockId, "string.repeat counted trip-count proof does not match its exact f64 constant");
-  }
-  const valueDefinition = ctx.definitions.get(instr.value);
-  if (valueDefinition?.kind !== "string.const") {
-    roadmapError(ctx, blockId, "string.repeat counted trip-count proof requires an exact string.const fragment");
-  } else if (!irCountedStringRepeatFitsNativeKernel(exactTripCount, valueDefinition.value.length)) {
-    roadmapError(ctx, blockId, "string.repeat counted trip-count proof exceeds the native result-length bound");
-  }
-}
-
 function collectIrDefinitions(func: IrFunction): ReadonlyMap<IrValueId, IrInstr> {
   const definitions = new Map<IrValueId, IrInstr>();
   const collect = (instr: IrInstr): void => {
@@ -2585,6 +2443,10 @@ function verifyInstrTypeRules(
     checkSupportRefFlow(instr, blockId, roadmap);
     const misuse = sequenceAsStruct(instr, typeOf);
     if (misuse) roadmapError(roadmap, blockId, misuse);
+    if (isDescribed(instr)) {
+      checkDescribed(instr, roadmap, (problem) => roadmapError(roadmap, blockId, problem));
+      return;
+    }
     if (checkRoadmapRule(instr, blockId, roadmap)) return;
     switch (instr.kind) {
       case "intrinsic": {
@@ -2617,102 +2479,6 @@ function verifyInstrTypeRules(
         for (const mismatch of mismatches) {
           errors.push({ message: `${instr.op} ${mismatch}`, func: func.name, block: blockId });
         }
-        break;
-      }
-      case "string.len":
-      case "vec.len": {
-        if (instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          const want = instr.kind === "vec.len" && instr.integer === true ? "i32" : "f64";
-          if (got !== null && got !== want) {
-            errors.push({
-              message: `${instr.kind} resultType must be ${want} (length), got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
-      case "string.const":
-      case "string.concat":
-      case "string.char_at": {
-        if (instr.result !== null && instr.resultType && instr.resultType.kind !== "string") {
-          errors.push({
-            message: `${instr.kind} resultType must be string, got ${instr.resultType.kind}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        if (instr.kind === "string.char_at") {
-          const indexKind = valKindOf(typeOf, instr.index);
-          if (indexKind !== null && indexKind !== "i32") {
-            errors.push({
-              message: `${instr.kind} index must be i32, got ${indexKind}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
-      case "string.repeat": {
-        checkStringRepeatTypeRule(instr, blockId, roadmap);
-        break;
-      }
-      case "string.char_code_at": {
-        if (instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== "f64") {
-            errors.push({
-              message: `${instr.kind} resultType must be f64, got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        const indexKind = valKindOf(typeOf, instr.index);
-        if (indexKind !== null && indexKind !== "i32") {
-          errors.push({
-            message: `${instr.kind} index must be i32, got ${indexKind}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        break;
-      }
-      case "string.eq": {
-        if (instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== "i32") {
-            errors.push({
-              message: `string.eq resultType must be i32 (bool), got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
-      case "vec.get":
-      case "vec.set":
-      case "vec.set_length":
-      case "vec.new_fixed":
-      case "buffer.value":
-      case "buffer.get":
-      case "buffer.set":
-      case "buffer.fill":
-      case "buffer.copy":
-      case "buffer.matches": {
-        for (const message of vectorProblems(instr, typeOf)) errors.push({ message, func: func.name, block: blockId });
-        break;
-      }
-      case "memory.load":
-      case "memory.store":
-      case "memory.bulk":
-      case "memory.grow": {
-        for (const message of memoryOperandMismatches(instr, (value) => valKindOf(typeOf, value)))
-          errors.push({ message, func: func.name, block: blockId });
         break;
       }
       // Slot discipline: read/write indices must be within `func.slots` bounds.

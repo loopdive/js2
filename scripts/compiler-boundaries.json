@@ -3689,6 +3689,26 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/operations/operation.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/strings.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/arrays.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/sequence-loops.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/labels.ts",
       "state": "clean",
       "layer": "ir-core"
