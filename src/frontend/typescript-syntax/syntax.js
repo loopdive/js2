@@ -29716,12 +29716,6 @@ function getCommonSourceDirectory(options, emittedFiles, currentDirectory, getCa
 }
 
 // src/compiler/program.ts
-function findConfigFile(searchPath, fileExists, configName = "tsconfig.json") {
-  return forEachAncestorDirectory(searchPath, (ancestor) => {
-    const fileName = combinePaths(ancestor, configName);
-    return fileExists(fileName) ? fileName : void 0;
-  });
-}
 function computeCommonSourceDirectoryOfFilenames(fileNames, currentDirectory, getCanonicalFileName) {
   let commonPathComponents;
   const failed2 = forEach(fileNames, (sourceFile) => {
@@ -29784,6 +29778,345 @@ var scanner = createScanner(
 );
 function getNameFromPropertyName(name) {
   return name.kind === 168 /* ComputedPropertyName */ ? isStringOrNumericLiteralLike(name.expression) ? name.expression.text : void 0 : isPrivateIdentifier(name) ? idText(name) : getTextOfIdentifierOrLiteral(name);
+}
+
+// src/services/preProcess.ts
+function preProcessFile(sourceText, readImportFiles = true, detectJavaScriptImports = false) {
+  const pragmaContext = {
+    languageVersion: 1 /* ES5 */,
+    // controls whether the token scanner considers unicode identifiers or not - shouldn't matter, since we're only using it for trivia
+    pragmas: void 0,
+    checkJsDirective: void 0,
+    referencedFiles: [],
+    typeReferenceDirectives: [],
+    libReferenceDirectives: [],
+    amdDependencies: [],
+    hasNoDefaultLib: void 0,
+    moduleName: void 0
+  };
+  const importedFiles = [];
+  let ambientExternalModules;
+  let lastToken;
+  let currentToken;
+  let braceNesting = 0;
+  let externalModule = false;
+  function nextToken() {
+    lastToken = currentToken;
+    currentToken = scanner.scan();
+    if (currentToken === 19 /* OpenBraceToken */) {
+      braceNesting++;
+    } else if (currentToken === 20 /* CloseBraceToken */) {
+      braceNesting--;
+    }
+    return currentToken;
+  }
+  function getFileReference() {
+    const fileName = scanner.getTokenValue();
+    const pos = scanner.getTokenStart();
+    return { fileName, pos, end: pos + fileName.length };
+  }
+  function recordAmbientExternalModule() {
+    if (!ambientExternalModules) {
+      ambientExternalModules = [];
+    }
+    ambientExternalModules.push({ ref: getFileReference(), depth: braceNesting });
+  }
+  function recordModuleName() {
+    importedFiles.push(getFileReference());
+    markAsExternalModuleIfTopLevel();
+  }
+  function markAsExternalModuleIfTopLevel() {
+    if (braceNesting === 0) {
+      externalModule = true;
+    }
+  }
+  function tryConsumeDeclare() {
+    let token = scanner.getToken();
+    if (token === 138 /* DeclareKeyword */) {
+      token = nextToken();
+      if (token === 144 /* ModuleKeyword */) {
+        token = nextToken();
+        if (token === 11 /* StringLiteral */) {
+          recordAmbientExternalModule();
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+  function tryConsumeImport() {
+    if (lastToken === 25 /* DotToken */) {
+      return false;
+    }
+    let token = scanner.getToken();
+    if (token === 102 /* ImportKeyword */) {
+      token = nextToken();
+      if (token === 21 /* OpenParenToken */) {
+        token = nextToken();
+        if (token === 11 /* StringLiteral */ || token === 15 /* NoSubstitutionTemplateLiteral */) {
+          recordModuleName();
+          return true;
+        }
+      } else if (token === 11 /* StringLiteral */) {
+        recordModuleName();
+        return true;
+      } else {
+        if (token === 156 /* TypeKeyword */) {
+          const skipTypeKeyword = scanner.lookAhead(() => {
+            const token2 = scanner.scan();
+            return token2 !== 161 /* FromKeyword */ && (token2 === 42 /* AsteriskToken */ || token2 === 19 /* OpenBraceToken */ || token2 === 80 /* Identifier */ || isKeyword(token2));
+          });
+          if (skipTypeKeyword) {
+            token = nextToken();
+          }
+        }
+        if (token === 80 /* Identifier */ || isKeyword(token)) {
+          token = nextToken();
+          if (token === 161 /* FromKeyword */) {
+            token = nextToken();
+            if (token === 11 /* StringLiteral */) {
+              recordModuleName();
+              return true;
+            }
+          } else if (token === 64 /* EqualsToken */) {
+            if (tryConsumeRequireCall(
+              /*skipCurrentToken*/
+              true
+            )) {
+              return true;
+            }
+          } else if (token === 28 /* CommaToken */) {
+            token = nextToken();
+          } else {
+            return true;
+          }
+        }
+        if (token === 19 /* OpenBraceToken */) {
+          token = nextToken();
+          while (token !== 20 /* CloseBraceToken */ && token !== 1 /* EndOfFileToken */) {
+            token = nextToken();
+          }
+          if (token === 20 /* CloseBraceToken */) {
+            token = nextToken();
+            if (token === 161 /* FromKeyword */) {
+              token = nextToken();
+              if (token === 11 /* StringLiteral */) {
+                recordModuleName();
+              }
+            }
+          }
+        } else if (token === 42 /* AsteriskToken */) {
+          token = nextToken();
+          if (token === 130 /* AsKeyword */) {
+            token = nextToken();
+            if (token === 80 /* Identifier */ || isKeyword(token)) {
+              token = nextToken();
+              if (token === 161 /* FromKeyword */) {
+                token = nextToken();
+                if (token === 11 /* StringLiteral */) {
+                  recordModuleName();
+                }
+              }
+            }
+          }
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+  function tryConsumeExport() {
+    let token = scanner.getToken();
+    if (token === 95 /* ExportKeyword */) {
+      markAsExternalModuleIfTopLevel();
+      token = nextToken();
+      if (token === 156 /* TypeKeyword */) {
+        const skipTypeKeyword = scanner.lookAhead(() => {
+          const token2 = scanner.scan();
+          return token2 === 42 /* AsteriskToken */ || token2 === 19 /* OpenBraceToken */;
+        });
+        if (skipTypeKeyword) {
+          token = nextToken();
+        }
+      }
+      if (token === 19 /* OpenBraceToken */) {
+        token = nextToken();
+        while (token !== 20 /* CloseBraceToken */ && token !== 1 /* EndOfFileToken */) {
+          token = nextToken();
+        }
+        if (token === 20 /* CloseBraceToken */) {
+          token = nextToken();
+          if (token === 161 /* FromKeyword */) {
+            token = nextToken();
+            if (token === 11 /* StringLiteral */) {
+              recordModuleName();
+            }
+          }
+        }
+      } else if (token === 42 /* AsteriskToken */) {
+        token = nextToken();
+        if (token === 161 /* FromKeyword */) {
+          token = nextToken();
+          if (token === 11 /* StringLiteral */) {
+            recordModuleName();
+          }
+        }
+      } else if (token === 102 /* ImportKeyword */) {
+        token = nextToken();
+        if (token === 156 /* TypeKeyword */) {
+          const skipTypeKeyword = scanner.lookAhead(() => {
+            const token2 = scanner.scan();
+            return token2 === 80 /* Identifier */ || isKeyword(token2);
+          });
+          if (skipTypeKeyword) {
+            token = nextToken();
+          }
+        }
+        if (token === 80 /* Identifier */ || isKeyword(token)) {
+          token = nextToken();
+          if (token === 64 /* EqualsToken */) {
+            if (tryConsumeRequireCall(
+              /*skipCurrentToken*/
+              true
+            )) {
+              return true;
+            }
+          }
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+  function tryConsumeRequireCall(skipCurrentToken, allowTemplateLiterals = false) {
+    let token = skipCurrentToken ? nextToken() : scanner.getToken();
+    if (token === 149 /* RequireKeyword */) {
+      token = nextToken();
+      if (token === 21 /* OpenParenToken */) {
+        token = nextToken();
+        if (token === 11 /* StringLiteral */ || allowTemplateLiterals && token === 15 /* NoSubstitutionTemplateLiteral */) {
+          recordModuleName();
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+  function tryConsumeDefine() {
+    let token = scanner.getToken();
+    if (token === 80 /* Identifier */ && scanner.getTokenValue() === "define") {
+      token = nextToken();
+      if (token !== 21 /* OpenParenToken */) {
+        return true;
+      }
+      token = nextToken();
+      if (token === 11 /* StringLiteral */ || token === 15 /* NoSubstitutionTemplateLiteral */) {
+        token = nextToken();
+        if (token === 28 /* CommaToken */) {
+          token = nextToken();
+        } else {
+          return true;
+        }
+      }
+      if (token !== 23 /* OpenBracketToken */) {
+        return true;
+      }
+      token = nextToken();
+      while (token !== 24 /* CloseBracketToken */ && token !== 1 /* EndOfFileToken */) {
+        if (token === 11 /* StringLiteral */ || token === 15 /* NoSubstitutionTemplateLiteral */) {
+          recordModuleName();
+        }
+        token = nextToken();
+      }
+      return true;
+    }
+    return false;
+  }
+  function processImports() {
+    scanner.setText(sourceText);
+    nextToken();
+    while (true) {
+      if (scanner.getToken() === 1 /* EndOfFileToken */) {
+        break;
+      }
+      if (scanner.getToken() === 16 /* TemplateHead */) {
+        const stack = [scanner.getToken()];
+        loop:
+          while (length(stack)) {
+            const token = scanner.scan();
+            switch (token) {
+              case 1 /* EndOfFileToken */:
+                break loop;
+              case 102 /* ImportKeyword */:
+                tryConsumeImport();
+                break;
+              case 16 /* TemplateHead */:
+                stack.push(token);
+                break;
+              case 19 /* OpenBraceToken */:
+                if (length(stack)) {
+                  stack.push(token);
+                }
+                break;
+              case 20 /* CloseBraceToken */:
+                if (length(stack)) {
+                  if (lastOrUndefined(stack) === 16 /* TemplateHead */) {
+                    if (scanner.reScanTemplateToken(
+                      /*isTaggedTemplate*/
+                      false
+                    ) === 18 /* TemplateTail */) {
+                      stack.pop();
+                    }
+                  } else {
+                    stack.pop();
+                  }
+                }
+                break;
+            }
+          }
+        nextToken();
+      }
+      if (tryConsumeDeclare() || tryConsumeImport() || tryConsumeExport() || detectJavaScriptImports && (tryConsumeRequireCall(
+        /*skipCurrentToken*/
+        false,
+        /*allowTemplateLiterals*/
+        true
+      ) || tryConsumeDefine())) {
+        continue;
+      } else {
+        nextToken();
+      }
+    }
+    scanner.setText(void 0);
+  }
+  if (readImportFiles) {
+    processImports();
+  }
+  processCommentPragmas(pragmaContext, sourceText);
+  processPragmasIntoFields(pragmaContext, noop);
+  if (externalModule) {
+    if (ambientExternalModules) {
+      for (const decl of ambientExternalModules) {
+        importedFiles.push(decl.ref);
+      }
+    }
+    return { referencedFiles: pragmaContext.referencedFiles, typeReferenceDirectives: pragmaContext.typeReferenceDirectives, libReferenceDirectives: pragmaContext.libReferenceDirectives, importedFiles, isLibFile: !!pragmaContext.hasNoDefaultLib, ambientExternalModules: void 0 };
+  } else {
+    let ambientModuleNames;
+    if (ambientExternalModules) {
+      for (const decl of ambientExternalModules) {
+        if (decl.depth === 0) {
+          if (!ambientModuleNames) {
+            ambientModuleNames = [];
+          }
+          ambientModuleNames.push(decl.ref.fileName);
+        } else {
+          importedFiles.push(decl.ref);
+        }
+      }
+    }
+    return { referencedFiles: pragmaContext.referencedFiles, typeReferenceDirectives: pragmaContext.typeReferenceDirectives, libReferenceDirectives: pragmaContext.libReferenceDirectives, importedFiles, isLibFile: !!pragmaContext.hasNoDefaultLib, ambientExternalModules: ambientModuleNames };
+  }
 }
 
 // src/services/services.ts
@@ -30238,7 +30571,6 @@ export {
   escapeLeadingUnderscores,
   factory,
   findAncestor,
-  findConfigFile,
   flattenDiagnosticMessageText,
   forEachChild,
   forEachLeadingCommentRange,
@@ -30595,6 +30927,7 @@ export {
   parseIsolatedEntityName,
   parseJsonConfigFileContent,
   parseJsonText,
+  preProcessFile,
   readConfigFile,
   reduceEachLeadingCommentRange,
   reduceEachTrailingCommentRange,

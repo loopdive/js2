@@ -28,11 +28,11 @@ const LEFT_OUT = new Set(["createSourceMapSource"]);
 /** Other names: of other files, not public, or `SyntaxKind`, which the bundle has among the lines of `tracing.ts`. */
 const EXPORTED_NAMES = [
   "SyntaxKind",
-  "findConfigFile",
   "flattenDiagnosticMessageText",
   "isAccessExpression",
   "isFileProbablyExternalModule",
   "parseJsonConfigFileContent",
+  "preProcessFile",
   "readConfigFile",
   "resolveModuleName",
   "skipParentheses",

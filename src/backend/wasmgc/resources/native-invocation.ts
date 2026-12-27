@@ -19,7 +19,6 @@ import {
   booleanGetterUse,
   BUILTIN_CALLER_ARITY,
 } from "../../../ir/program/native-invocation-requirements.js";
-import type { NativeObjectAccessRequirements } from "../../../ir/program/native-object-access-requirements.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import type { NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
@@ -549,20 +548,6 @@ export function requireNativeInvocationReservations(
   if (expectedDependencies !== undefined && owner.dependencies !== expectedDependencies)
     fail("substituted expected invocation dependencies");
   return pack;
-}
-
-/** The actual method-zero slot selected by this exact C1 getter demand owner. */
-export function nativeInvocationGetterDispatch(
-  tx: PhysicalModuleReservations,
-  pack: NativeInvocationReservations,
-  expectedAccess: NativeObjectAccessRequirements,
-): FunctionReservation {
-  requireNativeInvocationReservations(tx, pack);
-  if (pack.requirements.objectAccess !== expectedAccess) fail("foreign expected object-access requirements");
-  if (!pack.requirements.getterUses.length) fail("no issued semantic getter demand");
-  const selected = pack.methods.filter((row) => row.arity === 0);
-  if (selected.length !== 1) fail("semantic getter demand lacks its sole method-zero reservation");
-  return selected[0]!.function;
 }
 
 /** (#7354 O2) The dispatchers the realm calls a source getter (arity 0) and setter (arity 1) through, if it may. */

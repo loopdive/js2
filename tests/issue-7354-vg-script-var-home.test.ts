@@ -6,8 +6,6 @@
 //   G: a top-level global that is not exported has no host contract, so it is presented with the IR's own
 //      storage whatever its type; an exported non-numeric one stays refused.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import {
   type NamedVariableDeclaration,
   scriptVarReadsFollowInitializer,
@@ -32,18 +30,6 @@ const options = (fileName: string): Test262CompileOptions =>
     fileName,
     ...(fileName.endsWith(".js") ? { allowJs: true } : {}),
   }) as Test262CompileOptions;
-
-function forbidDirectGenerators(): void {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
-}
 afterEach(() => vi.restoreAllMocks());
 
 const messages = (result: { errors: readonly { message: string }[] }) => result.errors.map((error) => error.message);
@@ -53,7 +39,6 @@ const messages = (result: { errors: readonly { message: string }[] }) => result.
  * module's start) and report whether the program threw.
  */
 async function run(source: string, fileName = "test.js"): Promise<"returned" | "threw"> {
-  forbidDirectGenerators();
   const result = await compile(source, options(fileName));
   expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
@@ -147,7 +132,6 @@ describe("#7354 G — a non-exported global is the IR's own storage", () => {
   const EXPORT_JOIN = "source binding slot, global ABI slot and physical export must join exactly";
 
   it("presents an internal boolean global behind a numeric export", async () => {
-    forbidDirectGenerators();
     const result = await compile(
       "let b = true;\nexport function f(): number { b = !b; return b ? 1 : 0; }\n",
       options("entry.ts"),
@@ -169,7 +153,6 @@ describe("#7354 G — a non-exported global is the IR's own storage", () => {
   );
 
   it("keeps the numeric global export", async () => {
-    forbidDirectGenerators();
     const result = await compile("export var x = 1;\nx = x + 1;\n", options("entry.ts"));
     expect(messages(result)).toEqual([]);
     const exports = instantiatePreparedArtifact(result).instance.exports;

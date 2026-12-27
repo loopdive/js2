@@ -630,6 +630,7 @@ export interface DynamicSourceInput {
   readonly entrySource?: ts.SourceFile;
   /** (#7829) The entry's carrier exports (`exportCarrierProjection`); absent: none. */
   readonly exportCarrierProjection?: "standalone-native";
+  readonly asyncFamilyProjection?: "disabled" | "standalone-native";
   /** (#8853) `Function.prototype.toString` answers the NativeFunction text for every function. */
   readonly omitsFunctionSource?: boolean;
   /** (#9190) `CompileOptions.guardKeys`. */
@@ -908,7 +909,7 @@ export function programDynamicContracts(
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      { ...input, sealedFacts },
+      { ...input, sealedFacts, awaitsTyped: input.asyncFamilyProjection === "standalone-native" },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },

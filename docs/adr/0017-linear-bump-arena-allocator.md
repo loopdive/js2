@@ -1,6 +1,7 @@
 # ADR-0017: Linear-backend bump/arena allocator; one fixed GC strategy, not a pluggable one
 
-Status: Accepted
+Status: Accepted. `allocator: "arena-reset"` left with the older compiler (#8896); the
+IR path frees at the end of a call by itself.
 
 ## Context
 

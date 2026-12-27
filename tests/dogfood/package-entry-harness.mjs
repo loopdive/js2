@@ -76,7 +76,7 @@ export const PACKAGE_ENTRY_COMPILE_OPTIONS = Object.freeze({
 });
 
 /** `hostBridge: "off"` leaves out the exports that JavaScript would call with objects. The suites import them. */
-const NOT_EXPORTED = /^The IR path does not export /;
+const NOT_EXPORTED = /^js2 does not export /;
 
 export function createPackageEntryHarness({ name, setup, issue = null, timeoutMs = 900_000 }) {
   return async function runHarness({ quiet = false } = {}) {

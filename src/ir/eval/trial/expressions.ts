@@ -2,6 +2,7 @@
 /** The expressions of a trial run (`trial-run.ts`). */
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { isDirectEvalCall } from "../../../shared/body-references-own-this.js";
+import { findConstructorImplementation } from "../../../shared/class-syntax.js";
 import { ts } from "../../../ts-api.js";
 import { CONSTRUCTOR_NAMES, type FunctionKeyword, keywordOf, keywordOfName } from "../function-kinds.js";
 import {
@@ -156,7 +157,7 @@ export class Expressions implements Caller {
   classValue(node: ts.ClassLikeDeclaration, scope: Scope): Value {
     for (const { types } of node.heritageClauses ?? [])
       for (const { expression } of types) this.value(expression, scope);
-    const built = node.members.filter(ts.isConstructorDeclaration).find(({ body }) => body);
+    const built = findConstructorImplementation(node);
     return built ? this.functionValue(built, scope) : UNKNOWN;
   }
 

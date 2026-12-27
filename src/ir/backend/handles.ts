@@ -106,13 +106,6 @@ export interface PlannedObjectLowering extends IrObjectStructLowering {
   readonly linearMemory: PlannedObjectMemoryLowering;
 }
 
-export interface LinearObjectLowering extends PlannedObjectLowering {
-  readonly linearMemory: PlannedObjectMemoryLowering & {
-    /** Deferred helper `(field0, ...fieldN) -> i32` appended after user slots. */
-    readonly newFuncIdx: number;
-  };
-}
-
 export type { IrClosureLowering } from "../../runtime/wasmgc/values/closure-layouts.js";
 
 /**
@@ -153,17 +146,6 @@ export interface IrFnctorLowering {
     readonly refinement: "none" | "nullable-native-string";
   };
   fieldIdx(name: string): number;
-}
-
-/** Linear-memory analogue of the one-field mutable ref-cell struct. */
-export interface LinearRefCellLowering extends IrRefCellLowering {
-  readonly linearMemory: {
-    readonly layout: LinearRecordLayoutPlan;
-    readonly allocate: LinearRuntimeOperation;
-    /** Deferred helper `(value) -> i32` appended after user slots. */
-    readonly newFuncIdx: number;
-    readonly value: LinearMemoryFieldLowering;
-  };
 }
 
 /** What a vec has in either of its layouts (`IrVecLayout`). */

@@ -26,11 +26,16 @@ import {
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
 import { answeringOperands } from "../analysis/carrier-expression.js";
-import { isSymbolKeyed } from "../classes/fnctor-graph-model.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { HELD_GLOBALS } from "../program/builtin-prototype-keys.js";
 import { makesRealms } from "./realm-entry.js";
+
+/** Whether `key` is one of the well-known symbols, which no name of a global equals. */
+function isSymbolKeyed(key: ts.Expression): boolean {
+  const e = skipOuterExpressions(key);
+  return ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === "Symbol";
+}
 
 // Not `readsGlobalThisObject`: whether a name is pristine depends on the names found here.
 const topLevelThis = planTopLevelThis();

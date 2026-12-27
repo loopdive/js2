@@ -32,16 +32,9 @@
 // compiled subclass itself (src/codegen/promise-class-receiver-drive.ts for the
 // combinators, src/codegen/promise/receiver-capability.ts for `try` /
 // `withResolvers`). The four asserts are unchanged.
-import { afterAll, beforeAll, describe, it, expect } from "vitest";
+import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
-
-// `Promise.any.call(SubPromise, [])` settles to a REJECTED promise
-// (AggregateError) that the synchronous `test()` does not await — a benign
-// test artifact (test262's ctx-ctor.js only inspects synchronous side effects /
-// identity, never awaits). Swallow the unhandled rejection so it doesn't fail
-// the run; scoped to this suite via beforeAll/afterAll.
-const swallowRejection = (): void => {};
 
 type Lane = "default" | "standalone";
 const LANES: Lane[] = ["default", "standalone"];
@@ -91,13 +84,6 @@ function srcFor(call: string): string {
 }
 
 describe("#2637 B2 — Promise-subclass capability ctor (ctx-ctor asserts #1-#4)", () => {
-  beforeAll(() => {
-    process.on("unhandledRejection", swallowRejection);
-  });
-  afterAll(() => {
-    process.off("unhandledRejection", swallowRejection);
-  });
-
   for (const lane of LANES) {
     // Empty-iterable combinators construct the capability exactly once, so
     // callCount === 1 (matching test262 `[]` ctx-ctor rows).

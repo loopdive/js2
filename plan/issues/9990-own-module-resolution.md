@@ -34,7 +34,7 @@ loaded even for a program that needs no checker.
 - `scripts/import-typescript-syntax.mjs` cuts `resolveModuleName`, `readConfigFile` and `parseJsonConfigFileContent` out as well.
 - The script took the name of a property for a function: in `const { build: build2 } = fields` it read `build` as TypeScript's
   build tool and would have brought all of it in. Repaired, the three functions cost 0.28 MB instead of 0.43 MB.
-- The options of a project on disk (`src/checker/project-options.ts`) use the copy too.
+- `preProcessFile`, which lists the imports of a text, comes from the copy too.
 - `ModuleResolver` reads `tsconfig.json` through the host it already has. It only wants `paths` and `baseUrl`, so the host lists
   no files, where the package's searched the whole project folder.
 
@@ -49,4 +49,4 @@ Compared with TypeScript 5.9.3 on 2026-12-27, tests in `tests/issue-9990-own-mod
 | Imports of 40,799 files (`node_modules`, npm corpus, this repository), with the lists of places tried | 140,524 | 0 |
 | Options of `tsconfig*.json` files | 48 | 0 |
 
-The copy has 1.37 MB, 1.10 MB before. Until the old compiler goes (#8896), the options of a project on disk still use TypeScript's `sys`.
+The copy has 1.38 MB, 1.10 MB before.
