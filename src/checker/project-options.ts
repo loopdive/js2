@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The compiler options that a project on disk states in its `tsconfig.json`. */
-import { findConfigFile, parseJsonConfigFileContent, readConfigFile, sys } from "../type-checker.js";
+import { sys } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 
 /**
@@ -52,11 +52,11 @@ export function resolveProjectCompilerOptions(
       throw new Error(`tsconfig not found: ${configPath}`);
     }
   } else {
-    configPath = findConfigFile(pathMod.dirname(resolvedEntry), (f) => sys.fileExists(f), "tsconfig.json");
+    configPath = ts.findConfigFile(pathMod.dirname(resolvedEntry), (f) => sys.fileExists(f), "tsconfig.json");
     if (!configPath) return undefined;
   }
 
-  const read = readConfigFile(configPath, (f) => sys.readFile(f));
+  const read = ts.readConfigFile(configPath, (f) => sys.readFile(f));
   if (read.error || !read.config) {
     if (typeof tsconfigOption === "string") {
       const detail = read.error ? ts.flattenDiagnosticMessageText(read.error.messageText, " ") : "empty config";
@@ -72,7 +72,7 @@ export function resolveProjectCompilerOptions(
   // maps the string enums onto their `ts.*Kind` values. We take only
   // `.options`; the program's roots stay entry-anchored, so `include` /
   // `exclude` / `files` are deliberately ignored.
-  const parsed = parseJsonConfigFileContent(read.config, sys, pathMod.dirname(configPath), undefined, configPath);
+  const parsed = ts.parseJsonConfigFileContent(read.config, sys, pathMod.dirname(configPath), undefined, configPath);
   const options: ts.CompilerOptions = { ...parsed.options };
   for (const key of EMIT_ONLY_COMPILER_OPTIONS) delete options[key];
   return options;
