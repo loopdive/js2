@@ -1,0 +1,24 @@
+['x', 'y', 'del y'] gone y False 1 None
+'A' object has no attribute 'z'
+'A' object has no attribute 'q'
+5 ['x', 'y', 'del y', 'del q'] ['direct', 'log', 'x'] True
+True False
+1 del n
+True False True False True True
+4 4 3 True class B class C C
+True True __init__
+8
+18
+delete k
+'Temp' object has no attribute 'nothing'
+3 False f
+{'a': 1, 1: 'one', None: 3, (1, 'b'): 4, '1': 5, 'z': 0, 'k': 9, 'p': 1} {'a': 1, None: 3, (1, 'b'): 4, '1': 5, 'z': 0, 'k': 9, 'p': 1, 'new': None} False 1
+0
+4 1 3 [2]
+('a.b', '.', 'c') ('a', '.', 'b.c') ('', '', 'abc') ('abc', '', '') True False False
+property 'r' of 'P' object has no setter
+'K' object has no attribute 'zz'
+'b'
+pop from empty list
+pop index out of range
+True False True True

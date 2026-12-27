@@ -89,6 +89,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   set: lowerSet,
   dict: lowerDict,
   ellipsis: unsupported("'...' is"),
+  named: unsupported("':=' is"),
   starred: unsupported("'*' in front of a value is"),
   slice: unsupported("a slice outside of [ ] is"),
   comprehension: (body, at, expected) =>

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** `torch.nn.functional` */
-export const FUNCTIONS = `import _staged
+/** `torch._C`: the operations on tensors that PyTorch has in C++, here on the kernels. */
+export const OPERATIONS = `import _staged
 from torch import _empty, _kernels_of
 
 
@@ -26,7 +26,7 @@ def linear(input, weight, bias=None):
     return made
 
 
-def embedding(input, weight):
+def embedding(weight, input, padding_idx=-1, scale_grad_by_freq=False, sparse=False):
     count, size = weight.shape
     made = _empty((*input.shape, size), place=input.device)
     if _kernels_of(weight, input).embedding(made._address, input._integers(), weight._floats(), input.numel(), count, size) == 0:
@@ -34,7 +34,7 @@ def embedding(input, weight):
     return made
 
 
-def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-5):
+def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-5, cudnn_enable=True):
     assert len(normalized_shape) == 1 and input.shape[-1] == normalized_shape[0], "layer_norm takes the last dimension alone"
     made = _empty(input.shape, place=input.device)
     scales = weight._floats() if weight is not None else 0
@@ -43,7 +43,8 @@ def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-5):
     return made
 
 
-def softmax(input, dim=None, dtype=None):
+def softmax(input, dim, dtype=None):
+    assert dtype is None or dtype is input.dtype, "a conversion between types is not supported"
     _last(input, dim)
     made = _empty(input.shape, place=input.device)
     _kernels_of(input).softmax(made._address, input._floats(), _rows(input), input.shape[-1])
@@ -64,15 +65,16 @@ def relu(input):
     return made
 
 
-def dropout(input, p=0.5, training=True, inplace=False):
-    assert p is 0 or p is 0.0 or not training, "dropout in training is not supported"
+def dropout(input, p, train):
+    assert p is 0 or p is 0.0 or not train, "dropout in training is not supported"
     return input
 
 
-def cross_entropy(input, target, ignore_index=-100):
+def cross_entropy_loss(input, target, weight=None, reduction=1, ignore_index=-100, label_smoothing=0.0):
+    assert weight is None and reduction is 1 and label_smoothing is 0.0, "only the mean without weights and smoothing is supported"
     kernels = _kernels_of(input, target)
     if input.device.type != "cpu":
-        return cross_entropy(input.cpu(), target.cpu(), ignore_index).to(input.device)
+        return cross_entropy_loss(input.cpu(), target.cpu(), ignore_index=ignore_index).to(input.device)
     rows, classes = input.shape
     made = _empty(())
     if kernels.cross_entropy(made._address, input._floats(), target._integers(), rows, classes, ignore_index) == 0:
@@ -80,7 +82,8 @@ def cross_entropy(input, target, ignore_index=-100):
     return made
 
 
-def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False):
+def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False):
+    assert scale is None and not enable_gqa, "attention with a scale or with groups is not supported"
     assert attn_mask is None and (dropout_p is 0 or dropout_p is 0.0), "attention with a mask or dropout is not supported"
     *batch, rows, size = query.shape
     columns, width = key.shape[-2], value.shape[-1]

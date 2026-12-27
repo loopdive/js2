@@ -57,6 +57,7 @@ const unsupported =
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   assert: unsupported("'assert'"),
   with: unsupported("'with'"),
+  nonlocal: unsupported("'nonlocal'"),
   delete: (body, { targets }) => {
     for (const target of targets) {
       if (target.kind !== "index") return refuse(ONLY_ELEMENTS, target);
