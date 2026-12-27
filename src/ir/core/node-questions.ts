@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What several passes ask about an instruction or a function. */
+import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { bufferFields } from "./instruction-fields.js";
 import { KIND_QUESTIONS } from "./intrinsics.js";
 import {
@@ -12,7 +13,17 @@ import {
   type IrInstrIfStmt,
   type IrTerminator,
 } from "./nodes.js";
-import { closureSignatureEquals, irTypeEquals, type IrClosureSignature, type IrType } from "./types.js";
+import {
+  closureSignatureEquals,
+  irTypeEquals,
+  type IrClassShape,
+  type IrClosureSignature,
+  type IrType,
+} from "./types.js";
+
+/** Whether an instance of `shape` is one of the class, too. */
+export const isA = (shape: IrClassShape | undefined, classId: IrClassId): boolean =>
+  shape !== undefined && (shape.classId === classId || isA(shape.parent, classId));
 
 /** A lifted call includes the closure itself before the declared arguments. */
 export function matchesLiftedSignature(target: IrFunction, signature: IrClosureSignature): boolean {

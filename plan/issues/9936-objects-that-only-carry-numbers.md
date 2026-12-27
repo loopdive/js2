@@ -52,8 +52,8 @@ All of it is in the shared middle end, so both backends get it.
   class and questions for its kind. Beside `scalar-records.ts` and not in it, because that file moves to the shared
   columns right now (agreed with that lane).
 - `passes/instance-versions.ts`: a function without the tests that the known structs of a call answer. `inlineSmall` asks
-  for it where the function itself is too large to copy, and applies its limits for size and calls to it unchanged.
-- `isKindQuestion` moves from `scalar-records.ts` to `core/node-questions.ts`, as both passes ask it.
+  for it after the function itself, and applies its limits for size and calls to it unchanged.
+- `isA` moves from `classes/sealed-values.ts` and `isKindQuestion` from `scalar-records.ts` to `core/node-questions.ts`, as several files ask them.
 
 ### Acceptance criteria
 
@@ -66,6 +66,7 @@ All of it is in the shared middle end, so both backends get it.
 ## Limits
 
 - A function that is too large also without the tests is called as before, with a struct made for each call.
+- A store to a string field keeps the object: a slot holds no string.
 - In a module without any top-level code, a struct that has to stay still makes one more object, to read its prototype
   from: there is no module start that owns a global to keep it in (`classes/sealed-program.ts`, `addHome`).
 

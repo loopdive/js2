@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { compile } from "../src/index.js";
+import { irClassTypeRef } from "../src/ir/abi-bindings.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import {
   AllocSiteRegistry,
@@ -14,6 +15,7 @@ import {
   type IrFunction,
   IrFunctionBuilder,
   type IrInstr,
+  type IrType,
   type IrValueId,
   irVal,
   verifyIrFunction,
@@ -37,6 +39,7 @@ const shapeOf = (name: string, parent?: IrClassShape): IrClassShape => ({
   constructorParams: [EXTERNREF, I32],
   ...(parent && { parent }),
 });
+const F64 = irVal({ kind: "f64" });
 const PARENT = shapeOf("Parent");
 const POINT = shapeOf("Point", PARENT);
 const OTHER = shapeOf("Other");
@@ -107,11 +110,72 @@ describe("#9936 an instance whose every use is known", () => {
       "another instance holds it",
       (b, p, value) => {
         const outer = b.emitClassNew(POINT, [carried(b, p), value]);
-        return b.emitRefIsNull(b.emitClassGet(outer, "prototype", EXTERNREF));
+        b.emitCall(irIntrinsicFuncRef("js.object.has"), [carried(b, outer), carried(b, outer)], I32);
+        return value;
       },
     ],
     ["a cast fails on it", (b, p) => b.emitClassGet(as(b, carried(b, p), OTHER), "a", I32)],
-  ])("stays where %s", (_, use) => expect(kinds(scalarizeInstances(withPoint(use)))).toContain("class.new"));
+    [
+      "a field of its own holds it",
+      (b, p, value) => {
+        b.emitClassSet(p, "prototype", carried(b, p));
+        return value;
+      },
+    ],
+    [
+      "a read has another type than the value",
+      (b, p) => b.emitUnary("i32.trunc_sat_f64_s", b.emitClassGet(p, "a", F64), I32),
+    ],
+  ])("stays where %s", (_, use) => {
+    const fn = withPoint(use);
+    const made = (each: IrFunction) => kinds(each).filter((kind) => kind === "class.new").length;
+    expect(made(scalarizeInstances(fn))).toBe(made(fn));
+  });
+
+  it("stays where a string is stored, which no slot holds", () => {
+    const text: IrType = { kind: "string" };
+    const fields = [POINT.fields[0]!, { name: "a", type: text }];
+    const shape: IrClassShape = { ...POINT, fields, constructorParams: [EXTERNREF, text] };
+    const b = new IrFunctionBuilder(identities.next("text"), [I32], false, new AllocSiteRegistry());
+    const [prototype, value] = [b.addParam("prototype", EXTERNREF), b.addParam("value", I32)];
+    b.openBlock();
+    b.emitClassSet(b.emitClassNew(shape, [prototype, b.emitStringConst("x")]), "a", b.emitStringConst("y"));
+    b.terminate({ kind: "return", values: [value] });
+    const fn = b.finish();
+    expect(scalarizeInstances(fn)).toBe(fn);
+  });
+
+  it("stays in a function that suspends, and where making it runs a constructor", () => {
+    const fn = withPoint((b, p) => b.emitClassGet(p, "a", I32));
+    const suspended: IrFunction = { ...fn, funcKind: "generator" };
+    expect(scalarizeInstances(suspended)).toBe(suspended);
+    const target = irIntrinsicFuncRef("js.object.create-default");
+    const blocks = fn.blocks.map((block) => ({
+      ...block,
+      instrs: block.instrs.map((instr) => (instr.kind === "class.new" ? { ...instr, target } : instr)),
+    }));
+    const constructed = { ...fn, blocks };
+    expect(scalarizeInstances(constructed)).toBe(constructed);
+  });
+
+  it("goes through a reference of the kind that a variable holds", () => {
+    const type: IrType = {
+      kind: "val",
+      val: { kind: "ref_null", typeIdx: 0 },
+      typeRef: irClassTypeRef(POINT.classId, "Point"),
+    };
+    const fn = scalarizeInstances(withPoint((b, p) => b.emitRefIsNull(b.emitFrameHeld(carried(b, p), type))));
+    expect(kinds(fn)).toEqual(["const"]);
+  });
+
+  it("leaves a test open where the object may be of a class below", () => {
+    const b = new IrFunctionBuilder(identities.next("typed"), [I32], false, new AllocSiteRegistry());
+    const parent = b.addParam("parent", { kind: "class", shape: PARENT });
+    b.openBlock();
+    b.terminate({ kind: "return", values: [b.emitClassInstanceOf(parent, POINT)] });
+    const fn = b.finish();
+    expect(scalarizeInstances(fn)).toBe(fn);
+  });
 
   it("stays where it has no prototype, which stands for undefined", () => {
     const b = new IrFunctionBuilder(identities.next("absent"), [I32], false, new AllocSiteRegistry());
@@ -125,13 +189,13 @@ describe("#9936 an instance whose every use is known", () => {
 });
 
 /** `read(o)` tests for `Point` and has much code behind the test, so that a copy of all of it is too large. */
-function reader(): IrFunction {
+function reader(steps = 20): IrFunction {
   const b = new IrFunctionBuilder(identities.next("read"), [I32], false, new AllocSiteRegistry());
   const object = b.addParam("o", EXTERNREF);
   b.openBlock();
   const general = () => {
     let sum = b.emitConst({ kind: "i32", value: 1 }, I32);
-    for (let step = 0; step < 20; step++) sum = b.emitBinary("i32.add", sum, sum, I32);
+    for (let step = 0; step < steps; step++) sum = b.emitBinary("i32.add", sum, sum, I32);
     return sum;
   };
   const isPoint = b.emitClassInstanceOf(object, POINT);
@@ -156,6 +220,13 @@ describe("#9936 a function that tests for the class", () => {
     const [copy, kept] = inlineSmall({ functions: [calling(callee, carried), callee] }).functions;
     expect(kinds(copy!)).toEqual(["class.new", "coerce.to_externref", "coerce.from_externref", "class.get"]);
     expect(kept).toBe(callee);
+  });
+
+  it("is copied so also where all of it would fit, but not into so many places", () => {
+    const callee = reader(8);
+    const callers = Array.from({ length: 21 }, () => calling(callee, carried));
+    const { functions } = inlineSmall({ functions: [...callers, callee] });
+    expect(functions.slice(0, -1).flatMap(kinds)).not.toContain("call");
   });
 
   it("is called with an object of which nothing is known", () => {

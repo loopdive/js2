@@ -10,7 +10,7 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { usesOf } from "../analysis/function-uses.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { irValueTypes } from "../analysis/value-types.js";
-import { isKindQuestion, suspendsFunction } from "../core/node-questions.js";
+import { isA, isKindQuestion, suspendsFunction } from "../core/node-questions.js";
 import {
   directUses,
   mapArray,
@@ -20,9 +20,10 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
+import { readSlot, writeSlot } from "../core/statements.js";
 import { irTypeEquals, type IrClassShape } from "../core/types.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
-import { foldInstanceTests, isOrExtends } from "./fold-instance-tests.js";
+import { foldInstanceTests } from "./fold-instance-tests.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 import { rewriteBlocks } from "./rewriting.js";
 
@@ -54,10 +55,9 @@ export function scalarizeInstances(fn: IrFunction, registry?: AllocSiteRegistry)
 /** The values that hold the instance, or undefined where a use of one needs it. */
 function localHolders(creation: IrInstrClassNew, fn: IrFunction): ReadonlySet<IrValueId> | undefined {
   const { shape, target, args } = creation;
-  const definitions = definitionsOf(fn);
-  const prototype = definitions.get(args[0]!);
+  const prototype = definitionsOf(fn).get(args[0]!);
   // With a target it runs a constructor. Without a prototype it stands for undefined (`sealed-values.ts`).
-  if (target || shape.fields.length !== args.length || prototype?.kind === "const") return undefined;
+  if (target || (prototype?.kind === "const" && prototype.value.kind === "null")) return undefined;
   const { users, passedOn } = usesOf(fn);
   const holders = new Set([creation.result!]);
   const uses: IrInstr[] = [];
@@ -75,9 +75,9 @@ function localHolders(creation: IrInstrClassNew, fn: IrFunction): ReadonlySet<Ir
 /** Whether the cast gives a reference to an instance of `shape`, and not a trap. */
 function isCastWithin(shape: IrClassShape, { kind, resultType: type }: IrInstr): boolean {
   if (kind !== "coerce.from_externref") return false;
-  if (type?.kind === "class") return isOrExtends(shape, type.shape.classId);
+  if (type?.kind === "class") return isA(shape, type.shape.classId);
   const named = type?.kind === "val" ? type.typeRef?.binding : undefined;
-  return named?.kind === "class" && isOrExtends(shape, named.classId);
+  return named?.kind === "class" && isA(shape, named.classId);
 }
 
 function isFieldUse(
@@ -88,9 +88,8 @@ function isFieldUse(
 ): boolean {
   if (use.kind !== "class.get" && use.kind !== "class.set") return isKindQuestion(use);
   const index = shape.fields.findIndex(({ name }) => name === use.fieldName);
-  const type = shape.fields[index]?.type;
-  if (!type) return false;
-  if (use.kind === "class.set") return type.kind === "val" && !holders.has(use.newValue);
+  // A slot has a `val` type, so a store to a string or an array keeps the instance.
+  if (use.kind === "class.set") return shape.fields[index]!.type.kind === "val" && !holders.has(use.newValue);
   const given = irValueTypes(fn).get(args[index]!);
   return given !== undefined && irTypeEquals(given, use.resultType!);
 }
@@ -124,13 +123,6 @@ function withoutInstances(
 ): IrFunction {
   /** What stands for a read. A field's own value was renamed before: its definition precedes the instance. */
   const renamed = new Map<IrValueId, IrValueId>();
-  const store = (slotIndex: number, value: IrValueId): IrInstr => ({
-    kind: "slot.write",
-    slotIndex,
-    value,
-    result: null,
-    resultType: null,
-  });
   const rewritten = rewriteBlocks(fn, (original, out) => {
     const instr = renameDirectOperands(original, renamed);
     const { result, resultType } = instr;
@@ -138,14 +130,14 @@ function withoutInstances(
       if (instr.kind !== "class.new") return;
       const fields = [...gone.get(result)!.values()];
       fields.forEach(
-        ({ slotIndex }, index) => slotIndex !== undefined && out.push(store(slotIndex, instr.args[index]!)),
+        ({ slotIndex }, index) => slotIndex !== undefined && out.push(writeSlot(slotIndex, instr.args[index]!)),
       );
     } else if (instr.kind === "class.get" && gone.has(instr.value)) {
       const { slotIndex, value } = gone.get(instr.value)!.get(instr.fieldName)!;
       if (slotIndex === undefined) renamed.set(result!, renamed.get(value) ?? value);
-      else out.push({ kind: "slot.read", slotIndex, result, resultType });
+      else out.push(readSlot(slotIndex, result!, resultType!));
     } else if (instr.kind === "class.set" && gone.has(instr.value))
-      out.push(store(gone.get(instr.value)!.get(instr.fieldName)!.slotIndex!, instr.newValue));
+      out.push(writeSlot(gone.get(instr.value)!.get(instr.fieldName)!.slotIndex!, instr.newValue));
     else if (isKindQuestion(instr) && directUses(instr).some((value) => gone.has(value)))
       out.push({ kind: "const", value: { kind: "i32", value: 0 }, result, resultType });
     else out.push(instr);

@@ -27,7 +27,7 @@
 //     copied if it has at most 20 calls and calls no function itself, and only
 //     to calls with no loop beside them. The size budget below does count them.
 //     The body is the one the callee has after its own calls were replaced,
-//     or if that cannot be copied its original one. If neither can, it is the
+//     or if that cannot be copied its original one. Last comes the
 //     one for the known classes of the arguments (`instance-versions.ts`).
 //   - Callee body contains no `raw.wasm` — its `ops` may reference
 //     function-local Wasm indices (local.get, etc.) which would be invalid
@@ -237,7 +237,7 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
     bodiesOf: (caller, call, callee) => {
       const grown = inlined.get(callee.unitId) ?? callee;
       const bodies = hotCalls.has(call) ? [largeBody(callee)] : [smallBody(grown), smallBody(callee)];
-      const version = bodies.some((body) => body) ? undefined : versions.of(caller, call, grown);
+      const version = versions.of(caller, call, grown);
       if (version) bodies.push(smallBody(version));
       return bodies.filter((body) => body !== undefined);
     },

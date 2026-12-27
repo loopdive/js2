@@ -3,9 +3,9 @@
  * (#9936) Answers `class.instanceof` where the class of the object is known: a typed reference has its class or one
  * below that, and what `class.new` makes has exactly its own.
  */
-import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
 import { irValueTypes } from "../analysis/value-types.js";
+import { isA } from "../core/node-questions.js";
 import type { IrFunction, IrValueId } from "../core/nodes.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import { rewriteBlocks } from "./rewriting.js";
@@ -34,21 +34,13 @@ export function knownClassOf(
   return carried ?? (type?.kind === "class" ? { shape: type.shape, exact: false } : undefined);
 }
 
-export function isOrExtends(shape: IrClassShape, target: IrClassId): boolean {
-  for (let at: IrClassShape | undefined = shape; at; at = at.parent) if (at.classId === target) return true;
-  return false;
-}
-
 /** `fn` without the tests whose answer the classes tell; the same reference if there is none. */
 export function foldInstanceTests(fn: IrFunction, parameters?: KnownParameters): IrFunction {
   const blocks = rewriteBlocks(fn, (instr, out) => {
-    const known =
-      instr.kind === "class.instanceof"
-        ? knownClassOf(instr.value, definitionsOf(fn), irValueTypes(fn), parameters)
-        : undefined;
-    if (instr.kind !== "class.instanceof" || !known) return void out.push(instr);
-    const value = isOrExtends(known.shape, instr.targetShape.classId);
-    if (!value && !known.exact) return void out.push(instr);
+    if (instr.kind !== "class.instanceof") return void out.push(instr);
+    const known = knownClassOf(instr.value, definitionsOf(fn), irValueTypes(fn), parameters);
+    const value = isA(known?.shape, instr.targetShape.classId);
+    if (!value && !known?.exact) return void out.push(instr);
     const { result, resultType, site } = instr;
     out.push({ kind: "const", value: { kind: "bool", value }, result, resultType, site });
   });
