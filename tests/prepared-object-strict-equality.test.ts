@@ -6,6 +6,7 @@ import * as emitter from "../src/emit/binary.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 it("compares native objects and closures by identity before the primitive strict-equality arms", async () => {
   const subject = `
@@ -53,7 +54,7 @@ it("compares native objects and closures by identity before the primitive strict
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = emit.mock.calls.at(-1)?.[0];
+    const mod = lastEmitted(emit);
     const fn = mod?.functions.find(({ name }) => name === "__js_strict_eq");
     if (!mod || !fn) throw new Error("Missing compiled strict equality helper");
     const guard = fn.body.findIndex((op) => op.op === "i32.or");

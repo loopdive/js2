@@ -46,9 +46,11 @@ export interface Machine {
   valueAt(node: ts.Expression): Known;
   /** The prototypes of the values. */
   above(of: Known, at: ts.Node): Known;
+  /** Every built-in that puts a value into an object in another way than `store` and `define` tells so. */
+  keptIn(object: AbstractObject, value: Known): void;
   readonly audit?: Audit;
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
   readonly conversions: Pick<Conversions, "answersAs">;
-  readonly outside: Pick<Outside, "anything" | "changed" | "has" | "touch" | "handOutLoose">;
+  readonly outside: Pick<Outside, "anything" | "call" | "changed" | "has" | "touch" | "handOutLoose" | "mayStore">;
 }

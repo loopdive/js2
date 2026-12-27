@@ -88,12 +88,17 @@ export function oneObject({ types, open }: Known): AbstractObject | undefined {
   return isOne ? object : undefined;
 }
 
+/** The key is the private name of a class, which only its own code can spell. */
+export const isPrivate = (key: Key): boolean => typeof key === "string" && key.startsWith("#");
+/** The key of an ordinary property. One that looks like a private name counts as one that the file does not spell. */
+export const ordinaryKey = (key: Key): Key => (isPrivate(key) ? ANY : key);
+
 /** Whether an ordinary key can be that of a slot: no index, nor `__proto__`, nor (#9530) one that a private name has. */
-export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !key.startsWith("#");
+export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !isPrivate(key);
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
 const spells = (key: Key, name: string): boolean =>
-  key === ANY ? !name.startsWith("@@") : key === INDEX ? isIndexName(name) : key === name;
+  key === ANY ? !name.startsWith("@@") && !isPrivate(name) : key === INDEX ? isIndexName(name) : key === name;
 
 export type Accessor = "get" | "set";
 
@@ -512,12 +517,16 @@ export class AbstractObject {
     return this.prototypes.open !== undefined || this.inheritsFrom("Object.prototype");
   }
 
-  /** What a read of `name` can find that the file stored, and not the language. */
-  added(name: string): Known {
+  /** What a read of `name` can find that the file stored, and not the language; `run` says what a getter counts as. */
+  added(name: string, run: Run = (getter) => getter): Known {
     const { builtIns } = this.progress.outside;
     const places = [...this.chain()].flatMap((each) => (each.isBuiltIn && builtIns ? [each, builtIns] : [each]));
     return join(
-      ...places.flatMap((each) => [...each.#held(name), each.#others, ...each.#found(each.#accessors.get, name)]),
+      ...places.flatMap((each) => [
+        ...each.#held(name),
+        each.#others,
+        ...each.#found(each.#accessors.get, name).map(run),
+      ]),
     );
   }
 

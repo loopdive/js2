@@ -11,6 +11,7 @@ import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const skip = `methods.skip = function() {
   done: while (this.pos < this.input.length) {
@@ -113,7 +114,7 @@ async function compileScanner(program = subject) {
     const mod = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     for (const [i] of cases.entries()) run(mod, i);
-    return structuredClone(spy.mock.calls.at(-1)![0]);
+    return structuredClone(lastEmitted(spy)!);
   } finally {
     spy.mockRestore();
   }
@@ -377,12 +378,14 @@ methods.check${i} = function(x){
   return x;
 };`,
   ).join("\n");
+  // Only a method that something calls gets code.
+  const calls = Array.from({ length: 10 }, (_, i) => `scan.check${i}(${i});`).join(" ");
   const program = subject
     .replace("function witness", options + "\nfunction witness")
     .replace("locations: false", "locations: false, extra: false")
     .replace(
       'scan.input = "   a";',
-      'scan.input = "   a"; scan.check0(5); scan.check1(6); scan.trace = 0; for(var i=0;i<3;i++){scan.next();scan.pos=0;scan.trace=0;}',
+      `scan.input = "   a"; ${calls} scan.trace = 0; for(var i=0;i<3;i++){scan.next();scan.pos=0;scan.trace=0;}`,
     );
   const mod = await compileScanner(program);
   const bits = mod.globals.findIndex((g) => g.name === "checkedMethods");

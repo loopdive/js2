@@ -3,13 +3,13 @@
 import type { ImportedPython, MakeKernels } from "../frontend/python/imported/join.js";
 import type { KernelImage } from "../frontend/python/staged/kernels.js";
 import type { FindForeign } from "../frontend/python/staged/foreign.js";
-import type { ResidualProgram, SourceFile } from "../frontend/python/staged/program.js";
+import type { FindModule, ResidualProgram } from "../frontend/python/staged/program.js";
 import type { Accelerator } from "../frontend/python/staged/support.js";
 import type { ImportedNames, Statement } from "../frontend/python/syntax.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
-import { isPythonFile, type ProgramFiles } from "./python-files.js";
+import { isPythonFile, moduleFinder, type ProgramFiles } from "./python-files.js";
 
 /** A Python file that cannot be compiled. */
 interface PythonFailure {
@@ -136,14 +136,15 @@ function withFacades<Program extends PythonProgram>(
 const isSameFile = (one: string, other: string): boolean =>
   normalizeMultiFileName(one) === normalizeMultiFileName(other);
 
-/** Finds the module `a.b` in `a/b.py` beside the program's entry. */
-const moduleIn =
-  ({ files, entry }: PythonProgram) =>
-  (module: string): SourceFile | undefined => {
-    const wanted = `${entry}/../${module.replaceAll(".", "/")}.py`;
-    const name = Object.keys(files).find((file) => isSameFile(file, wanted));
-    return name === undefined ? undefined : { name, text: files[name]! };
-  };
+/** Finds the module `a.b` beside the program's entry. */
+export function moduleIn({ files, entry }: Pick<PythonProgram, "files" | "entry">): FindModule {
+  const texts = new Map(Object.entries(files).map(([name, text]) => [normalizeMultiFileName(name), text]));
+  return moduleFinder(
+    [normalizeMultiFileName(entry).replace(/[^/]*$/, "")],
+    (path) => texts.get(normalizeMultiFileName(path)),
+    (path) => [...texts.keys()].some((name) => name.startsWith(path)),
+  );
+}
 
 const facadeResolutions = (resolutions: ProjectModuleResolutions): ProjectModuleResolutions =>
   Object.fromEntries(

@@ -37,7 +37,7 @@ import {
   UNDEFINED,
   Reason,
 } from "./known.js";
-import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
+import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, ordinaryKey, SYMBOL } from "./objects.js";
 import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
@@ -195,7 +195,11 @@ export class Evaluation {
     return this.#keys(node, value);
   }
 
-  #keys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
+  #keys(spelled: ts.Expression | undefined, value: Known): readonly Key[] {
+    return this.#anyKeys(spelled, value).map(ordinaryKey);
+  }
+
+  #anyKeys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
     const node = spelled && skipOuterExpressions(spelled);
     if (node && api.isNumericLiteral(node)) return [node.text];
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
@@ -211,7 +215,10 @@ export class Evaluation {
 
   nameKeys(name: ts.PropertyName): readonly Key[] {
     if (api.isBigIntLiteral(name)) return [ANY];
-    const keys = api.isComputedPropertyName(name) ? this.keysOf(name.expression) : [name.text];
+    if (api.isPrivateIdentifier(name)) return [name.text];
+    const keys: readonly Key[] = api.isComputedPropertyName(name)
+      ? this.keysOf(name.expression)
+      : [ordinaryKey(name.text)];
     // Only `{ __proto__: x }` and a pattern mean the prototype.
     const isOwn =
       api.isComputedPropertyName(name) || !(api.isPropertyAssignment(name.parent) || isBinding(name.parent));
@@ -310,7 +317,7 @@ export class Evaluation {
     return (
       api.isIdentifier(node) &&
       isNothing({ types, open }) &&
-      this.symbolOf(node) === undefined &&
+      this.names.isMissing(this.symbolOf(node), node.text) &&
       !this.names.isDeclaredSomewhere(node.text)
     );
   }
@@ -496,6 +503,7 @@ export class Evaluation {
     // The options, whose properties it reads.
     this.flow.outside.handOut(argument(args, 1));
     const { audit, builtIns } = this.flow;
+    if (this.modules.loadsNothing(node)) return builtIns.promise(node, NONE);
     if (!audit) return open("imported module", node);
     if (importPhase(node) === "evaluate") return open("imported module", node, From.host);
     audit.importing(node);

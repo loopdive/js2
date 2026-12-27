@@ -23,6 +23,11 @@ const PROGRAM = `
   }
   export function withArguments(text) { return String(eval(text)); }
   export const asValue = (text) => { const run = [eval, Function]; return run[0](text) + run[1]("return " + text)(); };
+  export const constructs = (text) => answer(() => {
+    class Made extends Function { isMade() { return true; } }
+    const made = new Made("a", text);
+    return [Reflect.construct(Function, ["a", text])(7), made(3), made.isMade(), made instanceof Made].join();
+  });
   export const callsBack = (text) => answer(() => [3, 1, 2].sort((0, eval)(text)).join());
   export const same = (text) => (0, eval)(text) === point;
   export const instance = (text) => { const Made = (0, eval)(text); const made = new Made(3); return [made instanceof Made, made instanceof Point, made.double()].join(); };
@@ -143,6 +148,7 @@ for (const [title, options] of Object.entries(TARGETS))
       agree("asFunction", 5, "return a + point.x");
       agree("asFunction", 5, "return a +");
       agree("asValue", "point.x");
+      agree("constructs", "return a * 2");
     });
     it("keeps identity, classes and callbacks", () => {
       agree("same", "point");

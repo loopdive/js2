@@ -9,9 +9,10 @@ import type { Evaluator } from "./evaluator.js";
 import { enter, enterAll, keyName, missingKey } from "./dicts.js";
 import { hasKey, itemOf } from "./items.js";
 import { gathered } from "./iteration.js";
-import { elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
+import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
 import { isKnownTrue, negation, truth } from "./operators.js";
-import { checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
+import { accepts, checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
+import { textMethod } from "./text-methods.js";
 import { filled, joined, percentFormatted } from "./text.js";
 import {
   type Arguments,
@@ -19,6 +20,7 @@ import {
   bool,
   DictObject,
   int,
+  isNumber,
   ListObject,
   NONE,
   type Scalar,
@@ -27,58 +29,28 @@ import {
   type Tuple,
   typeName,
   type Value,
+  type View,
 } from "./values.js";
 
 const text = (value: Value | undefined, at: Node): string =>
   value?.kind === "str" ? value.value : refuse("only a text known at compile time is supported here", at);
-
-const oneOf = (value: Value | undefined, at: Node, holds: (each: string) => boolean): Value =>
-  bool(value?.kind === "tuple" ? value.items.some((item) => holds(text(item, at))) : holds(text(value, at)));
 
 /** What Python takes for white space, which is not quite JavaScript's `\s`. */
 const SPACE = "[\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+";
 const SPACES = new RegExp(SPACE);
 const EDGES = new RegExp(`^${SPACE}|${SPACE}$`, "g");
 
-const TEXT: Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "str" }>>>>> = {
+type TextMethods = Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "str" }>>>>>;
+
+const TEXT: TextMethods = {
   "%": takes(1, (run, self, [values], at) => percentFormatted(run, self.value, values!, at)),
-  endswith: takes(1, (_, { value }, [end], at) => oneOf(end, at, (each) => value.endsWith(each))),
-  startswith: takes(1, (_, { value }, [start], at) => oneOf(start, at, (each) => value.startsWith(each))),
-  lower: takes(0, (_, { value }) => str(value.toLowerCase())),
   format: takes(
     [0, Infinity],
     (run, { value }, args, at, keywords) => filled(run, value, { values: args, keywords }, at),
     "**",
   ),
-  isdigit: takes(0, (_, { value }) => bool(/^\p{Nd}+$/u.test(value))),
-  partition: takes(1, (_, { value }, [separator], at) => {
-    const by = separatorOf(separator, at);
-    const index = value.indexOf(by);
-    return tuple((index < 0 ? [value, "", ""] : partedAt(value, index, by)).map(str));
-  }),
-  rpartition: takes(1, (_, { value }, [separator], at) => {
-    const by = separatorOf(separator, at);
-    const index = value.lastIndexOf(by);
-    return tuple((index < 0 ? ["", "", value] : partedAt(value, index, by)).map(str));
-  }),
-  upper: takes(0, (_, { value }) => str(value.toUpperCase())),
-  strip: takes(0, (_, { value }) => str(value.replace(EDGES, ""))),
-  replace: takes(2, (_, { value }, [old, next], at) => str(value.replaceAll(text(old, at), () => text(next, at)))),
-  split: takes(
-    [0, 2],
-    (_, { value }, [separator = NONE, limit = int(-1)], at, keywords) => {
-      const most = keywords.get("maxsplit") ?? limit;
-      if (most.kind !== "int") return refuse("split() with this number of parts is not supported", at);
-      const parts =
-        separator.kind === "none" ? value.split(SPACES).filter(Boolean) : value.split(separatorOf(separator, at));
-      if (most.value < 0 || parts.length <= most.value) return new ListObject(parts.map(str));
-      if (separator.kind === "none") return refuse("split() at white space into so many parts is not supported", at);
-      const rest = parts.slice(most.value).join(separatorOf(separator, at));
-      return new ListObject([...parts.slice(0, most.value), rest].map(str));
-    },
-    "maxsplit",
-  ),
   join: takes(1, (run, separator, [values], at) => {
+    if (isNumber(values!) || values!.kind === "none") raise("TypeError", "can only join an iterable", at);
     // Python joins a set in its order.
     const all = values!.kind === "set" ? tuple(run.iterate(values!, at)) : gathered(run, values!, at);
     if (all.kind === "list" && !all.known) return joinedLater(run, separator, all, at);
@@ -94,14 +66,19 @@ const TEXT: Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "
   }),
 };
 
-const partedAt = (value: string, index: number, separator: string): readonly string[] => [
-  value.slice(0, index),
-  separator,
-  value.slice(index + separator.length),
-];
-
-const separatorOf = (value: Value | undefined, at: Node): string =>
-  text(value, at) || raise("ValueError", "empty separator", at);
+/** Short cuts for arguments that are texts with a character at least. The methods in Python do the same for all others. */
+const PLAIN_TEXT: TextMethods = {
+  endswith: takes(1, (_, { value }, [end], at) => bool(value.endsWith(text(end, at)))),
+  startswith: takes(1, (_, { value }, [start], at) => bool(value.startsWith(text(start, at)))),
+  lower: takes(0, (_, { value }) => str(value.toLowerCase())),
+  upper: takes(0, (_, { value }) => str(value.toUpperCase())),
+  strip: takes(0, (_, { value }) => str(value.replace(EDGES, ""))),
+  replace: takes(2, (_, { value }, [old, next], at) => str(value.replaceAll(text(old, at), () => text(next, at)))),
+  split: takes([0, 1], (_, { value }, [separator], at) => {
+    const parts = separator ? value.split(text(separator, at)) : value.split(SPACES).filter(Boolean);
+    return new ListObject(parts.map(str));
+  }),
+};
 
 /** The residual program joins the texts of its list. */
 function joinedLater(run: Evaluator, separator: Scalar, list: ListObject, at: Node): Value {
@@ -114,13 +91,13 @@ function joinedLater(run: Evaluator, separator: Scalar, list: ListObject, at: No
   return str("");
 }
 
-const view = (name: string, read: (self: DictObject) => readonly Value[]): Signature<MethodOf<DictObject>> =>
-  takes(0, (_, self) => ({ kind: "view", name, of: self, read: () => read(self) }));
+const view = (name: string, pick: View["pick"]): Signature<MethodOf<DictObject>> =>
+  takes(0, (_, self) => ({ kind: "view", name, of: self, pick }));
 
 const DICT: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
-  items: view("dict_items", (self) => self.entries().map(tuple)),
-  keys: view("dict_keys", (self) => self.inOrder()),
-  values: view("dict_values", ({ cells }) => [...cells.values()]),
+  items: view("dict_items", (key, value) => tuple([key, value])),
+  keys: view("dict_keys", (key) => key),
+  values: view("dict_values", (_, value) => value),
   get: takes([1, 2], (run, self, [key, otherwise = NONE], at) => {
     if (key!.kind !== "dynamic") return self.cells.get(keyName(key!, at)) ?? otherwise;
     const [isThere, value] = [hasKey(run, self, key!, at), () => itemOf(run, self, key!, at)];
@@ -175,20 +152,24 @@ function copyOf(run: Evaluator, self: DictObject, at: Node): DictObject {
   return made;
 }
 
+function drop(run: Evaluator, set: DictObject, value: Value, at: Node): void {
+  // The table of a set has eight places at least.
+  if (value.kind !== "int" || value.value < 0 || value.value > 7) set.hadLarge = true;
+  run.heap.delete(set.cells, keyName(value, at));
+}
+
 const SET: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
   add: takes(1, (run, self, [value], at) => {
     enter(self, value!, NONE, at, run.heap);
     return NONE;
   }),
-  discard: takes(1, (run, { cells }, [value], at) => {
-    const name = keyName(value!, at);
-    if (cells.has(name)) run.heap.delete(cells, name);
+  discard: takes(1, (run, self, [value], at) => {
+    if (self.cells.has(keyName(value!, at))) drop(run, self, value!, at);
     return NONE;
   }),
-  remove: takes(1, (run, { cells }, [value], at) => {
-    const name = keyName(value!, at);
-    if (!cells.has(name)) missingKey(run, value!, at);
-    run.heap.delete(cells, name);
+  remove: takes(1, (run, self, [value], at) => {
+    if (!self.cells.has(keyName(value!, at))) missingKey(run, value!, at);
+    drop(run, self, value!, at);
     return NONE;
   }),
   copy: takes(0, (run, self, _, at) => copyOf(run, self, at)),
@@ -203,12 +184,15 @@ const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
 };
 
 const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Signature<MethodOf<never>>>>>>> = {
-  str: TEXT,
-  list: { ...LIST_METHODS, index: INDEX },
-  tuple: { index: INDEX },
+  str: { ...TEXT, ...PLAIN_TEXT },
+  list: LIST_METHODS,
+  tuple: { count: COUNT, index: INDEX },
   dict: DICT,
   set: SET,
 };
+
+const isPlain = (signature: Signature<unknown>, args: Arguments): boolean =>
+  accepts(signature, args) && args.values.every((value) => value.kind === "str" && value.value !== "");
 
 function methodsOf(self: Value): Readonly<Record<string, Signature<MethodOf<never>>>> | undefined {
   if (typeName(self) === "int") return INT;
@@ -217,9 +201,11 @@ function methodsOf(self: Value): Readonly<Record<string, Signature<MethodOf<neve
 
 export function methodOfBuiltin(run: Evaluator, self: Value, name: string): Value | undefined {
   const methods = methodsOf(self);
-  if (!methods || !Object.hasOwn(methods, name)) return undefined;
+  if (!methods || !Object.hasOwn(methods, name)) return self.kind === "str" ? textMethod(run, self, name) : undefined;
   const signature = methods[name] as Signature<MethodOf<Value>>;
   const call = (args: Arguments, at: Node): Value => {
+    if (self.kind === "str" && Object.hasOwn(PLAIN_TEXT, name) && !isPlain(signature, args))
+      return textMethod(run, self, name)!.call(args, at);
     checkArguments(name, signature, args, at);
     return signature.call(run, self, args.values, at, args.keywords);
   };

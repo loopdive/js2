@@ -1,8 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Constants in LLVM's text form, bit for bit.
+// Types and constants in LLVM's text form, the constants bit for bit.
 
 import type { NumericType, ValueType } from "./decode-module.js";
+
+export const LLVM_NUMBERS = { i32: "i32", i64: "i64", f32: "float", f64: "double", v128: "<16 x i8>" } as const;
+export const LLVM_TYPES: Readonly<Record<ValueType, string>> = {
+  ...LLVM_NUMBERS,
+  funcref: "%function_ref",
+  externref: "i64",
+  exnref: "%exception",
+};
 
 export const zero = (type: ValueType): string =>
   type === "i32" || type === "i64" || type === "externref" ? "0" : "zeroinitializer";

@@ -131,7 +131,7 @@ for (const target of ["standalone"] as const) {
       expect(ex.dynamicGlobalMatchDoesNotGainMetadata()).toBe(1);
     };
     target === "standalone"
-      ? it.fails("RESIDUAL: global match dynamic metadata stays absent", dynamicGlobalMatchMetadata)
+      ? it("RESIDUAL: global match dynamic metadata stays absent", dynamicGlobalMatchMetadata)
       : it("does not give a global match result capture metadata", dynamicGlobalMatchMetadata);
 
     it("evaluates a dynamic capture receiver and key once", () => {

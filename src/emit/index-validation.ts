@@ -2,6 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { readEnv } from "../env.js";
 import type { TypeDef, WasmModule } from "../ir/types.js";
+import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
 import { emitWat } from "./wat.js";
 
@@ -68,7 +69,7 @@ export function setValidationCtx(ctx: EmitValidationCtx | null): void {
   valCtx = ctx;
 }
 
-export function makeValidationCtx(mod: WasmModule): EmitValidationCtx {
+export function makeValidationCtx(mod: WasmModule<LoweredInstr>): EmitValidationCtx {
   let numImportFuncs = 0;
   let numImportGlobals = 0;
   let numImportTags = 0;

@@ -24,6 +24,27 @@ export const decoratorsOf = (node: ts.Node): readonly ts.Decorator[] =>
 
 export const isDecorated = (node: ts.Node): boolean => decoratorsOf(node).length > 0;
 
+/** The setter of the property of a getter of a class, or the getter of a setter's; none for a key that only the run knows. */
+export function otherAccessor(accessor: ts.AccessorDeclaration): ts.AccessorDeclaration | undefined {
+  const key = writtenKey(accessor.name);
+  return (accessor.parent as ts.ClassLikeDeclaration).members.find(
+    (other): other is ts.AccessorDeclaration =>
+      ts.isAccessor(other) &&
+      other.kind !== accessor.kind &&
+      isStaticElement(other) === isStaticElement(accessor) &&
+      key !== undefined &&
+      writtenKey(other.name) === key,
+  );
+}
+
+/** The key as the source writes it, unless only the run tells it. */
+export function writtenKey(name: ts.PropertyName): string | undefined {
+  if (ts.isIdentifier(name)) return JSON.stringify(name.text);
+  const literal = ts.isComputedPropertyName(name) ? name.expression : name;
+  if (ts.isNumericLiteral(literal)) return literal.text;
+  return ts.isStringLiteralLike(literal) ? JSON.stringify(literal.text) : undefined;
+}
+
 /** Whether a class or one of its elements has a decorator. */
 export const hasDecorators = (node: ts.ClassLikeDeclaration): boolean => [node, ...node.members].some(isDecorated);
 
@@ -147,12 +168,19 @@ export const privateElements = (node: ts.ClassLikeDeclaration): readonly Private
   ...classFields(node).filter(isPrivateField),
 ];
 
+/** (#10131) Whether a method or an accessor of `placement` has a decorator, which may add an initializer. */
+export const hasDecoratedMethod = (node: ts.ClassLikeDeclaration, placement: ClassPlacement): boolean =>
+  node.members.some(
+    (member) => isDecorated(member) && !ts.isPropertyDeclaration(member) && placementOf(member) === placement,
+  );
+
 /**
- * (#8336) Whether a class has an initializer unit of `placement`: one that runs its elements, and (#8385) on an
- * instance adds the private methods and accessors.
+ * (#8336) Whether a class has an initializer unit of `placement`: one that runs its elements, (#8385) on an instance
+ * adds the private methods and accessors, and (#10131) runs what decorators of its methods added.
  */
 export const runsInitializer = (node: ts.ClassLikeDeclaration, placement: ClassPlacement): boolean =>
   initializerElements(node, placement).length > 0 ||
+  hasDecoratedMethod(node, placement) ||
   (placement === "instance" && privateMethods(node, placement).length > 0);
 
 /**

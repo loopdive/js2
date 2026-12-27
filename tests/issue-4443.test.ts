@@ -45,7 +45,7 @@
  *    arm answered.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
 async function runStandalone(src: string, fn = "f"): Promise<unknown> {
   const r = await compile(src, {
@@ -57,8 +57,8 @@ async function runStandalone(src: string, fn = "f"): Promise<unknown> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const mod = await WebAssembly.compile(r.binary as BufferSource);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = await WebAssembly.instantiate(mod, r.importObject);
-  return (exports as Record<string, () => unknown>)[fn]!();
+  const instance = await WebAssembly.instantiate(mod, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => unknown>)[fn]!();
 }
 
 /** The `Number.prototype.match = String.prototype.match` shape of A2_T17/T18. */

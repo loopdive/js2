@@ -31,7 +31,7 @@ export interface Caller {
 
 /** The globals whose functions or names are known, those that make functions of texts, and the one that makes a realm. */
 const GLOBALS: ReadonlySet<string> = new Set(
-  "eval Function String Number Boolean Object Array JSON Math Reflect Symbol parseInt parseFloat escape unescape encodeURIComponent decodeURIComponent"
+  "eval Function String Number Boolean Object Array JSON Math Reflect Symbol ShadowRealm parseInt parseFloat escape unescape encodeURIComponent decodeURIComponent"
     .split(" ")
     .concat(TYPED_ARRAY_NAMES, CREATE_REALM_ENTRY),
 );
@@ -40,6 +40,9 @@ export const builtInGlobal = (name: string): Value => (GLOBALS.has(name) ? new B
 
 /** The global object of another realm that the test host makes, and what stands before the names of its members. */
 export const OTHER_REALM = "%realm%";
+
+/** A ShadowRealm, and what stands before the names of its members. */
+export const SHADOW_REALM = "%shadow realm%";
 
 /** The globals of {@link GLOBALS} that are no functions, and so have no name. */
 const NAMESPACES: ReadonlySet<string> = new Set(["JSON", "Math", "Reflect"]);
@@ -187,6 +190,7 @@ export const membersOf = (value: Value, of: (key: string, value: Value) => Value
 };
 
 const READERS: Readonly<Record<string, Reader>> = {
+  ShadowRealm: () => new BuiltIn(SHADOW_REALM),
   [CREATE_REALM_ENTRY]: () => new BuiltIn(OTHER_REALM),
   String: (args, caller) => (args.length === 0 ? "" : caller.text(args[0])),
   Object: ([value]) => (value === undefined || value === null ? new Obj() : value),

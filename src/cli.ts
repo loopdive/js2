@@ -9,10 +9,16 @@ import { sourceFilePath } from "./cli/source-file.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory } from "./cli-cache-directory.js";
+import { PROGRAM_SUFFIX } from "./native/clang.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { type ReachRequest, reachRequest, runReach } from "./reach/command-line.js";
 import { isLibraryLink, LIBRARY_LINKS, type LibraryLink } from "./shared/contracts/library-link.js";
-import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
+import {
+  BUILD_PREFERENCES,
+  type BuildPreference,
+  isBuildPreference,
+  type ModuleOptimizer,
+} from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
 // the cache only helps modules compiled after it is enabled. Namespace import
@@ -107,6 +113,9 @@ Options:
   --ir              Compile a program without what the compiler does not support
                     yet: that code throws when it is reached (#8980). Without the
                     flag such code is an error.
+  --experimental-decorators
+                    Run the decorators of TypeScript files as TypeScript's older
+                    ones, as the setting experimentalDecorators does (#10162).
   --guard-keys      Let object[key] find only what the program stored, never
                     __proto__, constructor or a member of a built-in, so that
                     data cannot reach what all code shares (#9190).
@@ -185,6 +194,9 @@ Options:
                     -Oz in place of the -O level, 'quick-build' leaves the
                     optimizers out, for a program that runs once.
                     Default: a balance.
+  --optimizer llvm  With --target linear: LLVM optimizes the module before
+                    wasm-opt does. Often faster, larger, and a longer build.
+                    Needs clang 18 or newer and fails without it.
   --library-link <m>
                     How a program gets js2's own libraries, such as console and
                     URL: whole-program (default) compiles them with it, static
@@ -266,10 +278,12 @@ let hostBridge: "auto" | "off" = "auto";
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
 let prefer: BuildPreference | undefined;
 let libraryLink: LibraryLink | undefined;
+let optimizer: ModuleOptimizer | undefined;
 let target: "linear" | "wasi" | "standalone" = "standalone";
 let quiet = false;
 let ir = false;
 let guardKeys = false;
+let experimentalDecorators = false;
 let freezeBuiltIns = false;
 let reach: ReachRequest | undefined;
 let omitFunctionSource = false;
@@ -323,6 +337,13 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     prefer = value;
+  } else if (arg === "--optimizer" || arg.startsWith("--optimizer=")) {
+    const value = arg === "--optimizer" ? args[++i] : arg.slice("--optimizer=".length);
+    if (value !== "llvm") {
+      console.error(`Unknown optimizer: ${value} (expected llvm)`);
+      process.exit(1);
+    }
+    optimizer = value;
   } else if (arg === "--check-types") {
     checkTypes = true;
   } else if (arg === "--skip-semantic-diagnostics") {
@@ -353,6 +374,8 @@ for (let i = 0; i < args.length; i++) {
     ir = true;
   } else if (arg === "--guard-keys") {
     guardKeys = true;
+  } else if (arg === "--experimental-decorators") {
+    experimentalDecorators = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
   } else if (["--reach", "--accept-reach", "--check-reach"].includes(arg.split("=")[0]!)) {
@@ -499,7 +522,7 @@ if (!inputPath) {
 native ||= !besideNative && Object.keys(nativeOptions).length > 0;
 
 if (native) {
-  const other = args.find((arg) => /^--(target|standalone|wat|emit-wat|host-bridge)\b/.test(arg));
+  const other = args.find((arg) => /^--(target|standalone|wat|emit-wat|host-bridge|optimizer)\b/.test(arg));
   if (other || explainMode !== undefined) {
     console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
     process.exit(1);
@@ -550,7 +573,7 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 // used to dump artifacts into `node_modules` (loopdive/js2wasm#389). Writing to the
 // CWD keeps output in the user's working tree; `-o <dir>` still overrides.
 const dir = outDir ? resolve(outDir) : process.cwd();
-const programPath = resolve(dir, name);
+const programPath = resolve(dir, `${name}${PROGRAM_SUFFIX}`);
 if ((native || besideNative) && programPath === absInput) {
   console.error(`error: the program would replace ${absInput}. Choose another directory with --out`);
   process.exit(1);
@@ -564,6 +587,7 @@ const compileOptions = {
   emitWat: emitWat || watOnly,
   optimize,
   ...(prefer ? { prefer } : {}),
+  ...(optimizer ? { optimizer } : {}),
   ...(libraryLink ? { libraryLink } : {}),
   target,
   ...(native
@@ -575,6 +599,7 @@ const compileOptions = {
       }
     : {}),
   ...(ir ? { ir } : {}),
+  ...(experimentalDecorators ? { experimentalDecorators: true } : {}),
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(omitFunctionSource ? { omitFunctionSource } : {}),
@@ -610,7 +635,8 @@ if (usesLibraries) {
   const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
   useLibraryStore(openLibraryStore(cacheDirectory ?? defaultCacheDirectory(dirname(absInput))));
 }
-if (cacheDirectory) {
+// The store does not know which clang a build with LLVM comes from.
+if (cacheDirectory && !optimizer) {
   const { openBuildStore } = await import("./cli-build-store.js");
   useBuildStore(openBuildStore(cacheDirectory, { usesLibraries }));
 }
@@ -719,7 +745,8 @@ if (watOnly) {
 mkdirSync(dir, { recursive: true });
 /** Builds the program for this machine from its module. */
 async function writeProgram(binary: Uint8Array): Promise<void> {
-  const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
+  const { buildExecutable } = await import("./native/build-executable.js");
+  const { NativeBuildError } = await import("./native/clang.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
     const { compiler } = buildExecutable(binary, programPath, nativeOptions);

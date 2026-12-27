@@ -43,7 +43,7 @@ import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { FUNCTION_LINK, OBJECT_LINK, type PrototypeLink } from "./dynamic-set-prototype.js";
 import { typedArrayConstructorTest } from "./dynamic-typed-array.js";
 import { heldElementConstructors } from "./dynamic-typed-array-content.js";
-import type { Arm } from "./dynamic-value-chains.js";
+import { booleanConst, type Arm } from "./dynamic-value-chains.js";
 import {
   IS_OBJECT,
   crossesRealms,
@@ -51,7 +51,8 @@ import {
   isOrdinaryObject,
   reachesIteratorConstructor,
 } from "./dynamic-value-kinds.js";
-import { CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import { withProxies } from "./proxy-dispatch.js";
 
 /**
  * The operands of a `super(…)`: the parent, the new object's prototype by new.target, the argument vector, and in a
@@ -147,9 +148,9 @@ export function builtinSuperTests(b: ObjectStaticBuilders, superOperands: SuperO
     instr,
     callee: parent,
     list,
-    prototype: (_byDefault, { store } = OBJECT_LINK) => ({
+    prototype: (_byDefault, link = OBJECT_LINK) => ({
       instrs: [],
-      link: (object) => [realmCall(store, [object, prototype])],
+      link: (object) => linkTo(b, instr, link, object, prototype),
     }),
     object: () => heir,
   };
@@ -264,6 +265,26 @@ const typedArrayDefault =
 
 const prototypeIdOf = (name: string): string => `%${name}.prototype%`;
 
+/** Links the new `object` to `prototype`. (#10218) A function that QuickJS made is a proxy, which takes it by its trap. */
+function linkTo(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  { store, holdsFunction }: PrototypeLink,
+  object: IrValueId,
+  prototype: IrValueId,
+): IrInstr[] {
+  const stored = realmCall(store, [object, prototype]);
+  if (!holdsFunction) return [stored];
+  return withProxies(
+    b,
+    instr,
+    object,
+    (proxies, proxy) => (r) => proxies.internal(instr, "setPrototypeOf", proxy, [prototype], r),
+    () => (r) => [stored, booleanConst(true, r)],
+    BOOLEAN,
+  )(b.fresh());
+}
+
 /**
  * newTarget's `prototype`, which `read` finds; where that is no object, an object made before it keeps the built-in's
  * own, unless (#8781) newTarget may be another realm's function: then it takes `byDefault`, that realm's.
@@ -273,7 +294,7 @@ function prototypeOf(
   instr: IrInstr,
   read: Arm,
   byDefault: Arm,
-  { store, holdsFunction }: typeof OBJECT_LINK,
+  link: PrototypeLink,
 ): PrototypeRead {
   const prototype = b.fresh();
   const linkDefault =
@@ -281,7 +302,7 @@ function prototypeOf(
     (r) => {
       if (!crossesRealms(b.program)) return [carried(object, r)];
       const own = b.fresh();
-      return [...byDefault(own), realmCall(store, [object, own]), carried(object, r)];
+      return [...byDefault(own), ...linkTo(b, instr, link, object, own), carried(object, r)];
     };
   return {
     instrs: read(prototype),
@@ -291,8 +312,8 @@ function prototypeOf(
         prototype,
         b.fresh(),
         (kind, r) => {
-          if (isOrdinaryObject(kind) || (holdsFunction && kind === "function"))
-            return [realmCall(store, [object, prototype]), carried(object, r)];
+          if (isOrdinaryObject(kind) || (link.holdsFunction && kind === "function"))
+            return [...linkTo(b, instr, link, object, prototype), carried(object, r)];
           return IS_OBJECT[kind]
             ? b.abort(instr, "exotic object as a newTarget's prototype", r)
             : linkDefault(object)(r);

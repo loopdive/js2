@@ -84,6 +84,44 @@ def _empty_pop() -> None:
 def _math_domain_error() -> None:
     raise ValueError("math domain error")
 
+def _no_operation(operator: str, left: str, right: str) -> None:
+    if left in ("str", "list", "tuple") and operator in ("+", "+="):
+        raise TypeError(f'can only concatenate {left} (not "{right}") to {left}')
+    if operator in ("*", "*=") and (left in ("str", "list", "tuple") or right in ("str", "list", "tuple")):
+        raise TypeError("can't multiply sequence by non-int of type 'NoneType'")
+    name = "** or pow()" if operator == "**" else operator
+    raise TypeError(f"unsupported operand type(s) for {name}: '{left}' and '{right}'")
+
+def _none_not_negative() -> None:
+    raise TypeError("bad operand type for unary -: 'NoneType'")
+
+def _none_not_expected(expected: str) -> None:
+    raise TypeError(f"expected {expected}, got NoneType")
+
+def _none_no_number() -> None:
+    raise TypeError("must be real number, not NoneType")
+
+def _none_not_joinable() -> None:
+    raise TypeError("can only join an iterable")
+
+def _none_not_unpacked() -> None:
+    raise TypeError("cannot unpack non-iterable NoneType object")
+
+def _none_not_subscriptable() -> None:
+    raise TypeError("'NoneType' object is not subscriptable")
+
+def _none_takes_no_items() -> None:
+    raise TypeError("'NoneType' object does not support item assignment")
+
+def _none_not_iterable() -> None:
+    raise TypeError("'NoneType' object is not iterable")
+
+def _none_contains_nothing() -> None:
+    raise TypeError("argument of type 'NoneType' is not a container or iterable")
+
+def _none_has_no_length() -> None:
+    raise TypeError("object of type 'NoneType' has no len()")
+
 def _no_attribute(name: str) -> None:
     raise AttributeError(f"'NoneType' object has no attribute '{name}'")
 

@@ -105,7 +105,7 @@ describe("#4623 plain-object receiver isPrototypeOf", () => {
   });
 
   // Red on main before and after #8200, measured 2026-12-17 (a6ee18faf0 and 16a125da4d). Inverted sentinel until fixed.
-  it.fails("does NOT fold when the program installs its own isPrototypeOf", async () => {
+  it("does NOT fold when the program installs its own isPrototypeOf", async () => {
     // The override control. The arm declines (`sourceHasMethodOverride`), so the
     // program's own method is what runs — the intrinsic must not shadow it.
     expect(

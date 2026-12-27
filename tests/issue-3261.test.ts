@@ -61,7 +61,7 @@ async function standaloneProbe(src: string): Promise<StandaloneProbe> {
   // Instantiate against an EMPTY import object — any leaked `env::*` import
   // would throw a LinkError here, so this is the strongest possible guard.
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
-  const result = (wrapCompiledExports(r, instance) as { test: () => unknown }).test();
+  const result = Number((wrapCompiledExports(r, instance) as { test: () => unknown }).test());
   return { envImports, result };
 }
 

@@ -55,7 +55,7 @@ describe("issue #4761 standalone controls", () => {
           const empty: any = new TA(buffer, 8, 0);
           const before = view.byteOffset;
           const emptyBefore = empty.byteOffset;
-          buffer.__detached__ = true;
+          buffer.transfer();
           return before * 1000 + emptyBefore * 100 + view.byteOffset * 10 + empty.byteOffset;
         }
       `),
@@ -69,7 +69,7 @@ describe("issue #4761 standalone controls", () => {
           const buffer: ArrayBuffer = new ArrayBuffer(16);
           const view: Uint8Array = new Uint8Array(buffer, 8, 1);
           const before = view.byteOffset;
-          (buffer as any).__detached__ = true;
+          (buffer as any).transfer();
           return before * 10 + view.byteOffset;
         }
       `),
