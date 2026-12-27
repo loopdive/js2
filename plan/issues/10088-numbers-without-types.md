@@ -53,7 +53,8 @@ Measured 2026-12-27 on main ef1956a9bf, Node 24:
 - The 805 programs and Acorn (1,160,827 bytes): same bytes as main.
 - With an analysis that gives up at once, 13 npm packages (Babel's parser, css-tree, lodash, postcss, yaml ...) compile
   without a further spot of this kind.
-- BUNDLE
+- The bundle with this change and #10057, the plain command: no spot that throws is left (three before). 551 s, 7.5 GB at the peak,
+  16.7 MB.
 
 ## Limits
 
