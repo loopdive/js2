@@ -72,3 +72,5 @@ container on 2026-12-26. All rows are the same: 53 pass for each target.
   a program with these names gets. The prewarm step now tells the compile that the library holds them. The file has
   53 instead of 63 MB, and its build takes 96 instead of 149 s (both at the same time in one container). The 53 files
   again, one run after the other: 801 instead of 930 s, all rows the same. The table above is from before this.
+- Since #9821 and #9824 the time limit is no longer the reason: the full run of 611d14cef (2026-12-26 21:29 UTC) has 40
+  files over the limit on linear memory, 37 of them of Temporal and Intl. Both targets took 53.9 machine hours there.
