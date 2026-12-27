@@ -9,7 +9,7 @@ import { GLOBAL_VALUE_NAMES, HOST_ONLY_GLOBAL_NAMES } from "../shared/contracts/
 import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import { CALLED_BY_PAGE, type LibraryPart, pageGlobal, pageLibrary, type PageNames } from "./page-library.js";
 import type { MemberKind } from "./page-objects.js";
-import { runTimeNames } from "./page-names.js";
+import { partsOf, runTimeNames } from "./page-names.js";
 import { pageReads, type PageWarning } from "./page-reads.js";
 
 /** The methods that answer an iterator. */
@@ -180,6 +180,16 @@ const readsTag = (name: ts.Identifier): boolean => {
   );
 };
 
+const { StringLike, NumberLike, BooleanLike, Undefined, Null, Void } = ts.TypeFlags;
+const PRIMITIVE = StringLike | NumberLike | BooleanLike | Undefined | Null | Void;
+
+/** (#10099) Whether the page's global is a function such as `prompt`, which takes and answers only primitive values. */
+function givesNoObject(global: ts.Declaration, checker: ts.TypeChecker): boolean {
+  if (!ts.isFunctionDeclaration(global) || !global.type) return false;
+  const types = [global.type, ...global.parameters.map(({ type }) => type!)].map(checker.getTypeFromTypeNode);
+  return types.flatMap(partsOf).every(({ flags }) => (flags & PRIMITIVE) !== 0);
+}
+
 /** What the program uses of its page, or nothing when it needs none. */
 export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const { checker } = ast;
@@ -202,7 +212,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const needsNames = runTimeNames(checker, (name) => all.has(name));
   // A prototype can reach an untyped delete or an alias of Reflect.deleteProperty.
   let mayDelete = false;
-  const visit = (node: ts.Node): void => {
+  const visitUseOfObjects = (node: ts.Node): void => {
     mayDelete ||=
       ts.isDeleteExpression(node) ||
       ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "deleteProperty");
@@ -223,14 +233,19 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     if (probe && isPageClass(probe.ofClass)) addTo(probed, probe.name, probe.ofClass.text);
     if (passesOptions(node)) parts.add("listeners");
     if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
+    if (ts.isIdentifier(node) && node.text === "handleEvent") parts.add("listeners");
+    if (ts.isIdentifier(node) && readsTag(node)) parts.add("tags");
+  };
+  // Without an object of the page no name in the program stands for a member of one.
+  const hasObjects = [...globals, ...mirrored].some((name) => !givesNoObject(declarationOf(name)!, checker));
+  const visit = (node: ts.Node): void => {
+    if (hasObjects) visitUseOfObjects(node);
     // A program that only takes them asks with `typeof value === "bigint"`.
     if (ts.isBigIntLiteral(node) || (ts.isStringLiteralLike(node) && node.text === "bigint")) parts.add("bigints");
     if (ts.isIdentifier(node)) {
       if (/bigint/i.test(node.text)) parts.add("bigints");
       if (isUint8(node.text)) parts.add("bytes");
-      if (node.text === "handleEvent") parts.add("listeners");
       if (CONVERTED.has(node.text)) parts.add("conversions");
-      if (readsTag(node)) parts.add("tags");
     }
     ts.forEachChild(node, visit);
   };

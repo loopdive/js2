@@ -5,7 +5,7 @@ import { ts } from "../ts-api.js";
 
 const UNTYPED = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.NonPrimitive;
 
-const partsOf = (type: ts.Type): readonly ts.Type[] => (type.isUnionOrIntersection() ? type.types : [type]);
+export const partsOf = (type: ts.Type): readonly ts.Type[] => (type.isUnionOrIntersection() ? type.types : [type]);
 
 const isOfPage = (type: ts.Type): boolean =>
   partsOf(type).some(({ symbol }) => symbol?.declarations?.some(isDomDeclaration));

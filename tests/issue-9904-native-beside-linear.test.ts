@@ -35,6 +35,7 @@ function outcome(exports: ObservedExports): string[] {
 const NO_NAME_IN_C = `☿ "`;
 
 const PROGRAMS: Record<string, [source: string, first: string]> = {
+  "has nothing to run": ["// only a comment", "done"],
   "prints, also beyond ASCII": [`console.log("grün \\ud83d\\ude00", 1.5);`, "done"],
   "prints from a job": [`Promise.resolve(1).then(function (n) { console.log("job", n); });`, "done"],
   "throws an error": [`throw new TypeError("no");`, "threw"],
