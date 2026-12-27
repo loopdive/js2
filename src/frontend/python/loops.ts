@@ -13,7 +13,7 @@ import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { listOfTuple } from "./literals.js";
 import { boxed } from "./objects/conversions.js";
 import { typedOr } from "./objects/fallback.js";
-import { iterator, next, requireNoException } from "./objects/operations.js";
+import { iterator, next } from "./objects/operations.js";
 import { i32 } from "./objects/runtime.js";
 import { setIterator } from "./sets.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
@@ -95,7 +95,7 @@ function forValues(body: PythonBody, given: PythonValue, at: Node, visit: Visit)
 function forObject(body: PythonBody, iterable: PythonValue, at: Node, visit: Visit): void {
   const { builder, ownership } = body;
   const { line, column } = at.position;
-  const iterating = ownership.slotOf(`for@${line}:${column}`);
+  const iterating = ownership.slotOf(`for@${line}:${column}`, OBJECT);
   ownership.within(() => ownership.write(iterating, iterator(body, ownership.own(iterable.id))));
   const found = builder.declareSlot("for$next", { kind: "i32" });
   whileLoop(
@@ -108,7 +108,7 @@ function forObject(body: PythonBody, iterable: PythonValue, at: Node, visit: Vis
     },
     () => visit(ownership.own(builder.emitSlotReadAs(found, I32))),
   );
-  requireNoException(body);
+  body.runtime!.requireSuccess(body);
   ownership.clear(iterating);
 }
 

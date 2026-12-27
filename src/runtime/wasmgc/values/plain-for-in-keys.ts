@@ -24,7 +24,6 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import {
   admitPlainObject,
-  ALLOWED_MARKS,
   eachEntry,
   entryField,
   entryFlag,
@@ -69,7 +68,6 @@ function admitReceiver(d: PlainObjectOperands, at: Slots): NeutralInstr[] {
       {
         fail,
         endsAt: isObject(d, parent, d.objectPrototype),
-        allowed: ALLOWED_MARKS,
         body: [
           ...refuseGlobalObject(d, parent, 2),
           ...objectField(d, parent, OBJECT_FIELD.count),

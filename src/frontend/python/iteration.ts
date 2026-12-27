@@ -5,7 +5,7 @@ import { comprehension, isGenerator, quantified } from "./comprehensions.js";
 import { dictIterator, isDict, isView } from "./dictionaries.js";
 import { newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
-import { callGeneric, callInstance } from "./generic.js";
+import { callGeneric, callInstance, type GenericFunction } from "./generic.js";
 import { advance, current, elementOf, isIteratorValue, type IteratorValue } from "./iterators.js";
 import { isInstance } from "./classes.js";
 import { boxed, isOptional } from "./optionals.js";
@@ -13,7 +13,11 @@ import { isOwnCode, ITERABLES_MODULE } from "./library.js";
 import { callOf, iterableOf, iterated, rangeArguments } from "./loops.js";
 import { isEmpty } from "./literals.js";
 import type { PythonModule } from "./module.js";
+import { intConstant } from "./numbers.js";
+import { lengthened } from "./open-types.js";
+import { calculatedExactly } from "./objects/integers.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
+import { elementsOf, isTupleValue } from "./tuples.js";
 import { irTypeOf, isList, listOf } from "./types.js";
 
 const iterables = ({ module }: PythonBody) => module.library(ITERABLES_MODULE)!;
@@ -119,7 +123,7 @@ const INTERNAL: Readonly<Record<string, Call>> = {
   _current: (body, at) => current(body, body.value(at.args[0]!) as IteratorValue),
   _empty: (body, at) => {
     const element = elementOf(body.value(at.args[0]!).type) ?? refuse("this is no iterable", at);
-    return newList(body, listOf(element), []);
+    return newList(body, lengthened(body.module, listOf(element), at), []);
   },
 };
 
@@ -134,6 +138,29 @@ export function iterableCall(body: PythonBody, name: string, at: ExpressionOf<"c
   const [first] = at.args;
   if ((name === "any" || name === "all") && at.args.length === 1 && !at.keywords.length && isGenerator(first!))
     return quantified(body, first, name === "all");
+  if (name === "sum" && body.objects && body.hasLongIntegers) return exactSum(body, at);
+  return callWithIterables(body, name, generic, at);
+}
+
+/** `sum(…)` where nobody says that integers stay short. */
+function exactSum(body: PythonBody, at: ExpressionOf<"call">): PythonValue {
+  const sum = callWithIterables(body, "sum", iterables(body).generic("_sum_in_parts")!, at)!;
+  if (!isTupleValue(sum)) return sum;
+  const [high, low] = [0, 1].map(elementsOf(body, sum));
+  return calculatedExactly(
+    body,
+    "+",
+    [calculatedExactly(body, "*", [high!, intConstant(body, 2 ** 32)], at)!, low!],
+    at,
+  )!;
+}
+
+function callWithIterables(
+  body: PythonBody,
+  name: string,
+  generic: GenericFunction,
+  at: ExpressionOf<"call">,
+): PythonValue | undefined {
   const asksFirst = ASKING_FIRST.has(name);
   return callGeneric(
     body,
