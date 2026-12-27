@@ -12,8 +12,11 @@ import { jammableNest } from "../src/ir/analysis/loop-dependence.js";
 import { slotSsaOf } from "../src/ir/analysis/slot-ssa.js";
 import { IrFunctionBuilder, irVal } from "../src/ir/index.js";
 import type { IrInstrForLoop, IrType, IrValueId } from "../src/ir/nodes.js";
+import { unrollAndJam } from "../src/ir/passes/unroll-and-jam.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { expectSameAsRead } from "./helpers/packed-columns.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { watFunction } from "./helpers/wat-functions.js";
 
@@ -257,7 +260,7 @@ function handBuilt({ from = "own array", innerEnd, next, inInner, update, after,
   b.terminate({ kind: "return", values: [b.emitConst({ kind: "f64", value: 0 }, F64)] });
   const fn = b.finish();
   const nest = fn.blocks[0]!.instrs.find((instr): instr is IrInstrForLoop => instr.kind === "for.loop")!;
-  return { nest, facts: { defs: definitionsOf(fn), ssa: slotSsaOf(fn)! } };
+  return { fn, nest, facts: { defs: definitionsOf(fn), ssa: slotSsaOf(fn)! } };
 }
 
 const isJammable = (parts: Parts): boolean => {
@@ -271,6 +274,20 @@ describe("#8394 the nest of hand-built IR", () => {
   it("is jammable as it is, and not when it loads from an array that may be the stored one", () => {
     expect(isJammable({})).toBe(true);
     expect(isJammable({ from: "any array" })).toBe(false);
+  });
+
+  it("puts the loop over groups in front of the old one, in the columns of the function", () => {
+    const { fn, nest } = handBuilt({});
+    const jammed = unrollAndJam(fn);
+    expect(verifyIrFunction(jammed)).toEqual([]);
+    expectSameAsRead(jammed);
+    const loops = jammed.blocks[0]!.instrs.filter(({ kind }) => kind === "for.loop");
+    expect(loops).toHaveLength(2);
+    expect(loops[1]).toEqual(nest);
+    // Three of the four copies have a sum of their own.
+    expect(jammed.slots).toHaveLength(fn.slots!.length + 3);
+    const alone = handBuilt({ from: "any array" }).fn;
+    expect(unrollAndJam(alone)).toBe(alone);
   });
 
   it("is not jammable when the update stores an element: it runs once for a whole group", () => {
