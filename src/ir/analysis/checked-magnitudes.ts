@@ -5,13 +5,12 @@
  * range of integers cannot say this. The front end emits that check in front of a loop (`lowerCheckedCounterLoop`); a call of
  * `Math.abs` in the source is an intrinsic and not one of these.
  */
-import {
-  forEachNestedBuffer,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrBinary,
-  type IrValueId,
-} from "../core/nodes.js";
+import type { IrFunction, IrInstrBinary, IrValueId } from "../core/nodes.js";
+import { Held, Kind, Op } from "../packed/codes.js";
+import type { Definitions } from "../packed/definitions.js";
+import { Part } from "../packed/fixed-parts.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { readingOf } from "../packed/reading.js";
 import type { IntegerRange } from "./integer-range.js";
 import { unguarded, type SlotSsa, type SlotValue } from "./slot-ssa.js";
 import { decidedComparisons, testedRelationOf } from "./slot-tests.js";
@@ -33,11 +32,13 @@ export class CheckedMagnitudes {
 
   constructor(
     fn: IrFunction,
-    private readonly defs: ReadonlyMap<IrValueId, IrInstr>,
+    private readonly defs: Definitions,
     private readonly reaching: SlotSsa["reaching"],
     private readonly rangeOf: (value: IrValueId) => IntegerRange | undefined,
   ) {
-    for (const { instrs } of fn.blocks) this.walk(instrs, NOTHING_CHECKED);
+    const packed = readingOf(fn);
+    for (let block = 0; block < packed.blockCount; block++)
+      this.walk(packed, packed.blockFirst[block]!, NOTHING_CHECKED);
   }
 
   /** The greatest magnitude that `value` can have at `comparison`, which reads it. It is not NaN then. */
@@ -47,15 +48,17 @@ export class CheckedMagnitudes {
     return Number.isFinite(magnitude) ? magnitude : undefined;
   }
 
-  private walk(buffer: readonly IrInstr[], checks: Checks): void {
-    for (const instr of buffer) {
-      if (instr.kind === "if" || instr.kind === "if.stmt") {
-        this.walk(instr.then, this.checksBehind(instr.cond, true, checks));
-        this.walk(instr.else, this.checksBehind(instr.cond, false, checks));
-        continue;
+  private walk(packed: PackedFunction, first: number, checks: Checks): void {
+    for (let instr = first; instr !== NONE; instr = packed.next[instr]!) {
+      const start = packed.buffers[instr]!;
+      const count = packed.bufferCount[instr]!;
+      const condition = packed.flagsOf(instr) & Part.isBranch ? packed.operandOf(instr, 0) : undefined;
+      if (checks !== NOTHING_CHECKED && packed.kindOf(instr) === Kind.binary)
+        this.checksAt.set(packed.result[instr]! as IrValueId, checks);
+      for (let arm = 0; arm < count; arm++) {
+        const behind = condition === undefined ? checks : this.checksBehind(condition, arm === 0, checks);
+        this.walk(packed, packed.firsts[start + arm]!, behind);
       }
-      if (instr.kind === "binary" && checks !== NOTHING_CHECKED) this.checksAt.set(instr.result!, checks);
-      forEachNestedBuffer(instr, (nested) => this.walk(nested, checks));
     }
   }
 
@@ -72,10 +75,9 @@ export class CheckedMagnitudes {
     if (!relation || relation === "ne") return [];
     const isUpper = relation === "lt" || relation === "le";
     const [magnitude, limit] = isUpper ? [lhs, rhs] : [rhs, lhs];
-    const checked = this.defs.get(magnitude);
+    const number = this.defs.operandUnder(Op["f64.abs"], magnitude);
     const constant = this.constantOf(limit);
-    if (constant === undefined || checked?.kind !== "unary" || checked.op !== "f64.abs") return [];
-    return [[this.holderOf(checked.rand), constant]];
+    return constant === undefined || number === undefined ? [] : [[this.holderOf(number), constant]];
   }
 
   private holderOf(value: IrValueId): Holder {
@@ -85,8 +87,7 @@ export class CheckedMagnitudes {
   }
 
   private constantOf(value: IrValueId): number | undefined {
-    const def = this.defs.get(value);
-    return def?.kind === "const" && def.value.kind === "f64" ? def.value.value : undefined;
+    return this.defs.constantIn(value) === Held.f64 ? this.defs.constantOf(value) : undefined;
   }
 
   /** Infinity where nothing is known. The rounding of f64 keeps the order, so it rounds no magnitude past its limit. */
@@ -95,13 +96,11 @@ export class CheckedMagnitudes {
     if (range) return Math.max(-range.min, range.max);
     const known = checks.get(this.holderOf(value)) ?? this.constantOf(value);
     if (known !== undefined) return Math.abs(known);
-    const def = this.defs.get(value);
-    if (depth === 0 || def?.kind !== "binary") return Infinity;
-    const operands = (): [number, number] => [
-      this.magnitudeOf(def.lhs, checks, depth - 1),
-      this.magnitudeOf(def.rhs, checks, depth - 1),
-    ];
-    if (def.op === "f64.add" || def.op === "f64.sub") return operands().reduce((left, right) => left + right);
-    return def.op === "f64.mul" ? operands().reduce((left, right) => left * right) : Infinity;
+    const operator = this.defs.operationOf(value);
+    const isSum = operator === Op["f64.add"] || operator === Op["f64.sub"];
+    if (depth === 0 || (!isSum && operator !== Op["f64.mul"])) return Infinity;
+    const left = this.magnitudeOf(this.defs.operandOf(value, 0), checks, depth - 1);
+    const right = this.magnitudeOf(this.defs.operandOf(value, 1), checks, depth - 1);
+    return isSum ? left + right : left * right;
   }
 }
