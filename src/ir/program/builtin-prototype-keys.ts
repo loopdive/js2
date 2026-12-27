@@ -772,7 +772,7 @@ export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
  * (#8004) A provided global the native realm does not hold: a host's name (`HOST_ONLY_GLOBAL_NAMES`,
  * `STANDALONE_ABSENT_GLOBAL_NAMES`). Its global object has no such property, whatever the lib declares.
  */
-const isUnheldGlobalName = (name: string): boolean =>
+export const isUnheldGlobalName = (name: string): boolean =>
   HOST_ONLY_GLOBAL_NAMES.has(name) || STANDALONE_ABSENT_GLOBAL_NAMES.has(name);
 
 /**
