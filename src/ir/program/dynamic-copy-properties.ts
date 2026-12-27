@@ -9,6 +9,7 @@
  * [[GetOwnProperty]], [[Get]] and the store, a proxy's by its traps. A source the realm cannot list (a TypedArray) is
  * that operation's run-time abort.
  */
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { ownsProperty, type BuiltinCall } from "./builtin-method-algorithms.js";
@@ -37,9 +38,12 @@ type Store = (key: IrValueId, value: IrValueId) => IrInstr[];
  */
 export function dynamicCopyDataProperties(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [target, source, ...excluded] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
-  return copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys", excluded }, (key, value) =>
+  const steps = copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys", excluded }, (key, value) =>
     createDataProperty(b, target, key, value),
   );
+  if (excluded.length > 0 || forcesMiss()) return steps;
+  const done = b.fresh();
+  return [realmCall("js.object.try-copy-own", [source, target], done), statementIf(done, [], steps)];
 }
 
 /**
