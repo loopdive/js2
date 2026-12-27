@@ -4,8 +4,8 @@
 // `__filename`, `__dirname` and the wrapper's own `arguments`. A name means the wrapper's parameter where no scope
 // below the file binds it. A `var` of the file is the parameter itself, as in Node; a function declaration replaces it.
 
-import { moduleAliasAccess, type ModuleAliasAccess } from "./cjs-closed-module-alias.js";
 import { argumentsObjectOwner, bindsBelow, resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
+import { moduleAliasAccess, type ModuleAliasAccess } from "./resolve/cjs-closed-module-alias.js";
 import { identifierWritesOf, isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 

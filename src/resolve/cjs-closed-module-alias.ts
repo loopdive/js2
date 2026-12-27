@@ -1,8 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
-import { isAssignmentOperator, isDeclaredLocalName, isNonReferenceName, stripParens } from "./shared/binding-writes.js";
-import { ts } from "./ts-api.js";
+import { resolvesToSourceBinding } from "../ir/analysis/ast-scope.js";
+import {
+  isAssignmentOperator,
+  isDeclaredLocalName,
+  isNonReferenceName,
+  stripParens,
+} from "../shared/binding-writes.js";
+import { ts } from "../ts-api.js";
 
 function isAnd(node: ts.Node): node is ts.BinaryExpression {
   return ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;

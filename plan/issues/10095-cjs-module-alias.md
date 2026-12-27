@@ -26,7 +26,7 @@ must establish the set from source and remain conservative when it cannot.
 
 ## Implementation Plan
 
-1. In `src/cjs-wrapper-names.ts` and `src/cjs-closed-module-alias.ts`,
+1. In `src/cjs-wrapper-names.ts` and `src/resolve/cjs-closed-module-alias.ts`,
    distinguish guarded local aliases of the wrapper module whose uses
    cannot pass its require to another caller. Admit only complete proofs.
    Reject escapes, unknown properties or argument names and rebinding.
