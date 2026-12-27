@@ -216,6 +216,7 @@
         "src/ir/analysis/operator-ranges.ts",
         "src/ir/analysis/range-join.ts",
         "src/ir/analysis/loop-growth.ts",
+        "src/ir/analysis/unproven-bounds.ts",
         "src/ir/analysis/program-ranges.ts",
         "src/ir/analysis/word-values.ts",
         "src/ir/analysis/loop-copies.ts",
@@ -4314,14 +4315,6 @@
     },
     {
       "path": "src/ir/analysis/linear-string-runtime.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
-    },
-    {
-      "path": "src/ir/analysis/counter-loop-copies.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",

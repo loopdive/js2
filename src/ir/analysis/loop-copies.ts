@@ -26,7 +26,8 @@ export class CopyBudget {
   }
 }
 
-function sizeOf(root: IrInstr): number {
+/** How many instructions `root` has with all in it. */
+export function sizeOf(root: IrInstr): number {
   let size = 0;
   forEachInstrDeep(root, () => size++);
   return size;
@@ -69,9 +70,13 @@ export abstract class LoopCopy {
 
   /** `instr` as it is, on the values of the copy. */
   protected renamed(instr: IrInstr): IrInstr {
-    const own = relabelled(this.withCopiedParts(instr), this.labels.offset);
+    const own = this.withOwnLabel(this.withCopiedParts(instr));
     const renamed = mapDirectUses(own, (value) => this.valueOf(value));
     return instr.result === null ? renamed : { ...renamed, result: this.define(instr) };
+  }
+
+  protected withOwnLabel(instr: IrInstr): IrInstr {
+    return relabelled(instr, this.labels.offset);
   }
 
   protected withCopiedParts<Instr extends IrInstr>(instr: Instr): Instr {
