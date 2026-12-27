@@ -150,10 +150,20 @@ function requestReader(texts: string[]) {
     at = 1;
     const member = value();
     if (typeof member !== "string") return disagree();
-    const values: [PageRequest[0], number, string, ...Wire[]] = [operation, object, member];
+    // Build the common short tuples without growing an array. A nested call
+    // can start immediately, so the decoded arguments belong to this request.
+    if (at >= numbers.length) return [operation, object, member] as PageRequest;
+    const first = value();
+    if (at >= numbers.length) return [operation, object, member, first] as PageRequest;
+    const values: [PageRequest[0], number, string, ...Wire[]] = [operation, object, member, first, value()];
     while (at < numbers.length) values.push(value());
     return values as PageRequest;
   };
+}
+
+/** These values have no payload. Their tag is the entire word. */
+function flag(value: null | undefined | boolean): number {
+  return value === null ? TAG.null : value === undefined ? TAG.undefined : value ? TAG.true : TAG.false;
 }
 
 interface ReplyWriter {
@@ -198,8 +208,7 @@ function replyWriter(): ReplyWriter {
   function value(wire: Wire): void {
     if (typeof wire === "string") text(wire);
     else if (typeof wire === "number") number(wire);
-    else if (typeof wire !== "object" || wire === null)
-      head(TAG[`${wire}` as "undefined" | "null" | "true" | "false"], 0);
+    else if (typeof wire !== "object" || wire === null) head(flag(wire), 0);
     else if ("o" in wire) {
       head(wire.m === undefined ? TAG.object : TAG.method, wire.o);
       if (wire.m !== undefined) text(wire.m);
@@ -219,13 +228,22 @@ function replyWriter(): ReplyWriter {
     } else list(wire as readonly Wire[]);
   }
   const write = (reply: PageReply): number[] => {
-    numbers = [];
     if ("error" in reply) {
-      head(TAG.thrown, 0);
+      numbers = [TAG.thrown];
       value(reply.error);
+      return numbers;
+    }
+    const result = reply.value;
+    const call = "written" in reply;
+    const written = call ? reply.written : undefined;
+    // Calls always answer with a second value, even without byte writeback.
+    if (written === undefined && (result === null || result === undefined || typeof result === "boolean")) {
+      const tag = flag(result);
+      numbers = call ? [tag, TAG.undefined] : [tag];
     } else {
-      value(reply.value);
-      if ("written" in reply) value(reply.written);
+      numbers = [];
+      value(result);
+      if (call) value(written);
     }
     return numbers;
   };
