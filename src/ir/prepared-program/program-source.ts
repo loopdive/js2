@@ -1574,7 +1574,7 @@ function prepareInitializedSources(
       if (functions.some((fn) => fn.unitId === unit.id)) continue;
       const { lowered, functions: legalized } = lowerSourceUnit(units, unit);
       functions.push(...legalized);
-      appendLiftedSourceProvenance(lowered.liftedUnitProvenance, inventory, unit, derivedUnits);
+      appendLiftedSourceProvenance(lowered.liftedUnitProvenance, identity.unitByUnitId, unit, derivedUnits);
       if (derivedSourceRows !== undefined) appendSourceMapDerivedRows(derivedSourceRows, lowered, identity, unit);
     }
     // Asked of the lowered functions: the ToPrimitive lift below retargets calls into new function objects.
@@ -1591,7 +1591,7 @@ function prepareInitializedSources(
       const shared = liftSourceSharedFunctions(units, sharedFunctionOwner, functions, derivedUnits);
       functions.splice(0, functions.length, ...shared.functions);
       const owner = identity.terminalByUnitId.get(sharedFunctionOwner)!;
-      appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);
+      appendLiftedSourceProvenance(shared.provenance, identity.unitByUnitId, owner, derivedUnits);
     }
     if (nativeDelay)
       validateNativePromiseDelaySourceLowering(

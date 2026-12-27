@@ -419,6 +419,24 @@ describe("#7354 H — legalizeDynamicGlobals", () => {
     expect(out.globals).toBe(globals);
   });
 
+  it("resolves each dynamic owner once and leaves evaluation-only globals without a store", () => {
+    const functions = [fn("init", []), fn("other", [])];
+    const globals = [
+      global("a", { kind: "dynamic" }, "init"),
+      global("n", f64, "init"),
+      global("b", { kind: "dynamic" }, "other"),
+    ];
+    const calls: typeof globals = [];
+    const result = legalizeDynamicGlobals(functions, globals, (entry) => {
+      calls.push(entry);
+      return entry === globals[2] ? undefined : storedBy(entry);
+    });
+    expect(calls).toEqual([globals[0], globals[2]]);
+    expect(result.functions[0]!.blocks[0]!.instrs.map((instr) => instr.kind)).toEqual(["intrinsic", "global.set"]);
+    expect(result.functions[1]).toBe(functions[1]);
+    expect(result.globals[2]!.binding.type).toEqual({ kind: "val", val: { kind: "externref" } });
+  });
+
   it("stores undefined into each dynamic global first, in its owner only, and types it as the carrier", () => {
     const init = fn("init", [marker]);
     const other = fn("other", [marker]);
