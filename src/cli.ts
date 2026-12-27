@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { ensureHeapFor } from "./cli-heap.js";
-import { sourceFilePath } from "./cli-source-file.js";
+import { sourceFilePath } from "./cli/source-file.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory } from "./cli-cache-directory.js";

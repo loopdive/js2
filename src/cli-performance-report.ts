@@ -2,7 +2,7 @@
 /** (#9476) The performance report on the command line: a file beside each module, and the whole text for `explain`. */
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
-import { sourceFilePath } from "./cli-source-file.js";
+import { sourceFilePath } from "./cli/source-file.js";
 import type { CompileResult } from "./index.js";
 import { type CpuProfile, withMeasuredTime } from "./ir/text/measured-time.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";

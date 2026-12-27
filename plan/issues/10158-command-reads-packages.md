@@ -37,7 +37,7 @@ console.log(version, parse("a+b", { ecmaVersion: 2020 }).body.length);
 - `src/cli.ts`: always `compileProject`. `entryHasRelativeImports` stays as an export for now: two tests use it, and one of
   them (`tests/native-messaging-matrix.test.ts`) runs for more than 20 minutes, too long for the checks of a pull request
   that changes it.
-- `src/cli-source-file.ts`: a project names its files from the directory of the entry; messages and the performance report
+- `src/cli/source-file.ts`: a project names its files from the directory of the entry; messages and the performance report
   turn that into a path, as they did for a single file.
 - `src/resolve.ts`: the `exports` map holds on every target; the field that told targets apart goes.
 - `scripts/npm-corpus/command-line.mts` (`check:npm-command`): programs of one file that import a package of the corpus and
@@ -59,6 +59,7 @@ in Node. Without the change none can: the command chose from the text of the ent
 
 - Eleven are refused before compiling, because a package mentions something js2 lacks, often in code that never runs:
   `classnames` and `js-md5` (`window`), `react` and `moment` or `diff` (`MessageChannel`, a computed `require`),
-  `papaparse`, `argparse`, `yaml`, `lodash.merge`, `yargs-parser`, `fflate`. `--ir` skips that check.
+  `papaparse`, `argparse`, `yaml`, `lodash.merge`, `yargs-parser`, `fflate`. `--ir` skips that check: then seven of them are right
+  too, and 127 of 134 in all with `is-regex`, `zod`, `argparse`, `yaml`, `papaparse`, `minimatch` and `fflate` left.
 - `is-regex` and `zod` stop when they run (#10097 has the fix for `zod`).
 - `minimatch` ends the compiler: `native source object ABI: inconsistent call signatures`.
