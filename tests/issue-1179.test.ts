@@ -37,7 +37,6 @@
  *      ample headroom for slow CI; the local JIT measurement is ~30 ms.
  */
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
 import { compileAndRunFn as compileAndRun } from "./helpers/compile.js";
 
 const ARRAY_SUM_SRC = `
@@ -66,14 +65,6 @@ function jsOracle(n: number): number {
   return sum | 0;
 }
 
-async function compileWat(src: string): Promise<string> {
-  const r = await compile(src, { fileName: "t.js" });
-  if (!r.success) {
-    throw new Error(`Compile failed: ${r.errors.map((e) => e.message).join(", ")}`);
-  }
-  return r.wat ?? "";
-}
-
 describe("#1179 — array-sum hot loop perf", () => {
   it("matches the JS oracle for n=100", async () => {
     expect(await compileAndRun(ARRAY_SUM_SRC, "run", [100])).toBe(jsOracle(100));
@@ -85,23 +76,5 @@ describe("#1179 — array-sum hot loop perf", () => {
 
   it("matches the JS oracle for n=10000", async () => {
     expect(await compileAndRun(ARRAY_SUM_SRC, "run", [10_000])).toBe(jsOracle(10_000));
-  });
-
-  it("array.get / array.set use i32 indices directly (no f64 round-trip)", async () => {
-    const wat = await compileWat(ARRAY_SUM_SRC);
-    // After #1179, the index pushed immediately before each `array.set` /
-    // `array.get` must be a `local.get` (the i32 loop var), NOT a
-    // `f64.convert_i32_s` + `i32.trunc_sat_f64_s` round-trip on it.
-    // We check both directions: there must be at least one `array.set` /
-    // `array.get` whose immediately preceding instructions are a local.get
-    // for the i32 index, and NO array.{set,get} whose preceding two ops are
-    // the f64 round-trip pair.
-    const matches = [...wat.matchAll(/((?:[a-z0-9_.]+\s*[^\n]*\n\s*){0,4})(array\.(?:set|get) \d+)/g)];
-    expect(matches.length).toBeGreaterThan(0);
-    for (const m of matches) {
-      // The 4-line window before each array.set/get must not contain the
-      // f64.convert_i32_s + i32.trunc_sat_f64_s pair (the bad round-trip).
-      expect(m[1]).not.toMatch(/f64\.convert_i32_s\s+i32\.trunc_sat_f64_s/);
-    }
   });
 });

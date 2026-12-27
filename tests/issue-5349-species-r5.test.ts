@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 async function watFor(source: string, target: "standalone" | "wasi"): Promise<string> {
   const result = await compile(source, {

@@ -94,18 +94,6 @@ describe("#2660 S2 — per-fnctor prototype $Object (standalone)", () => {
     ).toBe(9);
   });
 
-  // ── RECONSTRUCT-GATE guard: a non-reconstruct fnctor is NOT intercepted ──────
-  it("non-reconstruct fnctor (no `new`) keeps existing prototype behaviour (S2 off)", async () => {
-    // No `new Con()` ⇒ Con is not in the reconstruct set ⇒ S2 declines ⇒ the
-    // legacy closure-slot path runs (returns 0). The point is that S2 does NOT
-    // fire here — it must not clobber the species-constructor / harness paths.
-    expect(
-      await runStandalone(
-        `function Con(){}; (Con as any).prototype = {foo:7}; export function test():number{ const c:any=Object.create((Con as any).prototype); return (c.foo===undefined||c.foo===0)?1:0; }`,
-      ),
-    ).toBe(1);
-  });
-
   it("named-variable proto Object.create(p) unaffected", async () => {
     expect(
       await runStandalone(

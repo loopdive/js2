@@ -54,6 +54,7 @@
 // being routed to a reject handler still fails the test.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** Minimal `wasi_snapshot_preview1` shim that records any use. */

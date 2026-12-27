@@ -1,6 +1,6 @@
 // #2699 — destructured/named function imports for node:url / node:module /
 // node:os route to the `__nodefn__<module>__<fn>` host adapter (eslint imports
-// these destructured: `const { pathToFileURL } = require("node:url")`).
+// these destructured: `import { pathToFileURL } from "node:url"`).
 //
 // Before this fix, the destructured form fell through to a generic `env` stub
 // and resolved to `undefined`. The namespace form (`os.platform()`) already
@@ -26,7 +26,7 @@ async function run(src: string) {
 describe("#2699 — node:url/module/os destructured-import host-glue", () => {
   it("url.pathToFileURL / fileURLToPath round-trip via the host adapter", async () => {
     const src = `
-      const { pathToFileURL, fileURLToPath } = require("node:url");
+      import { pathToFileURL, fileURLToPath } from "node:url";
       export function ok(): number {
         const href = pathToFileURL("/tmp/x.js").href;
         const back = fileURLToPath("file:///tmp/x.js");
@@ -39,7 +39,7 @@ describe("#2699 — node:url/module/os destructured-import host-glue", () => {
 
   it("os.platform / os.release return the host values (non-empty strings)", async () => {
     const src = `
-      const { platform, release } = require("node:os");
+      import { platform, release } from "node:os";
       export function plen(): number { return platform().length; }
       export function rlen(): number { return release().length; }
     `;
@@ -50,7 +50,7 @@ describe("#2699 — node:url/module/os destructured-import host-glue", () => {
 
   it("os.tmpdir returns the host temporary directory", async () => {
     const src = `
-      const { tmpdir } = require("node:os");
+      import { tmpdir } from "node:os";
       export function plen(): number { return tmpdir().length; }
     `;
     const { instance } = await run(src);
@@ -59,7 +59,7 @@ describe("#2699 — node:url/module/os destructured-import host-glue", () => {
 
   it("module.createRequire returns a callable", async () => {
     const src = `
-      const { createRequire } = require("node:module");
+      import { createRequire } from "node:module";
       export function isFn(): number {
         return (typeof createRequire("/tmp/x.js")) === "function" ? 1 : 0;
       }
@@ -70,7 +70,7 @@ describe("#2699 — node:url/module/os destructured-import host-glue", () => {
 
   it("namespace form still works (no regression): os.platform()", async () => {
     const src = `
-      const os = require("node:os");
+      import * as os from "node:os";
       export function plen(): number { return os.platform().length; }
     `;
     const { instance } = await run(src);

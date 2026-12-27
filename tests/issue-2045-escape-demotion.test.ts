@@ -70,17 +70,19 @@ async function runWasiMain(binary: Uint8Array): Promise<number> {
 const compileAndRun = async (src: string): Promise<number> => runWasiMain(await compileWasi(src));
 
 describe("#2045 B.3 — callee param receiving a non-linear-backed argument", () => {
-  it("`new Uint8Array(arrayBuffer)` view arg compiles + runs", async () => {
-    const src = `
-      function fill(b: Uint8Array, v: number): void { b[0] = v; }
-      export function main(): number {
-        const buf = new ArrayBuffer(4);
-        const a = new Uint8Array(buf);
-        fill(a, 9);
-        return a[0];
-      }`;
-    expect(await compileAndRun(src)).toBe(9);
-  });
+  itAnswersAsNode([
+    [
+      "`new Uint8Array(arrayBuffer)` view arg compiles + runs",
+      `function fill(b: Uint8Array, v: number): void { b[0] = v; }
+export function main(): number {
+  const buf = new ArrayBuffer(4);
+  const a = new Uint8Array(buf);
+  fill(a, 9);
+  return a[0];
+}`,
+      { main: [] },
+    ],
+  ]);
 });
 
 describe("#2045 B.4 — function-value escape of a linear-rewritten helper", () => {

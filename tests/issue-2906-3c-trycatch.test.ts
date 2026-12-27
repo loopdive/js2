@@ -21,6 +21,7 @@
 // current shapes byte-identically (`allowTryCatch: !info.host`).
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 type Target = "wasi" | "standalone";
 

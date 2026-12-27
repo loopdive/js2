@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile, compileFiles, compileMulti, createIncrementalCompiler, type CompileResult } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 const JS = { fileName: "input.js", allowJs: true } as const;
 

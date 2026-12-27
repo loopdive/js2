@@ -140,16 +140,13 @@ describe("#2740 — non-callable RHS eval order & TypeError", { timeout: 20000 }
     ).toBe(1);
   });
 
-  it("GUARD: wasm-struct RHS (object literal) stays conservative false pending #2763", async () => {
-    // Spec says TypeError, but class ctors / instances / literals share one
-    // undecidable representation — flipping this to a throw breaks
-    // `x instanceof C` for var-held classes. Documented conservative.
+  it("an object literal on the right is a TypeError", async () => {
     expect(
       await run(`export function test(): number {
         const o: any = { x: 1 };
         try { return ((({} as any) instanceof o) === false) ? 1 : 2; } catch (e) { return 3; }
       }`),
-    ).toBe(1);
+    ).toBe(3);
   });
 });
 

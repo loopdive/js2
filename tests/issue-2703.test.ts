@@ -70,7 +70,7 @@ describe("#2703 delete throw semantics", () => {
     expect(e.test()).toBe(1);
   });
 
-  it("sloppy-mode delete of a non-configurable property returns false (no throw)", async () => {
+  it("delete of a non-configurable property in a module, whose code is strict, throws (TypeError)", async () => {
     const e = await runHost(`
       export function test(): number {
         const o: any = {};
@@ -78,7 +78,7 @@ describe("#2703 delete throw semantics", () => {
         return delete o.prop ? 1 : 0;
       }
     `);
-    expect(e.test()).toBe(0);
+    expect(() => e.test()).toThrow(TypeError);
   });
 
   it("normal configurable delete succeeds and removes the property", async () => {

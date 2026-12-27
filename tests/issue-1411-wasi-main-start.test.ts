@@ -51,11 +51,11 @@ describe("#1411 WASI _start wraps a user main() (not just __module_init)", () =>
     const r = await compile(src, { fileName: "test.ts", target: "wasi", skipSemanticDiagnostics: true });
     expect(r.success).toBe(true);
     const { instance } = await instantiateOnWasi(r.binary);
-    const ex = instance.exports as { main(): void; get(): number };
+    const ex = instance.exports as { _start(): void; main(): void; get(): number };
+    ex._start();
     ex.main();
     ex.main();
-    ex.main();
-    expect(ex.get()).toBe(44); // 41 (init, once) + 3 increments
+    expect(ex.get()).toBe(44); // 41 (init, once), one from `_start` and two from the calls
   });
 
   // Both programs do their work at top level, which `_start` runs.

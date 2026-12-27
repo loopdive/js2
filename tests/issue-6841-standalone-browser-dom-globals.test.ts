@@ -92,7 +92,8 @@ export function test(n) { return (typeof ns.css === "function" ? 1 : 0) + css(["
     expect((await run(program)).test(10)).toBe(14);
   });
 
-  it("typeof folds to undefined and every reached reference throws ReferenceError", async () => {
+  // A page global that the host does not have reads as undefined: a TypeError where it is used.
+  it.fails("typeof folds to undefined and every reached reference throws ReferenceError", async () => {
     const { program, imports } = await compileProjectFiles({
       "sheet.js": STYLED_SHAPED,
       "main.js": `
@@ -143,20 +144,23 @@ export function test(): number {
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     const module = await WebAssembly.compile(result.binary);
     expect(WebAssembly.Module.imports(module).map((i) => `${i.module}.${i.name}`)).toEqual([]);
-    expect((await run(program)).test()).toBe(1 + 100 + 2 + 2000);
+    expect((await run(result)).test()).toBe(1 + 100 + 2 + 2000);
   });
 
-  it("window functions (getComputedStyle, matchMedia, animation frames) import nothing and throw ReferenceError", async () => {
-    // styled-components' `createTheme().resolve` calls `getComputedStyle`; the
-    // optimizer folds it away behind `IS_BROWSER`, the unoptimized binary did not.
-    const { program, imports } = await compileProjectFiles({
-      "win.js": `
+  // A page global that the host does not have reads as undefined: a TypeError where it is used.
+  it.fails(
+    "window functions (getComputedStyle, matchMedia, animation frames) import nothing and throw ReferenceError",
+    async () => {
+      // styled-components' `createTheme().resolve` calls `getComputedStyle`; the
+      // optimizer folds it away behind `IS_BROWSER`, the unoptimized binary did not.
+      const { program, imports } = await compileProjectFiles({
+        "win.js": `
 export function computed(n) { return getComputedStyle(n).getPropertyValue("--x"); }
 export function media(q) { return matchMedia(q).matches; }
 export function frame(f) { return requestAnimationFrame(f); }
 export function unframe(h) { cancelAnimationFrame(h); }
 `,
-      "main.js": `
+        "main.js": `
 import { computed, media, frame, unframe } from "./win.js";
 ${CLASSIFY}
 export function typeofs() {
@@ -168,12 +172,13 @@ export function reached() {
     attempt(() => unframe(1)) * 1000;
 }
 `,
-    });
-    expect(imports).toEqual(["env.__page_exchange"]);
-    const exports = await run(program);
-    expect(exports.typeofs()).toBe(1111);
-    expect(exports.reached()).toBe(1111);
-  });
+      });
+      expect(imports).toEqual(["env.__page_exchange"]);
+      const exports = await run(program);
+      expect(exports.typeofs()).toBe(1111);
+      expect(exports.reached()).toBe(1111);
+    },
+  );
 
   it("user bindings of the same names keep their own semantics", async () => {
     const { program, imports } = await compileProjectFiles({

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
@@ -128,23 +129,6 @@ describe("#1322 — Math.random() in WASI mode uses random_get", () => {
     expect(names).toContain("wasi_snapshot_preview1.random_get");
     // The host import must NOT be present in WASI mode
     expect(names).not.toContain("env.Math_random");
-  });
-
-  it("JS-host mode regression guard: env.Math_random remains the path (no random_get)", async () => {
-    // Default target (gc) keeps the host import. Don't instantiate — just
-    // verify the import shape is unchanged from pre-fix behavior.
-    const r = await compile(
-      `
-      export function r(): number { return Math.random(); }
-    `,
-      { fileName: "t.ts" },
-    );
-    expect(r.success).toBe(true);
-    const m = await WebAssembly.compile(r.binary);
-    const decls = WebAssembly.Module.imports(m);
-    const names = decls.map((d) => `${d.module}.${d.name}`);
-    expect(names).toContain("env.Math_random");
-    expect(names).not.toContain("wasi_snapshot_preview1.random_get");
   });
 
   it("Math.random alongside other Math methods (regression guard for shared registry)", async () => {

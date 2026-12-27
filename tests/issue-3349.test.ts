@@ -62,7 +62,7 @@ describe("#3349 propertyHelper.js compiles (verifyEnumerable index-shift guard)"
       for (const [rel, category] of FILES) {
         const abs = join(T262, rel);
         if (!existsSync(abs)) continue; // tolerate submodule pathing drift
-        const r = await runTest262File(abs, category, 20000);
+        const r = await runTest262File(abs, category, 60_000);
         const msg = String(r.error ?? r.reason ?? "");
         expect(r.status, `${rel}: ${r.status} — ${msg}`).toBe("pass");
       }

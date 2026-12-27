@@ -33,7 +33,7 @@
 // reads on the dynamic substrate needs a per-signedness carrier type (deferred).
 
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
 async function compileStandalone(source: string) {
   const result = await compile(source, {

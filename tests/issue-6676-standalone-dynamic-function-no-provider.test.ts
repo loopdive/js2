@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compileProject } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function compileStandalone(files: Record<string, string>, extra: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "issue-6676-"));
@@ -48,7 +49,6 @@ export function constructTemplate(source) { return new Function('a', 'return ' +
 const MAIN = `
 import { rootIsGlobal } from "./root.js";
 import { compileTemplate, runTemplate, constructTemplate } from "./template.js";
-import { instantiateOnWasi } from "./helpers/on-wasi.js";
 export function root() { return rootIsGlobal(); }
 function classify(f) { try { f(); return 0; } catch (e) { return e instanceof EvalError ? 1 : 2; } }
 export function valueForm() { return classify(() => compileTemplate('a', 'a + 1')); }

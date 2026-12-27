@@ -4,8 +4,8 @@
 
 import { buildWasiPolyfill } from "../../src/runtime.js";
 
-export function instantiateOnWasi(code: WebAssembly.Module): Promise<WebAssembly.Instance>;
 export function instantiateOnWasi(code: BufferSource): Promise<WebAssembly.WebAssemblyInstantiatedSource>;
+export function instantiateOnWasi(code: WebAssembly.Module): Promise<WebAssembly.Instance>;
 export async function instantiateOnWasi(code: WebAssembly.Module | BufferSource) {
   const system = buildWasiPolyfill();
   const made = await WebAssembly.instantiate(code as BufferSource, { wasi_snapshot_preview1: system });

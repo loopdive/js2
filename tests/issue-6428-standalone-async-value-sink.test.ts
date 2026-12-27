@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileProject } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * (#6428) Standalone / WASI: the #1727 raw-value sink must unwrap a settled
@@ -52,7 +53,6 @@ export async function c2(): Promise<number> { return 7; }
 
 const ENTRY_TS = `
 import { r1, r2, r3, r4, c1, c2 } from "./mod.js";
-import { instantiateOnWasi } from "./helpers/on-wasi.js";
 export function t1(): number { return (r1() as unknown as number); }
 export function t2(): number { return (r2() as unknown as number); }
 export function t3(): number { return (r3() as unknown as number); }

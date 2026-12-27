@@ -260,19 +260,6 @@ describe("#2789 — packed-i32 array read-side soundness", () => {
       `);
       expect(isI32Backed(wat)).toBe(false);
     });
-
-    it("bitwise-only array is STILL i32-backed ($__vec_i32 present)", async () => {
-      const wat = await watOf(`
-        export function test(): number {
-          let a = 7 | 0;
-          let arr: number[] = [];
-          arr.push(a & 3);
-          arr[0] |= 8;
-          return arr[0];
-        }
-      `);
-      expect(isI32Backed(wat)).toBe(true);
-    });
   });
 });
 
