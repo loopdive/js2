@@ -14,7 +14,7 @@ import { contains, LOCAL_WRITES } from "../src/wasm/physical/code-columns.js";
 import { asciiClassTables } from "../src/backend/wasmgc/program/ascii-class-table.js";
 import { forwardI32SwitchCalls } from "../src/backend/wasmgc/program/i32-switch-calls.js";
 import { inlineProfiledMethods } from "../src/backend/wasmgc/program/profiled-method-inlining.js";
-import { inlineGuardedMethods, type InlinedGuardSite } from "../src/backend/wasmgc/program/inline-guarded-methods.js";
+import { inlineGuardedMethods, type InlinedGuardSites } from "../src/backend/wasmgc/program/inline-guarded-methods.js";
 import { buildAdvanceAsciiPrefixDefinition } from "../src/runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import {
   ASCII_TOKEN_REGION_BITMAP,
@@ -29,7 +29,17 @@ import {
   type PlainInstr,
   SMALL_INTEGER,
 } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, type NeutralModule, neutralModule, withNewBodies } from "./helpers/neutral-programs.js";
+import { type Packed, unpackModule } from "../src/wasm/physical/packed-code.js";
+import { inColumns } from "./helpers/gc-module.js";
+import {
+  declines,
+  emitGc,
+  type NeutralModule,
+  neutralModule,
+  onColumns,
+  rowsOf,
+  withNewBodies,
+} from "./helpers/neutral-programs.js";
 
 const layout: ReceiverArgumentLayout = { receiver: 0, receiverType: 1, field: 1, misses: 1, propMap: 0 };
 const { receiverType, propMap } = layout;
@@ -53,6 +63,23 @@ const increment = (index: number): NeutralInstr[] => [
   { op: "i32.add" },
   { op: "global.set", index },
 ];
+
+type InlinedGuardSite = InlinedGuardSites extends Map<number, infer Site> ? Site : never;
+type Heat = Parameters<typeof inlineProfiledMethods>[2];
+type Direct = Parameters<typeof inlineProfiledMethods>[1];
+/** `mod` behind `inlineProfiledMethods`, or `mod` itself where that changes nothing. `proof` is by instruction. */
+function inlineProfiled(
+  mod: NeutralModule,
+  direct: Direct,
+  heat: Heat,
+  proof: Iterable<readonly [NeutralInstr, InlinedGuardSite]> = [],
+): NeutralModule {
+  const packed = inColumns(mod);
+  const rows = rowsOf(mod, packed);
+  const sites = new Map(Array.from(proof, ([op, site]) => [rows.get(op)!, site]));
+  const inlined = inlineProfiledMethods(packed, direct, heat, sites);
+  return inlined === packed ? mod : unpackModule<NeutralModule>(inlined);
+}
 
 function fn(name: string, typeIdx: number, body: NeutralInstr[], types: ValType[] = []): WasmFunction<NeutralInstr> {
   return { name, typeIdx, body, exported: false, locals: types.map((type, i) => ({ name: "l" + i, type })) };
@@ -920,7 +947,8 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
     { name: "dynamicCaller", desc: { kind: "func", index: 4 } },
   );
   const proofs = new Map([[2, { entry: 1, call: 15, receiver: 2 }]]);
-  const rewritten = forwardI32SwitchCalls(mod, proofs, 0);
+  const forward = (packed: Packed<NeutralModule>) => forwardI32SwitchCalls(packed, proofs, 0);
+  const rewritten = onColumns(forward, mod);
   expect(rewritten.functions).toHaveLength(mod.functions.length + 2);
   const switchEntry = rewritten.functions.find((fn) => fn.name === "switch__switch_i32");
   expect(switchEntry?.body).toHaveLength(4);
@@ -946,7 +974,7 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
 
   const original = mod.functions[1]!.body;
   mod.functions[1]!.body = [...original.slice(0, -1), get(6), { op: "drop" }, original.at(-1)!];
-  expect(forwardI32SwitchCalls(mod, proofs, 0)).toBe(mod);
+  expect(declines(forward, mod)).toBe(true);
 });
 
 it("uses the trained method body without changing the existing guard or its argument evaluation", () => {
@@ -1052,15 +1080,16 @@ it("uses the trained method body without changing the existing guard or its argu
     ["callee", { hits: 800, inline: { irCost: 16, arity: 1, escapingParameters: 0, reusableEdgeDescriptors: 0 } }],
   ]);
   const heat = new Map([["caller", new Map([[17, rows]])]]);
-  const verified = new WeakMap<NeutralInstr, InlinedGuardSite>();
-  const small = inlineGuardedMethods(mod, direct, verified);
-  const large = inlineProfiledMethods(mod, direct, heat);
-  const combined = inlineProfiledMethods(small, direct, heat, verified);
+  const verified: InlinedGuardSites = new Map();
+  const guarded = inlineGuardedMethods(inColumns(mod), direct, verified);
+  const small = unpackModule<NeutralModule>(guarded);
+  const large = inlineProfiled(mod, direct, heat);
+  const combined = unpackModule<NeutralModule>(inlineProfiledMethods(guarded, direct, heat, verified));
   const readPairOnly = new Map([
     ["caller", new Map([[17, new Map([["callee", { hits: 800, readPairKeys: ["a", "b"] as const }]])]])],
   ]);
-  expect(inlineProfiledMethods(mod, direct, readPairOnly)).toBe(mod);
-  expect(inlineProfiledMethods(small, direct, readPairOnly, verified)).toBe(small);
+  expect(inlineProfiled(mod, direct, readPairOnly)).toBe(mod);
+  expect(inlineProfiledMethods(guarded, direct, readPairOnly, verified)).toBe(guarded);
   expect(large.functions[3]!.locals.length).toBeGreaterThan(mod.functions[3]!.locals.length);
   expect(combined.functions[3]!.locals.length).toBeGreaterThan(small.functions[3]!.locals.length);
   function callsIn(module: NeutralModule) {
@@ -1084,19 +1113,19 @@ it("uses the trained method body without changing the existing guard or its argu
       expect(counter(exports, "misses")).toBe(tag === 1 ? 0 : 2);
     }
   }
-  expect(inlineProfiledMethods(mod, direct, new Map())).toBe(mod);
+  expect(inlineProfiled(mod, direct, new Map())).toBe(mod);
   rows.get("callee")!.inline.arity = 2;
-  expect(inlineProfiledMethods(mod, direct, heat)).toBe(mod);
+  expect(inlineProfiled(mod, direct, heat)).toBe(mod);
   rows.get("callee")!.inline.arity = 1;
 
   const helper =
     mod.functions.push(fn("largeOnce", 2, [...Array.from({ length: 90 }, (): PlainInstr => ({ op: "nop" })), get(0)])) -
     1;
   mod.functions[1]!.body = [...method.slice(0, -1), num(6), call(helper)];
-  expect(inlineProfiledMethods(mod, direct, heat)).toBe(mod);
+  expect(inlineProfiled(mod, direct, heat)).toBe(mod);
   // A second static use already removes Binaryen's single-use opportunity.
   mod.functions[1]!.body.unshift(num(0), call(helper), { op: "drop" });
-  expect(inlineProfiledMethods(mod, direct, heat)).not.toBe(mod);
+  expect(inlineProfiled(mod, direct, heat)).not.toBe(mod);
 });
 
 it("spends the typed-edge budget only on authenticated hot direct calls and resets re-entered locals", () => {
@@ -1193,11 +1222,11 @@ it("spends the typed-edge budget only on authenticated hot direct calls and rese
     arity: 1,
     profile: { unitId: "source", value },
   });
-  const proof = new WeakMap<NeutralInstr, InlinedGuardSite>([
+  const proof = new Map<NeutralInstr, InlinedGuardSite>([
     [plain, row(1)],
     [repeated, row(2)],
   ]);
-  const lowered = inlineProfiledMethods(mod, undefined, heat, proof);
+  const lowered = inlineProfiled(mod, undefined, heat, proof);
   expect(lowered).not.toBe(mod);
   expect(lowered.functions[1]!.body.filter(({ op }) => op === "i32.const")).toHaveLength(1);
   const loop = lowered.functions[2]!.body[2];
@@ -1218,10 +1247,10 @@ it("spends the typed-edge budget only on authenticated hot direct calls and rese
     expect((exports.repeated as (n: number) => number)(9)).toBe(18);
     expect(counter(exports, "arguments")).toBe(3);
   }
-  expect(inlineProfiledMethods(mod, undefined, heat)).toBe(mod);
+  expect(inlineProfiled(mod, undefined, heat)).toBe(mod);
   proof.set(plain, row(1, 1));
   heat.get("source")!.get(2)!.get("target")!.hits = 4000;
-  expect(inlineProfiledMethods(mod, undefined, heat, proof)).toBe(mod);
+  expect(inlineProfiled(mod, undefined, heat, proof)).toBe(mod);
 });
 
 it("composes only one selected typed child into a guarded hit and propagates loop resets", () => {
@@ -1319,7 +1348,7 @@ it("composes only one selected typed child into a guarded hit and propagates loo
     { name: "repeated", desc: { kind: "func", index: repeated } },
     { name: "effects", desc: { kind: "global", index: 0 } },
   );
-  const proof = new WeakMap<NeutralInstr, InlinedGuardSite>([
+  const proof = new Map<NeutralInstr, InlinedGuardSite>([
     [innerCall, { source: inner, typedEntry: inner, arity: 1, profile: { unitId: "sites", value: 2 } }],
     [leafCall, { source: leaf, typedEntry: leaf, arity: 1, profile: { unitId: "sites", value: 3 } }],
   ]);
@@ -1330,7 +1359,7 @@ it("composes only one selected typed child into a guarded hit and propagates loo
       new Map(["outer", "outer", "inner", "leaf"].map((name, i) => [i, new Map([[name, { hits: 8000, inline }]])])),
     ],
   ]);
-  const lowered = inlineProfiledMethods(mod, undefined, heat, proof);
+  const lowered = inlineProfiled(mod, undefined, heat, proof);
   const calls = (index: number) => {
     const found: number[] = [];
     walkInstructionDag(lowered.functions[index]!.body, (op) => {
@@ -1409,7 +1438,7 @@ it("retains private helper inlining opportunities without copying cold or extern
       ]),
     ],
   ]);
-  const proof = new WeakMap<NeutralInstr, InlinedGuardSite>([
+  const proof = new Map<NeutralInstr, InlinedGuardSite>([
     [site, { source: untyped, typedEntry: method, arity: 1, profile: { unitId: "main", value: 3 } }],
   ]);
   const calls = (fn: WasmFunction<NeutralInstr>) => {
@@ -1419,7 +1448,7 @@ it("retains private helper inlining opportunities without copying cold or extern
     });
     return result;
   };
-  const lowered = inlineProfiledMethods(mod, undefined, heat, proof);
+  const lowered = inlineProfiled(mod, undefined, heat, proof);
   const freshChild = lowered.functions.findIndex((fn) => fn.name.startsWith("child__inline_copy_"));
   const freshGrandchild = lowered.functions.findIndex((fn) => fn.name.startsWith("grandchild__inline_copy_"));
   expect(freshChild).toBeGreaterThan(main);
@@ -1434,12 +1463,12 @@ it("retains private helper inlining opportunities without copying cold or extern
     expect(counter(exports, "effects")).toBe(2);
   }
   mod.declaredFuncRefs.push(child);
-  const external = inlineProfiledMethods(mod, undefined, heat, proof);
+  const external = inlineProfiled(mod, undefined, heat, proof);
   expect(calls(external.functions[main]!)).toEqual([child, cold]);
   expect(external.functions).toHaveLength(mod.functions.length);
   mod.declaredFuncRefs.pop();
   mod.functions[grandchild]!.body.push(call(method));
-  expect(inlineProfiledMethods(mod, undefined, heat, proof)).toBe(mod);
+  expect(inlineProfiled(mod, undefined, heat, proof)).toBe(mod);
   mod.functions[grandchild]!.body.pop();
   const recursive =
     mod.functions.push(
@@ -1456,13 +1485,13 @@ it("retains private helper inlining opportunities without copying cold or extern
       ]),
     ) - 1;
   mod.functions[method]!.body.push(call(recursive));
-  const prefix = inlineProfiledMethods(mod, undefined, heat, proof);
+  const prefix = inlineProfiled(mod, undefined, heat, proof);
   expect(prefix.functions.some((fn) => fn.name.startsWith("guardedRecursiveCall__inline_copy_"))).toBe(false);
   expect(calls(prefix.functions[main]!).at(-1)).toBe(recursive);
   const { exports } = new WebAssembly.Instance(compile(prefix));
   expect((exports.main as (n: number) => number)(7)).toBe(12);
   heat.get("main")!.get(3)!.get("source")!.hits = 4000;
-  expect(inlineProfiledMethods(mod, undefined, heat, proof)).toBe(mod);
+  expect(inlineProfiled(mod, undefined, heat, proof)).toBe(mod);
 });
 
 const pairLayout = 12;

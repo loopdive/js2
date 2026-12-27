@@ -2,8 +2,9 @@
 import type { BlockType, ValType } from "../../../wasm/model/instructions.js";
 import { keptList, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { TypeDef } from "../../../wasm/model/module-records.js";
+import type { TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { projectionRewriter } from "./closed-projection.js";
 import type { Sought } from "../../../wasm/physical/code-columns.js";
 
@@ -35,6 +36,16 @@ export function retypeDefinition(type: TypeDef, value: Retype, parent = (index: 
   }
 }
 
+/** The value types that a definition names. */
+export function typesIn(type: TypeDef): ValType[] {
+  const found: ValType[] = [];
+  retypeDefinition(type, (named) => {
+    found.push(named);
+    return named;
+  });
+  return found;
+}
+
 type Block = Extract<NeutralInstr, { blockType: BlockType }>;
 
 /** The instructions with a block type. */
@@ -44,6 +55,27 @@ function retypeBlock(op: Block, value: Retype): Block {
   if (op.blockType.kind !== "val") return op;
   const type = value(op.blockType.type);
   return type === op.blockType.type ? op : { ...op, blockType: { kind: "val", type } };
+}
+
+function retypeLocals<F extends { readonly locals: WasmFunction["locals"] }>(fn: F, value: Retype): F {
+  const locals = keptList(
+    fn.locals,
+    fn.locals.map((local) => {
+      const type = value(local.type);
+      return type === local.type ? local : { ...local, type };
+    }),
+  );
+  return locals === fn.locals ? fn : { ...fn, locals };
+}
+
+/** `mod` with the types of its locals and globals mapped by `value`, and those of its blocks in the same code. */
+export function retypePacked<M extends PhysicalModuleStorage<NeutralInstr>>(mod: Packed<M>, value: Retype): Packed<M> {
+  mod.code.changeParts((part) => ("blockType" in part ? retypeBlock(part as Block, value) : part));
+  return {
+    ...mod,
+    functions: mod.functions.map((fn) => retypeLocals(fn, value)),
+    globals: mod.globals.map((global) => ({ ...global, type: value(global.type) })),
+  };
 }
 
 /**
@@ -66,17 +98,7 @@ export function retypeCode(
     return out;
   });
   return {
-    functions: mod.functions.map((fn) => {
-      const locals = keptList(
-        fn.locals,
-        fn.locals.map((local) => {
-          const type = value(local.type);
-          return type === local.type ? local : { ...local, type };
-        }),
-      );
-      const next = withBody(fn, body(fn.body));
-      return locals === fn.locals ? next : { ...next, locals };
-    }),
+    functions: mod.functions.map((fn) => retypeLocals(withBody(fn, body(fn.body)), value)),
     globals: mod.globals.map((global) => ({ ...global, type: value(global.type), init: body(global.init) })),
     elements: mod.elements.map((element) => ({ ...element, offset: body(element.offset) })),
   };

@@ -6,7 +6,7 @@
  * block/loop/if/try sub-bodies. This module provides a single implementation
  * so callers don't each duplicate the recursion logic.
  */
-import type { CatchClause, Instr } from "./instructions.js";
+import { type CatchClause, type Instr, SOURCE_POS } from "./instructions.js";
 import type { LoweredInstr, NeutralInstr } from "./neutral-instructions.js";
 
 /** What a body is written in. All have the same nesting. */
@@ -179,25 +179,6 @@ export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instruction
 }
 
 /**
- * Rewrites code: `replace` answers what stands for `body[at]`, or nothing where only what is inside it may change.
- * Lists that share a buffer share its new one.
- */
-export function rewriteInstructions<I extends AnyInstr>(
-  replace: (body: readonly I[], at: number) => readonly I[] | undefined,
-): (body: I[]) => I[] {
-  const lists = new Map<I[], I[]>();
-  const rewrite = (body: I[]): I[] => {
-    let next = lists.get(body);
-    if (!next) {
-      next = body.flatMap((instr, at) => replace(body, at) ?? [rewriteChildren(instr, rewrite)]);
-      lists.set(body, next);
-    }
-    return next;
-  };
-  return rewrite;
-}
-
-/**
  * `op` with what `replace` makes of each immediate instruction buffer. It is a new instruction even where the buffers
  * hold what they held: for a pass that gives a shared buffer one version for each place it is in, or fills it later.
  */
@@ -224,3 +205,7 @@ export function replaceChildren<I extends AnyInstr>(op: I, replace: (instruction
       return op;
   }
 }
+
+/** Code for several places to share, which comes from none of them: new instructions without a position. */
+export const withoutOrigin = (ops: readonly NeutralInstr[]): NeutralInstr[] =>
+  ops.map((op) => rewriteChildren({ ...op, [SOURCE_POS]: undefined }, withoutOrigin));

@@ -20,7 +20,8 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { mayReplaceTable, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
-import { codeRows, mayContain, opNumber, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
+import { codeRows, mayContain, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
+import { opNumber } from "../../../wasm/physical/operation-numbers.js";
 
 const FIELD_READ = opNumber("record.get");
 const FIELD_READS = seek(["record.get"]);

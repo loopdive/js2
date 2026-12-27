@@ -4,9 +4,9 @@ import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-la
 import { objectAs, recordGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { type CodeEntry, type PackedStorage, unpackFunction } from "../../../wasm/physical/packed-code.js";
 import type { PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
-import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import type { BuiltinSingletonReadSlots } from "./builtin-singleton-reads.js";
 import { guardsOrdinaryBase, ownDataInliner, ownDataProbe } from "./inline-own-data-read.js";
 
@@ -14,13 +14,15 @@ import { guardsOrdinaryBase, ownDataInliner, ownDataProbe } from "./inline-own-d
  * property table is not. Borrow Get's live own-data hit on the current bag.
  * A miss still runs Get on the function, never on its storage. */
 export function builtinOwnData(
-  mod: PhysicalModuleStorage<NeutralInstr>,
+  mod: PackedStorage,
   types: readonly PhysicalTypeEntry[],
   { ownData, functionObjects }: BuiltinSingletonReadSlots,
 ) {
   if (ownData?.get === undefined || !functionObjects) return;
   const propertyGet = ownData.get;
-  const getter = mod.functions[propertyGet];
+  const { code } = mod;
+  const packed = mod.functions[propertyGet];
+  const getter = packed && unpackFunction(code, packed);
   const signature = getter && types[getter.typeIdx]?.definition;
   const fast = getter?.body[0];
   if (
@@ -36,33 +38,33 @@ export function builtinOwnData(
     return;
   const probe = ownDataProbe(fast, getter);
   if (!probe) return;
-  const match = directCallMatcher(mod);
+  const calls = rowCallMatcher(mod);
   return (allocate: (slot: LocalDef) => number) => {
     const inline = ownDataInliner(probe, allocate);
-    return (ops: NeutralInstr[], at: number, load: NeutralInstr) => {
-      const save = ops[at + 1];
-      if (load.op !== "global.get" || (save?.op !== "local.set" && save?.op !== "local.tee")) return;
-      const type = mod.globals[load.index]?.type;
+    /** `load` reads the object that the getter in `row` answers. */
+    return (row: number, listEnd: number, load: number) => {
+      const [save, base] = [row + 1, row + 2];
+      if (row + 5 >= listEnd || !(code.is(save, "local.set") || code.is(save, "local.tee"))) return;
+      const type = mod.globals[code.word(load, 0)]?.type;
       if ((type?.kind !== "ref_null" && type?.kind !== "ref") || !functionObjects.builtinTypes.has(type.typeIdx))
         return;
-      const base = ops[at + 2];
-      if (base?.op !== "local.get" || base.index !== save.index) return;
+      if (!code.is(base, "local.get", code.word(save, 0))) return;
       // A method call can leave a second copy below the Get operands.
-      const copy = ops[at + 3];
-      const end = at + (copy?.op === "local.get" && copy.index === base.index ? 6 : 5);
-      const key = ops[end - 2],
-        receiver = ops[end - 1],
-        call = ops[end];
+      const last = row + (code.sameLocal(base, row + 3) ? 6 : 5);
+      const [object, key, receiver] = [last - 3, last - 2, last - 1];
       if (
-        key?.op !== "global.get" ||
-        mod.globals[key.index]?.mutable !== false ||
-        receiver?.op !== "local.get" ||
-        receiver.index !== base.index ||
-        !match(call, propertyGet)
+        last >= listEnd ||
+        !code.is(key, "global.get") ||
+        mod.globals[code.word(key, 0)]?.mutable !== false ||
+        !code.sameLocal(base, receiver) ||
+        !calls(last, propertyGet)
       )
         return;
-      const bag = [base, objectAs(type.typeIdx), recordGet(type.typeIdx, CLOSURE_BAG_FIELD_IDX)];
-      return { end, body: [...ops.slice(at + 1, end - 3), inline(bag, key, ops.slice(end - 3, end + 1))] };
+      const instruction = (at: number) => code.instruction(at) as NeutralInstr;
+      const bag = [instruction(base), objectAs(type.typeIdx), recordGet(type.typeIdx, CLOSURE_BAG_FIELD_IDX)];
+      const rest: CodeEntry[] = [];
+      for (let at = save; at < object; at++) rest.push(at);
+      return { last, body: [...rest, inline(bag, instruction(key), [object, key, receiver, last].map(instruction))] };
     };
   };
 }

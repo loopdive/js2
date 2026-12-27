@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { GlobalDef, Import, SourcePos, WasmExport, WasmFunction, WasmModule } from "../ir/types.js";
+import type { GlobalDef, Import, SourcePos, WasmExport } from "../ir/types.js";
 import type { MemoryDef } from "../wasm/model/module-records.js";
 import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
@@ -24,7 +24,9 @@ import {
   vIdx,
   vSignature,
 } from "./index-validation.js";
-import { encodeInstr, encodeInstrArray, makeInstrArrayEmitCache, setInstrArrayEmitCache } from "./instr-encoding.js";
+import { CodeWriter } from "./instr-encoding.js";
+import type { PackedCode, PackedFunction } from "../wasm/physical/packed-code.js";
+import { type FinishedModule, packed, type PackedModule } from "./finished-module.js";
 import { writeFunctionNames } from "./name-section.js";
 import { OP, SECTION, TYPE } from "./opcodes.js";
 import { resolveLayout, type ModuleLayout } from "./resolve-layout.js";
@@ -32,7 +34,6 @@ import { encodeTypeDef, encodeValType, groupLocals } from "./type-encoding.js";
 import { readEnv } from "../env.js";
 
 export type { CodeRelocation } from "./index-resolution.js";
-export { encodeInstr } from "./instr-encoding.js";
 export { encodeValType } from "./type-encoding.js";
 
 /** A source map entry: from this wasm byte offset on, the code comes from `sourcePos`, or from no source. */
@@ -67,7 +68,7 @@ export type ModuleStart = Readonly<Record<"types" | "functions" | "tags" | "glob
  * Emit a complete Wasm binary from an IR module, or what comes after its `start` (for `appendModule`). `layout` is for a
  * module whose code refers to entries by the indices they had in another one.
  */
-export function emitBinary(mod: WasmModule<LoweredInstr>, start?: ModuleStart, layout?: ModuleLayout): Uint8Array {
+export function emitBinary(mod: FinishedModule, start?: ModuleStart, layout?: ModuleLayout): Uint8Array {
   return emitBinaryInternal(mod, "plain", start, layout).binary;
 }
 
@@ -76,16 +77,16 @@ export function emitBinary(mod: WasmModule<LoweredInstr>, start?: ModuleStart, l
  *
  * Arms the #2043 always-on index validation (see `index-validation.ts`)
  * for the duration of this emit and disarms it in a finally, so direct
- * `encodeInstr` callers run unchecked.
+ * `CodeWriter` users run unchecked.
  * JS2WASM_SKIP_INDEX_VALIDATION=1 is an escape hatch only.
  */
-export function emitBinaryWithSourceMap(mod: WasmModule<LoweredInstr>): EmitResult {
+export function emitBinaryWithSourceMap(mod: FinishedModule): EmitResult {
   const { binary, sourceMapEntries } = emitBinaryInternal(mod, "recorded");
   return { binary, sourceMapEntries };
 }
 
 function emitBinaryInternal(
-  mod: WasmModule<LoweredInstr>,
+  mod: FinishedModule,
   encoding: BodyEncoding,
   start?: ModuleStart,
   finalLayout: ModuleLayout = resolveLayout(mod),
@@ -97,20 +98,18 @@ function emitBinaryInternal(
     // single point that sees the fully-settled index space (post late imports,
     // post DCE). All func/global references below dereference through it.
     setIndexResolution({ layout: finalLayout, relocations: encoding === "relocatable" ? relocations : null });
-    setInstrArrayEmitCache(null);
-    const emitted = emitBinaryWithSourceMapUnguarded(mod, encoding !== "plain", start);
+    const emitted = emitBinaryWithSourceMapUnguarded(packed(mod, encoding === "recorded"), encoding !== "plain", start);
     return { ...emitted, relocations, layout: finalLayout };
   } finally {
     setValidationCtx(null);
     setIndexResolution(null);
-    setInstrArrayEmitCache(null);
   }
 }
 
 type UnguardedEmitResult = EmitResult & Pick<RelocatableEmitResult, "codeSectionIndex">;
 
 /** The module without the entries before `start`. Types stay, because the groups of a type section need all of them. */
-const entriesAfter = (mod: WasmModule<LoweredInstr>, start: ModuleStart): WasmModule<LoweredInstr> => ({
+const entriesAfter = (mod: PackedModule, start: ModuleStart): PackedModule => ({
   ...mod,
   functions: mod.functions.slice(start.functions),
   tags: mod.tags.slice(start.tags),
@@ -119,7 +118,7 @@ const entriesAfter = (mod: WasmModule<LoweredInstr>, start: ModuleStart): WasmMo
 });
 
 function emitBinaryWithSourceMapUnguarded(
-  whole: WasmModule<LoweredInstr>,
+  whole: PackedModule,
   recordBodies: boolean,
   start: ModuleStart | undefined,
 ): UnguardedEmitResult {
@@ -149,7 +148,7 @@ function emitBinaryWithSourceMapUnguarded(
   return { binary: enc.finish(), sourceMapEntries, codeSectionIndex };
 }
 
-function emitTypeSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder, first: number): void {
+function emitTypeSection(mod: PackedModule, enc: WasmEncoder, first: number): void {
   if (mod.types.length <= first) return;
   // Compute rec-group boundaries: any type with a forward reference (typeIdx > self)
   // must share a rec group with the referenced types so that WasmGC validation
@@ -178,7 +177,7 @@ function emitTypeSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder, first:
   });
 }
 
-function emitImportSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitImportSection(mod: PackedModule, enc: WasmEncoder): void {
   if (mod.imports.length === 0) return;
   enc.section(SECTION.import, (s) => {
     s.vector(mod.imports, (imp, e) => {
@@ -188,7 +187,7 @@ function emitImportSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): voi
   });
 }
 
-function emitFunctionSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitFunctionSection(mod: PackedModule, enc: WasmEncoder): void {
   if (mod.functions.length === 0) return;
   enc.section(SECTION.function, (s) => {
     s.vector(mod.functions, (f, e) => {
@@ -201,7 +200,7 @@ function emitFunctionSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): v
   });
 }
 
-function emitTableSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitTableSection(mod: PackedModule, enc: WasmEncoder): void {
   if (mod.tables.length === 0) return;
   enc.section(SECTION.table, (s) => {
     s.vector(mod.tables, (t, e) => {
@@ -218,7 +217,7 @@ function emitLimits(enc: WasmEncoder, { min, max, shared }: MemoryDef): void {
   if (max !== undefined) enc.u32(max);
 }
 
-function emitMemorySection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitMemorySection(mod: PackedModule, enc: WasmEncoder): void {
   if (!mod.memories?.length) return;
   enc.section(SECTION.memory, (s) => {
     s.u32(mod.memories.length);
@@ -227,7 +226,7 @@ function emitMemorySection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): voi
 }
 
 /** Exception tags. The section must precede the global section. */
-function emitTagSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitTagSection(mod: PackedModule, enc: WasmEncoder): void {
   if (mod.tags.length === 0) return;
   enc.section(SECTION.tag, (s) => {
     s.vector(mod.tags, (tag, e) => {
@@ -241,7 +240,7 @@ function emitTagSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
   });
 }
 
-function emitGlobalSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitGlobalSection(mod: PackedModule, enc: WasmEncoder): void {
   if (mod.globals.length === 0) return;
   enc.section(SECTION.global, (s) => {
     s.vector(mod.globals, (g, e) => {
@@ -249,12 +248,12 @@ function emitGlobalSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): voi
         valCtx.where = `global '${g.name || "?"}' init`;
         valCtx.maxLocals = -1; // const-expr context: no locals exist
       }
-      encodeGlobal(g, e);
+      encodeGlobal(g, mod.code, e);
     });
   });
 }
 
-function emitExportSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitExportSection(mod: PackedModule, enc: WasmEncoder): void {
   if (mod.exports.length === 0) return;
   enc.section(SECTION.export, (s) => {
     s.vector(mod.exports, (exp, e) => {
@@ -265,7 +264,7 @@ function emitExportSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): voi
 }
 
 /** The function that runs on instantiation (#907). */
-function emitStartSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitStartSection(mod: PackedModule, enc: WasmEncoder): void {
   if (mod.startFuncIdx === undefined) return;
   enc.section(SECTION.start, (s) => {
     const start = fIdx(mod.startFuncIdx!);
@@ -278,7 +277,7 @@ function emitStartSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void
 }
 
 /** Active segments (tables) and declarative segments (`ref.func` targets). */
-function emitElementSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitElementSection(mod: PackedModule, enc: WasmEncoder): void {
   const hasActiveElems = mod.elements.length > 0;
   const hasDeclaredRefs = mod.declaredFuncRefs.length > 0;
   if (!hasActiveElems && !hasDeclaredRefs) return;
@@ -300,7 +299,7 @@ function emitElementSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): vo
         valCtx.where = "element-segment offset";
         valCtx.maxLocals = -1; // const-expr context: no locals exist
       }
-      for (const instr of elem.offset) encodeInstr(instr, s);
+      encodeConstant(elem.offset, mod.code, s);
       s.byte(OP.end);
       if (explicitTable) s.byte(0x00); // elemkind = funcref
       s.u32(elem.funcIndices.length);
@@ -342,7 +341,7 @@ function emitElementSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): vo
  * passive segment exists, so every module that predates bulk memory keeps
  * byte-identical output.
  */
-function emitDataCountSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitDataCountSection(mod: PackedModule, enc: WasmEncoder): void {
   if (!mod.dataSegments?.some((seg) => seg.passive)) return;
   enc.section(SECTION.dataCount, (s) => {
     s.u32(mod.dataSegments.length);
@@ -357,10 +356,10 @@ function emitDataCountSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): 
  * It also names body arrays that two functions share: bodies are assigned by reference from a FunctionContext, and
  * a body still being appended to by another context can reference locals its own frame never declared.
  */
-function dumpFunctionFrames(mod: WasmModule<LoweredInstr>): void {
-  const bodyOwners = new Map<LoweredInstr[], number[]>();
+function dumpFunctionFrames(mod: PackedModule): void {
+  const bodyOwners = new Map<number, number[]>();
   for (const [position, f] of mod.functions.entries()) {
-    bodyOwners.set(f.body, [...(bodyOwners.get(f.body) ?? []), position]);
+    bodyOwners.set(f.list, [...(bodyOwners.get(f.list) ?? []), position]);
   }
   for (const [, positions] of bodyOwners) {
     if (positions.length < 2) continue;
@@ -376,7 +375,7 @@ function dumpFunctionFrames(mod: WasmModule<LoweredInstr>): void {
 
 /** Returns the position of the code section among the module's sections, which a relocatable emit reports. */
 function emitCodeSection(
-  mod: WasmModule<LoweredInstr>,
+  mod: PackedModule,
   enc: WasmEncoder,
   recordBodies: boolean,
   sourceMapEntries: SourceMapEntry[],
@@ -417,8 +416,8 @@ function emitCodeSection(
       valCtx.maxLocals = params >= 0 ? params + f.locals.length : -1;
     }
     const hints = recordBodies
-      ? encodeRecordedFunction(f, codeSectionBody, funcRelativeEntries)
-      : encodeFunction(f, codeSectionBody);
+      ? encodeRecordedFunction(f, mod.code, codeSectionBody, funcRelativeEntries)
+      : encodeFunction(f, mod.code, codeSectionBody);
     if (hints.length > 0) branchHints.set(imported + functionPosition, hints);
   }
 
@@ -447,7 +446,7 @@ function emitCodeSection(
 }
 
 /** Active and, since #4540, passive segments for linear memory. */
-function emitDataSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitDataSection(mod: PackedModule, enc: WasmEncoder): void {
   if (!mod.dataSegments?.length) return;
   enc.section(SECTION.data, (s) => {
     s.u32(mod.dataSegments.length);
@@ -478,7 +477,7 @@ function emitDataSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void 
  * layout order by construction — it reads no handles, so it needs no
  * resolution and stays correct after the handle flip.
  */
-function emitNameSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void {
+function emitNameSection(mod: PackedModule, enc: WasmEncoder): void {
   const names = new Map<number, string>();
   // Import functions
   let funcIdx = 0;
@@ -497,34 +496,27 @@ function emitNameSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void 
 }
 
 /** The locals declaration that opens a function body. */
-function encodeLocalDecls(f: WasmFunction<LoweredInstr>, body: WasmEncoder): void {
+function encodeLocalDecls(f: PackedFunction, body: WasmEncoder): void {
   body.vector(groupLocals(f.locals), (group, e) => {
     e.u32(group.count);
     encodeValType(group.type, e);
   });
 }
 
-function encodeBody(f: WasmFunction<LoweredInstr>, body: WasmEncoder): void {
+function encodeBody(f: PackedFunction, code: PackedCode, body: WasmEncoder): void {
   if (f.code) {
     body.bytes(f.code);
     return;
   }
   encodeLocalDecls(f, body);
-  encodeInstrArray(f.body, body);
+  new CodeWriter(code, body).write(f.list);
   body.byte(OP.end);
 }
 
 /** Encode a function body when no source map was requested. Returns the hints for its branches. */
-function encodeFunction(f: WasmFunction<LoweredInstr>, enc: WasmEncoder): readonly BranchHint[] {
+function encodeFunction(f: PackedFunction, code: PackedCode, enc: WasmEncoder): readonly BranchHint[] {
   const body = new WasmEncoder();
-  setInstrArrayEmitCache(makeInstrArrayEmitCache(f.body));
-  try {
-    encodeBody(f, body);
-  } finally {
-    // A body can be shared by multiple functions. Never carry bytes or
-    // their completed validation into the next function's local frame.
-    setInstrArrayEmitCache(null);
-  }
+  encodeBody(f, code, body);
   const bodyBytes = body.finish();
   enc.u32(bodyBytes.length);
   enc.bytes(bodyBytes);
@@ -533,7 +525,8 @@ function encodeFunction(f: WasmFunction<LoweredInstr>, enc: WasmEncoder): readon
 
 /** The same, tracking actual instruction offsets at every nesting level. */
 function encodeRecordedFunction(
-  f: WasmFunction<LoweredInstr>,
+  f: PackedFunction,
+  code: PackedCode,
   enc: WasmEncoder,
   entries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos | undefined }[],
 ): readonly BranchHint[] {
@@ -542,14 +535,13 @@ function encodeRecordedFunction(
   const recording: BodyRecordingContext = {
     encoder: body,
     entries: [],
-    activeArrays: new Set(),
     relocations: relocationSink ? [] : undefined,
   };
   const previousRecording = bodyRecording;
   setBodyRecording(recording);
   try {
     // Inside the recording scope, so typed locals' type indices are relocated too.
-    encodeBody(f, body);
+    encodeBody(f, code, body);
   } finally {
     setBodyRecording(previousRecording);
   }
@@ -610,10 +602,14 @@ function encodeImport(imp: Import, enc: WasmEncoder): void {
   }
 }
 
-function encodeGlobal(g: GlobalDef<LoweredInstr>, enc: WasmEncoder): void {
+/** Writes an initial value or an offset. */
+const encodeConstant = (constant: readonly LoweredInstr[], code: PackedCode, enc: WasmEncoder): void =>
+  new CodeWriter(code, enc).write(code.pack(constant));
+
+function encodeGlobal(g: GlobalDef<LoweredInstr>, code: PackedCode, enc: WasmEncoder): void {
   encodeValType(g.type, enc);
   enc.byte(g.mutable ? 0x01 : 0x00);
-  for (const instr of g.init) encodeInstr(instr, enc);
+  encodeConstant(g.init, code, enc);
   enc.byte(OP.end);
 }
 

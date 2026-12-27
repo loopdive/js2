@@ -12,6 +12,7 @@ import type { WasmModule } from "../ir/types.js";
 import { replaceChildren, walkChildren } from "../wasm/model/instruction-walk.js";
 import type { ValType } from "../wasm/model/instructions.js";
 import { type MoveNeutralIndex, movedInstruction, movedValueType } from "../wasm/model/moved-indices.js";
+import { PackedCode } from "../wasm/physical/packed-code.js";
 import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import type { neutralProgram } from "../wasm/physical/neutral-program.js";
 
@@ -91,6 +92,7 @@ export function restoreBodies(text: string, move?: MoveNeutralIndex): RestoredBo
 
 export class LibraryBodies {
   #restored: RestoredBodies | undefined;
+  #packed: PackedCode | undefined;
   /** What the linear backend made of them for the last program. */
   readonly kept = new KeptLibrary();
 
@@ -101,12 +103,25 @@ export class LibraryBodies {
     return new LibraryBodies(storeBodies(library));
   }
 
+  get #bodies(): RestoredBodies {
+    return (this.#restored ??= restoreBodies(this.text));
+  }
+
+  /** Code that has them, for a program on the library. What the program leaves as it is stays the same objects. */
+  code(keepsPositions: boolean): PackedCode {
+    if (!this.#packed) {
+      this.#packed = new PackedCode(false, "neutral", undefined, true);
+      for (const { body } of this.#bodies.functions) this.#packed.pack(body);
+    }
+    return this.#packed.continued(keepsPositions);
+  }
+
   /**
    * `program` with the bodies of the library it is on, whose entries come first and have `ownedGlobals` globals. The last
    * of those can be numbers that the library's module got for its host after its bodies were stored (`withHostSlots`).
    */
   putInto(program: NeutralProgram, ownedGlobals: number): NeutralProgram {
-    const { functions, globals } = (this.#restored ??= restoreBodies(this.text));
+    const { functions, globals } = this.#bodies;
     const unstored: NeutralInstr[] = [{ op: "f64.const", value: 0 }];
     return {
       ...program,

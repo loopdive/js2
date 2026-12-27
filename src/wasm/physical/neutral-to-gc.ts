@@ -3,7 +3,7 @@
 // (#8379) The WasmGC form of a neutral body: each object operation is one GC instruction, in place. A scan is its
 // definition: no GC instruction reads several elements of an array.
 
-import { atPosition, type FieldOf, type Instr, type InstrOf, SOURCE_POS } from "../model/instructions.js";
+import { atPosition, type FieldOf, type Instr, type InstrOf, type RareArm, SOURCE_POS } from "../model/instructions.js";
 import {
   ANY_OBJECT,
   COMPARABLE_OBJECT,
@@ -75,29 +75,18 @@ interface Written {
 const nothingWritten = (): Written => ({ lists: new Map(), instructions: new Map() });
 
 /** A body without neutral operations is returned as it is, not copied. */
-export const neutralToGc = (body: readonly LoweredInstr[]): Instr[] =>
-  inGcForm(writtenOut(body, nothingWritten()), nothingWritten());
+export const neutralToGc = (body: readonly LoweredInstr[]): Instr[] => inGcForm(withoutScans(body), nothingWritten());
 
-/** (#8446) `program` with each of its bodies rewritten. */
-const withBodies = <M extends PhysicalModuleStorage<LoweredInstr>, I>(
-  program: M,
-  rewrite: (body: readonly LoweredInstr[], written: Written) => I[],
-): WithBodies<M, I> => ({
+/** `body` with its scans and rare arms written out for WasmGC. */
+export const withoutScans = (body: readonly LoweredInstr[]): LoweredInstr[] => writtenOut(body, nothingWritten());
+
+/** A program without scans and rare arms in GC instructions alone, for what reads or renumbers those. */
+export const gcProgram = <M extends PhysicalModuleStorage<LoweredInstr>>(program: M): WithBodies<M, Instr> => ({
   ...program,
-  functions: program.functions.map((fn) => ({ ...fn, body: rewrite(fn.body, nothingWritten()) })),
-  globals: program.globals.map((global) => ({ ...global, init: rewrite(global.init, nothingWritten()) })),
-  elements: program.elements.map((element) => ({ ...element, offset: rewrite(element.offset, nothingWritten()) })),
+  functions: program.functions.map((fn) => ({ ...fn, body: inGcForm(fn.body, nothingWritten()) })),
+  globals: program.globals.map((global) => ({ ...global, init: inGcForm(global.init, nothingWritten()) })),
+  elements: program.elements.map((element) => ({ ...element, offset: inGcForm(element.offset, nothingWritten()) })),
 });
-
-/**
- * (#9986) The program as `emitBinary` takes it: scans and rare arms are written out for WasmGC, once. The other object
- * operations stay, because the encoder knows their GC form, and so does every list without a scan or a rare arm.
- */
-export const encodableProgram = <M extends PhysicalModuleStorage<LoweredInstr>>(program: M) =>
-  withBodies(program, writtenOut);
-
-/** An encodable program in GC instructions alone, for what reads or renumbers those. A scan in it throws. */
-export const gcProgram = <M extends PhysicalModuleStorage<LoweredInstr>>(program: M) => withBodies(program, inGcForm);
 
 const isWrittenBack = (read: LoweredInstr | undefined, write: LoweredInstr | undefined): boolean =>
   read?.op === "local.get" && write?.op === "local.set" && read.index === write.index;
@@ -131,11 +120,16 @@ function writtenOut(body: readonly LoweredInstr[], written: Written): LoweredIns
   return result;
 }
 
+/** An `if` that {@link withArmsApart} rewrites where it ends a block. */
+export const hasRareArm = (
+  instr: LoweredInstr | undefined,
+): instr is Extract<LoweredInstr, { op: "if" }> & { rare: RareArm } => instr?.op === "if" && instr.rare !== undefined;
+
 function withArmsApart(instr: LoweredInstr, written: Written): LoweredInstr {
   const next = rewriteChildren(instr, (body) => writtenOut(body, written));
   if (next.op !== "block") return next;
   const last = next.body.at(-1);
-  return last?.op === "if" && last.rare ? { ...next, body: rareArmApart(next.body.slice(0, -1), last) } : next;
+  return hasRareArm(last) ? { ...next, body: rareArmApart(next.body.slice(0, -1), last) } : next;
 }
 
 function inGcForm(body: readonly LoweredInstr[], written: Written): Instr[] {

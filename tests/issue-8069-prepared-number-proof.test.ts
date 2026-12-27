@@ -8,7 +8,7 @@ import type { ValType } from "../src/ir/types.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { STABLE_FUNC_BASE } from "../src/wasm/physical/function-handles.js";
-import { neutralModule } from "./helpers/neutral-programs.js";
+import { neutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const value: ValType = { kind: "anyref" };
 const double: ValType = { kind: "f64" };
@@ -46,7 +46,7 @@ function calls(body: NeutralInstr[], mutable = false) {
   mod.funcOrdinalToPosition.push(1, 0);
   registerNumberSlots(mod.types, { isNumber: 0, unboxNumber: 1, primitiveTests: [], boxedNumber: 0 });
   const original = structuredClone(body);
-  const out = specializeNumberRegions(mod, mod);
+  const out = onColumns((packed) => specializeNumberRegions(mod, packed), mod);
   expect(body).toEqual(original);
   const names: string[] = [];
   walkInstructions(out.functions[2]!.body, (op) => {

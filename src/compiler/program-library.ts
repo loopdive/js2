@@ -14,8 +14,10 @@ import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
+import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
+import { packModule, unpackModule } from "../wasm/physical/packed-code.js";
+import { toGcModule } from "../wasm/physical/packed-gc-form.js";
 import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
-import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embedder/host-services.js";
@@ -81,10 +83,10 @@ export function presentLibrary(
 ): CompiledLibrary {
   const output = releaseOwnedFunctions(module);
   widenNonDefaultableTypes(output);
-  const program = shareLocals(neutralProgram(output));
-  // The slots renumber the calls in place, and only a finished module has them.
-  const bodies = besideLinear ? LibraryBodies.of(program) : undefined;
-  const finished = gcProgram(encodableProgram(program));
+  const program = shareLocals(packModule(neutralProgram(output), false, "neutral"));
+  // The next step changes the code, and the slots renumber its calls.
+  const bodies = besideLinear ? LibraryBodies.of(unpackModule(program)) : undefined;
+  const finished = gcProgram(unpackModule(toGcModule(program)));
   const links = linksOf(prefix, finished);
   if (host === "none") return { prefix, module: emitBinary(finished), links, host, bodies };
   const { module: slotted, slots } =

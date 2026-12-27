@@ -10,6 +10,7 @@ import {
   requiredPreparedAbortBodies,
   requiredPreparedEmission,
 } from "../src/test262/test262-prepared-entry.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 // A large prototype enables the receiver layout. Bind the field before changing its value or descriptor.
 const layout = `
@@ -121,7 +122,7 @@ it.each([false, true])(
       expect(Buffer.from(result.binary).includes("js.object.try-array-tail-read")).toBe(true);
       const module = new WebAssembly.Module(result.binary as BufferSource);
       expect(WebAssembly.Module.imports(module)).toEqual([]);
-      const captured = spy.mock.calls.at(-1)![0];
+      const captured = lastEmitted(spy)!;
       const normal = observe(structuredClone(captured), false);
       const displaced = observe(structuredClone(captured), true);
       function run(binary: WebAssembly.Module, i: number, expected: number) {

@@ -13,17 +13,16 @@ import {
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
-import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
+import { atPosition } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { type CodeEntry, type Packed, packFunction } from "../../../wasm/physical/packed-code.js";
+import { listRewriter, rowsBetween } from "../../../wasm/physical/packed-lists.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { contains, seek } from "../../../wasm/physical/code-columns.js";
-import { projectionRewriter } from "./closed-projection.js";
+import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { literalKeyRows } from "./literal-property-key.js";
 import { type RealmCellSlots, realmCells } from "./realm-cells.js";
-import { literalKeyOperands } from "./receiver-helper-sites.js";
 
 export interface StringMethodSlots extends RealmCellSlots {
   /** (value, key): the method of a text by a key, null where the general Get has to answer. */
@@ -56,34 +55,42 @@ const cellReader = (slots: StringMethodSlots, typeIdx: number): WasmFunction<Neu
 
 /** Sends the reads of literal method names of texts to the entries of String.prototype. */
 export function readStringMethodsFromCells<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
+  mod: Packed<M>,
   slots: StringMethodSlots | undefined,
-): M {
+): Packed<M> {
   if (!slots || forcesMiss()) return mod;
-  const isCall = directCallMatcher(mod);
+  const { code } = mod;
+  const calls = rowCallMatcher(mod);
   const cells = realmCells(mod, slots);
-  const literalKeys = literalKeyOperands(mod, slots.hashedString);
+  const literalKeys = literalKeyRows(mod, slots.hashedString);
   const reader = mod.functions.length;
-  const reads = seek([], mod, { calls: [slots.read] });
+  const isRead = (row: number) => calls(row, slots.read);
   const functions = mod.functions.map((fn) => {
-    if (!contains(fn.body, reads)) return fn;
     const literalKey = literalKeys(fn);
-    const rewrite = projectionRewriter(reads, (ops, child) =>
-      ops.flatMap((op, i): NeutralInstr[] => {
-        const key = isCall(op, slots.read) ? literalKey(ops[i - 1]) : undefined;
-        if (key === undefined) return [rewriteChildren(op, child)];
-        return [globalGet(cells.of(key)), atPosition<NeutralInstr>({ op: "call", funcIdx: reader }, op[SOURCE_POS])];
-      }),
-    );
-    return withBody(fn, rewrite(fn.body));
+    const rewrite = listRewriter(code, isRead, (list, child) => {
+      const start = code.start(list);
+      return rowsBetween(start, code.end(list)).flatMap((row): CodeEntry[] => {
+        const key = row > start && isRead(row) ? literalKey(row - 1) : undefined;
+        if (key === undefined) return [code.withNested(row, child)];
+        return [
+          globalGet(cells.of(key)),
+          atPosition<NeutralInstr>({ op: "call", funcIdx: reader }, code.position(row)),
+        ];
+      });
+    });
+    return { ...fn, list: rewrite(fn.list) };
   });
   if (!cells.used()) return mod;
   const any = { kind: "anyref" } as const;
   const typeIdx = indexPhysicalTypes(mod.types).entries.length;
+  const started = cells.setAtStart(functions, (fn, setCells) => ({
+    ...fn,
+    list: code.add([...code.rowsOf(fn.list), ...setCells]),
+  }));
   return {
     ...mod,
     types: [...mod.types, { kind: "func", params: [any, any, cells.type], results: [any] }],
     globals: cells.globals(),
-    functions: [...cells.setAtStart(functions), cellReader(slots, typeIdx)],
+    functions: [...started, packFunction(code, cellReader(slots, typeIdx))],
   };
 }

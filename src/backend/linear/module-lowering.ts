@@ -14,6 +14,8 @@ import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
 import { someInstruction } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import type { WithBodies } from "../../wasm/physical/neutral-program.js";
+import { type Packed, packModule } from "../../wasm/physical/packed-code.js";
+import type { StartModule } from "../../wasm/physical/started-module.js";
 import { isScalar } from "../../wasm/physical/numeric-signatures.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex, physicalFunctionType } from "../../wasm/physical/validate-module.js";
@@ -38,7 +40,6 @@ import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
 import { PAGE_SIZE, pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
-import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
 import { type MemoryAtEnd, memoryAtEnds } from "./memory-at-end.js";
@@ -56,6 +57,8 @@ const MAX_PAGES = 1 << 16;
 interface LinearStart {
   /** Runs its top-level code now (#9024). */
   readonly start?: StartModule;
+  /** Only with `start`, which makes columns of the code: whether they keep positions for a source map. */
+  readonly keepsPositions?: boolean;
   /** See {@link StaticImage}. */
   readonly reserved?: number;
   /** Whether the host may call the program while a call of it waits for the host. */
@@ -69,8 +72,8 @@ interface LinearStart {
  */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
-  { start, reserved, nestedCalls = false, library }: LinearStart = {},
-): WithBodies<M, Instr> {
+  { start, keepsPositions = false, reserved, nestedCalls = false, library }: LinearStart = {},
+): WithBodies<M, Instr> | Packed<WithBodies<M, Instr>> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length)
     throw new Error("linear backend: a program with objects cannot have an import or a table");
@@ -78,7 +81,7 @@ export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr
   const first = own ? own.min * PAGE_SIZE : (reserved ?? FIRST_ADDRESS);
   const lowering = new ModuleLowering(program, nestedCalls, Math.max(first, sharedAreaEnd(program)), library);
   const lowered = { ...program, ...lowering.lower() };
-  return start ? evaluateStartup(lowered, lowering, start) : lowered;
+  return start ? evaluateStartup(packModule(lowered, keepsPositions), lowering, start) : lowered;
 }
 
 /** (#9566) The first address behind what the program shares with threads that help it. */

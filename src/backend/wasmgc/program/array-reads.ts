@@ -17,20 +17,23 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { contains, seek } from "../../../wasm/physical/code-columns.js";
+import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { projectionRewriter } from "./closed-projection.js";
+import {
+  type Packed,
+  type PackedFunction,
+  packFunction,
+  withChangedLists,
+} from "../../../wasm/physical/packed-code.js";
+import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { checkedMap, liveField } from "./literal-field-tests.js";
-import { literalName } from "./literal-property-key.js";
-import { sameLocal } from "./operand-start.js";
-import { literalKeyOperands } from "./receiver-helper-sites.js";
+import { literalKeyRows, literalName } from "./literal-property-key.js";
 import type { ArrayReadSlots } from "../resources/native-realm-arrays.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+type NeutralCall = Extract<NeutralInstr, { op: "call" }>;
 
 /** The general Gets a read of a literal key can be: `fused` takes a mark where `get` takes the receiver again. */
 interface GeneralReads {
@@ -44,19 +47,20 @@ interface GeneralReads {
  * and the call stays at the original Get, before the arguments.
  */
 export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
+  mod: Packed<M>,
   s: NativeReceiverSlots | undefined,
   general: GeneralReads,
-): M {
+): Packed<M> {
   if (!s?.arrays) return mod;
   const { arrays } = s;
-  const isRead = directCallMatcher(mod);
-  const literalKeys = literalKeyOperands(mod, s.hashedString);
-  const readers: WasmFunction<NeutralInstr>[] = [];
+  const { code } = mod;
+  const calls = rowCallMatcher(mod);
+  const literalKeys = literalKeyRows(mod, s.hashedString);
+  const readers: PackedFunction[] = [];
   const known = new Map<string, number>();
   /** The reader of the literal key `key` in place of the general read `original`. */
   const readerOf = (original: number, key: number): number | undefined => {
-    const name = literalName(mod.globals[key], s);
+    const name = literalName((mod.globals as GlobalDef<NeutralInstr>[])[key], s);
     const isMethod = (name === "push" || name === "pop") && arrays.prototype !== undefined;
     if (!isMethod && name !== "length") return;
     const kind = `${original}:${isMethod}`;
@@ -68,7 +72,7 @@ export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInst
         ? methodReader(s, arrays.prototype, typeIdx, miss)
         : lengthReader(s, arrays, typeIdx, miss);
       index = mod.functions.length + readers.length;
-      readers.push(reader);
+      readers.push(packFunction(code, reader));
       known.set(kind, index);
     }
     return index;
@@ -80,26 +84,26 @@ export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInst
     original === general.fused ? n(0) : get(0),
     { op: "call", funcIdx: original },
   ];
-  /** The general read of the call at `i`, where only its key decides the answer beside the object. */
-  const generalRead = (ops: readonly NeutralInstr[], i: number): number | undefined => {
-    if (ops[i - 1]?.op === "i32.const" && isRead(ops[i]!, general.fused)) return general.fused;
-    if (sameLocal(ops[i - 3], ops[i - 1]) && isRead(ops[i]!, general.get)) return general.get;
+  /** The general read of the call in `row`, where only its key decides the answer beside the object. */
+  const generalRead = (row: number, start: number): number | undefined => {
+    if (row - 1 >= start && code.is(row - 1, "i32.const") && calls(row, general.fused)) return general.fused;
+    if (row - 3 >= start && code.sameLocal(row - 3, row - 1) && calls(row, general.get)) return general.get;
     return;
   };
-  const reads = seek([], mod, { calls: [general.fused, general.get] });
+  const isSought = code.holding((row) => calls(row, general.fused) || calls(row, general.get));
   const functions = mod.functions.map((fn, index) => {
-    if (index === general.get || index === general.fused) return fn;
-    if (!contains(fn.body, reads)) return fn;
+    if (index === general.get || index === general.fused || !isSought(fn.list)) return fn;
     const literalKey = literalKeys(fn);
-    const rewrite = projectionRewriter(reads, (ops, child) =>
-      ops.map((op, i) => {
-        if (op.op !== "call") return rewriteChildren(op, child);
-        const [read, key] = [generalRead(ops, i), literalKey(ops[i - 2])];
+    const list = withChangedLists(code, fn.list, isSought, (list, keep) => {
+      const start = code.start(list);
+      return code.rowsOf(list).map((row) => {
+        const read = generalRead(row, start);
+        const key = read === undefined || row - 2 < start ? undefined : literalKey(row - 2);
         const reader = read === undefined || key === undefined || forcesMiss() ? undefined : readerOf(read, key);
-        return reader === undefined ? op : { ...op, funcIdx: reader };
-      }),
-    );
-    return withBody(fn, rewrite(fn.body));
+        return reader === undefined ? keep(row) : { ...(code.instruction(row) as NeutralCall), funcIdx: reader };
+      });
+    });
+    return { ...fn, list };
   });
   return readers.length ? { ...mod, functions: [...functions, ...readers] } : mod;
 }

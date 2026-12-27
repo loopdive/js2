@@ -3,7 +3,7 @@
 // (#10172) The indices that a neutral instruction names, for code that goes to another module.
 
 import type { BlockType, TryTableCatch, ValType } from "./instructions.js";
-import type { NeutralInstr } from "./neutral-instructions.js";
+import type { NeutralInstr, RecordFactory } from "./neutral-instructions.js";
 
 export type IndexKind = "type" | "function" | "global" | "tag";
 /** An index in the other module. A type below zero is none that a module declares: it has to stay. */
@@ -25,6 +25,8 @@ const INDEX_OF: Readonly<Record<FieldsOf<NeutralInstr>, IndexKind | undefined>> 
   blockType: undefined,
   catches: undefined,
   sourceClosure: undefined,
+  factory: undefined,
+  methodTag: undefined,
   // Code of its own.
   body: undefined,
   then: undefined,
@@ -50,6 +52,7 @@ const INDEX_OF: Readonly<Record<FieldsOf<NeutralInstr>, IndexKind | undefined>> 
   prototypeMethod: undefined,
   proven: undefined,
   rare: undefined,
+  readsBuiltin: undefined,
   relation: undefined,
   scan: undefined,
   sharedMethodArity: undefined,
@@ -71,6 +74,15 @@ function movedBlockType(type: BlockType, move: MoveNeutralIndex): BlockType {
 const movedCatch = (clause: TryTableCatch, move: MoveNeutralIndex): TryTableCatch =>
   clause.tagIdx === undefined ? clause : { ...clause, tagIdx: move("tag", clause.tagIdx) };
 
+const movedFactory = (factory: RecordFactory, move: MoveNeutralIndex): RecordFactory => ({
+  state: move("global", factory.state),
+  initialize: move("function", factory.initialize),
+  object: move("type", factory.object),
+  record: move("type", factory.record),
+  createWithPrototype: move("function", factory.createWithPrototype),
+  ...(factory.view !== undefined && { view: move("type", factory.view) }),
+});
+
 /** `instr` with its indices moved. The code in it stays as it is. */
 export function movedInstruction(instr: NeutralInstr, move: MoveNeutralIndex): NeutralInstr {
   const moved: NeutralInstr = { ...instr };
@@ -80,7 +92,11 @@ export function movedInstruction(instr: NeutralInstr, move: MoveNeutralIndex): N
   if (moved.op === "global.get" || moved.op === "global.set") moved.index = move("global", moved.index);
   if ("blockType" in moved) moved.blockType = movedBlockType(moved.blockType, move);
   if (moved.op === "try_table") moved.catches = moved.catches.map((clause) => movedCatch(clause, move));
-  if (moved.op === "record.new" && moved.sourceClosure)
-    moved.sourceClosure = { ...moved.sourceClosure, target: move("function", moved.sourceClosure.target) };
+  if (moved.op === "record.new") {
+    const { sourceClosure, factory, methodTag } = moved;
+    if (sourceClosure) moved.sourceClosure = { ...sourceClosure, target: move("function", sourceClosure.target) };
+    if (factory) moved.factory = movedFactory(factory, move);
+    if (methodTag) moved.methodTag = { ...methodTag, type: move("type", methodTag.type) };
+  }
   return moved;
 }
