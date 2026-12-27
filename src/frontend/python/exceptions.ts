@@ -53,8 +53,13 @@ export const RAISED: readonly string[] =
 export class Exceptions {
   private readonly derived = new Map(Object.entries(DERIVED).map(([name, others]) => [name, others.split(" ")]));
   /** What the program can raise. */
-  private readonly raised = new Set(RAISED);
+  private readonly raised: Set<string>;
   private readonly own = new Set<string>();
+
+  /** `raisesAll`: the program runs code of CPython, which can raise every one. */
+  constructor(raisesAll: boolean) {
+    this.raised = new Set(raisesAll ? this.family("Exception") : RAISED);
+  }
 
   /** `name` and all that is derived from it. */
   family(name: string): readonly string[] {

@@ -36,8 +36,8 @@ const choose = (thenValue: number, elseValue: number, then: IrInstr[], otherwise
     result: asValueId(9),
     resultType: CARRIER,
   }) as IrInstr;
-const loop = (body: IrInstr[]): IrInstr =>
-  ({ kind: "while.loop", result: null, resultType: null, condValue: COND, cond: [], body }) as unknown as IrInstr;
+const loop = (body: IrInstr[], cond: IrInstr[] = []): IrInstr =>
+  ({ kind: "while.loop", result: null, resultType: null, condValue: COND, cond, body }) as unknown as IrInstr;
 
 function functionOf(instrs: IrInstr[], result: number = OTHER): IrFunction {
   return {
@@ -106,6 +106,11 @@ const MOVED: readonly (readonly [string, IrInstr[], IrInstr[], number?])[] = [
     "an arm of the same pass of a loop",
     [loop([box(), branch([read(BOX, 4)])])],
     [loop([branch([box(), read(BOX, 4)])])],
+  ],
+  [
+    "an arm in the body of the loop whose condition makes it",
+    [loop([branch([read(BOX, 4)])], [box()])],
+    [loop([branch([box(), read(BOX, 4)])], [])],
   ],
 ];
 
