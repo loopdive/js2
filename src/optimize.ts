@@ -128,6 +128,11 @@ export interface OptimizeOptions {
   /** (#9938) For Wasmtime, to which a WASI command goes: ask for the exact type of an object before the general one. */
   exactTypeTests?: boolean;
   /**
+   * (#10178) No other js2 module gets objects of this one or gives it some, so its types may change: a field that nothing
+   * reads goes, and a type without objects too. A host only holds the references, which stay the same to it.
+   */
+  isWholeProgram?: boolean;
+  /**
    * Wall-clock limit for one `wasm-opt` CLI invocation, in ms (#6742).
    * Default 600000. A caller with its own budget (the npm-compat standalone
    * lane) passes what it can afford; a run that hits the limit reports
@@ -175,13 +180,14 @@ interface OptimizerRun {
   readonly shrinkLevel: number;
   /** {@link BuildLimits.copiedCallee}. */
   readonly copiedCallee: number;
+  readonly isWholeProgram: boolean;
 }
 
-function optimizerRun({ level = 3, prefer }: OptimizeOptions): OptimizerRun {
+function optimizerRun({ level = 3, prefer, isWholeProgram = false }: OptimizeOptions): OptimizerRun {
   const { shrinks, copiedCallee } = buildLimits(prefer);
   return shrinks
-    ? { option: "-Oz", optimizeLevel: 2, shrinkLevel: 2, copiedCallee }
-    : { option: `-O${level}`, optimizeLevel: level, shrinkLevel: 0, copiedCallee };
+    ? { option: "-Oz", optimizeLevel: 2, shrinkLevel: 2, copiedCallee, isWholeProgram }
+    : { option: `-O${level}`, optimizeLevel: level, shrinkLevel: 0, copiedCallee, isWholeProgram };
 }
 
 /**
@@ -189,11 +195,11 @@ function optimizerRun({ level = 3, prefer }: OptimizeOptions): OptimizerRun {
  * and `JS2WASM_INLINE_HINTS` may hold a limit already.
  */
 export function optimizerArgs(options: OptimizeOptions, others: readonly string[] = []): readonly string[] {
-  const { option, copiedCallee } = optimizerRun(options);
+  const { option, copiedCallee, isWholeProgram } = optimizerRun(options);
   const isBinaryenDefault = copiedCallee === buildLimits(undefined).copiedCallee;
   const limits = [...(isBinaryenDefault ? [] : [[COPIED_CALLEE_OPTION, copiedCallee] as const]), ENLARGED_CALLER];
   const free = limits.filter(([name]) => !others.some((other) => other.startsWith(name)));
-  return [option, ...free.map(([name, limit]) => `${name}=${limit}`)];
+  return [...(isWholeProgram ? ["--closed-world"] : []), option, ...free.map(([name, limit]) => `${name}=${limit}`)];
 }
 
 /** Result of {@link optimizeBinaryAsync}. */
@@ -577,10 +583,22 @@ async function getBinaryenModule(): Promise<any | null> {
   return _binaryenModulePromise;
 }
 
+/** Runs `run` with `settings`, each named as in Binaryen's `set…` and `get…`; an older version lacks some. */
+function withBinaryenSettings<T>(binaryen: any, settings: Readonly<Record<string, unknown>>, run: () => T): T {
+  const known = Object.entries(settings).filter(([name]) => binaryen[`set${name}`] && binaryen[`get${name}`]);
+  const before = known.map(([name]) => binaryen[`get${name}`]());
+  try {
+    for (const [name, value] of known) binaryen[`set${name}`](value);
+    return run();
+  } finally {
+    known.forEach(([name], index) => binaryen[`set${name}`](before[index]));
+  }
+}
+
 function optimizeWithBinaryenModule(
   binaryen: any,
   binary: Uint8Array,
-  { optimizeLevel, shrinkLevel, copiedCallee }: OptimizerRun,
+  { optimizeLevel, shrinkLevel, copiedCallee, isWholeProgram }: OptimizerRun,
   gc: boolean,
   referenceTypes: boolean,
   exceptionHandling: boolean,
@@ -598,11 +616,6 @@ function optimizeWithBinaryenModule(
   }
 
   try {
-    const previousOptimizeLevel =
-      typeof binaryen.getOptimizeLevel === "function" ? binaryen.getOptimizeLevel() : undefined;
-    const previousShrinkLevel = typeof binaryen.getShrinkLevel === "function" ? binaryen.getShrinkLevel() : undefined;
-    const previousDebugInfo = typeof binaryen.getDebugInfo === "function" ? binaryen.getDebugInfo() : undefined;
-
     // Set features on the module. #1580: enable the full superset js2wasm
     // can emit so wasm-opt doesn't bail on saturating-float-to-int,
     // tail-call, multivalue, typed-function-references, or strings. The
@@ -645,39 +658,20 @@ function optimizeWithBinaryenModule(
     }
     mod.setFeatures(features);
 
-    // Match the requested optimization level more closely than a bare optimize() call.
-    // Binaryen's npm API exposes global optimize/shrink settings that affect mod.optimize().
-    if (typeof binaryen.setOptimizeLevel === "function") {
-      binaryen.setOptimizeLevel(optimizeLevel >= 4 ? 3 : optimizeLevel);
-    }
-    if (typeof binaryen.setShrinkLevel === "function") {
-      binaryen.setShrinkLevel(optimizeLevel >= 4 ? 1 : shrinkLevel);
-    }
-    const previousCopiedCallee = binaryen.getFlexibleInlineMaxSize?.();
-    binaryen.setFlexibleInlineMaxSize?.(copiedCallee);
-    if (preserveNames && typeof binaryen.setDebugInfo === "function") {
-      binaryen.setDebugInfo(true);
-    }
-
-    try {
-      // Run optimization
+    // `optimize` follows settings that all modules share. The try_table reshape stays with the program (#7168).
+    const settings = {
+      OptimizeLevel: optimizeLevel >= 4 ? 3 : optimizeLevel,
+      ShrinkLevel: optimizeLevel >= 4 ? 1 : shrinkLevel,
+      FlexibleInlineMaxSize: copiedCallee,
+      ClosedWorld: isWholeProgram,
+      // Binaryen writes the name section only while this is set.
+      ...(preserveNames && { DebugInfo: true }),
+    };
+    return withBinaryenSettings(binaryen, settings, () => {
       mod.optimize();
       if (optimizeLevel >= 4) mod.optimize();
-      // Keep debug info enabled until emission, so Binaryen writes the name section.
-      // The try_table reshape remains confined to the CLI path (#7168).
       return { binary: new Uint8Array(mod.emitBinary()), optimized: true };
-    } finally {
-      if (previousCopiedCallee !== undefined) binaryen.setFlexibleInlineMaxSize(previousCopiedCallee);
-      if (typeof binaryen.setOptimizeLevel === "function" && previousOptimizeLevel !== undefined) {
-        binaryen.setOptimizeLevel(previousOptimizeLevel);
-      }
-      if (typeof binaryen.setShrinkLevel === "function" && previousShrinkLevel !== undefined) {
-        binaryen.setShrinkLevel(previousShrinkLevel);
-      }
-      if (typeof binaryen.setDebugInfo === "function" && previousDebugInfo !== undefined) {
-        binaryen.setDebugInfo(previousDebugInfo);
-      }
-    }
+    });
   } finally {
     mod.dispose();
   }
@@ -691,24 +685,26 @@ const WASM_OPT_DEFAULT_TIMEOUT_MS = 600_000;
 /**
  * (#6985) Keep the compiler's module-init chunks out of Binaryen's FULL
  * inliner. A large module initializer is deliberately emitted as bounded
- * `__module_init_chunk_*` helpers (`src/codegen/module-init-chunks.ts`, whose
+ * `__module_init_chunk_*` helpers (`shared/module-init-chunk-plan.ts`, whose
  * prefix this pattern mirrors), but each chunk has exactly one caller and
  * Binaryen's one-caller rule (`-ocimfs`, unlimited by default) inlines every
  * one of them back. lodash-es then re-optimized a 985 KB `__module_init` in
  * `inlining-optimizing`, serially: 402 s of the -O4 pipeline, against 72 s
- * with the chunks kept opaque — the same boundary the in-tree inliner already
- * draws (`moduleInitInlineBoundary`, `codegen/ir-inline.ts`). Initializers run
- * once, so the call boundary costs nothing measurable. The same pattern
- * keeps explicitly outlined `__module_cold_chunk_*` tails out of hot frames.
+ * with the chunks kept opaque. Initializers run once, so the call boundary
+ * costs nothing measurable. The same pattern keeps explicitly outlined
+ * `__module_cold_chunk_*` tails out of hot frames.
  *
  * (#8493) `__same_bytes` of linear memory has one caller, too, in a program that
  * only compares strings. Inlined, it takes string equality past the 500 bytes
  * up to which V8 inlines a function, and most comparisons end before it.
+ * (#10125) The write to an element that an array does not hold yet does the same
+ * to every write by an index, most of which replace an element.
  *
  * Each run of the pass takes ONE pattern. Must precede `-O<level>` — these are
  * passes, run in command order. A module without such a function matches nothing.
  */
-const NO_FULL_INLINE_ARGS = ["__module_*_chunk_*", "__same_bytes"].flatMap((pattern) => [
+const NO_FULL_INLINE = ["__module_*_chunk_*", "__same_bytes", "native-realm:arrays:dense:fill"];
+const NO_FULL_INLINE_ARGS = NO_FULL_INLINE.flatMap((pattern) => [
   "--no-full-inline",
   `--pass-arg=no-full-inline@${pattern}`,
 ]);

@@ -1,6 +1,5 @@
 import { expect } from "vitest";
 import { compile, type CompileResult } from "../../src/index.js";
-import { isWasiErrorName } from "../../src/codegen/registry/error-types.js";
 import { buildStringConstants, buildImports as buildRuntimeImports, wrapCompiledExports } from "../../src/runtime.js";
 
 /**
@@ -198,41 +197,10 @@ export function buildImports(
     },
   };
 
-  // #3529 P5 — manual-instantiation equivalence tests still need faithful
-  // host constructors for the eight built-in Error-family manifest imports.
-  // Reuse the production resolver for only those exact descriptors so
-  // constructor argument trimming, AggregateError, and native prototypes stay
-  // aligned with `src/runtime.ts::buildImports` without turning this compact
-  // helper into an unrestricted second runtime implementation.
-  const errorConstructorImports = result.imports.filter((descriptor) => {
-    if (descriptor.module !== "env" || descriptor.kind !== "func") {
-      return false;
-    }
-    if (descriptor.name === "__new_AggregateError") {
-      return descriptor.intent.type === "builtin" && descriptor.intent.name === "__new_AggregateError";
-    }
-    if (!descriptor.name.startsWith("__new_")) return false;
-    const errorName = descriptor.name.slice("__new_".length);
-    // The seven ordinary Error-family constructors use the generic exact-class
-    // bridge. AggregateError is intentionally excluded here: only its
-    // specialised builtin intent owns the iterable/message/options ABI above.
-    return (
-      errorName !== "AggregateError" &&
-      isWasiErrorName(errorName) &&
-      descriptor.intent.type === "extern_class" &&
-      descriptor.intent.action === "new" &&
-      descriptor.intent.className === errorName
-    );
-  });
-  if (errorConstructorImports.length > 0) {
-    Object.assign(env, buildRuntimeImports(errorConstructorImports, undefined, result.stringPool).env);
-  }
-
   // (#4616) The `__call_fn_N` dispatchers' unmatched-callee terminal now calls
   // the fixed-arity `__call_function_<N>` host bridge instead of yielding a
   // silent null, so any host-lane module that exports closure dispatchers
-  // imports that ABI. Provide it here the same way #3529 P5 provides the
-  // Error-family constructors — via the production resolver — so
+  // imports that ABI. Provide it from the production resolver, so
   // manual-instantiation equivalence tests keep instantiating.
   const hostCallImports = result.imports.filter(
     (descriptor) =>

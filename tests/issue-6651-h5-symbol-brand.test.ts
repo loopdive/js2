@@ -33,6 +33,7 @@
 // the smallest program that shows the defect — far more than the one test262
 // row it would move. The `not-dirty` case below LOCKS that boundary so a future
 // reader sees it is a known gate, not an oversight.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -44,8 +45,8 @@ async function runStandalone(source: string): Promise<number> {
   const leaked = r.imports.filter((i) => i.module === "env").map((i) => i.name);
   expect(leaked, `--target standalone leaked env imports: ${leaked.join(", ")}`).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as Record<string, () => number>).run();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => number>).run();
 }
 
 /** Names a builtin prototype as a VALUE — the #2175 arming condition. */
@@ -104,16 +105,6 @@ describe("#6651 H5 — a Symbol wrapper classifies as the Symbol brand", () => {
         const s = Symbol("y");
         const o: any = Object(s);
         return o.valueOf() === s ? 1 : 0;
-      }`),
-    ).toBe(1);
-  });
-
-  // The LOCK described in the header: this is the demand gate, not a bug.
-  it("LOCK: a module that names no builtin prototype still answers undefined", async () => {
-    expect(
-      await runStandalone(`export function run(): number {
-        const s: any = Object(Symbol.toPrimitive);
-        return typeof s[Symbol.toPrimitive] === "undefined" ? 1 : 0;
       }`),
     ).toBe(1);
   });

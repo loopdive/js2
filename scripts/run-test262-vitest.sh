@@ -16,41 +16,14 @@ LOCKDIR="/tmp/js2wasm-test262.lockdir"
 RESULTS_DIR="$MAIN_DIR/benchmarks/results"
 RUN_TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 INCLUDE_PROPOSALS=1
-TEST262_TARGET="${TEST262_TARGET:-gc}"
+TEST262_TARGET="${TEST262_TARGET:-standalone}"
 TEST262_REPORTER="${TEST262_REPORTER:-verbose}"
-EVAL_ENGINE="${JS2WASM_EVAL_ENGINE:-quickjs}"
+TEST262_COMPILER_PATH="${TEST262_COMPILER_PATH:-ir}"
 
 case "$TEST262_TARGET" in
-  gc|linear|wasi|standalone) ;;
-  *)
-    echo "ERROR: TEST262_TARGET must be one of: gc, linear, wasi, standalone"
-    exit 1
-    ;;
+  standalone|linear) ;;
+  *) echo "ERROR: TEST262_TARGET must be standalone or linear"; exit 2 ;;
 esac
-
-if [ "$TEST262_TARGET" = "standalone" ]; then
-  case "$EVAL_ENGINE" in
-    interpreter|quickjs) ;;
-    *)
-      echo "ERROR: JS2WASM_EVAL_ENGINE must be one of: interpreter, quickjs"
-      exit 1
-      ;;
-  esac
-fi
-
-# (#6979 S7) The native semantic regime is the only ECMAScript implementation,
-# so a lane is named by its target alone (the former TEST262_SEMANTIC_PROVIDERS
-# host-assisted control lane is gone).
-RESULT_PREFIX="test262"
-if [ "$TEST262_TARGET" != "gc" ]; then
-  RESULT_PREFIX="test262-${TEST262_TARGET}"
-fi
-TEST262_COMPILER_PATH="${TEST262_COMPILER_PATH:-legacy}"
-# (#5385, #6708) The JS-host lane lowers with the native regime.
-JS_HOST_REGIME_LANE=0
-if [ "$TEST262_TARGET" = "gc" ]; then
-  JS_HOST_REGIME_LANE=1
-fi
 
 forwarded_args=()
 expect_compiler_path=0
@@ -76,19 +49,14 @@ for arg in "$@"; do
   fi
 done
 if [ "$expect_compiler_path" = "1" ]; then
-  echo "ERROR: --compiler-path requires legacy or ir"; exit 2
+  echo "ERROR: --compiler-path requires a value"; exit 2
 fi
 case "$TEST262_COMPILER_PATH" in
-  legacy) ;;
-  ir)
-    if [ "$TEST262_TARGET" != "standalone" ] && [ "$TEST262_TARGET" != "linear" ]; then
-      echo "ERROR: explicit IR Test262 measurement requires standalone or linear; historical JS-host results are preserved"
-      exit 2
-    fi
-    RESULT_PREFIX="${RESULT_PREFIX}-ir"
-    ;;
-  *) echo "ERROR: compiler path must be legacy or ir"; exit 2 ;;
+  ir) ;;
+  legacy) echo "ERROR: The old AST-to-Wasm compiler is gone (#8896); the only compiler path is ir"; exit 2 ;;
+  *) echo "ERROR: compiler path must be ir"; exit 2 ;;
 esac
+RESULT_PREFIX="test262-${TEST262_TARGET}-ir"
 export TEST262_COMPILER_PATH
 export TEST262_INCLUDE_PROPOSALS="$INCLUDE_PROPOSALS"
 export TEST262_TARGET
@@ -115,7 +83,7 @@ if [ -n "${TEST262_EXACT_MANIFEST_FILE:-}" ]; then
   export TEST262_EXACT_MANIFEST_FILE
 fi
 
-# The legacy runner matching semantics are OR when both filters are supplied,
+# The runner matching semantics are OR when both filters are supplied,
 # but the completeness gate cannot safely reconstruct a substring-selected
 # union from an exact-path file alone. Fail closed with an explicit diagnostic
 # rather than comparing only the file and rejecting valid substring-selected
@@ -293,93 +261,8 @@ if [ -z "$ESBUILD_BIN" ]; then
   echo "ERROR: esbuild not found (checked PATH, node_modules/.bin, pnpm store)"
   exit 1
 fi
-# (#5353) Build from the bundle ENTRIES, not from src/ directly. The entries are
-# what publish `buildTemporalProvider` (compiler) and the linked-provider
-# lifecycle (runtime); a bundle built straight from src/ silently degrades every
-# Temporal row in the sharded worker back to the unlinked lane.
 "$ESBUILD_BIN" scripts/compiler-bundle-entry.ts --bundle --platform=node --format=esm \
   --outfile=scripts/compiler-bundle.mjs --external:typescript --external:binaryen 2>&1 | tail -1
-"$ESBUILD_BIN" scripts/runtime-bundle-entry.ts --bundle --platform=node --format=esm \
-  --outfile=scripts/runtime-bundle.mjs --external:typescript --external:binaryen 2>&1 | tail -1
-
-# ── Pre-warm the compiled `Temporal` provider (#4628/#5353) ──────
-# The fork pool kills a job at 30 s and a cold provider build is ~40-65 s, so
-# the PARENT builds it once here; each fork then hits the content-addressed
-# cache (~1 s) and links `Temporal` into the ~6,600 Temporal rows. Without this
-# step the worker finds no pre-warm stamp and runs those rows unlinked — the
-# pre-#5353 behaviour, loudly announced on stderr, never a per-row timeout.
-# JS2WASM_TEST262_TEMPORAL=0 skips the build and the linking together.
-export JS2WASM_TEMPORAL_CACHE="${JS2WASM_TEMPORAL_CACHE:-$MAIN_DIR/.test262-cache/temporal}"
-if [ "$TEST262_COMPILER_PATH" = "ir" ]; then
-  echo "Strict IR: original Temporal source retained; no unowned linked provider prewarm"
-elif [ "${JS2WASM_TEST262_TEMPORAL:-1}" = "0" ]; then
-  echo "Temporal provider: DISABLED (JS2WASM_TEST262_TEMPORAL=0)"
-else
-  echo "Pre-warming Temporal provider into $JS2WASM_TEMPORAL_CACHE ..."
-  if [ "$TEST262_TARGET" = "standalone" ]; then
-    # (#5383 S3) The standalone lane needs the HOST-FREE provider and its OWN
-    # stamp — the host stamp certifies a different binary. OPT-IN
-    # (JS2WASM_TEST262_TEMPORAL_STANDALONE=1), matching the workflow input, and
-    # for the same measured reason: linking multiplies an assembled row's
-    # compile time ~2.5-3.5x, which pushes large-harness rows past the 30 s fork
-    # kill. Soft when it does run — no stamp means the rows run unlinked, which
-    # is the pre-#5383 behaviour, so a local run is never blocked by it.
-    if [ "${JS2WASM_TEST262_TEMPORAL_STANDALONE:-0}" = "1" ]; then
-      node scripts/prewarm-temporal-provider.mjs --target standalone ||
-        echo "Temporal provider (standalone): UNAVAILABLE — those rows run unlinked"
-    else
-      echo "Temporal provider (standalone): OFF (set JS2WASM_TEST262_TEMPORAL_STANDALONE=1 to link)"
-    fi
-  else
-    # (#6706, #6708) The JS-host lane links a provider compiled under the
-    # native regime, stamped separately. Soft, like standalone: no stamp means
-    # the rows run unlinked (announced).
-    node scripts/prewarm-temporal-provider.mjs --target host ||
-      echo "Temporal provider (native-first): UNAVAILABLE — those rows run unlinked"
-  fi
-fi
-
-# ── Prebuild the standalone runtime-eval provider (#2928 E6/E7) ──
-# Standalone modules that use dynamic eval / new Function link a core-Wasm
-# `js2wasm:runtime-eval` provider. Build it ONCE here — the pool workers only
-# load the cached binary (the per-test pool timeout is 30s). Idempotent: a
-# cache hit exits in <1s, and the cache lives in the shared .test262-cache.
-#
-# TWO engines (#4242): QuickJS is the default behind the frozen
-# `js2wasm:runtime-eval` seam. The native Acorn+bytecode interpreter remains a
-# permanent opt-in via JS2WASM_EVAL_ENGINE=interpreter. Its refusal/full tiers
-# are still selected by TEST262_FULL_RUNTIME_EVAL exactly as before.
-#
-# Prebuild the selected engine here (the selector never builds), and fail the
-# run on error rather than degrading to the other engine. Silent fallback would
-# label one engine's conformance numbers as the other's.
-#
-# Build ONLY the selected engine. Building the interpreter fallback after a
-# quickjs prebuild makes a missing/mis-keyed quickjs cache harder to diagnose
-# and wastes minutes, while the selector is deliberately forbidden from
-# falling back between engines.
-# (#5385, #6708) Existing non-IR regime lanes retain their provider selection.
-if [ "$TEST262_COMPILER_PATH" = "ir" ]; then
-  echo "Strict IR: fixed owned native runtime; no legacy runtime-eval provider is linked or prebuilt"
-  echo "Eval engine request: $EVAL_ENGINE (external provider unavailable on strict native route)"
-elif [ "$TEST262_TARGET" = "standalone" ] || [ "$JS_HOST_REGIME_LANE" = "1" ]; then
-  echo "Eval engine selection: $EVAL_ENGINE"
-  case "$EVAL_ENGINE" in
-    quickjs)
-      echo "Prebuilding QUICKJS eval-engine provider (#4242 default)..."
-      NODE_OPTIONS="--max-old-space-size=3072" node scripts/build-quickjs-eval-provider.mjs
-      ;;
-    interpreter)
-      if [ "${TEST262_FULL_RUNTIME_EVAL:-}" = "1" ]; then
-        echo "Prebuilding runtime-eval provider — refusal + FULL interpreter (#2928 E7)..."
-        NODE_OPTIONS="--max-old-space-size=3072" node scripts/build-runtime-eval-provider.mjs
-      else
-        echo "Prebuilding runtime-eval REFUSAL provider (#2928 E7; TEST262_FULL_RUNTIME_EVAL=1 for the interpreter)..."
-        NODE_OPTIONS="--max-old-space-size=3072" node scripts/build-runtime-eval-provider.mjs --refusal-only
-      fi
-      ;;
-  esac
-fi
 
 # ── Prepare result files ─────────────────────────────────────────
 # Vitest writes to timestamped ${RESULT_PREFIX}-results-YYYYMMDD-HHMMSS.jsonl directly.
@@ -434,21 +317,20 @@ fi
 
 # ── Run vitest chunk-by-chunk FROM THE WORKTREE ─────────────────
 # Local runs use 16 weighted shards (tests/test262-local-shard{1..16}.test.ts).
-# CI uses the 57-chunk matrix (tests/test262-chunk{1..57}.test.ts) — needs many
-# parallel runners. Locally vitest.config.ts has maxForks=1, so wall time scales
+# CI uses more shards (tests/test262-chunk-dynamic.test.ts) on parallel runners. Locally vitest.config.ts has maxForks=1, so wall time scales
 # linearly with shard count → fewer/larger shards = faster local runs.
 # Override pattern via TEST262_LOCAL_SHARD_GLOB env to scope a quick subset.
 cd "$WT_DIR"
 LOCAL_SHARD_GLOB="${TEST262_LOCAL_SHARD_GLOB:-tests/test262-local-shard*.test.ts}"
-CHUNKS=$(ls $LOCAL_SHARD_GLOB 2>/dev/null | sort)
-# Keep strict IR qualification logs separate from prior run history.
-VITEST_RUN_LOG="/tmp/test262-vitest-run.log"
-if [ "$TEST262_COMPILER_PATH" = "ir" ]; then
-  VITEST_RUN_LOG="$RESULTS_DIR/${RESULT_PREFIX}-vitest-${RUN_TIMESTAMP}.log"
-  if [ -e "$VITEST_RUN_LOG" ] || [ -L "$VITEST_RUN_LOG" ]; then
-    echo "ERROR: refusing to overwrite existing IR run log: $VITEST_RUN_LOG"
-    exit 1
-  fi
+CHUNK_COUNT=$(ls $LOCAL_SHARD_GLOB 2>/dev/null | wc -l)
+if [ "$CHUNK_COUNT" = 0 ]; then
+  echo "ERROR: no shard file matches $LOCAL_SHARD_GLOB"
+  exit 2
+fi
+VITEST_RUN_LOG="$RESULTS_DIR/${RESULT_PREFIX}-vitest-${RUN_TIMESTAMP}.log"
+if [ -e "$VITEST_RUN_LOG" ] || [ -L "$VITEST_RUN_LOG" ]; then
+  echo "ERROR: refusing to overwrite an existing run log: $VITEST_RUN_LOG"
+  exit 1
 fi
 > "$VITEST_RUN_LOG"
 
@@ -458,30 +340,11 @@ unset NO_COLOR
 export FORCE_COLOR=1
 export CLICOLOR_FORCE=1
 
-if [ -n "$CHUNKS" ]; then
-  # Run all shard files in a single vitest invocation — vitest parallelizes across forks
-  CHUNK_COUNT=$(echo "$CHUNKS" | wc -l)
-  echo "Running $CHUNK_COUNT local shard files in one vitest invocation..."
-  if [ ${#forwarded_args[@]} -gt 0 ]; then
-    node node_modules/vitest/dist/cli.js run $LOCAL_SHARD_GLOB \
-      --reporter="$TEST262_REPORTER" \
-      "${forwarded_args[@]}" 2>&1 | tee "$VITEST_RUN_LOG" || true
-  else
-    node node_modules/vitest/dist/cli.js run $LOCAL_SHARD_GLOB \
-      --reporter="$TEST262_REPORTER" 2>&1 | tee "$VITEST_RUN_LOG" || true
-  fi
-else
-  # Single file mode: run the monolithic test file
-  echo "Running single test file..."
-  if [ ${#forwarded_args[@]} -gt 0 ]; then
-    node node_modules/vitest/dist/cli.js run tests/test262-vitest.test.ts \
-      --reporter="$TEST262_REPORTER" \
-      "${forwarded_args[@]}" 2>&1 | tee "$VITEST_RUN_LOG" || true
-  else
-    node node_modules/vitest/dist/cli.js run tests/test262-vitest.test.ts \
-      --reporter="$TEST262_REPORTER" 2>&1 | tee "$VITEST_RUN_LOG" || true
-  fi
-fi
+# Run all shard files in a single vitest invocation — vitest parallelizes across forks
+echo "Running $CHUNK_COUNT local shard files in one vitest invocation..."
+node node_modules/vitest/dist/cli.js run $LOCAL_SHARD_GLOB \
+  --reporter="$TEST262_REPORTER" \
+  ${forwarded_args[@]+"${forwarded_args[@]}"} 2>&1 | tee "$VITEST_RUN_LOG" || true
 # A JSONL can be syntactically valid and still be missing verdict callbacks.
 # Validate each durable, shard-keyed completion manifest before constructing a
 # report. This runs after Vitest so ordinary conformance failures (exit 1) stay
@@ -502,16 +365,11 @@ if [ -n "${TEST262_EXACT_MANIFEST_FILE:-}" ]; then
   fi
 fi
 if [ "$EXACT_MANIFEST_SNAPSHOT_INTACT" = true ] && [ -f "$JSONL_FILE" ]; then
-  if [ -n "$CHUNKS" ]; then
-    EXPECTED_SHARDS="$CHUNK_COUNT"
-  else
-    EXPECTED_SHARDS=1
-  fi
   shard_manifests=( "$RESULTS_DIR"/${RESULT_PREFIX}-results-${RUN_TIMESTAMP}.shard-*.complete.json )
   if [ -e "${shard_manifests[0]}" ]; then
     completeness_args=(
       --input "$JSONL_FILE"
-      --expected-shards "$EXPECTED_SHARDS"
+      --expected-shards "$CHUNK_COUNT"
     )
     if [ -n "${TEST262_EXACT_MANIFEST_FILE:-}" ]; then
       completeness_args+=(--expected-paths-file "$TEST262_EXACT_MANIFEST_FILE")
@@ -541,19 +399,10 @@ if [ "$COMPLETENESS_OK" = true ]; then
     --output "$REPORT_FILE"
     --target "$TEST262_TARGET"
     --compiler-path "$TEST262_COMPILER_PATH"
-    --eval-engine "$EVAL_ENGINE"
     --baseline-generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   )
   if [ "$INCLUDE_PROPOSALS" = "1" ]; then
     report_args+=(--include-proposals)
-  fi
-  if [ "$TEST262_COMPILER_PATH" = "ir" ]; then
-    # Non-promoting measurement: retain every unknown cause instead of preventing
-    # an honestly failing requested-IR population from being reported at all.
-    IR_FAILURE_ROWS=$(node -e 'const fs=require("node:fs"); const rows=fs.readFileSync(process.argv[1],"utf8").trim().split("\n").filter(Boolean).map(JSON.parse); process.stdout.write(String(rows.filter(r=>r.status!=="pass"&&r.status!=="skip").length))' "$JSONL_FILE")
-    report_args+=(--max-unclassified-root-causes "$IR_FAILURE_ROWS")
-  elif [ "$TEST262_TARGET" = "standalone" ]; then
-    report_args+=(--max-unclassified-root-causes "${TEST262_MAX_UNCLASSIFIED_ROOT_CAUSES:-0}")
   fi
   if node "${report_args[@]}"; then
     PASS_SUMMARY=$(node -e "const d=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); const s=d.summary; console.log('Report: '+s.pass+' pass / '+s.total+' total ('+(s.total ? (s.pass/s.total*100).toFixed(1) : '0.0')+'%)')" "$REPORT_FILE")
@@ -609,7 +458,7 @@ if [ "$COMPLETED" = true ]; then
 
   # Append to historical index.
   #
-  # (#4412) ONLY for a full-corpus run. `runs/index.json` is COMMITTED and
+  # (#4412) ONLY for a full-corpus run. the index was then COMMITTED and
   # feeds the report page's conformance trend graph, but this append had no
   # notion of a scoped run: with `TEST262_PATH_FILTER` or a narrowed
   # `TEST262_LOCAL_SHARD_GLOB`, a partial run posted a partial total as if it
@@ -636,11 +485,9 @@ if [ "$COMPLETED" = true ]; then
     echo "  runs/index.json is committed and drives the trend graph; a partial"
     echo "  run must not post a partial total. Override with TEST262_PUBLISH_HISTORY=1."
   elif [ -f "$RUN_REPORT" ]; then
-    RUNS_DIR="$RESULTS_DIR/runs"
-    if [ "$TEST262_COMPILER_PATH" = "ir" ]; then RUNS_DIR="$RESULTS_DIR/ir/runs"; fi
+    RUNS_DIR="$RESULTS_DIR/ir/runs"
     mkdir -p "$RUNS_DIR"
-    INDEX_FILE="$RUNS_DIR/index.json"
-    if [ "$TEST262_COMPILER_PATH" = "ir" ]; then INDEX_FILE="$RUNS_DIR/standalone-index.json"; fi
+    INDEX_FILE="$RUNS_DIR/${TEST262_TARGET}-index.json"
     if [ ! -f "$INDEX_FILE" ]; then echo '[]' > "$INDEX_FILE"; fi
     python3 -c "
 import json, sys

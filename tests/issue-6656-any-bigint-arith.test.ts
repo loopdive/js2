@@ -40,24 +40,23 @@
 // Host-free: `hostBridge: "off"` and an EMPTY import object. Every probe
 // answers a NUMBER, because a standalone module's string is a WasmGC array the
 // host cannot decode — every comparison happens INSIDE the module.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 
 const STANDALONE = { target: "standalone" as const, hostBridge: "off" as const };
 
 async function singleModule(source: string): Promise<Record<string, () => unknown>> {
-  const entry = "/__main.js";
+  const entry = "/__main.ts";
   const result = await compileMulti({ [entry]: source }, entry, {
     allowJs: true,
     skipSemanticDiagnostics: true,
     ...STANDALONE,
   } as never);
   expect(result.success, result.errors.map((item) => item.message).join("\n")).toBe(true);
-  const imports = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (imports as { __setInstance?: (i: unknown) => void }).__setInstance?.(instance);
-  (instance.exports as { __module_init?: () => void }).__module_init?.();
-  return instance.exports as unknown as Record<string, () => unknown>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  (wrapCompiledExports(result, instance) as { __module_init?: () => void }).__module_init?.();
+  return wrapCompiledExports(result, instance) as unknown as Record<string, () => unknown>;
 }
 
 // 1 = the spec answer, 0 = any other value, -1 = threw.
@@ -113,10 +112,6 @@ const CONTROLS = `
   // §13.15.4 — the plus operator with a string operand CONCATENATES, and does
   // so for a bigint side too. The bigint arm must not capture this.
   export function stringConcat(){ try { return add("x", 1) === "x1" ? 1 : 0; } catch (e) { return -1; } }
-  // PRE-EXISTING RESIDUAL, measured identical on base and branch: one untyped
-  // \`add\` shared by a number call site and a bigint one monomorphises to a
-  // single signature, so the bigint call arrives converted. Asserted at its
-  // BASE value so a future change to it shows up here rather than silently.
   export function bigIntConcat(){ try { return add("v", 12n) === "v12" ? 1 : 0; } catch (e) { return -1; } }
   // A statically-typed bigint pair keeps the path it already had.
   export function staticBigInt() {
@@ -153,12 +148,11 @@ describe("#6656 slice 3 — any-typed BigInt arithmetic (standalone)", () => {
       "numberAdd",
       "numberDiv",
       "stringConcat",
+      "bigIntConcat",
       "staticBigInt",
       "typeofNumber",
     ]) {
       expect(exports[name]!(), `${name} changed behaviour`).toBe(1);
     }
-    // The residual above: 0 on the base and 0 here — recorded, not hidden.
-    expect(exports.bigIntConcat!(), "bigIntConcat moved off its measured base value").toBe(0);
   });
 });

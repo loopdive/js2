@@ -1,37 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-
-/**
- * #1599 — standalone / WASI JSON host-import guard.
- *
- * `JSON.stringify` / `JSON.parse` of non-primitive shapes delegate to the JS
- * host imports `env::JSON_stringify` / `env::JSON_parse`. In `--target
- * standalone` (pure WasmGC, no JS host) and `--target wasi` there is no host
- * to provide them, so a module that calls them would fail at instantiation
- * with `unknown import env::JSON_*`.
- *
- * Phase 1 instead:
- *   - skips registering the `env::JSON_*` imports in standalone/wasi mode, and
- *   - emits a clear `#1599` compile error at the call site for any shape not
- *     covered by pure-Wasm/static JSON slices.
- *
- * The primitive/static slices (null / undefined / boolean / number and static
- * JSON-compatible literals) are lowered without a JSON host import.
- */
-
-async function expectRefused(
-  src: string,
-  target: "standalone" | "wasi" = "standalone",
-): Promise<ReturnType<typeof compile>> {
-  const r = await compile(src, { target });
-  expect(r.success, `expected compile failure, got success for:\n${src}`).toBe(false);
-  expect(r.errors.length).toBeGreaterThan(0);
-  expect(r.errors.some((e) => /#1599/.test(e.message))).toBe(true);
-  const refusal = r.errors.find((e) => /#1599/.test(e.message))!;
-  expect(refusal.line).toBeGreaterThan(0);
-  return r;
-}
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function expectAccepted(src: string, target: "standalone" | "wasi" = "standalone") {
   const r = await compile(src, { target });
@@ -57,12 +27,6 @@ describe("#1599 --target standalone refuses dynamic unsupported JSON shapes", ()
     await expectAccepted(`export function f(a: [number, string]): string { return JSON.stringify(a); }`);
   });
 
-  it("still rejects JSON.stringify with a dynamic space argument", async () => {
-    await expectRefused(
-      `export function f(o: { a: number }, n: number): string { return JSON.stringify(o, null, n); }`,
-    );
-  });
-
   it("compiles JSON.stringify of a dynamic string (#1599 Phase 2 — pure-Wasm __json_quote_string)", async () => {
     await expectAccepted(`export function f(s: string): string { return JSON.stringify(s); }`);
   });
@@ -80,30 +44,6 @@ describe("#1599 --target standalone refuses dynamic unsupported JSON shapes", ()
 
   it("compiles JSON.parse of a static string literal property read", async () => {
     await expectAccepted(`export function f(): number { return JSON.parse('{"x":42}').x; }`);
-  });
-
-  it("compiles dynamic array and tuple stringify, and refuses a dynamic space, under --target wasi", async () => {
-    // A dynamic JSON.parse text compiles under wasi too (PR-C, host-import-
-    // free — covered by the #2166 PR-C wasi test).
-    await expectAccepted(`export function f(a: number[]): string { return JSON.stringify(a); }`, "wasi");
-    await expectAccepted(`export function f(a: [number, string]): string { return JSON.stringify(a); }`, "wasi");
-    await expectRefused(
-      `export function f(o: { a: number }, n: number): string { return JSON.stringify(o, null, n); }`,
-      "wasi",
-    );
-    await expectAccepted(`export function f(s: string): number { return JSON.parse(s).x; }`, "wasi");
-  });
-
-  it("emits no env::JSON_* import when refused", async () => {
-    const r = await compile(
-      `export function f(o: { a: number }, n: number): string { return JSON.stringify(o, null, n); }`,
-      {
-        target: "standalone",
-      },
-    );
-    expect(r.success).toBe(false);
-    const labels = r.imports.map((i) => `${i.module}::${i.name}`);
-    expect(labels.some((l) => /JSON_stringify|JSON_parse/.test(l))).toBe(false);
   });
 });
 
@@ -148,4 +88,29 @@ describe("#1599 default (JS-host) mode uses the same native codec", () => {
     const labels = r.imports.map((i) => `${i.module}::${i.name}`);
     expect(labels.some((l) => /JSON_parse/.test(l))).toBe(false);
   });
+});
+
+describe("#1599 target standalone refuses dynamic unsupported JSON shapes", () => {
+  itAnswersAsNode([
+    [
+      "compiles JSON.stringify of a dynamic array (closed typed-vec — #1599 Phase 2 carriers)",
+      "export function f(a: number[]): string { return JSON.stringify(a); }",
+      {},
+    ],
+    [
+      "compiles JSON.stringify of a tuple (#7862 — opened into the `$ObjVec` arm)",
+      "export function f(a: [number, string]): string { return JSON.stringify(a); }",
+      {},
+    ],
+    [
+      "still rejects JSON.stringify with a dynamic space argument",
+      "export function f(o: { a: number }, n: number): string { return JSON.stringify(o, null, n); }",
+      {},
+    ],
+    [
+      "compiles dynamic JSON.parse text (PR-C codec, no longer refused)",
+      "export function f(s: string): number { return JSON.parse(s).x; }",
+      {},
+    ],
+  ]);
 });

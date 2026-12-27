@@ -118,7 +118,6 @@ export type {
   ReferenceErrorRuntimeProviderId,
   RuntimeProviderId,
   RuntimeProviderImplementation,
-  MathRuntimeProviderImplementation,
   IntrinsicRuntimeProviderImplementation,
   RuntimeProviderDefinition,
   RuntimeProviderPlan,

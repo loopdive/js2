@@ -33,10 +33,10 @@ import {
 } from "./own-data-in-order.js";
 import {
   admitPlainObject,
-  ALLOWED_MARKS,
   entryField,
   entryValue,
   objectField,
+  passedObject,
   type PlainObjectOperands,
   refuseUnlessName,
 } from "./plain-own-entries.js";
@@ -68,7 +68,6 @@ export function buildPlainOwnAssign(d: PlainObjectOperands): Definition {
       { cursor: parent, next },
       {
         fail: (depth) => leave(IN_ORDER_DEPTH + 1 + depth),
-        allowed: ALLOWED_MARKS,
         body: [...find(parent), { op: "object.is_null" }, { op: "i32.eqz" }, leave(IN_ORDER_DEPTH + 3)],
       },
     ),
@@ -93,12 +92,12 @@ export function buildPlainOwnAssign(d: PlainObjectOperands): Definition {
         op: "block",
         blockType: { kind: "empty" },
         body: [
-          ...admitPlainObject(d, owner, SOURCE),
+          ...admitPlainObject(d, owner, passedObject(SOURCE)),
           // Where there is nothing to store, a target that is a record stays one.
           ...objectField(d, owner, OBJECT_FIELD.count),
           { op: "i32.eqz" },
           ifEmpty(done),
-          ...admitPlainObject(d, target, TARGET, flags.nullPrototype),
+          ...admitPlainObject(d, target, passedObject(TARGET), flags.nullPrototype),
           // A record becomes an ordinary object by this (`record-table-reads.ts`).
           ...objectField(d, target, OBJECT_FIELD.props),
           { op: "object.is_null" },

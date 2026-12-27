@@ -1,0 +1,113 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// (#10056) Benchmarks of all three targets: native programs that time themselves, and the filter of the website.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { measureCold } from "../benchmarks/cold/measure.mjs";
+import { buildNativeBenchmark, NATIVE_COMPILE, runNativeBenchmark } from "../src/benchmarks/native-program.js";
+import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import { groupsFor } from "../website/components/benchmark-programs.js";
+import { comparable, lanesFor, SERIES, TARGETS } from "../website/components/benchmark-speed-data.js";
+import { runtimeInputDriver } from "./dogfood/acorn-runtime-input.mjs";
+
+const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
+
+async function compiled(program: Parameters<typeof compilePreparedBenchmark>[0]) {
+  const build = await compilePreparedBenchmark(program, NATIVE_COMPILE);
+  if (!build.ok) throw new Error(build.error);
+  return build.binary;
+}
+
+describe("native benchmark programs", () => {
+  let folder: string;
+  beforeAll(() => {
+    folder = mkdtempSync(join(tmpdir(), "js2-native-benchmark-"));
+  });
+  afterAll(() => rmSync(folder, { recursive: true }));
+
+  it("time their export, warm and cold, and tell its result", async () => {
+    const program = typedEntryProgram("export function run(n) { return n / 8; }", [{ name: "run", arity: 1 }]);
+    const native = join(folder, "number");
+    buildNativeBenchmark(await compiled(program), native, { entry: "run", takesNumber: true });
+    const run = runNativeBenchmark(native, { argument: 21, warmup: 2, samples: 3, sampleUs: 50 });
+    expect(Number(run.result)).toBe(2.625);
+    expect(run.samplesUs).toHaveLength(3);
+    expect(run.batchSize).toBeGreaterThan(1);
+    const { wasmUs } = await measureCold(program, [{ native }], { entry: "run", args: [21] }, 1);
+    expect(wasmUs).toEqual([expect.any(Number)]);
+  });
+
+  it("hand over a text before every call, and check the results at the end", async () => {
+    const source = `${runtimeInputDriver}
+let calls = 0;
+export function size(): number { calls++; return runtimeInputBuffer.source.length; }
+export function check(): number { if (calls !== 3) throw new Error("not three calls"); return 0; }
+`;
+    const native = join(folder, "text");
+    const textFile = join(folder, "text.utf16");
+    writeFileSync(textFile, Buffer.from("größer 😀 ".repeat(20), "utf16le"));
+    const program = { files: { "entry.ts": source }, entry: "entry.ts" };
+    buildNativeBenchmark(await compiled(program), native, { entry: "size", takesText: true, last: "check" });
+    expect(runNativeBenchmark(native, { textFile, samples: 2 })).toMatchObject({ result: "200", batchSize: 1 });
+    expect(() => runNativeBenchmark(native, { textFile, samples: 1 })).toThrow("the program stopped");
+  });
+});
+
+describe("the filter of the website", () => {
+  const lane = (build: string, warm: number | null = 1) => ({ build, warm, cold: 1 });
+  const all = ["WasmGC", "Linear memory, Node.js", "Linear memory, Wasmtime", "Native"].map((build) => lane(build));
+  const builds = (lanes: { build: string }[]) => lanes.map(({ build }) => build);
+
+  it("shows every target, or one of them in all places it runs in", () => {
+    expect(Object.keys(TARGETS)).toEqual(["wasmgc", "linear", "native"]);
+    expect(lanesFor(null, all)).toEqual(all);
+    expect(builds(lanesFor("native", all))).toEqual(["Native"]);
+    expect(builds(lanesFor("linear", all))).toEqual(["Linear memory, Node.js", "Linear memory, Wasmtime"]);
+  });
+
+  it("keeps other runtimes beside the chosen target, but not alone", () => {
+    const runtimes = [lane("WasmGC"), lane("Interpreter")];
+    expect(lanesFor("wasmgc", runtimes)).toEqual(runtimes);
+    expect(lanesFor("native", runtimes)).toEqual([]);
+    expect(lanesFor("native", [lane("QuickJS")])).toHaveLength(1);
+    expect(groupsFor("native", [{ title: "Strings", programs: [{ name: "a", lanes: runtimes }] }])).toEqual([]);
+  });
+
+  it("takes the medians of all targets over the same programs", () => {
+    const everywhere = [lane("WasmGC"), lane("Native")];
+    expect(comparable([everywhere, [lane("WasmGC"), lane("Native", null)], [lane("WasmGC")]])).toEqual(everywhere);
+  });
+
+  it("reads the native lane of the micro benchmarks and of Octane", () => {
+    const rows = ["js", "gc-native", "linear-memory", "native"].map((strategy, index) => ({
+      name: "array/sum",
+      strategy,
+      medianMs: 4 / 2 ** index,
+      coldMs: 1,
+    }));
+    const small = SERIES.small.rows(rows).map(({ build, warm }: { build: string; warm: number }) => [build, warm]);
+    expect(small).toEqual([["WasmGC", 2], ["Linear memory", 4], ["Native", 8]]); // prettier-ignore
+    const octane = {
+      programs: [{ name: "Richards", target: "native", wasmUs: 1, jsUs: 2, coldWasmUs: 1, coldJsUs: 1 }],
+    };
+    expect(SERIES.octane.rows(octane)).toMatchObject([{ build: "Native", warm: 2 }]);
+  });
+
+  it("reads both compiled lanes of the Wasmtime benchmark (#10171)", () => {
+    const rows = ["cold", "warm"].map((scenario) => ({ name: "fib", scenario, wasmUs: 4, linearUs: 2, jsUs: 4 }));
+    expect(SERIES.wasmtime.rows(rows)).toMatchObject([
+      { program: "fib", build: "WasmGC", warm: 1, cold: 1 },
+      { program: "fib", build: "Linear memory", warm: 2, cold: 2 },
+    ]);
+  });
+
+  it("is above the benchmarks of both pages", () => {
+    for (const page of ["website/index.html", "website/public/benchmarks/performance.html"]) {
+      const html = read(page);
+      expect(html.match(/<benchmark-targets/g)).toHaveLength(1);
+      expect(html.indexOf("<benchmark-targets")).toBeLessThan(html.search(/<benchmark-(speeds|table)/));
+    }
+  });
+});

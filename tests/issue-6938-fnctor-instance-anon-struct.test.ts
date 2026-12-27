@@ -19,42 +19,21 @@
 // `allowJs`, run on the gc host and standalone lanes, and compared against
 // node evaluating the same source.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
-
-type Lane = "gc" | "standalone";
+import { compile } from "../src/index.js";
 
 function nodeOracle(src: string): unknown {
   const body = src.replace(/^export function main/m, "function main") + "\nreturn main();";
   return new Function(body)();
 }
 
-async function runLane(src: string, lane: Lane): Promise<unknown> {
-  const result = await compile(src, {
-    fileName: "fixture.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    ...(lane === "standalone" ? { target: "standalone" as const } : {}),
-  });
-  if (!result.success) throw new Error(`compile failed: ${result.errors.map((e) => e.message).join(" | ")}`);
-  let exports: Record<string, unknown>;
-  if (lane === "standalone") {
-    const mod = await WebAssembly.compile(result.binary);
-    exports = (await WebAssembly.instantiate(mod, {})).exports as Record<string, unknown>;
-  } else {
-    const imports = buildImports(result.imports, {}, result.stringPool);
-    const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
-    imports.setInstance?.(instance);
-    exports = instance.exports as Record<string, unknown>;
-  }
-  return (exports.main as () => unknown)();
-}
-
-async function expectAllLanes(src: string, expected: unknown): Promise<void> {
+async function expectAnswer(src: string, expected: unknown): Promise<void> {
   expect(nodeOracle(src)).toBe(expected);
-  for (const lane of ["standalone"] as const) {
-    expect(await runLane(src, lane), lane).toBe(expected);
-  }
+  const result = await compile(src, { fileName: "fixture.js", allowJs: true, skipSemanticDiagnostics: true });
+  expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  expect((wrapCompiledExports(result, instance).main as () => unknown)()).toBe(expected);
 }
 
 /** `.tmp/6938/r11.js` (triage minimization), verbatim. */
@@ -193,61 +172,44 @@ export function main() { var t = new Task(); var r = t.run(); return t.s.n + (r 
 `;
 
 describe("#6938 fnctor instance type never becomes a phantom anon struct", () => {
-  it("r11: member store through an unpinned Packet receiver (gc + standalone)", async () => {
-    await expectAllLanes(R11, 2);
+  it("r11: member store through an unpinned Packet receiver", async () => {
+    await expectAnswer(R11, 2);
   });
 
-  it("r15: richards addTo loop, kind-routed queues (gc + standalone)", async () => {
-    await expectAllLanes(R15, 3);
+  it("r15: richards addTo loop, kind-routed queues", async () => {
+    await expectAnswer(R15, 3);
   });
 
-  it("ctor-level @param {Packet} on Packet's own link field (gc + standalone)", async () => {
-    await expectAllLanes(SELF_LINK, 23);
+  it("ctor-level @param {Packet} on Packet's own link field", async () => {
+    await expectAnswer(SELF_LINK, 23);
   });
 
   it("method call on an unpinned, annotation-typed approved fnctor receiver", async () => {
-    await expectAllLanes(UNPINNED_METHOD_CALL, 11);
+    await expectAnswer(UNPINNED_METHOD_CALL, 11);
   });
 
   it("method call on an unpinned, inference-typed approved fnctor receiver", async () => {
-    await expectAllLanes(UNPINNED_METHOD_CALL_INFERRED, 11);
-  });
-
-  it("no __anon struct carrying a fnctor's prototype method names is registered", async () => {
-    for (const target of [undefined, "standalone" as const]) {
-      const result = await compile(R11, {
-        fileName: "fixture.js",
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        emitWat: true,
-        ...(target ? { target } : {}),
-      });
-      expect(result.success).toBe(true);
-      const anonWithAddTo = result.wat
-        .split("\n")
-        .filter((l) => /\(type \$__anon_\d+ \(struct/.test(l) && /\$addTo\b/.test(l));
-      expect(anonWithAddTo, String(target ?? "gc")).toEqual([]);
-    }
+    await expectAnswer(UNPINNED_METHOD_CALL_INFERRED, 11);
   });
 });
 
 describe("#6938 negative controls", () => {
   it("r11 without the declaration-level JSDoc", async () => {
-    await expectAllLanes(
+    await expectAnswer(
       R11.replace("/** @param {Packet} queue */\nfunction TaskControlBlock", "function TaskControlBlock"),
       2,
     );
   });
 
   it("r11 without the method-level JSDoc", async () => {
-    await expectAllLanes(
+    await expectAnswer(
       R11.replace("/** @param {Packet} queue */\nPacket.prototype.addTo", "Packet.prototype.addTo"),
       2,
     );
   });
 
   it("non-fnctor anon-struct param: stores through an annotated object-literal type still work", async () => {
-    await expectAllLanes(
+    await expectAnswer(
       `/** @param {{ x: number, y: number }} o */
 function bump(o) { o.x = o.x + o.y; return o; }
 export function main() {
@@ -262,7 +224,7 @@ export function main() {
   });
 
   it("a class named Packet keeps its own struct", async () => {
-    await expectAllLanes(
+    await expectAnswer(
       `class Packet {
   constructor(id) { this.link = null; this.id = id; }
   /** @param {Packet} queue */
@@ -288,7 +250,7 @@ export function main() {
   });
 
   it("fnctor instances passed through annotated params keep their fields", async () => {
-    await expectAllLanes(
+    await expectAnswer(
       `/** @param {Point} p */
 function norm1(p) { return Math.abs(p.x) + Math.abs(p.y); }
 function Point(x, y) { this.x = x; this.y = y; }

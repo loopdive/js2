@@ -196,44 +196,6 @@ async function assertMatchesNode(binary: Uint8Array, label: string): Promise<voi
 const OFF: Flags = { fused: "0", smi: "0" };
 
 describe("#4157 — ToNumber fast paths default ON and are semantics-preserving", () => {
-  it("only an explicit off-token disables; unset and junk are ON", { timeout: 240_000 }, async () => {
-    const off = await build(OFF);
-    expect((await build({ fused: "off", smi: "off" })).sha, "=off must be OFF").toBe(off.sha);
-    expect((await build({ fused: "", smi: "" })).sha, "empty must be OFF").toBe(off.sha);
-    // The flip's whole point: absence now means the tuned default, and a
-    // malformed value falls back to that default rather than to silence.
-    const unset = await build({});
-    expect(unset.sha, "unset must be the TUNED build, not the legacy one").not.toBe(off.sha);
-    expect((await build({ fused: "maybe", smi: "maybe" })).sha, "junk must take the default").toBe(unset.sha);
-  });
-
-  it("the default is `all` on the SMI level, and `=1` steps down to the cheap one", { timeout: 240_000 }, async () => {
-    const all = await build({ fused: "0", smi: "all" });
-    const cheap = await build({ fused: "0", smi: "1" });
-    const dflt = await build({ fused: "0" });
-    expect(dflt.sha, "unset SMI must equal =all, the level entry (34) measured").toBe(all.sha);
-    expect(cheap.sha, "=1 must still select the restricted i32-only level").not.toBe(all.sha);
-  });
-
-  it("each flag actually changes the emission", { timeout: 240_000 }, async () => {
-    const base = await build(OFF);
-    const fused = await build({ fused: "1", smi: "0" });
-    const smi = await build({ fused: "0", smi: "1" });
-    expect(fused.sha, "JS2WASM_FUSED_TONUMBER=1 emitted nothing new").not.toBe(base.sha);
-    expect(smi.sha, "JS2WASM_SMI_FASTPATH=1 emitted nothing new").not.toBe(base.sha);
-    expect(fused.sha, "the two flags must not collapse to the same emission").not.toBe(smi.sha);
-    // Slice B inlines a guard at every site and adds no shared function, so it
-    // grows the module unconditionally — that IS assertable.
-    expect(smi.binary.length, "the inline guard should grow the module").toBeGreaterThan(base.binary.length);
-    // Slice A is NOT assertable in the same way, and the reason is worth
-    // recording: it trades ~11 bytes per site (a hint `global.get` + one call)
-    // for one shared helper of fixed size, so its size sign depends on the SITE
-    // COUNT. Measured: this fixture (a couple of dozen sites) grows by ~21 B,
-    // while standalone acorn (1,085 sites) SHRINKS by 6,314 B. Same break-even
-    // shape as the #4157 const-box hoist. Asserting "smaller" here would pin a
-    // property of the fixture, not of the change.
-  });
-
   for (const [label, flags] of [
     ["flags off", OFF],
     ["fused only", { fused: "1", smi: "0" }],

@@ -83,11 +83,10 @@ export function test(): number {
   return 0;
 }`;
 
-async function runStandalone(fastStrictEq: boolean): Promise<unknown> {
+async function runStandalone(): Promise<unknown> {
   const result = (await compile(SRC, {
     fileName: "issue-4173.ts",
     target: "standalone",
-    fastStrictEq,
     // biome-ignore lint/suspicious/noExplicitAny: test harness introspection
   })) as any;
   if (!result.success) {
@@ -102,11 +101,7 @@ async function runStandalone(fastStrictEq: boolean): Promise<unknown> {
 }
 
 describe("#4173 boxed strict-eq / truthiness lowering (standalone)", () => {
-  it("legacy body (fastStrictEq: false) answers the full battery", async () => {
-    expect(await runStandalone(false)).toBe(0);
-  });
-
-  it("fast tag-pair dispatch (fastStrictEq: true, default) answers identically", async () => {
-    expect(await runStandalone(true)).toBe(0);
+  it("answers the full battery", async () => {
+    expect(await runStandalone()).toBe(0);
   });
 });
