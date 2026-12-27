@@ -30,6 +30,8 @@ export interface RealmLibrary {
   readonly isLarge?: true;
   /** (#9315) Its code may freeze the realm's built-ins while the program runs. */
   readonly freezesBuiltIns?: true;
+  /** (#10218) Whether a source needs it that names none of its keys. */
+  readonly isNeededBy?: (source: ts.SourceFile) => boolean;
 }
 
 /** What a program does with the global object. */
@@ -53,9 +55,10 @@ export function namesLibrary(
   entry: ts.SourceFile,
   texts: readonly ts.SourceFile[],
   scriptGoal: boolean,
-  { globals, members, isLarge }: RealmLibrary,
+  { globals, members, isLarge, isNeededBy }: RealmLibrary,
   { absent, isHeld }: GlobalObjectUse,
 ): boolean {
+  if (isNeededBy?.(entry)) return true;
   // A Script's function of the name replaces the property (§16.1.7): of that global there is nothing left to read.
   const keys = new Set([...globals.filter((name) => !(scriptGoal && moduleDeclares(entry, name, true))), ...members]);
   const files = [entry, ...texts];

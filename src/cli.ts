@@ -125,6 +125,9 @@ Options:
                     Leave the source text of functions out, which makes the
                     module smaller. A function converted to a string is then
                     "function () { [native code] }" (#9894).
+  --no-quickjs      Leave QuickJS out: an eval or Function whose text is known
+                    only at run time then throws an EvalError. By default js2
+                    puts QuickJS into a program with such a call (#10218).
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
@@ -270,6 +273,7 @@ let guardKeys = false;
 let freezeBuiltIns = false;
 let reach: ReachRequest | undefined;
 let omitFunctionSource = false;
+let hasQuickJs = true;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
@@ -360,6 +364,8 @@ for (let i = 0; i < args.length; i++) {
     reach = request;
   } else if (arg === "--omit-function-source") {
     omitFunctionSource = true;
+  } else if (arg === "--no-quickjs") {
+    hasQuickJs = false;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
@@ -572,6 +578,7 @@ const compileOptions = {
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
   ...(omitFunctionSource ? { omitFunctionSource } : {}),
+  ...(hasQuickJs ? {} : { runtimeEvalProvider: false }),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   ...(besideLinear ? { besideLinear } : {}),

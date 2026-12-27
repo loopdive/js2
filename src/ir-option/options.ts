@@ -53,7 +53,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   jsStringBuiltins: "read",
   hideTime: "forwarded",
   strictNoHostImports: "no effect", // What a module imports follows from its program alone.
-  runtimeEvalProvider: "no effect", // Code from a text made at run time throws.
+  runtimeEvalProvider: "read",
 
   // One realm out of several modules.
   standaloneScriptVarBindings: refused(undefined, false),

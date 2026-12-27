@@ -56,9 +56,15 @@ export const librarySupply = (
   name: string,
   text: string,
   globals: readonly string[],
-  { members = [], holder, isLarge, ...more }: Partial<RealmLibrary> & Pick<SourceSupply, "uses" | "inner"> = {},
+  {
+    members = [],
+    holder,
+    isLarge,
+    isNeededBy,
+    ...more
+  }: Partial<RealmLibrary> & Pick<SourceSupply, "uses" | "inner"> = {},
 ): SourceSupply => ({
-  library: { name, globals, members, holder, isLarge },
+  library: { name, globals, members, holder, isLarge, isNeededBy },
   kind: "source",
   text: `${text}export {};\n`,
   ...more,

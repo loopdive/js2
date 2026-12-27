@@ -22,6 +22,8 @@ import {
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
+import { asksForEngine, withEngine } from "../compiler/joined-engine.js";
+import { runTimeCode } from "../compiler/run-time-code-library.js";
 import { ts } from "../ts-api.js";
 import { OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
 import { type BridgedExport, callableExports, isIdentifierName } from "../value-bridge-exports.js";
@@ -385,6 +387,10 @@ async function kernelOptions(
 const WHOLE_ANYWAY =
   "This program is one file: it needs none of js2's compiled libraries, or cannot be on one (docs/cli.md, --library-link).";
 
+/** (#10218) What makes the module larger than its source suggests. */
+const HAS_ENGINE =
+  "The module contains QuickJS (0.5 MB, and as much of js2's runtime): an eval or Function here gets a text that is known only at run time (docs/cli.md, --no-quickjs).";
+
 /** The library beside a program, optimized as the program is. */
 async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {
   const requested = requestedOptimization(options);
@@ -504,7 +510,12 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
     : javaScript.entry;
   const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
-  const compileWith = async ({ files, waits, ...onImage }: OnImage) =>
+  const evals = isPython
+    ? undefined
+    : await runTimeCode(Object.values(javaScript.files), options.runtimeEvalProvider !== false);
+  const engine = evals?.engine;
+  let hasEngine = false;
+  const compileWith = async ({ files, waits, realmLibraries = [], ...onImage }: OnImage) =>
     compileMulti(
       { ...javaScript.files, ...files, [entry]: javaScript.files[entry]! + (exportsJobs || waits ? JOBS_EXPORTS : "") },
       entry,
@@ -517,11 +528,18 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...(opened?.globalNames && { globalNames: opened.globalNames }),
         joinSources: python.joinSources?.(plain.nameOf),
         ...(python.image && (await kernelOptions(python.image, options))),
+        ...(engine && {
+          completeModule: (module) => {
+            if (!asksForEngine(module)) return undefined;
+            hasEngine = true;
+            return { module: withEngine(module, engine) };
+          },
+        }),
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport ?? true,
         hostServices: true,
-        realmLibraries: library && [library],
+        realmLibraries: [...realmLibraries, ...(library ? [library] : []), ...(evals ? [evals.library] : [])],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
         besideLinear: (options.besideLinear || options.besideNative) && !(hasBridgeEntry && hasBridge(options)),
         ...onImage,
@@ -542,7 +560,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     compileWith,
   );
   const isWhole = libraryLink === "dynamic" && result.success && !result.libraryModule;
-  const wholeWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
+  const linkWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
+  if (hasEngine) linkWarnings.push(entryRow(given.entry, HAS_ENGINE, "warning"));
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
   const present = (result: CompileResult): CompileResult => ({
@@ -558,7 +577,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ),
         ...placeOf(declarationOf(symbol, ast)),
       })),
-      ...[...libraryWarnings, ...wholeWarnings].map(undefine),
+      ...[...libraryWarnings, ...linkWarnings].map(undefine),
       // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
       ...result.errors
         .filter(({ code }) => !result.success || code === undefined)

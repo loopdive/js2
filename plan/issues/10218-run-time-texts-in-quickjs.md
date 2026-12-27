@@ -1,0 +1,62 @@
+---
+id: 10218
+title: "Run the texts of eval and Function that only run time knows in QuickJS, linked on demand"
+status: in-progress
+sprint: current
+created: 2026-12-27
+updated: 2026-12-27
+priority: high
+horizon: l
+feasibility: hard
+reasoning_effort: high
+task_type: feature
+area: runtime
+language_feature: eval
+goal: ir-full-coverage
+related: [10186, 9378, 8981, 9861]
+assignee: "ttraenkler/claude-run-time-eval"
+origin: "Project lead, 2026-12-27 20:22Z: no interpreter of our own, code is either compiled ahead or runs in QuickJS, linked on demand; 20:26Z: link it now, during the pause"
+---
+
+# #10218: Run-time texts in QuickJS, linked on demand
+
+An `eval` or `Function` whose text js2 cannot work out while it compiles trapped. Such a program now contains QuickJS, and
+no other program does. js2's own interpreter stays removed (#10186).
+
+## Implementation Plan
+
+**Target structure**, one concern per module:
+
+| Where | What |
+| --- | --- |
+| `scripts/quickjs/` | compiles quickjs-ng with `engine.c`: one export, one import, which exchange numbers |
+| `src/stdlib/run-time-code/` | the JavaScript on both sides: `wire` (a line of numbers), `membrane` (proxies for the other side's objects, the same code on both sides), `guest` in the engine, `host` in the program |
+| `src/ir/eval/run-time-text.ts` | which calls the library gets, with what a direct `eval` sees around it |
+| `src/compiler/run-time-code-library.ts` | the library as a realm library, and the engine's bytes |
+| `src/compiler/joined-engine.ts` | puts the engine into the finished module |
+
+**Reuse.** Realm libraries (#9861) for the JavaScript, the rewriting of texts of #9378, `src/link` for reading the engine and
+renumbering its instructions, the host call rows for the call into the engine. The engine comes in last, so neither target
+needs a second way: WasmGC, linear memory, WASI and native programs take the same step.
+
+**Removed duplicates.** Copying a body with an index map is shared with C libraries (`joined-library.ts`).
+
+**Acceptance criteria**
+
+1. The texts of `tests/issue-10218-run-time-texts.test.ts` answer as in Node, on WasmGC and on linear memory.
+2. A program whose texts are known has the same bytes as without the feature.
+3. Quality: no branch by target outside of `takeMemory`; the membrane exists once; no function over the size budget.
+
+## Decisions
+
+- **A bridge of proxies, not copies**: identity, getters, callbacks and classes work both ways. The older design document
+  rejected QuickJS because handles would break identity; one proxy per object keeps it.
+- **Built-ins are the engine's own**, but `instanceof` holds across: constructors and prototypes of the classes that the
+  program names stand for each other, and the generic methods of `Object`, `Array` and `Function` too.
+- **`with` for scopes**: a direct `eval` runs inside `with (scope)`, where `scope` reads and writes the function's variables.
+- `Function` as a member of a list or a record is taken for a type (`type: Function`) and brings no engine.
+- `isWholeProgram` of Binaryen is off for linear memory: it can split function types in a form that native programs refuse.
+
+## Result
+
+See `docs/run-time-code.md` for what works and the limits.

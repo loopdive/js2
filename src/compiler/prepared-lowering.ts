@@ -10,6 +10,7 @@ import { trappingOnServices, withHostServices } from "../runtime/platform/embedd
 import { askedPosition } from "../runtime/platform/host-functions.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
+import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
 import { finalizeInternalGcProgram, finalizeWithoutPasses } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
@@ -110,7 +111,7 @@ export function lowerPreparedProgram(
   const separate = options.regExpLink === "separate";
   if (separate && (command || library || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
-  const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
+  const nestedCalls = [PAGE_EXCHANGE, ENGINE].some((contract) => askedPosition(program, contract) !== undefined);
   const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule => {
     if (backend === "linear")
       return withTextMemory(

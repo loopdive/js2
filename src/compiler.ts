@@ -583,7 +583,13 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
-    isWholeProgram: !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
+    // (#10218) Linear memory has no objects with types, and there this could tell types of functions apart as only
+    // garbage collected ones are, which a native program refuses.
+    isWholeProgram:
+      options.target !== "linear" &&
+      !result.regExpModule &&
+      !result.libraryModule &&
+      !result.runtimeRecGroupFingerprint,
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
@@ -633,7 +639,7 @@ export interface PipelineInput {
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
   /** Adds what a frontend of another language needs in the module once all passes have run. */
-  completeModule?: (module: WasmModule) => CompletedModule;
+  completeModule?: (module: WasmModule) => CompletedModule | undefined;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */

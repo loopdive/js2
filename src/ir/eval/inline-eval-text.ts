@@ -54,6 +54,7 @@ import { hidesGlobal } from "./sloppy-function-call.js";
 import { suspendsCaller } from "./text-at-call.js";
 import { reachedTexts } from "./reached-texts.js";
 import { heldTextOf } from "./run-texts.js";
+import { runTimeTextEdits } from "./run-time-text.js";
 import { codeOfValueTexts } from "./value-texts.js";
 import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
@@ -95,7 +96,7 @@ function editsWith(
     if (ts.isCallExpression(node) && callsOwnEval(node, facts)) {
       written.evals.add(node);
       edits.push(...abortsAtBuiltIn(node));
-    }
+    } else if (site) edits.push(...(runTimeTextEdits(site, facts) ?? []));
     ts.forEachChild(node, visit);
   };
   const madeByConstructor = (call: ts.CallExpression | ts.NewExpression): string | undefined =>
@@ -168,12 +169,16 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   const isDirect = callee?.direct === true;
   const { isRejected, run, throws } = textsAt(call, isDirect, isHeld, rewrite);
   // As a value `eval` has no scopes of a call.
-  const otherText = isDirect ? () => ABORT : asEvalValue;
+  const otherText = facts.runTimeText
+    ? (text: string) => facts.runTimeText!(call, isDirect).join(text)
+    : isDirect
+      ? () => ABORT
+      : asEvalValue;
   const checked = (argument: string): string => {
     const texts = facts.isHostsEval(call) ? [] : reachedTexts(call).texts.map(([text]) => text!);
     const runGuess = (text: string) => (fitsProgram(text) ? run(text, "guess") : undefined);
     const expected = whereExpected(texts, { ...TEXTS_OF_VALUE, run: runGuess, isRejected, throws });
-    return checkedArgument(argument, expected, rewrite.declaring.has(call), otherText);
+    return checkedArgument(argument, expected, !facts.runTimeText && rewrite.declaring.has(call), otherText);
   };
   if (ts.isSpreadElement(source) || !constantTexts(ignored)) {
     return checked(`[${call.arguments.map((argument) => argument.getText()).join(", ")}][0]`);

@@ -380,7 +380,7 @@ What it does not do yet:
 - A function whose result you declare as `number` or `boolean`, or that is called
   without `wrapCompiledExports`, answers a number even where it returns something
   else: `NaN` for a string.
-- The compiler can resolve [some `eval` and `Function` strings](../tests/issue-9378-texts-passed-to-eval.test.ts) ahead of time. Test any string supplied at run time separately.
+- `eval` and `Function` with a text that is known only at run time put QuickJS into the module ([limits](run-time-code.md)).
 - `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
   other encodings with a `RangeError`, as the standard does for unknown ones.
 - A standalone program using `Date.now()` can import `env.__date_now`. Supply the clock through `buildCompiledImports(result, { dateNow: Date.now })`.
@@ -476,6 +476,17 @@ flag with a program that reads its functions' texts, for example to find the nam
 ```bash
 js2wasm main.js --omit-function-source
 ```
+
+### `--no-quickjs`
+
+Leaves QuickJS out: an `eval` or `Function` whose text is known only at run time then throws an `EvalError`. From
+JavaScript: `{ runtimeEvalProvider: false }`.
+
+js2 compiles code. A text that it can work out while it compiles (`eval("a + 1")`, `new Function("return this")`) is
+compiled like the rest of the program. Only for a text that nobody can know before the program runs (`eval(userInput)`)
+does js2 put [QuickJS](https://github.com/quickjs-ng/quickjs) into the module, with a warning. A program without such a
+call never contains it. This works with every target, `--native` included. [What such code can do, and what it
+costs](run-time-code.md).
 
 ### `--js-string-builtins`
 

@@ -455,7 +455,10 @@ export interface CompileOptions extends PreparedProfileOptions {
   /** Opt-in allocation provenance predicate (externref) -> i32. Adds one hidden
    * owner-token field to GC structs; all linked graph artifacts must opt in. */
   standaloneAllocationOwnerExport?: string;
-  /** No effect: a `Function` or `eval` of a text made at run time throws in the module, it never imports an interpreter. */
+  /**
+   * (#10218) What `eval` and `Function` do with a text that only run time knows. By default QuickJS runs it, which js2 puts
+   * into the module of a program with such a call, and of no other. `false`: they throw an EvalError.
+   */
   runtimeEvalProvider?: boolean;
   /**
    * (#4035) Host-bridge export policy — whether the module exposes the
