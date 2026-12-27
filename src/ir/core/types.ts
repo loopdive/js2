@@ -471,6 +471,9 @@ export function asVal(t: IrType): ValType | null {
   return t.kind === "val" ? t.val : null;
 }
 
+/** Whether a local of `type` holds a number that arithmetic takes as it is. */
+export const isNumberVal = ({ kind }: ValType): boolean => kind === "i32" || kind === "i64" || kind === "f64";
+
 /**
  * #2949 slice 1 — construct a dynamic IrType, optionally refined with a
  * statically-proven partition. `irDynamic()` is the lattice top (partition

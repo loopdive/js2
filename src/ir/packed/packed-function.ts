@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9853) A function as columns of numbers, which passes change in place. An instruction is a row of the columns; the
- * instructions of a buffer are linked. The object an instruction was read from stays beside it: `unpacked` hands it out
+ * instructions of a buffer are linked. The object an instruction was read from stays beside it: `unpackFunction` hands it out
  * again where nothing in it changed, so a function that no pass changes comes back as itself.
  *
- * (#9908) The columns are views on shared memory, and every number in them counts from the start of the function. A
+ * (#9908) The columns are views on larger buffers, and every number in them counts from the start of the function. A
  * column that is full moves, so whoever adds rows reads `packed.next` and the others anew afterwards.
  */
-import { withRows } from "../../shared/contracts/word-memory.js";
+import { NO_WORDS, withRows } from "../../shared/contracts/word-memory.js";
 import type { IrBlock, IrFunction, IrInstr, IrTerminator, IrValueId } from "../core/nodes.js";
 import type { FixedParts } from "./fixed-parts.js";
 
@@ -17,13 +17,11 @@ export const NONE = -1;
 /** No terminator goes on to more blocks. */
 const MOST_TARGETS = 2;
 
-const EMPTY = new Int32Array(0);
-
 /** How many rows a column gets that needs `needed`. */
 const grown = (needed: number): number => Math.max(16, needed + (needed >> 1));
 
 /** How many rows there is room for from the start. */
-export interface Room {
+interface Room {
   readonly instructions: number;
   readonly operands: number;
   readonly buffers: number;
@@ -33,40 +31,40 @@ export interface Room {
 export class PackedFunction {
   // One row for each instruction.
   /** The number of the fixed part; `NONE` for an instruction that is gone. */
-  part: Int32Array = EMPTY;
-  result: Int32Array = EMPTY;
+  part: Int32Array = NO_WORDS;
+  result: Int32Array = NO_WORDS;
   /** The operands in the order of `directUses`: from where on in `operands`, and how many. */
-  uses: Int32Array = EMPTY;
-  useCount: Int32Array = EMPTY;
+  uses: Int32Array = NO_WORDS;
+  useCount: Int32Array = NO_WORDS;
   /** The nested buffers in the order of `nestedBuffers`: from where on in `firsts`, and how many. */
-  buffers: Int32Array = EMPTY;
-  bufferCount: Int32Array = EMPTY;
+  buffers: Int32Array = NO_WORDS;
+  bufferCount: Int32Array = NO_WORDS;
   /** The next instruction of the same buffer. */
-  next: Int32Array = EMPTY;
+  next: Int32Array = NO_WORDS;
   /** Its entry in the registry of allocations, or `NONE`. */
-  alloc: Int32Array = EMPTY;
+  alloc: Int32Array = NO_WORDS;
   instrCount = 0;
 
-  operands: Int32Array = EMPTY;
+  operands: Int32Array = NO_WORDS;
   operandCount = 0;
 
   /** The first instruction of each nested buffer. */
-  firsts: Int32Array = EMPTY;
+  firsts: Int32Array = NO_WORDS;
   firstCount = 0;
 
   // One row for each block.
-  blockFirst: Int32Array = EMPTY;
+  blockFirst: Int32Array = NO_WORDS;
   /** The values of the terminator: from where on in `operands`, and how many. */
-  blockUses: Int32Array = EMPTY;
-  blockUseCount: Int32Array = EMPTY;
+  blockUses: Int32Array = NO_WORDS;
+  blockUseCount: Int32Array = NO_WORDS;
   /** The blocks it goes on to, in the order of the terminator: from where on in `targets`, and how many. */
-  blockTargets: Int32Array = EMPTY;
-  blockTargetCount: Int32Array = EMPTY;
+  blockTargets: Int32Array = NO_WORDS;
+  blockTargetCount: Int32Array = NO_WORDS;
   /** The place of each block that a terminator names. */
-  targets: Int32Array = EMPTY;
+  targets: Int32Array = NO_WORDS;
   blockCount = 0;
 
-  /** Larger than every value that occurs. */
+  /** Larger than every value in the columns. What only the states of a suspended function use is not in them. */
   valueRange = 0;
   /** The `valueCount` of the function, which grows with each new value. */
   valueCount: number;
@@ -77,7 +75,7 @@ export class PackedFunction {
   /** Their values are those the block was read with; the ones that count are in `operands`. */
   terminators: IrTerminator[] = [];
 
-  /** `fn` is the function that was read, or the last one that `unpacked` answered. */
+  /** `fn` is the function that was read, or the last one that `unpackFunction` answered. */
   constructor(
     public fn: IrFunction,
     readonly parts: FixedParts,
@@ -85,13 +83,13 @@ export class PackedFunction {
   ) {
     this.valueCount = fn.valueCount;
     this.#makeInstructionRoom(instructions);
-    this.operands = withRows([EMPTY], operands)[0];
-    this.firsts = withRows([EMPTY], buffers)[0];
+    this.operands = withRows([NO_WORDS], operands)[0];
+    this.firsts = withRows([NO_WORDS], buffers)[0];
     [this.blockFirst, this.blockUses, this.blockUseCount, this.blockTargets, this.blockTargetCount] = withRows(
-      [EMPTY, EMPTY, EMPTY, EMPTY, EMPTY],
+      [NO_WORDS, NO_WORDS, NO_WORDS, NO_WORDS, NO_WORDS],
       blocks,
     );
-    this.targets = withRows([EMPTY], blocks * MOST_TARGETS)[0];
+    this.targets = withRows([NO_WORDS], blocks * MOST_TARGETS)[0];
   }
 
   #makeInstructionRoom(rows: number): void {
@@ -164,7 +162,9 @@ export class PackedFunction {
 
   /** A value that nothing has yet. */
   newValue(): number {
-    return this.valueCount++;
+    const value = this.valueCount++;
+    if (value >= this.valueRange) this.valueRange = value + 1;
+    return value;
   }
 
   /** Calls `visit` with every instruction, in program order. */
@@ -180,9 +180,14 @@ export class PackedFunction {
   /** Calls `visit` with `instr` and each instruction inside of it. */
   forEachInside(instr: number, visit: (instr: number) => void): void {
     visit(instr);
-    const start = this.buffers[instr]!;
-    const end = start + this.bufferCount[instr]!;
-    for (let buffer = start; buffer < end; buffer++) this.forEach(this.firsts[buffer]!, visit);
+    if (this.bufferCount[instr]) this.forEachBuffer(instr, (first) => this.forEach(first, visit));
+  }
+
+  /** The last instruction of the buffer that starts with `first`; `NONE` if it is empty. */
+  lastOf(first: number): number {
+    let last = first;
+    for (let instr = first; instr !== NONE; instr = this.next[instr]!) last = instr;
+    return last;
   }
 
   /** Whether `holds` says yes to `instr` or to an instruction inside of it. */
@@ -223,6 +228,7 @@ export class PackedFunction {
     const end = start + this.bufferCount[instr]!;
     for (let buffer = start; buffer < end; buffer++) {
       const first = map(this.firsts[buffer]!);
+      // Read `firsts` after `map`, which may have added rows and moved it.
       this.firsts[buffer] = first;
     }
   }

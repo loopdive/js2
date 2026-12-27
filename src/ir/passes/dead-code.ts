@@ -19,8 +19,7 @@
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { IrFunction } from "../nodes.js";
-import { BufferWriter } from "../packed/buffer-writer.js";
-import { dropBuffer, dropInstruction, keepBlocks } from "../packed/edits.js";
+import { dropBuffer, dropInstruction, keepBlocks, rewriteInstructions } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked } from "../packed/reading.js";
@@ -33,51 +32,18 @@ export const deadCode = (fn: IrFunction, registry?: AllocSiteRegistry): IrFuncti
 export function dropDeadCode(packed: PackedFunction, registry?: AllocSiteRegistry): boolean {
   const reachable = reachableBlocks(packed);
   const live = new LiveValues(packed, reachable);
-  const sweep = new Sweep(packed, live, registry);
-  let blocksStay = true;
-  for (let block = 0; block < packed.blockCount; block++) {
-    const first = packed.blockFirst[block]!;
-    if (reachable[block]) packed.blockFirst[block] = sweep.buffer(first);
-    else {
-      dropBuffer(packed, first, registry);
-      blocksStay = false;
-    }
+  const unreachable = reachable.indexOf(0) !== -1;
+  if (unreachable) {
+    reachable.forEach((reached, block) => reached || dropBuffer(packed, packed.blockFirst[block]!, registry));
+    keepBlocks(packed, (block) => reachable[block] === 1);
   }
-  if (blocksStay) return sweep.changed;
-  keepBlocks(packed, (block) => reachable[block] === 1);
-  return true;
-}
-
-/** Takes the dead instructions out of buffers. */
-class Sweep {
-  changed = false;
-
-  constructor(
-    private readonly packed: PackedFunction,
-    private readonly live: LiveValues,
-    private readonly registry: AllocSiteRegistry | undefined,
-  ) {}
-
-  /** Answers the first instruction that stays. */
-  buffer(first: number): number {
-    const { packed } = this;
-    const { next, firsts } = packed;
-    const out = new BufferWriter(packed);
-    for (let instr = first; instr !== NONE; ) {
-      const following = next[instr]!;
-      if (this.live.stays(instr)) {
-        const start = packed.buffers[instr]!;
-        const end = start + packed.bufferCount[instr]!;
-        for (let buffer = start; buffer < end; buffer++) firsts[buffer] = this.buffer(firsts[buffer]!);
-        out.add(instr);
-      } else {
-        dropInstruction(packed, instr, this.registry);
-        this.changed = true;
-      }
-      instr = following;
-    }
-    return out.first;
-  }
+  let changed = unreachable;
+  rewriteInstructions(packed, (instr, out) => {
+    if (live.stays(instr)) return out.add(instr);
+    dropInstruction(packed, instr, registry);
+    changed = true;
+  });
+  return changed;
 }
 
 /** 1 for each block that the entry leads to. */
