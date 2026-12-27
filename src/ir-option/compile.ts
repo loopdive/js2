@@ -425,7 +425,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
         ...(opened?.globalNames && { globalNames: opened.globalNames }),
-        joinSources: python.joinSources,
+        joinSources: python.joinSources?.(plain.nameOf),
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
