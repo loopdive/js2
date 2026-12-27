@@ -1,5 +1,10 @@
 # Dogfood harnesses — pinned real-package differential testing
 
+Check each harness's compiler path before comparing results. For example,
+[the Acorn harness](acorn-harness.mjs) loads the direct compiler by default.
+[The Prepared corpus](acorn-prepared-standalone-corpus.mjs) uses the whole-program
+entry point. Compare results with the same source, options and test cases.
+
 Committed, reproducible harnesses that compile a real, pinned npm package
 with js2wasm and validate the resulting Wasm. Packages with a callable API
 harness also run it and differentially compare its output with the SAME
@@ -7,7 +12,7 @@ package running natively under Node (zero version skew — any divergence is a
 compiler bug, never an oracle mismatch). Runtime results remain explicitly
 unavailable for package entries that do not yet have that API-level proof.
 
-The npm-compat catalog adds another seventeen packages through one data-driven,
+The npm-compat catalog adds the following packages through one data-driven,
 bounded package-entry harness:
 
 `hono`, `lodash`, `lodash-es`, `axios`, `react`, `react-dom`, `jsdom`, `webpack`, `uuid`, `typescript`,
@@ -17,7 +22,7 @@ bounded package-entry harness:
 Every catalog entry pins the canonical npm tarball sha1/integrity and the exact
 published entry file. The package's locked dependency graph is installed so a
 compile failure is not manufactured by omitting declared dependencies. None of
-these seventeen npm tarballs ships its upstream unit-test sources. A package
+these npm tarballs ships its upstream unit-test sources. A package
 without a matching source adapter says “upstream suite — not shipped; adapter
 pending”; UUID and the separately listed packages below pin immutable matching
 source revisions instead. Neither lane substitutes harness-authored smoke
