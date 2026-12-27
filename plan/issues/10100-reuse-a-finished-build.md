@@ -15,6 +15,8 @@ area: tooling
 goal: performance
 related: [9188, 9263, 9580]
 assignee: "ttraenkler/claude-recompile"
+flat-dir-budget-allow:
+  - src/cli-build-store.ts # 2026-12-27 (#10100): beside its siblings cli-function-store.ts and cli-library-store.ts
 ---
 
 # #10100 — A build whose program did not change is answered from `--cache-dir`
