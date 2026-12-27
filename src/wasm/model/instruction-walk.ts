@@ -117,7 +117,8 @@ export function walkChildren<I extends AnyInstr>(instr: I, fn: (children: I[]) =
 }
 
 /** Whether a call gives up its caller's frame: nothing of the caller runs behind it. */
-export const isTailCall = (op: NeutralInstr): boolean => op.op === "return_call" || op.op === "function.tail_call";
+export const isTailCall = (op: NeutralInstr): boolean =>
+  op.op === "return_call" || op.op === "return_call_indirect" || op.op === "function.tail_call";
 
 /** local.get, local.set and local.tee: the instructions that name a local by index. */
 export function isLocalAccess<I extends AnyInstr>(

@@ -39,7 +39,7 @@ import {
 } from "./compiler/ir-cutover-invocation.js";
 import { assertCodegenRegistrationsComplete } from "./codegen/shared.js";
 import { isFatalCodegenDiagnostic } from "./codegen/context/errors.js";
-import type { WasmModule } from "./ir/types.js";
+import { createEmptyModule, type WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
@@ -55,7 +55,7 @@ import {
 } from "./compiler/ir-program-presentation.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
-import { emitOnLibrary, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
 import {
   inLinearMemory,
   preparedPipelineArtifacts,
@@ -107,8 +107,10 @@ import {
   verifyRuntimeRecGroupBinary,
   type RuntimeGroupFingerprint,
 } from "./emit/canonical-recgroup.js";
+import { HELPERS_SECTION } from "./shared/contracts/loop-helpers-abi.js";
 import { appendSourceMapUrl, generateSourceMap, sourceMapUrl } from "./emit/sourcemap.js";
 import { emitWat } from "./emit/wat.js";
+import { withCustomSection } from "./emit/wasm-sections.js";
 import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
 import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
 import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
@@ -1216,7 +1218,9 @@ export function compilePreparedLibrary(input: PreparedPipelineInput) {
   const prepared = preparedPipelineRequest(input, undefined);
   if (prepared.kind !== "request") return prepared;
   const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
-  return result.kind === "library" ? { kind: "library" as const, library: presentLibrary(result) } : result;
+  if (result.kind !== "library") return result;
+  const uses = { asksHost: input.options.hostServices === true, besideLinear: input.besideLinear === true };
+  return { kind: "library" as const, library: presentLibrary(result, uses) };
 }
 
 /**
@@ -1262,7 +1266,7 @@ export function runPreparedIrPipelinePresentation(
     );
   const artifacts = preparedPipelineArtifacts(finalized);
   if (!finalized.success) return { kind: "output-failed", errors: finalized.errors, artifacts };
-  const linear = input.besideLinear && !library ? inLinearMemory(output, form) : undefined;
+  const linear = input.besideLinear && (!library || library.bodies) ? inLinearMemory(output, form) : undefined;
   return {
     kind: "artifacts",
     program: prepared.program,
@@ -1348,13 +1352,15 @@ function finalizePipelineModule(
   let regExpModule: Uint8Array | undefined;
   let encodingModule = mod;
   let startedWhileCompiling = false;
+  let emitOnLibrary: (() => Uint8Array) | undefined;
   try {
     if (input.preparedStartup)
       ({
         module: encodingModule,
         started: startedWhileCompiling,
+        emitOnLibrary,
         regExpModule,
-      } = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, !!library, input.regExpSlots));
+      } = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
   } catch (e) {
     return emitFailed(e);
@@ -1402,8 +1408,8 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let sourceMapJson: string | undefined;
   try {
-    if (library) {
-      binary = profilePhase("emit-binary", () => emitOnLibrary(encodingModule, library));
+    if (emitOnLibrary) {
+      binary = profilePhase("emit-binary", emitOnLibrary);
     } else if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
@@ -1413,6 +1419,10 @@ function finalizePipelineModule(
       binary = appendSourceMapUrl(emitResult.binary, sourceMapUrl(options));
     } else {
       binary = profilePhase("emit-binary", () => emitBinary(encodingModule));
+    }
+    const { loopHelpers } = encodingModule;
+    if (loopHelpers) {
+      binary = withCustomSection(binary, HELPERS_SECTION, emitBinary({ ...createEmptyModule(), ...loopHelpers }));
     }
   } catch (e) {
     return emitFailed(e);

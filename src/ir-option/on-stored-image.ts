@@ -2,34 +2,51 @@
 
 import type { MultiTypedAST } from "../checker/index.js";
 import { mayPrintObjects } from "../compiler/console-uses.js";
-import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
-import { CONSOLE_IMAGE, type LibraryImage } from "../compiler/library-image.js";
+import { DEFERRING_GLOBALS, LIBRARY_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
+import { CONSOLE_IMAGE, type LibraryImage, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
+import { spelledNames, obtainableGlobals } from "../compiler/run-time-names.js";
 import type { CompileError, CompileResult } from "../index.js";
+import type { ts } from "../ts-api.js";
 import { compiledLibrary } from "./compiled-library-store.js";
 
-/** What may ask the host for the time, or needs a library that the image lacks. */
-const NEEDS_MORE = new RegExp(`\\b(?:Date|Atomics|${[...LIBRARY_GLOBALS].join("|")})\\b`);
+/** The globals whose library no image holds. */
+const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.includes(name));
 
 /**
- * (#9263) The compile of a program with the compiled console library, where there is a library store and the program may
- * print objects. A module on a library is finished, so nothing connects it to its host: a program that may need one, by
- * the names it uses or as `fitsNone` says, is compiled as ever. The result stays the object the compiler made: what is known
- * about it (`requiredPreparedUnsupportedCode`) hangs on that.
+ * Whether a program can obtain a timer without a name that tells: the host could not resume it (`mayRunLater`). Only on
+ * the image is there a timer that the program does not name.
+ */
+const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): boolean =>
+  !own.some(({ text }) => RUNS_LATER.test(text)) && [...DEFERRING_GLOBALS].some(obtainableGlobals(own, checker));
+
+/** The smallest image a program can use, if any: by the names it has, and by whether it may print objects. */
+function imageFor({ sourceFiles, checker }: MultiTypedAST): LibraryImageSource | undefined {
+  const own = sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
+  const names = spelledNames(own);
+  if (NEED_MORE.some((name) => names.has(name))) return undefined;
+  if (WEB_IMAGE.globals.some((name) => names.has(name))) return hidesTimers(own, checker) ? undefined : WEB_IMAGE;
+  return mayPrintObjects(sourceFiles, checker) ? CONSOLE_IMAGE : undefined;
+}
+
+/**
+ * (#9263) The compile of a program with a compiled image of libraries, where there is a library store and the program
+ * may (#9828) need a class of the web platform or print objects. A program that needs more than that, by the names it uses
+ * or as `fitsNone` says, is compiled as ever. The result stays the object the compiler made: what is known about it
+ * (`requiredPreparedUnsupportedCode`) hangs on that.
  */
 export async function compileOnStoredImage(
-  { sourceFiles, checker, entryFile }: MultiTypedAST,
+  ast: MultiTypedAST,
   fitsNone: boolean,
   compileWith: (libraryImages: readonly LibraryImage[]) => Promise<CompileResult>,
 ): Promise<{ readonly result: CompileResult; readonly warnings: readonly CompileError[] }> {
   const warnings: CompileError[] = [];
-  const own = sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
-  if (fitsNone || own.some(({ text }) => NEEDS_MORE.test(text)) || !mayPrintObjects(sourceFiles, checker))
-    return { result: await compileWith([]), warnings };
-  const library = await compiledLibrary(CONSOLE_IMAGE.text).catch((error: unknown) => {
+  const source = fitsNone ? undefined : imageFor(ast);
+  if (!source) return { result: await compileWith([]), warnings };
+  const library = await compiledLibrary(source.text).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
-    const message = `The console library does not compile, so this build takes longer (${reason}).`;
-    warnings.push({ message, line: 1, column: 1, severity: "warning", file: entryFile.fileName });
+    const message = `A compiled library cannot be made, so this build takes longer (${reason}).`;
+    warnings.push({ message, line: 1, column: 1, severity: "warning", file: ast.entryFile.fileName });
     return undefined;
   });
-  return { result: await compileWith(library ? [{ source: CONSOLE_IMAGE, load: () => library }] : []), warnings };
+  return { result: await compileWith(library ? [{ source, load: () => library }] : []), warnings };
 }

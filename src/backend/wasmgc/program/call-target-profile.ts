@@ -1,22 +1,26 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { PreparedCallEdge } from "../../../ir/analysis/prepared-call-plan.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import {
   readCallProfile,
-  type CallTargetProfile,
+  type CallTargetProfile as RecordedCalls,
   type CallProfileSources,
 } from "../../../shared/contracts/prepared-call-profile.js";
-export type { CallTargetProfile } from "../../../shared/contracts/prepared-call-profile.js";
+/** Request counters only on the separate training compile. */
+export interface CallTargetProfile extends RecordedCalls {
+  readonly instrumentGuardedCalls?: true;
+}
 
 type Types = PhysicalModuleStorage["types"];
 type Sites = ReadonlyMap<string, ReadonlyMap<number, readonly string[]>>;
-export type CallTargetPlan = Sites;
+export type CallTargetPlan = Sites & { readonly training?: CallProfileSources };
 
 /** Shared minimum for expanding a private typed guard and its method. */
 export const MIN_TYPED_HITS = 4096;
 
-const profiles = new WeakMap<Types, Sites>();
+const profiles = new WeakMap<Types, CallTargetPlan>();
 interface GuardedInlineFacts {
   readonly arity: number;
   readonly irCost: number;
@@ -108,6 +112,11 @@ export function registerCallTargetProfile(
   guardedFacts?: GuardedFactLookup,
 ): void {
   const sites = readCallProfile(request, sources, undefined);
+  if (request.instrumentGuardedCalls === true) {
+    if (request.sites.length) throw new Error("Guarded call training requires an empty profile");
+    profiles.set(types, Object.assign(new Map<string, Map<number, string[]>>(), { training: sources }));
+    return;
+  }
   const guarded: ByEdge<ObservedGuard> = new Map();
   if (guardedFacts) {
     for (const [caller, values] of readCallProfile(request, sources, "guarded")) {
@@ -137,4 +146,37 @@ export function registerCallTargetProfile(
   }
   if (plan.size) profiles.set(types, plan);
   if (guarded.size) guardedHeat.set(types, guarded);
+}
+
+export const guardedHitPrefix = "__js2_guarded_hit_";
+
+/** A private numeric global per source edge, shared by copies of its wrapper.
+ * The export name transports the two source identities across offline builds. */
+export function guardedHitCounters(mod: PhysicalModuleStorage<NeutralInstr>, sources: CallProfileSources) {
+  if (mod.exports.some((e) => e.name.startsWith(guardedHitPrefix)))
+    throw new Error("Guarded call training export collision");
+  const globals = mod.globals.slice();
+  const exports = mod.exports.slice();
+  const imported = mod.imports.filter((i) => i.desc.kind === "global").length;
+  const ids = new Map<string, number>();
+  function reserve(site: { unitId: string; value: number } | undefined, targetId: string | undefined) {
+    if (!site || !targetId) return;
+    const caller = sources.get(site.unitId),
+      target = sources.get(targetId);
+    if (!caller || !target) return;
+    const label = JSON.stringify([{ ...caller, unitId: site.unitId }, site.value, { ...target, unitId: targetId }]);
+    const old = ids.get(label);
+    if (old !== undefined) return old;
+    const index = imported + globals.length;
+    globals.push({
+      name: "guardedHit" + ids.size,
+      type: { kind: "i64" },
+      mutable: true,
+      init: [{ op: "i64.const", value: 0n }],
+    });
+    exports.push({ name: guardedHitPrefix + encodeURIComponent(label), desc: { kind: "global", index } });
+    ids.set(label, index);
+    return index;
+  }
+  return { reserve, storage: { globals, exports } };
 }

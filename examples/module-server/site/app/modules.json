@@ -1,0 +1,11 @@
+{
+  "imports": {
+    "money": "../packages/money@1.0.0/mod.ts",
+    "table": "../packages/table@2.1.0/index.js"
+  },
+  "integrity": {
+    "/packages/money@1.0.0/groups.ts": "sha256-s9AfkhcSpsHLBnQ4HxzKAsS8+NE8M9c6o+H3PT5DAMY=",
+    "/packages/money@1.0.0/mod.ts": "sha256-S/3ax9ibeMOE1RHzrGyk9CUHAiGv7vK+JmyjzIsRPHE=",
+    "/packages/table@2.1.0/index.js": "sha256-L7I/zIbRYCvHsrzUdF5YxHCki+vnCOEvcXKgNjE1FUM="
+  }
+}

@@ -8,6 +8,7 @@ import {
   ARRAY,
   From,
   BOOLEAN,
+  isNullish,
   isNumber,
   join,
   keep,
@@ -60,6 +61,22 @@ const MAKES_ANOTHER =
 
 /** What nearly every value has: an unknown key is taken to mean none of these properties. */
 const NOTHING_OF_ITS_OWN = /^Object\.prototype$/;
+
+/**
+ * (#9878) They ask for keys, descriptors and prototypes, which runs no getter or setter of what they get. The rows of
+ * those that take a descriptor read it themselves, and what `call` calls is a call of its own.
+ */
+const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
+  "Function.prototype.call",
+  ...["defineProperty", "getOwnPropertyDescriptor", "getPrototypeOf", "isExtensible"].flatMap((name) => [
+    `Object.${name}`,
+    `Reflect.${name}`,
+  ]),
+  ...["defineProperties", "getOwnPropertyNames", "getOwnPropertySymbols", "hasOwn", "keys"].map(
+    (name) => `Object.${name}`,
+  ),
+  ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
+]);
 
 const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 
@@ -285,6 +302,10 @@ export class BuiltIns {
 
   /** The built-in object at `path`, such as `Array.prototype`. */
   #object(path: string): AbstractObject {
+    return this.machine.madeAt(path, "built-in") ?? this.#create(path);
+  }
+
+  #create(path: string): AbstractObject {
     const isFunction = isEngineFunction(path);
     const parent = parentOf(path);
     return this.machine.objectAt(path, "built-in", {
@@ -370,8 +391,13 @@ export class BuiltIns {
 
   /** The object that the constructor at `path` makes, without what it stores there. */
   make(path: string, at: ts.Node): AbstractObject {
-    const { makes: name, isIterable, element } = constructorAt(path)!;
-    return this.machine.objectAt(at, `new ${path}`, { name, prototype: this.prototype(path), isIterable, element });
+    const { makes: name, isIterable, element, isOneForAll } = constructorAt(path)!;
+    return this.machine.objectAt(isOneForAll ? this.source : at, `new ${path}`, {
+      name,
+      prototype: this.prototype(path),
+      isIterable,
+      element,
+    });
   }
 
   #fill({ fill }: Constructor, call: Call): Known {
@@ -405,7 +431,7 @@ export class BuiltIns {
       const given = objectsOf(argument(args, 0)).filter(({ name }) => name === "RegExp");
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
-    this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
+    if (!RUNS_NO_ACCESSOR.has(path)) this.machine.outside.touch(join(self, argumentsFrom(args, 0)));
     this.#convert(path, self, args, at);
     // The callbacks of a promise run later.
     const { clock } = this.machine;
@@ -437,8 +463,9 @@ export class BuiltIns {
   isCalledDirectly(path: string, { at }: Call): boolean {
     const callee = (at as Partial<ts.CallExpression>).expression;
     this.#isReentered.read();
-    const { types } = callee ? this.machine.valueAt(callee) : NONE;
-    return !this.#reentered.has(at) && types.size > 0 && [...types].every((type) => pathOf(type) === path);
+    // Calling undefined, as before the variable gets its value, runs nothing.
+    const called = callee ? [...this.machine.valueAt(callee).types].filter((type) => !isNullish(type)) : [];
+    return !this.#reentered.has(at) && called.length > 0 && called.every((type) => pathOf(type) === path);
   }
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {

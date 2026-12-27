@@ -4,6 +4,7 @@ import type { StagedLibrary } from "../libraries.js";
 import { COLLECTIONS, COLLECTIONS_ABC } from "./collections.js";
 import { DATACLASSES } from "./dataclasses.js";
 import { EXCEPTIONS } from "./exceptions.js";
+import { CLOCKS, TIME } from "./time.js";
 import { TOOLS } from "./tools.js";
 import { TYPING } from "./typing.js";
 
@@ -13,8 +14,10 @@ export const STANDARD: StagedLibrary = {
     ["collections", COLLECTIONS],
     ["collections.abc", COLLECTIONS_ABC],
     ["dataclasses", DATACLASSES],
+    ["time", TIME],
     ["typing", TYPING],
     ["typing_extensions", TYPING],
     ...TOOLS,
   ]),
+  kernels: CLOCKS,
 };

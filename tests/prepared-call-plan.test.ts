@@ -6,6 +6,7 @@ import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { emitResolvedCall } from "../src/ir/lowering/resolved-call.js";
 import { guardedCallFacts } from "../src/backend/wasmgc/program/call-target-profile.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { guessedBody, versionOf } from "../src/ir/passes/function-versions.js";
 import { preparedFieldRegions } from "../src/ir/analysis/prepared-field-regions.js";
 import { irValueTypes } from "../src/ir/analysis/value-types.js";
 import { irUnitFuncRef, irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
@@ -270,6 +271,33 @@ it("keeps field accesses in one region across an alias store and ends it at an u
     ["read x"],
   ]);
 });
+
+it.each(["installed", "same-name unit", "unexpected operand"])(
+  "preserves only the installed receiver at typed entry (%s)",
+  (mode) => {
+    const installed = mode === "installed";
+    const b = new IrFunctionBuilder(ids.next("method"), [ref]);
+    const arg = b.addParam("n", ref);
+    b.openBlock();
+    const symbol = "js.closure.receiver";
+    const target = mode === "same-name unit" ? irUnitFuncRef(ids.next(symbol)) : irIntrinsicFuncRef(symbol);
+    const owner = b.emitCall(target, mode === "unexpected operand" ? [arg] : [], ref);
+    const key = b.emitCoerceToExternref(b.emitStringConst("position"));
+    const value = b.emitCall(irIntrinsicFuncRef("js.object.get"), [owner, key, owner], ref);
+    b.terminate({ kind: "return", values: [value] });
+
+    const original = b.finish();
+    const typed = guessedBody(versionOf(original, new Map([[0, "number"]]))!);
+    const prefix = (fn: IrFunction) => preparedFieldRegions(fn, irValueTypes(fn)).prefix.map((field) => field.key);
+    expect(prefix(typed)).toEqual(installed ? ["position"] : []);
+    expect(prefix(original)).toEqual(prefix(typed));
+    expect(typed.blocks[0]!.instrs[installed ? 1 : 0]).toMatchObject({
+      kind: "intrinsic",
+      id: "js.number.box",
+      result: arg,
+    });
+  },
+);
 
 it("carries the checked lookup only across the first call of a receiver", () => {
   const signature = { params: [ref], returnType: ref };
