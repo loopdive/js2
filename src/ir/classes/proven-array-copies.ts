@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9888) The arrays that take the elements of a proven one: by `slice`, and by `...` in a literal. */
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 import { emitRelativePlace } from "../array-methods/relative-index.js";
 import { indexLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
