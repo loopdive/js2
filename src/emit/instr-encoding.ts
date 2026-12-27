@@ -92,8 +92,14 @@ export class CodeWriter {
   }
 }
 
-/** Encodes an instruction that its row does not hold. `encodeNested` writes one of its lists. */
-function encodeKept(instr: LoweredInstr, encodeNested: (at: number) => void, enc: WasmEncoder): void {
+/** The lists of an instruction, in the order of `walkChildren`. */
+interface NestedLists {
+  write(at: number): void;
+  isEmpty(at: number): boolean;
+}
+
+/** Encodes an instruction that its row does not hold, from its fixed part. */
+function encodeKept(instr: LoweredInstr, nested: NestedLists, enc: WasmEncoder): void {
   switch (instr.op) {
     case "block":
     case "loop":
