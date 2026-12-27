@@ -4,8 +4,10 @@ import { WasmEncoder } from "../src/emit/encoder.js";
 import { type EmitValidationCtx, setValidationCtx } from "../src/emit/index-validation.js";
 import { encodeInstr } from "../src/emit/instr-encoding.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
+import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
+import { GC_FORMS, gcInstruction } from "../src/wasm/physical/neutral-to-gc.js";
 
-function bytesOf(instr: Instr): number[] {
+function bytesOf(instr: LoweredInstr): number[] {
   const encoder = new WasmEncoder();
   encodeInstr(instr, encoder);
   return [...encoder.finish()];
@@ -54,5 +56,33 @@ describe("#9977 operands from a table", () => {
   ])("rejects %o", (instr, message) => {
     setValidationCtx({ ...limits });
     expect(() => bytesOf(instr)).toThrow(message);
+  });
+});
+
+describe("#9986 object operations", () => {
+  const fields = { type: 5, field: 6, length: 7, to: 8, from: 9, function: 3 };
+
+  it.each([...GC_FORMS.keys()])("writes %s as its GC form", (op) => {
+    const operation = { op, ...fields } as unknown as LoweredInstr;
+    const gc = gcInstruction(operation);
+    expect(gc.op).not.toBe(op);
+    expect(bytesOf(operation)).toEqual(bytesOf(gc));
+  });
+
+  it("takes each field from its place", () => {
+    expect(bytesOf({ op: "record.get", type: 5, field: 6 })).toEqual([0xfb, 2, 5, 6]);
+    expect(bytesOf({ op: "sequence.copy", to: 8, from: 9 })).toEqual([0xfb, 17, 8, 9]);
+    expect(bytesOf({ op: "sequence.new_fixed", type: 5, length: 7 })).toEqual([0xfb, 8, 5, 7]);
+    expect(bytesOf({ op: "object.null" })).toEqual([0xd0, 0x6e]);
+    expect(bytesOf({ op: "object.as", type: 5, nullable: true })).toEqual([0xfb, 23, 5]);
+  });
+
+  it("finds the record of a field that is out of range", () => {
+    setValidationCtx({ ...limits });
+    expect(() => bytesOf({ op: "record.get", type: 0, field: 1 })).toThrow(/struct field index .* on type 0/);
+  });
+
+  it("refuses a scan that is not written out", () => {
+    expect(() => bytesOf({ op: "sequence.scan", scan: "equal", type: 5, body: [] })).toThrow(/a scan has no GC form/);
   });
 });

@@ -2,6 +2,8 @@
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
 import { walkInstructions } from "../wasm/model/instruction-walk.js";
 import type { MemoryDef } from "../wasm/model/module-records.js";
+import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
+import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import type {
   BlockType,
   FieldDef,
@@ -122,7 +124,8 @@ export function escapeWatString(s: string): string {
 }
 
 /** Emit a WAT text representation of the IR module */
-export function emitWat(mod: WasmModule, opts?: { onlyFunctions?: Set<string> }): string {
+export function emitWat(program: WasmModule<LoweredInstr>, opts?: { onlyFunctions?: Set<string> }): string {
+  const mod = gcProgram(program);
   const lines: string[] = [];
   const indent = (depth: number) => "  ".repeat(depth);
   const explicit = mod.types.some((type) => type.kind === "rec");

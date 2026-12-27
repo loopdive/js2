@@ -254,7 +254,7 @@ function valTypeName(type: ValType): string {
 }
 
 function importSignature(
-  mod: WasmModule,
+  mod: WasmModule<unknown>,
   importIndex: number,
 ): Pick<CapabilityImportRequirement, "params" | "results"> {
   const desc = mod.imports[importIndex]?.desc;
@@ -454,7 +454,7 @@ const EMBEDDER_SERVICES: ReadonlySet<string> = new Set(
 
 /** Build the explicit platform-capability requirement set for one module. */
 export function buildCapabilityRequirements(
-  mod: WasmModule,
+  mod: WasmModule<unknown>,
   inventory: readonly HostImportInventoryEntry[],
   environment?: CompileEnvironment,
 ): PlatformCapabilityRequirement[] {

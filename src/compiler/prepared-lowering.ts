@@ -8,7 +8,7 @@ import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
 import { askedPosition } from "../runtime/platform/host-functions.js";
-import { connectSharedBytes } from "../runtime/platform/shared-bytes/connect-program.js";
+import { connectSharedBytes, usesSharedBytes } from "../runtime/platform/shared-bytes/connect-program.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
@@ -24,8 +24,9 @@ import { buildLimits } from "../shared/contracts/build-preference.js";
 import type { LibraryModule } from "../shared/contracts/library-link.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
+import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
-import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
+import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
@@ -35,7 +36,7 @@ import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
 
 /** The hashes of the bodies a profile names, by function index. */
-function profiledBodies(profile: ColdRegionProfile, raw: WasmModule): Map<number, string> {
+function profiledBodies(profile: ColdRegionProfile, raw: WasmModule<LoweredInstr>): Map<number, string> {
   const names = new Set(profile.functions.map(({ name }) => name));
   const hashes = new Map<number, string>();
   let index = 0;
@@ -66,7 +67,7 @@ function optimizeProgram(
   program: NeutralProgram,
   backend: CompileTargetProfile["backend"],
   options: PreparedProfileOptions,
-  finish: (passed: NeutralProgram) => WasmModule,
+  finish: (passed: NeutralProgram) => WasmModule<LoweredInstr>,
 ): NeutralProgram {
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
   let passed = finalizeInternalGcProgram(
@@ -89,7 +90,7 @@ function optimizeProgram(
 
 /** `started`: whether the program's top-level code ran to its end just now, so that the module begins behind it. */
 export interface LoweredPreparedProgram {
-  readonly module: WasmModule;
+  readonly module: WasmModule<LoweredInstr>;
   readonly started: boolean;
   /** Of a program on a library: the whole module, which `module` alone is not, or the program and the library beside it. */
   readonly emitOnLibrary?: () => { readonly binary: Uint8Array; readonly libraryModule?: LibraryModule };
@@ -112,12 +113,12 @@ export function lowerPreparedProgram(
   if (separate && (command || library || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
   const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
-  const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule => {
+  const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule<LoweredInstr> => {
     if (backend === "linear")
       return withTextMemory(
         lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start, nestedCalls }),
       );
-    const complete = gcProgram(neutral);
+    const complete = encodableProgram(neutral);
     const lowered = start ? evaluateStartup(complete, start) : complete;
     // Another module that is joined with this one has data of its own, or none.
     return library || separate ? lowered : withStoredTexts(lowered, lowered !== complete);
@@ -125,20 +126,21 @@ export function lowerPreparedProgram(
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
-  const finish = (passed: NeutralProgram, start?: StartModule): WasmModule =>
+  const finish = (passed: NeutralProgram, start?: StartModule): WasmModule<LoweredInstr> =>
     optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
     const module = finish(finalizeWithoutPasses(program));
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
     if (backend === "linear") return { module, started: false };
+    const lowered = gcProgram(module);
     const asksHost = options.hostServices === true;
     if (options.libraryLink === "dynamic") {
       // The library serves programs that reach other functions, too.
-      const beside = putOnLibrary(module, { ...library, onlyReached: false }, asksHost);
+      const beside = putOnLibrary(lowered, { ...library, onlyReached: false }, asksHost);
       return { module: beside.module, started: false, emitOnLibrary: () => emitBesideLibrary(beside) };
     }
-    const placed = putOnLibrary(module, library, asksHost);
+    const placed = putOnLibrary(lowered, library, asksHost);
     return { module: placed.module, started: false, emitOnLibrary: () => ({ binary: emitOnLibrary(placed) }) };
   }
   // What a caller asked to be told about property reads comes from those passes too.
@@ -148,14 +150,22 @@ export function lowerPreparedProgram(
   // What a command does on starting is for its host to see, so it does not start now.
   if (command)
     return {
-      module: connectSharedBytes(toWasiCommand(finish(passed), { hidesTime, isThread: options.isThread === true })),
+      module: connectSharedBytes(
+        toWasiCommand(gcProgram(finish(passed)), { hidesTime, isThread: options.isThread === true }),
+      ),
       started: false,
     };
   const services = options.hostServices;
-  const module = finish(passed, services ? (program) => startModule(trappingOnServices(program)) : startModule);
+  const module = finish(
+    passed,
+    services ? (program) => startModule(trappingOnServices(gcProgram(program))) : startModule,
+  );
   // What is left of a start that ran makes its objects, in a function of the backend's own.
   const started = optimizes && passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
-  const finished = connectSharedBytes(services ? withHostServices(module, hidesTime) : module);
+  if (!services && !separate && !usesSharedBytes(module)) return { module, started };
+  // All three renumber functions, and read the numbers from GC instructions.
+  const lowered = gcProgram(module);
+  const finished = connectSharedBytes(services ? withHostServices(lowered, hidesTime) : lowered);
   if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
   return { module: finished, started };
 }
