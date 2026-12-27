@@ -26,7 +26,7 @@ import { referencesTo } from "../../shared/callee-name-index.js";
 import { ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
-import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
+import { isEqualityOperator, isNumberCompoundAssignOperator, isUpdate } from "../analysis/operand-admissibility.js";
 import { staticIntegerConstant, staticIntegerRange } from "../analysis/static-numeric-range.js";
 import {
   type ArrayCopy,
@@ -47,7 +47,6 @@ import { enclosingFunction } from "../functions/function-declaration-values.js";
 import type { TypedArrayFlow, TypedArrayGroup, TypedArrayPlace } from "../functions/typed-array-flow.js";
 import type { ModuleNumberBuffers } from "./module-number-buffers.js";
 import type { MissingNumbers } from "./missing-numbers.js";
-import { isUpdate } from "./number-consumers.js";
 import {
   allocationIn,
   isTable,
