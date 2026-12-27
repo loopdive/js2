@@ -3,6 +3,7 @@
  * Labels of a sloppy Script's functions (Annex B.3.1): `a: b: function f() {}`. Such a function is one of the Script's
  * top-level functions (§8.2.10), and no code can jump to its labels, so it is the same Script without them.
  */
+import { blankText } from "../shared/blank-text.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
 import { TRIVIA } from "./for-head-parser-compat.js";
@@ -18,12 +19,10 @@ export function maskFunctionLabels(source: string): string {
   for (const statement of file.statements) {
     const start = statement.getStart();
     const end = labelledFunctionStart(statement);
-    if (end !== undefined) masked = masked.slice(0, start) + blank(source.slice(start, end)) + masked.slice(end);
+    if (end !== undefined) masked = masked.slice(0, start) + blankText(source.slice(start, end)) + masked.slice(end);
   }
   return masked;
 }
-
-const blank = (text: string): string => text.replace(/[^\r\n\u2028\u2029]/g, " ");
 
 /** Where the function that `statement` labels starts; undefined where it labels none or is an early error. */
 function labelledFunctionStart(statement: ts.Statement): number | undefined {

@@ -203,6 +203,9 @@ class CjsLoaderGraph {
 
   private linkImports(filePath: string, { source, imports, loads, requires }: LoadedFile): void {
     for (const specifier of importedSpecifiers(source)) {
+      // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
+      // A web project resolves its packages and browser replacements first.
+      if (!this.resolver.browserFiles && shippedModule(specifier, this.hasSystem) !== undefined) continue;
       const target = this.resolve(specifier, filePath, (from) =>
         requires.has(specifier)
           ? this.resolver.resolveRequireInModule(from, filePath)

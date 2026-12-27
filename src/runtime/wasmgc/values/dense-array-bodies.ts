@@ -590,10 +590,36 @@ export interface FirstProperty {
   readonly value: readonly NeutralInstr[];
 }
 
+/** Either an array length in an f64 local, or a fresh, fully initialized sequence of dense length in a local. */
+type InitialElements = { readonly length: number } | { readonly filled: number };
+
+/** Push the storage and its occupied size. Only a sequence supplied in full starts without holes. */
+function initialArrayElements(d: DenseArrayTypes, initial: InitialElements): NeutralInstr[] {
+  if ("filled" in initial) return [get(initial.filled), get(initial.filled), { op: "sequence.length" }];
+  const { length } = initial;
+  return [
+    get(length),
+    f64Const(LARGEST_DENSE_LENGTH),
+    { op: "f64.le" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: nullable(d.elementsTypeIdx) },
+      then: [
+        get(length),
+        f64Const(LARGEST_FIRST_SEQUENCE),
+        { op: "f64.min" },
+        { op: "i32.trunc_f64_u" },
+        { op: "sequence.new_default", type: d.elementsTypeIdx },
+      ],
+      else: [{ op: "object.null", type: d.elementsTypeIdx }],
+    },
+    i32Const(0), // size
+  ];
+}
+
 /**
- * A new array of the realm on the [[Prototype]] whose externref `prototype` pushes, with the f64 `length`, an array
- * length, in a local. Its `length` is writable, not enumerable and not configurable. `properties`, at most four, come
- * after it: the table grows before a sixth entry.
+ * A new array of the realm on the [[Prototype]] whose externref `prototype` pushes. Its `length` is writable,
+ * not enumerable and not configurable. `properties`, at most four, come after it: the table grows before a sixth entry.
  */
 export function newArray(
   d: DenseArrayTypes & { readonly objectTypeIdx: TypeHandle; readonly mapTypeIdx: TypeHandle },
@@ -601,15 +627,18 @@ export function newArray(
     readonly prototype: readonly NeutralInstr[];
     readonly lengthKey: readonly NeutralInstr[];
     readonly boxNumber: FuncHandle;
-    readonly length: number;
     readonly entry: number;
-  },
+  } & InitialElements,
   properties: readonly FirstProperty[] = [],
 ): NeutralInstr[] {
-  const { length, entry } = operands;
+  const { entry } = operands;
+  const length: NeutralInstr[] =
+    "filled" in operands
+      ? [get(operands.filled), { op: "sequence.length" }, { op: "f64.convert_i32_u" }]
+      : [get(operands.length)];
   const plain = flags.writable | flags.enumerable | flags.configurable;
   return [
-    ...knownDataEntry(d.entryTypeIdx, operands.lengthKey, [get(length), call(operands.boxNumber)], flags.writable, 0),
+    ...knownDataEntry(d.entryTypeIdx, operands.lengthKey, [...length, call(operands.boxNumber)], flags.writable, 0),
     set(entry),
     ...operands.prototype,
     ...asOrdinaryObject(d.objectTypeIdx),
@@ -627,22 +656,7 @@ export function newArray(
       d.firstSlot,
       flags.arrayExotic,
     ),
-    get(length),
-    f64Const(LARGEST_DENSE_LENGTH),
-    { op: "f64.le" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: nullable(d.elementsTypeIdx) },
-      then: [
-        get(length),
-        f64Const(LARGEST_FIRST_SEQUENCE),
-        { op: "f64.min" },
-        { op: "i32.trunc_f64_u" },
-        { op: "sequence.new_default", type: d.elementsTypeIdx },
-      ],
-      else: [{ op: "object.null", type: d.elementsTypeIdx }],
-    },
-    i32Const(0), // size
+    ...initialArrayElements(d, operands),
     get(entry),
     { op: "object.non_null" },
     { op: "object.null", type: d.elementsTypeIdx }, // filling

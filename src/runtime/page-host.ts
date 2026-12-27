@@ -198,8 +198,11 @@ export class PageHost {
         return request[2] in this.receiver(request[1], request[2]);
       case "takes":
         return takesValue(this.receiver(request[1], request[2]), request[2]);
-      case "owns":
-        return Object.prototype.propertyIsEnumerable.call(this.receiver(request[1], request[2]), request[2]);
+      case "owns": {
+        const own = Object.getOwnPropertyDescriptor(this.receiver(request[1], request[2]), request[2]);
+        if (!own || "value" in own) return own?.enumerable;
+        return [own.enumerable, !!own.get, !!own.set];
+      }
       case "keys":
         return Object.keys(request[1] === WINDOW && !this.isWhole ? this.given : this.object(request[1]));
       case "class":
@@ -253,18 +256,29 @@ export class PageHost {
   }
 
   private run(request: CallRequest): PageReply {
-    const [operation, id, member] = request;
+    const [operation, id, selection] = request;
+    const member = typeof selection === "string" ? selection : selection.m;
     const receiver = this.receiver(id, member);
     const key = keyOf(member);
     const args: unknown[] = [];
     for (let i = 3; i < request.length; i++) args.push(this.fromProgram(request[i]!));
     if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
     if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
-    if (typeof receiver[key] !== "function") {
+    let method;
+    if (typeof selection === "string") method = receiver[key];
+    else {
+      const holder = this.objects[selection.o];
+      if (!isClassPrototype(holder) || !Object.prototype.isPrototypeOf.call(holder, receiver))
+        throw new TypeError("Illegal invocation");
+      method = Object.getOwnPropertyDescriptor(holder, key)?.value;
+    }
+    if (typeof method !== "function") {
       const owner = receiver === this.given ? "what the program has of its window" : "the page's object";
       throw new TypeError(`${member} is not a function of ${owner}`);
     }
-    const value = this.toProgram(operation === "new" ? Reflect.construct(receiver[key], args) : receiver[key](...args));
+    const value = this.toProgram(
+      operation === "new" ? Reflect.construct(method, args) : Reflect.apply(method, receiver, args),
+    );
     const written = args.map((arg) => (isHolder(arg) ? bytesAfter(arg) : null));
     return { value, written: written.some((bytes) => bytes !== null) ? written : undefined };
   }
