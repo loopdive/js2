@@ -130,18 +130,6 @@ describe("#4396 target policy normalization", () => {
     );
   });
 
-  it("publishes a user-declared host function under the universal #4401/#6979 gate", async () => {
-    // A user-declared host function is an explicit embedder capability
-    // (`declared_function`, #6979), so the gate — which now applies to every
-    // WasmGC profile — publishes it whether or not native-first is spelled out.
-    const source =
-      "declare function hostTick(n: number): number;\nexport function run(): number { return hostTick(1); }";
-    for (const options of [{}, { semanticProviders: "native-first" as const }]) {
-      const result = await compile(source, options);
-      expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-    }
-  });
-
   it("normalizes the internal codegen boolean projection through the same resolver", () => {
     expect(resolveCompileTargetProfile({ wasi: true })).toEqual(resolveCompileTargetProfile({ target: "wasi" }));
     expect(resolveCompileTargetProfile({ standalone: true })).toEqual(

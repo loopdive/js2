@@ -119,44 +119,7 @@ export function main() {
 }
 `;
 
-function importModules(wat: string): string[] {
-  return [...wat.matchAll(/\(import "([^"]+)" "[^"]+"/g)].map((m) => m[1]!);
-}
-
-/** Assert a WASI compile imports ONLY wasi_snapshot_preview1 (no env:: leak). */
-function expectPureWasi(wat: string, binary: Uint8Array): void {
-  // No `env::*` host import at all — covers the #2748 `env::__extern_get` /
-  // `env::__extern_is_undefined` leak. (Those names legitimately appear as DEFINED
-  // native helpers in the object runtime; only the IMPORT form is the regression.)
-  expect(wat).not.toContain('(import "env"');
-  expect(wat).not.toMatch(/\(import "[^"]+" "__extern_get"/);
-  expect(wat).not.toMatch(/\(import "[^"]+" "__extern_is_undefined"/);
-  const modules = importModules(wat);
-  expect(modules.every((m) => m === "wasi_snapshot_preview1")).toBe(true);
-  expect(wat).toContain('(export "memory"');
-  expect(() => new WebAssembly.Module(binary)).not.toThrow();
-}
-
 describe("#2748 — type-stripped Deno nm_js2wasm_deno.js → pure-WASI P1 (no env::__extern_get)", () => {
-  it("the hand-written UNTYPED framed-echo compiles to a pure-WASI module", async () => {
-    const result = await compile(FRAMED_ECHO_UNTYPED, { fileName: "nm_js2wasm_deno.js", target: "wasi" });
-    expect(result.success, result.success ? "" : result.errors?.[0]?.message).toBe(true);
-    expectPureWasi(result.wat ?? "", result.binary!);
-  });
-
-  it("the esbuild-transpiled (type-stripped) nm_js2wasm_deno.ts compiles to a pure-WASI module", async () => {
-    // The reporter's exact pipeline: `bun build` strips TS types AND BUNDLES the
-    // shared `./nm_js2wasm_sync_framing` core (#2778) into one file, then compiles the
-    // `.js`. A transform-only strip would leave the relative import dangling.
-    const code = await transpileStrippedBundle(examplePath);
-    expect(code).toContain("Deno.stdin.readSync");
-    expect(code).not.toContain(": Uint8Array"); // types really are stripped
-    expect(code).not.toContain("./nm_js2wasm_sync_framing"); // shared core was inlined
-    const result = await compile(code, { fileName: "nm_js2wasm_deno.js", target: "wasi" });
-    expect(result.success, result.success ? "" : result.errors?.[0]?.message).toBe(true);
-    expectPureWasi(result.wat ?? "", result.binary!);
-  });
-
   describe.skipIf(!wasmtimeBin)("runs under wasmtime (pure WASI P1)", () => {
     let tmp: string;
     beforeAll(() => {

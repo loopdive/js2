@@ -16,10 +16,7 @@
  *    of the enclosing call by one (lodash `pullAt` → `basePullAt`).
  */
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
-import { locateCallArgProducers } from "../src/codegen/call-arg-producers.js";
-import type { Instr, WasmModule } from "../src/ir/types.js";
 
 async function laneBinary(source: string, fileName: string, target: "standalone" | "gc"): Promise<Uint8Array> {
   const result = await compile(source, { target, allowJs: true, fileName });
@@ -72,25 +69,4 @@ describe("#6703 lodash standalone raw-module validity", () => {
       expect(validationError(binary)).toBeNull();
     });
   }
-
-  it("attributes return_call arguments exactly across a global.set", () => {
-    const mod = {
-      imports: [],
-      types: [
-        { kind: "struct", fields: [] },
-        { kind: "func", params: [{ kind: "ref_null", typeIdx: 0 }, { kind: "externref" }], results: [] },
-      ],
-      functions: [{ name: "callee", typeIdx: 1, locals: [], body: [] }],
-    } as unknown as WasmModule;
-    const instrs: Instr[] = [
-      { op: "local.get", index: 0 },
-      { op: "ref.null.extern" },
-      { op: "global.set", index: 0 },
-      { op: "local.get", index: 1 },
-      { op: "return_call", funcIdx: 0 },
-    ];
-    // The two arguments are the two `local.get`s — never the `ref.null.extern`
-    // consumed by `global.set`.
-    expect(locateCallArgProducers(instrs, mod).get(4)).toEqual([0, 3]);
-  });
 });

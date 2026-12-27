@@ -74,6 +74,7 @@ import { runHarness as runWebpackUpstreamSuite } from "../tests/dogfood/webpack-
 import { runHarness as runJestUpstreamSuite } from "../tests/dogfood/jest-upstream-suite.mjs";
 import { runHarness as runTailwindcssUpstreamSuite } from "../tests/dogfood/tailwindcss-upstream-suite.mjs";
 import { runHarness as runTypescriptUpstreamSuite } from "../tests/dogfood/typescript-upstream-suite.mjs";
+import { packagePerfLimits } from "./lib/npm-compat-limits.mjs";
 import { NPM_COMPAT_ALL_PACKAGE_NAMES, NPM_COMPAT_CATALOG } from "../tests/dogfood/npm-compat-catalog.mjs";
 import { runNpmCompatCatalogHarness } from "../tests/dogfood/npm-compat-catalog-harness.mjs";
 import { NPM_COMPAT_UPSTREAM_SOURCES } from "../tests/dogfood/npm-compat-upstream-sources.mjs";
@@ -813,12 +814,6 @@ function packagePerfFailure(spec, diagnostic) {
 }
 
 const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-report.mjs");
-/**
- * Wall-clock budget of one generic package lane's child: its Prepared compile, wasm-opt and measurement. The child's
- * fixed cost (tsx start, resolve, a refusing Prepared compile) measured at most 33 s (#8054); raise it per package from
- * a measured child time once a graph compiles and overruns.
- */
-const PERF_LANE_BUDGET_MS = 120_000;
 
 /**
  * (#6661, #6660, #6851) Measure one package's lane (`standalone-static` or
@@ -829,10 +824,11 @@ const PERF_LANE_BUDGET_MS = 120_000;
  * record verbatim, or a failed lane naming the budget overrun / heap
  * exhaustion / child failure.
  */
-function perfLaneInChild(name, lane, budgetMs) {
+function perfLaneInChild(name, lane) {
+  const { timeoutMs: budgetMs, nodeArgs } = packagePerfLimits(name);
   const { key, inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
   const partial = join(ROOT, ".tmp", "npm-compat-lane", `${name}-${lane}-${process.pid}.json`);
-  const args = ["--import", "tsx", NPM_COMPAT_REPORT_SCRIPT, "--only", name, "--no-write", "--perf-only"];
+  const args = [...nodeArgs, "--import", "tsx", NPM_COMPAT_REPORT_SCRIPT, "--only", name, "--no-write", "--perf-only"];
   args.push("--lane", lane, "--partial-output", partial, "--lane-budget-ms", String(budgetMs));
   if (preserveDebugNames) args.push("--preserve-debug-names");
   const started = performance.now();
@@ -918,7 +914,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     bounded: !perfOnly,
     selected: SELECTED_PERF_LANES,
     inProcess: measureLane,
-    inChild: (lane) => perfLaneInChild(name, lane, PERF_LANE_BUDGET_MS),
+    inChild: (lane) => perfLaneInChild(name, lane),
   });
   return packagePerfRecord(spec.sampleOp, lanes);
 }
@@ -1938,14 +1934,18 @@ if (!reuseStandaloneBinaryPath) assertMeasuredOptimizationReceipts(packages);
 // skipped placements remain visible in the package JSON/cards and are never
 // converted to misleading zero-duration bars.
 const perfRows = npmPerfRows(packages);
-const perfHistory = mergeNpmPerfHistory(
-  readHistoryArtifact(),
-  [
-    ...committedHistoryPoints(),
-    npmPerfHistoryPoint(packages, summary.generatedAt, currentRevision(), summary.performanceMethodology),
-  ],
-  { preserveDistinctMeasurements: true },
-);
+// Only the coordinator or a full report consumes the chart. A worker that already
+// wrote its partial can time out reading past revisions from a shallow checkout.
+const perfHistory = partialOutputPath
+  ? undefined
+  : mergeNpmPerfHistory(
+      readHistoryArtifact(),
+      [
+        ...committedHistoryPoints(),
+        npmPerfHistoryPoint(packages, summary.generatedAt, currentRevision(), summary.performanceMethodology),
+      ],
+      { preserveDistinctMeasurements: true },
+    );
 
 if (writeArtifacts) {
   mkdirSync(dirname(RESULTS_PATH), { recursive: true });

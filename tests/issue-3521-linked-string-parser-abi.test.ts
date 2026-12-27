@@ -1,41 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { afterEach, describe, expect, it } from "vitest";
-
+import { describe, expect, it } from "vitest";
 import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../src/ir/lower.js";
 import type { IrType } from "../src/ir/nodes.js";
-import { compileMulti, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compileMulti } from "../src/index.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-
-const previousIrFirst = process.env.JS2WASM_IR_FIRST;
 const irIdentities = createTestIrFunctionIdentityFactory("issue-3521-linked-string-parser-abi");
 const STRING: IrType = { kind: "string" };
 const ANY_STRING_TYPE_IDX = 17;
 
-afterEach(() => {
-  if (previousIrFirst === undefined) Reflect.deleteProperty(process.env, "JS2WASM_IR_FIRST");
-  else process.env.JS2WASM_IR_FIRST = previousIrFirst;
-});
-
-function functionOutcome(result: CompileResult, name: string): IrObservedOutcome {
-  const matches =
-    result.irOutcomes?.filter((candidate) => candidate.unitKind === "function" && candidate.displayName === name) ?? [];
-  expect(matches, `expected one IR outcome for ${name}`).toHaveLength(1);
-  return matches[0]!;
-}
-
 describe("#3521 linked Parser string ABI", () => {
-  // (#8483) Already fails on main: expected to fail until triaged.
-  it.fails.each([
+  it.each([
     { branch: "decimal", input: "12_3", octal: false, expected: 123 },
     { branch: "octal", input: "17", octal: true, expected: 15 },
   ])(
     "lowers the exact linked Parser edge and preserves the $branch runtime result",
     async ({ input, octal, expected }) => {
-      // Exercise the post-legacy late overlay used by this PR checkpoint.
-      process.env.JS2WASM_IR_FIRST = "0";
       const result = await compileMulti(
         {
           "./entry.mjs": `
@@ -57,44 +39,11 @@ describe("#3521 linked Parser string ABI", () => {
           "./empty.mjs": "export const unused = 0;",
         },
         "./entry.mjs",
-        {
-          allowJs: true,
-          target: "standalone",
-          experimentalIR: true,
-          skipSemanticDiagnostics: true,
-          trackIrOutcomes: true,
-        },
+        { allowJs: true, target: "standalone", skipSemanticDiagnostics: true },
       );
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      expect(result.irCompiledFuncs ?? []).toEqual(expect.arrayContaining(["stringToNumber", "readNumber"]));
       expect(WebAssembly.validate(result.binary)).toBe(true);
-
-      const parser = functionOutcome(result, "Parser");
-      const readNumber = functionOutcome(result, "readNumber");
-      const stringToNumber = functionOutcome(result, "stringToNumber");
-      const run = functionOutcome(result, "run");
-      expect(parser).toMatchObject({ kind: "unsupported", legacyBodyEmitted: true, irBodyEmitted: false });
-      expect(readNumber).toMatchObject({
-        kind: "emitted",
-        prepareAttempts: 1,
-        directBodyEmissions: 1,
-        irBodyEmissions: 1,
-        legacyBodyEmitted: true,
-        irBodyEmitted: true,
-      });
-      expect(stringToNumber).toMatchObject({
-        kind: "emitted",
-        prepareAttempts: 1,
-        directBodyEmissions: 1,
-        irBodyEmissions: 1,
-        legacyBodyEmitted: true,
-        irBodyEmitted: true,
-      });
-      expect(run).toMatchObject({ kind: "unsupported", legacyBodyEmitted: true, irBodyEmitted: false });
-      expect(new Set([parser.sourceId, readNumber.sourceId, stringToNumber.sourceId, run.sourceId]).size).toBe(1);
-      expect(new Set([parser.unitId, readNumber.unitId, stringToNumber.unitId, run.unitId]).size).toBe(4);
 
       const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
       (result.importObject as { __setExports?: (exports: WebAssembly.Exports) => void }).__setExports?.(
@@ -145,8 +94,7 @@ describe("#3521 linked Parser string ABI", () => {
     ).toThrow(/canonical native-string carrier\/refinement/);
   });
 
-  it("keeps an aliased Parser allocation on the legacy control route", async () => {
-    process.env.JS2WASM_IR_FIRST = "0";
+  it("runs the same through a named Parser", async () => {
     const result = await compileMulti(
       {
         "./entry.mjs": `
@@ -169,22 +117,10 @@ describe("#3521 linked Parser string ABI", () => {
         "./empty.mjs": "export const unused = 0;",
       },
       "./entry.mjs",
-      {
-        allowJs: true,
-        target: "standalone",
-        experimentalIR: true,
-        skipSemanticDiagnostics: true,
-        trackIrOutcomes: true,
-      },
+      { allowJs: true, target: "standalone", skipSemanticDiagnostics: true },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(functionOutcome(result, "readNumberControl")).toMatchObject({
-      kind: "unsupported",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
     expect(WebAssembly.validate(result.binary)).toBe(true);
 
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);

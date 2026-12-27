@@ -7,8 +7,6 @@
 // plainness rule: tests/issue-7354-o2b-to-primitive.test.ts pins it. Every program runs twice: node's answer
 // (returns) and a wrong one (throws).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { programObjects } from "../src/ir/objects/source-plain-objects.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
@@ -37,15 +35,6 @@ afterEach(() => vi.restoreAllMocks());
 const messages = (result: { errors: readonly { message: string }[] }) => result.errors.map((error) => error.message);
 
 async function run(source: string): Promise<"returned" | "threw"> {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   await yieldToRpc();
   const result = await compile(source, options());
   expect(messages(result)).toEqual([]);

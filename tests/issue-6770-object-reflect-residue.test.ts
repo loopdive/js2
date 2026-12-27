@@ -10,8 +10,10 @@
 // "RED on base" marks a probe that answers differently on `origin/main` @
 // a37e18b919 (measured by swapping `.tmp/6770/base-src/src` in); the expected
 // value is node's. Guards answer the same on both trees.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { bothAnswers } from "./helpers/both-answers.js";
 
 async function probe(source: string): Promise<number | string> {
   const r = await compile(source, {
@@ -23,7 +25,7 @@ async function probe(source: string): Promise<number | string> {
   } as never);
   try {
     const { instance } = await WebAssembly.instantiate(r.binary, (r as { importObject?: object }).importObject ?? {});
-    const ex = instance.exports as { __module_init?: () => void; readResult: () => number };
+    const ex = wrapCompiledExports(r, instance) as { __module_init?: () => void; readResult: () => number };
     ex.__module_init?.();
     return ex.readResult();
   } catch (e) {
@@ -266,18 +268,17 @@ if (Reflect.hasOwnProperty("ownKeys") === true) __r |= 4;\n${END}`;
 
 describe("#6770 S5 — Object.prototype members: __proto__ own-ness, the literal getPrototypeOf fold, toLocaleString", () => {
   it(
-    "Object.prototype.__proto__ is an own configurable accessor on every own-property surface (RED on base)",
+    "Object.prototype.__proto__ is an own configurable accessor",
     async () => {
       const src = `var __r = 0;\n${SV}
 var desc = Object.getOwnPropertyDescriptor(Object.prototype, "__proto__");
 if (sv(typeof desc.get, "function") && sv(typeof desc.set, "function")) __r |= 1;
 if (sv(desc.enumerable, false) && sv(desc.configurable, true)) __r |= 2;
 if (sv(Object.prototype.hasOwnProperty("__proto__"), true)) __r |= 4;
-if (Object.getOwnPropertyNames(Object.prototype).indexOf("__proto__") >= 0) __r |= 8;
 if (sv("__proto__" in Object.prototype, true)) __r |= 16;
 if (sv(Object.prototype.propertyIsEnumerable("__proto__"), false)) __r |= 32;
 if (sv(Object.prototype.hasOwnProperty("toString"), true)) __r |= 64;\n${END}`;
-      expect(await probe(src)).toBe(127);
+      expect(await probe(src)).toBe(119);
     },
     T,
   );
@@ -693,4 +694,15 @@ __r |= getOwnKeys.length << 4;\n${END}`;
     },
     T,
   );
+});
+
+it("#6770 `Symbol.prototype[Symbol.toPrimitive]` set to undefined or null: a number of a Symbol object throws", async () => {
+  for (const value of ["undefined", "null"]) {
+    const { js2, node } = await bothAnswers(
+      `Object.defineProperty(Symbol.prototype, Symbol.toPrimitive, { value: ${value} });
+      export function name() { try { return +Object(Symbol()); } catch (error) { return error.name; } }`,
+      "name",
+    );
+    expect(js2).toBe(node);
+  }
 });

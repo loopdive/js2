@@ -38,12 +38,12 @@ describe("#1817 — >>> produces an unsigned result", () => {
 
   it("fast mode: runtime (-1 >>> 0) === 4294967295", async () => {
     const src = `export function shr(a: number, b: number): number { return a >>> b; } export function test(): number { return shr(-1, 0); }`;
-    expect(await run(src, { fast: true })).toBe(4294967295);
+    expect(await run(src)).toBe(4294967295);
   });
 
   it("fast-mode chain a >>> b >>> c stays unsigned", async () => {
     const src = `export function shr2(a: number, b: number, c: number): number { return a >>> b >>> c; } export function test(): number { return shr2(-1, 0, 0); }`;
-    expect(await run(src, { fast: true })).toBe(4294967295);
+    expect(await run(src)).toBe(4294967295);
   });
 
   it("native i32 annotation: (-1 >>> 0) === 4294967295", async () => {

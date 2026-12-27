@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { runTest262File } from "./test262-runner.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const TEST262_ROOT = "test262/test";
 const ROW_TIMEOUT = 180_000;
@@ -476,7 +477,7 @@ describe("#3371 r4 — node-parity probes, zero host imports", () => {
       ).toBe(true);
       if (!result.success) return;
       expect(result.imports, "standalone Reflect.construct probes must emit zero host imports").toEqual([]);
-      const { instance } = await WebAssembly.instantiate(result.binary, {});
+      const { instance } = await instantiateOnWasi(result.binary);
       expect((instance.exports as { test: () => number }).test()).toBe(0);
     },
     ROW_TIMEOUT,

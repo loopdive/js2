@@ -17,13 +17,11 @@ const OPTS = {
   target: "standalone",
   allowJs: true,
   skipSemanticDiagnostics: true,
-  deferTopLevelInit: true,
-  hostBridge: "always",
   fileName: "test.ts",
 } as const;
 
 async function runStandalone(body: string): Promise<number> {
-  const result: any = await compile(`export function test(): any { ${body} }`, OPTS as any);
+  const result: any = await compile(`export function test(): number { ${body} }`, OPTS as any);
   expect(result.success).toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
   return (instance.exports as any).test();
