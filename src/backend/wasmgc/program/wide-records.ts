@@ -9,6 +9,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { Packed } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation.js";
@@ -62,7 +63,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
 ): {
   readonly module: M;
   readonly fast: Block;
-  readonly placeKeys?: (complete: M) => M;
+  readonly placeKeys?: (complete: Packed<M>) => Packed<M>;
 } {
   const old = { module: mod, fast };
   const source = slots.records;

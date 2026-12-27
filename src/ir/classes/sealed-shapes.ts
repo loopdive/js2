@@ -184,25 +184,21 @@ interface Target {
   shape(): StructShape;
 }
 
-type UnitOf = (maker: SealedConstructor) => IrUnitId;
+/** The class of the header, which derives from the unit `parentId`. */
+export const headerShape = (parentId: IrUnitId): IrClassShape =>
+  shapeOf(createDerivedIrClassId({ parentId, role: "sealed-header", ordinal: 0 }), "SealedInstance", [HEADER]);
 
-/** The class of the header, which belongs to the first constructor. */
-export function headerShape([first]: readonly SealedConstructor[], unitOf: UnitOf): IrClassShape {
-  const id = createDerivedIrClassId({ parentId: unitOf(first!), role: "sealed-header", ordinal: 0 });
-  return shapeOf(id, "SealedInstance", [HEADER]);
-}
-
-/** The shapes of the sealed constructors, of which there is at least one. */
+/** The shapes of the sealed constructors and arrays. Classes that belong to no constructor derive from the unit `parentId`. */
 export function sealedShapes(
   facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
-  unitOf: UnitOf,
+  unitOf: (maker: SealedConstructor) => IrUnitId,
+  parentId: IrUnitId,
 ): SealedShapes {
   const {
     constructors,
     arrays: { exist },
   } = facts;
-  const parentId = unitOf(constructors[0]!);
-  const header = headerShape(constructors, unitOf);
+  const header = headerShape(parentId);
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
   const growingArrays = {
     number: growingArrayShape(arrayId(0), ELEMENT_TYPES.number, header),

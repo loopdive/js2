@@ -90,10 +90,6 @@ const isElsewhere = (callee: Known): boolean => callee.open !== undefined || cal
 const hasOwnIterator = (list: AbstractObject, found: Known): boolean =>
   ownObjects(found).length > 0 || ownObjects(list.added(SYMBOL)).length > 0;
 
-/** Whether the file has given `list` a step of its own: a generator is its own iterator, which then runs that one. */
-const hasOwnStep = (list: AbstractObject): boolean =>
-  ["next", "return"].some((step) => ownObjects(list.added(step)).length > 0);
-
 export class ProgramFlow implements Machine {
   readonly growth = new Growth();
   readonly builtIns: BuiltIns;
@@ -418,7 +414,7 @@ export class ProgramFlow implements Machine {
         const method = this.read(iterable, SYMBOL, at);
         const known = objectsOf(method);
         const isOwn = hasOwnIterator(type, method);
-        if (type.isIterable && !isOwn && !hasOwnStep(type) && !delegate) continue;
+        if (type.isIterable && !isOwn && !this.#hasStepOfFile(type) && !delegate) continue;
         // Next to the method that iterates a built-in, the open part stands for other symbols.
         const isBuiltIn = known.length > 0 && !isOwn;
         const iterator = this.call(isBuiltIn ? only(...known) : method, iterable, { listed: [] }, at);
@@ -437,11 +433,18 @@ export class ProgramFlow implements Machine {
     return join(...values);
   }
 
+  /** Whether `list`, which can be its own iterator, runs another step than the one that it was made with. */
+  #hasStepOfFile(list: AbstractObject): boolean {
+    return ["next", "return"].some((step) =>
+      ownObjects(list.added(step)).some((fn) => fn !== this.madeWith(list, step)),
+    );
+  }
+
   /** Whether what `iterate` gives for these lists are their elements in turn, as no code of the file iterates them. */
   givesElements(lists: Known, at: ts.Node): boolean {
     return objectsOf(lists).every((list) => {
       const method = this.read(only(list), SYMBOL, at);
-      if (!list.isIterable || hasOwnIterator(list, method) || hasOwnStep(list)) return false;
+      if (!list.isIterable || hasOwnIterator(list, method) || this.#hasStepOfFile(list)) return false;
       const iterators = objectsOf(this.call(only(...objectsOf(method)), only(list), { listed: [] }, at));
       // The analysis gives each iterator a `next` of its own; the file would replace the one above.
       return iterators.every(({ prototypes }) =>

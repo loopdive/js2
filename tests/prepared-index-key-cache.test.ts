@@ -4,12 +4,13 @@ import * as emitter from "../src/emit/binary.js";
 import { KEPT_INDEX_TEXT_COUNT } from "../src/runtime/wasmgc/values/string-index-key-body.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 it("answers the same string for a small index every time", async () => {
   const spy = vi.spyOn(emitter, "emitBinary");
   const result = await compileAfterRpc("var out = [1].hasOwnProperty(0);", runnerOptions());
   expect(result.errors).toEqual([]);
-  const mod = structuredClone(spy.mock.calls.at(-1)![0]);
+  const mod = structuredClone(lastEmitted(spy)!);
   spy.mockRestore();
   const index = mod.functions.findIndex(({ name }) => name.endsWith(":array-index-key"));
   mod.exports.push({ name: "key", desc: { kind: "func", index } });

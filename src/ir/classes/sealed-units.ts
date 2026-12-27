@@ -11,11 +11,11 @@ import { headerShape } from "./sealed-shapes.js";
 
 export type SealedIdentity = Pick<
   IrPlanningIdentityContext,
-  "unitIdByDeclaration" | "classInitializersByDeclaration" | "moduleInitUnitIdBySourceFile"
+  "unitIdByDeclaration" | "classInitializersByDeclaration" | "moduleInitUnitIdBySourceFile" | "inventory"
 >;
 
-export /** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
-const unitOfCode = (
+/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
+export const unitOfCode = (
   code: ts.Node,
   { unitIdByDeclaration, classInitializersByDeclaration }: SealedIdentity,
 ): IrUnitId =>
@@ -31,8 +31,11 @@ export const unitOfMaker =
     return unit ? unitOfCode(unit, identity) : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
   };
 
+/** The unit that the classes derive from which belong to no constructor. */
+export const unitOfShared = ({ inventory }: Pick<SealedIdentity, "inventory">): IrUnitId => inventory.allUnits[0]!.id;
+
 /** (#10199) `LegalizationProgram.convertedStructs`: the header that `sealedShapes` gives every struct. */
 export const convertedStructs = (
-  { constructors, convertsStructs }: Pick<SealedFacts, "constructors" | "convertsStructs">,
+  { convertsStructs }: Pick<SealedFacts, "convertsStructs">,
   identity: SealedIdentity,
-): IrClassShape | undefined => (convertsStructs ? headerShape(constructors, unitOfMaker(identity)) : undefined);
+): IrClassShape | undefined => (convertsStructs ? headerShape(unitOfShared(identity)) : undefined);

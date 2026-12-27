@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle } from "../model/instructions.js";
 import type { TypeDef } from "../model/module-records.js";
-import type { NeutralInstr } from "../model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { numericSignature } from "./numeric-signatures.js";
+import type { PackedStorage } from "./packed-code.js";
 import { indexPhysicalTypes } from "./type-layout.js";
 import { physicalFunctionIndex } from "./validate-module.js";
 
@@ -11,10 +12,10 @@ import { physicalFunctionIndex } from "./validate-module.js";
 export type StackEffect = readonly [taken: number, left: number];
 
 /** The effect of an instruction; undefined for one that is not known, or behind which nothing runs. */
-export type StackEffects = (op: NeutralInstr) => StackEffect | undefined;
+export type StackEffects = (op: LoweredInstr) => StackEffect | undefined;
 
 /** The effects in `mod`. */
-export function stackEffects(mod: PhysicalModuleStorage<NeutralInstr>): StackEffects {
+export function stackEffects(mod: PhysicalModuleStorage<NeutralInstr> | PackedStorage): StackEffects {
   const types = indexPhysicalTypes(mod.types).entries.map(({ definition }) => definition);
   const imported = mod.imports.flatMap(({ desc }) => (desc.kind === "func" ? [desc.typeIdx] : []));
   const typeOf = (index: number) => imported[index] ?? mod.functions[index - imported.length]!.typeIdx;
@@ -26,7 +27,7 @@ export function stackEffects(mod: PhysicalModuleStorage<NeutralInstr>): StackEff
  * `literal-tables.ts` relies on it.
  */
 function effectOf(
-  op: NeutralInstr,
+  op: LoweredInstr,
   types: readonly (TypeDef | undefined)[],
   typeOf: (target: FuncHandle) => number,
 ): StackEffect | undefined {

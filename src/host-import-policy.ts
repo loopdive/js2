@@ -6,7 +6,7 @@ import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
 import { JS_STRING_COPIES, JS_STRING_MODULE } from "./shared/contracts/text-copy-abi.js";
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "./shared/contracts/webgpu-kernels-abi.js";
 import type { ImportIntent } from "./index.js";
-import type { WasmModule } from "./ir/types.js";
+import type { ModuleHeader, WasmModule } from "./ir/types.js";
 
 export type HostImportPolicyClass = "platform-capability" | "value-adapter" | "instance-lifecycle" | "unknown";
 
@@ -98,7 +98,7 @@ function classifyImport(entry: WasmModule["imports"][number]): HostImportPolicy 
 }
 
 /** Build a deterministic, machine-readable policy inventory for every import. */
-export function buildHostImportInventory(mod: WasmModule<unknown>): HostImportInventoryEntry[] {
+export function buildHostImportInventory(mod: ModuleHeader): HostImportInventoryEntry[] {
   return mod.imports.map((entry) =>
     Object.freeze({
       module: entry.module,

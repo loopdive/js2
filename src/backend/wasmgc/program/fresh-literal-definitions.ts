@@ -1,26 +1,27 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Finds the definitions that fill a new object literal, also where code computes their values in between. */
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import { escaped } from "../../../wasm/model/branch-targets.js";
-import { isLocalAccess, someInstruction } from "../../../wasm/model/instruction-walk.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { escapes } from "../../../wasm/physical/packed-escapes.js";
+import type { PackedCode } from "../../../wasm/physical/packed-code.js";
 import type { StackEffect } from "../../../wasm/physical/stack-effect.js";
 
-/** What the code of a module tells the search about its instructions. */
+/** What the code of a module tells the search about its rows. */
 export interface LiteralReader {
-  readonly effect: (op: NeutralInstr) => StackEffect | undefined;
-  /** Whether an instruction is the call that defines a data property: (object, key, value, descriptor word). */
-  readonly defines: (op: NeutralInstr) => boolean;
-  /** Whether an instruction only makes a value, so that a handler around it cannot run. */
-  readonly inert: (op: NeutralInstr) => boolean;
-  /** The text of the key that an instruction reads, where the compiler knows it. */
-  readonly keyText: (key: NeutralInstr | undefined) => string | undefined;
+  readonly code: PackedCode;
+  readonly effect: (row: number) => StackEffect | undefined;
+  /** Whether a row is the call that defines a data property: (object, key, value, descriptor word). */
+  readonly defines: (row: number) => boolean;
+  /** Whether a row only makes a value, so that a handler around it cannot run. */
+  readonly inert: (row: number) => boolean;
+  /** The text of the key that a row reads, where the compiler knows it. */
+  readonly keyText: (row: number) => string | undefined;
 }
 
-/** One definition: `ops` from `from` computes what comes before its value, and from `value` to `end` the value. */
+/** One definition: the rows from `from` compute what comes before its value, and those from `value` to `end` the value. */
 export interface FreshDefinition {
   readonly text: string;
-  readonly key: NeutralInstr;
+  /** The row that pushes the key. */
+  readonly key: number;
   readonly from: number;
   /** Where the code before the definition ends: there the object and its key are pushed. */
   readonly receiver: number;
@@ -42,26 +43,27 @@ export interface FreshLiteral {
 /** Bounds the size of the code that makes one table. */
 export const MAX_DEFINITIONS = 32;
 
+/** Whether `row` is the descriptor word of an ordinary data property. */
+export const isFullDescriptor = (code: PackedCode, row: number): boolean =>
+  code.is(row, "f64.const") && code.operand(row, 0) === FULL_DATA_DESCRIPTOR;
+
 /** The definition whose object is pushed at `receiver`; no code of its value can reach the object. */
 function definitionAt(
-  ops: readonly NeutralInstr[],
+  { code, effect, defines, keyText }: LiteralReader,
   from: number,
   receiver: number,
-  usable: (op: NeutralInstr) => boolean,
-  { effect, defines, keyText }: LiteralReader,
+  end: number,
+  usable: (row: number) => boolean,
 ): FreshDefinition | undefined {
-  const key = ops[receiver + 1];
-  const text = keyText(key);
-  if (!key || text === undefined) return undefined;
+  const key = receiver + 1;
+  const text = key < end ? keyText(key) : undefined;
+  if (text === undefined) return undefined;
   const value = receiver + 2;
   let height = 0;
-  for (let at = value; at < ops.length; at++) {
-    const op = ops[at]!;
-    if (height === 1 && op.op === "f64.const" && ops[at + 1] && defines(ops[at + 1]!))
-      return op.value === FULL_DATA_DESCRIPTOR
-        ? { text, key, from, receiver, value, end: at, next: at + 2 }
-        : undefined;
-    const change = usable(op) ? effect(op) : undefined;
+  for (let row = value; row < end; row++) {
+    if (height === 1 && row + 1 < end && code.is(row, "f64.const") && defines(row + 1))
+      return isFullDescriptor(code, row) ? { text, key, from, receiver, value, end: row, next: row + 2 } : undefined;
+    const change = usable(row) ? effect(row) : undefined;
     if (!change || change[0] > height) return undefined;
     height += change[1] - change[0];
   }
@@ -69,33 +71,37 @@ function definitionAt(
 }
 
 /**
- * The definitions that follow the allocation of an object literal, whose object `ops[start]` stores in a local. Nothing
- * between them can see the object: none of that code names the local or leaves the list, and where a handler of the
- * function could see it (`guarded`), none can throw. So the object can as well be made complete behind the last one.
+ * The definitions that follow the allocation of an object literal, whose object the row `start` stores in a local, up
+ * to the row `end`. Nothing between them can see the object: none of that code names the local or leaves the list, and
+ * where a handler of the function could see it (`guarded`), none can throw. So the object can as well be made complete
+ * behind the last one.
  */
 export function freshDefinitions(
-  ops: readonly NeutralInstr[],
-  start: number,
-  guarded: boolean,
   reader: LiteralReader,
+  start: number,
+  end: number,
+  guarded: boolean,
 ): FreshLiteral | undefined {
-  const first = ops[start];
-  if (first?.op !== "local.tee" && first?.op !== "local.set") return undefined;
+  const { code } = reader;
+  const isKept = start < end && code.is(start, "local.tee");
+  if (!isKept && !(start < end && code.is(start, "local.set"))) return undefined;
+  const owner = code.word(start, 0);
+  const names = (row: number) =>
+    code.is(row, "local.get", owner) || code.is(row, "local.set", owner) || code.is(row, "local.tee", owner);
+  const usable = (row: number) =>
+    (!guarded || reader.inert(row)) && !names(row) && !code.nestedIn(row).some((list) => code.some(list, names));
   const definitions: FreshDefinition[] = [];
-  const names = (op: NeutralInstr) => isLocalAccess(op) && op.index === first.index;
-  const usable = (op: NeutralInstr) => (!guarded || reader.inert(op)) && !someInstruction([op], names);
-  let from = first.op === "local.tee" ? start : start + 1;
+  let from = isKept ? start : start + 1;
   while (definitions.length < MAX_DEFINITIONS) {
     let receiver = from;
     if (from !== start) {
-      while (receiver < ops.length && usable(ops[receiver]!)) receiver++;
-      const object = ops[receiver];
-      if (object?.op !== "local.get" || object.index !== first.index) break;
+      while (receiver < end && usable(receiver)) receiver++;
+      if (receiver === end || !code.is(receiver, "local.get", owner)) break;
     }
-    const next = definitionAt(ops, from, receiver, usable, reader);
-    if (!next || definitions.some(({ text }) => text === next.text) || escaped(ops.slice(from, next.end))) break;
+    const next = definitionAt(reader, from, receiver, end, usable);
+    if (!next || definitions.some(({ text }) => text === next.text) || escapes(code, from, next.end)) break;
     definitions.push(next);
     from = next.next;
   }
-  return definitions.length ? { owner: first.index, definitions, next: from } : undefined;
+  return definitions.length ? { owner, definitions, next: from } : undefined;
 }

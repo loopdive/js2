@@ -17,6 +17,7 @@ import {
   SMALL_INTEGER,
 } from "../model/neutral-instructions.js";
 import type { TypeDef, FuncTypeDef, ImportDesc, WasmExport } from "../model/module-records.js";
+import type { PackedStorage } from "./packed-code.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { STABLE_FUNC_BASE } from "./function-handles.js";
 import { indexPhysicalTypes, physicalTypeDefinition, planPhysicalTypeSection } from "./type-layout.js";
@@ -37,7 +38,12 @@ function checkIndex(index: number, count: number, kind: string): void {
   if (!Number.isInteger(index) || index < 0 || index >= count) fail(`unresolved ${kind} index ${index}`);
 }
 
-export function importCount(module: PhysicalModuleStorage<unknown>, kind: ImportDesc["kind"]): number {
+/** What a function handle is resolved from. It does not depend on how the bodies are kept. */
+type FunctionSpace = Pick<PhysicalModuleStorage<unknown>, "imports" | "funcOrdinalToPosition"> & {
+  readonly functions: { readonly length: number };
+};
+
+export function importCount(module: Pick<FunctionSpace, "imports">, kind: ImportDesc["kind"]): number {
   return module.imports.filter((record) => record.desc.kind === kind).length;
 }
 
@@ -170,7 +176,7 @@ export function assertPhysicalResources(module: PhysicalModuleStorage<unknown>):
   }
 }
 
-export function physicalFunctionIndex(module: PhysicalModuleStorage<unknown>, handle: FuncHandle): number {
+export function physicalFunctionIndex(module: FunctionSpace, handle: FuncHandle): number {
   if (handle >= STABLE_FUNC_BASE) {
     const position = module.funcOrdinalToPosition[handle - STABLE_FUNC_BASE];
     if (position === undefined) fail(`unresolved function handle ${handle}`);
@@ -186,6 +192,20 @@ export function directCallMatcher(module: PhysicalModuleStorage<unknown>) {
   return (op: NeutralInstr | undefined, target: number): op is Extract<NeutralInstr, { op: "call" }> =>
     op?.op === "call" && physicalFunctionIndex(module, op.funcIdx) === target;
 }
+
+/** The function that a plain call in a row leads to, also through a stable handle. */
+export const calleeIn =
+  (module: PackedStorage) =>
+  (row: number): number | undefined => {
+    const callee = module.code.callee(row);
+    return callee === undefined ? undefined : physicalFunctionIndex(module, callee);
+  };
+
+/** Whether a row of the module's code calls the function `target`, if there is one. */
+export const rowCallMatcher = (module: PackedStorage) => {
+  const callee = calleeIn(module);
+  return (row: number, target: number | undefined): boolean => target !== undefined && callee(row) === target;
+};
 
 /** Every object operation names a declared type of its kind. */
 function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: LoweredInstr): void {

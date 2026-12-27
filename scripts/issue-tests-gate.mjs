@@ -71,8 +71,8 @@ if (process.env.ISSUE_TESTS_FORK_HEAP_MB && !process.env.KNOWN_FAILURES_FORK_HEA
 // (a quoted "tests/*.test.ts" selects ZERO files) — so the population is
 // enumerated here and sharded round-robin over the sorted list (#7901).
 // (#7014) The exclusion is known-failures-gate's ROOT_EXCLUDE, which also
-// leaves out the test262 corpus entry points (tests/test262-chunk*.test.ts,
-// test262-local-shard*, test262-vitest.*): they run the conformance corpus
+// leaves out the test262 corpus entry points (tests/test262-chunk-dynamic.test.ts,
+// test262-local-shard*): they run the conformance corpus
 // itself (test262-sharded.yml), not a unit suite, and with the test262
 // submodule present each one is a multi-minute, multi-GB corpus run.
 function listRootTestFiles() {

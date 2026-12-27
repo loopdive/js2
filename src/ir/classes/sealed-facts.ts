@@ -142,7 +142,7 @@ export interface SealedFacts extends SealedView {
    * (#9445) Whether there are structs and they are worth it: general objects with known fields have at most
    * `MOST_GENERAL` times as many accesses. The backends remember where the methods of a general object find its fields,
    * but not in the bodies for direct calls: a few structs beside a large general class, as in Acorn's parser (one in
-   * four), cost more than they gain.
+   * four), cost more than they gain. (#10098) In a program without structs the accesses of its arrays count instead.
    */
   readonly areWorthStructs: boolean;
   /** (#10199) Whether an operator, a key or a template can convert one of the instances. */
@@ -429,6 +429,9 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     !all.indexed.has(node) &&
     objectsOf(receiverAt(node) ?? only()).some((object) => layouts.ofInstance.has(object));
   const general = [...places.accesses, ...places.parts].filter(isGeneral);
+  const isOfArray = ({ expression }: Access): boolean => arrays.kindOf(known.expression(expression)) !== undefined;
+  const hasStructs = constructors.all.length > 0;
+  const gaining = hasStructs ? all.accesses.size : places.accesses.filter(isOfArray).length;
   return {
     ...all,
     constructors: constructors.all,
@@ -438,7 +441,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
     },
     receivesObject,
-    areWorthStructs: constructors.all.length > 0 && general.length <= MOST_GENERAL * all.accesses.size,
+    areWorthStructs: !uses.areAll && (hasStructs || arrays.exist) && general.length <= MOST_GENERAL * gaining,
     convertsStructs: [...layouts.ofInstance.keys()].some((each) => constructors.of(each) && uses.isOperand(each)),
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };

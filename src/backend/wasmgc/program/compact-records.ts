@@ -5,7 +5,7 @@ import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { NeutralInstr, RecordFactory } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { ordinaryAllocation } from "./record-allocation.js";
@@ -18,7 +18,6 @@ import {
   profileProbe,
   type RewriteChildren,
 } from "./record-table-reads.js";
-import { registerRecordFactory } from "./realm-state.js";
 import { specializeConstructors } from "./record-construction.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
@@ -102,11 +101,10 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const ordinary = ordinaryAllocation(creator, mod, d);
   // Constructor sites repeat the allocation, so it has to be all that the operation does.
   if (!ordinary || ordinary.prefix.length) return old;
-  const allocate = (prototype: number): NeutralInstr[] => {
-    const row = allocateRecord(d, prototype);
-    registerRecordFactory(row.at(-1)!, d);
-    return ordinary.choose(prototype, row);
-  };
+  const { state, initialize, object, createWithPrototype } = slots;
+  const factory: RecordFactory = { state, initialize, object, record, createWithPrototype };
+  const allocate = (prototype: number): NeutralInstr[] =>
+    ordinary.choose(prototype, allocateRecord(d, prototype, undefined, factory));
   const readers = mapReaders(mod, d);
   if (!readers || ![slots.findOwn, getter, fused, ...slots.initializers].every((i) => readers.has(i))) return old;
   const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];

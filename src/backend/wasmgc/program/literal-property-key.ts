@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import type { GlobalDef } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, GlobalDef } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { PackedFunction, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
 /** Only an immutable global that constructs the exact hashed string is a stable key identity. */
 export function literalPropertyKey(global: GlobalDef<NeutralInstr> | undefined, hashedString: number): boolean {
@@ -74,4 +76,38 @@ export function descriptorStoreKey(mod: KeyModule, op: NeutralInstr, slots: KeyL
   const proof = storeKeys.get(op);
   if (!proof || proof.type !== op.type) return;
   if (literalName(mod.globals[proof.key], slots) === proof.name) return proof.name;
+}
+
+/**
+ * The literal property key that a row of a function of `mod` loads, itself or through a local for which the writes of the
+ * function say all. The same for instruction objects is `literalLocals` in `receiver-helper-sites.ts`.
+ */
+export function literalKeyRows(mod: PackedStorage, hashedString: number) {
+  const { code } = mod;
+  const signatures = indexPhysicalTypes(mod.types).entries;
+  /** The global that every write of a local loads, if it is one. */
+  const writtenKeys = (root: number) => {
+    const locals = new Map<number, number | undefined>();
+    for (const list of code.innerFirst(root))
+      for (let [start, row] = [code.start(list), code.start(list)]; row < code.end(list); row++) {
+        if (!code.is(row, "local.set") && !code.is(row, "local.tee")) continue;
+        const local = code.word(row, 0);
+        const global = row > start && code.is(row - 1, "global.get") ? code.word(row - 1, 0) : undefined;
+        locals.set(local, !locals.has(local) || locals.get(local) === global ? global : undefined);
+      }
+    return locals;
+  };
+  return ({ typeIdx, list }: PackedFunction) => {
+    const { params } = signatures[typeIdx]!.definition as FuncTypeDef;
+    let locals: ReturnType<typeof writtenKeys> | undefined;
+    return (row: number): number | undefined => {
+      let global: number | undefined;
+      if (code.is(row, "global.get")) global = code.word(row, 0);
+      // A parameter can hold another key than the function's writes to it say.
+      else if (code.is(row, "local.get") && code.word(row, 0) >= params.length)
+        global = (locals ??= writtenKeys(list)).get(code.word(row, 0));
+      if (global === undefined) return;
+      return literalPropertyKey((mod.globals as GlobalDef<NeutralInstr>[])[global], hashedString) ? global : undefined;
+    };
+  };
 }
