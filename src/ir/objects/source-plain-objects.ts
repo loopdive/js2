@@ -529,6 +529,14 @@ const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIP
 /** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
 const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
 
+/** The values a program that holds Object.prototype may take from it with no text that names them there. */
+function reserveRootValues(values: Set<string>, callsObject: boolean, listsOwnKeys: boolean): void {
+  // (#8249) A with call resolves the callee as a value, and `Object.prototype.constructor` is `Object`.
+  if (callsObject) values.add("Object");
+  // (#9856) A copy of all own keys to another object calls the setter of `__proto__`.
+  if (listsOwnKeys) values.add(PROTO_KEY);
+}
+
 /** (#8370, #8507, #8651) The statics of `Object` that walk a list of own keys without answering it. */
 const OWN_KEY_WALKS: ReadonlySet<string | undefined> = new Set(["assign", "entries", DESCRIPTORS_READ, "values"]);
 /** Whether `Object.<name>` makes a realm array: of own keys, as its answer or to walk them, or (#8582) of each group. */
@@ -830,7 +838,7 @@ export function programObjects(
     if (spreadCall || makesRealmArray(objectStatic)) realmFamilies.add("array");
     rootless ||= objectStatic === "groupBy" || isImportMeta(node);
     copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
-    listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
+    listsOwnKeys ||= objectStatic === DESCRIPTORS_READ;
     deletes ||= ts.isDeleteExpression(node);
     if (deletesRootConversion(node) || namesInheritedGlobal(node)) realmFamilies.add("object");
     for (const family of rootFamiliesTaken(node)) realmFamilies.add(family);
@@ -883,6 +891,7 @@ export function programObjects(
   const passed = handsOnConstructor ? spelledConstructors(sourceFiles, ({ family }) => realmFamilies.has(family)) : [];
   for (const { name } of [...globalConstructors, ...passed]) methodValues.add(name);
   iterates ||= passed.some(iteratesArgument);
+  listsOwnKeys ||= staticValues.has(DESCRIPTORS_READ);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   for (const name of unspelledBuiltinNames(sourceFiles, listsOwnKeys, realmFamilies.has("collection"))) {
     methodNames.note(name);
@@ -894,13 +903,13 @@ export function programObjects(
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws. (#8995) A `super(…)`
   // tests whether the parent is `Object`, which holds the root and the conversions that objects inherit from it.
-  const namesProto = methods.reads(PROTO_KEY);
-  if (rootless || derivedClasses || namesProto) realmFamilies.add("object");
+  if (rootless || derivedClasses || methods.reads(PROTO_KEY)) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
   iteratorKey = (iterates && reserveTrappedIteration(realmFamilies, computedRead, methods)) || iteratorKey;
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
+    argumentsObjects,
     held: iterableCollections.size > 0,
     iterated: iterates || namesIteratingStatic(memberNames),
     yieldsEntries: iterableCollections.has("Map") || memberNames.has("entries"),
@@ -910,10 +919,8 @@ export function programObjects(
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
   functions ||= parsesJson || holdsDisposableStacks(realmFamilies);
   reserveIteratorDisposers(realmFamilies, symbolKeys, methodValues);
-  // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
-  // can also yield Object without an explicit escape of the global identifier.
-  if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
-    methodValues.add("Object");
+  const callsObject = readsObjectValue || memberNames.has("constructor") || withEnvironment;
+  if (realmFamilies.has("object")) reserveRootValues(methodValues, callsObject, listsOwnKeys);
   // (#9202) A list's or a parameter's constructors take the same arguments, which may be a message where one iterates.
   iteratesString ||= [...newTargets.unnamed()].some(iteratesArgument);
   // (#8983) Reserved first, for its `next` read as a value.
@@ -992,7 +999,8 @@ export function programObjects(
     deletes,
     createsFromPrototype,
     // A key built at run time names it too, where an object that has it can be read by one.
-    setsPrototypeOf: setsPrototypeOf || namesProto || (computedRead && (escapes || realmFamilies.has("reflect"))),
+    setsPrototypeOf:
+      setsPrototypeOf || methodValues.has(PROTO_KEY) || (computedRead && (escapes || realmFamilies.has("reflect"))),
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
 }
@@ -1315,20 +1323,22 @@ function reserveTrappedIteration(
  * The iterators the program may create. (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an
  * array iterator; (#8119) so does its @@iterator, which is their `values` read as a value: `namesKind`. (#8126) A Map or
  * a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values` read as a value), and
- * by an iteration that may reach a Map or a Set (Array.from included).
+ * by an iteration that may reach a Map or a Set (Array.from included). (#9838) An arguments object iterates by the
+ * `values` of an array (§10.4.4.6), also in a program without arrays.
  */
 function reserveIterators(
   realmFamilies: Set<RealmFamily>,
   methodValues: Set<string>,
   iteratorKey: boolean,
   namesKind: boolean,
-  /** `yieldsEntries`: the default iterator of a Map is its `entries`. */
-  collections: { readonly held: boolean; readonly iterated: boolean; readonly yieldsEntries: boolean },
+  /** `held`: a Map or a Set; `yieldsEntries`: the default iterator of a Map is its `entries`. */
+  iteration: Readonly<Record<"argumentsObjects" | "held" | "iterated" | "yieldsEntries", boolean>>,
 ): void {
-  if (collections.held && (namesKind || collections.iterated)) {
+  if (iteration.argumentsObjects && (iteratorKey || iteration.iterated)) realmFamilies.add("array");
+  if (iteration.held && (namesKind || iteration.iterated)) {
     realmFamilies.add("collectionIterator");
     // An entry is an Array, which the program may iterate in its turn.
-    if (collections.yieldsEntries) realmFamilies.add("array");
+    if (iteration.yieldsEntries) realmFamilies.add("array");
     if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
   if (namesKind && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {

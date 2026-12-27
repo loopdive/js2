@@ -3074,7 +3074,7 @@ type LeafBinder = (leaf: BindingLeaf) => (value: IrValueId) => void;
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf) => (value) => {
     const boxed = () => boxDynamicStoreOperand(value, leaf.name, cx);
-    if (hoisting.matchingVarBinding(leaf, cx.scope)) return assignmentTargetReference(leaf.name, cx)(boxed());
+    if (hoisting.writesExistingBinding(leaf, cx)) return assignmentTargetReference(leaf.name, cx)(boxed());
     if (initializeEntryLexical(leaf, boxed, cx)) return;
     if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
