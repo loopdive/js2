@@ -41,6 +41,7 @@ import { CommandLibrary, compileOnStoredImage, type OnImage } from "./on-stored-
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
+import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
 export interface IrPathProgram {
@@ -422,6 +423,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
   // await at its top level, and the top-level bindings of a script that another file runs have no storage.
   const hasBridgeEntry = page !== undefined || (hasFunctions && ts.isExternalModule(ast.entryFile));
+  // Behind a bridge the program is a module, so a Script keeps its goal only without one.
+  const opened = openWholeFileFunction(javaScript.files[javaScript.entry]!, hasBridgeEntry);
+  if (opened) javaScript.files[javaScript.entry] = opened.text;
   const entry = hasBridgeEntry
     ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
     : javaScript.entry;
@@ -436,7 +440,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...forwardedOptions(options),
         ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
-        joinSources: python.joinSources,
+        ...(opened?.globalNames && { globalNames: opened.globalNames }),
+        joinSources: python.joinSources?.(plain.nameOf),
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,

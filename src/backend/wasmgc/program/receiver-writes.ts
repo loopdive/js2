@@ -18,12 +18,12 @@ import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { keptList, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf } from "../../../wasm/physical/body-contents.js";
+import { mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
-import { inspectReceiverSites, literalOperands, receiverPrologue } from "./receiver-helper-sites.js";
+import { literalOperands, receiverPrologue } from "./receiver-helper-sites.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 
@@ -141,7 +141,6 @@ export function planReceiverWrites(
   slots: NativeReceiverSlots,
   indices: ReadonlyMap<number, number>,
   reserve: (key: number, parent: boolean) => number,
-  calls = inspectReceiverSites,
 ) {
   const setter = slots.records?.set;
   if (setter === undefined || mod.imports.length) return;
@@ -155,11 +154,14 @@ export function planReceiverWrites(
   )
     return;
   const prologue = receiverPrologue(mod, slots);
+  const sought = seek([], mod, { calls: [setter] });
   const cells = new Map<number, number>();
   const plans = new Map<number, (ops: NeutralInstr[], i: number) => number | undefined>();
   for (const [index, fn] of mod.functions.entries()) {
     const saved = prologue?.(fn)?.index;
     if (saved === undefined) continue;
+    const sites = rowsOf(fn.body, sought);
+    if (!sites.length) continue;
     const literalOf = literalOperands(fn);
     const predict = (ops: NeutralInstr[], i: number) => {
       const base = ops[i - 4],
@@ -176,14 +178,15 @@ export function planReceiverWrites(
         return;
       return literalOf(key);
     };
-    calls(fn, (ops, i, op) => {
-      if (op.op !== "call" || physicalFunctionIndex(mod, op.funcIdx) !== setter) return;
+    for (const row of sites) {
+      const { ops, i, op } = siteAt(row);
+      if (op.op !== "call") continue;
       const key = predict(ops, i);
       // The receiver read planner authenticated every global in indices.
-      if (key === undefined || !indices.has(key)) return;
+      if (key === undefined || !indices.has(key)) continue;
       cells.set(key, reserve(key, false));
       plans.set(index, predict);
-    });
+    }
   }
   if (!plans.size) return;
   return function apply<M extends PhysicalModuleStorage<NeutralInstr>>(
@@ -196,10 +199,12 @@ export function planReceiverWrites(
     const functions = [...complete.functions];
     const write = functions.length;
     let used = false;
+    const sought = seek([], complete, { calls: [setter] });
     for (const [index, predict] of plans) {
       const fn = functions[index]!;
       const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
       const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
+        if (!mayContain(ops, sought)) return ops;
         const previous = memo.get(ops);
         if (previous) return previous;
         const out: NeutralInstr[] = [];
@@ -271,13 +276,13 @@ export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<Neut
     return previous.value;
   };
   const counts = new Map<number, number>();
-  const writers = callersOf(mod, [setter.target]);
+  const writes = seek([], mod, { calls: [setter.target] });
   for (const caller of mod.functions)
-    if (writers(caller.body))
-      inspectReceiverSites(caller, (ops, i, op) => {
-        const field = candidate(op, ops[i - 1]);
-        if (field !== undefined) counts.set(field, (counts.get(field) ?? 0) + 1);
-      });
+    for (const row of rowsOf(caller.body, writes)) {
+      const { ops, i, op } = siteAt(row);
+      const field = candidate(op, ops[i - 1]);
+      if (field !== undefined) counts.set(field, (counts.get(field) ?? 0) + 1);
+    }
   const selected = [...counts]
     .filter(([, count]) => count > 1)
     .sort((a, b) => b[1] - a[1])
@@ -292,6 +297,7 @@ export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<Neut
 
   const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
+    if (!mayContain(ops, writes)) return ops;
     const known = memo.get(ops);
     if (known) return known;
     const rewritten = keptList(
@@ -309,9 +315,6 @@ export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<Neut
 
   return {
     ...mod,
-    functions: [
-      ...mod.functions.map((caller) => (writers(caller.body) ? withBody(caller, rewrite(caller.body)) : caller)),
-      ...extra,
-    ],
+    functions: [...mod.functions.map((caller) => withBody(caller, rewrite(caller.body))), ...extra],
   };
 }

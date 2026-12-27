@@ -79,6 +79,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     return { kind: "slice", start: bound(start), stop: bound(stop), step: bound(step) };
   },
   comprehension: (run, scope, at) => comprehended(run, scope, at),
+  yield: (_, __, at) => refuse("'yield' is not supported", at),
   lambda: (run, scope, { parameters, body, position }) =>
     functionOf(run, scope, "<lambda>", parameters, [{ kind: "return", value: body, position }], body),
   format: (run, scope, { parts }) =>
