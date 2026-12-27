@@ -49,10 +49,11 @@ const start = async (result: CompileResult) => (await instantiateLinkedProject(r
 const PROGRAM = `const url = new URL("../b?q=1#h", "https://x.example/a/c");
 const seen = new Map([[url.href, [1, 2]]]);
 console.log(seen, url.searchParams.get("q"));
+console.log(crypto.randomUUID().length, crypto.randomUUID() !== crypto.randomUUID());
 try { null.x; } catch (error) { console.log(error instanceof TypeError); }
 setTimeout(() => console.log("late", performance.now() > 0, Date.now() > 1e12), 5);
 export function greet(name) { return { text: "hello " + name, at: [url.host] }; }`;
-const PRINTED = `Map(1) { 'https://x.example/b?q=1#h' => [ 1, 2 ] } 1\ntrue\nlate true true\n`;
+const PRINTED = `Map(1) { 'https://x.example/b?q=1#h' => [ 1, 2 ] } 1\n36 true\ntrue\nlate true true\n`;
 
 describe("libraryLink", { timeout: 240_000 }, () => {
   it.each(["static", "dynamic"] as const)("gives the same program: %s", async (libraryLink) => {

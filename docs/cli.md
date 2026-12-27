@@ -103,11 +103,12 @@ const { instance } = await instantiateFromUrl("./dist/example.wasm");
 compiler API, pass `libraryLink: "dynamic"` to `compile` and give the result, which has
 the library as `libraryModule`, to `instantiateLinkedProject(result)`.
 
-The npm package brings both libraries. With the optimizer on, the first `dynamic`
+The npm package brings these libraries, and a third of 17 MB for programs that import
+modules of Node. With the optimizer on, the first `dynamic`
 build optimizes the library too, which takes some seconds, and keeps it in the cache
-directory (`--cache-dir`). A program that needs no library, or one with `crypto`,
-`Temporal`, `Intl`, WASI, linear memory, a source map, `--emit-wat`,
-`--regexp-link separate`, `--freeze-built-ins`, `--guard-keys` or `--hide-time`, is
+directory (`--cache-dir`). A program that needs no library, or one with `Temporal`,
+`Intl`, WASI, linear memory, a source map, `--emit-wat`, `--regexp-link separate`,
+`--js-string-builtins`, `--freeze-built-ins`, `--guard-keys` or `--hide-time`, is
 compiled whole. With `dynamic`, a warning says so.
 `--explain` and `--cpu-profile` always compile whole. Builds for development use
 `static` where you don't choose (see `--cache-dir`).
@@ -595,13 +596,22 @@ later builds link them instead of making them again. The output is the same.
 With `--ir` and `-O0` or `--prefer quick-build`, a build for development, a
 program that prints objects is linked to a compiled console library, and one
 that uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
-`structuredClone` and so on) to a compiled library of these. Such a build takes
-less than half the time. The npm package brings both libraries; in a checkout of js2 the first
-build makes the one it needs, which takes about a minute. The module has 2 to
-5 MB, more with the web classes or where the program picks built-ins by names
-made at run time (`Math[name]()`). `crypto`, `Temporal`, `Intl` and
-`--emit-wat` compile without a library. A program that does not fit on the
-library is compiled as without the cache, and a warning says why.
+`crypto`, `structuredClone` and so on) to a compiled library of these. Such a
+build takes less than half the time. The npm package brings both libraries; in
+a checkout of js2 the first build makes the one it needs, which takes about a
+minute. The module has 2 to 5 MB, more with the web classes or where the program
+picks built-ins by names made at run time (`Math[name]()`).
+
+A program that imports modules of Node (`node:util`, `node:crypto` and the like)
+is linked to a third library, which holds them all and comes with the npm
+package only. Such a build takes about ten seconds instead of one to two
+minutes. The module has about 17 MB, and always asks its host for the time, a
+wake-up and random numbers. WASI commands get no library, nor does such a program
+whose first file neither imports nor exports anything.
+
+`Temporal`, `Intl` and `--emit-wat` compile without a library. A program that
+does not fit on the library is compiled as without the cache, and a warning says
+why.
 
 ### `--host-bridge <auto|always|off>`
 

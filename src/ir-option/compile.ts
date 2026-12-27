@@ -39,7 +39,7 @@ import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { requestedOptimization } from "../optimize.js";
 import { optimizedLibrary } from "./compiled-library-store.js";
-import { compileOnStoredImage } from "./on-stored-image.js";
+import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
@@ -401,11 +401,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const entry = hasBridgeEntry
     ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
     : javaScript.entry;
-  if (hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand)
-    javaScript.files[entry] += JOBS_EXPORTS;
-  const compileWith = (libraryImages: Test262CompileOptions["libraryImages"]) =>
+  const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
+  const compileWith = ({ files, waits, ...onImage }: OnImage) =>
     compileMulti(
-      javaScript.files,
+      { ...javaScript.files, ...files, [entry]: javaScript.files[entry]! + (exportsJobs || waits ? JOBS_EXPORTS : "") },
       entry,
       {
         allowJs: true,
@@ -418,18 +417,19 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
         hostServices: true,
-        libraryImages,
         realmLibraries: library && [library],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
         besideLinear: options.besideLinear && !hasBridgeEntry,
+        ...onImage,
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, no text, no source map and one module for RegExp.
-  const { freezeBuiltIns, guardKeys, hideTime, emitWat, sourceMap, regExpLink, libraryLink } = options;
-  const isOther = [library, freezeBuiltIns, guardKeys, hideTime, emitWat, sourceMap, regExpLink === "separate"].some(
-    Boolean,
-  );
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, no
+  // text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
+  const { freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap, libraryLink } = options;
+  const isOther =
+    [library, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
+    options.regExpLink === "separate";
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(
     ast,
@@ -437,8 +437,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     libraryLink,
     compileWith,
   );
-  if (libraryLink === "dynamic" && result.success && !result.libraryModule)
-    libraryWarnings.push(entryRow(given.entry, WHOLE_ANYWAY, "warning"));
+  const isWhole = libraryLink === "dynamic" && result.success && !result.libraryModule;
+  const wholeWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
   const present = (result: CompileResult): CompileResult => ({
@@ -454,7 +454,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ),
         ...placeOf(declarationOf(symbol, ast)),
       })),
-      ...libraryWarnings.map(undefine),
+      ...[...libraryWarnings, ...wholeWarnings].map(undefine),
       // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
       ...result.errors
         .filter(({ code }) => !result.success || code === undefined)

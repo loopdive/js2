@@ -91,6 +91,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly realmLibraries?: readonly RealmLibrarySupply[];
   /** (#9482) For a build whose size does not count: a program goes on one of them where it holds what the program needs. */
   readonly libraryImages?: readonly LibraryImage[];
+  /** (#9294) The program stands on such an image alone: where it does not fit, the compile fails. */
+  readonly needsImage?: boolean;
   /** (#8722) The sources have the Module goal by their metadata, even those that import and export nothing. */
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
@@ -805,6 +807,7 @@ function presentWithTexts(
     } catch (error) {
       misfit = imageMisfit(entryFile, error instanceof Error ? error.message : String(error));
     }
+    if (options.needsImage) return failResult([misfit ?? imageMisfit(entryFile, "no compiled library holds all it needs")]);
     return compileWith({ sources }, meetAbort);
   };
   const compileDemanded = (meetAbort?: PresentRequest["meetAbort"]): CompileResult =>

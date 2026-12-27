@@ -70,7 +70,7 @@ The library was compiled and optimized before; optimizing it takes 4 to 6 s once
   library code into the program. So the default stays `whole-program`.
 - An instance of the library takes 8 to 12 ms.
 - The performance report no longer gives code offsets for a program on a library: they were those of other functions.
-- Not done: the optimized library in the npm package; a source map for a program on a library; `crypto`, `Temporal` and
-  `Intl`; WASI.
+- Not done: the optimized library in the npm package; a source map for a program on a library; `Temporal` and `Intl`;
+  WASI.
 
 `tests/issue-9862-library-link.test.ts`.
