@@ -739,6 +739,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
       field: object.fields.length,
       misses: mod.globals.length + 1,
       receiver,
+      sloppyReceiver: slots.sloppyReceiver,
       propMap: viewMap,
       cursorReceivers,
       wordProof:
