@@ -77,14 +77,14 @@ IR program and introduces some additional code for linking.
 
 ### `--library-link <whole-program|static|dynamic>`
 
-How a program gets js2's own libraries: `console`'s printing of objects, timers, and
-the web platform's classes such as `URL` and `Response`. `--library-link=<m>` also works.
+How a program gets js2's own libraries: `console`'s printing of objects, timers,
+the web platform's classes such as `URL` and `Response`, `Intl` and `Temporal`. `--library-link=<m>` also works.
 
 | Value | Build | File | Speed of the program |
 |-------|-------|------|----------------------|
 | `whole-program` (default) | Compiles and optimizes the libraries with the program. | One, the smallest in total. | The fastest. |
-| `static` | Puts a library that was compiled before into the module. | One, 2 to 5 MB. | Slower. |
-| `dynamic` | Writes that library beside the program. | A small one per program, and one library, often of 2 to 3 MB, for all of them. | As `static`. |
+| `static` | Puts a library that was compiled before into the module. | One, 2 to 5 MB, about 11 MB with `Intl` or `Temporal`. | Slower. |
+| `dynamic` | Writes that library beside the program. | A small one per program, and one library, often of 2 to 3 MB, more with `Intl` or `Temporal`, for all of them. | As `static`. |
 
 ```sh
 js2wasm example.ts --library-link dynamic -o dist
@@ -349,6 +349,9 @@ the US, Britain and India. For any other language it uses English, as the standa
 locale without data, and `resolvedOptions().locale` answers `en-US`. A warning names each place
 that asks for a language without data, and the first whose language is known only at run time.
 To support a choice of languages, spell their tags: `const LANGUAGES = ["de", "fr"]`.
+A development build on the compiled library (see `--cache-dir`) has all these languages, whatever
+the program spells, and `toLocaleString` always answers as `Intl` does; the warnings hold for the
+build without it.
 
 TypeScript has no types for `Temporal` yet: its values are `any` in the program.
 
@@ -542,24 +545,27 @@ for a program that takes half a minute to compile. Builds that failed, or that
 `wasm-opt` gave up on, are not kept.
 
 With `-O0` or `--prefer quick-build`, a build for development, a
-program that prints objects is linked to a compiled console library, and one
-that uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
-`crypto`, `structuredClone` and so on) to a compiled library of these. Such a
-build takes less than half the time. The npm package brings both libraries; in
-a checkout of js2 the first build makes the one it needs, which takes about a
-minute. The module has 2 to 5 MB, more with the web classes or where the program
-picks built-ins by names made at run time (`Math[name]()`).
+program that prints objects is linked to a compiled console library, one that
+uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
+`crypto`, `structuredClone` and so on) to a compiled library of these, and one
+that uses `Intl`, `Temporal` or a method with a locale
+(`n.toLocaleString("de")`) to one that has these too. Such a build takes less
+than half the time. The npm package brings the three libraries; in a checkout of
+js2 the first build makes the one it needs, which takes one to three minutes.
+The module has 2 to 5 MB, with `Intl` or `Temporal` about 11 MB, and more where
+the program picks built-ins by names made at run time (`Math[name]()`).
 
 A program that imports modules of Node (`node:util`, `node:crypto` and the like)
-is linked to a third library, which holds them all and comes with the npm
+is linked to a fourth library, which holds them all and comes with the npm
 package only. Such a build takes about ten seconds instead of one to two
 minutes. The module has about 17 MB, and always asks its host for the time, a
 wake-up and random numbers. WASI commands get no library, nor does such a program
-whose first file neither imports nor exports anything.
+whose first file neither imports nor exports anything, or that uses `Intl` or
+`Temporal` too.
 
-`Temporal`, `Intl` and `--emit-wat` compile without a library. A program that
-does not fit on the library is compiled as without the cache, and a warning says
-why.
+`--emit-wat` compiles without a library. A program that needs more than a
+library holds is compiled as without the cache, and so is, with a warning, one
+that does not fit on it.
 
 ### `--host-bridge <auto|off>`
 
