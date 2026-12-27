@@ -399,9 +399,11 @@ describe("#4603 coerce.to_externref — externref, or the callable spelling", ()
   });
 
   it("accepts the closure-boundary pack's callable result (it also lowers to externref)", () => {
-    expect(
-      verify(shell("coerceCallable", coerce(2, { kind: "callable", signature: { params: [], returnType: null } }))),
-    ).toEqual([]);
+    const callable = coerce(2, { kind: "callable", signature: { params: [], returnType: null } });
+    expect(verify(shell("coerceCallable", { ...callable, isKnownCallable: true } as IrInstr))).toEqual([]);
+    expect(verify(shell("coerceUnproven", callable))).toEqual([
+      "callable projection requires an exact closure/callable signature or ordinary Get result proof",
+    ]);
   });
 
   it("rejects a scalar result", () => {

@@ -65,5 +65,7 @@ fates, slots and backend answers; nothing refused before is accepted. Fixed: the
 of operands passed the new test, which now has the order of all operands and those rules; instructions without a result are
 emitted in one method everywhere in the builder; stale comments; one lookup per instruction less in `effects.ts`.
 
-Not changed: a message about `object.new` names the index of a field, not its name. One test of
-`issue-4603-checkinstr-roadmap-rules` (a callable result of `coerce.to_externref`) is red on main and stays so.
+One test of `issue-4603-checkinstr-roadmap-rules` was red on main: it took a callable result of `coerce.to_externref`
+without the proof that the verifier asks for since. It now gives the proof, and expects the refusal without it.
+
+Not changed: a message about `object.new` names the index of a field, not its name.
