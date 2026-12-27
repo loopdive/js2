@@ -50,22 +50,24 @@ export function byLink(
   };
 }
 
+const known =
+  (answer: boolean): Arm =>
+  (r) => [booleanConst(answer, r)];
+
 /**
  * Whether the function value or proxy `value` is a proxy, whose target is another object. (#9756) A function that inherits
- * from one is of the proxy kind too, but its own holder.
+ * from one is of the proxy kind too, but its own holder: `linked` answers for a value with a link.
  */
 export function wrapsFunction(
   b: Pick<FunctionOperationBuilders, "fresh" | "kinds" | "branch" | "program">,
   value: IrValueId,
   result: IrValueId,
+  linked: Arm = known(false),
 ): IrInstr[] {
   if (!linksFunctionsToProxies(b.program)) return [realmCall("js.object.is-proxy", [value], result)];
   const is = b.fresh();
-  const known =
-    (answer: boolean): Arm =>
-    (r) => [booleanConst(answer, r)];
-  const unlinked = byLink(b, value, () => known(false), known(true), BOOLEAN);
-  return [realmCall("js.object.is-proxy", [value], is), b.branch(is, unlinked, known(false), result, BOOLEAN)];
+  const ofProxy = byLink(b, value, () => linked, known(true), BOOLEAN);
+  return [realmCall("js.object.is-proxy", [value], is), b.branch(is, ofProxy, known(false), result, BOOLEAN)];
 }
 
 /**
