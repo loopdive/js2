@@ -38,6 +38,28 @@ export const START = -2;
 /** More than there are tags, or operations times the states of {@link REPLY}. */
 export const TAGS = 64;
 
+/**
+ * A host can answer an ordinary request start with SHORT.start. Only after
+ * this offer and a read reply, a program may send a whole request in one
+ * exactly represented negative integer. Its distance below SHORT.start
+ * contains 16 bits for the object, 6 for the operation, 10 for a known
+ * member and 10 for each of two arguments, most significant field first.
+ * A zero slot is absent. 1..text-1 are nonnegative integers plus one.
+ * The other slots name acknowledged texts. The reply is unchanged.
+ */
+const slot = 2 ** 10;
+const member = slot * slot;
+const op = member * slot;
+export const SHORT = {
+  start: -(2 ** 52),
+  objects: 2 ** 16,
+  object: op * TAGS,
+  operation: op,
+  member,
+  slot,
+  text: slot / 2,
+} as const;
+
 export const TAG = {
   undefined: 0,
   null: 1,
