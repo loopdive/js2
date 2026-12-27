@@ -6848,6 +6848,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/ir-option/whole-file-function.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Edits of a JavaScript source's text; it moves with javascript-program.ts."
+    },
+    {
       "path": "src/node-library/lean-http.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

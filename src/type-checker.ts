@@ -4,6 +4,7 @@
 // project files, the emitter. The syntax comes from js2's own copy, so a host passed to these functions hands out trees of
 // that copy; both have the same version, so they number kinds and flags alike.
 import typescript from "typescript";
+import type { ts } from "./frontend/typescript.js";
 
 export const createProgram = typescript.createProgram;
 export const parseJsonConfigFileContent = typescript.parseJsonConfigFileContent;
@@ -12,3 +13,9 @@ export const readConfigFile = typescript.readConfigFile;
 export const resolveModuleName = typescript.resolveModuleName;
 export const sys = typescript.sys;
 export const transpileModule = typescript.transpileModule;
+
+type SymbolClass = new (flags: ts.SymbolFlags, name: string) => ts.Symbol;
+const { objectAllocator } = typescript as unknown as { objectAllocator: { getSymbolConstructor(): SymbolClass } };
+/** (#9912) A symbol of the class the checker makes its own of, which TypeScript's public types leave out. */
+export const createSymbol = (flags: ts.SymbolFlags, name: string): ts.Symbol =>
+  new (objectAllocator.getSymbolConstructor())(flags, name);

@@ -13,7 +13,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { ownsProperty, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
-import { appendAt, createDataProperty, emptyArray } from "./dynamic-array-like.js";
+import { appendAt, createDataProperty, emptyArray, unlessAnsweredByRealm } from "./dynamic-array-like.js";
 import { indexKey } from "./dynamic-index-operations.js";
 import { INDEX, forEachArgument, indexLoop, writeSlot } from "./dynamic-index-loop.js";
 import type { ValueStep } from "./dynamic-iterator-protocol.js";
@@ -106,7 +106,10 @@ export function objectPropertyList(
     value,
     (kind) => kind === "undefined" || kind === "null",
     (r) => typeErrorAnswer(b, instr, TO_OBJECT, r),
-    (held) => list((store) => copyOwnEnumerable(b, instr, value, { keys: "js.object.own-names", held }, store)),
+    (held) => {
+      const listed = list((store) => copyOwnEnumerable(b, instr, value, { keys: "js.object.own-names", held }, store));
+      return name === "values" ? unlessAnsweredByRealm(b, "js.object.try-own-values", value, listed) : listed;
+    },
     result,
     CARRIER,
   );

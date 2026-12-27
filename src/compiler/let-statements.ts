@@ -5,6 +5,7 @@
  * line is an identifier, and automatic semicolon insertion ends its statement (§12.10.1, §14.5). TypeScript parses a
  * declaration that goes on after the line break. A `let [` stays the SyntaxError the lookahead of §14.5 makes it.
  */
+import { blankText } from "../shared/blank-text.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
 
@@ -27,7 +28,7 @@ function endLetStatements(source: string): { masked: string; ends: readonly numb
   const ends: number[] = [];
   let masked = source;
   for (let gap = firstLetGap(masked); gap; gap = firstLetGap(masked)) {
-    const blank = masked.slice(gap.start + 1, gap.end).replace(/[^\r\n\u2028\u2029]/g, " ");
+    const blank = blankText(masked.slice(gap.start + 1, gap.end));
     masked = `${masked.slice(0, gap.start)};${blank}${masked.slice(gap.end)}`;
     ends.push(gap.start);
   }

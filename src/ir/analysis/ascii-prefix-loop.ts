@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { hasPrivateFunctions } from "../../shared/script-global-names.js";
 import { ts } from "../../ts-api.js";
 import { namesBeforeScript, resolvesToSourceBinding } from "./ast-scope.js";
 import { proveTriviaShape } from "./ascii-trivia-shape.js";
@@ -270,10 +271,10 @@ function cursorFields(
   return position && input && position !== input ? { position, input } : undefined;
 }
 
-function isClosedJsModule(source: ts.SourceFile) {
+function isClosedJsFile(source: ts.SourceFile) {
   return (
     /\.[cm]?js$/i.test(source.fileName) &&
-    ts.isExternalModule(source) &&
+    hasPrivateFunctions(source) &&
     !hasDynamicScope(source) &&
     !facts(source).mentionsEval
   );
@@ -611,7 +612,7 @@ export function planAsciiTokenRegion(body: ts.Block): AsciiTokenRegion | undefin
     !fixedParameters(body.parent) ||
     body.parent.parameters.length ||
     body.statements.length !== 6 ||
-    !isClosedJsModule(source)
+    !isClosedJsFile(source)
   )
     return;
   const [context, preceding, save, locate, eof, route] = body.statements;
@@ -758,7 +759,7 @@ export function planAsciiTerminatedLoop(loop: ts.ForStatement): AsciiTerminatedL
     return;
   const source = loop.getSourceFile();
   const continuation = asciiContinuation(route!, unit.name, fields.position);
-  if (!continuation || !isClosedJsModule(source)) return;
+  if (!continuation || !isClosedJsFile(source)) return;
   const { predicates, writes } = facts(source);
   const { predicateSite, alternatives } = continuation;
   const predicate = predicateSite.text;
@@ -828,7 +829,7 @@ export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined
   const lastFlag = flag && ts.isBinaryExpression(flag) && ts.isIdentifier(flag.left) ? flag.left.text : undefined;
   if (lastFlag && !localNames.has(lastFlag)) return;
   const source = loop.getSourceFile();
-  if (!isClosedJsModule(source)) return;
+  if (!isClosedJsFile(source)) return;
   const { predicates, writes } = facts(source);
   const name = predicate.expression.text;
   const classify = predicates.get(name);
@@ -1139,7 +1140,7 @@ export function planAsciiSwitch(loop: ts.WhileStatement, falsy?: Pick<AsciiToken
   )
     return;
   const source = loop.getSourceFile();
-  if (!isClosedJsModule(source) || hasOtherUse(loop, local.name)) return;
+  if (!isClosedJsFile(source) || hasOtherUse(loop, local.name)) return;
   const redeclares = (n: ts.Node): boolean =>
     (ts.isIdentifier(n) && n.text === local.name && isBindingSiteName(n)) || ts.forEachChild(n, redeclares) === true;
   if (
