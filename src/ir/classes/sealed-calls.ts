@@ -113,6 +113,8 @@ export interface SealedCallSource {
   value(source: ts.Expression): IrValueId;
   /** The [[Get]] of the method on null or undefined, which throws. */
   readMethod(key: string, receiver: IrValueId): void;
+  /** Calls the function object with undefined as `this`. */
+  callFunction(callee: IrValueId, args: readonly IrValueId[]): IrValueId;
   /** Throws what a call of undefined does. */
   throwNotCallable(): IrValueId;
 }
