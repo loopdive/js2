@@ -4,10 +4,8 @@
 // defines (a division by zero, a number too large for an integer), a function of the library tests for it.
 
 import type { NumericType } from "./decode-module.js";
-import { doubleBits } from "./llvm-constants.js";
+import { doubleBits, LLVM_NUMBERS } from "./llvm-constants.js";
 import { define, intrinsic, RARELY, trap } from "./llvm-library.js";
-
-export const LLVM_NUMBERS = { i32: "i32", i64: "i64", f32: "float", f64: "double", v128: "<16 x i8>" } as const;
 
 export interface Operation {
   readonly operands: readonly NumericType[];

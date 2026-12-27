@@ -26,6 +26,7 @@ import {
 } from "./index-validation.js";
 import { encodeInstr, encodeInstrArray, makeInstrArrayEmitCache, setInstrArrayEmitCache } from "./instr-encoding.js";
 import { OP, SECTION, TYPE } from "./opcodes.js";
+import { writeFunctionNames } from "./wasm-sections.js";
 import { resolveLayout, type ModuleLayout } from "./resolve-layout.js";
 import { encodeTypeDef, encodeValType, groupLocals } from "./type-encoding.js";
 import { readEnv } from "../env.js";
@@ -495,17 +496,7 @@ function emitNameSection(mod: WasmModule<LoweredInstr>, enc: WasmEncoder): void 
   if (nameEntries.length > 0) {
     enc.section(SECTION.custom, (s) => {
       s.name("name");
-      // Subsection 1: function names
-      const sub = new WasmEncoder();
-      sub.u32(nameEntries.length);
-      for (const entry of nameEntries) {
-        sub.u32(entry.index);
-        sub.name(entry.name);
-      }
-      const subData = sub.finish();
-      s.byte(1); // subsection id = 1 (function names)
-      s.u32(subData.length);
-      s.bytes(subData);
+      writeFunctionNames(s, nameEntries);
     });
   }
 }

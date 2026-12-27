@@ -2,7 +2,7 @@
 // #10122: compiled programs on several threads that share the bytes of their SharedArrayBuffers.
 import { Worker } from "node:worker_threads";
 import { beforeAll, describe, expect, it } from "vitest";
-import { sharedBytesModule } from "../src/compiler/shared-bytes-module.js";
+import { sharedBytesModule } from "../src/native/shared-bytes-module.js";
 import { compile } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { ACCESSES, inEngine } from "./shared-buffer-accesses.js";

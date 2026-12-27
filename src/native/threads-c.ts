@@ -273,8 +273,8 @@ export interface NativeThreads {
   readonly host: string;
 }
 
-/** The programs in the module `binary`, with those that they start. */
-export function nativeThreads(binary: Uint8Array): NativeThreads {
+/** The programs in the module `binary`, with those that they start, for the system that clang names. */
+export function nativeThreads(binary: Uint8Array, system: string): NativeThreads {
   const modules: Record<string, string> = {};
   const tables: string[] = [];
   /** Defines the table `name` of the programs in `module`. */
@@ -285,7 +285,7 @@ export function nativeThreads(binary: Uint8Array): NativeThreads {
     const rows = programs.map(({ payload }, index) => {
       const own = `${name}_${index}`;
       const prefix = `${own}_`;
-      modules[`${own}.ll`] = moduleToLlvm(payload, { names: ["_start"], prefix });
+      modules[`${own}.ll`] = moduleToLlvm(payload, { names: ["_start"], prefix }, system);
       collect(payload, `${own}_programs`, "static ");
       tables.push(
         `extern memory *const ${prefix}memories[]; extern const u32 ${prefix}memory_count;`,

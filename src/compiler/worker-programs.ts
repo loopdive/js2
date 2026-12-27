@@ -20,7 +20,7 @@ import {
 import { WORKER_THREADS } from "../stdlib/generated/worker-threads-library.js";
 import { ts } from "../ts-api.js";
 import { librarySupply, type SourceSupply } from "./realm-library-supply.js";
-import { sharedBytesModule } from "./shared-bytes-module.js";
+import { sharedBytesModule } from "../native/shared-bytes-module.js";
 import { EXCEPTION_LIBRARY } from "./web-library.js";
 
 const NAMES_MODULE = new RegExp(`\\bworker_threads\\b|\\b${WORKER_THREADS_GLOBAL}\\b`);

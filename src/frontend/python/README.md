@@ -300,6 +300,16 @@ prints with CPython, up to the last digit of `log` and `exp`. Without a seed the
 (when the program runs), and a random one of several objects. A dict or a set cannot get a new key that only the run knows (`NotImplementedError`
 if only the run finds out), which `sample` needs for a few values of a long range.
 
+**Packages** ([#10094](../../../plan/issues/10094-python-packages.md)). `pnpm run python <file.py> --evaluate --packages <folder>` also
+finds modules in the folder that `pip` or `uv` installs into, such as `.venv/lib/python3.13/site-packages`. `imports.ts` has the rules. A module
+that is in none of the folders raises `ModuleNotFoundError`; one of Python's own that is missing here is refused where the program
+uses it. A part of a package in C counts as not installed.
+
+**What js2 cannot compile** ([#10103](../../../plan/issues/10103-python-interpreter-fallback.md)) runs in CPython's interpreter
+(`src/compiler/python-interpreter/`, [ADR-0026](../../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md)). `pnpm run
+python` says so each time, with the place and the reason; `--no-interpreter` refuses the program instead. `--store <folder>` keeps
+the loaded packages, so the next program with the same ones needs not load them.
+
 **PyTorch's own files** ([#9887](../../../plan/issues/9887-pytorch-own-python-files.md)) give `torch.nn` its modules,
 initialization, hooks, state and messages. They mention many operations that do not exist here. `_staged.absent` stands for
 such a name: PyTorch's files may hold it, calling it is refused, and so is a program that names it. To add a module of

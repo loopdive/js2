@@ -6,7 +6,7 @@
  */
 
 import type { WasmEncoder } from "../emit/encoder.js";
-import { OP } from "../emit/opcodes.js";
+import { GC as GC_OP, OP } from "../emit/opcodes.js";
 import type { ByteReader } from "./byte-reader.js";
 
 export type IndexSpace = "type" | "function" | "table" | "memory" | "global" | "tag" | "element" | "data";
@@ -97,17 +97,20 @@ const ATOMIC = ranges(
   [16, 78, ["address"]], // loads, stores and what does both
 );
 
+const GC = ranges([GC_OP.ref_test, GC_OP.ref_test_null, ["heap type"]]);
+
 /** The opcodes that a number of an instruction follows. */
 const PREFIXED: ReadonlyMap<number, typeof PLAIN> = new Map([
   [OP.misc_prefix, MISC],
   [OP.simd_prefix, SIMD],
   [OP.atomic_prefix, ATOMIC],
+  [GC_OP.prefix, GC],
 ]);
 export const isPrefix = (opcode: number): boolean => PREFIXED.has(opcode);
 
 /** What follows an opcode; `extended` is the number behind a prefix. */
 export function immediatesOf(opcode: number, extended?: number): readonly Immediate[] {
-  const table = (extended !== undefined && PREFIXED.get(opcode)) || PLAIN;
+  const table = extended === undefined ? PLAIN : PREFIXED.get(opcode)!;
   const immediates = table.get(extended ?? opcode);
   if (!immediates)
     throw new Error(

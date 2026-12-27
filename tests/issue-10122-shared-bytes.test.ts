@@ -2,7 +2,7 @@
 // #10122: the memory that programs on several threads share, and the list of who waits there.
 import { Worker } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
-import { sharedBytesModule } from "../src/compiler/shared-bytes-module.js";
+import { sharedBytesModule } from "../src/native/shared-bytes-module.js";
 import {
   SHARED_BYTES_IMPORT,
   SHARED_BYTES_PAGES,

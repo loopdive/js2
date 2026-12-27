@@ -77,6 +77,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // The output's form.
   prefer: "forwarded",
+  optimizer: "read",
   laneWidth: "forwarded",
   threads: "forwarded",
   optimize: "read",

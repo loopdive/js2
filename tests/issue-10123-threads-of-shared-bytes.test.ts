@@ -2,7 +2,7 @@
 // #10123: blocks that are used again, and threads that are stopped.
 import { Worker } from "node:worker_threads";
 import { expect, it } from "vitest";
-import { sharedBytesModule } from "../src/compiler/shared-bytes-module.js";
+import { sharedBytesModule } from "../src/native/shared-bytes-module.js";
 import {
   SHARED_BYTES_IMPORT,
   SHARED_BYTES_PAGES,
