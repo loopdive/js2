@@ -13,7 +13,7 @@
 // Native string declarations are borrowed from the canonical backend recipe;
 // no resource allocation, codegen context or frontend code enters this plan.
 
-import { namesSealedClass, type PhysicalSealedClass } from "./program-sealed-classes.js";
+import type { PhysicalSealedClass } from "./program-sealed-classes.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
 import {
   planNativeInvocationInput,
@@ -225,7 +225,6 @@ export interface PhysicalSetupPlan {
   readonly importedFunctions: readonly PhysicalImportedFunction[];
   readonly importedGlobals: readonly PhysicalImportedGlobal[];
   readonly definedGlobals: readonly PhysicalDefinedGlobal[];
-  /** Where a type names a class; empty if nothing makes or asks an instance. */
   readonly sealedClasses?: readonly PhysicalSealedClass[];
   /** Projection order; every physical body gets exactly one slot. */
   readonly functions: readonly PhysicalFunctionSlot[];
@@ -1430,7 +1429,7 @@ export function planPhysicalSetup(
     importedFunctions,
     importedGlobals,
     definedGlobals,
-    ...((sealedClasses.length > 0 || namesSealedClass(program.ir.functions)) && { sealedClasses }),
+    ...(sealedClasses.length && { sealedClasses }),
     functions,
     exports,
     startup,

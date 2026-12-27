@@ -50,8 +50,9 @@ export interface ReportedText {
 /** What a printed text says of the exception that ended the program, if it says anything. */
 export function reportedText(text: string): ReportedText | undefined {
   const end = text.lastIndexOf(RAISED_MARK);
-  if (end < 0) return undefined;
-  const start = end - Number(text.slice(end + RAISED_MARK.length));
+  const length = text.slice(end + RAISED_MARK.length);
+  if (end < 0 || !/^\d+$/.test(length)) return undefined;
+  const start = end - Number(length);
   return { output: text.slice(0, start), error: text.slice(start, end) };
 }
 

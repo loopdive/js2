@@ -322,7 +322,7 @@ export function pageLibrary(names: PageNames): string {
 ${pageObjects({ members, accessors: prototype, symbols, hasNames: parts.has("names"), hasPrototypes })}
 
 ${LINE(parts, hasPrototypes)}
-const objects = [];
+const objects = ${when("names", "slots()", "[]")};
 const functions = [];
 const numbers = new Map();
 

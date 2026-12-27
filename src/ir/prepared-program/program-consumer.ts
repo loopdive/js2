@@ -923,7 +923,7 @@ function bindPhysicalAbi(
   context: NativeReconciliationContext & {
     readonly slots: ReadonlyMap<IrUnitId, FunctionReservation>;
     readonly vectorHelpers: ReturnType<typeof reserveNativeVectorHelpers>;
-    readonly classes: SealedClassTypes | undefined;
+    readonly classes: SealedClassTypes;
   },
 ): void {
   const { reservations, functionsByKey, globalsByKey, resourcesByBinding, slots, vectorHelpers, classes } = context;
@@ -959,7 +959,7 @@ function bindPhysicalAbi(
       index: reservations.physicalIndex(globalsByKey.get(global.referenceKey)!),
     });
   }
-  for (const [bindingId, index] of classes?.indices ?? []) abi.bindFinalIndex(bindingId, { space: "type", index });
+  for (const [bindingId, index] of classes.indices) abi.bindFinalIndex(bindingId, { space: "type", index });
   if (native) {
     const bound = new Set<IrBindingId>();
     for (const binding of [...native.bindings, ...(formatter?.bindings ?? []), ...plannedNativeCallBindings(plan)]) {
@@ -1015,7 +1015,7 @@ function physicalBodyResolver(
   stringTypes: NativeStringLiteralTypeReservations | undefined,
   exnTagIdx: number | undefined,
   sourceClosures: NativeSourceClosureEmission | undefined,
-  classes: SealedClassTypes | undefined,
+  classes: SealedClassTypes,
 ): IrLowerResolver {
   const { functionsByKey, globalsByKey, typesByKey, reservations } = context;
   // Resource validation authenticates this exact shared two-field layout.
@@ -1032,9 +1032,9 @@ function physicalBodyResolver(
       if (!reserved) emissionFailed(`global ${ref.name} (${ref.binding.kind}) was not reserved`);
       return reservations.physicalIndex(reserved);
     },
-    ...(classes && { resolveClassRecord: classes.resolveClassRecord }),
+    resolveClassRecord: classes.resolveClassRecord,
     resolveType: (ref) => {
-      if (classes && ref.binding.kind === "class") return classes.structOf(ref.binding.classId);
+      if (ref.binding.kind === "class") return classes.structOf(ref.binding.classId);
       const reserved = typesByKey.get(irTypeBindingKey(ref.binding));
       if (!reserved) emissionFailed(`type ${ref.name} was not reserved`);
       return reservations.physicalIndex(reserved);
@@ -1240,12 +1240,10 @@ function materializePhysicalProgram(
         {
           vectors: vectorTypes,
           vectorPlan: plan.vectors,
-          ...(record.sourceClosures.refCells.length
-            ? { refCells: reserveNativeRefCells(reservations, record.sourceClosures) }
-            : {}),
-          ...(stringTypes
-            ? { strings: { types: stringTypes, key: stringTypes.key, utf8Storage: stringTypes.utf8Storage } }
-            : {}),
+          ...(record.sourceClosures.refCells.length && {
+            refCells: reserveNativeRefCells(reservations, record.sourceClosures),
+          }),
+          strings: stringTypes && { types: stringTypes, key: stringTypes.key, utf8Storage: stringTypes.utf8Storage },
         },
         realm?.requests,
       )
@@ -1255,7 +1253,7 @@ function materializePhysicalProgram(
     stringTypes,
     native?.formatterScratch,
     reservations,
-    (classId) => classes!.structOf(classId),
+    (classId) => classes.structOf(classId),
     sourceClosures,
   );
 
@@ -1325,7 +1323,8 @@ function materializePhysicalProgram(
   const classes = reserveSealedClasses(
     reservations,
     module.types,
-    plan.sealedClasses,
+    plan.sealedClasses ?? [],
+    runtime.prepared.functions,
     stringTypes && { kind: "ref", typeIdx: stringTypes.layout.anyStrTypeIdx },
     (type) => vectorTypes && nativeVectorPhysicalType(vectorTypes, type),
   );

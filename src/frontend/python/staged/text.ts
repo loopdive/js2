@@ -1,9 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The texts of values: `str`, `repr`, f-strings and `%`. */
 import { refuse } from "../diagnostics.js";
+import { percentParts } from "../percent.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
-import { type Dynamic, int, isConstant, isScalar, ListObject, type Scalar, str, type Value } from "./values.js";
+import {
+  type Dynamic,
+  int,
+  isConstant,
+  isScalar,
+  ListObject,
+  type Scalar,
+  str,
+  typeName,
+  type Value,
+} from "./values.js";
 
 const isText = (value: Value | undefined): value is Scalar =>
   value?.kind === "str" || (value?.kind === "dynamic" && value.type === "str");
@@ -116,10 +127,11 @@ const SPEC = /^(?:(.)?([<>^]))?([+ ])?(0)?(\d+)?([,_])?(?:\.(\d+))?([a-zA-Z%])?$
 /** `format(value, spec)`. */
 export function formatted(run: Evaluator, value: Value, spec: string, at: Node): Scalar {
   if (!spec) return textOf(run, value, at);
+  if (!isScalar(value)) return refuse(`a format of a ${typeName(value)} is not supported`, at);
+  if (!isConstant(value)) return laterFormatted(run, value, spec);
   const [, fill = " ", align, sign = "", zero, width, separator, precision, type] =
     SPEC.exec(spec) ?? refuse(`the format '${spec}' is not supported`, at);
   if (zero && separator) refuse("zeros with a separator are not supported", at);
-  if (!isConstant(value)) return refuse("a format of a value known only at run time is not supported", at);
   const body = formattedNow(
     value,
     { separator, type, precision: precision === undefined ? undefined : Number(precision) },
@@ -136,6 +148,14 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   if (side === ">") return str(signed.padStart(size, fill));
   const before = Math.floor(Math.max(0, size - signed.length) / 2);
   return str((fill.repeat(before) + signed).padEnd(size, fill));
+}
+
+/** The program that is left does it (`formats.ts`). */
+function laterFormatted({ residual }: Evaluator, value: Scalar, spec: string): Scalar {
+  const parts = [residual.make({ kind: "str", value: spec })];
+  const one = { value: residual.of(value), conversion: undefined, spec: residual.make({ kind: "format", parts }) };
+  const formatted = residual.make({ kind: "formatted", ...one });
+  return residual.hold("str", residual.make({ kind: "format", parts: [formatted] }));
 }
 
 interface Format {
@@ -199,31 +219,14 @@ function roundedHalfEven(value: number, digits: number): string {
 /** `text % values` */
 export function percentFormatted(run: Evaluator, text: string, value: Value, at: Node): Scalar {
   const values = value.kind === "tuple" ? [...value.items] : [value];
-  const parts: Scalar[] = [];
-  let end = 0;
-  for (const match of text.matchAll(/%(?:%|([-+ 0]*)(\d*)(?:\.(\d+))?([a-zA-Z]))/g)) {
-    parts.push(str(text.slice(end, match.index)));
-    end = match.index + match[0].length;
-    const [all, flags = "", width = "", precision, type] = match;
-    if (all === "%%") {
-      parts.push(str("%"));
-      continue;
-    }
+  const parts = percentParts(text, at).map((part) => {
+    if (typeof part === "string") return str(part);
     const next = values.shift() ?? refuse("not enough arguments for format string", at);
-    const spec = `${flags.includes("-") ? "<" : ""}${flags.replace("-", "")}${width}${precision ? `.${precision}` : ""}`;
-    if (type === "s") {
-      const place = width ? `${flags.includes("-") ? "<" : ">"}${width}` : "";
-      parts.push(formatted(run, textOf(run, next, at), place + (precision ? `.${precision}` : ""), at));
-    } else
-      parts.push(
-        formatted(
-          run,
-          next.kind === "float" && type === "d" ? int(Math.trunc(next.value)) : next,
-          `${spec}${type}`,
-          at,
-        ),
-      );
-  }
+    const { code, spec } = part;
+    if (code === "s" || code === "r") return formatted(run, (code === "s" ? textOf : reprOf)(run, next, at), spec, at);
+    const isInt = next.kind === "float" && spec.endsWith("d");
+    return formatted(run, isInt ? int(Math.trunc(next.value)) : next, spec, at);
+  });
   if (values.length) refuse("not all arguments converted during string formatting", at);
-  return joined(run, [...parts, str(text.slice(end))]);
+  return joined(run, parts);
 }
