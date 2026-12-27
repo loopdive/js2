@@ -1,52 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * Issue #5375 — prettier's `printDocToString` never returned for an array doc.
- *
- * The loop was not in the printer at all. `ROOT_INDENT` (prettier's
- * `src/document/printer/indent.js`) is an object literal with an accessor —
- * `get root() { return ROOT_INDENT; }` — so it lives on the host, while its
- * JSDoc `@type {RootIndent}` registers a compiler struct for the same shape.
- * The printer's command stack `[{ indent: ROOT_INDENT, mode, doc }]` is a vec
- * of records whose `indent` field is that struct, so storing the host object
- * there rebuilds it property by property (`buildRecordFromExternref`, #5243).
- * Reading `root` runs the getter; the getter's compiled callback was typed to
- * RETURN the same struct, so it rebuilt the same host object again, read `root`
- * again, and recursed through the host. Two defects made that a hang rather
- * than a crash, and both are fixed here:
- *
- *  A. A callback the host invokes as an accessor or method (`needsThis`, the
- *     `__make_getter_callback` bridge) now returns reference results as an
- *     externref (`hostFacingCallbackReturnType`, callback-ctor-bridge.ts). The
- *     host can only ever receive an externref, so the struct type bought
- *     nothing but the rebuild; the getter now hands `ROOT_INDENT` back as the
- *     host object it is.
- *  B. `__extern_get` swallowed the stack-overflow `RangeError` the recursion
- *     eventually produced and fell through to `_safeGet`, which re-ran the same
- *     read — re-descending until it overflowed again, a few frames higher.
- *     Measured: pinned at depth ~335, tens of thousands of unwind/re-descend
- *     cycles per second, never returning to depth 0. `_rethrowIfProxyOrRevoked`
- *     now re-throws a `RangeError` as the abrupt completion it is.
- *
- * Both lanes of the dogfood harness reproduced it (`compileAndRunUpstreamModule`:
- * Node passes, the Wasm worker times out in the EXECUTION stage), and the
- * fixture below is the two-file reduction that still looped on the parent —
- * including with the pushed literal hoisted into a `const`, which prettier's
- * full file happens to survive but the reduction does not.
- *
- * Why the assertions are shaped this way:
- *  - The loop lives inside a single `push`/record conversion, so no step
- *    counter in the JS loop can bound it. The bound is inside the getter: after
- *    64 reads it throws. On the parent that turns the hang into a `RangeError`
- *    that propagates out of `printDocToString` (fast, deterministic); with the
- *    fix the getter runs exactly ONCE for `["a"]` — measured with a host-import
- *    trace, not assumed — and the count is asserted exactly.
- *  - The `RangeError` test pins B on its own: a getter that throws one must run
- *    once and the error must reach the compiled `catch`. On the parent the
- *    swallow-and-retry ran it twice.
- *  - A getter-less `ROOT` with the same typedef passes on the parent too (the
- *    record rebuild reads `root` as undefined and stops); it is the control
- *    that the fix did not simply disable the rebuild.
- */
+//
+// #5375 — a constant whose getter returns the constant itself (`get root() { return ROOT_INDENT; }`, from
+// prettier's `indent.js`), kept in the records of a command stack. Moving it around must not read the getter:
+// that once ran without end.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,12 +15,7 @@ afterAll(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
-/**
- * prettier's `indent.js`, reduced to the two ingredients the loop needs: the
- * recursive JSDoc type (drop it and the parent terminates — measured) and the
- * self-returning accessor (drop it and the parent terminates — measured). The
- * read budget is the test's bound; it never fires with the fix.
- */
+/** prettier's `indent.js`, reduced. After 64 reads the getter throws, so a loop ends the test. */
 const INDENT_MODULE = `
 /**
 @typedef {{
@@ -102,10 +53,7 @@ function rootGetterReads() {
 export { ROOT_INDENT, ROOT_NO_GETTER, rootGetterReads };
 `;
 
-/**
- * prettier's `printDocToString`, reduced to the STRING and ARRAY arms. The
- * command stack is what forces `ROOT_INDENT` into the record struct.
- */
+/** prettier's `printDocToString`, reduced to texts and arrays, with the constant in the first record. */
 const PRINTER_MODULE = `
 import { ROOT_INDENT, ROOT_NO_GETTER, rootGetterReads } from "./indent.js";
 
@@ -117,11 +65,6 @@ function getDocType(doc) {
   return null;
 }
 
-// The typed constant must be referenced IN the initializer literal: that is
-// what types the record's \`indent\` field as the RootIndent struct. Passing it
-// in as an (untyped) parameter types the field externref, nothing is rebuilt,
-// and the loop never happens — which is why there are three copies below
-// rather than one parameterized printer.
 function print(doc) {
   const commands = [{ indent: ROOT_INDENT, mode: MODE_BREAK, doc }];
   let output = "";
@@ -208,10 +151,7 @@ export function printABWithoutGetter() {
 }
 `;
 
-/**
- * Fix B on its own: a host-object getter that throws a RangeError. The count
- * says whether the read ran the getter once (spec) or twice (swallow, retry).
- */
+/** The getter runs once, and its error reaches the `catch`. */
 const THROWING_GETTER_MODULE = `
 let boomReads = 0;
 
@@ -231,12 +171,7 @@ export function readBoom() {
 }
 `;
 
-/**
- * Anti-vacuity control. Same harness, same compile options, a value the
- * fixture computes in plain arithmetic. If the wrappers, the instantiation or
- * `__module_init` silently stopped running, this returns something other than
- * 7 and the suite says so instead of the assertions above passing by accident.
- */
+/** Shows that a wrong answer would be seen. */
 const CONTROL_MODULE = `
 export function control() {
   return 3 + 4;
@@ -268,7 +203,6 @@ async function instantiate(
     allowJs: true,
     skipSemanticDiagnostics: true,
     platform: "web",
-    experimentalIR: true,
     deferTopLevelInit: true,
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -289,21 +223,15 @@ const PRINTER_NAMES = [
   { name: "printABWithoutGetter", type: "string" },
 ] as const;
 
-describe("#5375 a host-invoked getter typed as a struct must not rebuild its own receiver", () => {
-  it("prints a one-element array doc whose indent is a self-referencing host object", async () => {
-    // Parent commit: never returns (bounded here to a RangeError by the getter's
-    // read budget). The loop is inside the FIRST record conversion, at the
-    // command stack's initializer — before the printer's loop runs at all.
+describe("#5375 a constant whose getter returns the constant", () => {
+  it("prints a one-element array doc whose indent is a self-referencing constant", async () => {
     const exports = await instantiate(PRINTER_PROJECT, "printer.js", PRINTER_NAMES);
     expect(call(exports, "printA")).toBe("a");
   });
 
-  it("runs the `root` getter exactly once for that doc", async () => {
-    // Measured with a host-import trace on the fixed compiler: one
-    // `__extern_get(ROOT_INDENT, "root")`. On the parent the same call recurses
-    // until the budget throws, so this is where a partial fix would show.
+  it("does not run the `root` getter for that doc", async () => {
     const exports = await instantiate(PRINTER_PROJECT, "printer.js", PRINTER_NAMES);
-    expect(call(exports, "rootReadsForA")).toBe(1);
+    expect(call(exports, "rootReadsForA")).toBe(0);
   });
 
   it("prints a two-element doc through the inline-literal push", async () => {
@@ -312,25 +240,16 @@ describe("#5375 a host-invoked getter typed as a struct must not rebuild its own
   });
 
   it("prints it through the hoisted-literal push as well", async () => {
-    // The issue's hypothesis was that hoisting the literal is what terminates.
-    // In this reduction the hoisted form looped on the parent too — the cycle
-    // starts at the initializer, not at the push — so both forms are pinned.
     const exports = await instantiate(PRINTER_PROJECT, "printer.js", PRINTER_NAMES);
     expect(call(exports, "printABHoisted")).toBe("ab");
   });
 
-  it("control: a getter-less indent with the same typedef prints on the parent too", async () => {
-    // Passes before and after: the record rebuild reads `root` as undefined and
-    // stops. It fails only if the rebuild itself were disabled, which is NOT
-    // what this fix does.
+  it("control: a getter-less indent with the same typedef prints", async () => {
     const exports = await instantiate(PRINTER_PROJECT, "printer.js", PRINTER_NAMES);
     expect(call(exports, "printABWithoutGetter")).toBe("ab");
   });
 
   it("a RangeError thrown by a host-object getter runs the getter once and reaches the catch", async () => {
-    // Parent commit: "range:2" — `__extern_get` swallowed the first throw and
-    // `_safeGet` ran the getter again. That retry is what turned a stack
-    // overflow into an endless re-descend.
     const exports = await instantiate({ "boom.js": THROWING_GETTER_MODULE }, "boom.js", [
       { name: "readBoom", type: "string" },
     ]);

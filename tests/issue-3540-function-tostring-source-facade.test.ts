@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -14,8 +15,8 @@ async function run(source: string): Promise<number> {
     `compile failed:\n${(result.errors ?? []).map((e) => `  L${e.line}: ${e.message}`).join("\n")}`,
   ).toBe(true);
   expect(result.imports.filter((i) => i.module === "env")).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 const rawClosureSource = `

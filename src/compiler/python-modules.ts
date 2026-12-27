@@ -2,12 +2,11 @@
 /** (#9504) The Python files that a program imports, each as a TypeScript module and the code that joins it. */
 import type { ImportedPython } from "../frontend/python/imported/join.js";
 import type { ResidualProgram, SourceFile } from "../frontend/python/staged/program.js";
+import type { Accelerator } from "../frontend/python/staged/support.js";
 import type { ImportedNames, Statement } from "../frontend/python/syntax.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
-import type { CompileResult } from "../index.js";
-import { failResult } from "./output.js";
 import { isPythonFile, type ProgramFiles } from "./python-files.js";
 
 /** A Python file that cannot be compiled. */
@@ -37,6 +36,8 @@ const moduleNameOf = (file: string): string => file.replace(/^.*\/|\.py$/g, "");
 /** The frontend loads only for a program with a Python file. */
 export async function withPythonModules<Program extends PythonProgram>(
   program: Program,
+  /** What `torch.accelerator` finds. */
+  accelerator?: Accelerator,
 ): Promise<WithPythonModules<Program>> {
   const names = Object.keys(program.files).filter(isPythonFile);
   if (names.length === 0) return { program, failures: [] };
@@ -80,7 +81,7 @@ export async function withPythonModules<Program extends PythonProgram>(
     modules.clear();
     const { entry } = program;
     const residual = attempt(entry, () =>
-      residualProgram({ name: entry, text: program.files[entry]! }, moduleIn(program)),
+      residualProgram({ name: entry, text: program.files[entry]! }, moduleIn(program), accelerator),
     );
     if (residual?.callsKernels) return { program, failures, withKernels: residual };
     if (residual) add(entry, () => residual.statements);
@@ -127,10 +128,3 @@ const facadeResolutions = (resolutions: ProjectModuleResolutions): ProjectModule
       Object.fromEntries(Object.entries(edges).map(([specifier, target]) => [specifier, facadeName(target)])),
     ]),
   );
-
-/** The direct path's answer for a program with a Python file. */
-export function refusedOnDirectPath(files: ProgramFiles["files"]): CompileResult | undefined {
-  const file = Object.keys(files).find(isPythonFile);
-  const message = "Only the IR path compiles Python files: leave out 'ir: false' (--no-ir)";
-  return file === undefined ? undefined : failResult([{ message, file, line: 1, column: 1, severity: "error" }]);
-}

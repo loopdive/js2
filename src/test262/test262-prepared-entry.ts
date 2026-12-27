@@ -18,7 +18,6 @@ import {
   withLibrarySources,
 } from "../compiler/realm-library-supply.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
-import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
@@ -63,6 +62,7 @@ import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js
 import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
+import { GivenUp } from "../ir/analysis/object-flow/given-up.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import {
   type CompileBackend,
@@ -156,17 +156,10 @@ function ownData(value: object, key: PropertyKey): PropertyDescriptor {
   if (!descriptor || !Object.hasOwn(descriptor, "value")) invalidRequest(`own DATA field required: ${String(key)}`);
   return descriptor;
 }
-/** This check runs before any options merge, spread, getter or legacy delegate. */
-function selected(options: Test262CompileOptions | undefined): boolean {
-  if (options === undefined) return false;
+/** This check runs before any options merge, spread or getter. */
+function requireRequest(options: Test262CompileOptions): void {
   if (options === null || typeof options !== "object") invalidRequest("options must be an object");
-  const descriptor = Object.getOwnPropertyDescriptor(options, "wholeProgram");
-  if (!descriptor) {
-    if (Reflect.has(options, "wholeProgram")) invalidRequest("inherited wholeProgram request");
-    return false;
-  }
-  if (!Object.hasOwn(descriptor, "value")) invalidRequest("wholeProgram accessor");
-  const request: unknown = descriptor.value;
+  const request: unknown = ownData(options, "wholeProgram").value;
   if (request === null || typeof request !== "object") invalidRequest("malformed wholeProgram request");
   if (Object.getPrototypeOf(request) !== Object.prototype && Object.getPrototypeOf(request) !== null)
     invalidRequest("request must be a plain DATA record");
@@ -175,28 +168,23 @@ function selected(options: Test262CompileOptions | undefined): boolean {
     invalidRequest("closed request fields required");
   if (ownData(request, "kind").value !== "prepared-program-required" || ownData(request, "version").value !== 1)
     invalidRequest("unsupported wholeProgram request");
-  return true;
 }
-/** Selected options are DATA-only; the omitted route retains the public API. */
-function strictOptions(defaults?: Test262CompileOptions, options?: Test262CompileOptions): Test262CompileOptions {
+/** Options are DATA-only. */
+function strictOptions(options: Test262CompileOptions): Test262CompileOptions {
+  requireRequest(options);
+  if (Object.getPrototypeOf(options) !== Object.prototype && Object.getPrototypeOf(options) !== null)
+    invalidRequest("options require a plain DATA record");
   const copy: Record<string, unknown> = Object.create(null);
-  for (const input of [defaults, options]) {
-    if (input === undefined) continue;
-    const wasSelected = selected(input);
-    if (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)
-      invalidRequest("selected options require a plain DATA record");
-    for (const key of Reflect.ownKeys(input)) {
-      const descriptor = ownData(input, key);
-      if (key === "wholeProgram") continue;
-      if (typeof key !== "string") invalidRequest("symbol option");
-      Object.defineProperty(copy, key, {
-        value: descriptor.value,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-    }
-    if (selected(input) !== wasSelected) invalidRequest("request changed during option capture");
+  for (const key of Reflect.ownKeys(options)) {
+    const descriptor = ownData(options, key);
+    if (key === "wholeProgram") continue;
+    if (typeof key !== "string") invalidRequest("symbol option");
+    Object.defineProperty(copy, key, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
   // These are explicit strict-wrapper defaults, never a waiver for true.
   if (copy.sourceMap === undefined) copy.sourceMap = false;
@@ -654,7 +642,8 @@ function present(
     libraries: [],
     writtenOver: new Map(),
   };
-  const analyze = (graph: Record<string, string>) => {
+  const givenUp = new GivenUp();
+  const analyze = (graph: Record<string, string>, holdsEvals = analysis.writtenOver.size > 0) => {
     const ast = analyzeMultiSource(
       graph,
       entryFile,
@@ -664,19 +653,22 @@ function present(
         skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
         ...(standalone &&
-          standaloneSourceAnalysis({
-            isScript: scriptGoal,
-            sharesRealm: options.sharesRealm,
-            guardsKeys: options.guardKeys,
-            globalNames: options.globalNames,
-          })),
+          standaloneSourceAnalysis(
+            {
+              isScript: scriptGoal,
+              sharesRealm: options.sharesRealm,
+              guardsKeys: options.guardKeys,
+              globalNames: options.globalNames,
+            },
+            givenUp,
+          )),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
-    if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
+    if (readable && !holdsEvals) keepSourcePlaces(ast.entryFile, source, readable);
     return withoutDiagnostics(
       markedAsWritten(ast, analysis.writtenOver),
       (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryName(analysis.libraries, diagnostic),
@@ -712,24 +704,32 @@ function present(
     const elidedFiles = givesTexts ? withRealmTexts(unelided, entryFile) : unelided;
     return { files: elidedFiles, checked: elidedFiles === deferringFiles ? deferringAst : undefined };
   };
-  const selected = selectSources();
-  if ("success" in selected) return selected;
-  const elidedFiles = selected.files;
-  const elidedAst = selected.checked ?? analyze(elidedFiles);
-  const compileWritten = (graph: Graph): CompileResult => {
-    const joins = (libraries: readonly SourceSupply[]) =>
-      Object.assign(analysis, { libraries, writtenOver: graph.writtenOver });
+  const plan = (graph: Graph): LibraryPlan | CompileResult => {
+    const { writtenOver } = graph;
+    const joins = (libraries: readonly SourceSupply[]) => Object.assign(analysis, { libraries, writtenOver });
     joins([]);
-    return presentWithTexts(request, graph, analyze, joins);
+    return planWithTexts(request, graph, analyze, joins);
   };
-  const asSupplied: Graph = { files: elidedFiles, ast: elidedAst, writtenOver: new Map() };
-  if (!standalone || options.allowJs !== true) return compileWritten(asSupplied);
-  // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
-  const inlined = withWrittenForms(elidedFiles, elidedAst, analyze, options);
-  const result = compileWritten(inlined);
-  if (result.success || inlined.writtenOver.size === 0) return result;
-  const supplied = compileWritten(asSupplied);
-  return supplied.success ? supplied : result;
+  // (#10027) End the selection frame before building a new graph. Only overwritten texts need the old graph for retry.
+  let fallback: Graph | undefined;
+  const select = (): LibraryPlan | CompileResult => {
+    const selected = selectSources();
+    if ("success" in selected) return selected;
+    const { files, checked } = selected;
+    const ast = checked ?? analyze(files);
+    if (!standalone || options.allowJs !== true) return plan({ files, ast, writtenOver: new Map() });
+    // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
+    const inlined = withWrittenForms(files, ast, (graph) => analyze(graph, true), options);
+    if (inlined.writtenOver.size) fallback = { files, ast, writtenOver: new Map() };
+    return plan(inlined);
+  };
+  const run = (choice: LibraryPlan | CompileResult) => "success" in choice ? choice : compileLibraries(choice);
+  const result = run(select());
+  if (result.success || !fallback) return result;
+  const supplied = plan(fallback);
+  fallback = undefined;
+  const retry = run(supplied);
+  return retry.success ? retry : result;
 }
 
 const entryKeyOf = (files: Record<string, string>, entryFile: string): string =>
@@ -742,13 +742,29 @@ function withRealmTexts(files: Record<string, string>, entryFile: string): Recor
   return text === files[key] ? files : { ...files, [key]: text };
 }
 
-/** `present`'s compile of one written graph, with the scripts of its dynamic code and the realm libraries it demands. */
-function presentWithTexts(
+interface LibraryPlan {
+  readonly request: PresentRequest;
+  readonly files: Record<string, string>;
+  readonly original?: MultiTypedAST;
+  readonly analyze: (graph: Record<string, string>) => MultiTypedAST;
+  readonly joins: (libraries: readonly SourceSupply[]) => void;
+  readonly codeTexts: readonly LiteralDynamicCodeText[];
+  readonly demanded: DemandedLibraries;
+  readonly makesOthers: boolean;
+  readonly inspection?: SourceSupply;
+  readonly aborts?: ConsoleAborts;
+}
+
+// (#8759, #9338) On a compiled library a program that needs another must have its sources.
+const sourcesBeside = (demanded: DemandedLibraries) => demanded.compiled ? demanded.asSources : demanded.sources;
+
+/** Find the scripts and realm libraries of one written graph, including console retries. */
+function planWithTexts(
   request: PresentRequest,
   { files: analyzedFiles, ast: analyzedAst, writtenOver }: Graph,
-  analyze: (graph: Record<string, string>) => MultiTypedAST,
-  joins: (libraries: readonly SourceSupply[]) => void,
-): CompileResult {
+  analyze: LibraryPlan["analyze"],
+  joins: LibraryPlan["joins"],
+): LibraryPlan | CompileResult {
   const { entryFile, options, scriptGoal, isolatedEval, profile } = request;
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
@@ -773,6 +789,39 @@ function presentWithTexts(
       "identifier uses the reserved dynamic-function prefix",
     );
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
+  // The libraries are JavaScript.
+  const dynamicCode = parsedDynamicCode(codeTexts);
+  const makesOthers = makesRealms([analyzedAst.entryFile]);
+  const codes = dynamicCode.map(({ code }) => code);
+  const intl = options.allowJs ? intlLibrary(analyzedAst, codes) : undefined;
+  const supplies = intl ? suppliesOf(options, intl, makesOthers) : [];
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
+  const beside = sourcesBeside(demanded);
+  const joined = options.allowJs && makesOthers && beside ? withLibraryInScript(analyzedFiles, entryKey, beside) : undefined;
+  if (joined) {
+    const { files, named } = joined;
+    const next = { ...request, options: { ...options, realmLibraries: [...(options.realmLibraries ?? []), named] } };
+    return planWithTexts(next, { files, ast: analyze(files), writtenOver }, analyze, joins);
+  }
+  const inspection = options.allowJs && beside ? consoleLibrary(analyzedAst) : undefined;
+  const aborts = inspection && !holdsNodeLibrary(analyzedAst)
+    ? new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.environment === "wasi")
+    : undefined;
+  const plan = { request, files: analyzedFiles, analyze, joins, codeTexts, makesOthers, inspection, aborts };
+  // An image can still use the original graph. Without one, a nonempty source list always gets a new checker.
+  if (!demanded.sources.length || demanded.compiled || options.libraryImages?.length || options.needsImage )
+    return { ...plan, original: analyzedAst, demanded };
+  // Intl's lazy text and realm factory close over the old checker. Keep web parts by identity for joinWebLibrary.
+  const sources = demanded.sources.map((supply): SourceSupply =>
+    supply === intl ? { kind: "source", library: intl.library, text: intl.text } : supply,
+  );
+  return { ...plan, demanded: { sources } };
+}
+
+function compileLibraries({
+  request, files: analyzedFiles, original: analyzedAst, analyze, joins, codeTexts, demanded, makesOthers, inspection, aborts,
+}: LibraryPlan): CompileResult {
+  const { options, entryFile, scriptGoal } = request;
   let misfit: CompileError | undefined;
   const compileWith = ({ sources, compiled }: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     const libraries = joinWebLibrary(sources);
@@ -782,7 +831,7 @@ function presentWithTexts(
     const programFiles = libraries.length
       ? withLibrarySources(analyzedFiles, libraries, options.freezeBuiltIns)
       : analyzedFiles;
-    const programAst = libraries.length
+    const programAst = libraries.length || !analyzedAst
       ? analyze(programFiles)
       : compiled
         ? withoutDiagnostics(analyzedAst, (diagnostic) => missesCompiledGlobal(compiled, diagnostic))
@@ -791,27 +840,13 @@ function presentWithTexts(
       presentAnalyzed({ ...target, meetAbort, misfit }, graph, ast, added, compiled),
     );
   };
-  // The libraries are JavaScript.
-  const dynamicCode = parsedDynamicCode(codeTexts);
-  const makesOthers = makesRealms([analyzedAst.entryFile]);
-  const codes = dynamicCode.map(({ code }) => code);
-  const supplies = options.allowJs ? suppliesOf(options, analyzedAst, codes, makesOthers) : [];
-  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
-  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No
-  // source library joins a program on a compiled one, (#9338) which then needs that one's text.
-  const beside = demanded.compiled ? demanded.asSources : demanded.sources;
+  const beside = sourcesBeside(demanded);
   if (!options.allowJs || !beside) return compileWith(demanded);
-  const joined = makesOthers ? withLibraryInScript(analyzedFiles, entryKey, beside) : undefined;
-  if (joined) {
-    const { files, named } = joined;
-    const next = { ...request, options: { ...options, realmLibraries: [...(options.realmLibraries ?? []), named] } };
-    return presentWithTexts(next, { files, ast: analyze(files), writtenOver }, analyze, joins);
-  }
   // (#9482) On an image that holds `sources`, or with their texts where there is none or the program does not fit on it.
   const compileWithSources = (sources: readonly SourceSupply[], meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     try {
       // What did not fit once does not fit with one library more.
-      const compiled = misfit || makesOthers ? undefined : imageOf(options.libraryImages ?? [], sources, analyzedAst, scriptGoal);
+      const compiled = misfit || makesOthers || !analyzedAst ? undefined : imageOf(options.libraryImages ?? [], sources, analyzedAst, scriptGoal);
       const onImage = compiled && compileWith({ sources: [], compiled });
       if (onImage?.success) return onImage;
       if (onImage) misfit = imageMisfit(entryFile, onImage.errors[0]?.message);
@@ -823,16 +858,16 @@ function presentWithTexts(
   };
   const compileDemanded = (meetAbort?: PresentRequest["meetAbort"]): CompileResult =>
     demanded.compiled ? compileWith(demanded, meetAbort) : compileWithSources(beside, meetAbort);
-  const inspection = consoleLibrary(analyzedAst);
   if (!inspection) return compileDemanded();
   const inspected = [...beside, inspection];
-  if (holdsNodeLibrary(analyzedAst)) return compileWithSources(inspected);
-  const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.environment === "wasi");
-  try {
-    const result = compileDemanded(aborts.meet);
-    if (result.startedWhileCompiling || !aborts.met) return result;
-  } catch (error) {
-    if (!aborts.met) throw error;
+  if (!aborts) return compileWithSources(inspected);
+  if (aborts.trialPays) {
+    try {
+      const result = compileDemanded(aborts.meet);
+      if (result.startedWhileCompiling || !aborts.met) return result;
+    } catch (error) {
+      if (!aborts.met) throw error;
+    }
   }
   const inspecting = compileWithSources(inspected);
   return inspecting.success ? inspecting : compileWith(demanded);
@@ -865,11 +900,9 @@ function withLibraryInScript(files: Record<string, string>, entryKey: string, so
  */
 function suppliesOf(
   { realmLibraries = [] }: Test262CompileOptions,
-  ast: MultiTypedAST,
-  dynamicCode: readonly ts.SourceFile[],
+  intl: SourceSupply,
   makesOthers: boolean,
 ): readonly RealmLibrarySupply[] {
-  const intl = intlLibrary(ast, dynamicCode);
   const own = [...GLOBAL_LIBRARIES, intl];
   const hasGlobalOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
     one.library.globals.some((name) => library.globals.includes(name));
@@ -993,7 +1026,6 @@ function presentAnalyzed(
     // included; a graph exempts allowJs input from it.
     multiAst: singleSource ? null : ast,
     errors,
-    codegenOptions: { link: options.link ?? [], sourceMap: options.sourceMap === true },
     sourcesContent: new Map(ast.sourceFiles.map((source) => [source.fileName, source.text])),
     diagnosticAnchor: ast.entryFile,
     runEarlyErrorsOnAllowJs: singleSource || options.enforceJsEarlyErrors === true,
@@ -1112,13 +1144,12 @@ function presentAnalyzed(
  */
 export async function compile(
   source: string,
-  options?: Test262CompileOptions,
+  options: Test262CompileOptions,
   elide: DeadCodeElision = elideDeadCode,
   unlowerableBodies?: UnlowerableBodies,
   pipeline: Pipeline = runPreparedIrPipelinePresentation,
 ): Promise<CompileResult> {
-  if (!selected(options)) return legacy.compile(source, options);
-  const captured = strictOptions(undefined, options);
+  const captured = strictOptions(options);
   if (captured.fileName !== undefined && typeof captured.fileName !== "string")
     invalidRequest("fileName must be a string");
   const file = captured.fileName ?? "input.ts";
@@ -1128,46 +1159,8 @@ export async function compile(
 export async function compileMulti(
   files: Record<string, string>,
   entryFile: string,
-  options?: Test262CompileOptions,
+  options: Test262CompileOptions,
   located?: LocatePlace,
 ): Promise<CompileResult> {
-  if (!selected(options)) return legacy.compileMulti(files, entryFile, options);
-  return present(files, entryFile, strictOptions(undefined, options), false, undefined, undefined, undefined, located);
-}
-/** Strict calls reanalyze the complete graph; no stale per-unit preparation is reused. */
-export function createIncrementalCompiler(defaultOptions?: Test262CompileOptions): {
-  compile(source: string, options?: Test262CompileOptions): Promise<CompileResult>;
-  compileMulti(
-    files: Record<string, string>,
-    entryFile: string,
-    options?: Test262CompileOptions,
-  ): Promise<CompileResult>;
-  dispose(): void;
-} {
-  const strictDefault = selected(defaultOptions);
-  const strictDefaults = strictDefault ? strictOptions(undefined, defaultOptions) : undefined;
-  let delegate = strictDefault ? undefined : legacy.createIncrementalCompiler(defaultOptions);
-  let disposed = false;
-  const legacyCompiler = () => (delegate ??= legacy.createIncrementalCompiler(defaultOptions));
-  return {
-    async compile(source, options) {
-      if (disposed) throw new Error("test262 prepared compiler is disposed");
-      const strict = strictDefault || selected(options);
-      if (!strict) return legacyCompiler().compile(source, options);
-      const captured = strictOptions(strictDefault ? strictDefaults : defaultOptions, options);
-      if (captured.fileName !== undefined && typeof captured.fileName !== "string")
-        invalidRequest("fileName must be a string");
-      return present({ [captured.fileName ?? "input.ts"]: source }, captured.fileName ?? "input.ts", captured, true);
-    },
-    async compileMulti(files, entryFile, options) {
-      if (disposed) throw new Error("test262 prepared compiler is disposed");
-      const strict = strictDefault || selected(options);
-      if (!strict) return legacyCompiler().compileMulti(files, entryFile, options);
-      return present(files, entryFile, strictOptions(strictDefault ? strictDefaults : defaultOptions, options));
-    },
-    dispose() {
-      disposed = true;
-      delegate?.dispose();
-    },
-  };
+  return present(files, entryFile, strictOptions(options), false, undefined, undefined, undefined, located);
 }

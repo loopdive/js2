@@ -6,7 +6,6 @@
  * declaration that goes on after the line break. A `let [` stays the SyntaxError the lookahead of §14.5 makes it.
  */
 import { blankText } from "../shared/blank-text.js";
-import { PositionMap } from "../position-map.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
 
@@ -23,14 +22,6 @@ interface Gap {
  * The `;` may stand where a line ends, so the caller takes the lines from `source` (`keepSourcePlaces`).
  */
 export const maskLetStatements = (source: string): string => endLetStatements(source).masked;
-
-/** The same as an insertion, with the map back to `source`. */
-export function insertLetSemicolons(source: string): { source: string; positionMap: PositionMap } {
-  const ends = [...endLetStatements(source).ends].sort((a, b) => a - b);
-  const pieces = [0, ...ends].map((from, index) => source.slice(from, ends[index]));
-  const edits = ends.map((end) => ({ origStart: end, origEnd: end, newLength: 1 }));
-  return { source: pieces.join(";"), positionMap: ends.length ? new PositionMap(edits) : PositionMap.identity() };
-}
 
 /** One `let` for each parse: what TypeScript answers after the first is its recovery. */
 function endLetStatements(source: string): { masked: string; ends: readonly number[] } {

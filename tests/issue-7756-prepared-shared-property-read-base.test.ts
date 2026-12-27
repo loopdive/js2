@@ -3,7 +3,7 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { REALM_BRAND } from "../src/runtime/contracts/native-realm-catalog.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
@@ -493,8 +493,9 @@ it("reads live Function.prototype method data only after excluding an own shadow
   expect(read).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
   expect(read).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
   expect(functions[native]).toContain("ref.eq");
-  expect(functions[native]?.match(/^ +array\.get /gm)).toHaveLength(3);
-  expect(functions[native]).not.toMatch(/^ +loop\b/m);
+  // (#10003) One loop over the function's own keys, then the slot of the parent.
+  expect(functions[native]?.match(/^ +array\.get /gm)).toHaveLength(2);
+  expect(functions[native]?.match(/\(loop\b/gm)).toHaveLength(1);
   // (#9471) One call makes the function's object where nothing has read it yet. (#9593) The others look at a built-in's.
   const nameOf = (index: string): string => functions[Number(index)]!.split(" ", 1)[0]!;
   const calls = [...functions[native]!.matchAll(/^ +call (\d+)\s*$/gm)].map(([, callee]) => nameOf(callee!));

@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { deadScratch } from "../src/backend/wasmgc/program/method-region.js";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";

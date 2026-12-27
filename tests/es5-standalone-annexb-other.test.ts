@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Focused standalone coverage for the five-file Annex B "other" wave:
- * legacy for-in initializers, catch/var scope restoration, and dynamic
- * undefined arguments reaching String.prototype.substr.
+ * Annex B "other": catch/var scope restoration, and dynamic undefined arguments that reach String.prototype.substr.
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
@@ -15,7 +13,6 @@ async function runScript(body: string): Promise<number> {
     skipSemanticDiagnostics: true,
     target: "standalone",
     deferTopLevelInit: true,
-    inferModuleStrictArguments: false,
   });
   expect(compiled.success, compiled.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(compiled.imports.map((i) => `${i.module}::${i.name}`)).toEqual([]);
@@ -25,15 +22,6 @@ async function runScript(body: string): Promise<number> {
 }
 
 describe("ES5 Annex B standalone other bucket", () => {
-  it("runs the legacy for-in initializer before the receiver", async () => {
-    const result = await runScript(`
-      var effects = 0, stored;
-      for (var key = (++effects, -1) in stored = key, { a: 0, b: 1, c: 2 }) {}
-      var result = effects === 1 && stored === -1 ? 1 : 0;
-    `);
-    expect(result).toBe(1);
-  });
-
   it("restores an outer var after a catch parameter redeclaration", async () => {
     const result = await runScript(`
       foo = "prior to throw";

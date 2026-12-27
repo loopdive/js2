@@ -14,7 +14,7 @@ import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
-import { bundleArtifactHash } from "../bundle-manifest.js";
+import { artifactHash } from "./artifact-hash.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
@@ -38,7 +38,7 @@ function profiledBodies(profile: ColdRegionProfile, raw: WasmModule<LoweredInstr
   const hashes = new Map<number, string>();
   let index = 0;
   for (const body of names.size ? emittedFunctionBodies(emitBinary(raw)) : []) {
-    if (names.has(raw.functions[index]!.name)) hashes.set(index, bundleArtifactHash(body));
+    if (names.has(raw.functions[index]!.name)) hashes.set(index, artifactHash(body));
     index++;
   }
   return hashes;
@@ -64,13 +64,12 @@ function optimizeProgram(
   program: NeutralProgram,
   backend: CompileTargetProfile["backend"],
   options: PreparedProfileOptions,
-  relocatableObject: boolean,
   finish: (passed: NeutralProgram) => WasmModule<LoweredInstr>,
 ): NeutralProgram {
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
   let passed = finalizeInternalGcProgram(
     program,
-    request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(finish(baseline))) },
+    request && { request, fingerprint: (baseline) => artifactHash(emitBinary(finish(baseline))) },
     options.experimentalCompactRecordParentCache !== false,
   );
   // A cold arm is named by its place among the emitted `if`s, which only the WasmGC form shares with the program.
@@ -78,7 +77,6 @@ function optimizeProgram(
     passed = outlineColdRegions(passed, coldRegionProfile, profiledBodies(coldRegionProfile, finish(passed)));
   if (
     fieldOrderProfile &&
-    !relocatableObject &&
     !passed.imports.length &&
     request?.mode !== "instrument" &&
     options.truthinessProfiling?.mode !== "map"
@@ -100,7 +98,6 @@ export function lowerPreparedProgram(
   mod: WasmModule,
   { backend, environment }: CompileTargetProfile,
   options: PreparedProfileOptions & Pick<CompileOptions, "prefer">,
-  relocatableObject: boolean,
   library?: CompiledLibrary,
   regExpSlots?: readonly number[],
 ): LoweredPreparedProgram {
@@ -110,7 +107,7 @@ export function lowerPreparedProgram(
   if (backend === "linear" && library && (command || options.hostServices))
     throw new Error("a program on a compiled library for linear memory cannot ask its host");
   const separate = options.regExpLink === "separate";
-  if (separate && (command || library || relocatableObject || !regExpSlots))
+  if (separate && (command || library || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
   const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
   const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule<LoweredInstr> => {
@@ -121,7 +118,7 @@ export function lowerPreparedProgram(
     const complete = encodableProgram(neutral);
     const lowered = start ? evaluateStartup(complete, start) : complete;
     // Another module that is joined with this one has data of its own, or none.
-    return library || relocatableObject || separate ? lowered : withStoredTexts(lowered, lowered !== complete);
+    return library || separate ? lowered : withStoredTexts(lowered, lowered !== complete);
   };
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
@@ -137,7 +134,7 @@ export function lowerPreparedProgram(
   }
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
-  const passed = passes ? optimizeProgram(program, backend, options, relocatableObject, finish) : program;
+  const passed = passes ? optimizeProgram(program, backend, options, finish) : program;
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
   if (command) return { module: toWasiCommand(gcProgram(finish(passed)), hidesTime), started: false };

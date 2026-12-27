@@ -3,7 +3,7 @@ import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 async function run(source: string, fn: string, args: unknown[] = []): Promise<unknown> {
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) {
     throw new Error(
       `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}\nWAT:\n${result.wat}`,
@@ -205,7 +205,7 @@ describe("fast mode arrays - quick check", () => {
       export function test(): number {
         const arr: number[] = [1, 2, 3, 4];
         const found = arr.find((x: number): boolean => x > 2);
-        return found;
+        return found!;
       }
     `,
         "test",

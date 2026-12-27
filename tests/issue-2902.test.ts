@@ -20,6 +20,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const HARNESS_T262 = `
 class Test262Error {
@@ -56,7 +57,7 @@ describe("#2902 — native standalone Test262Error", () => {
         expect(r.success).toBe(true);
         const envImports = r.imports.filter((i) => i.module === "env").map((i) => i.name);
         expect(envImports).toEqual([]);
-        const { instance } = await WebAssembly.instantiate(r.binary, {});
+        const { instance } = await instantiateOnWasi(r.binary);
         expect((instance.exports as { test(): number }).test()).toBe(42);
       });
 
@@ -78,7 +79,7 @@ describe("#2902 — native standalone Test262Error", () => {
         expect(r.success).toBe(true);
         const envImports = r.imports.filter((i) => i.module === "env").map((i) => i.name);
         expect(envImports).toEqual([]);
-        const { instance } = await WebAssembly.instantiate(r.binary, {});
+        const { instance } = await instantiateOnWasi(r.binary);
         // 1 (message) + 2 (name) + 4 (instanceof Error) = 7
         expect((instance.exports as { test(): number }).test()).toBe(7);
       });

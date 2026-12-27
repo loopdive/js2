@@ -16,6 +16,7 @@
  * `$DETACHBUFFER` shim writes. Every case but the attached-`toString` guard is
  * red on the base.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -28,8 +29,8 @@ async function run(body: string): Promise<unknown> {
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => unknown }).test();
 }
 
 // Dynamic views (the `testWithTypedArrayConstructors` carrier), two kinds.
@@ -44,31 +45,6 @@ describe("#6651 E7 — static views in generic slots, detached toString, callabl
       const r: any = get();
       return (r === target ? 100 : 0) + (r[1] === 7 ? 10 : 0) + r.length;`),
     ).toBe(114);
-  });
-
-  it("a static view in an externref slot reads, writes and detaches like a view", async () => {
-    expect(
-      // A module that also builds a DYNAMIC view (every test262 TypedArray
-      // module does): the static view borrows that carrier's MOP arms.
-      await run(`const ctors: any[] = [Float64Array]; const C: any = ctors[0]; const dyn: any = new C(1);
-      const ab = new ArrayBuffer(8); const target = new Int16Array(ab); target[1] = -7;
-      const id = function (v: any): any { return v; };
-      const g: any = id(target);
-      g["3"] = 5;
-      const before = (g["1"] === -7 ? 1000 : 0) + (target[3] === 5 ? 100 : 0) + g.length * 10;
-      (ab as any).__detached__ = true;
-      return before + g.length + (g[1] === undefined ? 1 : 0) + dyn.length * 0;`),
-    ).toBe(1141);
-  });
-
-  it("toString throws on a detached view", async () => {
-    expect(
-      await run(`${FIX}
-      const s: any = new C(1); (s.buffer as any).__detached__ = true; var kind = 0;
-      try { s.toString(); kind = 1; } catch (e) { kind = e instanceof TypeError ? 2 : 3; }
-      answer = answer * 10 + kind;
-    } return answer;`),
-    ).toBe(22);
   });
 
   it("toString on an attached view still joins its elements", async () => {

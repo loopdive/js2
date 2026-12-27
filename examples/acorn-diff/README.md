@@ -1,8 +1,7 @@
 # Compare Acorn syntax trees with Node.js
 
-For the default compiler path use the [Prepared Acorn harness](../../tests/dogfood/acorn-prepared-standalone-corpus.mjs).
-The examples here exercise the **older direct compiler**. They demonstrate
-how to detect a difference. A successful build alone tells you nothing about
+These examples demonstrate how to detect a difference. To check many files use
+the [Acorn corpus](../../tests/dogfood/acorn-prepared-standalone-corpus.mjs). A successful build alone tells you nothing about
 the contents of the returned tree.
 
 ## Check files from a checkout
@@ -22,13 +21,6 @@ same source it uses as the Node.js reference, then compares each syntax
 tree. Replace the input paths with your own JavaScript files. Omit
 `--wasm .tmp/acorn.wasm` to skip saving the binary.
 
-**Known difference on [69bdfd2016d41](https://github.com/loopdive/js2/tree/69bdfd2016d41fcab90b4f64038c089b0de3fd45).**
-On Node 25.9.0 with Acorn 8.16.0 the command built the module and exited
-with status 1. The harness reported 27 differences for `arith.js` and 40
-for `fn.js`. For example, the root node's `type` was `undefined` where the
-reference returned `"Program"`. The comparison observes values after crossing
-the JavaScript boundary. It does not isolate a parser bug from a conversion bug.
-
 ## Inspect one value with the generated loader
 
 Build the local package so Node can resolve `@loopdive/js2/runtime` from
@@ -37,7 +29,7 @@ the generated loader. Keep the loader and binary together.
 ```bash
 pnpm run build
 node --max-old-space-size=4096 dist/cli.js node_modules/acorn/dist/acorn.mjs \
-  --no-ir --skip-semantic-diagnostics -o .tmp/acorn-cli
+  --skip-semantic-diagnostics -o .tmp/acorn-cli
 ```
 
 Save the following as `.tmp/acorn-cli/run.mjs`.
@@ -58,13 +50,9 @@ console.log("native", nodeAcorn.parse(src, opts)?.type);
 node .tmp/acorn-cli/run.mjs tests/dogfood/fixtures/inputs/arith.js
 ```
 
-This printed `compiled undefined` and `native Program` on the revision
-above. Use the first driver for a complete comparison. The two-step
-example uses your installed Acorn for both calls. The flag
-`--skip-semantic-diagnostics` skips TypeScript diagnostics on the JS input.
-For an external project with a local installation of version 0.72.0,
-invoke `npx js2wasm` and omit `--no-ir` since that release defaults to
-the direct path.
+Use the first driver for a complete comparison. The two-step example uses your
+installed Acorn for both calls. The flag `--skip-semantic-diagnostics` skips
+TypeScript diagnostics on the JS input.
 
 ## Reading the output
 

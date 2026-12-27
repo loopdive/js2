@@ -1,5 +1,7 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 // #2602 — for-of / for-await assignment-destructuring rest element (`...y`) is
 // never written. `for ([x, ...y] of [[1, 2, 3]])` (an ASSIGNMENT pattern — `x`
@@ -20,7 +22,7 @@ async function run(src: string, target?: "standalone"): Promise<unknown> {
   const importObject: any = (r as { importObject?: WebAssembly.Imports }).importObject ?? {};
   const { instance } = await WebAssembly.instantiate(r.binary, importObject);
   importObject.__setExports?.(instance.exports);
-  return (instance.exports as { test(): unknown }).test();
+  return (wrapCompiledExports(r, instance) as { test(): unknown }).test();
 }
 
 describe("#2602 for-of/for-await assignment-destructuring rest element", () => {
@@ -78,28 +80,6 @@ describe("#2602 for-of/for-await assignment-destructuring rest element", () => {
     expect(await run(src)).toBe(1);
   });
 
-  it("async for-await: [x, ...y] writes the rest slice (async state machine)", async () => {
-    const src = `
-      let x = 0;
-      let y: number[] = [];
-      let ylen = -1, y0 = -1, y1 = -1;
-      async function fn(): Promise<void> {
-        for await ([x, ...y] of [[1, 2, 3]]) {
-          ylen = y.length; y0 = y[0]; y1 = y[1];
-        }
-      }
-      export function test(): number {
-        fn();
-        if (x !== 1) return 100 + x;
-        if (ylen !== 2) return 200 + ylen;
-        if (y0 !== 2) return 300 + y0;
-        if (y1 !== 3) return 400 + y1;
-        return 1;
-      }
-    `;
-    expect(await run(src)).toBe(1);
-  });
-
   it("sync for-of: rest after two elements ([a, b, ...rest])", async () => {
     const src = `
       let a = 0, b = 0;
@@ -138,4 +118,29 @@ describe("#2602 for-of/for-await assignment-destructuring rest element", () => {
     `;
     expect(await run(src, "standalone")).toBe(1);
   });
+});
+
+describe("#2602 for-of/for-await assignment-destructuring rest element", () => {
+  itAnswersAsNode([
+    [
+      "async for-await: [x, ...y] writes the rest slice (async state machine)",
+      `let x = 0;
+let y: number[] = [];
+let ylen = -1, y0 = -1, y1 = -1;
+async function fn(): Promise<void> {
+  for await ([x, ...y] of [[1, 2, 3]]) {
+    ylen = y.length; y0 = y[0]; y1 = y[1];
+  }
+}
+export function test(): number {
+  fn();
+  if (x !== 1) return 100 + x;
+  if (ylen !== 2) return 200 + ylen;
+  if (y0 !== 2) return 300 + y0;
+  if (y1 !== 3) return 400 + y1;
+  return 1;
+}`,
+      { test: [] },
+    ],
+  ]);
 });

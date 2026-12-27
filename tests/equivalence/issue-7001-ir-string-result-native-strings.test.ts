@@ -13,16 +13,13 @@
 // the JS boundary as JS strings). `main` is also evaluated as JS and the two
 // answers must agree.
 import { describe, expect, it } from "vitest";
-import { irOutcomesAfterEngineRejection } from "../../src/compiler/validation.js";
-import { type CompileError, type CompileOptions } from "../../src/index.js";
+import { type CompileOptions } from "../../src/index.js";
 import { compile, evaluateAsJs } from "./standalone-helpers.js";
-import type { IrObservedOutcome } from "../../src/ir/outcomes.js";
 
 type Lane = { name: string; options: CompileOptions };
 const LANES: Lane[] = [
   { name: "standalone", options: { target: "standalone" } },
   { name: "wasi", options: { target: "wasi" } },
-  { name: "utf8Storage", options: { target: "standalone", utf8Storage: true } },
 ];
 
 /** Stub every non-host import (WASI) so the module instantiates; `main` never calls them. */
@@ -83,43 +80,4 @@ describe("#7001 IR string result fed by dynamic/externref", () => {
       }, 120_000);
     }
   }
-});
-
-describe("#7001 step 4 — engine-rejected IR body is not recorded as emitted", () => {
-  const row = (displayName: string): IrObservedOutcome => ({
-    key: `t.ts::function::${displayName}#0`,
-    file: "t.ts",
-    unitKind: "function",
-    displayName,
-    ordinal: 0,
-    line: 1,
-    column: 1,
-    backend: "wasmgc",
-    target: "standalone",
-    legacyBodyEmitted: false,
-    irBodyEmitted: true,
-    kind: "emitted",
-    stage: "patch",
-  });
-  const invalid: CompileError = {
-    message:
-      'emitted WebAssembly failed validation — WebAssembly.Module(): Compiling function #52:"a2" failed: type error in return[0]',
-    line: 1,
-    column: 1,
-    severity: "error",
-    code: "invalid-module",
-  };
-
-  it("re-keys only the rejected function's emitted row to an invariant", () => {
-    const out = irOutcomesAfterEngineRejection([row("a1"), row("a2")], [invalid])!;
-    expect(out[0]!.kind).toBe("emitted");
-    expect(out[1]!.kind).toBe("invariant");
-    expect(out[1]!.stage).toBe("backend-legality");
-    expect((out[1] as { code: string }).code).toBe("backend-legality-failure");
-  });
-
-  it("leaves rows untouched without an engine rejection", () => {
-    const rows = [row("a2")];
-    expect(irOutcomesAfterEngineRejection(rows, [])).toBe(rows);
-  });
 });

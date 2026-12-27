@@ -9,15 +9,25 @@ import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservati
 import { CallGraph, type FunctionSet, mayReach } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
 
+/** (#9466) All of it goes, or (#10017) what is still in use stays, once the heap has grown enough. */
+export type MemoryAtEnd = "gives back" | "collects";
+
 export class AllocatingCode {
   readonly #types: DeclaredTypes;
   readonly #calls: CallGraph;
   readonly #functions: FunctionSet;
   readonly #tidy: ReadonlySet<number>;
+  readonly #recursive: ReadonlySet<number>;
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, tidy: ReadonlySet<number>) {
+  constructor(
+    program: PhysicalModuleStorage<NeutralInstr>,
+    types: DeclaredTypes,
+    tidy: ReadonlySet<number>,
+    recursive: ReadonlySet<number>,
+  ) {
     this.#types = types;
     this.#tidy = tidy;
+    this.#recursive = recursive;
     this.#calls = new CallGraph(program, ({ keptByArgument }) => !keptByArgument);
     this.#functions = this.#calls.reaching(
       program.functions.flatMap(({ body }, index) => (this.#allocates(body) ? [index] : [])),
@@ -29,9 +39,10 @@ export class AllocatingCode {
     return this.#allocates(code) || mayReach(this.#calls.calls(code), this.#functions);
   }
 
-  /** Whether the tidy function at `index` has something to give back. */
-  givesBack(index: number, code: readonly NeutralInstr[]): boolean {
-    return this.#tidy.has(index) && this.has(code);
+  /** What the function at `index` does with the memory it allocated: nothing where it has none, or leaves it to others. */
+  atEnd(index: number, code: readonly NeutralInstr[]): MemoryAtEnd | undefined {
+    const atEnd = this.#tidy.has(index) ? "gives back" : this.#recursive.has(index) ? "collects" : undefined;
+    return atEnd && this.has(code) ? atEnd : undefined;
   }
 
   /**

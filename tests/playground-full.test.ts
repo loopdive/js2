@@ -1,19 +1,15 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { compile, compileMulti, type CompileResult } from "../src/index.js";
 import { instantiateStandalone } from "../website/playground/standalone-embedder.js";
 
 // The playground names no compiler path, so these tests take the default of a user.
-beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
 
 // (#8059, #9261) Every example of the playground, compiled and run as the playground does it, on both backends. The
 // default example, the calendar, is in tests/playground-example.test.ts.
 const EXAMPLES = new URL("../website/playground/examples/", import.meta.url);
 const read = (file: string): string => readFileSync(new URL(file, EXAMPLES), "utf8");
-
-// A compile keeps the worker busy for seconds; its reports need a turn.
-afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 
 function newPage(): HTMLElement {
   return new JSDOM("<main></main>").window.document.querySelector("main")!;
