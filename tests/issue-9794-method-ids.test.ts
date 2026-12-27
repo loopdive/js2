@@ -52,4 +52,17 @@ describe("#9794 the ids of prototype methods", () => {
     const every = new Set(hints(PROGRAM).flatMap(methodCandidates));
     expect([...every].sort()).toEqual(["m.mjs:A.next", "m.mjs:A.next#1", "m.mjs:A.run", "m.mjs:B.next"]);
   });
+
+  it("are found inside a function, where an alias holds for its own function", () => {
+    expect(hints(`(() => {${PROGRAM}})();`)).toEqual(hints(PROGRAM));
+    const two = `function one() {${PROGRAM}}\nfunction two() { function C() {} var pp = C.prototype; pp.run = function () { return this.run() } }`;
+    expect(hints(two).flatMap(methodCandidates)).toContain("m.mjs:C.run");
+  });
+
+  it("tell functions of one name in two functions apart", () => {
+    const one = "function t() {} t.prototype.go = function () { return this.go() };";
+    expect(hints(`(() => {${one}})(); (() => {${one}})();`).flatMap(methodCandidates)).toEqual(
+      expect.arrayContaining(["m.mjs:t.go", "m.mjs:t~1.go"]),
+    );
+  });
 });

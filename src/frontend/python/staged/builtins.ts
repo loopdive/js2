@@ -48,6 +48,12 @@ const number = (what: string, value: Value | undefined, at: Node): Scalar =>
 const known = (value: Value | undefined, at: Node): Scalar & { readonly value: unknown } =>
   value && isConstant(value) ? value : refuse("only a value known at compile time is supported here", at);
 
+/** `call`, or for an object the method that its class has for it. */
+const orMethod =
+  (name: string, call: Call): Call =>
+  (run, args, at, keywords) =>
+    (args[0] && run.special(args[0], `__${name}__`, args.slice(1), at)) ?? call(run, args, at, keywords);
+
 const partOf = (value: Value, index: number): Value => (value as Tuple).items[index]!;
 
 /** The first of the values that no other one precedes in the order of `operator`. */
@@ -196,36 +202,46 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     return int(letters[0]!.codePointAt(0)!);
   }),
   repr: takes(1, (run, [value], at) => reprOf(run, value!, at)),
-  int: takes([0, 1], (run, [value], at) => {
-    if (value?.kind === "str") {
-      if (!/^\s*[-+]?[0-9]+(_[0-9]+)*\s*$/.test(value.value))
-        raise("ValueError", `invalid literal for int() with base 10: '${value.value}'`, at);
-      return exact(Number(value.value.replaceAll("_", "")), at);
-    }
-    const given = number("int()", value, at);
-    if (isConstant(given)) return toInteger(Number(given.value), Math.trunc, at);
-    return typeName(given) === "int" ? given : calledLater(run.residual, "int", "int", [given]);
-  }),
-  float: takes([0, 1], (run, [value = int(0)], at) => {
-    if (value.kind === "str") {
-      const text = value.value.trim().toLowerCase().replace(/^\+/, "");
-      const known = { inf: Infinity, infinity: Infinity, "-inf": -Infinity, "-infinity": -Infinity, nan: NaN }[text];
-      if (known === undefined && !FLOAT.test(text))
-        raise("ValueError", `could not convert string to float: '${value.value}'`, at);
-      return float(known ?? Number(text.replaceAll("_", "")));
-    }
-    const given = number("float()", value, at);
-    if (isConstant(given)) return float(Number(given.value));
-    return typeName(given) === "float" ? given : calledLater(run.residual, "float", "float", [given]);
-  }),
+  int: takes(
+    [0, 1],
+    orMethod("int", (run, [value], at) => {
+      if (value?.kind === "str") {
+        if (!/^\s*[-+]?[0-9]+(_[0-9]+)*\s*$/.test(value.value))
+          raise("ValueError", `invalid literal for int() with base 10: '${value.value}'`, at);
+        return exact(Number(value.value.replaceAll("_", "")), at);
+      }
+      const given = number("int()", value, at);
+      if (isConstant(given)) return toInteger(Number(given.value), Math.trunc, at);
+      return typeName(given) === "int" ? given : calledLater(run.residual, "int", "int", [given]);
+    }),
+  ),
+  float: takes(
+    [0, 1],
+    orMethod("float", (run, [value = int(0)], at) => {
+      if (value.kind === "str") {
+        const text = value.value.trim().toLowerCase().replace(/^\+/, "");
+        const known = { inf: Infinity, infinity: Infinity, "-inf": -Infinity, "-infinity": -Infinity, nan: NaN }[text];
+        if (known === undefined && !FLOAT.test(text))
+          raise("ValueError", `could not convert string to float: '${value.value}'`, at);
+        return float(known ?? Number(text.replaceAll("_", "")));
+      }
+      const given = number("float()", value, at);
+      if (isConstant(given)) return float(Number(given.value));
+      return typeName(given) === "float" ? given : calledLater(run.residual, "float", "float", [given]);
+    }),
+  ),
   bool: takes([0, 1], (run, [value], at) => truth(run, value!, at)),
-  abs: takes(1, (run, [value], at) => {
-    const given = number("abs()", value, at);
-    const isFloat = typeName(given) === "float";
-    if (isConstant(given)) return (isFloat ? float : int)(Math.abs(Number(given.value)));
-    if (typeName(given) === "bool") return refuse("abs() of a truth value known only at run time is not supported", at);
-    return calledLater(run.residual, isFloat ? "float" : "int", "abs", [given]);
-  }),
+  abs: takes(
+    1,
+    orMethod("abs", (run, [value], at) => {
+      const given = number("abs()", value, at);
+      const isFloat = typeName(given) === "float";
+      if (isConstant(given)) return (isFloat ? float : int)(Math.abs(Number(given.value)));
+      if (typeName(given) === "bool")
+        return refuse("abs() of a truth value known only at run time is not supported", at);
+      return calledLater(run.residual, isFloat ? "float" : "int", "abs", [given]);
+    }),
+  ),
   min: extreme("min", "<"),
   max: extreme("max", ">"),
   sum: takes(
@@ -321,7 +337,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   property: descriptor("property"),
   classmethod: descriptor("classmethod"),
   staticmethod: descriptor("staticmethod"),
-  round: takes([1, 2], rounded, "ndigits"),
+  round: takes([1, 2], orMethod("round", rounded), "ndigits"),
   super: takes(0, (_, __, at) => refuse("super() is only supported in a method", at)),
 };
 
@@ -384,7 +400,7 @@ const bind = (run: () => Evaluator, calls: Readonly<Record<string, Signature<Cal
     return [name, { kind: "builtin", name, call }];
   });
 
-export const builtins = (run: () => Evaluator): ReadonlyMap<string, Value> => new Map(bind(run, BUILTINS));
+export const builtins = (run: () => Evaluator): Map<string, Value> => new Map(bind(run, BUILTINS));
 
 export const mathModule = (run: () => Evaluator): Map<string, Value> =>
   new Map([...bind(run, MATH), ["pi", float(Math.PI)], ["e", float(Math.E)], ["inf", float(Infinity)]]);

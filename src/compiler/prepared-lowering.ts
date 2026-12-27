@@ -16,6 +16,7 @@ import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/pr
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
 import { bundleArtifactHash } from "../bundle-manifest.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
+import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
 import { buildLimits } from "../shared/contracts/build-preference.js";
@@ -25,6 +26,7 @@ import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
+import type { NeutralProgram } from "./library-bodies.js";
 import { type CompiledLibrary, emitOnLibrary, putOnLibrary } from "./program-library.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
@@ -41,8 +43,6 @@ function profiledBodies(profile: ColdRegionProfile, raw: WasmModule): Map<number
   return hashes;
 }
 
-type NeutralProgram = ReturnType<typeof neutralProgram<WasmModule>>;
-
 /** The objects of linear memory have no texts that grow in shared data. */
 function withCopyingConcat(program: NeutralProgram): NeutralProgram {
   if (!program.copyingConcat) return program;
@@ -50,6 +50,12 @@ function withCopyingConcat(program: NeutralProgram): NeutralProgram {
   const place = physicalFunctionIndex(program, concat);
   const functions = program.functions.map((fn, index) => (index === place ? { ...fn, ...definition } : fn));
   return { ...program, functions };
+}
+
+/** Linear memory takes the library's bodies, not its module, so the program is a whole one. */
+function onBodies(program: NeutralProgram, { bodies }: CompiledLibrary): NeutralProgram {
+  if (!bodies) throw new Error("the compiled library is for WasmGC only");
+  return bodies.putInto(program);
 }
 
 /** The passes over the closed program. `finish` answers the module that a profile names its places in. */
@@ -97,10 +103,11 @@ export function lowerPreparedProgram(
   library?: CompiledLibrary,
   regExpSlots?: readonly number[],
 ): LoweredPreparedProgram {
-  if (backend === "linear" && library) throw new Error("a compiled library is for WasmGC only");
   const emitted = neutralProgram(mod);
-  const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
+  const program = backend === "linear" ? withCopyingConcat(library ? onBodies(emitted, library) : emitted) : emitted;
   const command = environment === "wasi";
+  if (backend === "linear" && library && (command || options.hostServices))
+    throw new Error("a program on a compiled library for linear memory cannot ask its host");
   const separate = options.regExpLink === "separate";
   if (separate && (command || library || relocatableObject || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
@@ -110,8 +117,10 @@ export function lowerPreparedProgram(
       return withTextMemory(
         lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start, nestedCalls }),
       );
-    const lowered = gcProgram(neutral);
-    return start ? evaluateStartup(lowered, start) : lowered;
+    const complete = gcProgram(neutral);
+    const lowered = start ? evaluateStartup(complete, start) : complete;
+    // Another module that is joined with this one has data of its own, or none.
+    return library || relocatableObject || separate ? lowered : withStoredTexts(lowered, lowered !== complete);
   };
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
@@ -120,6 +129,8 @@ export function lowerPreparedProgram(
     optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
+    // Here the library is lowered too, but its passes and an early start would be made again for each program.
+    if (backend === "linear") return { module: finish(program), started: false };
     const placed = putOnLibrary(finish(program), library, options.hostServices === true);
     return { module: placed.module, started: false, emitOnLibrary: () => emitOnLibrary(placed) };
   }

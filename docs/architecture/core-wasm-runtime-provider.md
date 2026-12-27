@@ -1,5 +1,8 @@
 # Core-Wasm runtime provider
 
+> This provider contract applies to the direct compiler. The [default IR path](../compiler.md#compiler-path)
+> compiles packages into the program and rejects explicit `link` options.
+
 The `js2wasm:runtime` namespace is the first shared-store provider shipped by
 #2527. It currently owns the native number-format helpers:
 
@@ -37,6 +40,7 @@ Pass the provider namespace explicitly when compiling a native-string module:
 
 ```ts
 const result = await compile(source, {
+  ir: false,
   nativeStrings: true,
   link: ["js2wasm:runtime"],
 });
@@ -57,7 +61,7 @@ the compiler never emits an unsatisfied runtime import by default.
 
 ## npm package providers
 
-`compileProject` compiles supported bare-package edges into real provider
+On the direct path, `compileProject` compiles supported bare-package edges into real provider
 binaries. Requested function declarations keep their direct Wasm function ABI.
 Requested primitive values, plain objects, and provider-owned closures use a
 deterministic getter field; the consumer rewrites the import to one module-init
