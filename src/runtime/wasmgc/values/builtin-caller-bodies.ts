@@ -7,7 +7,7 @@
  * (`argument`, `argument-count`). Before the install, or where the program installs none, the arm is the run-time
  * abort it always was. (#7560) The caller's rungs call through `apply-arguments` (a dispatcher over an argument vector,
  * `closure-vector-apply-body.ts`), build vectors (`arguments`), make and read bound functions (`bind`, `bound`) and
- * read an array-like's elements into a vector (`argument-list`, whose loop calls the caller back for each element).
+ * read an array-like's elements into a vector (`argument-list`, whose loop calls the caller back for each element but a dense array's).
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -133,15 +133,34 @@ export function buildBuiltinCallerCall(
   ];
 }
 
+/** `count` elements of the array in `source` from `from` into the array in `target` at `at`. */
+const copy = (
+  vector: ArgumentVectorLayout,
+  target: number,
+  at: NeutralInstr[],
+  source: number,
+  from: NeutralInstr[],
+  count: NeutralInstr[],
+) =>
+  [
+    { op: "local.get", index: target },
+    ...at,
+    { op: "local.get", index: source },
+    ...from,
+    ...count,
+    { op: "sequence.copy", to: vector.objVecArrTypeIdx, from: vector.objVecArrTypeIdx },
+  ] satisfies NeutralInstr[];
+
 /** Copies the first `length` elements of the array-like in local 0 to `data` where it is a dense array that has them. */
 function copyDenseElements(
+  vector: ArgumentVectorLayout,
   d: DenseArrayTypes,
   { length, data, index }: Record<"length" | "data" | "index", number>,
   firstLocal: number,
 ): Definition {
   const { at, locals } = denseLocals(d, firstLocal);
   const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
-  const start: PlainInstr = { op: "i32.const", value: 0 };
+  const start: NeutralInstr[] = [{ op: "i32.const", value: 0 }];
   return {
     locals,
     body: [
@@ -155,12 +174,7 @@ function copyDenseElements(
           denseArrayField(d, "size"),
           { op: "i32.gt_u" },
           { op: "br_if", depth: 0 },
-          get(data),
-          start,
-          get(at.elements),
-          start,
-          get(length),
-          { op: "sequence.copy", to: d.elementsTypeIdx, from: d.elementsTypeIdx },
+          ...copy(vector, data, start, at.elements, start, [get(length)]),
           get(length),
           { op: "local.set", index },
         ],
@@ -183,7 +197,7 @@ export function buildArgumentListDefinition(
   arrays: DenseArrayTypes | undefined,
 ): Definition {
   const [length, data, index] = [2, 3, 4];
-  const dense = arrays && copyDenseElements(arrays, { length, data, index }, 5);
+  const dense = arrays && copyDenseElements(arm.vector, arrays, { length, data, index }, 5);
   const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
   const element = callerCall(
     arm,
@@ -271,24 +285,6 @@ const unpack = (vector: ArgumentVectorLayout, local: number, data: number, lengt
   { op: "record.get", type: vector.objVecTypeIdx, field: 0 },
   { op: "local.set", index: length },
 ];
-
-/** `count` elements of the array in `source` from `from` into the array in `target` at `at`. */
-const copy = (
-  vector: ArgumentVectorLayout,
-  target: number,
-  at: NeutralInstr[],
-  source: number,
-  from: NeutralInstr[],
-  count: NeutralInstr[],
-) =>
-  [
-    { op: "local.get", index: target },
-    ...at,
-    { op: "local.get", index: source },
-    ...from,
-    ...count,
-    { op: "sequence.copy", to: vector.objVecArrTypeIdx, from: vector.objVecArrTypeIdx },
-  ] satisfies NeutralInstr[];
 
 /**
  * `arguments(vector, from, tail) -> vector`: a new argument vector of `vector`'s elements from `from` (clamped to its

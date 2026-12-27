@@ -7,7 +7,10 @@ import { watFunction } from "./helpers/wat-functions.js";
 
 const head = `
 var out = "";
-function list() { return JSON.stringify(Array.prototype.slice.call(arguments)) + arguments.length; }
+function list() {
+  var kinds = ""; for (var i = 0; i < arguments.length; i++) kinds += typeof arguments[i] + (arguments[i] === null);
+  return JSON.stringify(Array.prototype.slice.call(arguments)) + kinds;
+}
 function show(value) { out += value + ";"; }
 `;
 
@@ -45,6 +48,7 @@ var kept = keep.apply(null, shared); shared[0] = 0; show(kept); show(shared);
 var bound = list.bind.apply(list, [null, "b"]); show(bound(2)); shared.length = 0; show(kept.length);
 function Pair(a, b) { this.a = a; this.b = b; }
 show(JSON.stringify(Reflect.construct(Pair, kept)));
+show(list(0, ...shared, ...[1, undefined, null])); show("a1b2".replace(/([a-z])(\\d)(x)?/g, function () { return list.apply(null, arguments); }));
 for (var bad of [1, "ab", true]) try { list.apply(null, bad); } catch (e) { show(e.name); }`,
 };
 

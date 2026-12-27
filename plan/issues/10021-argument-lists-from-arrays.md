@@ -36,15 +36,17 @@ storage between the array and the callee's arguments.
 
 ## Result
 
-Per operation in ns, one program, Node 25.9.0, main 650081626 against main 106191a69 with the change, best of the
-rounds on a machine that also ran tests:
+Per operation in ns, one program, Node 25.9.0, main 106191a69 without and with the change (2026-12-27):
 
 | | Node | before | after |
 | --- | ---: | ---: | ---: |
-| `f.apply(null, list)`, 2 elements | 9 | 62 | 36 |
-| the same with 8 elements | 14 | 243 | 53 |
-| `Reflect.apply(f, null, list)`, 2 elements | 10 | 54 | 31 |
-| `String.fromCharCode.apply(null, list)`, 8 elements | 28 | 315 | 123 |
-| `Math.max.apply(Math, list)`, 8 elements | 31 | 298 | 112 |
+| `f.apply(null, list)`, 2 elements | 9 | 60 | 36 |
+| the same with 8 elements | 13 | 232 | 54 |
+| `Reflect.apply(f, null, list)`, 2 elements | 9 | 55 | 30 |
+| `String.fromCharCode.apply(null, list)`, 8 elements | 26 | 306 | 122 |
+| `Math.max.apply(Math, list)`, 8 elements | 31 | 293 | 106 |
+| `[].concat.apply([], list)`, 3 elements | 150 | 302 | 242 |
+
+Calls with a spread and `replace` with a function build their lists the same way.
 
 A Proxy as the list stops the program with the clear abort, on main too.
