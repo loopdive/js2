@@ -517,13 +517,13 @@ const refusalOwners = (
 /** Preserve exact original lifted provenance before admitting derived records. */
 export function appendLiftedSourceProvenance(
   provenanceRecords: readonly IrDerivedUnitProvenance[],
-  inventory: IrUnitInventory,
-  unit: IrUnitInventory["terminalUnits"][number],
+  units: SourceUnitLowering["identity"]["unitByUnitId"],
+  unit: TerminalUnit,
   derivedUnits: ProgramAbiDerivedUnitRecord[],
 ): void {
   for (const provenance of provenanceRecords) {
     if ("sourceUnit" in provenance) {
-      const sourceUnit = inventory.allUnits.find((record) => record.id === provenance.id);
+      const sourceUnit = units.get(provenance.id);
       if (
         !sourceUnit ||
         sourceUnit.sourceId !== unit.sourceId ||
