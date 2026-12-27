@@ -43,6 +43,7 @@ import {
   isJsDefaultInferredParamFalsePositive,
 } from "./compiler/argument-diagnostics.js";
 import { buildImportManifest, DOWNGRADE_DIAG_CODES } from "./compiler/import-manifest.js";
+import { throughLlvm } from "./compiler/llvm-optimizer.js";
 import { failResult, generateDts, generateImportsHelper, widenNonDefaultableTypes } from "./compiler/output.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
 import { gcProgram } from "./wasm/physical/neutral-to-gc.js";
@@ -549,11 +550,11 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
 }
 
 /**
- * #1927 — apply the optional Binaryen wasm-opt pass in place over an already
- * produced {@link CompileResult}. This is the ONLY async step in the pipeline;
+ * #1927 — apply the optional optimizers, LLVM (#10170) and Binaryen's wasm-opt, to an already
+ * produced {@link CompileResult}. Only this step of the pipeline is async;
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
  * points and {@link compileSource} all funnel through here so the optimize
- * behavior is defined once. A no-op when neither `options.optimize` nor `options.prefer` asks for it or the
+ * behavior is defined once. A no-op when `requestedOptimization` finds no wish for it or the
  * compile already failed. `anchor` supplies the source file used to attribute a
  * wasm-opt warning diagnostic; a single-source compile has none and reports it at the start.
  */
@@ -571,6 +572,10 @@ export async function applyOptimize(
   if (!requested) {
     if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
     return result;
+  }
+  if (options.optimizer) {
+    result = await throughLlvm(result, requested);
+    if (!result.success) return result;
   }
   if (result.regExpModule) {
     const engine = await optimizeBinaryAsync(result.regExpModule, {
