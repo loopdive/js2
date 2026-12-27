@@ -69,7 +69,7 @@ describe("TS2345 on a JS parameter typed from its default value", () => {
       function tag(prerelease: string = ""): string { return prerelease; }
       export function run(): string { return tag(["0"]); }
     `,
-      { fileName: "annotated.ts" },
+      { fileName: "annotated.ts", checkTypes: true },
     );
 
     expect(result.success).toBe(false);
@@ -84,7 +84,7 @@ describe("TS2345 on a JS parameter typed from its default value", () => {
       function tag(prerelease = "") { return prerelease; }
       export function run() { return tag(["0"]); }
     `,
-      { fileName: "inferred.ts" },
+      { fileName: "inferred.ts", checkTypes: true },
     );
 
     expect(result.success).toBe(false);

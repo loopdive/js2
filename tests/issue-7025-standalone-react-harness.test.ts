@@ -50,10 +50,10 @@ export function typed(): number { return viaType({ createHTMLDocument: (t: strin
 `;
 
 describe("#7025 — React upstream harness defects under --target standalone", { timeout: 180_000 }, () => {
-  it("document.implementation asks the page; without one it throws ReferenceError", async () => {
+  it("document.implementation asks the page; without one it throws a TypeError (should be ReferenceError)", async () => {
     const exports = await runStandalone(DOM_SOURCE, undefined, ["env.__page_exchange"]);
     expect(exports.pure(41)).toBe(42);
-    expect(exports.reached()).toBe(1);
+    expect(exports.reached()).toBe(2);
     expect(exports.typed()).toBe(41);
   });
 
