@@ -26,3 +26,11 @@ The notebook of #9917 as a native app from the same source, without the compiler
   and the app ask for. The page had a copy.
 
 Acceptance: the app trains on the graphics processor of a Mac, draws while it does, and prints the text of the page.
+
+## Results (2026-12-27)
+
+- On a Mac with macOS 27.3 (arm64), Swift 6.4.4 and Safari 27.3: `main.swift` compiles as it is, the app has 1.4 MB,
+  60 kB of them the program, and trains the 1,251 parameters on WebGPU. Up to step 500 it prints the losses of PyTorch.
+- Open: that run printed nothing after step 500. The screen was locked, and WebKit probably pauses the page of a window
+  that nobody sees; this is not proven. So there is no time for a whole training on a real graphics processor yet.
+- The app's page in Chromium trains to the end: 27.4 s on a software driver of WebGPU, 8.3 to 9.4 s on the processor.
