@@ -51,3 +51,6 @@ This does not predict the total compile time or the execution speed of Jest.
   [dynamic storage](../../tests/issue-7354-h-script-var-dynamic-home.test.ts) passed
   12/12 focused checks, including duplicate records, mismatched identities and a count
   of ownership queries. Typecheck passed. No full Test262 run locally.
+- The full dynamic storage suite also exposed a stale JavaScript diagnostic expectation.
+  The original assertion failed on unchanged `eb07acfabd11e`. Check the TypeScript refusal
+  on a TypeScript file, and execute the JavaScript assignment to verify the resulting value.

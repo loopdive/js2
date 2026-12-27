@@ -380,12 +380,15 @@ describe("#7354 H — the dynamic home of a script var", () => {
     expect((exports.main as () => number)()).toBe(1);
   });
 
-  // A repeated var with the brief's `var b = a` is not a JavaScript-level refusal: the checker types `b` as number
-  // and reports the later `undefined` store, which the strict entry refuses as a front-end error.
-  it("refuses the front-end type error of an undefined store into a number-typed var", async () => {
-    expect(await refusal("var a = 1; var b = a; b = undefined;")).toContain(
-      "Type 'undefined' is not assignable to type 'number'.",
-    );
+  // JavaScript has no type error here. The same source in a TypeScript file is checked before lowering.
+  const storeUndefined = "var a = 1; var b = a; b = undefined;";
+
+  it("observes undefined after a JavaScript store into an initially numeric var", async () => {
+    expect(await run(storeUndefined + " if (b !== undefined) throw 1;")).toBe("returned");
+  });
+
+  it("refuses the front-end type error of an undefined store into a number-typed TypeScript var", async () => {
+    expect(await refusal(storeUndefined, "entry.ts")).toContain("Type 'undefined' is not assignable to type 'number'.");
   });
 });
 
