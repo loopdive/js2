@@ -106,7 +106,7 @@ describe("#3053 U1 — emitDynMemberGet builds a verifier-clean dyn.member_get n
       ],
     };
     const errs = verifyIrFunction(bad);
-    expect(errs.some((e) => /dyn\.member_get key must be a dynamic/.test(e.message))).toBe(true);
+    expect(errs.some((e) => /dyn\.member_get key must be dynamic/.test(e.message))).toBe(true);
   });
 
   it("a hand-crafted dyn.member_get with a non-dynamic RESULT fails the verifier", () => {
@@ -126,6 +126,6 @@ describe("#3053 U1 — emitDynMemberGet builds a verifier-clean dyn.member_get n
       ],
     };
     const errs = verifyIrFunction(bad);
-    expect(errs.some((e) => /dyn\.member_get result must be a dynamic/.test(e.message))).toBe(true);
+    expect(errs.some((e) => /dyn\.member_get resultType must be dynamic/.test(e.message))).toBe(true);
   });
 });

@@ -69,7 +69,8 @@ const called = (
   values: readonly Value[],
   at: Node,
 ): Value => {
-  const { residual } = run;
+  const { residual, live } = run;
+  if (live) return live.kernel(name, at);
   const args = values.map((value) =>
     residual.of(
       isScalar(value) && isNumber(value) ? value : refuse(`a kernel takes numbers, not ${typeName(value)}`, at),

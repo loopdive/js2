@@ -15,8 +15,7 @@ export function newList(body: PythonBody, type: ListType, values: readonly Pytho
 /** A long integer has a reference of its own, since the program can put another value in its place before its use. */
 export function itemAt(body: PythonBody, list: ListValue, place: IrValueId): PythonValue {
   const { element } = list.type;
-  const id = itemOf(body, list, place);
-  return element === INTEGER ? body.ownership.retained(id, element) : body.fromStorage(element, id);
+  return body.shared(element, itemOf(body, list, place));
 }
 
 export function setItemAt(body: PythonBody, list: ListValue, place: IrValueId, value: PythonValue): void {

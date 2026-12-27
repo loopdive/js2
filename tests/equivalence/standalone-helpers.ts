@@ -132,8 +132,8 @@ export async function instantiateWithRuntime(result: CompileResult): Promise<Web
 }
 
 /** Compile TS source on the standalone target, instantiate it, and return its exports. */
-export async function compileToWasm(source: string): Promise<Record<string, Function>> {
-  const result = await compile(source);
+export async function compileToWasm(source: string, options?: CompileOptions): Promise<Record<string, Function>> {
+  const result = await compile(source, options);
   if (!result.success) {
     throw new Error(
       `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}\nWAT:\n${result.wat}`,

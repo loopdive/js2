@@ -6,7 +6,8 @@ A second source language on the IR of the Prepared path, as a proof of concept
 compiler stops knowing the source language, and does not load TypeScript.
 
 Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory,
-`-- --evaluate` for a program without types, see [below](#programs-without-types)).
+`-- --evaluate` for a program without types, see [below](#programs-without-types)). Without a file, `pnpm run python`
+runs what you type, see [below](#at-a-prompt).
 
 ## What is shared, and what is not
 
@@ -60,6 +61,9 @@ library, so their last digit can differ from CPython's, which takes them from th
 generators, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, empty tuples, closures, and everything else.
+
+An `else` after `for` or `while` runs when the loop finishes normally, even
+after zero iterations. A `break` skips that loop's `else`.
 
 Types come from the annotations of parameters and results and from the first
 assignment of a variable or field, and do not change after that. A file that TypeScript imports can
@@ -296,6 +300,16 @@ prints with CPython, up to the last digit of `log` and `exp`. Without a seed the
 (when the program runs), and a random one of several objects. A dict or a set cannot get a new key that only the run knows (`NotImplementedError`
 if only the run finds out), which `sample` needs for a few values of a long range.
 
+**Packages** ([#10094](../../../plan/issues/10094-python-packages.md)). `pnpm run python <file.py> --evaluate --packages <folder>` also
+finds modules in the folder that `pip` or `uv` installs into, such as `.venv/lib/python3.13/site-packages`. `imports.ts` has the rules. A module
+that is in none of the folders raises `ModuleNotFoundError`; one of Python's own that is missing here is refused where the program
+uses it. A part of a package in C counts as not installed.
+
+**What js2 cannot compile** ([#10103](../../../plan/issues/10103-python-interpreter-fallback.md)) runs in CPython's interpreter
+(`src/compiler/python-interpreter/`, [ADR-0026](../../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md)). `pnpm run
+python` says so each time, with the place and the reason; `--no-interpreter` refuses the program instead. `--store <folder>` keeps
+the loaded packages, so the next program with the same ones needs not load them.
+
 **PyTorch's own files** ([#9887](../../../plan/issues/9887-pytorch-own-python-files.md)) give `torch.nn` its modules,
 initialization, hooks, state and messages. They mention many operations that do not exist here. `_staged.absent` stands for
 such a name: PyTorch's files may hold it, calling it is refused, and so is a program that names it. To add a module of
@@ -331,14 +345,14 @@ the capability `webgpu-kernels`; the playground provides it and shows what was p
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
 - `sum` of an empty list of floats that only the run knows is `0.0`, as in typed programs.
-- `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
 - Integers in tensors have 32 bits, and results beyond that wrap around; PyTorch has 64.
 - Results of `exp`, `erf` and the like can differ from PyTorch's in the last bit, since it uses vector code of its own.
 - Without `torch.manual_seed`, every run draws the same random numbers (those of PyTorch's constant
   `default_rng_seed_val`), where PyTorch asks the system for a seed.
 - An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
   the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
-- The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
+- The order of a set of texts is that of insertion; Python's changes from run to run. The order of sets of small
+  integers is Python's, that of others is refused.
 - `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
   when it runs.
 - `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
@@ -355,15 +369,70 @@ language. A Python file that TypeScript imports is not evaluated: its callers ar
 `--evaluate` is no way for programs that work on their input: it refuses new keys and a depth of recursion that only the
 run knows.
 
+## At a prompt
+
+`interactive/` ([#10090](../../../plan/issues/10090-python-prompt.md)) runs each command when it is typed, in the evaluation of
+`staged/`. Every value is known then, so no program is left; what a command makes is there for the next one. `Live` in
+`staged/evaluator.ts` has all that differs from an evaluation at compile time: where `print` goes, texts of objects with
+an address, clocks, no limit for passes and Python's own for nested calls, and an end by Ctrl-C.
+
+| File | Task |
+| --- | --- |
+| `session.ts` | `PythonSession`: runs a command, keeps the state, reports an error as Python's last line does |
+| `live-heap.ts` | objects that change in place, since nothing is undone |
+| `input.ts` | whether a command is whole or goes on with the next line |
+| `descriptions.ts` | texts such as `<function area at 0x7f0000000010>` |
+
+`scripts/python-prompt.mts` is the prompt in the terminal, `website/playground/python-prompt.ts` the one in the playground
+([#10146](../../../plan/issues/10146-python-prompt-in-the-playground.md)). The session itself needs neither files nor threads.
+What js2 does not support is reported as `js2: ...` and the session goes on. A command that is refused halfway
+keeps what it has done, as one that raises does in Python. An error shows no lines of the code that raised it. Known differences from
+Python besides those above: the value that a generator returns is not in its `StopIteration`; `raise ... from` and `except` accept
+what is no exception; of two wrong arguments, the message can name the other one.
+
+### Hot code of a session
+
+`interactive/compiled/` ([#10110](../../../plan/issues/10110-python-hot-code.md)) compiles loops and functions that have taken as long as
+the compiler would. A piece of hot code becomes a typed Python program for the values that are there: a class has the fields that its
+objects have now, with their types. `annotating/` finds the types in between, and the frontend checks them all.
+
+| File | Task |
+| --- | --- |
+| `tier.ts`, `site.ts` | what is worth compiling, and when compiled code is given up |
+| `passes.ts` | how many passes of a loop run at once |
+| `unit.ts` | one piece of compiled code: whether it still fits, a run of it |
+| `unit-code.ts`, `entries.ts` | the typed program, and its entry: some passes of a loop, or a call |
+| `dependencies.ts`, `effects.ts` | the functions, classes and variables that the code gets to, whether they are still the same, and what it changes |
+| `shapes.ts`, `layouts.ts`, `typed-classes.ts` | the types of values, and one class or table for each |
+| `started-sums.ts` | the sum of an empty list of floats, which is an integer |
+| `crossing-code.ts`, `crossing.ts` | values into the program and changes back, by functions of numbers |
+| `program.ts` | the program for the optimizer; `src/compiler/python-session.ts` has the rest of the compiler |
+
+A browser's stack is too short for Python's 1000 nested interpreted calls. With `SessionHost.safeDepth`, functions that call themselves are compiled from that
+depth on, however rarely they run, because compiled calls take less of it.
+
+Compiled code works on copies. Only when it has succeeded, its changes go to the objects of the session. After an exception, an `int`
+beyond 2^53 - 1, a full stack or Ctrl-C the copies are dropped and the interpreter does the same part again, so every error
+that a session shows is the interpreter's. The compiler refuses other things than the interpreter; what it refuses stays interpreted. That
+includes `__init__` called directly, functions made in functions, and loops that show values. The `else` of a loop is not part
+of its compiled passes. `SessionHost.note` tells the reason.
+
+What compiled code can still change: a number, text or tuple that it has moved is an equal one, so js2 can refuse an `is` that it
+answered before. An object that it has made has its fields in the order of those that were there. Code that the interpreter refuses,
+such as `del items[0]` in a function, can work once it is compiled. A NaN that compiled code makes itself is not found in a list.
+
 ## Values without a known type
 
 With the option `objects` (`pnpm run python` sets it, `--typed` leaves it out), the compiler finds types that the program
 does not write. A function with a parameter or a result without a type gets one version for each combination of types that the program
 calls it with, at most 8 ([#10087](../../../plan/issues/10087-python-types-from-calls.md)). `versions.ts` makes them, in the way
-of `generic.ts` for Python's library, and an attempt that is thrown away finds the type of the result. In a version, or
-where a value starts as an integer without a bound, `INTEGER` is an integer of any length: a number up to ±(2^53 − 1), else
-a NaN with the address of CPython's integer in it (`objects/integers.ts`). A function without types that nobody calls
-is not translated, so its errors are not reported.
+of `generic.ts` for Python's library, and an attempt that is thrown away finds the type of the result. A function without types that nobody calls is not translated, so its errors are not reported.
+
+Integers have any length in such a version, and everywhere in a program that declares no type at all
+([#10207](../../../plan/issues/10207-python-top-level-integers.md)). Their type is `INTEGER`: a number up to ±(2^53 − 1), else a NaN with the
+address of CPython's integer in it (`objects/integers.ts`). If the program declares one type somewhere, the code outside of its functions keeps the bound of `int`.
+`json` and `textwrap`, which are our own code, keep that bound too, as does an `Any`: a larger integer that goes there raises `OverflowError`.
+An object that goes there becomes an `Any`.
 
 A list, a dictionary or a set that starts empty has the type of what the program first puts into it
 ([#10150](../../../plan/issues/10150-python-types-of-empty-containers.md)). `open-types.ts` gives it an `OpenType` until two types meet and
@@ -372,6 +441,15 @@ soon as the program puts one into any container of the same type, also where tha
 empty literal needs a declaration, nor in a union or with None: a `list[int | None]` refuses an integer without a bound. Known limit: Wasm's
 garbage collector tells nobody when a container dies, so the integers beyond 2^53 − 1 in it are never freed. One whose
 place in a list another value takes is.
+
+All instances of a class have one layout, so a parameter of `__init__` and a field without a declared type have one type for the whole
+program ([#10177](../../../plan/issues/10177-python-classes-without-types.md)): the one that all values have in common that come to this
+place (`places.ts`), such as `int | None`. If nothing but an object can be all of them, or if an operation needs one, the
+field holds an object. The same goes for a place that would contain itself, as after `self.x = [self.x]`. What a field holds is released when another value takes its place, but not when the instance dies.
+
+A variable that starts with `None`, and a parameter that gets `None`, have the type of what else comes there, or None
+([#10190](../../../plan/issues/10190-python-none-without-a-check.md)). An operation on such a value needs no `is not None` in front: the program asks while it
+runs and raises Python's error (`operands.ts`). Without the option `objects` it has to ask, as type checkers want it.
 
 What is still not proven is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
 [ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a variable that gets values of two types,
@@ -385,7 +463,7 @@ functions of Python's library keep one version for each combination of types and
 | --- | --- |
 | `fallback.ts` | types first, else objects |
 | `knowledge.ts` | which variables and expressions have to be objects. Something new starts the translation of the function again, and then that of the program |
-| `integers.ts` | integers of any length |
+| `integers.ts`, `integer-values.ts` | integers of any length, and which values are these |
 | `runtime.ts` | calls of the library, and the constants of the program |
 | `ownership.ts` | who releases which reference |
 | `conversions.ts` | from a value of a known type to an object and back |
@@ -393,15 +471,16 @@ functions of Python's library keep one version for each combination of types and
 | `dynamic.ts` | the operations that `any.ts` asks for |
 | `names.ts` | the built-in functions and types |
 | `prelude.ts` | texts and errors on their way across, in Python |
-| `library.ts` | what a program takes from `third_party/cpython/objects.wasm` |
+| `library.ts` | what a program takes from `third_party/cpython/objects.wasm`, or from `integers.wasm` if it has integers and no other objects ([#10166](../../../plan/issues/10166-python-small-integer-library.md)) |
 
-Not supported yet: objects in fields, in generators, in lists with a declared type and as arguments of the library's
+Not supported yet: objects in generators, in lists with a declared type and as arguments of the library's
 functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
 two underscores in front, `hash`, the linear backend.
 
-The module's own code and functions with all their types keep the bound of `int`. In a version of a function, what
+Functions with all their types keep the bound of `int`, and so does the code outside of functions if the program declares a type anywhere
+([#10207](../../../plan/issues/10207-python-top-level-integers.md)). Elsewhere, so in a version of a function and in a class or a program without any annotation, what
 operators, `sum()`, `int()` and `round()` give can have any length, and so can the variables that nobody declared and what
-containers hold. Bounded are fields, what `range()` counts, `math.floor()` and the arguments of the library's other functions:
+containers and fields without a declared type hold. Bounded are what `range()` counts, `math.floor()` and the arguments of the library's other functions:
 beyond the bound they raise `OverflowError`.
 
 Where it differs from CPython:
@@ -415,6 +494,7 @@ Where it differs from CPython:
   thousands of digits raise `NotImplementedError`.
 - Endless recursion and lists nested thousands deep end with the engine's own stack error.
 - An index beyond ±(2^53 − 1) raises `IndexError` with the text that CPython has for one beyond 2^63.
+- `print` writes nothing if the text of one of its arguments raises an exception, where CPython has written those before it.
 - Some messages are worded differently, and none ends with "Did you mean".
 - An exception that is caught leaves objects in the memory: those of the statement that it came from, and the variables of
   every function that it ends.

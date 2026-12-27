@@ -2,6 +2,7 @@
 //
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
+import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
@@ -158,6 +159,7 @@ export interface Progress {
   readonly growth: Growth;
   readonly clock: Clock;
   readonly audit?: Audit;
+  readonly work?: AnalysisWork;
   readonly outside: { readonly builtIns?: AbstractObject };
 }
 
@@ -301,9 +303,11 @@ export class AbstractObject {
     return this.#shortest === Number.POSITIVE_INFINITY ? undefined : this.#shortest;
   }
 
-  define(accessor: Accessor, key: Key, fn: Known): void {
+  define(accessor: Accessor, key: Key, fn: Known, at: ts.Node): void {
     if (isNothing(fn)) return;
-    this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
+    const cell = this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "");
+    cell.add(fn);
+    this.progress.work?.defines(cell, fn, key, at);
   }
 
   /**
@@ -508,12 +512,16 @@ export class AbstractObject {
     return this.prototypes.open !== undefined || this.inheritsFrom("Object.prototype");
   }
 
-  /** What a read of `name` can find that the file stored, and not the language. */
-  added(name: string): Known {
+  /** What a read of `name` can find that the file stored, and not the language; `run` says what a getter counts as. */
+  added(name: string, run: Run = (getter) => getter): Known {
     const { builtIns } = this.progress.outside;
     const places = [...this.chain()].flatMap((each) => (each.isBuiltIn && builtIns ? [each, builtIns] : [each]));
     return join(
-      ...places.flatMap((each) => [...each.#held(name), each.#others, ...each.#found(each.#accessors.get, name)]),
+      ...places.flatMap((each) => [
+        ...each.#held(name),
+        each.#others,
+        ...each.#found(each.#accessors.get, name).map(run),
+      ]),
     );
   }
 

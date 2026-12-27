@@ -19,8 +19,8 @@ if (caught === null) throw new Error("nothing thrown");
 if (caught.constructor !== ${kind}) throw new Error("wrong constructor");`;
 
 /** Runs each of `scripts` in Node, and compiled with an engine for `eval` beside it. */
-function itCompletesWithEval(scripts: Readonly<Record<string, string>>, test: typeof it | typeof it.fails = it): void {
-  test.each(Object.entries(scripts))("%s", async (_title, source) => {
+function itCompletesWithEval(scripts: Readonly<Record<string, string>>): void {
+  it.each(Object.entries(scripts))("%s", async (_title, source) => {
     runInNewContext(PRELUDE + source, {});
     expect(await runPrepared(PRELUDE + source, runnerOptions())).toBe("returned");
   });
@@ -71,13 +71,6 @@ describe("#2929 a direct eval that declares a lexical name again", () => {
     "a function": `let fx; ${throwsHere("SyntaxError", "eval('function fx(){}');")}`,
     "in a block": `let bx; ${throwsHere("SyntaxError", "{ eval('var bx;'); }")}`,
     "a var that meets a let of the calling function": `function f() { let y; return eval('var y;'); } throwsA(SyntaxError, f);`,
+    "a function in a block is no var then": `let x; eval('{ function x(){} }'); if (x !== undefined) throw new Error("x");`,
   });
-
-  // #8896 gap: refused ("eval statement has no eval provider").
-  itCompletesWithEval(
-    {
-      "a function in a block is no var then": `let x; eval('{ function x(){} }'); if (x !== undefined) throw new Error("x");`,
-    },
-    it.fails,
-  );
 });

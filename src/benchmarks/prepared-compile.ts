@@ -63,6 +63,11 @@ export interface PreparedBenchmarkOptions {
   readonly usesPage?: boolean;
   /** (#10176) `CompileOptions.optimizer`. A page's module keeps js2's own code: LLVM refuses its import. */
   readonly optimizer?: ModuleOptimizer;
+  /**
+   * `"throw"`: a package's code that cannot be compiled throws when it is reached, as in the package's own compile,
+   * and does not refuse the program. For a harness that checks the program's answers.
+   */
+  readonly unsupportedCode?: "throw";
   /** wasm-opt level; omitted, wasm-opt does not run. */
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
@@ -204,6 +209,8 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
   const { target, prefer, laneWidth, forcedMisses, performanceReport } = options;
   const common = {
     allowJs: true,
+    // No benchmark reads the text, which takes gigabytes for a program the size of TypeScript.
+    emitWat: false,
     target,
     prefer,
     laneWidth,
@@ -218,6 +225,7 @@ function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenc
     ...common,
     wholeProgram,
     ...(program.observedFunctionTexts ? { observedFunctionTexts: program.observedFunctionTexts } : {}),
+    ...(options.unsupportedCode ? { unsupportedCode: options.unsupportedCode } : {}),
   });
 }
 
@@ -277,7 +285,7 @@ async function buildPrepared(
       stage: "refused",
       error: firstError(result.errors),
     };
-  const aborts = requiredPreparedAbortBodies(result) ?? [];
+  const aborts = options.unsupportedCode ? [] : (requiredPreparedAbortBodies(result) ?? []);
   if (aborts.length > 0) {
     const listed = aborts.slice(0, 3).map((a) => `${a.name}: ${a.code}: ${a.detail}`);
     return {

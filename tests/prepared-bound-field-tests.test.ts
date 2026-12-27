@@ -22,6 +22,7 @@ import { forgetCode } from "../src/wasm/physical/code-columns.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
 import { neutralModule } from "./helpers/neutral-programs.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -103,7 +104,7 @@ it("uses the evaluated root and only reads an exact live own data slot", async (
     expect(result.errors.filter((e) => e.severity !== "warning")).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    observe(structuredClone(emission.mock.calls.at(-1)![0]));
+    observe(structuredClone(lastEmitted(emission)!));
   } finally {
     emission.mockRestore();
   }

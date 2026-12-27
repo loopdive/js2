@@ -8,8 +8,9 @@
 // surfaces a localized diagnostic instead of a late raw-emitter throw or
 // malformed Wasm.
 
-import { isDescribed, rowOf, type DescribedInstr } from "../core/instruction-fields.js";
-import type { IrFunction, IrInstr } from "../core/nodes.js";
+import { rowOf } from "../core/instruction-fields.js";
+import type { IntrinsicId } from "../core/intrinsics.js";
+import type { IrConst, IrFunction, IrInstr } from "../core/nodes.js";
 import type { IrPartialBackend } from "../core/operations/operation.js";
 import { asVal, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrFnctorShape } from "../core/fnctor-shapes.js";
@@ -26,11 +27,36 @@ export interface IrBackendLegalityError {
   readonly instr?: string;
 }
 
-const isMissing = (backend: IrPartialBackend, kind: IrInstr["kind"]): string =>
-  `${backend} backend does not support IR instruction '${kind}' at the function-lowering boundary`;
+/** The other constants are references, which each backend makes in its own way. */
+const LINEAR_CONSTANTS: ReadonlySet<IrConst["kind"]> = new Set(["i32", "i64", "f32", "f64", "bool"]);
+const LINEAR_INTRINSICS: ReadonlySet<IntrinsicId> = new Set([
+  "js.to_uint32",
+  "math.abs",
+  "math.ceil",
+  "math.clz32",
+  "math.floor",
+  "math.fround",
+  "math.imul",
+  "math.max",
+  "math.min",
+  "math.sqrt",
+  "math.trunc",
+]);
 
-function describedError(backend: IrPartialBackend, instr: DescribedInstr): string | null {
-  if (!rowOf(instr.kind).backends.includes(backend)) return isMissing(backend, instr.kind);
+/** What a backend lacks of `instr`, which may be less than its kind. */
+function lackOf(backend: IrPartialBackend, instr: IrInstr): string | null {
+  if (!rowOf(instr.kind).backends.includes(backend))
+    return `IR instruction '${instr.kind}' at the function-lowering boundary`;
+  if (instr.kind === "const" && !LINEAR_CONSTANTS.has(instr.value.kind)) return `const '${instr.value.kind}'`;
+  if (instr.kind === "intrinsic" && !LINEAR_INTRINSICS.has(instr.id))
+    return `semantic intrinsic '${instr.id}' without a native backend operation`;
+  return null;
+}
+
+function backendInstrError(backend: IrBackendKind, instr: IrInstr): string | null {
+  if (backend === "wasmgc") return null;
+  const lack = lackOf(backend, instr);
+  if (lack) return `${backend} backend does not support ${lack}`;
   // Linear memory repeats bytes, which are characters only in an ASCII text.
   return instr.kind === "string.repeat" && instr.encodingEvidence !== "ascii"
     ? `${backend} backend requires authenticated ASCII evidence for string.repeat, got '${instr.encodingEvidence}'`
@@ -123,90 +149,6 @@ class LegalityCheck {
     const lowering = this.resolver?.resolveFnctor?.(instr.shape);
     const supported = instr.kind === "fnctor.new" ? lowering?.supportsConstruction : lowering?.supportsFieldGet;
     return supported ? null : "nominal fnctor instruction requires an explicit validated resolver";
-  }
-}
-
-function backendInstrError(backend: IrBackendKind, instr: IrInstr): string | null {
-  if (backend === "wasmgc") return null;
-  return isDescribed(instr) ? describedError(backend, instr) : linearInstrError(instr);
-}
-
-// #2954 — the linear backend's whole-function lowering boundary now permits the
-// CORE-OP families (const / arithmetic / locals-as-slots / structured control
-// flow / direct call). These lower to core Wasm and `LinearEmitter` emits them
-// byte-identically to `NeutralEmitter`. The representation-DIVERGENT families
-// (closures, dynamic boxing, exceptions, non-fixed vec
-// iteration, promises) stay rejected here — the linear analogue lands
-// with the production wiring (#2956). The operand-type gate (`linearValTypeError`) independently
-// rejects any non-{i32,i64,f32,f64} value, so allowing an op kind here never
-// admits a divergent-typed operand.
-function linearInstrError(instr: IrInstr): string | null {
-  switch (instr.kind) {
-    case "const":
-      switch (instr.value.kind) {
-        case "i32":
-        case "i64":
-        case "f32":
-        case "f64":
-        case "bool":
-          return null;
-        default:
-          // null/ref/string/undefined consts are representation-divergent.
-          return `linear backend does not support const '${instr.value.kind}'`;
-      }
-    case "intrinsic":
-      switch (instr.id) {
-        case "js.to_uint32":
-        case "math.abs":
-        case "math.ceil":
-        case "math.clz32":
-        case "math.floor":
-        case "math.fround":
-        case "math.imul":
-        case "math.max":
-        case "math.min":
-        case "math.sqrt":
-        case "math.trunc":
-          return null;
-        default:
-          return `linear backend does not support semantic intrinsic '${instr.id}' without a native backend operation`;
-      }
-    case "binary":
-    case "unary":
-    case "select":
-    case "if":
-    case "call":
-    // #2956 L2: aggregates and primitive ref-cells use i32 arena pointers,
-    // with field access emitted as typed linear-memory loads/stores.
-    case "object.new":
-    case "object.get":
-    case "object.set":
-    case "refcell.new":
-    case "refcell.get":
-    case "refcell.set":
-    case "global.get":
-    case "global.set":
-    case "slot.read":
-    case "slot.write":
-    case "loop.param":
-    case "while.loop":
-    case "for.loop":
-    // #2952 slice 2 — br.label lowers to a core-Wasm `br` (depth derived by
-    // the shared ctrlStack resolver) and if.stmt to a core `if`/`block`;
-    // both are backend-identical structured control flow like the loop
-    // kinds above (#1852/#1527 axis rule).
-    case "br.label":
-    case "if.stmt":
-    case "early.return":
-    // #2952 slice 4 — labeled.block is one core `block`; switch is the
-    // block-per-case ladder (core blocks + i32/f64.eq + br/br_table). The
-    // LinearEmitter's sink IS Instr[], so the switch arm's
-    // requireInstrSink holds.
-    case "labeled.block":
-    case "switch":
-      return null;
-    default:
-      return isMissing("linear", instr.kind);
   }
 }
 

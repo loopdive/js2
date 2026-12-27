@@ -81,4 +81,7 @@ js2_or
 js2_xor
 js2_shift_left
 js2_shift_right
-PyLong_AsDouble
+js2_divide
+js2_compare
+js2_float_of_integer
+js2_text_of_integer

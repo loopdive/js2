@@ -5,8 +5,9 @@
 
 import type { NativeModule } from "./decode-module.js";
 import { LLVM_TYPES } from "./llvm-constants.js";
+import { given, type Handed } from "./handed-arguments.js";
 import type { Cell, Lines, Machine } from "./machine.js";
-import { resultType, typed } from "./signature-text.js";
+import { resultType } from "./signature-text.js";
 
 const pagesOf = (memory: number): string => `getelementptr inbounds (i8, ptr @memory${memory}, i64 8)`;
 
@@ -36,14 +37,18 @@ export function checkedCallee(lines: Lines, reference: string, signature: number
   return checked(lines, own, lines.define(`extractvalue %function_ref ${reference}, 0`), signature);
 }
 
-export function nativeMachine(module: NativeModule, signatureId: (type: number) => number): Machine {
+export function nativeMachine(module: NativeModule, signatureId: (type: number) => number, handed: Handed): Machine {
   return {
     refused: new Map(),
     numbers: new Map(),
     vectors: new Map(),
     tailConvention: "tailcc",
-    tailCall: (_lines, { called, convention, callee, operands }) =>
-      `musttail call ${convention} ${resultType(called)} ${callee}(${typed(called.params, operands)})`,
+    handed,
+    tailCall: (lines, { called, convention, callee, operands }) => {
+      const own = given(called, operands, handed);
+      own.lines.forEach(lines.emit);
+      return `musttail call ${convention} ${resultType(called)} ${callee}(${own.text})`;
+    },
     read: (cell, type) => `load ${LLVM_TYPES[type]}, ptr ${pointer(cell)}`,
     write: (cell, type, value) => `store ${LLVM_TYPES[type]} ${value}, ptr ${pointer(cell)}`,
     pages: (memory) => `load i32, ptr ${pagesOf(memory)}`,

@@ -40,6 +40,8 @@ export interface BuildLimits {
   readonly optimizes: boolean;
   /** Whether a loop over numbers may run several iterations at once, beside the loop for the rest. */
   readonly groupsIterations: boolean;
+  /** Whether a loop whose bounds may be any number runs in one of two copies, by a check of them in front (#9659). */
+  readonly checksLoopBounds: boolean;
   /** How many levels of its calls of itself a small function takes into its own body (#9381). */
   readonly recursionLevels: number;
   /** Whether a function gets a version for the kinds that its parameters seem to have (#9569). */
@@ -60,6 +62,7 @@ export interface BuildLimits {
 const BALANCED: BuildLimits = Object.freeze({
   optimizes: true,
   groupsIterations: true,
+  checksLoopBounds: true,
   recursionLevels: 3,
   guessesParameters: true,
   lengthVersionValues: 256,
@@ -74,6 +77,7 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
   compact: Object.freeze({
     ...BALANCED,
     groupsIterations: false,
+    checksLoopBounds: false,
     recursionLevels: 0,
     guessesParameters: false,
     lengthVersionValues: 0,

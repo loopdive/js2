@@ -214,25 +214,6 @@
       ></benchmark-table>
     </section>
 
-    <section id="eval">
-      <h2>Code from eval</h2>
-      <p>
-        A text of code that only exists at run time: a sum over 10,000 numbers. The white line is QuickJS here, not V8.
-        The
-        <a href="./results/runtime-eval-engines.json">raw samples</a>
-        were measured once, on 12 August 2026 on an Apple M4.
-      </p>
-      <benchmark-table
-        section="eval"
-        columns="cold warm prepared"
-        no-builds
-        baseline="QuickJS"
-        cold="new process, first eval"
-        warm="eval again on every call"
-        prepared="compiled once, then only run"
-      ></benchmark-table>
-    </section>
-
     <script type="module" src="../components/benchmark-table.js"></script>
     <script src="../components/site-nav.js"></script>
   </body>

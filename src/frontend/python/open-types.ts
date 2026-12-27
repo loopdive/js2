@@ -6,7 +6,7 @@
  */
 import type { PythonModule } from "./module.js";
 import type { ObjectKnowledge } from "./objects/knowledge.js";
-import { isOptional } from "./optionals.js";
+import { isOptional, withoutNothing } from "./optionals.js";
 import type { Node } from "./syntax.js";
 import { isTuple } from "./tuples.js";
 import { F64, INTEGER, isInt, keyOf, OBJECT, partsOf, ReferenceType, type ValueType } from "./types.js";
@@ -46,19 +46,18 @@ const holds = (type: ValueType, inside: ValueType): boolean =>
  * integers of any length inside, the program makes the other one for these, too, from the next translation on.
  */
 export function match(knowledge: ObjectKnowledge | undefined, one: ValueType, other: ValueType): void {
-  if (!knowledge || one === other) return;
+  const [inOne, inOther] = [withoutNothing(one), withoutNothing(other)];
+  if (!knowledge || inOne === inOther) return;
   // The older one can be an argument of the function with the newer one, which gets a new copy whenever an argument changes.
-  if (isOpen(one) && isOpen(other) && one.order < other.order) match(knowledge, other, one);
-  if (isOpen(one)) one.decide(holds(other, one) ? OBJECT : other);
-  if (isOpen(other)) other.decide(holds(one, other) ? OBJECT : one);
-  if (isOptional(one)) match(knowledge, one.element, isOptional(other) ? other.element : other);
-  else if (isOptional(other)) match(knowledge, one, other.element);
-  else if (isContainer(one) && one.constructor === other.constructor) {
-    const [parts, others] = [partsOf(one), partsOf(other)];
+  if (isOpen(inOne) && isOpen(inOther) && inOne.order < inOther.order) match(knowledge, other, one);
+  if (isOpen(inOne)) inOne.decide(holds(inOther, inOne) ? OBJECT : one === inOne ? other : inOther);
+  if (isOpen(inOther)) inOther.decide(holds(inOne, inOther) ? OBJECT : other === inOther ? one : inOne);
+  if (isContainer(inOne) && inOne.constructor === inOther.constructor) {
+    const [parts, others] = [partsOf(inOne), partsOf(inOther)];
     if (parts.length !== others.length) return;
     parts.forEach((part, index) => {
-      if (part === "int" && others[index] === INTEGER) knowledge.lengthen(keyOf(one), index);
-      else if (part === INTEGER && others[index] === "int") knowledge.lengthen(keyOf(other), index);
+      if (part === "int" && others[index] === INTEGER) knowledge.lengthen(keyOf(inOne), index);
+      else if (part === INTEGER && others[index] === "int") knowledge.lengthen(keyOf(inOther), index);
       else match(knowledge, part, others[index]!);
     });
   }
@@ -66,7 +65,7 @@ export function match(knowledge: ObjectKnowledge | undefined, one: ValueType, ot
 
 /** `type`, of a container of the program, with integers of any length where the program puts such in one of that type. */
 export function lengthened<T extends ValueType>(module: PythonModule, type: T, at: Node): T {
-  if (typeof type === "string" || !type.containing) return type;
+  if (typeof type === "string" || !type.containing || module.isRewritten) return type;
   const long = module.runtime?.knowledge.longParts(keyOf(type));
   const parts = partsOf(type);
   const inside = parts.map((part, index) => (long?.has(index) ? INTEGER : lengthened(module, part, at)));

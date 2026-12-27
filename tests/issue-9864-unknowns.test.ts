@@ -232,6 +232,7 @@ async function f(x) { return x; }\nasync function g(x) { return x; }`,
 });
 
 describe("#9864 the text of the report", () => {
+  const NO_COSTS = { costs: [], isOverLimit: false };
   const place = (line: number) => ({ file: "app.js", line, column: 1, code: "table[key]" });
 
   it("tells that all places must go, and what the fix is", () => {
@@ -245,6 +246,7 @@ describe("#9864 the text of the report", () => {
         },
       ],
       isUntraced: false,
+      analysis: NO_COSTS,
       awaits: [],
     });
     expect(text).toContain("50.0 %  app.js:1  table[key]");
@@ -254,7 +256,11 @@ describe("#9864 the text of the report", () => {
   });
 
   it("does not claim that a program has none where it could not follow the values", () => {
-    expect(formatUnknowns({ unknowns: [], isUntraced: true, awaits: [] })).toMatch(/^js2 can not follow the values/);
-    expect(formatUnknowns({ unknowns: [], isUntraced: false, awaits: [] })).toMatch(/^unknowns: none/);
+    expect(formatUnknowns({ unknowns: [], isUntraced: true, analysis: NO_COSTS, awaits: [] })).toMatch(
+      /^js2 can not follow the values/,
+    );
+    expect(formatUnknowns({ unknowns: [], isUntraced: false, analysis: NO_COSTS, awaits: [] })).toMatch(
+      /^unknowns: none/,
+    );
   });
 });

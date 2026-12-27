@@ -46,6 +46,7 @@ import { buildImportManifest, DOWNGRADE_DIAG_CODES } from "./compiler/import-man
 import { throughLlvm } from "./compiler/llvm-optimizer.js";
 import { failResult, generateDts, generateImportsHelper, widenNonDefaultableTypes } from "./compiler/output.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
+import { gcProgram } from "./wasm/physical/neutral-to-gc.js";
 import { gateEmittedModule, pushSourceAnchoredDiagnostic } from "./compiler/validation.js";
 import { type LoweredPreparedProgram, lowerPreparedProgram } from "./compiler/prepared-lowering.js";
 import type { LibraryModule } from "./shared/contracts/library-link.js";
@@ -824,7 +825,7 @@ function finalizePipelineModule(
   };
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
   let regExpModule: Uint8Array | undefined;
-  let encodingModule = mod;
+  let encodingModule: Parameters<typeof emitBinary>[0] = mod;
   let startedWhileCompiling = false;
   /** Where part of the code was compiled beforehand. */
   let emitLinked: LoweredPreparedProgram["emitOnLibrary"];
@@ -838,7 +839,7 @@ function finalizePipelineModule(
         regExpModule,
       } = lowerPreparedProgram(mod, targetProfile, options, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
-    const completed = input.completeModule?.(encodingModule);
+    const completed = input.completeModule?.(gcProgram(encodingModule));
     if (completed) ({ module: encodingModule, emit: emitLinked } = completed);
   } catch (e) {
     return emitFailed(e);

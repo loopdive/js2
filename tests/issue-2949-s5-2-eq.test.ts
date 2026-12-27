@@ -99,7 +99,7 @@ describe("#2949 S5.2 — emitDynEq emits a verifier-clean i32 dyn.eq node", () =
       ],
     };
     const errs = verifyIrFunction(bad);
-    expect(errs.some((e) => /dyn\.eq operand must be a dynamic/.test(e.message))).toBe(true);
+    expect(errs.some((e) => /dyn\.eq [lr]hs must be dynamic/.test(e.message))).toBe(true);
   });
 });
 

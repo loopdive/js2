@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8631 — on the Prepared standalone lane ToString and `+` of a built-in function answer the NativeFunction text
-// (§20.2.3.5 step 3). Its name part is the implementation's choice, so the programs read the text around the name.
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { NATIVE_FUNCTION_SOURCE } from "../src/shared/contracts/native-function-source.js";
-import { agreesWithNode, freshRealmOut, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
+// (§20.2.3.5 step 3).
+import { afterEach, describe, it, vi } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -62,9 +61,8 @@ describe("#8631 — the source text of a built-in function", () => {
     await agreesWithNode(FRAME + body, true, runnerOptions(), freshRealmOut);
   });
 
-  it("is a NativeFunction without a name", async () => {
-    const source = `if (Error + "" !== ${JSON.stringify(NATIVE_FUNCTION_SOURCE)}) throw 1;`;
-    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  it("holds the function's name", async () => {
+    await agreesWithNode(`var out = Error + "" + [].map;`, true, runnerOptions());
   });
 
   it("is the written text of a function of a TypeScript source", async () => {

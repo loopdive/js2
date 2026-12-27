@@ -4521,8 +4521,7 @@ export function wrapExports(
           : boundaryArgs;
       let result: any;
       try {
-        result = (val as Function).apply(this, marshalled);
-        afterCall();
+        result = afterCall(key, (val as Function).apply(this, marshalled));
       } catch (error) {
         const thrown = moduleExceptionToHost(error, exportsForMarshal);
         printConsoleOutput(rawExports);

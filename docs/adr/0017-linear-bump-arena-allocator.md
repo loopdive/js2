@@ -129,3 +129,10 @@ collects when the function has allocated 32 MB and when what is new is at least 
 collection kept counts as new, too, but at fewer and fewer ends, so that data in use is not copied at each. The threshold is higher
 than the one in a recursion, because such a function may have built what the program goes on using, and then the copy is in
 vain. `memory-at-end.ts` decides which functions look.
+
+## Amendment 2026-12-27 (#10191): much memory moves in place
+
+Copies need as much room again as what is in use, so above 2 GB nothing could be freed. More than 256 MB now move without
+copies: a bitmap behind the heap marks what is in use, a table says how much of that lies before each place, and the objects
+move down in the order of their addresses. That goes twice over all references, and takes a 43rd of the memory instead of
+as much again.

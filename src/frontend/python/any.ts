@@ -9,6 +9,7 @@ import { refuse } from "./diagnostics.js";
 import { nameOfType } from "./type-names.js";
 import { ANY_MODULE, TEXTS_MODULE } from "./library.js";
 import { runObject } from "./objects/dynamic.js";
+import { shortInteger } from "./objects/integer-values.js";
 import type { Node } from "./syntax.js";
 import { OBJECT } from "./types.js";
 import { adapted, isAny } from "./unions.js";
@@ -21,8 +22,8 @@ export function runAny(
   at: Node,
 ): PythonValue | undefined {
   if (args.some(isObject)) return runObject(body, name, args, at);
-  // One function for a value that can be None and for one that cannot.
-  const values = args.map((arg) => (isAny(arg.type) ? adapted(body, arg, body.module.any) : arg));
+  // One function for a value that can be None and for one that cannot. An integer in an `Any` has the bound of `int`.
+  const values = args.map((arg) => (isAny(arg.type) ? adapted(body, arg, body.module.any) : shortInteger(body, arg)));
   return body.callLibrary(ANY_MODULE, name, values, at);
 }
 

@@ -54,7 +54,7 @@ export class ObjectRuntime {
   /** What the finished program takes from the library. */
   get use(): ObjectUse {
     const stubs = [...this.functions.keys()].map((symbol) => ({ name: stubName(symbol), symbol }));
-    return { library: this.library, stubs, names: this.names };
+    return this.library.useOf(stubs, this.names);
   }
 
   /** Call the function `symbol`, which returns a number or an address. */

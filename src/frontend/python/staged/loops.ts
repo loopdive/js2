@@ -14,7 +14,7 @@ import {
   simplest,
 } from "./completions.js";
 import { Ended, Raised } from "./errors.js";
-import type { Evaluator } from "./evaluator.js";
+import type { Evaluator, Live, LoopSource } from "./evaluator.js";
 import { truthOf, evaluate } from "./expressions.js";
 import type { Change, Heap, Mark } from "./heap.js";
 import { lengthOf } from "./operators.js";
@@ -57,17 +57,50 @@ type NextPass = (index: number) => Pass | undefined;
 /** A loop of the residual program, which starts with the pass `from` of the known ones. */
 type Rest = (from: number) => Completion;
 
-export function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completion {
-  return overValues(run, evaluate(run, scope, at.iterable), at, (value) => {
-    assign(run, scope, at.target, value);
-    return runStatements(run, scope, at.body);
-  });
+/** A loop that the program has written, which a session can compile. */
+interface Hot {
+  readonly scope: Scope;
+  readonly at: StatementOf<"for" | "while">;
 }
 
-/** A loop over `values`. */
-export function overValues(run: Evaluator, values: Value, at: Node, pass: (value: Value) => Completion): Completion {
+type HotSource = Hot & LoopSource;
+
+export function runLoop(run: Evaluator, scope: Scope, at: StatementOf<"for" | "while">): Completion {
+  const { otherwise } = at;
+  const end = at.kind === "for" ? runFor(run, scope, at) : runWhile(run, scope, at);
+  return behindLoop(run, end, otherwise.length ? () => runStatements(run, scope, otherwise) : undefined, at);
+}
+
+function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completion {
+  return overValues(
+    run,
+    evaluate(run, scope, at.iterable),
+    at,
+    (value) => {
+      assign(run, scope, at.target, value);
+      return runStatements(run, scope, at.body);
+    },
+    { scope, at },
+  );
+}
+
+/** A loop over `values`. The answer says how its last pass ended. */
+export function overValues(
+  run: Evaluator,
+  values: Value,
+  at: Node,
+  pass: (value: Value) => Completion,
+  hot?: Hot,
+): Completion {
   if (values.kind === "list" && !values.known) return overList(run, values.content as LaterList, at, pass);
-  if (values.kind === "range") return overKnownRange(run, values, at, pass);
+  if (values.kind === "range") return overKnownRange(run, values, at, pass, hot);
+  if (run.live && hot && values.kind === "list") {
+    const next: NextPass = (index) => {
+      const value = values.known![index];
+      return value && (() => pass(value));
+    };
+    return repeatedLive(run, run.live, at, next, { ...hot, items: values });
+  }
   const iterator = iteratorOf(run, values, at);
   if (iterator.places && !iterator.places.isKnown) return overPlaces(run, iterator.places, at, pass);
   return repeated(run, at, () => {
@@ -76,7 +109,13 @@ export function overValues(run: Evaluator, values: Value, at: Node, pass: (value
   });
 }
 
-function overKnownRange(run: Evaluator, range: Range, at: Node, pass: (value: Value) => Completion): Completion {
+function overKnownRange(
+  run: Evaluator,
+  range: Range,
+  at: Node,
+  pass: (value: Value) => Completion,
+  hot: Hot | undefined,
+): Completion {
   const length = lengthOf(run, range, at);
   const rest: Rest = (from) => overRange(run, startingAt(run, range, from, at), at, pass);
   if (length.kind !== "int") return rest(0);
@@ -86,17 +125,18 @@ function overKnownRange(run: Evaluator, range: Range, at: Node, pass: (value: Va
     at,
     (index) => (index < length.value ? () => pass(int(start.value + index * step.value)) : undefined),
     rest,
+    hot && { ...hot, range: { start: start.value, step: step.value, length: length.value } },
   );
 }
 
-export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Completion {
+function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Completion {
   const { residual } = run;
   const rest = (): Completion => {
     let isEndless = false;
     return loop(
       run,
       at,
-      (body) => ({ kind: "while", condition: residual.make({ kind: "bool", value: true }), body }),
+      (body) => ({ kind: "while", condition: residual.make({ kind: "bool", value: true }), body, otherwise: [] }),
       () => ({ hasPass: isEndless, isEndless }),
       () => {
         const mark = run.heap.mark();
@@ -123,12 +163,13 @@ export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">)
             return isOver ? undefined : runStatements(run, scope, at.body);
           },
     rest,
+    { scope, at },
   );
 }
 
 /** Run a loop whose passes are known. One that leaves code makes it a loop of the residual program, if there is one. */
-const repeated = (run: Evaluator, at: Node, next: NextPass, rest?: Rest): Completion =>
-  behindLoop(run, passesFrom(run, at, next, rest, 0, 0));
+const repeated = (run: Evaluator, at: Node, next: NextPass, rest?: Rest, source?: HotSource): Completion =>
+  run.live ? repeatedLive(run, run.live, at, next, source) : passesFrom(run, at, next, rest, 0, 0);
 
 /** The passes from `index` on. `copies`: how many of those before it have left code. */
 function passesFrom(
@@ -177,6 +218,21 @@ function passesFrom(
     if (end && end !== "continue") return end;
   }
   return refuse("a loop at compile time has too many passes", at);
+}
+
+function repeatedLive(run: Evaluator, live: Live, at: Node, next: NextPass, source: HotSource | undefined): Completion {
+  const watch = source && live.tier?.watch(source.at, source.scope, source, run.callsLeft);
+  for (let index = 0; ; index++) {
+    live.proceed(at);
+    for (let skipped = watch?.skip(index); skipped; skipped = watch!.skip(index)) {
+      if (skipped.over) return skipped.over.end;
+      index = skipped.index;
+    }
+    const pass = next(index);
+    if (!pass) return undefined;
+    const end = pass();
+    if (end && end !== "continue") return end;
+  }
 }
 
 const isMixed = (end: Completion): boolean => typeof end === "object" && end.kind === "mixed";
@@ -234,7 +290,7 @@ function overEach(
   return loop(
     run,
     at,
-    (body) => ({ kind: "for", target: run.residual.of(item), iterable, body }),
+    (body) => ({ kind: "for", target: run.residual.of(item), iterable, body, otherwise: [] }),
     () => ({ hasPass, isEndless: false }),
     () => pass(item),
   );
@@ -304,7 +360,7 @@ function loop(
     for (const { cells, name, value } of heads) heap.set(cells, name, value);
     for (const { cells, name } of first)
       heap.blur(cells, name, `'${name}' needs a value before this loop, because it is used behind it`, at);
-    return behindLoop(run, outcome.behind(!traits().isEndless));
+    return outcome.behind(!traits().isEndless);
   }
   return refuse("the values that this loop changes cannot be found", at);
 }

@@ -1,10 +1,11 @@
 ---
 id: 10176
 title: "The website's benchmarks show linear memory with LLVM first"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
+completed: 2026-12-27
 priority: high
 horizon: s
 feasibility: medium

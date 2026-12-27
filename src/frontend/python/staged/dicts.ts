@@ -6,7 +6,7 @@ import { raise } from "./errors.js";
 import type { Heap } from "./heap.js";
 import type { Evaluator } from "./evaluator.js";
 import { reprOf } from "./text.js";
-import { DictObject, str, typeName, type Value } from "./values.js";
+import { DictObject, isNumber, str, typeName, type Value } from "./values.js";
 
 /** In front of the names that are no texts of the program. */
 const MARK = "\0";
@@ -71,11 +71,17 @@ export const missingKey = (run: Evaluator, key: Value, at: Node): never =>
 
 /** Enter everything that `dict()` and `dict.update()` can take: another dict or pairs. */
 export function enterAll(run: Evaluator, dict: DictObject, values: Value, at: Node): void {
-  const entries =
-    values.kind === "dict"
-      ? values.entries()
-      : run.iterate(values, at).map((entry) => run.iterate(entry, at) as unknown as readonly [Value, Value]);
-  for (const [key, value] of entries) enter(dict, key, value, at, run.heap);
+  if (values.kind === "dict") {
+    for (const [key, value] of values.entries()) enter(dict, key, value, at, run.heap);
+    return;
+  }
+  run.iterate(values, at).forEach((entry, index) => {
+    const what = `dictionary update sequence element #${index}`;
+    if (isNumber(entry) || entry.kind === "none") raise("TypeError", `cannot convert ${what} to a sequence`, at);
+    const pair = run.iterate(entry, at);
+    if (pair.length !== 2) raise("ValueError", `${what} has length ${pair.length}; 2 is required`, at);
+    enter(dict, pair[0]!, pair[1]!, at, run.heap);
+  });
 }
 
 /** A dict that nothing else can hold yet. */

@@ -179,6 +179,10 @@ jobs:
       - name: Build Pages artifact
         run: pnpm build:pages
 
+      # (#10203) A playground that draws nothing is not published: the site stays as it is.
+      - name: Open the playground in Chrome
+        run: node scripts/check-built-playground.mjs
+
       - name: Publish graph data snapshot to labs
         env:
           GRAPH_DATA_SHA: ${{ github.sha }}

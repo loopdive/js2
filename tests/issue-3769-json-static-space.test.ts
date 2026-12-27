@@ -2,6 +2,7 @@
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { expectAnswerAsNode } from "./helpers/answers-as-node.js";
 
 type Target = "gc" | "standalone";
 
@@ -67,18 +68,11 @@ describe.each<Target>(["standalone"])("#3769 JSON.stringify static space coercio
   });
 });
 
-it("keeps a bound mutable Number wrapper on the dynamic refusal path", async () => {
-  const result = await compile(
-    `
-      var value = { a: 1 };
-      const space = new Number(1);
-      space.valueOf = function () { return 4; };
-      export function test(): number {
-        return JSON.stringify(value, null, space).length;
-      }
-    `,
-    { target: "standalone", skipSemanticDiagnostics: true },
-  );
-  expect(result.success).toBe(false);
-  expect(result.errors.some((error) => error.message.includes("#1599"))).toBe(true);
-});
+it("asks a bound mutable Number wrapper for its value", () =>
+  expectAnswerAsNode(
+    `var value = { a: 1 };
+     const space = new Number(1);
+     space.valueOf = function () { return 4; };
+     export function test() { return JSON.stringify(value, null, space); }`,
+    "test",
+  ));

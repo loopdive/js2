@@ -78,7 +78,7 @@ describe("#2949 S5.1 — emitDynTruthy emits a verifier-clean i32 dyn.truthy nod
       ],
     };
     const errs = verifyIrFunction(bad);
-    expect(errs.some((e) => /dyn\.truthy operand must be a dynamic/.test(e.message))).toBe(true);
+    expect(errs.some((e) => /dyn\.truthy value must be dynamic/.test(e.message))).toBe(true);
   });
 });
 

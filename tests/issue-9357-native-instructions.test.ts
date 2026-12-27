@@ -239,7 +239,8 @@ describe("#9357: native instructions", { timeout: 120_000 }, () => {
     expect(wrong(runs, stdout, binary)).toEqual([]);
   });
 
-  it.each([
+  // Apple's clang cannot make WebAssembly.
+  it.skipIf(process.platform === "darwin").each([
     ["numbers", NUMBERS],
     ["vectors", VECTOR_CASES],
   ])("%s in WebAssembly", async (_, cases) => {

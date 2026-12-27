@@ -10,8 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
-import { LINK, runClang } from "./build-executable.js";
-import { findClang } from "./clang.js";
+import { linkFlags, runClang } from "./build-executable.js";
+import { findClang, madeFor } from "./clang.js";
 import { translateModule } from "./module-to-llvm.js";
 import { calledByMain, OBSERVED_MAIN_C } from "./observed-program-c.js";
 import { RUNTIME_C } from "./runtime-c.js";
@@ -64,7 +64,15 @@ function steps(
     runClang(clang, ["-O0", "-ffunction-sections", "-c", source, "-o", object]);
   });
   writeFileSync(source, text);
-  runClang(clang, ["-O0", source, ...linked, runtimeObject(clang, shared.folder), "-o", program, ...LINK]);
+  runClang(clang, [
+    "-O0",
+    source,
+    ...linked,
+    runtimeObject(clang, shared.folder),
+    "-o",
+    program,
+    ...linkFlags(madeFor(clang)),
+  ]);
   const run = spawnSync(program, { encoding: "utf8", maxBuffer: MOST_OUTPUT });
   if (run.error) throw run.error;
   const told = run.stdout.split("\n").filter((line) => line.endsWith("}"));

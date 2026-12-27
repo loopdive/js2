@@ -45,9 +45,7 @@ export function compilePython(
   const { input, objects } = pythonProgram(source, fileName, library);
   if (!objects) return emitBinary(compileSourceProgram(input, fileName, backend));
   const program = compileSourceProgram(input, fileName, backend, 0);
-  return emitBinary(
-    joinLibrary(program, objects.library.library, objects.stubs, objects.library.selection(objects.names)),
-  );
+  return emitBinary(joinLibrary(program, objects.library, objects.stubs, objects.selection));
 }
 
 interface ModuleOptions extends KernelOptions {

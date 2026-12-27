@@ -19,6 +19,7 @@ import {
   arithmetic,
   BOOLEAN,
   From,
+  isNothing,
   join,
   type Known,
   logical,
@@ -102,7 +103,7 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
-    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, isScript, audit);
+    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
@@ -221,6 +222,7 @@ export class Evaluation {
     const node = skipOuterExpressions(outer);
     const around = this.flow.at;
     this.flow.at = node;
+    this.flow.work?.evaluates(node);
     const value = this.#record(node, this.#evaluate(node));
     this.flow.at = around;
     return value;
@@ -300,9 +302,29 @@ export class Evaluation {
     }
   }
 
+  /** Nothing declares the name, as `process` in `typeof process`, or is stored in the property that it spells. */
+  #isAbsent(node: ts.Expression): boolean {
+    const { types, open } = this.valueOf(node);
+    if (api.isPropertyAccessExpression(node) && api.isIdentifier(node.name))
+      return !open && types.size === 1 && types.has("undefined");
+    return (
+      api.isIdentifier(node) &&
+      isNothing({ types, open }) &&
+      this.names.isMissing(this.symbolOf(node), node.text) &&
+      !this.names.isDeclaredSomewhere(node.text)
+    );
+  }
+
+  /**
+   * (#9999) What decides in a compiled program. Without an audit, a value can also be undefined where the analysis does
+   * not say so, as all symbols are one key. So only what is nothing but undefined decides.
+   */
+  readonly #absent = (node: ts.Expression): Known =>
+    this.#isAbsent(node) ? UNDEFINED : open("value of a condition", node);
+
   /** Whether a condition that was walked always holds, or never does. */
   decided(condition: ts.Expression): boolean | undefined {
-    return this.flow.audit && decided(condition, this.valueOf);
+    return decided(condition, this.flow.audit ? this.valueOf : this.#absent);
   }
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
@@ -452,7 +474,7 @@ export class Evaluation {
 
   read(of: Known, keys: readonly Key[], at: ts.Node, self?: Known): Known {
     // All symbols are one key, so that another can be there than the one that is read.
-    const absent = this.flow.audit && keys.includes(SYMBOL) ? UNDEFINED : NONE;
+    const absent = keys.includes(SYMBOL) ? UNDEFINED : NONE;
     return join(absent, ...keys.map((key) => this.flow.read(of, key, at, self)));
   }
 
@@ -474,6 +496,7 @@ export class Evaluation {
     // The options, whose properties it reads.
     this.flow.outside.handOut(argument(args, 1));
     const { audit, builtIns } = this.flow;
+    if (this.modules.loadsNothing(node)) return builtIns.promise(node, NONE);
     if (!audit) return open("imported module", node);
     if (importPhase(node) === "evaluate") return open("imported module", node, From.host);
     audit.importing(node);

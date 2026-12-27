@@ -5,8 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import wabtFactory from "wabt";
 import { buildExecutable, type NativeOptions, type ProgramMain } from "../src/native/build-executable.js";
+import { PROGRAM_SUFFIX } from "../src/native/clang.js";
 
 const FEATURES = { simd: true, exceptions: true, multi_memory: true, tail_call: true, sat_float_to_int: true };
+
+/** `path` as system calls name it from the root, which on Windows is a drive. */
+export const fromRoot = (path: string): string =>
+  process.platform === "win32" ? path.replaceAll("\\", "/") : path.slice(1);
 
 export async function assemble(text: string): Promise<Uint8Array> {
   const wabt = await wabtFactory();
@@ -31,12 +36,12 @@ export interface NativeProgram {
 }
 export function nativeProgram(binary: Uint8Array, options?: NativeOptions, main?: ProgramMain): NativeProgram {
   const folder = mkdtempSync(join(tmpdir(), "js2-native-test-"));
-  const file = join(folder, "program");
+  const file = join(folder, `program${PROGRAM_SUFFIX}`);
   buildExecutable(binary, file, options, main);
   return {
     file,
     run: (args = [], input = "") => {
-      const { stdout, stderr, status } = spawnSync(file, args, { input });
+      const { stdout, stderr, status } = spawnSync(file, args, { input, timeout: 60_000 });
       return { stdout, stderr: String(stderr), status };
     },
     remove: () => rmSync(folder, { recursive: true }),

@@ -119,6 +119,7 @@ export const wasmMachine = (tailCalls: TailCalls): Machine => ({
   numbers: NUMBERS,
   vectors: VECTORS,
   tailConvention: "fastcc",
+  handed: () => new Set(),
   tailCall: (lines, call) => tailCalls.instruction(lines, call),
   pages: () => intrinsic("llvm.wasm.memory.size.i32", "i32", "i32 0"),
   grow: (_memory, pages) => intrinsic("llvm.wasm.memory.grow.i32", "i32", "i32 0", `i32 ${pages}`),
