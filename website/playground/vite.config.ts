@@ -77,6 +77,7 @@ export default defineConfig(async () => {
           gettingStarted: resolve(websiteRoot, "getting-started/index.html"),
           playground: resolve(import.meta.dirname, "index.html"),
           pythonScene: resolve(websiteRoot, "demos/python-scene/index.html"),
+          pythonImport: resolve(websiteRoot, "demos/python-import/index.html"),
         },
         output: {
           manualChunks(id) {
