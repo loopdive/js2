@@ -5,16 +5,14 @@ import { i32Const as n, ifEmpty } from "../src/runtime/wasmgc/values/emit-idioms
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { type Packed, packModule, unpackModule } from "../src/wasm/physical/packed-code.js";
-import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
+import { type Packed, packModule } from "../src/wasm/physical/packed-code.js";
+import { declines, emitGc, neutralModule, type NeutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const realm = { state: 0, initialize: 0 };
 const pack = (mod: NeutralModule) => packModule(mod, false, "neutral");
-const carried = (mod: NeutralModule) => unpackModule<NeutralModule>(carryRealmState(pack(mod), realm));
-const isKept = (mod: NeutralModule) => {
-  const packed: Packed<NeutralModule> = pack(mod);
-  return carryRealmState(packed, realm) === packed;
-};
+const carry = (mod: Packed<NeutralModule>) => carryRealmState(mod, realm);
+const carried = (mod: NeutralModule) => onColumns(carry, mod);
+const isKept = (mod: NeutralModule) => declines(carry, mod);
 const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const set = (index: number): PlainInstr => ({ op: "global.set", index });
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });

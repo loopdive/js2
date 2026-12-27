@@ -180,7 +180,7 @@ function walkRealmState(
       // The columns can have moved.
       const isSame = !emit || code.nestedIn(row).every((inner, at) => inner === nested[at]);
       if (isSame) keep(row + 1);
-      else replace(row + 1, { row, nested });
+      else replace(row + 1, { of: row, nested });
     };
 
     while (row < end) {

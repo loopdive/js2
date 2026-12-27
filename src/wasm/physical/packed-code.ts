@@ -9,16 +9,16 @@
 // code itself: it takes over those passes one by one, from the last to the first (#9963).
 
 import { claimWords, NO_WORDS, withRoomFor, withRows } from "../../shared/contracts/word-memory.js";
-import { isStructured, type OperandKind, operandsOf } from "../model/instruction-operands.js";
+import { isStructured } from "../model/instruction-operands.js";
 import { nests, replaceChildren, walkChildren } from "../model/instruction-walk.js";
 import { type Instr, SOURCE_POS, type SourcePos } from "../model/instructions.js";
 import type { WasmFunction } from "../model/module-records.js";
 import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.js";
-import { isVaried, neutralOperandsOf } from "../model/neutral-operands.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { FixedParts } from "./fixed-parts.js";
 import { GC_FORMS, gcInstruction } from "./neutral-to-gc.js";
-import { opName, opNumber } from "./operation-numbers.js";
+import { opName } from "./operation-numbers.js";
+import { type CodeForm, SHAPES, type Shape, type Shapes } from "./row-shapes.js";
 
 /**
  * The number of an instruction that its two words do not hold: `first` is the number of its fixed part, `second` the
@@ -26,79 +26,13 @@ import { opName, opNumber } from "./operation-numbers.js";
  */
 const KEPT = -1;
 
-/** Whether rows name object operations as such, or as the GC instructions that they are for WasmGC. */
-export type CodeForm = "neutral" | "gc";
-
 type ListNumbers = Pick<Int32Array, "length" | "some" | "every" | typeof Symbol.iterator> & ArrayLike<number>;
 
-/** What a list can be made of: a row that there is, such a row with other lists nested in it, or a new instruction. */
-export type CodeEntry = number | { readonly row: number; readonly nested: readonly number[] } | LoweredInstr;
-
-/** What the row of an operation holds. */
-interface Shape {
-  readonly op: LoweredInstr["op"];
-  readonly number: number;
-  /** Where the instruction, which can be an object operation that is packed in GC form, has the operands. */
-  readonly fields: readonly string[];
-  /** The kind of the operand that takes both halves of the row. */
-  readonly wide?: OperandKind;
-  /** Fields that are true or missing. They are bits of the second half. */
-  readonly marks: readonly string[];
-  /** Fields that no row can hold. */
-  readonly apart: readonly string[];
-  /** The number of the GC instruction with the same operands, or nothing where they decide which one it is. */
-  readonly gc: number | undefined;
-}
-const NO_FIELDS: readonly string[] = [];
-/** Operands that take both halves of a row. */
-const WIDE = new Set<OperandKind | undefined>(["i64", "f32", "f64"]);
-
-/** The shapes of one form, by operation and by number. */
-class Shapes {
-  readonly #ofOp = new Map<string, Shape>();
-  readonly #ofNumber: Shape[] = [];
-  readonly #form: CodeForm;
-  constructor(form: CodeForm) {
-    this.#form = form;
-  }
-
-  of(op: LoweredInstr["op"]): Shape {
-    let shape = this.#ofOp.get(op);
-    if (!shape) this.#ofOp.set(op, (shape = this.#form === "gc" ? this.#gcShape(op) : this.#neutralShape(op)));
-    return shape;
-  }
-  at(number: number): Shape {
-    return (this.#ofNumber[number] ??= this.of(opName(number)));
-  }
-
-  #gcShape(op: LoweredInstr["op"]): Shape {
-    const form = GC_FORMS.get(op);
-    if (!form) return shapeOf(op);
-    const gc = shapeOf(form.op as Instr["op"]);
-    return { ...gc, fields: gc.fields.map((name) => form.fields[name]!) };
-  }
-  #neutralShape(op: LoweredInstr["op"]): Shape {
-    // The operands stand in the order of the GC form, so that `toGcForm` only has to rename the operation.
-    const formed = this.#gcShape(op);
-    const { fields = formed.fields, marks = NO_FIELDS, apart = NO_FIELDS } = neutralOperandsOf(op) ?? {};
-    return { ...formed, op, number: opNumber(op), fields, marks, apart, gc: isVaried(op) ? undefined : formed.number };
-  }
-}
-const SHAPES = { neutral: new Shapes("neutral"), gc: new Shapes("gc") };
-
-function shapeOf(op: LoweredInstr["op"]): Shape {
-  const [number, operands] = [opNumber(op), operandsOf(op)];
-  const kind = operands[0]?.kind;
-  return {
-    op,
-    number,
-    gc: number,
-    fields: operands.map(({ field }) => field),
-    wide: WIDE.has(kind) ? kind : undefined,
-    marks: NO_FIELDS,
-    apart: NO_FIELDS,
-  };
-}
+/** What a list can be made of: a row that there is, or a new instruction, each also with other lists nested in it. */
+export type CodeEntry =
+  | number
+  | LoweredInstr
+  | { readonly of: number | LoweredInstr; readonly nested: readonly number[] };
 
 const words = new DataView(new ArrayBuffer(8));
 const isWord = (value: unknown): value is number => typeof value === "number" && (value | 0) === value;
@@ -164,6 +98,10 @@ export class PackedCode {
     const place = this.second[row]!;
     return { instr, nested: this.#nested.subarray(place + 1, place + 1 + this.#nested[place]!) };
   }
+  rowsOf(list: number): number[] {
+    const start = this.start(list);
+    return Array.from({ length: this.end(list) - start }, (_, at) => start + at);
+  }
   isEmpty(list: number): boolean {
     return this.start(list) === this.end(list);
   }
@@ -176,11 +114,29 @@ export class PackedCode {
   name(row: number): LoweredInstr["op"] {
     return this.part(row)?.op ?? opName(this.op[row]!);
   }
-  /** An operand that is a word, also of a kept row. */
+  /** Whether the row is `op` with the operand `word`, if one is given. */
+  is(row: number, op: LoweredInstr["op"], word?: number): boolean {
+    return this.name(row) === op && (word === undefined || this.word(row, 0) === word);
+  }
+  /** An operand that is a word, also of a kept row. Of an operand that can be missing and is, it answers `undefined`. */
   word(row: number, at: 0 | 1): number {
     const part = this.part(row);
     if (!part) return (at ? this.second : this.first)[row]!;
     return (part as unknown as Record<string, number>)[this.#shapes.of(part.op).fields[at]!]!;
+  }
+  /** Changes an operand that {@link word} answers. */
+  setWord(row: number, at: 0 | 1, value: number): void {
+    const part = this.part(row);
+    if (!part) (at ? this.second : this.first)[row] = value;
+    else this.first[row] = this.#parts.numberOf({ ...part, [this.#shapes.of(part.op).fields[at]!]: value });
+  }
+  /** Puts `change(part)` in the place of each part that rows have. */
+  changeParts(change: (part: LoweredInstr) => LoweredInstr): void {
+    const numbers = Int32Array.from({ length: this.#parts.size }, (_, at) => {
+      const [part, next] = [this.#parts.at(at), change(this.#parts.at(at))];
+      return next === part ? at : this.#parts.numberOf(next);
+    });
+    for (let row = 0; row < this.#rows; row++) if (this.op[row] === KEPT) this.first[row] = numbers[this.first[row]!]!;
   }
   /** Whether `mark`, a field that is true or missing, is there. */
   isMarked(row: number, mark: string): boolean {
@@ -307,10 +263,11 @@ export class PackedCode {
     walkChildren(kept, (child) => void nested.push(this.pack(child)));
     this.op[row] = KEPT;
     this.first[row] = this.#parts.numberOf(kept);
-    this.#setNested(row, nested);
+    this.setNested(row, nested);
   }
 
-  #setNested(row: number, nested: ArrayLike<number>): void {
+  /** Puts `nested` in the place of the lists in `row`, which has as many. */
+  setNested(row: number, nested: ArrayLike<number>): void {
     const place = this.#nestedWords;
     this.#nestedWords += 1 + nested.length;
     [this.#nested] = withRoomFor([this.#nested], this.#nestedWords);
@@ -355,8 +312,7 @@ export class PackedCode {
 
   /** Puts `before` in front of `list` and `after` behind it. */
   extend(list: number, before: readonly LoweredInstr[], after: readonly LoweredInstr[] = []): void {
-    const rows = Array.from({ length: this.end(list) - this.start(list) }, (_, at) => this.start(list) + at);
-    this.rewrite(list, [...before, ...rows, ...after]);
+    this.rewrite(list, [...before, ...this.rowsOf(list), ...after]);
   }
 
   /** Makes `list` consist of `entries`. */
@@ -365,12 +321,10 @@ export class PackedCode {
     let next = start;
     for (const entry of entries) {
       const row = next++;
-      if (typeof entry === "number") this.#copyRow(entry, row);
-      else if ("op" in entry) this.#write(row, entry);
-      else {
-        this.#copyRow(entry.row, row);
-        this.#setNested(row, entry.nested);
-      }
+      const { of, nested } = typeof entry === "object" && "of" in entry ? entry : { of: entry, nested: undefined };
+      if (typeof of === "number") this.#copyRow(of, row);
+      else this.#write(row, of);
+      if (nested) this.setNested(row, nested);
     }
     [this.#start[list], this.#end[list]] = [start, next];
   }
@@ -440,7 +394,7 @@ export class PackedCode {
       if (!kept?.nested.length) continue;
       // Copying a nested list can move the columns.
       const nested = Array.from(kept.nested, (inner) => this.copyOf(inner, copies));
-      this.#setNested(at, nested);
+      this.setNested(at, nested);
     }
     return copy;
   }
@@ -538,3 +492,10 @@ export function unpackModule<M extends PhysicalModuleStorage<LoweredInstr>>(modu
 
 /** What a step that works on the code as a whole may read of a module. */
 export type PackedStorage = Packed<PhysicalModuleStorage<LoweredInstr>>;
+
+/** The lists of all functions, each once and behind those nested in it. */
+export function innerFirstLists({ code, functions }: PackedStorage): Set<number> {
+  const lists = new Set<number>();
+  for (const { list } of functions) code.innerFirst(list, lists);
+  return lists;
+}

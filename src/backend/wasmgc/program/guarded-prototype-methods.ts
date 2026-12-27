@@ -29,8 +29,6 @@ const SITES = seek(["record.new", "call"]);
 type Resources = NonNullable<InvocationContextSlots["sourceMethods"]>;
 type Allocation = Extract<NeutralInstr, { op: "record.new" }>;
 
-const privateTags = new WeakMap<NeutralInstr, TagCarrier & { tag: number }>();
-export const privateMethodTag = (allocation: NeutralInstr) => privateTags.get(allocation);
 type MethodTarget = Resources["targets"][number];
 
 interface MethodPlan {
@@ -249,9 +247,10 @@ export function guardSourceEntries<
   };
 
   const mark = (allocation: Allocation, carrier: TagCarrier, index: number) => {
-    const taggedAllocation = { ...allocation, type: carrier.type };
-    privateTags.set(taggedAllocation, { ...carrier, tag: index });
-    replacements.set(allocation, [{ op: "i32.const", value: index }, taggedAllocation]);
+    replacements.set(allocation, [
+      { op: "i32.const", value: index },
+      { ...allocation, type: carrier.type, methodTag: { ...carrier, tag: index } },
+    ]);
   };
   for (const [id, allocation] of allocations) {
     const sites = uses.get(id);

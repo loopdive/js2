@@ -13,7 +13,7 @@ import {
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
+import { emitGc, neutralModule, type NeutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const any = { kind: "anyref" } as const;
@@ -214,7 +214,8 @@ it("uses a live object payload for identity and retains both evaluated values on
     ...rawRead,
     { op: "call", funcIdx: helper },
   ];
-  const lowered = projectClosedEqref(
+  const lowered = onColumns(
+    projectClosedEqref,
     lowerBoundFieldReads(base, { propEntry: 0, propMap: 1 }, new Set([0]), { helper, object }),
   );
   const body = lowered.functions[1]!.body;

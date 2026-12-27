@@ -14,6 +14,9 @@ export class FixedParts {
   readonly #parts: LoweredInstr[] = [];
   readonly #numbers = new Map<string, number>();
 
+  get size(): number {
+    return this.#parts.length;
+  }
   at(number: number): LoweredInstr {
     return this.#parts[number]!;
   }

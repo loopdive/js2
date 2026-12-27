@@ -19,7 +19,7 @@ import { fusePropertyReads } from "./fused-property-read.js";
 import { outlineFailureArms, outlineRelationalMissArms, outlineTypeErrorThrows } from "./cold-branches.js";
 import { literalEqualities } from "./literal-string-equality.js";
 import { retypeCode, retypeDefinition, TYPED_BLOCKS } from "./retype-module.js";
-import { keepsTypeIdentities } from "./type-identities.js";
+import { functionValues, keepsTypeIdentities } from "./type-identities.js";
 import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
@@ -79,8 +79,8 @@ function runPasses<M extends ClosedProjection>(
     return realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
   };
   const finish = (literals: M) => {
-    const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
-    const facts = carryLocalReferenceFacts(realm ? carryRealmState(pack(physical), realm) : pack(physical));
+    const physical = fuseBoundTypeTests(projectMethodSubtypes(pack(literals)));
+    const facts = carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
     const module = hasTruthinessProfile(mod.types) ? pack(applyTruthinessProfile(mod, unpackModule<M>(facts))) : facts;
     return replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
   };
@@ -161,7 +161,7 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
     else if (op.op === "value.null") out.push({ op: "object.null", type: COMPARABLE_OBJECT });
     else if (!tests?.fuse(op, out) && !literals?.fuse(op, out)) out.push(op);
   });
-  if (!eligible || !conversions || !keepsTypeIdentities(mod, types, publicTypes)) return mod;
+  if (!eligible || !conversions || !keepsTypeIdentities(mod, functionValues(mod), types, publicTypes)) return mod;
   if (literals) {
     types.push(...literals.types);
     code.functions.push(...literals.functions);

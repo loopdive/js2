@@ -10,7 +10,7 @@ import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
+import { emitGc, neutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const object = 0,
   entry = 1,
@@ -145,7 +145,8 @@ function fixture(typed: boolean) {
     },
   );
   mod.exports.push({ name: "probe", desc: { kind: "func", index: 2 } });
-  return projectClosedEqref(
+  return onColumns(
+    projectClosedEqref,
     lowerReceiverFieldStorage(mod, view, sentinel, count, undefined, 1, typed ? plan.owner : undefined),
   );
 }

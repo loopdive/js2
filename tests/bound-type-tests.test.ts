@@ -5,7 +5,7 @@ import type { ValType } from "../src/ir/types.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { i32Const as n, localGet as get, localSet as set } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
+import { emitGc, neutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const i32: ValType = { kind: "i32" },
   eq: ValType = { kind: "eqref" };
@@ -142,11 +142,23 @@ function skipped(mod: ReturnType<typeof fixture>) {
 
 it("shares the type check and binds only null, preserving the raw cache, arguments and both miss continuations", () => {
   const mod = fixture(),
-    next = fuseBoundTypeTests(mod);
+    next = onColumns(fuseBoundTypeTests, mod);
   expect(skipped(mod)).toBe(true);
   expect(skipped(next)).toBe(false);
   check(mod);
   check(next);
+});
+it("reads the entry from a sequence as well, and leaves a block alone that another function has too", () => {
+  const mod = fixture();
+  const [probe] = mod.functions.slice(1);
+  const block = probe!.body[6]!;
+  if (block.op !== "block") throw Error("missing read");
+  block.body.splice(1, 1, n(0), { op: "sequence.get", type: mod.types.length });
+  mod.types.push({ kind: "array", name: "slots", element: { kind: "ref", typeIdx: 1 }, mutable: true });
+  mod.functions.push({ name: "other", typeIdx: 3, exported: false, locals: probe!.locals, body: [block] });
+  const next = onColumns(fuseBoundTypeTests, mod);
+  expect(skipped(next)).toBe(false);
+  expect(next.functions[2]!.body).toEqual([block]);
 });
 it("keeps the original resolution before an effect, overwritten binder input or unrelated store", () => {
   for (const mode of ["effect", "clobber", "partial"]) {
@@ -172,7 +184,7 @@ it("keeps the original resolution before an effect, overwritten binder input or 
         n(0),
       );
     }
-    const next = fuseBoundTypeTests(mod);
+    const next = onColumns(fuseBoundTypeTests, mod);
     expect(skipped(next)).toBe(true);
     expect(WebAssembly.validate(Uint8Array.from(emitGc(next)))).toBe(true);
     if (mode === "effect") check(next);

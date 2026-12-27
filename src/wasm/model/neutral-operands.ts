@@ -36,7 +36,7 @@ const VARIED = {
 } as const satisfies { readonly [Op in Listed["op"]]?: NeutralOperands<FieldIn<Op>> };
 
 const KNOWLEDGE = {
-  "record.new": { marks: ["isTemporary"], apart: ["sourceClosure", "factory"] },
+  "record.new": { marks: ["isTemporary"], apart: ["sourceClosure", "factory", "methodTag"] },
   "sequence.get": ofElement,
   "sequence.get_unsigned": ofElement,
   "sequence.set": ofElement,

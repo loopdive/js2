@@ -13,7 +13,7 @@ import type { StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/m
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { closedScalarInterface, projectionRewriter } from "./closed-projection.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
-import { keepsTypeIdentities } from "./type-identities.js";
+import { functionValues, keepsTypeIdentities } from "./type-identities.js";
 import { codeRows, rowsOf, seek, type Code } from "../../../wasm/physical/code-columns.js";
 
 const ALLOCATIONS = seek(["record.new"]);
@@ -204,7 +204,11 @@ export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
     return { ...g, init: [...a.slice(0, -1), nil, end] };
   });
   const ids = canonicalTypes(m.types, new Map(), { id: 0 });
-  if (unsafe || ids.indexOf(ids[entry]!) !== ids.lastIndexOf(ids[entry]!) || !keepsTypeIdentities(m, types, exposed))
+  if (
+    unsafe ||
+    ids.indexOf(ids[entry]!) !== ids.lastIndexOf(ids[entry]!) ||
+    !keepsTypeIdentities(m, functionValues(m), types, exposed)
+  )
     return m;
 
   const helpers = fieldHelpers(entry, def, types, flat.length);

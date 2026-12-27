@@ -42,7 +42,7 @@ class Pattern {
   }
   /** Whether the row is `op` of the type or number `word`. */
   is(at: number, op: NeutralInstr["op"], word?: number): boolean {
-    return this.name(at) === op && (word === undefined || this.#code.word(this.row(at), 0) === word);
+    return this.name(at) !== undefined && this.#code.is(this.row(at), op, word);
   }
   /** The code of an `if` that has no result and does nothing else. */
   onlyArm(at: number): Pattern | undefined {

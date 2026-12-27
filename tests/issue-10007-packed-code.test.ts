@@ -252,7 +252,7 @@ describe("#10007 code in columns", () => {
     const block: LoweredInstr = { op: "block", blockType: { kind: "empty" }, body: [{ op: "nop" }] };
     const { code, list, read } = packedOnce([block]);
     const inner = code.add([{ op: "unreachable" }]);
-    const added = code.add([{ row: code.start(list), nested: [inner] }, { op: "drop" }]);
+    const added = code.add([{ of: code.start(list), nested: [inner] }, { op: "drop" }]);
     expect(code.unpack(added, new Map())).toEqual([{ ...block, body: [{ op: "unreachable" }] }, { op: "drop" }]);
     expect(read()).toEqual([block]);
   });
@@ -264,6 +264,22 @@ describe("#10007 code in columns", () => {
     code.toGcForm();
     expect(code.part(code.start(list))).toBeUndefined();
     expect(code.unpack(list, new Map())).toEqual([{ op: "struct.new", typeIdx: 1 }]);
+  });
+
+  it("changes an operand of a row and of a kept row, and a part of all rows that have it", () => {
+    const block: LoweredInstr = { op: "block", blockType: { kind: "val", type: { kind: "anyref" } }, body: [] };
+    const code = new PackedCode(false, "neutral");
+    const list = code.pack([{ op: "object.null" }, { op: "object.as", type: 4, nullable: true }, block]);
+    const [first, second] = code.rowsOf(list);
+    code.setWord(first!, 0, 2);
+    code.setWord(second!, 0, 3);
+    const changed = { kind: "val", type: { kind: "eqref" } } as const;
+    code.changeParts((part) => (part.op === "block" ? { ...part, blockType: changed } : part));
+    expect(code.unpack(list, new Map())).toEqual([
+      { op: "object.null", type: 2 },
+      { op: "object.as", type: 3, nullable: true },
+      { ...block, blockType: changed },
+    ]);
   });
 
   it("finds what a list holds at any depth", () => {
