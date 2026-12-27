@@ -13,7 +13,7 @@ import type { CompileError, CompileResult } from "../index.js";
 import { globalsReplacedBy } from "../ir/realm/builtin-global-binding.js";
 import { bytesDigest } from "../shared/contracts/text-digest.js";
 import { compiledLibrary, type LibraryStore, libraryStore } from "./compiled-library-store.js";
-import { cutProgram, PARTS_GLOBAL } from "./cut-program.js";
+import { cutProgram, PARTS_GLOBAL, type ProgramPart } from "./cut-program.js";
 import { NotLinkable, type ProgramFiles } from "./module-graph.js";
 import { imageFor, librariesOf, type OnImage, type QuickCompile, slowerBuild } from "./on-stored-image.js";
 
@@ -23,8 +23,8 @@ const PARTS_ON_IMAGE = librarySupply("program-parts", "", [PARTS_GLOBAL]);
 export interface LinkedCompile {
   readonly program: ProgramFiles;
   /** All beside the texts of a part that its compile depends on, as text. */
-  readonly settings: (part: ProgramFiles) => string;
-  readonly compile: (onImage: OnImage, part: ProgramFiles) => Promise<CompileResult>;
+  readonly settings: (part: ProgramPart) => string;
+  readonly compile: (onImage: OnImage, part: ProgramPart) => Promise<CompileResult>;
   /** The warnings of a part. */
   readonly warningsOf: (result: CompileResult) => readonly CompileError[];
   readonly compileWhole: () => Promise<QuickCompile>;
@@ -75,7 +75,7 @@ class PartCompiler {
     };
   }
 
-  async compile(part: ProgramFiles, place: { isFirst: boolean; isLast: boolean }): Promise<CompileResult> {
+  async compile(part: ProgramPart, place: { isFirst: boolean; isLast: boolean }): Promise<CompileResult> {
     const load = (): CompiledLibrary => ({
       ...this.library,
       part: { ...place, replacedGlobals: this.replacedGlobals },
@@ -85,11 +85,12 @@ class PartCompiler {
       part,
     );
     if (!result.success) throw new NotLinkable(result.errors[0]!.message);
+    result.errors = result.errors.map(part.locate);
     return result;
   }
 
   /** A part before the last, from the store where that has it. */
-  async early(part: ProgramFiles, isFirst: boolean): Promise<FinishedPart> {
+  async early(part: ProgramPart, isFirst: boolean): Promise<FinishedPart> {
     const question = JSON.stringify([this.#base, isFirst, this.request.settings(part), part]);
     const known = restored(this.store.read(question));
     if (known) return known;

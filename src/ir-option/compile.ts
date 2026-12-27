@@ -45,6 +45,7 @@ import { requestedOptimization } from "../optimize.js";
 import { optimizedLibrary } from "./compiled-library-store.js";
 import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
 import { compileLinked } from "./linked-packages.js";
+import type { ProgramPart } from "./cut-program.js";
 import type { ProgramFiles } from "./module-graph.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
@@ -517,7 +518,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     entry,
     resolutions: javaScript.resolutions,
   });
-  const compileWith = async ({ files, waits, ...onImage }: OnImage, compiled = wholeProgram(waits || exportsJobs)) =>
+  const compileWith = async (
+    { files, waits, ...onImage }: OnImage,
+    compiled: ProgramFiles & Partial<ProgramPart> = wholeProgram(waits || exportsJobs),
+  ) =>
     compileMulti(
       { ...compiled.files, ...files },
       compiled.entry,
@@ -539,7 +543,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         besideLinear: (options.besideLinear || options.besideNative) && !(hasBridgeEntry && hasBridge(options)),
         ...onImage,
       },
-      (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
+      (place) => (isValueBridgeFile(place.file) ? {} : locate(compiled.locate?.(place) ?? place)),
     );
   // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library or kernels beside
   // it, no text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
@@ -565,12 +569,12 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     ? await compileLinked(ast, isOther || usesHost, {
         program: wholeProgram(),
         // What stands in the texts of the user moves the places that warnings and errors name.
-        settings: ({ files }) =>
+        settings: ({ files, cutFrom }) =>
           JSON.stringify([
             forwardedOptions(options),
             Object.entries(given.files).filter(([name, text]) => {
               const compiled = plain.nameOf(name);
-              return compiled in files && files[compiled] !== text;
+              return cutFrom.includes(compiled) || (compiled in files && files[compiled] !== text);
             }),
           ]),
         compile: compileWith,

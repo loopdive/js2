@@ -2,13 +2,15 @@
 //
 // (#10129) A program cut into parts that are compiled apart: each package, and the program's own files between them. The
 // parts are stretches of the order in which the files run, so what a part imports of another one has run already, and a
-// value taken then is the one an import would read, unless the exporting module changes it later.
+// value taken then is the one an import would read, unless the exporting module changes it later. (#10208) A large file is
+// several modules for this, its pieces.
 
 import { evaluationOrder } from "../ir/modules/module-evaluation-order.js";
 import { spelledPropertyNames } from "../shared/contracts/regexp-unicode-ranges.js";
 import { packageDirectory } from "../shared/package-directory.js";
 import { ts } from "../ts-api.js";
-import { editText, type TextEdit } from "./edited-text.js";
+import { editText, type Place, type TextEdit } from "./edited-text.js";
+import { type CutFiles, placeInWhole, withFilesCut } from "./large-files.js";
 import {
   type ModuleGraph,
   moduleGraph,
@@ -31,13 +33,25 @@ const PARTS_END = "<program parts end>.js";
 /** Neighbours that come from packages are one part while they are this small: each part costs a compile of its own. */
 const SMALL_PART = 100_000;
 
+/** A part of a program, which is compiled as a program of its own. */
+export interface ProgramPart extends ProgramFiles {
+  /** The large files that it has a piece of. */
+  readonly cutFrom: readonly string[];
+  /** The place in the program that `row`, a place in the part, comes from. */
+  locate<Row extends Place>(row: Row): Row;
+}
+
 interface Stretch {
-  /** The directory of the package, or `""` for the program's own files. */
+  /** The directory of the package, the first file for a piece of a large one, or `""` for the program's own files. */
   owner: string;
   modules: ProgramModule[];
 }
 
-const ownerOf = (file: string): string => (file.startsWith("<node-") ? "<node>" : packageDirectory(file));
+function ownerOf(file: string, origins: CutFiles["origins"]): string {
+  const origin = origins.get(file);
+  if (origin && origin.group !== origin.file) return origin.group;
+  return file.startsWith("<node-") ? "<node>" : packageDirectory(file);
+}
 
 const textSize = ({ modules }: Stretch): number => modules.reduce((size, { source }) => size + source.text.length, 0);
 
@@ -67,10 +81,10 @@ function inseparable(stretches: readonly Stretch[], graph: ModuleGraph): readonl
   return undefined;
 }
 
-function stretchesOf(order: readonly ProgramModule[], graph: ModuleGraph): Stretch[] {
+function stretchesOf(order: readonly ProgramModule[], graph: ModuleGraph, origins: CutFiles["origins"]): Stretch[] {
   const stretches: Stretch[] = [];
   for (const module of order) {
-    const owner = ownerOf(module.file);
+    const owner = ownerOf(module.file, origins);
     const last = stretches.at(-1);
     if (last?.owner === owner) last.modules.push(module);
     else stretches.push({ owner, modules: [module] });
@@ -287,15 +301,24 @@ function startPart({ files }: ProgramFiles): ProgramFiles {
   return { files: { [START_ENTRY]: text }, entry: START_ENTRY };
 }
 
-/** The parts of `program` in the order they run in. */
-export function cutProgram(program: ProgramFiles): readonly ProgramFiles[] {
-  const graph = moduleGraph(program);
-  const order = evaluationOrder([graph.entry], ({ requests }) => requests.map(({ module }) => module));
-  const stretches = stretchesOf(order, graph);
-  if (stretches.length === 1) throw new NotLinkable("it has no package that can be compiled apart from its own code");
+/** The parts of `program` in the order they run in. A large file is cut into pieces of about `pieceSize`. */
+export function cutProgram(uncut: ProgramFiles, pieceSize?: number): readonly ProgramPart[] {
+  const modulesOf = ({ entry }: ModuleGraph) =>
+    evaluationOrder([entry], ({ requests }) => requests.map(({ module }) => module));
+  const whole = moduleGraph(uncut);
+  const { program, origins } = withFilesCut(uncut, modulesOf(whole), pieceSize);
+  const graph = program === uncut ? whole : moduleGraph(program);
+  const stretches = stretchesOf(modulesOf(graph), graph, origins);
+  if (stretches.length === 1)
+    throw new NotLinkable("it has no package or large file that can be compiled apart from its other code");
   const writer = new PartWriter(program, graph, stretches, visitOrder(graph.entry));
   if (!stretches.every((part) => writer.keepsOrder(part)))
     throw new NotLinkable("its modules import each other in a circle");
   const last = stretches.pop()!;
-  return [startPart(program), ...stretches.map((part) => writer.early(part)), writer.last(last)];
+  const parts = [startPart(program), ...stretches.map((part) => writer.early(part)), writer.last(last)];
+  return parts.map((part) => ({
+    ...part,
+    cutFrom: Object.keys(part.files).flatMap((file) => origins.get(file)?.file ?? []),
+    locate: (row) => placeInWhole(origins, row),
+  }));
 }
