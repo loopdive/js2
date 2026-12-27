@@ -23,7 +23,7 @@ import { number, zero } from "./llvm-constants.js";
 import { defineFunction, defineVariable, type LlvmFunction, type LlvmVariable } from "./llvm-definitions.js";
 import { CodeReader } from "./code-reader.js";
 import { walk } from "./immediates.js";
-import { libraryFor, RARELY, trap } from "./llvm-library.js";
+import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
 import { StableGlobalNames, stableFunctionNames } from "./stable-names.js";
 import { throwingFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
@@ -98,7 +98,7 @@ export function translateModule(bytes: Uint8Array, entries: NativeEntries): Tran
         ...system.declarations,
         ...libraryFor(text),
         text,
-        '!0 = !{!"branch_weights", i32 1, i32 2000}',
+        ...BRANCH_WEIGHTS,
         "!1 = !{}",
         ...aliasScopes(module),
       ].join("\n")}\n`;
