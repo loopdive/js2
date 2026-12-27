@@ -111,12 +111,13 @@ export function executableStatements(
   // code or hoisted declaration needs its entry cell. Dynamic lookup can name it unseen.
   let staticScope: boolean | undefined;
   const unobserved = (d: ts.VariableDeclaration): boolean => {
-    if (nested || !cx.checker || cx.objectEnvironment || !ts.isIdentifier(d.name)) return false;
+    const { checker } = cx;
+    if (nested || !checker || cx.objectEnvironment) return false;
     const statement = d.parent.parent;
     if (!ts.isVariableStatement(statement) || statement.parent !== enclosingFunctionBody(d)) return false;
+    const names = ts.isIdentifier(d.name) ? [d] : [...patternLeaves(d.name)];
     return (
-      cx.checker.getSymbolAtLocation(d.name) !== undefined &&
-      !isEntryLexical(d, cx.checker) &&
+      names.every((name) => checker.getSymbolAtLocation(name.name) !== undefined && !isEntryLexical(name, checker)) &&
       (staticScope ??= !hasWithStatement(statement.parent) && !holdsDirectEval(statement.parent))
     );
   };

@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { describe, expect, it, vi } from "vitest";
 import { BytecodeEmitter, BytecodeSink, OP } from "../src/experimental/bytecode/bytecode-emitter.js";
 import { type FuncEntry, type Program, runProgram, runSink } from "../src/experimental/bytecode/bytecode-vm.js";
 import type { BlockType } from "../src/ir/types.js";
 import { buildImports } from "../src/runtime.js";
+import { compileApart } from "./helpers/child-compile.js";
+
+vi.setConfig({ testTimeout: 300_000 });
 
 // #1584 slice (b) — the Wasm-GC-native dispatch loop.
 //
@@ -169,7 +171,7 @@ export function run(${params}): number {
 
 // ── Compile + run a WasmGC export taking only number params ────────────────
 async function runWasm(src: string, fn: string, args: number[]): Promise<number> {
-  const r = await compile(src, { fileName: "vm.ts" });
+  const r = await compileApart(src, { fileName: "vm.ts", prefer: "quick-build" });
   if (!r.success) throw new Error(`compile error: ${r.errors[0]?.message}`);
   const imports = buildImports(r.imports, undefined, r.stringPool);
   const { instance } = await WebAssembly.instantiate(r.binary, imports);

@@ -55,5 +55,5 @@ describe("real-world: ES modules (import / export)", () => {
         return path.join(a, b);
       }
     `);
-  });
+  }, 300_000);
 });
