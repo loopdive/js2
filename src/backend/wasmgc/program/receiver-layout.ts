@@ -18,7 +18,7 @@ import {
 import { BUILTIN_GUARDED_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
 import { ifEmpty, localGet as get, localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { planReceiverReads, boundTail, type ReceiverReadPlan } from "./receiver-read-plan.js";
+import { planReceiverReads, boundTail, receiverReadSearch, type ReceiverReadPlan } from "./receiver-read-plan.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -34,7 +34,6 @@ import { inheritedPair, preservesPair, readInheritedPair } from "./inherited-lay
 import { type HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
 import {
   type HelperSites,
-  inspectReceiverSites,
   nativeCursorReceiver,
   receiverHelperSites,
   receiverPrologue,
@@ -56,6 +55,10 @@ import { planGroups } from "./bound-groups.js";
 import { cursorMethodTags } from "./cursor-method-tags.js";
 import { methodGroup } from "./method-region.js";
 import { asciiDispatchParent } from "./ascii-dispatch-parent.js";
+import { localsWritten, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+const RECORD_WRITES = seek(["record.set"]);
+const STATE_WRITES = seek(["global.set", "record.set", "sequence.set", "sequence.fill", "sequence.copy"]);
 
 // Bound the per-object vector, and skip runtime support for just a handful of reads.
 const MAX_KEYS = 384;
@@ -78,19 +81,15 @@ function structuralWrite(
 /** Grow rehashes the same live entries. Insert and the fresh-record initializers publish
  * additions via count. Deletion tombstones the old cell, and accessor conversion clears
  * its value in place. A new owner that can detach a cell needs a proof. */
-function receiverSites(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots) {
+function structuralWriters(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+): ReadonlySet<number> | undefined {
   const allowed = new Set([slots.insert, slots.grow, ...slots.initializers]);
   const writers = new Set<number>();
-  // All four call planners read these same bodies before any rewrite. Index operand positions, since
-  // a shared call instruction can be preceded by different arguments in two arms.
-  type Site = { ops: NeutralInstr[]; at: number };
-  const sites = new Map<WasmFunction<NeutralInstr>, Site[]>();
   for (const [i, fn] of mod.functions.entries()) {
-    let unknown = false;
-    const list: Site[] = [];
-    sites.set(fn, list);
-    inspectReceiverSites(fn, (ops, at, op) => {
-      if (op.op === "call" || op.op === "return_call" || op.op === "function.value") list.push({ ops, at });
+    for (const row of rowsOf(fn.body, STATE_WRITES)) {
+      const { op } = siteAt(row);
       if (structuralWrite(op, slots)) writers.add(i);
       if (
         (op.op === "global.set" && op.index === slots.state && i !== slots.initialize) ||
@@ -99,14 +98,10 @@ function receiverSites(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeRe
         (op.op === "sequence.fill" && op.type === slots.propMap) ||
         (op.op === "sequence.copy" && op.to === slots.propMap)
       )
-        unknown = true;
-    });
-    if (unknown) return;
+        return;
+    }
   }
-  const calls: typeof inspectReceiverSites = (fn, visit) => {
-    for (const { ops, at } of sites.get(fn)!) visit(ops, at, ops[at]!);
-  };
-  return { writers, calls };
+  return writers;
 }
 
 function rewriteFunction(
@@ -192,10 +187,13 @@ function rewriteFunction(
     };
     // Layout identity survives runtime calls. Writes to a local, including
     // writes inside control flow, can change which object the local denotes.
-    const invalidate = (instructions: NeutralInstr[]) =>
-      walkInstructionDag(instructions, (op) => {
-        if (op.op === "local.tee" || op.op === "local.set") views.delete(op.index);
-      });
+    const invalidate = (nested: NeutralInstr[]) => localsWritten(nested).forEach((local) => views.delete(local));
+    const invalidateAll = (instructions: NeutralInstr[]) => {
+      for (const op of instructions) {
+        if (op.op === "local.set" || op.op === "local.tee") views.delete(op.index);
+        walkChildren(op, invalidate);
+      }
+    };
     let cell: number | undefined, pairParent: number | undefined;
     let previous: ReturnType<typeof inheritedPair>;
     const sameValue = (op: Extract<NeutralInstr, { op: "call" }>) =>
@@ -267,7 +265,7 @@ function rewriteFunction(
             witness = undefined;
             previous = undefined;
             out.push(region.op);
-            invalidate(ops.slice(i, i + region.count));
+            invalidateAll(ops.slice(i, i + region.count));
             i += region.count - 1;
             continue;
           }
@@ -286,12 +284,12 @@ function rewriteFunction(
           dispatch?.owner === pair.owner && dispatch.parent === pair.parent ? dispatchParent : undefined;
         out.push(readInheritedPair(pair, slots, lookup, view, rewrite, reuse, use, pairParent, checkedParent));
         const count = use ? 17 : 7;
-        invalidate(ops.slice(i, i + count));
+        invalidateAll(ops.slice(i, i + count));
         i += count - 1;
       } else if (nestedSites?.sites.has(i) && cursorReceiver !== undefined) {
         previous = undefined;
         out.push(...nestedSites.sites.get(i)!(boundView(cursorReceiver)));
-        invalidate(ops.slice(i, i + 15));
+        invalidateAll(ops.slice(i, i + 15));
         i += 14;
       } else if (probe) {
         previous = undefined;
@@ -413,16 +411,16 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
   const frequencies = new Map<number, number>();
   const methods = new Map<number, ReceiverReadPlan>();
   const nested = nestedReceiverCandidates(mod, slots, targets.fused);
+  const search = receiverReadSearch(mod, slots, targets);
   for (const [i, fn] of mod.functions.entries()) {
     const type = types[fn.typeIdx]?.definition;
     if (type?.kind !== "func") continue;
-    const method = planReceiverReads(mod, slots, targets, prologue, fn, type.params, frequencies, nested);
+    const method = planReceiverReads(mod, slots, search, prologue, fn, type.params, frequencies, nested);
     if (method) methods.set(i, method);
   }
   if ([...frequencies.values()].reduce((a, b) => a + b, 0) < MIN_READS) return;
-  const sites = receiverSites(mod, slots);
-  if (!sites || sites.writers.has(slots.createWithPrototype)) return;
-  const { writers, calls } = sites;
+  const writers = structuralWriters(mod, slots);
+  if (!writers || writers.has(slots.createWithPrototype)) return;
   const viewMap = types.length;
   slots = { ...slots, viewMap };
   const receiverType = types.length + 1;
@@ -433,12 +431,12 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
       .map(([key], i) => [key, i]),
   );
   const tail = helperLayout(indices.size);
-  const helpers = receiverHelperSites(mod, slots, indices, tail.reserve, calls);
-  const writes = targets.fused === undefined ? undefined : planReceiverWrites(mod, slots, indices, tail.reserve, calls);
+  const helpers = receiverHelperSites(mod, slots, indices, tail.reserve);
+  const writes = targets.fused === undefined ? undefined : planReceiverWrites(mod, slots, indices, tail.reserve);
   const replacementGroups = new Map<number, readonly number[]>();
   const copyGroups = new Map<number, readonly number[]>();
-  const groups = planGroups(mod, slots, tail, indices, replacementGroups, copyGroups, calls);
-  const copyBatches = reserveFourCopySlots(mod, slots, tail, calls);
+  const groups = planGroups(mod, slots, tail, indices, replacementGroups, copyGroups);
+  const copyBatches = reserveFourCopySlots(mod, slots, tail);
   const tags = cursorMethodTags(mod, slots);
   const markers = new Map<number, number>();
   // Only a group of inherited methods can publish a marker. Unused slots can
@@ -678,7 +676,8 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
     retireParents = bodies.retire;
     if (subclasses.size)
       for (const fn of mod.functions)
-        walkInstructionDag(fn.body, (op) => {
+        for (const row of rowsOf(fn.body, RECORD_WRITES)) {
+          const { op } = siteAt(row);
           if (
             op.op === "record.set" &&
             subclasses.has(op.type) &&
@@ -688,7 +687,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
               op.field === OBJECT_FIELD.props)
           )
             retireParents = undefined;
-        });
+        }
   }
   installSourceClosureCallProof(bodies.module, slots, object, retireParents);
   return {

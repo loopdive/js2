@@ -15,10 +15,13 @@ import {
   CLOSURE_FUNC_FIELD_IDX,
 } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
-import { inspectReceiverSites } from "./receiver-helper-sites.js";
 import { privateMethodTag } from "./guarded-prototype-methods.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
 import type { ProfiledReceiverCalls } from "./receiver-arguments.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+const ALLOCATIONS = seek(["record.new"]);
+const ALLOCATIONS_AND_CALLS = seek(["record.new", "call"]);
 
 const isGet = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
 const anyref = { kind: "anyref" } as const;
@@ -377,12 +380,13 @@ function argumentFreeAllocations(
   const owners = new Set<number>();
   if (eligible.size) {
     for (const [i, fn] of mod.functions.entries()) {
-      inspectReceiverSites(fn, (ops, j, op) => {
-        if (op.op === "record.new" && matches(ops, j)) {
+      for (const row of rowsOf(fn.body, ALLOCATIONS)) {
+        const { ops, i: at, op } = siteAt(row);
+        if (op.op === "record.new" && matches(ops, at)) {
           parents.add(op.type);
           owners.add(i);
         }
-      });
+      }
     }
   }
   if (parents.size !== 1) return;
@@ -429,11 +433,12 @@ export function specializeTypedContextCalls(
     const entries = new Map(resources.targets.map((target) => [physicalFunctionIndex(mod, target.handle), target]));
     const allTargets = new Set([...profile.values()].flatMap((values) => [...values.values()].flat()));
     for (const [index, fn] of mod.functions.entries()) {
-      walkInstructionDag(fn.body, (op) => {
+      for (const row of rowsOf(fn.body, ALLOCATIONS_AND_CALLS)) {
+        const { op } = siteAt(row);
         if (sites(op)) selectedCallers.add(index);
-        if (op.op !== "record.new" || !op.sourceClosure) return;
+        if (op.op !== "record.new" || !op.sourceClosure) continue;
         const tag = privateMethodTag(op);
-        if (!tag) return;
+        if (!tag) continue;
         const callee = physicalFunctionIndex(mod, op.sourceClosure.target);
         const target = entries.get(callee);
         if (
@@ -444,7 +449,7 @@ export function specializeTypedContextCalls(
           profileTargets.has(target.unitId) ||
           tag.tag !== callee
         )
-          return;
+          continue;
         const fn = mod.functions[callee]!;
         if (
           !(target.arity === 1 && profileTypes![fn.typeIdx] === profileTypes![plan.type]) &&
@@ -456,9 +461,9 @@ export function specializeTypedContextCalls(
             !readsExtraArguments(fn.body)
           )
         )
-          return;
+          continue;
         profileTargets.set(target.unitId, { tag, handle: target.handle, self: target.self, arity: target.arity });
-      });
+      }
     }
   }
   let usedArgless = false;
