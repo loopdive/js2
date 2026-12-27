@@ -138,16 +138,19 @@ export const privateReference = (operand: ts.Expression, host: PrivateReferenceH
     ? privateMember(operand.name, () => host.operand(operand.expression), host)
     : undefined;
 
-/** `#x in o` (§13.10.1): whether the object `o` has the private name, a TypeError for a value that is no object. */
-function privateNameIn(
+/**
+ * `#x in o` (§13.10.1): whether the object `lowerValue` evaluates has the private name, a TypeError for a value that is
+ * no object.
+ */
+export function privateNameIn(
   name: ts.PrivateIdentifier,
-  right: ts.Expression,
-  host: PrivateReferenceHost,
+  lowerValue: () => IrValueId,
+  host: PrivateNameHost,
 ): IrValueId | undefined {
   const find = resolvePrivateName(name, host);
   if (!find) return undefined;
   const { builder } = host;
-  const value = host.operand(right);
+  const value = lowerValue();
   const message = `Cannot use 'in' operator to search for '${name.text}' in a non-object`;
   const isObject = builder.emitCall(irRuntimeFuncRef(IS_OBJECT_HELPER), [value], irBool())!;
   emitThrowTypeErrorIf(builder, builder.emitUnary("i32.eqz", isObject, irBool()), message, REALM_TYPE_ERROR);
@@ -159,6 +162,6 @@ export function lowerPrivateReferenceForm(expr: ts.Expression, host: PrivateRefe
   // `o.#m?.()`: the reference is the first link of the chain.
   if (ts.isOptionalChain(expr)) return undefined;
   if (ts.isBinaryExpression(expr) && ts.isPrivateIdentifier(expr.left))
-    return privateNameIn(expr.left, expr.right, host);
+    return privateNameIn(expr.left, () => host.operand(expr.right), host);
   return lowerReferenceForm(expr, (operand) => privateReference(operand, host), host);
 }

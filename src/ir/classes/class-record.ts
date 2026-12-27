@@ -2,8 +2,8 @@
 /**
  * (#8356) A class's record: what one evaluation of a class keeps for the code of its members, in a realm record
  * (`realm-record.ts`). That is the key of each field whose key the definition evaluates (`class-initializers.ts`), and
- * (#8385) its private methods, (#8901) the home objects of its members that use `super`, and (#9161) what the decorators
- * of its fields answered; it is also the identity under which an object lists private elements (`private-elements.ts`).
+ * (#8385) its private methods, (#8901) the home objects of its members that use `super`, and what its elements' decorators
+ * (#9161) answered for its fields and (#10131) added as initializers; it is also the identity under which an object lists private elements (`private-elements.ts`).
  *
  * `emitClassValue` makes it. The class's function object holds it for the initializer units; the function object of a
  * member whose unit reads it holds it too, and passes it as a leading parameter (`leadingClassRecord`). In the unit it
@@ -11,7 +11,6 @@
  */
 import { ts } from "../../ts-api.js";
 import {
-  classFields,
   evaluatesFieldKeys,
   isDecorated,
   isStaticElement,
@@ -36,7 +35,7 @@ export const classRecordName = (node: ts.ClassLikeDeclaration): string => `class
 export const holdsClassRecord = (node: ts.ClassLikeDeclaration): boolean =>
   evaluatesFieldKeys(node) ||
   privateElements(node).length > 0 ||
-  classFields(node).some(isDecorated) ||
+  node.members.some(isDecorated) ||
   node.members.some(usesSuperProperty);
 
 /** (#8901) Whether code of `placement` reads the class's home object there: its `prototype`, or the class itself. */

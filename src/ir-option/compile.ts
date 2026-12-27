@@ -7,6 +7,7 @@
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
+import { olderDecoratorErrors } from "../checker/older-decorators.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
@@ -415,9 +416,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   };
   const refusal = sourceErrors(ast, program, options, libraries);
   if (refusal) return failResult(refusal.map(undefine));
-  const stores = planFixedWidthTypes(ast.checker, ast.sourceFiles.filter(isTypeScriptSource));
-  if (stores.refusals.length > 0)
-    return failResult(stores.refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));
+  const typed = ast.sourceFiles.filter(isTypeScriptSource);
+  const stores = planFixedWidthTypes(ast.checker, typed);
+  const refusals = [...stores.refusals, ...olderDecoratorErrors(ast.checker, typed)];
+  if (refusals.length > 0)
+    return failResult(refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));
 
   const targets = programExports(ast, options);
   const callsMain = isCommand && startsWithMain(ast);

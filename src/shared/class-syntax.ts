@@ -147,12 +147,19 @@ export const privateElements = (node: ts.ClassLikeDeclaration): readonly Private
   ...classFields(node).filter(isPrivateField),
 ];
 
+/** (#10131) Whether a method or an accessor of `placement` has a decorator, which may add an initializer. */
+export const hasDecoratedMethod = (node: ts.ClassLikeDeclaration, placement: ClassPlacement): boolean =>
+  node.members.some(
+    (member) => isDecorated(member) && !ts.isPropertyDeclaration(member) && placementOf(member) === placement,
+  );
+
 /**
- * (#8336) Whether a class has an initializer unit of `placement`: one that runs its elements, and (#8385) on an
- * instance adds the private methods and accessors.
+ * (#8336) Whether a class has an initializer unit of `placement`: one that runs its elements, (#8385) on an instance
+ * adds the private methods and accessors, and (#10131) runs what decorators of its methods added.
  */
 export const runsInitializer = (node: ts.ClassLikeDeclaration, placement: ClassPlacement): boolean =>
   initializerElements(node, placement).length > 0 ||
+  hasDecoratedMethod(node, placement) ||
   (placement === "instance" && privateMethods(node, placement).length > 0);
 
 /**
