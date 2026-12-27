@@ -28,7 +28,8 @@
 // ## Fail-safe by construction — the pass renames, and deletes only what may throw
 //
 // When `(kind, operands, immediates)` matches a table entry, later USES are
-// renamed to the earlier result id. The duplicate instruction itself is left
+// renamed to the earlier result id, except those of what stays at its use (see
+// Admission). The duplicate instruction itself is left
 // in place; it becomes dead and the existing `deadCode` pass sweeps it on the
 // same hygiene iteration. Three properties fall out:
 //
@@ -60,9 +61,11 @@
 //   - it cannot throw, or its duplicate may go at once (#9857, see above),
 //   - it has no nested buffers, or is an `if` with a value (`#ask`)
 //     that no later pass takes apart (`branches-taken-apart.ts`),
-//   - it reads no memory, or only memory of known kinds,
-//   - it is worth a local (`staysAtItsUse`). A comparison is not worth one to a
-//     branch, but `repeat-comparisons.ts` gives each branch its own again.
+//   - it reads no memory, or only memory of known kinds.
+//
+// What is not worth a local (`staysAtItsUse`) keeps its uses. The keys of what is
+// computed from it name the first equal one instead (`#sameAs`). A comparison is
+// not worth a local to a branch, but `repeat-comparisons.ts` gives each branch its own again.
 //
 // The key is the number of the fixed part, which stands for the WHOLE
 // instruction minus `result`/`site`/`alloc` (`fixed-parts.ts`), and the
@@ -159,6 +162,8 @@ const END_OF_BUFFER = -1;
 
 class ValueReuse {
   readonly #rename = new Map<number, number>();
+  /** (#10214) A value that stays at its use, and the earlier one that it equals. What is made of the two is equal too. */
+  readonly #sameAs = new Map<number, number>();
   /** The newest entries belong to the innermost scope. */
   readonly #numbers = new ValueNumbers();
   readonly #memory: MemoryVersions;
@@ -303,11 +308,10 @@ class ValueReuse {
     this.#numbers.add(stored.value);
   }
 
-  /** Whether an instruction with a result does nothing but answer it, is worth a local, and reads memory of known kinds. */
+  /** Whether an instruction with a result does nothing but answer it, and reads memory of known kinds. */
   #isNumberable(instr: number): boolean {
     const { packed } = this;
     if (packed.result[instr] === NONE || packed.alloc[instr] !== NONE) return false;
-    if (packed.flagsOf(instr) & Part.staysAtItsUse) return false;
     // One that may throw goes at once where it is a duplicate, and then nothing else may name it.
     const holdsSite = (inside: number): boolean => packed.alloc[inside] !== NONE;
     if (this.#mayThrow(instr) && (!this.#reusesReads || packed.someInside(instr, holdsSite))) return false;
@@ -324,6 +328,7 @@ class ValueReuse {
     this.#ask(instr);
     const canonical = this.#numbers.find();
     if (canonical === undefined) this.#numbers.add(result);
+    else if (packed.flagsOf(instr) & Part.staysAtItsUse) this.#sameAs.set(result, canonical);
     else if (canonical !== result && this.poison) this.#poison(instr);
     else if (canonical !== result) {
       // The duplicate stays in place; its uses are renamed away and the dead code pass sweeps it. That is no change of
@@ -363,7 +368,7 @@ class ValueReuse {
     const { key } = this.#numbers;
     const part = packed.part[instr]!;
     key.push(part);
-    packed.forEachOperand(instr, (value) => key.push(places.get(value) ?? value));
+    packed.forEachOperand(instr, (value) => key.push(places.get(value) ?? this.#sameAs.get(value) ?? value));
     this.#memory.addStates(part, key);
     if (!packed.bufferCount[instr]) return;
     packed.forEachBuffer(instr, (first) => {

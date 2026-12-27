@@ -151,7 +151,7 @@ export const requestsOf = ({ source, names }: LinkedFile): readonly string[] =>
     ? names.requires.map(({ specifier }) => specifier)
     : source.statements.flatMap((statement) => importSpecifier(statement) ?? []);
 
-export function linkPackage({ files: texts, entries }: PackageFiles): LinkedPackage {
+export function linkPackage({ files: texts, entries }: Pick<PackageFiles, "files" | "entries">): LinkedPackage {
   const files = new Map([...texts].map(([path, file]) => [path, readFile(path, file)]));
   const isCommonJs = (path: string): boolean => files.get(path)?.names !== undefined;
   const linked = new Map(
@@ -164,7 +164,8 @@ export function linkPackage({ files: texts, entries }: PackageFiles): LinkedPack
   const targetOf = (specifier: string, from: string): string | undefined => {
     if (linked.has(specifier)) return specifier;
     const target = files.get(from)?.file.target(specifier);
-    return target && "file" in target ? target.file : undefined;
+    // A Python file is none of `files`: what it gives is unknown, like what another package does.
+    return target && "file" in target && linked.has(target.file) ? target.file : undefined;
   };
   return { files, program: programOf(linked, targetOf), sources: [...linked.values()], entry, sloppy };
 }

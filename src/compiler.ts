@@ -34,7 +34,6 @@ import {
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import { createJavaScriptAdapterManifest } from "./adapter-manifest.js";
-import { buildExportBoundaryPolicies } from "./boundary-policy.js";
 import { buildCompileExplanation } from "./compile-explain.js";
 import {
   findSmallestNodeAtPosition,
@@ -43,8 +42,10 @@ import {
   isJsDefaultInferredParamFalsePositive,
 } from "./compiler/argument-diagnostics.js";
 import { buildImportManifest, DOWNGRADE_DIAG_CODES } from "./compiler/import-manifest.js";
+import { throughLlvm } from "./compiler/llvm-optimizer.js";
 import { failResult, generateDts, generateImportsHelper, widenNonDefaultableTypes } from "./compiler/output.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
+import { gcProgram } from "./wasm/physical/neutral-to-gc.js";
 import { gateEmittedModule, pushSourceAnchoredDiagnostic } from "./compiler/validation.js";
 import { type LoweredPreparedProgram, lowerPreparedProgram } from "./compiler/prepared-lowering.js";
 import type { LibraryModule } from "./shared/contracts/library-link.js";
@@ -548,11 +549,11 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
 }
 
 /**
- * #1927 — apply the optional Binaryen wasm-opt pass in place over an already
- * produced {@link CompileResult}. This is the ONLY async step in the pipeline;
+ * #1927 — apply the optional optimizers, LLVM (#10170) and Binaryen's wasm-opt, to an already
+ * produced {@link CompileResult}. Only this step of the pipeline is async;
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
  * points and {@link compileSource} all funnel through here so the optimize
- * behavior is defined once. A no-op when neither `options.optimize` nor `options.prefer` asks for it or the
+ * behavior is defined once. A no-op when `requestedOptimization` finds no wish for it or the
  * compile already failed. `anchor` supplies the source file used to attribute a
  * wasm-opt warning diagnostic; a single-source compile has none and reports it at the start.
  */
@@ -571,6 +572,10 @@ export async function applyOptimize(
     if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
     return result;
   }
+  if (options.optimizer) {
+    result = await throughLlvm(result, requested);
+    if (!result.success) return result;
+  }
   if (result.regExpModule) {
     const engine = await optimizeBinaryAsync(result.regExpModule, {
       ...requested,
@@ -583,6 +588,7 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
+    isWholeProgram: !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
@@ -818,7 +824,7 @@ function finalizePipelineModule(
   };
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
   let regExpModule: Uint8Array | undefined;
-  let encodingModule = mod;
+  let encodingModule: Parameters<typeof emitBinary>[0] = mod;
   let startedWhileCompiling = false;
   /** Where part of the code was compiled beforehand. */
   let emitLinked: LoweredPreparedProgram["emitOnLibrary"];
@@ -832,7 +838,7 @@ function finalizePipelineModule(
         regExpModule,
       } = lowerPreparedProgram(mod, targetProfile, options, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
-    const completed = input.completeModule?.(encodingModule);
+    const completed = input.completeModule?.(gcProgram(encodingModule));
     if (completed) ({ module: encodingModule, emit: emitLinked } = completed);
   } catch (e) {
     return emitFailed(e);
@@ -841,7 +847,7 @@ function finalizePipelineModule(
   // #4401/#6979 Reject unclassified imports before emission so a declined
   // native lowering cannot bring back a retired host-semantic dependency.
   const imports = buildImportManifest(encodingModule);
-  const hostImportInventory = buildHostImportInventory(encodingModule, imports, options.link, targetEnvironment);
+  const hostImportInventory = buildHostImportInventory(encodingModule);
   if (targetProfile.backend === "wasmgc") {
     const forbidden = hostImportInventory.filter((entry) => entry.classification === "unknown");
     if (forbidden.length > 0) {
@@ -941,7 +947,6 @@ function finalizePipelineModule(
     capabilityRequirements,
     targetEnvironment,
   );
-  const exportBoundaryPolicies = buildExportBoundaryPolicies(mod.exportSignatures, targetProfile);
   // Step 6: Generate WIT from the same frozen capability requirements used by
   // explain output and adapter validation, never from a parallel authority map.
   let witOutput: string | undefined;
@@ -956,10 +961,8 @@ function finalizePipelineModule(
   const adapterManifest = createJavaScriptAdapterManifest({
     targetProfile,
     imports,
-    stringPool: mod.stringPool,
     capabilities: capabilityRequirements,
     exportSignatures: mod.exportSignatures,
-    exportBoundaries: exportBoundaryPolicies,
   });
   // Step 7: Generate the helper from the same frozen adapter plan returned to
   // API callers. The serialized helper therefore cannot silently recover the
@@ -997,14 +1000,12 @@ function finalizePipelineModule(
     hasTopLevelStatements: input.preparedStartup?.hasTopLevelStatements ?? mod.hasTopLevelStatements === true,
     startedWhileCompiling,
     exportSignatures: mod.exportSignatures,
-    exportBoundaryPolicies,
     adapterManifest,
     explanation: buildCompileExplanation({
       target: targetProfile,
       hostImports: hostImportSummary,
       capabilities: capabilityRequirements,
       capabilityDiagnostics: capabilityProviderDiagnostics,
-      exportBoundaries: exportBoundaryPolicies,
     }),
   };
 }

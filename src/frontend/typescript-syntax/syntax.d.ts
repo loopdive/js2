@@ -1137,6 +1137,7 @@ export import readConfigFile = typescript.readConfigFile;
 export import reduceEachLeadingCommentRange = typescript.reduceEachLeadingCommentRange;
 export import reduceEachTrailingCommentRange = typescript.reduceEachTrailingCommentRange;
 export import resolveModuleName = typescript.resolveModuleName;
+export import resolveTripleslashReference = typescript.resolveTripleslashReference;
 export import setOriginalNode = typescript.setOriginalNode;
 export import setTextRange = typescript.setTextRange;
 export import skipPartiallyEmittedExpressions = typescript.skipPartiallyEmittedExpressions;

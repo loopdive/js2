@@ -127,7 +127,7 @@ export function restLength(): number {
 
 describe("#5329 tuple-typed rest parameter carrier", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("produces a module that validates and calls the closure with its tuple", async () => {
+  it("produces a module that validates and calls the closure with its tuple", async () => {
     const result = await compileFixture({ "dep.ts": DEP, "main.ts": ENTRY }, "main.ts");
     // Before the fix this compile FAILED outright: `__call_fn_0` was emitted one
     // operand short and the emitted module was rejected by validation.
@@ -141,7 +141,7 @@ describe("#5329 tuple-typed rest parameter carrier", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps the closure reachable through the host dispatcher", async () => {
+  it("keeps the closure reachable through the host dispatcher", async () => {
     const result = await compileFixture({ "dep.ts": DEP, "main.ts": ENTRY }, "main.ts");
     expect(result.success).toBe(true);
     const exports = await instantiate(result);

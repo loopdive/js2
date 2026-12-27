@@ -4,7 +4,7 @@
  * `Map.prototype` counts as a Map.
  */
 import { DOMException } from "./dom-exception.js";
-import { argumentCount, defineGlobal, isObject } from "./values.js";
+import { argumentCount, globalValue, isObject } from "./values.js";
 
 /** What ES2024 adds to an ArrayBuffer; the project's own library is older. */
 interface NewerBuffer extends ArrayBuffer {
@@ -13,7 +13,7 @@ interface NewerBuffer extends ArrayBuffer {
   readonly maxByteLength: number;
   transfer(): ArrayBuffer;
 }
-type NewerBufferClass = new (length: number, options: { readonly maxByteLength: number }) => ArrayBuffer;
+type NewerBufferClass = new (length: number, options?: { readonly maxByteLength: number }) => ArrayBuffer;
 
 /** The clones so far, by what they were made from: an object that is met again has one clone. */
 type Clones = Map<unknown, unknown>;
@@ -82,8 +82,9 @@ function cloneError(from: Error, remember: <T>(clone: T) => T, clones: Clones): 
 
 function cloneBuffer(from: NewerBuffer): ArrayBuffer {
   if (from.detached) throw refusal("An ArrayBuffer is detached and");
-  if (!from.resizable) return from.slice(0);
-  const clone = new (ArrayBuffer as NewerBufferClass)(from.byteLength, { maxByteLength: from.maxByteLength });
+  const options = from.resizable ? { maxByteLength: from.maxByteLength } : undefined;
+  // No `slice`, which would ask the program's own `constructor` for the class of the clone.
+  const clone = new (ArrayBuffer as NewerBufferClass)(from.byteLength, options);
   new Uint8Array(clone).set(new Uint8Array(from));
   return clone;
 }
@@ -127,4 +128,4 @@ function structuredClone(value: unknown, options: unknown = undefined): unknown 
   return clone;
 }
 
-defineGlobal("structuredClone", structuredClone);
+Object.defineProperty(globalThis, "structuredClone", globalValue(structuredClone));

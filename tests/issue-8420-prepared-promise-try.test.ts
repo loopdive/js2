@@ -12,10 +12,24 @@ it(
   async () =>
     printsAsNode(`Promise.try(function (a, b) { "use strict"; print("args " + a + b + arguments.length + (this === undefined)); return a + b; }, 1, 2, 3).then(function (v) { print("value " + v); });
 Promise.try(function () { throw "no"; }).then(null, function (e) { print("thrown " + e); });
-Promise.try(function () { return Promise.reject("inner"); }).then(null, function (e) { print("adopted " + e); });
 Promise.try(1).then(null, function (e) { print("not callable " + (e instanceof TypeError)); });
 Promise.try().then(null, function (e) { print("absent " + (e instanceof TypeError)); });
 print("sync");`),
+  SLOW,
+);
+
+// The specification changed (#10096): a promise of the class is the answer itself, where node still wraps it.
+it(
+  "answers a promise of its class, and adopts one of another",
+  async () =>
+    printsAsNode(
+      `var inner = Promise.reject("inner"); class Other extends Promise {}
+print(Promise.try(function () { return inner; }) === inner);
+print(Other.try(function () { return inner; }) === inner);
+inner.then(null, function (e) { print("rejected " + e); });`,
+      ["wasmgc"],
+      "Promise.try = function (f, ...args) { try { return this.resolve(f(...args)); } catch (e) { return this.reject(e); } };",
+    ),
   SLOW,
 );
 

@@ -900,7 +900,7 @@ const isView = (brand: RealmBrand) => brand === REALM_BRAND.dataView || brand ==
 /** What a getter answers from its carrier: one of its window's numbers, its buffer, or (#8571) a buffer's state. */
 export type BufferSlot = "buffer" | "byteLength" | "byteOffset" | "length" | NamedBufferAccessor;
 
-/** The value (an externref) of `slot` of the carrier in the local `carrier`, past {@link detachedView}'s answer. */
+/** The value (an externref) of `slot` of the carrier in the local `carrier`, past {@link outOfBoundsView}'s answer. */
 function slotValue(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot, carrier: number): NeutralInstr[] {
   const number = (count: NeutralInstr[]): NeutralInstr[] => [
     ...count,
@@ -942,14 +942,13 @@ function slotValue(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot, 
 }
 
 /**
- * (#8168) What a view's getter of a number answers where its buffer is detached: a DataView's throws the TypeError
- * (§25.3.4.2-3), a TypedArray's answers 0 (§23.2.3.2-3, §23.2.3.21); a buffer's own byte length needs no test.
+ * (#8168) A view's getter of a number answers 0 where its buffer is detached or too short (§23.2.3.2-3, §23.2.3.21,
+ * §25.3.4.2-3); a buffer's own byte length needs no test.
  */
-function detachedView(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot, carrier: number): NeutralInstr[] {
+function outOfBoundsView(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot, carrier: number): NeutralInstr[] {
   if (slot === "buffer" || !isView(brand)) return [];
   const zero: NeutralInstr[] = [f64(0), { op: "call", funcIdx: d.boxNumber }, { op: "return" }];
-  const answer = brand === REALM_BRAND.dataView ? d.throwTypeError(REALM_BUFFER_LITERALS.detached) : zero;
-  return [...viewOutOfBounds(d, [get(carrier)]), { op: "if", blockType: empty, then: answer }];
+  return [...viewOutOfBounds(d, [get(carrier)]), { op: "if", blockType: empty, then: zero }];
 }
 
 /**
@@ -966,7 +965,7 @@ export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: Realm
       { op: "if", blockType: empty, then: d.throwTypeError(REALM_BUFFER_LITERALS.receiver) },
       ...carrierOf(d, 0),
       set(carrier),
-      ...detachedView(d, brand, slot, carrier),
+      ...outOfBoundsView(d, brand, slot, carrier),
       ...slotValue(d, brand, slot, carrier),
     ],
   };

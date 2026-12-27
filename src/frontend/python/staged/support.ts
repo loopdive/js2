@@ -5,7 +5,7 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { libraryCode } from "../library.js";
-import { readExpression } from "./lists.js";
+import { elementOf, readExpression } from "./lists.js";
 import { calculated } from "./scalars.js";
 import {
   type Arguments,
@@ -13,8 +13,10 @@ import {
   bool,
   ClassObject,
   DictObject,
+  type Dynamic,
   type Instance,
   int,
+  isConstant,
   isNumber,
   isScalar,
   ListObject,
@@ -69,14 +71,22 @@ const called = (
   values: readonly Value[],
   at: Node,
 ): Value => {
-  const { residual } = run;
-  const args = values.map((value) =>
-    residual.of(
-      isScalar(value) && isNumber(value) ? value : refuse(`a kernel takes numbers, not ${typeName(value)}`, at),
-    ),
-  );
+  const { residual, live } = run;
+  if (live) return live.kernel(name, at);
+  const args = values.map((value) => {
+    if (!isScalar(value) || !isNumber(value)) return refuse(`a kernel takes numbers, not ${typeName(value)}`, at);
+    if (isConstant(value)) return residual.of(value.kind === "bool" ? int(Number(value.value)) : value);
+    const given = residual.of(value);
+    return typeName(value) === "bool"
+      ? residual.make({ kind: "arithmetic", operator: "+", left: residual.of(int(0)), right: given })
+      : given;
+  });
   const call = residual.callIn(KERNELS, name, args);
-  if (type) return residual.hold(type, call);
+  if (type) {
+    const held = residual.hold(type, call);
+    if (name === "kernel_allocate") residual.allocated.add(held.name);
+    return held;
+  }
   residual.emit({ kind: "expression", value: call });
   return NONE;
 };
@@ -166,6 +176,18 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
         int(constants),
       );
     },
+    /** Whether memory at the one address surely is no part of that at the other: the newer one was just allocated. */
+    apart: ({ values }) => {
+      const { residual } = run();
+      const [left, right] = values as readonly [Dynamic, Dynamic];
+      return bool(
+        left.name !== right.name && residual.allocated.has((residual.isNewer(left, right) ? left : right).name),
+      );
+    },
+    is_constant: ({ values: [value] }) => bool(isConstant(value!)),
+    /** The type of the items of a list whose length is known only at run time; None for other values. */
+    element: ({ values: [value] }) =>
+      value!.kind === "list" && !value!.known ? run().builtins.get(elementOf(value!)!)! : NONE,
     /** Of two whole numbers where the first is a multiple of the second. */
     quotient: ({ values: [all, part] }, at) => calculated(run().residual, "//", all as Scalar, part as Scalar, at)!,
     /** 0, 1, 2 and so on: a list of the program that is left where the number is known only there, or is great. */

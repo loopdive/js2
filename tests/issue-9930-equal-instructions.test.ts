@@ -105,11 +105,11 @@ describe("the number of a fixed part", () => {
 });
 
 describe("a class that refers to itself", () => {
-  it("compiles on the path that shows its shape to the IR", async () => {
+  it("compiles", async () => {
     const source = `
       class N { v: number; next: N | null = null; constructor() { this.v = 1; } me(): N { return this; } }
       export function f(): number { return new N().me().v; }`;
-    const result = await compile(source, { ir: false });
+    const result = await compile(source);
     expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
     expect(result.success).toBe(true);
   });

@@ -150,6 +150,7 @@ import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
+import type { NativeStringEqualityReservations } from "./native-string-equality.js";
 import type { NativeValueReservations } from "./native-values.js";
 import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
@@ -406,7 +407,7 @@ export function reserveNativeRealmBuffers(
         }),
         unconvertedWrite: abort("typed-array-element-write-of-an-unconverted-value"),
         unmodelled: abort("typed-array-internal-method-the-realm-does-not-model"),
-        undecidedKey: abort("typed-array-numeric-key-of-more-than-15-digits"),
+        undecidedKey: abort("typed-array-numeric-key-that-only-tostring-decides"),
       }),
     }),
     ...(holdsBigIntArrays && { bigints }),
@@ -450,13 +451,15 @@ export interface RealmBufferDependencies {
   readonly flatten: NativeStringFlattenReservations;
   readonly storage: NativeObjectStorageReservations;
   readonly values: NativeValueReservations;
+  readonly equality: NativeStringEqualityReservations;
+  readonly numberToString: FunctionReservation | undefined;
 }
 
 export function fillNativeRealmBuffers(
   tx: PhysicalModuleReservations,
   buffers: NativeRealmBuffers,
   kernel: NativeBuiltinFunctionReservations,
-  { arrays, bigints, flatten, storage, values }: RealmBufferDependencies,
+  { arrays, bigints, flatten, storage, values, equality, numberToString }: RealmBufferDependencies,
 ): void {
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   const heldPrototype = (name: string) => d.objects.find(({ id }) => id === `%${name}.prototype%`)?.global;
@@ -511,7 +514,13 @@ export function fillNativeRealmBuffers(
       nativeStrDataTypeIdx: layout.nativeStrDataTypeIdx,
       flatten: flatten.flatten.handle,
     },
-    undecidedKey: typed.undecidedKey.handle,
+    longKey: numberToString
+      ? {
+          toNumber: values.functions.unboxNumber.handle,
+          toString: numberToString.handle,
+          equals: equality.equals.handle,
+        }
+      : { abort: typed.undecidedKey.handle },
     readElement: typed.readElement.handle,
     writeNumber: typed.writeNumber.handle,
     denseArrayTypeIdx: arrays?.dense.types.arrayTypeIdx,

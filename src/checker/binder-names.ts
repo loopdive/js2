@@ -8,10 +8,12 @@
  * whichever it is.
  */
 import { isLabelName } from "../shared/identifier-positions.js";
+import { isJavaScriptSyntax } from "../shared/js-source-file.js";
 import { ts } from "../ts-api.js";
 import { globalNames } from "./global-names.js";
 import type { CommonJsFile } from "./private-script-names.js";
 import { programTypeChecker } from "./program-type-checker.js";
+import type { SourceProgram } from "./source-program.js";
 
 /** The binder's fields, which TypeScript's public types leave out. */
 type BoundSymbol = ts.Symbol & { readonly exportSymbol?: ts.Symbol };
@@ -82,7 +84,7 @@ function isHiddenFrom(
  * The checker of `program`, whose answers for the variables that the names of JavaScript files mean, and for the names of
  * globals, come from the binder's tables.
  */
-export function boundNames(program: ts.Program): ts.TypeChecker {
+export function boundNames(program: SourceProgram): ts.TypeChecker {
   const checker = programTypeChecker(program);
   const globals = globalNames(program);
   const { getMergedSymbol } = checker as unknown as { getMergedSymbol(symbol: ts.Symbol): ts.Symbol };
@@ -126,7 +128,7 @@ export function boundNames(program: ts.Program): ts.TypeChecker {
  * The parser marks a JavaScript file, and `withoutTypeHints` one that it made of a TypeScript file. `isInJavaScriptFile`
  * asks for the file's name instead: the types of the second kind still come from TypeScript.
  */
-const isJavaScript = (node: ts.Node): boolean => (node.getSourceFile().flags & ts.NodeFlags.JavaScriptFile) !== 0;
+const isJavaScript = (node: ts.Node): boolean => isJavaScriptSyntax(node.getSourceFile());
 
 /** Whether `node` exports something under a name that the file itself has for it. */
 const isLocalExport = (node: ts.Node): node is ts.ExportSpecifier =>

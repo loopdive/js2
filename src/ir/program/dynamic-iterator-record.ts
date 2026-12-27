@@ -228,6 +228,8 @@ export const walksArraysAtOnce = (program: LegalizationProgram): boolean =>
 /** (#10062) `byIndices` where the realm knows at once that iterating `iterable` walks an array, else `specified`. */
 function unlessByIndices(b: ObjectStaticBuilders, iterable: IrValueId, byIndices: Arm, specified: Arm): Arm {
   if (!walksArraysAtOnce(b.program) || !b.kinds.kindsOf(iterable).includes("object")) return specified;
+  // (#9598) Where the program leaves the iteration of arrays alone, their brand tells the same for less.
+  if (b.program.arrayIterationIsRealms) return specified;
   const known = b.fresh();
   return (r) => [
     realmCall("js.object.iterates-by-indices", [iterable], known),
@@ -302,21 +304,31 @@ function protocolStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationS
   ];
 }
 
-/** One step of a default iterator's walk: below the length, the value at the index, and the index advanced. */
+/**
+ * One step of a default iterator's walk: below the length, the value at the index and [[Done]] cleared. The index is
+ * advanced at the end too, where no step follows. (#9598) An element of a dense array is there below the length, and
+ * reading it runs no code.
+ */
 function indexedStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSlots, family: IndexedFamily): IrInstr[] {
-  const [object, index, end, below, value, following] = Array.from({ length: 6 }, b.fresh);
+  const [object, index, end, below, value, element, missed, following] = Array.from({ length: 8 }, b.fresh);
+  const came = (yielded: IrValueId) => [writeSlot(slots.value, yielded), ...writeDone(b, slots, false)];
+  const specified = [
+    ...iteratedLength(b, instr, family)(object, end),
+    booleanOf("f64.lt", index, end, below),
+    statementIf(below, [...getIndex(b, object, index, value), ...came(value)]),
+  ];
   return [
     readSlot(slots.iterator, object, CARRIER),
     readSlot(slots.index, index),
-    ...iteratedLength(b, instr, family)(object, end),
-    booleanOf("f64.lt", index, end, below),
-    statementIf(below, [
-      ...getIndex(b, object, index, value),
-      writeSlot(slots.value, value),
-      ...successor(b, index, following),
-      writeSlot(slots.index, following),
-      ...writeDone(b, slots, false),
-    ]),
+    ...(family === "array" && !forcesMiss()
+      ? [
+          realmCall("js.object.dense-element", [object, index], element),
+          { kind: "unary", op: "ref.is_null", rand: element, result: missed, resultType: BOOLEAN } as const,
+          statementIf(missed, specified, came(element)),
+        ]
+      : specified),
+    ...successor(b, index, following),
+    writeSlot(slots.index, following),
   ];
 }
 

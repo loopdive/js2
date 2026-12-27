@@ -5,6 +5,7 @@
 // string literals. The selector and the builder read the same pair here.
 
 import { ts } from "../ts-api.js";
+import { hostRegExpPattern } from "./contracts/regexp-host-pattern.js";
 import { isUnshadowedLibBinding } from "./ambient-intrinsics.js";
 
 /** Split a RegExp literal's text (`/\d+/gi`) at its last `/` into pattern and flags. */
@@ -20,7 +21,7 @@ export function parseRegExpLiteralText(text: string): { pattern: string; flags: 
 export function isValidRegExpLiteral(text: string): boolean {
   const { pattern, flags } = parseRegExpLiteralText(text);
   try {
-    new RegExp(pattern, flags);
+    new RegExp(hostRegExpPattern(pattern, flags), flags);
     return true;
   } catch {
     return false;

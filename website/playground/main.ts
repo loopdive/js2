@@ -17,10 +17,11 @@ import type { CompileResult } from "../../src/index.js";
 import { optimizeBinaryAsync } from "../../src/optimize.js";
 import { renderBackendSwitch, selectedBackend } from "./backend-switch.js";
 import { instantiateStandalone, mainAnswer, type StandaloneInstance, usesDevice } from "./standalone-embedder.js";
-import { WasmTreemap, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-treemap.js";
+import { WasmTreemap, formatSize, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-treemap.js";
 import type { WasmData, WasmSection, WasmFunctionBody, ByteSpan } from "./wasm-treemap.js";
 import { LayoutManager, clearSavedLayout, getDefaultLayout, getMobileDefaultLayout } from "./layout.js";
 import { AstExplorer } from "./ast-explorer.js";
+import type { SizeMessage } from "./compiler-worker.js";
 import { graphicsDevice } from "./browser-device.js";
 import { deviceFor, runNote } from "./graphics-device.js";
 import {
@@ -32,10 +33,14 @@ import {
   loadExample,
   nameInGroup,
 } from "./examples.js";
+import { gzipSize } from "./gzip-size.js";
 import { isNodeProgram, runNodeProgram } from "./node-programs.js";
 import { ignoreClipboardCancellations } from "./monaco-cancellations.js";
+import type { SizeRequest } from "./optimized-build.js";
+import { measureOptimizedBuild, pauseMeasuring, resumeMeasuring, stopMeasuring } from "./optimized-size.js";
 import { EditorProgram } from "./program.js";
 import { linkedProgram } from "./program-link.js";
+import { PythonPrompt } from "./python-prompt.js";
 import { eraseTypesPreservingOffsets } from "./ts-erase-types.js";
 import DEFAULT_SOURCE from "./examples/dom/calendar.ts?raw";
 
@@ -846,6 +851,8 @@ interface FileEntry {
   compiled: boolean;
   binarySize?: number;
   binaryData?: Uint8Array;
+  /** Of what `js2wasm` writes for the program by default. */
+  optimizedGzipSize?: number;
 }
 
 function createFileEntry(
@@ -1227,10 +1234,7 @@ function syncMobileSidebar(): void {
     if (!mobileSidebarContentEl.contains(test262Panel)) {
       mobileSidebarContentEl.appendChild(test262Panel);
     }
-    if (!t262Loaded) {
-      t262Loaded = true;
-      t262Render();
-    }
+    loadTest262();
   }
 }
 
@@ -1294,6 +1298,9 @@ errorsPre.className = "error";
 
 const previewPanel = document.createElement("div");
 previewPanel.id = "preview-panel";
+
+/** It imports the Python files in the editor as they are when a command starts. */
+const pythonPrompt = new PythonPrompt(() => ({ files: program.sources(), entry: program.entry }));
 
 const treemapPanel = document.createElement("div");
 treemapPanel.id = "treemap-panel";
@@ -2835,6 +2842,12 @@ t262SearchInput.addEventListener("input", () => {
 // Lazy-load: render the test262 panel when it first becomes visible
 let t262Loaded = false;
 
+function loadTest262(): void {
+  if (t262Loaded) return;
+  t262Loaded = true;
+  void t262Render();
+}
+
 function queueSidebarRefresh(): void {
   if (!t262Loaded) return;
   void t262Render();
@@ -2983,6 +2996,7 @@ const tabDefs: Record<string, TabContentDef> = {
   errors: { kind: "dom", element: errorsPre },
   preview: { kind: "dom", element: previewPanel },
   console: { kind: "dom", element: consolePre },
+  python: { kind: "dom", element: pythonPrompt.element },
   treemap: { kind: "dom", element: treemapPanel },
   ast: { kind: "dom", element: astExplorer.element },
   test262: { kind: "dom", element: test262Panel },
@@ -3002,6 +3016,7 @@ layout.registerTab({ id: "modular-ts", title: modularFile.displayName, kind: "ed
 layout.registerTab({ id: "errors", title: "Errors", kind: "dom" });
 layout.registerTab({ id: "preview", title: "Preview", kind: "dom" });
 layout.registerTab({ id: "console", title: "Console", kind: "dom" });
+layout.registerTab({ id: "python", title: "Python", kind: "dom" });
 layout.registerTab({ id: "treemap", title: "Treemap", kind: "dom" });
 layout.registerTab({ id: "ast", title: "AST", kind: "dom" });
 layout.registerTab({ id: "test262", title: "Test262", kind: "dom" });
@@ -3039,11 +3054,8 @@ layout.onMount = (panelId: string, tabId: string, contentEl: HTMLElement) => {
     }
   } else {
     contentEl.appendChild(def.element);
-    // Lazy-load test262 browser on first mount
-    if (tabId === "test262" && !t262Loaded) {
-      t262Loaded = true;
-      t262Render();
-    }
+    if (tabId === "test262") loadTest262();
+    if (tabId === "python") pythonPrompt.load();
     // Lazy-load the compiled acorn parser on first mount — it is a 370 KB
     // download, so no session that never opens the tab pays for it.
     if (tabId === "ast" && !astLoadStarted) {
@@ -3130,22 +3142,6 @@ const tabTooltips: Record<string, string> = {
   "modular-ts": "JavaScript (.js)",
 };
 
-async function gzipSize(data: Uint8Array): Promise<number | null> {
-  if (typeof CompressionStream !== "function") return null;
-  const cs = new CompressionStream("gzip");
-  const writer = cs.writable.getWriter();
-  writer.write(data);
-  writer.close();
-  const reader = cs.readable.getReader();
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-  }
-  return total;
-}
-
 function updateTabSizes() {
   for (const [tabId, filePath] of Object.entries(tabToFile)) {
     const file = fileMap.get(filePath);
@@ -3170,7 +3166,8 @@ function updateTabSizes() {
     gzipSize(gzInput)
       .then((gz) => {
         if (gz === null) return;
-        updateTabLabel(tabId, baseTitle, `${fmtSize(gz)} gz`, tabTooltips[tabId]);
+        const optimized = file.optimizedGzipSize ? ` (${fmtSize(file.optimizedGzipSize)} optimized)` : "";
+        updateTabLabel(tabId, baseTitle, `${fmtSize(gz)} gz${optimized}`, tabTooltips[tabId]);
       })
       .catch(() => {});
   }
@@ -3235,6 +3232,7 @@ function clearSourceEditor(): void {
     setInputSourceModel("input/example.js", "");
     t262SetActive(inputFile.path);
     lastResult = null;
+    forgetOptimizedSize();
     consolePre.textContent = "";
     errorsPre.textContent = "";
     previewPanel.innerHTML = "";
@@ -4068,8 +4066,38 @@ function setupEditorHandlers(ed: monaco.editor.IStandaloneCodeEditor) {
 let lastResult: CompileResult | null = null;
 let hasCompiledOnce = false;
 
+/** The options that say what the program is, unlike those that say how the playground runs it. */
+async function programOptions(): Promise<SizeRequest["options"]> {
+  const { target } = selectedBackend();
+  const webgpu = isPythonFile(program.entry) && target !== "linear" && (await graphicsDevice()) !== undefined;
+  return { target, ...(webgpu && { webgpu }) };
+}
+
+function showOptimizedSize(note: string, gzipBytes?: number | null): void {
+  treemap.showOptimizedNote(note);
+  fileMap.get("output/example.wasm")!.optimizedGzipSize = gzipBytes ?? undefined;
+}
+
+function forgetOptimizedSize(): void {
+  stopMeasuring();
+  showOptimizedSize("");
+}
+
+/** (#10217) The build that runs here is made quickly, so its size says little about what `js2wasm` writes. */
+function measureOptimizedSize(request: SizeRequest): void {
+  showOptimizedSize("Optimized: measuring…");
+  const onSize = (size: SizeMessage): void => {
+    if (!size) return showOptimizedSize("Optimized: not available");
+    const compressed = size.gzipBytes === null ? "" : ` (${formatSize(size.gzipBytes)} gzip)`;
+    showOptimizedSize(`Optimized: ${formatSize(size.bytes)}${compressed}`, size.gzipBytes);
+    updateTabSizes();
+  };
+  measureOptimizedBuild({ program: request, onSize });
+}
+
 async function compileOnly() {
   endRun();
+  forgetOptimizedSize();
   consolePre.textContent = "";
   errorsPre.textContent = "";
   previewPanel.innerHTML = "";
@@ -4082,9 +4110,9 @@ async function compileOnly() {
   if (isNodeProgram(program.entry)) return runStored();
 
   const t0 = performance.now();
-  const { target } = selectedBackend();
-  const webgpu = isPythonFile(program.entry) && target !== "linear" && (await graphicsDevice()) !== undefined;
-  const result = await program.compile({ target, deferTopLevelInit: true, ...(webgpu && { webgpu }) });
+  const options = await programOptions();
+  const request: SizeRequest = { sources: program.sources(), entry: program.entry, options };
+  const result = await program.compile({ ...options, deferTopLevelInit: true });
   const compileTime = performance.now() - t0;
 
   lastResult = result;
@@ -4147,6 +4175,8 @@ async function compileOnly() {
   // Update tab labels with file sizes
   updateTabSizes();
   syncT262FailureAnnotations();
+  // This loads a second compiler and Binaryen, 8 MB compressed: too much for a phone.
+  if (result.success && !mobileLayoutMedia.matches) measureOptimizedSize(request);
 }
 
 /** What ends the current run: its program's timers, the reading of its output, and the cycle through its demos. */
@@ -4281,7 +4311,11 @@ function downloadWasm() {
 
 // ─── Benchmark ───────────────────────────────────────────────────────────
 
-async function runBenchmark() {
+async function runBenchmark(): Promise<void> {
+  await compareWithJavaScript().finally(resumeMeasuring);
+}
+
+async function compareWithJavaScript(): Promise<void> {
   // If current source has no bench_* exports, load benchmarks example
   if (!program.model(program.entry).getValue().includes("bench_")) {
     await openExample(benchmarkExample("examples/benchmarks.ts"));
@@ -4291,6 +4325,7 @@ async function runBenchmark() {
     await compileOnly();
     if (!lastResult?.success) return;
   }
+  pauseMeasuring();
 
   consolePre.textContent = "";
   showOutputPanel("console");

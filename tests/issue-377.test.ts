@@ -33,7 +33,7 @@ describe("Issue #377: Getter/setter accessor edge cases", () => {
     expect(result.success).toBe(true);
   });
 
-  it("getter without explicit return returns default value", async () => {
+  it("getter without explicit return answers undefined", async () => {
     const result = await run(`
       class Foo {
         get value(): number {
@@ -45,7 +45,7 @@ describe("Issue #377: Getter/setter accessor edge cases", () => {
         return f.value;
       }
     `);
-    expect(result).toBe(0);
+    expect(result).toBeUndefined();
   });
 
   it("object literal getter without explicit return compiles", async () => {
@@ -62,18 +62,18 @@ describe("Issue #377: Getter/setter accessor edge cases", () => {
     expect(result.success).toBe(true);
   });
 
-  it("object literal getter without return returns default", async () => {
+  it("object literal getter without return answers undefined", async () => {
     const result = await run(`
       export function test(): number {
         var obj = {
           get prop(): number {
-            // implicit undefined return -> 0 for f64
+            // implicit undefined
           }
         };
         return obj.prop;
       }
     `);
-    expect(result).toBe(0);
+    expect(result).toBeUndefined();
   });
 
   it("setter with parameter default compiles in class", async () => {
