@@ -42,6 +42,7 @@ export default defineConfig(async () => {
         "node:module": resolve(import.meta.dirname, "stubs/node-module-stub.js"),
       },
     },
+    worker: { format: "es" },
     server: {
       fs: {
         // root is website/; allow serving repo-root dirs (src/, tests/,
@@ -76,6 +77,7 @@ export default defineConfig(async () => {
           index: resolve(import.meta.dirname, "../index.html"),
           gettingStarted: resolve(websiteRoot, "getting-started/index.html"),
           playground: resolve(import.meta.dirname, "index.html"),
+          packageSandbox: resolve(websiteRoot, "demos/package-sandbox/index.html"),
           notebook: resolve(websiteRoot, "demos/notebook/index.html"),
           operatingSystem: resolve(websiteRoot, "demos/operating-system/index.html"),
           pythonScene: resolve(websiteRoot, "demos/python-scene/index.html"),

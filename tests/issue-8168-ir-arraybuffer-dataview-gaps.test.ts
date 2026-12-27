@@ -27,16 +27,30 @@ function kind(f) { try { f(); return "none"; } catch (e) { return e instanceof T
 `;
 
 it(
-  "a detached buffer: DataView's accesses and getters throw after the conversions, before the bounds",
+  "a detached buffer: DataView's accesses throw after the conversions, before the bounds",
   async () =>
     agrees(`${DETACH}var b = new ArrayBuffer(8); var v = new DataView(b, 2); var log = "";
 var o = { valueOf: function () { log += "i"; return 100; } };
 detach(b);
-var out = b.byteLength + "|" + (v.buffer === b) + "|" + kind(function () { return v.byteLength; }) +
-  kind(function () { return v.byteOffset; }) + kind(function () { v.getInt16(o); }) +
+var out = b.byteLength + "|" + (v.buffer === b) + "|" + kind(function () { v.getInt16(o); }) +
   kind(function () { v.setFloat64(o, { valueOf: function () { log += "n"; return 1; } }); }) +
   kind(function () { v.getUint8(-1); }) + kind(function () { new DataView(b); }) +
   kind(function () { new DataView(b, -1); }) + "|" + log;`),
+  SLOW,
+);
+
+// The specification answered with a TypeError before (#10096), and node still does.
+it(
+  "a detached buffer: a DataView's length and offset are 0",
+  async () =>
+    agreesWithNode(
+      `${DETACH}var v = new DataView(new ArrayBuffer(8), 2, 4); var before = v.byteLength + "," + v.byteOffset;
+detach(v.buffer);
+var out = before + "|" + v.byteLength + "," + v.byteOffset;`,
+      true,
+      runnerOptions(),
+      () => "4,2|0,0",
+    ),
   SLOW,
 );
 

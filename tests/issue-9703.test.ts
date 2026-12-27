@@ -18,6 +18,7 @@ const cases = {
   bytes: () => { const v = new Uint16Array([1, 2, 3, 4]).subarray(1, 3); const c = structuredClone(v); v[0] = 9; return [c.length, c[0], c.byteOffset, c.buffer.byteLength, c instanceof Uint16Array]; },
   shared: () => { const b = new ArrayBuffer(4); const c = structuredClone({ a: new Uint8Array(b), d: new DataView(b, 1, 2) }); return [c.a.buffer === c.d.buffer, c.d.byteLength, c.d.byteOffset]; },
   resizable: () => { const c = structuredClone(new ArrayBuffer(2, { maxByteLength: 8 })); return [c.resizable, c.byteLength, c.maxByteLength]; },
+  classless: () => { const b = new Uint8Array([6]).buffer; b.constructor = { get [Symbol.species]() { throw 1; } }; return new Uint8Array(structuredClone(b))[0]; },
   transfer: () => { const b = new Uint8Array([7, 8]).buffer; const c = structuredClone({ b }, { transfer: [b] }); return [b.byteLength, b.detached, new Uint8Array(c.b)[1]]; },
   classes: () => { class P { x = 1; get y() { return 2; } #z = 3; } const c = structuredClone(new P()); return [c.x, c.y, Object.getPrototypeOf(c) === Object.prototype]; },
   getters: () => structuredClone({ get a() { return 5; }, [Symbol("s")]: 1 }),
