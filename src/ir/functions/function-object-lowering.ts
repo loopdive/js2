@@ -632,6 +632,7 @@ export function lowerSealedCall(expr: ts.CallExpression, cx: FunctionObjectLower
   return cx.sealedSites?.call(expr, cx.builder, {
     value: (source) => functionObjectDynamicValue(cx.lowerExpression(source), source, cx),
     readMethod: (key, receiver) => void namedMemberRead(cx.builder, receiver, key),
+    callFunction: (callee, args) => callWithoutThis(cx.builder, callee, args),
     throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
   });
 }
@@ -1106,6 +1107,15 @@ export function callFunctionObject(
   if (result === null) throw new Error("native closure call returned void");
   return result;
 }
+
+/** Calls it with undefined as `this`, and with dynamic values. */
+export const callWithoutThis = (builder: IrFunctionBuilder, callee: IrValueId, args: readonly IrValueId[]): IrValueId =>
+  callFunctionObject(
+    builder,
+    callee,
+    builder.emitDynUndefined(),
+    args.map((value) => builder.emitCoerceToExternref(value)),
+  );
 
 /** The same per-AST proof is required on expression and discarded call paths. */
 export function isPreparedFunctionObjectAccess(

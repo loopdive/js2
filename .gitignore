@@ -194,8 +194,7 @@ examples/native-messaging/node-fs.wasm
 
 # Claude Code session transcripts (bind-mounted into devcontainer, host-persisted)
 .claude-sessions/
-tests/dogfood/.react-dom-upstream-suite-impl/
-tests/dogfood/.react-dom-upstream-suite-project/
+tests/dogfood/.react-upstream-packages/
 .ir-measurement-download/
 .ir-measurements-known.json
 vitest-blob/
