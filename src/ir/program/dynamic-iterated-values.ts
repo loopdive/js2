@@ -12,7 +12,7 @@ import { getIndex } from "./dynamic-index-operations.js";
 import { readSlot, slotLoop, successor, writeSlot } from "./dynamic-index-loop.js";
 import { closingDefaultIterator, forEachIteratorValue, type ValueStep } from "./dynamic-iterator-protocol.js";
 import {
-  byFamily,
+  byFamilyOf,
   FAMILY_CODES,
   familyTest,
   openRecord,
@@ -108,7 +108,7 @@ export function overIterable(
     // Where every branch throws or aborts, no loop follows.
     const families = [...found];
     const values: ValueLoop = (step) =>
-      families.length === 0 ? [] : byFamily(b, slots, (family) => loop(family, step), families);
+      families.length === 0 ? [] : byFamilyOf(b, slots, families, (family) => loop(family, step));
     if (arrayLike === undefined || !lacks) return [...searched, ...over(values)(result)];
     const object = b.fresh();
     const { instrs, is } = familyTest(b, slots)(FAMILY_CODES.arrayLike);

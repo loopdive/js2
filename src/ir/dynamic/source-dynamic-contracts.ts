@@ -66,6 +66,7 @@ import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js"
 import type { LibraryRole } from "../program/prepared-contracts.js";
 import { copyInBlocks } from "../program/block-copy-loops.js";
 import { guardNumberLoops } from "../program/guarded-number-loops.js";
+import { iterateSingleValues } from "../program/single-value-iterations.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
@@ -1434,7 +1435,7 @@ function legalizeOwnDynamicValues(
   owners: RefusalOwners,
 ): IrFunction {
   return ownedGap(fn, owners, () => {
-    const guarded = guardNumberLoops(copyInBlocks(fn, allocations, program), allocations);
+    const guarded = guardNumberLoops(copyInBlocks(iterateSingleValues(fn, program), allocations, program), allocations);
     return legalizeDynamicValues(guarded, allocations, program, (reason, shared) =>
       owners.abortSite(fn, reason, shared),
     );
