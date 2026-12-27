@@ -34,6 +34,8 @@ monaco.editor.defineTheme("snippet", {
 export interface SnippetEditor {
   value(): string;
   focus(): void;
+  onChange(listener: () => void): void;
+  dispose(): void;
 }
 
 /** Puts an editor with `text` into `host`, in the type of `code`, and as high as its text. */
@@ -72,5 +74,13 @@ export function createSnippetEditor(
   editor.onDidContentSizeChange(fit);
   fit();
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, onRun);
-  return { value: () => editor.getValue(), focus: () => editor.focus() };
+  return {
+    value: () => editor.getValue(),
+    focus: () => editor.focus(),
+    onChange: (listener) => void editor.onDidChangeModelContent(listener),
+    dispose: () => {
+      editor.getModel()?.dispose();
+      editor.dispose();
+    },
+  };
 }
