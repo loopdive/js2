@@ -41,8 +41,8 @@ function asTypedArray(value: unknown, name: string): unknown {
   return Array.isArray(value) ? ((globalThis as Exports)[name]?.from(value) ?? value) : value;
 }
 
-/** Without trailing `undefined`s, which ask for the same as leaving the arguments out. */
-function passedCount(args: readonly unknown[]): number {
+/** Only the typed scalar ABI encodes an optional trailing `undefined` as omission. */
+function scalarCount(args: readonly unknown[]): number {
   let count = args.length;
   while (count > 0 && args[count - 1] === undefined) count--;
   return count;
@@ -105,7 +105,6 @@ class ValueBridge {
   }
 
   private callWithValues(wrapper: Function, hasRest: boolean, args: readonly unknown[]): unknown {
-    const count = passedCount(args);
     const seen = new Map<object, Handle>();
     const params: Handle[] = [];
     const slots = wrapper.length - 1;
@@ -113,7 +112,8 @@ class ValueBridge {
     for (let index = 0; index < slots; index++) {
       params.push(this.toModule(index < restAt ? args[index] : args.slice(index), seen));
     }
-    const handle = this.run(wrapper, count, ...params);
+    // The values in padded slots cannot distinguish a missing argument from an explicit undefined.
+    const handle = this.run(wrapper, args.length, ...params);
     const threw = this.invoke("take_threw") === 1;
     const value = this.toHost(handle, new Map());
     this.checkpoint();
@@ -136,7 +136,7 @@ class ValueBridge {
 
   /** The typed form: only strings need carrying, every other argument crosses as it is. */
   callScalar(wrapper: Function, types: string, args: readonly unknown[]): unknown {
-    const count = passedCount(args);
+    const count = scalarCount(args);
     const params = Array.from(types.slice(0, -1), (type, index) => {
       const omitted = index >= count && type === type.toUpperCase();
       if (type.toLowerCase() !== "s") return omitted ? 0 : args[index];
@@ -179,7 +179,18 @@ class ValueBridge {
     };
     if (Array.isArray(value)) {
       const array = remember(this.invoke("array"));
-      for (let index = 0; index < value.length; index++) this.invoke("push", array, this.toModule(value[index], seen));
+      // Copy own indexed values once, not named properties, descriptors or the source prototype.
+      // An older module only knows how to append values. A new one can skip a whole gap per call.
+      const gap = this.helper("array_gap");
+      const length = value.length;
+      let next = 0;
+      for (let index = 0; index < length; index++) {
+        if (gap && !Object.hasOwn(value, index)) continue;
+        if (next !== index) gap!(array, index);
+        this.invoke("push", array, this.toModule(value[index], seen));
+        next = index + 1;
+      }
+      if (next !== length) gap!(array, length);
       return array;
     }
     if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
@@ -255,8 +266,18 @@ class ValueBridge {
       return value;
     };
     switch (kind) {
-      case K.array:
-        return this.elements(this.invoke("list", handle), seen, remember([]));
+      case K.array: {
+        const array = remember<unknown[]>([]);
+        const at = this.helper("array_at");
+        if (!at) return this.elements(this.invoke("list", handle), seen, array);
+        const length = this.invoke("count", handle);
+        for (let index = 0; index < length; index++) {
+          const child = at(handle, index);
+          if (child !== -1) array[index] = this.toHost(child, seen);
+        }
+        array.length = length;
+        return array;
+      }
       case K.bytes:
         return remember(this.typedArray(handle, seen));
       case K.map: {
