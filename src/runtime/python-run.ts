@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Runs a compiled Python program as its host. A page can load it without the compiler. */
+import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { printedText, reportedText } from "../shared/contracts/native-output.js";
 import type { WebgpuKernelHost } from "../shared/contracts/webgpu-kernels-abi.js";
 import { kernelImports, waitingCall, webgpuKernelHost } from "./webgpu-kernels.js";
@@ -15,13 +16,18 @@ export interface PythonRun {
 /** What a call from the host printed, and the error that ended it. */
 export type PythonOutcome = Omit<PythonRun, "exports">;
 
+const CLOCKS = {
+  [EMBEDDER_CLOCK.name]: Date.now,
+  [EMBEDDER_MONOTONIC_CLOCK.name]: () => performance.now(),
+};
+
 /** With a `device` the program can use kernels for the graphics processor, for whose results it waits. */
 export async function runPython(module: Uint8Array, device?: GPUDevice): Promise<PythonRun> {
   const host: WebgpuKernelHost | undefined =
     device && webgpuKernelHost(device, (): WebAssembly.Memory => instance.exports.memory as WebAssembly.Memory);
   const { instance }: WebAssembly.WebAssemblyInstantiatedSource = await WebAssembly.instantiate(
     module as BufferSource,
-    host ? kernelImports(host) : {},
+    { env: CLOCKS, ...(host && kernelImports(host)) },
   );
   const exports = instance.exports as PythonRun["exports"];
   const start = exports.__module_init!;

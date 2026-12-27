@@ -4,10 +4,12 @@ import type { HostImportInventoryEntry } from "./host-import-policy.js";
 import type { WasmModule, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
 import { domCapabilityImportContracts } from "./dom-capability-contract.js";
+import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "./shared/contracts/webgpu-kernels-abi.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
 import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
 import { DOM_CAPABILITY_HEADERS, type DomCapabilityId } from "./shared/contracts/dom-capability-ops.js";
+import { physicalTypeDefinition } from "./wasm/physical/type-layout.js";
 
 export type CapabilityProviderId = "js-host" | "wasi-preview1" | "node" | "embedder";
 
@@ -206,6 +208,11 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
     ["f64"],
     ["f64"],
   ),
+  [EMBEDDER_WEBGPU_KERNELS.capabilityId]: capability(
+    EMBEDDER_WEBGPU_KERNELS.capabilityId,
+    ["gpu:compute"],
+    [provider(EMBEDDER_WEBGPU_KERNELS.providerId, ["none"], WEBGPU_KERNEL_HOST)],
+  ),
   randomness: capability(
     "randomness",
     ["random:read"],
@@ -244,7 +251,7 @@ function importSignature(
 ): Pick<CapabilityImportRequirement, "params" | "results"> {
   const desc = mod.imports[importIndex]?.desc;
   if (!desc || desc.kind !== "func") return {};
-  const type = mod.types[desc.typeIdx];
+  const type = physicalTypeDefinition(mod.types, desc.typeIdx);
   if (!type || type.kind !== "func") return {};
   return {
     params: Object.freeze(type.params.map(valTypeName)),
