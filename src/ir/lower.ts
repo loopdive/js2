@@ -4,7 +4,6 @@
 export { lowerIrFunctionBody } from "./lower-generic.js";
 export { lowerIrTypeToValType } from "./lowering/value-types.js";
 export { bufferHasBrLabel } from "./core/labels.js";
-export { collectBufferUses } from "./lowering/buffer-walks.js";
 export { wasmValueTypeConverter, projectIrFunctionSignature, lowerIrFunctionToWasm } from "./backend/wasm-lowering.js";
 export { emitConstInstr } from "./backend/wasm-constants.js";
 export type {

@@ -20,6 +20,7 @@ import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
 import { buildLimits } from "../shared/contracts/build-preference.js";
+import type { LibraryModule } from "../shared/contracts/library-link.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
@@ -28,6 +29,7 @@ import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
 import { type CompiledLibrary, emitOnLibrary, putOnLibrary } from "./program-library.js";
+import { emitBesideLibrary } from "./shared-library.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
 
@@ -88,15 +90,15 @@ function optimizeProgram(
 export interface LoweredPreparedProgram {
   readonly module: WasmModule;
   readonly started: boolean;
-  /** Of a program on a library: the whole module, which `module` alone is not. */
-  readonly emitOnLibrary?: () => Uint8Array;
+  /** Of a program on a library: the whole module, which `module` alone is not, or the program and the library beside it. */
+  readonly emitOnLibrary?: () => { readonly binary: Uint8Array; readonly libraryModule?: LibraryModule };
   readonly regExpModule?: Uint8Array;
 }
 
 export function lowerPreparedProgram(
   mod: WasmModule,
   { backend, environment }: CompileTargetProfile,
-  options: PreparedProfileOptions & Pick<CompileOptions, "prefer">,
+  options: PreparedProfileOptions & Pick<CompileOptions, "prefer" | "libraryLink">,
   library?: CompiledLibrary,
   regExpSlots?: readonly number[],
 ): LoweredPreparedProgram {
@@ -128,8 +130,14 @@ export function lowerPreparedProgram(
   if (library) {
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
     if (backend === "linear") return { module: finish(program), started: false };
-    const placed = putOnLibrary(finish(program), library, options.hostServices === true);
-    return { module: placed.module, started: false, emitOnLibrary: () => emitOnLibrary(placed) };
+    const asksHost = options.hostServices === true;
+    if (options.libraryLink === "dynamic") {
+      // The library serves programs that reach other functions, too.
+      const beside = putOnLibrary(finish(program), { ...library, onlyReached: false }, asksHost);
+      return { module: beside.module, started: false, emitOnLibrary: () => emitBesideLibrary(beside) };
+    }
+    const placed = putOnLibrary(finish(program), library, asksHost);
+    return { module: placed.module, started: false, emitOnLibrary: () => ({ binary: emitOnLibrary(placed) }) };
   }
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;

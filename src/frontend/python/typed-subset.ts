@@ -3,11 +3,12 @@
 import { refuse } from "./diagnostics.js";
 import type { ClassDefinition, Expression, FunctionDefinition, Node, Parameter, Statement } from "./syntax.js";
 
-export function requireTypedFunction(definition: FunctionDefinition): void {
+/** `takesObjects`: a parameter without a type takes any object. */
+export function requireTypedFunction(definition: FunctionDefinition, takesObjects: boolean): void {
   refuseDecorators(definition);
   for (const { rest, standard, annotation, name, position } of definition.parameters) {
     if (rest) refuse(`the parameter '${rest}${name}' is not supported`, { position });
-    if (!annotation) refuse(`the parameter '${name}' needs a type`, { position });
+    if (!annotation && !takesObjects) refuse(`the parameter '${name}' needs a type`, { position });
     if (standard && !isConstant(standard))
       refuse("a default has to be a number, a string, a truth value or None", standard);
   }
