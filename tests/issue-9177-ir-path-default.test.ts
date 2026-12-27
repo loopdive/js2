@@ -89,7 +89,7 @@ describe("#9177 the IR path is the default", () => {
       `export { x } from "elsewhere"; export function f(): number { return 1; }`,
       `the module "elsewhere"`,
     ],
-    ["a property of globalThis", "export function f(): number { return globalThis.Deno ? 1 : 2; }", "'Deno'"],
+    ["a property of globalThis", "export function f(): number { return globalThis.Deno.pid; }", "'Deno'"],
     [
       "a use its `typeof` does not guard",
       "const has = typeof Deno; export function f(): string { Deno(1); return has; }",

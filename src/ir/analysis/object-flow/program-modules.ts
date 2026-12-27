@@ -4,7 +4,8 @@
 // and an imported name means a declaration in another of them.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
-import { isImportCall } from "../../modules/dynamic-imports.js";
+import { isImportCall, namedModules } from "../../modules/dynamic-imports.js";
+import { type ImportCall, importPhase } from "../../../shared/import-calls.js";
 import { type ImportBinding, isResolvedBinding, type ModuleExports } from "../../modules/module-export-resolution.js";
 import { aliasedSymbol } from "../../../shared/aliased-symbol.js";
 import { moduleRequests, namesValue } from "../../../shared/module-requests.js";
@@ -24,6 +25,8 @@ export interface ProgramModules {
   readonly sloppy?: ReadonlySet<ts.SourceFile>;
   /** Whether that is so of a variable of the module. */
   handsOutVariable(source: ts.SourceFile): boolean;
+  /** (#10036) Whether the `import()` names a module that the program does not hold, so that its promise is rejected. */
+  loadsNothing(call: ImportCall): boolean;
 }
 
 /** Whether statements of the file import others. */
@@ -33,12 +36,16 @@ const importsFiles = ({ statements }: ts.SourceFile): boolean =>
   );
 
 /** `source` counts as the whole program. One that imports others may be in a cycle with them. */
-export const onlyModule = (source: ts.SourceFile): ProgramModules => ({
+export const onlyModule = (
+  source: ts.SourceFile,
+  loadsNothing: ProgramModules["loadsNothing"] = () => false,
+): ProgramModules => ({
   sources: new Set([source]),
   isEntryLast: !importsFiles(source),
   bindingOf: () => undefined,
   isHandedOut: () => false,
   handsOutVariable: () => false,
+  loadsNothing,
 });
 
 export interface ProgramOrder {
@@ -112,6 +119,7 @@ export function auditedModules(
     isUnordered: true,
     sloppy,
     ...links,
+    loadsNothing: () => false,
   };
 }
 
@@ -121,8 +129,21 @@ export function programModules(
   checker: ts.TypeChecker,
   exports: ModuleExports,
 ): ProgramModules | undefined {
-  if (sources.some(holdsImportCall)) return undefined;
-  if (sources.length === 1 && !importsFiles(entry)) return onlyModule(entry);
+  const loadsNothing = (call: ImportCall): boolean => {
+    const [specifier] = call.arguments;
+    return (
+      importPhase(call) === "evaluation" &&
+      specifier !== undefined &&
+      api.isStringLiteralLike(specifier) &&
+      // A library that comes with the compiler is none of the `sources`.
+      exports.moduleOf(specifier) === undefined &&
+      namedModules(checker, call.getSourceFile(), [call], sources, exports.moduleOf).size === 0
+    );
+  };
+  const loadsModule = (node: ts.Node): boolean =>
+    (isImportCall(node) && !loadsNothing(node)) || api.forEachChild(node, loadsModule) === true;
+  if (sources.some(loadsModule)) return undefined;
+  if (sources.length === 1 && !importsFiles(entry)) return onlyModule(entry, loadsNothing);
   const isInOrder = (source: ts.SourceFile): boolean =>
     api.isExternalModule(source) && !exports.mayRunBeforeItsImports(source);
   if (isScript || !sources.every(isInOrder)) return undefined;
@@ -158,11 +179,9 @@ export function programModules(
     // (#9902) A program can get the namespace of its own entry.
     isEntryLast: !spread.has(entry),
     ...links,
+    loadsNothing,
   };
 }
 
 const isVariable = (declaration: ts.Declaration): boolean =>
   api.isVariableDeclaration(declaration) || api.isBindingElement(declaration);
-
-const holdsImportCall = (node: ts.Node): boolean =>
-  isImportCall(node) || api.forEachChild(node, holdsImportCall) === true;

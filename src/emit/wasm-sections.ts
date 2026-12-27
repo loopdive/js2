@@ -72,6 +72,20 @@ export function withCustomSection(module: Uint8Array, name: string, payload: Uin
   return enc.finish();
 }
 
+/** What the custom section "name" holds for functions, in the order of their indices. */
+export function writeFunctionNames(
+  section: WasmEncoder,
+  names: readonly { readonly index: number; readonly name: string }[],
+): void {
+  const FUNCTIONS = 1;
+  section.section(FUNCTIONS, (part) =>
+    part.vector([...names], ({ index, name }) => {
+      part.u32(index);
+      part.name(name);
+    }),
+  );
+}
+
 /** `module` with `payload` in the place of what `section` holds. Behind the code, so that no address in a source map moves. */
 export function withReplacedSection(
   module: Uint8Array,

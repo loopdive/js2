@@ -112,10 +112,22 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
   if (options.besideLinear && target !== "standalone" && target !== "wasi")
     reasons.push(`'besideLinear' with target "${target}"`);
   if (options.besideNative && target !== "wasi") reasons.push(`'besideNative' with target "${target}"`);
+  if (options.optimizer) reasons.push(...optimizerLacks(options, target));
   if (options.webgpu && !isWasiCommand(options) && !isPythonFile(entry)) {
     reasons.push("'webgpu' for anything but a WASI command or a Python program");
   }
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
+}
+
+/** Whoever asks for LLVM gets it for the whole program or is told why not, never a program without it. */
+function optimizerLacks(options: CompileOptions, target: string): string[] {
+  const { optimizer, sourceMap } = options;
+  return [
+    ...(optimizer === "llvm" ? [] : [`the optimizer '${optimizer}', only 'llvm'`]),
+    ...(target === "linear" ? [] : [`'optimizer' with target "${target}", only with target "linear"`]),
+    ...(requestedOptimization(options) ? [] : ["'optimizer' in a build without optimizers"]),
+    ...(sourceMap ? ["'optimizer' with a source map"] : []),
+  ];
 }
 
 /**
