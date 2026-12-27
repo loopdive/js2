@@ -775,6 +775,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.join-leave": declaration("js.object.join-leave", [], []),
   // (#10062) Whether iterating the value is a walk over the indices of an array. No says nothing.
   "js.object.iterates-by-indices": declaration("js.object.iterates-by-indices", [EXTERNAL], [BOOLEAN]),
+  // (#10084) Whether a new array is iterated by the realm's own functions. No says nothing.
+  "js.object.keeps-array-iterator": declaration("js.object.keeps-array-iterator", [], [BOOLEAN]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });

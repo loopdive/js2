@@ -6,6 +6,7 @@
  */
 import { SHAPES } from "../kernels.js";
 import { SHADERS } from "./shaders.js";
+import { TRAINING_REQUESTS } from "./training.js";
 
 export const WEBGPU_KERNELS = String.raw`
 #include <string.h>
@@ -157,4 +158,4 @@ void webgpu_attention(float *to, const float *queries, const float *keys, const 
   products(to, weights, values, NULL, batch, rows, columns, width, step, columns * width, 1, width, 1);
   webgpu_reset(start);
 }
-`;
+${TRAINING_REQUESTS}`;
