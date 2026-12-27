@@ -79,9 +79,12 @@ function withEngineFlags(flags: string, build: (flagBits: number) => StaticRegEx
   }
 }
 
-/** Whether the engine compiles the pair, silently: a `false` leaves no diagnostic behind. */
+/**
+ * Whether the engine compiles the pair, silently: a `false` leaves no diagnostic behind. (#10082) Not a pair that
+ * throws a SyntaxError when it evaluates, some of which the engine takes (`x{1}{1,}`).
+ */
 export function staticRegExpPairEngineCompiles(pattern: string, flags: string): boolean {
-  return builds(compileStaticRegExpPair, pattern, flags);
+  return staticRegExpPairSyntaxError(pattern, flags) === null && builds(compileStaticRegExpPair, pattern, flags);
 }
 
 /** Whether `build` yields a program; any error, the engine's or a foreign one, counts as no. */

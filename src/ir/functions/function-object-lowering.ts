@@ -13,6 +13,7 @@ import {
   NATIVE_REALM_CATALOG,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
+import { borrowedMethodCandidate } from "../analysis/borrowed-methods.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
 import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
@@ -783,7 +784,13 @@ export function lowerDynamicMemberCall(
   const receiver = evaluateReceiver();
   const callee = dynamicMemberRead(access, receiver, cx);
   const ordinary = (method: IrValueId) =>
-    nativeClosureCall(method, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
+    nativeClosureCall(
+      method,
+      receiver,
+      expr.arguments,
+      cx,
+      prototypeMethodCandidate(access) ?? borrowedMethodCandidate(access),
+    );
   if (ts.isPropertyAccessExpression(access) && access.name.text === "replace") {
     const fast = lowerRegExpLiteralReplaceNoMatch(cx.builder, expr.arguments, receiver, callee, () => ordinary(callee));
     if (fast !== undefined) return fast;
@@ -896,7 +903,7 @@ export function lowerBindingCall(
   refuseCallShape(expr, false, "call-resolution-unsupported", "optional/spread dynamic value call is unsupported", cx);
   const receiver = cx.builder.emitDynUndefined();
   return createsFunctionObjects(cx)
-    ? nativeClosureCall(callee, receiver, expr.arguments, cx)
+    ? nativeClosureCall(callee, receiver, expr.arguments, cx, borrowedMethodCandidate(expr.expression))
     : applyDynamicCallee(callee, receiver, expr.arguments, scriptVarCalleeNotCallableMessages(scriptVar), cx);
 }
 

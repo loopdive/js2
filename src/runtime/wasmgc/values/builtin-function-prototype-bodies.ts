@@ -349,8 +349,8 @@ export function buildBuiltinFunctionGet(
   result: "status-value" | "value" = "status-value",
 ): BuiltinFunctionDefinition & { readonly ordinaryHits: number } {
   const [entry, getter, status] = [3, 4, 5];
-  const foundStatus = (): NeutralInstr[] => (result === "value" ? [] : [n(1)]);
-  const fast = buildHintedDataGet(d, entry, status + 1, foundStatus);
+  const emitStatus = (code = 1): NeutralInstr[] => (result === "value" ? [] : [n(code)]);
+  const fast = buildHintedDataGet(d, entry, status + 1, emitStatus);
   return {
     ordinaryHits: fast.body.length,
     locals: [
@@ -378,7 +378,7 @@ export function buildBuiltinFunctionGet(
           { op: "return" },
         ],
       },
-      ...buildBuiltinFunctionEntryGet(d, entry, 2, getter, foundStatus),
+      ...buildBuiltinFunctionEntryGet(d, entry, 2, getter, emitStatus),
     ],
   };
 }
