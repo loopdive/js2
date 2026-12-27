@@ -78,26 +78,18 @@ describe("resolved middle-end controls and historical compatibility", () => {
     "preserves fold/GVN/dead/CFG order and identity termination (force ten rounds=%s)",
     (changing) => {
       const events: string[] = [];
-      vi.spyOn(fold, "constantFold").mockImplementation((fn) => {
-        events.push("fold");
-        return changing ? { ...fn } : fn;
-      });
-      vi.spyOn(core, "gvnCore").mockImplementation((fn) => {
-        events.push("gvn");
-        return fn;
-      });
-      vi.spyOn(dead, "deadCode").mockImplementation((fn) => {
-        events.push("dead");
-        return fn;
-      });
-      vi.spyOn(cfg, "simplifyCFG").mockImplementation((fn) => {
-        events.push("cfg");
-        return fn;
-      });
+      const step = (name: string, changed: boolean) => () => {
+        events.push(name);
+        return changed;
+      };
+      vi.spyOn(fold, "foldConstants").mockImplementation(step("fold", changing));
+      vi.spyOn(core, "reuseValues").mockImplementation(step("gvn", false));
+      vi.spyOn(dead, "dropDeadCode").mockImplementation(step("dead", false));
+      vi.spyOn(cfg, "joinBlocks").mockImplementation(step("cfg", false));
       const fn = identityFunction();
-      const result = cleanedUp(fn, "on", core.createGvnCounters());
+      // The steps only say that they changed something, so the function comes back as it is.
+      expect(cleanedUp(fn, "on", core.createGvnCounters())).toBe(fn);
       expect(events).toEqual(Array.from({ length: changing ? 10 : 1 }, () => ["fold", "gvn", "dead", "cfg"]).flat());
-      expect(result === fn).toBe(!changing);
     },
   );
 
@@ -256,7 +248,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
       mono: mono.monomorphize,
       tagged: tagged.runTaggedUnions,
       batch: batch.batchStringConcat,
-      gvn: core.gvnCore,
+      gvn: core.reuseValues,
     };
     vi.spyOn(inline, "inlineSmall").mockImplementation((...args) => {
       events.push("inline");
@@ -275,7 +267,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
       return { ...implementations.batch(...args) };
     });
     const counter = core.createGvnCounters();
-    vi.spyOn(core, "gvnCore").mockImplementation((...args) => {
+    vi.spyOn(core, "reuseValues").mockImplementation((...args) => {
       events.push("gvn");
       expect(args[2]).toBe(counter);
       return implementations.gvn(...args);

@@ -903,6 +903,7 @@ export function programObjects(
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
   iteratorKey = (iterates && reserveTrappedIteration(realmFamilies, computedRead, methods)) || iteratorKey;
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
+    argumentsObjects,
     held: iterableCollections.size > 0,
     iterated: iterates || namesIteratingStatic(memberNames),
     yieldsEntries: iterableCollections.has("Map") || memberNames.has("entries"),
@@ -1317,20 +1318,22 @@ function reserveTrappedIteration(
  * The iterators the program may create. (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an
  * array iterator; (#8119) so does its @@iterator, which is their `values` read as a value: `namesKind`. (#8126) A Map or
  * a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values` read as a value), and
- * by an iteration that may reach a Map or a Set (Array.from included).
+ * by an iteration that may reach a Map or a Set (Array.from included). (#9838) An arguments object iterates by the
+ * `values` of an array (§10.4.4.6), also in a program without arrays.
  */
 function reserveIterators(
   realmFamilies: Set<RealmFamily>,
   methodValues: Set<string>,
   iteratorKey: boolean,
   namesKind: boolean,
-  /** `yieldsEntries`: the default iterator of a Map is its `entries`. */
-  collections: { readonly held: boolean; readonly iterated: boolean; readonly yieldsEntries: boolean },
+  /** `held`: a Map or a Set; `yieldsEntries`: the default iterator of a Map is its `entries`. */
+  iteration: Readonly<Record<"argumentsObjects" | "held" | "iterated" | "yieldsEntries", boolean>>,
 ): void {
-  if (collections.held && (namesKind || collections.iterated)) {
+  if (iteration.argumentsObjects && (iteratorKey || iteration.iterated)) realmFamilies.add("array");
+  if (iteration.held && (namesKind || iteration.iterated)) {
     realmFamilies.add("collectionIterator");
     // An entry is an Array, which the program may iterate in its turn.
-    if (collections.yieldsEntries) realmFamilies.add("array");
+    if (iteration.yieldsEntries) realmFamilies.add("array");
     if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
   if (namesKind && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {

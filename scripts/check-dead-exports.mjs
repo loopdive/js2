@@ -33,6 +33,10 @@ const ROOT_FOLDERS = /^src\/(?:interp|stdlib|experimental|link|test262)\//;
 const TEST_SEAMS = [
   ["src/ir/prepared-program/program-observation.ts", "subscribePreparedIrProgram"],
   ["src/emit/hot-calls.ts", "hottestOutlinedCalls"],
+  // One pass over one function; the compiler runs them together, in the packed form.
+  ["src/ir/passes/constant-fold.ts", "constantFold"],
+  ["src/ir/passes/gvn-core.ts", "gvnCore"],
+  ["src/ir/passes/simplify-cfg.ts", "simplifyCFG"],
 ];
 const USER_FOLDERS = ["scripts", "benchmarks", "examples", "website", "packages", "bench"];
 const CODE = /\.(?:m?ts|mjs|js)$/;

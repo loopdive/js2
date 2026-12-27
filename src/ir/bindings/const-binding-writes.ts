@@ -20,6 +20,10 @@ import { isConstantDeclarationList, isVarDeclarationList } from "../../shared/va
 import { collectPatternBindingNames, functionBodyBinds, importedNames } from "../analysis/ast-scope.js";
 import { isFunctionScopeBoundary, opensVarScope } from "../../shared/var-scopes.js";
 
+/** Whether `id` is a write that stores nothing: one to an immutable binding, which throws or does nothing. */
+export const writesImmutableBinding = (id: ts.Identifier): boolean =>
+  isLexicalBindingWrite(id) && immutableBindingOf(id) !== undefined;
+
 /** (#8466) Whether `id` is a write that stores: one to an immutable binding throws, or does nothing. */
 export function storesBinding(id: ts.Identifier): boolean {
   return isLexicalBindingWrite(id) && immutableBindingOf(id) === undefined;

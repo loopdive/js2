@@ -13,7 +13,7 @@
  *   - a constant expression inside a `while` body is folded;
  *   - DCE removes a value defined and used only inside a loop body;
  * plus the reference-equality "no change" contract both passes must keep for the
- * `runHygienePasses` fixpoint, and scope isolation (a buffer-interior const must
+ * `cleanUp` fixpoint, and scope isolation (a buffer-interior const must
  * not leak to siblings after the buffer).
  */
 import { describe, expect, it } from "vitest";
