@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #4770 — a class constructor's own `name` descriptor through dynamic MOPs.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -23,7 +24,12 @@ async function runStandalone(): Promise<number> {
           return Object.prototype.propertyIsEnumerable.call(obj, property);
         }
         function write(obj: any, property: string, value: any): void {
-          obj[property] = value;
+          try {
+            obj[property] = value;
+            throw new Error("a module is strict: the write must throw");
+          } catch (error) {
+            if (!(error instanceof TypeError)) throw error;
+          }
         }
         function remove(obj: any, property: string): boolean {
           return delete obj[property];
@@ -57,8 +63,8 @@ async function runStandalone(): Promise<number> {
   );
   expect(result.success, result.errors?.map((error) => error.message).join("\n") ?? "compile failed").toBe(true);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 describe("#4770 standalone class name descriptor", () => {

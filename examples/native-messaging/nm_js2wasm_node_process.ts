@@ -1,23 +1,18 @@
 // Native Messaging host, compiled to standalone WASI by js2wasm — the
 // **`node:process` async-stream** variant.
 //
-//   npx js2wasm examples/native-messaging/nm_js2wasm_node_process.ts --no-ir --target wasi -o out
+//   npx js2wasm examples/native-messaging/nm_js2wasm_node_process.ts --target wasi -o out
 //
 // This is the faithful Node `process.stdin` / `process.stdout` expression of the
 // host. Where the sibling `nm_js2wasm_node_fs.ts` uses the SYNCHRONOUS `node:fs`
-// `readSync`/`writeSync(fd, …)` primitives, and `nm_js2wasm_wasi_p1.ts` speaks RAW
-// `wasi_snapshot_preview1` syscalls over linear memory, THIS variant uses the
-// real Node **streaming** stdio surface:
+// `readSync`/`writeSync(fd, …)` primitives, THIS variant uses the real Node
+// **streaming** stdio surface:
 //
 //   - `process.stdin`  is an async **Readable** stream (#2632): you subscribe to
 //     `'data'` chunks and an `'end'` event — there is NO synchronous, blocking
-//     `read` that fills a caller buffer. js2wasm injects a faithful Readable
-//     source-prelude (`src/process-stdin-prelude.ts`) so the public Node API
-//     compiles under `--target wasi`; each `'data'` chunk is delivered as a
-//     **string** whose char codes are the raw incoming bytes (one char per byte,
-//     built via `String.fromCharCode`). The fd0 reactor reads at most ONE 64 KiB
-//     page per tick (`RL_STDIN_BUF_CAP` in `src/codegen/async-scheduler.ts`), so
-//     each `'data'` chunk is itself bounded (~64 KiB) regardless of frame size.
+//     `read` that fills a caller buffer. Each `'data'` chunk is
+//     bounded regardless of the frame's size, and is delivered as a **string**
+//     whose char codes are the raw incoming bytes (one char per byte).
 //   - `process.stdout.write(bytes)` writes to fd 1 (#1651). We hand it a
 //     **`Uint8Array`** so the framed response goes out as RAW bytes — a string
 //     argument would be UTF-8 re-encoded, which would corrupt the binary 4-byte
@@ -31,9 +26,9 @@
 // scale ~8x the frame size (≈530 MB at 64 MiB, ≈2 GB at 256 MiB) — exactly the
 // loopdive/js2wasm#389 reporter's "node_process climbed to ~98% memory on a 64 MiB
 // frame". #2814 re-chunked only the WRITE side; the read side still held the full
-// frame. The sibling SYNCHRONOUS hosts (`nm_js2wasm_node_fs`, `nm_js2wasm_deno` via
-// the shared `nm_js2wasm_sync_framing` core, and `nm_js2wasm_wasi_p1`) stay flat
-// (tens of MB) because their `readSync` seam lets them pull the body in a fixed
+// frame. The sibling SYNCHRONOUS host (`nm_js2wasm_node_fs`, via the shared
+// `nm_js2wasm_sync_framing` core) stays flat (tens of MB) because its
+// `readSync` seam lets it pull the body in a fixed
 // window and re-chunk on the fly, never holding the whole frame.
 //
 // This variant now does the SAME, push-driven against the async `'data'` reactor:
@@ -42,7 +37,7 @@
 // buffers are (a) a single reused `FRAME_CAP` re-chunk window, (b) the per-output
 // frame buffer (<= FRAME_CAP), and (c) for a body that already fits the cap, one
 // verbatim frame buffer (<= FRAME_CAP). Peak resident is therefore ~a couple of
-// MiB — flat across 64/128/256 MiB, matching the other three hosts. This mirrors
+// MiB — flat across 64/128/256 MiB, matching the other host. This mirrors
 // the streaming/re-chunk logic of the shared `nm_js2wasm_sync_framing` core
 // (`runRechunk`), turned inside-out: instead of PULLING exact-size reads, the
 // reactor PUSHES <=64 KiB chunks and the state machine advances across them.

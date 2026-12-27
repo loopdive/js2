@@ -27,7 +27,6 @@
 // `JS2WASM_EVAL_ENGINE=interpreter` with the REFUSAL provider).
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
 
 /**
  * Compile `pre` at MODULE scope plus `return <expr>` as the `test()` export and
@@ -66,11 +65,7 @@ async function runLinkedModule(pre: string, expr: string): Promise<number> {
     deferTopLevelInit: true,
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const instance = await instantiateTest262Module(
-    result.binary,
-    {},
-    { target: "standalone", providerLabel: "issue-4637" },
-  );
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   const exports = instance.exports as Record<string, () => number>;
   if (typeof exports.__module_init === "function") exports.__module_init();
   return exports.test!();

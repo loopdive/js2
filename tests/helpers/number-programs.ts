@@ -6,6 +6,8 @@ import { laneOptions } from "./backend-parity.js";
 import type { Backend } from "./neutral-programs.js";
 import { yieldToRpc } from "./prepared-compile-after-rpc.js";
 
+export type { Backend };
+
 /** Compiles `source` on the Prepared path and runs it, as test262 does where its exceptions have a kind. */
 export async function buildNumberProgram(source: string, backend: Backend, exceptionKindExport = false) {
   await yieldToRpc();

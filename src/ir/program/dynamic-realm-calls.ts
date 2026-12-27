@@ -579,9 +579,6 @@ function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message
   ];
 }
 
-/** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
-export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
-  realmErrorOf(b, REALM_TYPE_ERROR, text);
 /** (#8853) That TypeError into `error`, not thrown. */
 export const typeErrorValue = (b: RealmErrorBuilders, text: IrValueId, error: IrValueId): IrInstr[] =>
   realmErrorValue(b, REALM_TYPE_ERROR, text, error);

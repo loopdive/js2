@@ -110,7 +110,7 @@ async function preparedVerdict(body: string): Promise<string> {
   const { instance } = instantiatePreparedArtifact(result);
   (instance.exports.__module_init as () => void)();
   const printed: string[] = [];
-  drainAndCaptureNativeStdout(instance.exports, [], (line: string) => printed.push(line));
+  drainAndCaptureNativeStdout(instance.exports, (line: string) => printed.push(line));
   const failed = printed.find((line) => line.startsWith("fail ") || line.startsWith("Test262:AsyncTestFailure"));
   if (failed !== undefined) return failed;
   return meta.flags?.includes("async") && !printed.includes("Test262:AsyncTestComplete") ? "fail: no $DONE" : "pass";

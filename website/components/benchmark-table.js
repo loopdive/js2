@@ -3,8 +3,11 @@
 // The one form of every section on the benchmark page: a program per row, cold left of warm, the trend beside them. A
 // program with a source or a trend opens to show both. `cold`, `warm`, `prepared` and `size` say in a few words what
 // their column measures, `baseline` names the white line, `no-builds` leaves out the column with the js2 build.
+// <benchmark-targets> chooses which targets it shows.
 import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
-import { loadSection, medianLanes } from "./benchmark-programs.js";
+import { groupsFor, loadSection, medianLanes } from "./benchmark-programs.js";
+import { notMeasured } from "./benchmark-speed-data.js";
+import { whenTargetChosen } from "./benchmark-targets.js";
 import { date, sparkline, trendChart } from "./benchmark-trend.js";
 
 const hasTrend = ({ trend }) => trend?.length > 1;
@@ -124,34 +127,44 @@ const OVERVIEW = {
 const OTHER_RUNTIMES = ["Interpreter", "Engine"];
 
 /** The median program of every section. */
-async function overview() {
+async function overview(target) {
   const programs = await Promise.all(
     Object.entries(OVERVIEW).map(async ([section, name]) => {
-      const lanes = (await medianLanes(section)).filter(({ build }) => !OTHER_RUNTIMES.includes(build));
-      if (lanes.length === 0) lanes.push({ build: "", warm: null, problem: "Not measured yet" });
-      return { name, note: lanes[0].program, href: `#${section}`, lanes };
+      const lanes = (await medianLanes(section, target)).filter(({ build }) => !OTHER_RUNTIMES.includes(build));
+      if (lanes.length === 0) lanes.push({ build: "", warm: null, problem: notMeasured(target) });
+      return { name, note: lanes[0].program ?? "", href: `#${section}`, lanes };
     }),
   );
   return [{ programs }];
 }
 
 class BenchmarkTable extends HTMLElement {
-  async connectedCallback() {
+  connectedCallback() {
     if (this.shadowRoot) return;
     const root = this.attachShadow({ mode: "open" });
     const layout = element("link");
     layout.rel = "stylesheet";
     layout.href = new URL("./benchmark-table.css", import.meta.url).href;
-    root.append(element("style", "", BAR_STYLE), layout);
-    root.append(...(await this._content()));
+    const content = element("div");
+    root.append(element("style", "", BAR_STYLE), layout, content);
+    let latest;
+    whenTargetChosen(async (target) => {
+      latest = target;
+      const parts = await this._content(target);
+      // Another choice may have been made while the results loaded.
+      if (latest === target) content.replaceChildren(...parts);
+    });
   }
 
-  async _content() {
+  async _content(target) {
     const section = this.getAttribute("section");
     try {
-      const groups = await (section === "overview" ? overview() : loadSection(section));
-      if (!groups) return [element("p", "message", "Not measured yet.")];
-      return groups.map((group) => this._table(group));
+      if (section === "overview") return (await overview(target)).map((group) => this._table(group));
+      const groups = await loadSection(section);
+      if (!groups) return [element("p", "message", `${notMeasured(null)}.`)];
+      const shown = groupsFor(target, groups);
+      if (shown.length === 0) return [element("p", "message", `${notMeasured(target)}.`)];
+      return shown.map((group) => this._table(group));
     } catch (error) {
       return [element("p", "message", `The results failed to load: ${error.message}`)];
     }

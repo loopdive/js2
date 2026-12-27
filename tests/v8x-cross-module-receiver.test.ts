@@ -45,13 +45,7 @@ describe("v8x cross-module dynamic receiver", () => {
         `,
       },
       "entry.ts",
-      {
-        target: "standalone",
-        platform: "deno",
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        hostBridge: "always",
-      },
+      { target: "standalone", platform: "deno", allowJs: true, skipSemanticDiagnostics: true },
       undefined,
       { "entry.ts": { "./target.ts": "target.ts" } },
     );
@@ -89,13 +83,7 @@ describe("v8x cross-module dynamic receiver", () => {
         `,
       },
       "entry.ts",
-      {
-        target: "standalone",
-        platform: "deno",
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        hostBridge: "always",
-      },
+      { target: "standalone", platform: "deno", allowJs: true, skipSemanticDiagnostics: true },
       undefined,
       { "entry.ts": { "./target.ts": "target.ts" } },
     );
