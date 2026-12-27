@@ -22,6 +22,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runWasi(src: string): Promise<number> {
   const r = await compile(src, { target: "wasi" });
@@ -29,7 +30,7 @@ async function runWasi(src: string): Promise<number> {
   // Standalone: no JS host imports needed for Error instanceof / throw-catch.
   const envImports = r.imports.filter((i) => i.module === "env").map((i) => i.name);
   expect(envImports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports.test as () => number)();
 }
 

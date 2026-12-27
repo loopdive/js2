@@ -2,7 +2,8 @@
 //
 // (#9139) A comparison that several branches ask stands in front of each of them.
 import { describe, expect, it } from "vitest";
-import { asLabelId, asValueId, irVal, verifyIrFunction, type IrFunction, type IrInstr } from "../src/ir/index.js";
+import { asLabelId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { repeatComparisons } from "../src/ir/passes/repeat-comparisons.js";
 import { itAnswersLikeJavaScript } from "./helpers/program-answers.js";
 import { f64, identityFunction } from "./helpers/typed-middleend-fixtures.js";

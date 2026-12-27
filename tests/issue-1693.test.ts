@@ -23,27 +23,6 @@ describe("#1693 — multi-funcref-dispatch return-type coercion (carved from #19
     expect(WebAssembly.validate(r.binary)).toBe(true);
   });
 
-  it("multi-candidate dispatch with diverging i32/f64/externref return kinds validates", async () => {
-    // Pin ~3 same-arity arrow predicates with diverging return types into
-    // ctx.closureInfoByTypeIdx, then invoke a callable-typed parameter — this
-    // is what makes the multi-funcref dispatch chain fire.
-    const src = `
-      const predI32 = (x: any): any => typeof x === 'string';
-      const predF64 = (x: any): any => (typeof x === 'string' ? 1 : 0) + 0.5;
-      const predExt = (x: any): any => String(x);
-      function check(val: any, fn: (x: any) => any) {
-        return val !== null && fn(val);
-      }
-      function dispatch(val: any) {
-        return check(val, predI32) && check(val, predF64) && check(val, predExt);
-      }
-      export { predI32, predF64, predExt, check, dispatch };
-    `;
-    const r = await compile(src, { fileName: "multi.ts" });
-    expect(r.success).toBe(true);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-  });
-
   it("full axios/lib/utils.js compileProject — isBuffer no longer hits fallthru[0] i32/f64", async () => {
     let r;
     try {

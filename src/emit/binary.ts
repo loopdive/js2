@@ -1,14 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type {
-  GlobalDef,
-  Import,
-  Instr,
-  SourcePos,
-  TypeDef,
-  WasmExport,
-  WasmFunction,
-  WasmModule,
-} from "../ir/types.js";
+import type { GlobalDef, Import, Instr, SourcePos, WasmExport, WasmFunction, WasmModule } from "../ir/types.js";
 import type { MemoryDef } from "../wasm/model/module-records.js";
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
 import { type BranchHint, writeBranchHintSection } from "./branch-hint-section.js";
@@ -67,31 +58,12 @@ export interface RelocatableEmitResult {
 /** How function bodies are encoded: plain (DAG-cached), recorded (source-map offsets), or recorded and relocatable. */
 type BodyEncoding = "plain" | "recorded" | "relocatable";
 
-/** Return flattened inclusive group ranges; ordinary flat inputs retain historical grouping. */
-export function computeRecGroups(
-  types: TypeDef[],
-  forcedGroups: ReadonlyArray<readonly [number, number]> = [],
-): Array<[number, number]> {
-  return planPhysicalTypeSection(indexPhysicalTypes(types), forcedGroups).groups.map(({ start, end }) => [start, end]);
-}
-
 /** How many entries of a module another one carries already (#8635). */
 export type ModuleStart = Readonly<Record<"types" | "functions" | "tags" | "globals" | "declaredFuncRefs", number>>;
 
 /** Emit a complete Wasm binary from an IR module, or what comes after its `start` (for `appendModule`). */
 export function emitBinary(mod: WasmModule, start?: ModuleStart): Uint8Array {
   return emitBinaryInternal(mod, "plain", start).binary;
-}
-
-/**
- * Emit the same module bytes as `emitBinary`, except that every function,
- * global, tag and concrete type immediate in a body is a 5-byte padded LEB
- * that a linker can patch in place, and report those immediates. The
- * relocatable object writer (`emitObject`) adds its linking metadata to this.
- */
-export function emitRelocatableBinary(mod: WasmModule): RelocatableEmitResult {
-  const { binary, relocations, codeSectionIndex, layout } = emitBinaryInternal(mod, "relocatable");
-  return { binary, relocations, codeSectionIndex, layout };
 }
 
 /**

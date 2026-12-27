@@ -4,7 +4,6 @@
 // edit of src/ir/program/data.ts); what remains checks the forwarded objects and their behaviour.
 import { describe, expect, it } from "vitest";
 import * as oldProgram from "../src/ir/prepared-program/program.js";
-import * as oldInput from "../src/ir/program-input.js";
 import * as data from "../src/ir/program/data.js";
 import * as errors from "../src/ir/program/errors.js";
 import * as admission from "../src/ir/program/input.js";
@@ -24,21 +23,6 @@ const dataFunctions = [
 describe("#3518 program ownership implementation seam", () => {
   it.each(dataFunctions)("forwards the exact historical %s function object", (name) => {
     expect(oldProgram[name]).toBe(data[name]);
-  });
-
-  it("forwards both admission functions and the same invariant constructor", () => {
-    expect(oldInput.admitTypedIrProgramInput).toBe(admission.admitTypedIrProgramInput);
-    expect(oldInput.ownTypedIrProgramOptions).toBe(admission.ownTypedIrProgramOptions);
-    expect(oldProgram.PreparedIrProgramInvariantError).toBe(errors.PreparedIrProgramInvariantError);
-    const error = new errors.PreparedIrProgramInvariantError("invalid-prepared-data", "owned evidence");
-    expect(error).toBeInstanceOf(oldProgram.PreparedIrProgramInvariantError);
-    expect(error).toBeInstanceOf(Error);
-    expect([error.name, error.code, error.message]).toEqual([
-      "PreparedIrProgramInvariantError",
-      "invalid-prepared-data",
-      "owned evidence",
-    ]);
-    expect(Object.hasOwn(oldProgram, "invalidPreparedData")).toBe(false);
   });
 
   it("preserves FrozenMap construction, private state, getters, all iteration surfaces and callback receiver", () => {

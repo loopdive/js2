@@ -10,7 +10,9 @@ export const REGRESSION_ANNOTATION_TITLE = "test262 regressions (#7551)";
 // writes it, auto-park reads it).
 export const BLAME_ANNOTATION_TITLE = "test262 regressions by queue entry (#8967)";
 
-/** One GitHub error annotation; `text` may span lines. */
-export function errorAnnotation(title, text) {
-  return `::error title=${title}::${text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`;
+/** One GitHub annotation, an `error`, `warning` or `notice`; `text` may span lines. */
+export function annotation(level, title, text) {
+  return `::${level} title=${title}::${text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`;
 }
+
+export const errorAnnotation = (title, text) => annotation("error", title, text);

@@ -2,7 +2,7 @@
 
 import { expect, it, vi } from "vitest";
 import * as binary from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { freshRealmOut, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";

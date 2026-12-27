@@ -2,7 +2,8 @@
 /**
  * (#9491) Compile a Python file and run it: `pnpm run python <file.py> [--backend linear] [--out <file.wasm>]`.
  * With `--evaluate` it needs no types and can import `torch`, files beside it (#9550) and the Python packages that
- * `--packages <folder>` holds, such as `.venv/lib/python3.13/site-packages` (#10094).
+ * `--packages <folder>` holds, such as `.venv/lib/python3.13/site-packages` (#10094). `--host-kernels` leaves the heavy
+ * calculations to a host such as `examples/python-wasmtime-host/` (#9920): it writes the program and does not run it.
  * A program that js2 cannot compile runs in CPython's interpreter, and the command says so. `--no-interpreter` refuses it
  * instead. `--store <folder>` keeps the loaded packages for the next time (#10103).
  */
@@ -26,18 +27,22 @@ const { values, positionals } = parseArgs({
   options: {
     backend: { type: "string", default: "wasmgc" },
     evaluate: { type: "boolean" },
+    "host-kernels": { type: "boolean" },
     "no-interpreter": { type: "boolean" },
     out: { type: "string" },
     packages: { type: "string", multiple: true, default: [] },
     store: { type: "string" },
   },
 });
-const { backend, evaluate, out, packages, store, "no-interpreter": withoutInterpreter } = values;
+const { backend, evaluate, out, packages, store } = values;
+const { "host-kernels": hostKernels, "no-interpreter": withoutInterpreter } = values;
 const [file] = positionals;
-if (!file || (backend !== "wasmgc" && (backend !== "linear" || evaluate))) {
+const isBackend = backend === "wasmgc" || (backend === "linear" && !evaluate);
+if (!file || !isBackend || (hostKernels && !(evaluate && out))) {
   console.error(
     "usage: run-python.mts <file.py> [--evaluate | --backend wasmgc|linear] [--packages <folder>]\n" +
-      "         [--no-interpreter | --store <folder>] [--out <file.wasm>]",
+      "         [--no-interpreter | --store <folder>] [--out <file.wasm>]\n" +
+      "       run-python.mts <file.py> --evaluate --host-kernels [--packages <folder>] --out <file.wasm>",
   );
   process.exit(2);
 }
@@ -86,7 +91,9 @@ function storeIn(folder: string): PackageStore {
 const text = readFileSync(file, "utf8");
 
 const compiled = (): Uint8Array =>
-  evaluate ? compileEvaluatedPython({ name: file, text }, moduleOf) : compilePython(text, { backend, fileName: file });
+  evaluate
+    ? compileEvaluatedPython({ name: file, text }, moduleOf, { hostKernels })
+    : compilePython(text, { backend, fileName: file });
 
 async function interpreted(refusal: PythonCompileError): Promise<Uint8Array> {
   const input = { main: { name: file!, text }, beside: filesOf([dirname(file!)]), installed: filesOf(packages) };
@@ -107,12 +114,14 @@ async function moduleOfProgram(): Promise<Uint8Array> {
 try {
   const module = await moduleOfProgram();
   if (out) writeFileSync(out, module);
-  const { output, error, errorOutput } = await runPython(module);
-  process.stdout.write(output);
-  if (errorOutput) process.stderr.write(errorOutput);
-  if (error !== undefined) {
-    if (!errorOutput?.includes(error)) console.error(error);
-    process.exitCode = 1;
+  if (!hostKernels) {
+    const { output, error, errorOutput } = await runPython(module);
+    process.stdout.write(output);
+    if (errorOutput) process.stderr.write(errorOutput);
+    if (error !== undefined) {
+      if (!errorOutput?.includes(error)) console.error(error);
+      process.exitCode = 1;
+    }
   }
 } catch (error) {
   if (!(error instanceof PythonCompileError)) throw error;

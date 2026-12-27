@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { PreparedIrProgram } from "./program.js";
-import type { IrObservedOutcome } from "../outcomes.js";
 import type { RuntimeBackend, RuntimeTarget } from "../runtime-manifest.js";
 
 export interface PreparedIrProgramObservation {
@@ -11,9 +10,6 @@ export interface PreparedIrProgramObservation {
   readonly backend: RuntimeBackend;
   readonly target: RuntimeTarget;
 }
-
-/** Process-local observation join only; this handle is not semantic or serialized authority. */
-export type PreparedIrProgramOutcome = IrObservedOutcome & { readonly preparedProgramId?: string };
 
 const observationIds = new WeakMap<PreparedIrProgram, string>();
 let nextObservationId = 0;

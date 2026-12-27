@@ -13,7 +13,7 @@ import {
   type PropertyReadProfiling,
 } from "../src/backend/wasmgc/program/property-read-profile.js";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { i32Const, ifEmpty, localGet } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";

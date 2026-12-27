@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { AllocSiteRegistry, IrFunctionBuilder, irVal, verifyIrFunction, type IrFunction } from "../src/ir/index.js";
+import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
+import { IrFunctionBuilder } from "../src/ir/builder.js";
+import type { IrFunction } from "../src/ir/core/nodes.js";
+import { irVal } from "../src/ir/core/types.js";
+import { verifyIrFunction } from "../src/ir/runtime/verify.js";
 import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irClosureMethodReference } from "../src/ir/core/closure-invocation-callables.js";
 import { verifyAllocProvenance } from "../src/ir/analysis/alloc-verification.js";

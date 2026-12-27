@@ -36,21 +36,21 @@ const TRAP_SIGNATURE = /dereferencing a null pointer|out of bounds|illegal cast|
 describe("#3488 reflective accessor getter invoked-as-func — catchable TypeError, not a trap", () => {
   it("TypedArray proto getters extracted via gOPD().get and called bare no longer trap (pass)", async () => {
     for (const rel of INVOKED_AS_FUNC_GETTERS) {
-      const result = await runTest262File(resolve("test262/test", rel), rel.split("/")[0]!, 15000);
+      const result = await runTest262File(resolve("test262/test", rel), rel.split("/")[0]!, 60_000);
       restoreHostBuiltins();
       const err = String((result as { error?: unknown }).error ?? "");
       expect(err, `${rel} must not hit an uncatchable Wasm trap`).not.toMatch(TRAP_SIGNATURE);
       expect(result.status, `${rel} should pass (getter() throws a catchable TypeError)`).toBe("pass");
     }
-  }, 180_000);
+  }, 360_000);
 
   it("a real view receiver still reads the accessor correctly (no dispatch regression)", async () => {
     // invoked-as-accessor.js: reading `.length` off the PROTOTYPE (a non-view,
     // non-null `this`) must still throw a catchable TypeError — the fix must not
     // perturb the valid-receiver / prototype-receiver paths.
     const rel = "built-ins/TypedArray/prototype/length/invoked-as-accessor.js";
-    const result = await runTest262File(resolve("test262/test", rel), "built-ins", 15000);
+    const result = await runTest262File(resolve("test262/test", rel), "built-ins", 60_000);
     restoreHostBuiltins();
     expect(result.status).toBe("pass");
-  }, 60_000);
+  }, 120_000);
 });

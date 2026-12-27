@@ -3,9 +3,8 @@
 // #8450 — `let x = null` or `let x;`, assigned a value the checker does not type inside a function. The binding holds
 // the dynamic value. Each program prints as node does.
 import { afterEach, expect, it, vi } from "vitest";
-import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
+import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 

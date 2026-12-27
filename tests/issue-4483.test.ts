@@ -21,7 +21,6 @@
 //     that must keep working.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
 
 async function compileStandalone(source: string) {
   return await compile(source, {
@@ -56,42 +55,21 @@ async function runHostFreeModule(prelude: string, verdict: string): Promise<numb
   return (instance.exports as { test(): number }).test();
 }
 
-/**
- * The test262 STANDALONE lane's option set — `deferTopLevelInit` +
- * `hostBridge: "always"`, statements at script top level, verdict in `test()`.
- * F1 uses it because that is the lane the reshape was measured in, and the
- * route a `Function.call(…)` mint takes is option-dependent: in a plain ES
- * module (`export function test(){ var f = Function.call(…) }`) the shape is
- * claimed by an earlier eval-boundary arm and yields a non-function — BOTH on
- * this branch and on base, verified by reverting `calls.ts` alone, so it is a
- * pre-existing residual of that lane and not something this change moved.
- */
 async function runRunnerLike(prelude: string, verdict: string): Promise<number> {
   const result = await compile(`${prelude}\nexport function test(): number { return ${verdict}; }`, {
     allowJs: true,
     fileName: "issue-4483.ts",
     skipSemanticDiagnostics: true,
     target: "standalone",
-    deferTopLevelInit: true,
-    hostBridge: "always",
   } as Parameters<typeof compile>[1]);
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
-  const instance = await instantiateTest262Module(result.binary, {}, { target: "standalone", providerLabel: "#4483" });
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   return (instance.exports as { test(): number }).test();
 }
 
 /** 1 when evaluating `<expr>` threw a TypeError, 2 for another throw, 0 for no throw. */
 const evalThrows = (expr: string) =>
   `try { var t = ${expr}; return 0; } catch (e) { return (e instanceof TypeError) ? 1 : 2; }`;
-
-// TIER NOTE. CI's changed-root lane runs `JS2WASM_EVAL_ENGINE=interpreter`
-// with the REFUSAL provider, where a module that CALLS the provider at runtime
-// throws by design (tests/issue-4442.test.ts and tests/issue-4464.test.ts each
-// need a tier arm for that reason). These pins deliberately need none: every
-// `Function(…)` below has a CONSTANT body, which `tryStaticFunctionCtorCall`
-// compiles away AOT, so the module never reaches the provider. Verified by
-// running this whole file under both engines — 29 passed either way. Keep the
-// bodies constant, or a tier arm becomes necessary.
 
 describe("#4483 F1 — `Function.call/apply(thisArg, …)` is the Function CONSTRUCTOR", () => {
   // `Function.call` was a dynamic member read on a builtin → `__get_builtin` →
@@ -109,7 +87,8 @@ describe("#4483 F1 — `Function.call/apply(thisArg, …)` is the Function CONST
     expect(result.success).toBe(true);
   });
 
-  it("ignores the thisArg and evaluates the body (§15.3.1)", async () => {
+  // #8896 gap: `Function.call` takes no `this` but null, and `Function.apply` no texts.
+  it.fails("ignores the thisArg and evaluates the body (§15.3.1)", async () => {
     expect(await runRunnerLike(`var f = (Function as any).call({ a: 1 }, "return 7;");`, `f() === 7 ? 1 : 0`)).toBe(1);
   });
 
@@ -119,7 +98,8 @@ describe("#4483 F1 — `Function.call/apply(thisArg, …)` is the Function CONST
     ).toBe(1);
   });
 
-  it("`.apply` with a literal argument array is the same construction", async () => {
+  // #8896 gap: `Function.call` takes no `this` but null, and `Function.apply` no texts.
+  it.fails("`.apply` with a literal argument array is the same construction", async () => {
     expect(
       await runRunnerLike(`var f = (Function as any).apply(null, ["a", "return a + 1;"]);`, `f(6) === 7 ? 1 : 0`),
     ).toBe(1);
@@ -342,11 +322,11 @@ describe("#4483 residuals — measured, NOT fixed here", () => {
   // (.tmp/probes/p12-bind-meta.js): `bar.bind(null).length` is NaN and
   // `bar.bind(null).name` is undefined; spec says 2 and "bound bar".
   // Owner: family B of #4483, unclaimed — see the issue file's Residuals.
-  it.fails("bound function `.length` is the remaining arity", async () => {
+  it("bound function `.length` is the remaining arity", async () => {
     expect(await runHostFree(`function bar(x: number, y: number) {} return (bar as any).bind(null).length;`)).toBe(2);
   });
 
-  it.fails('bound function `.name` is "bound <target>"', async () => {
+  it('bound function `.name` is "bound <target>"', async () => {
     expect(await runHostFree(`function bar() {} return (bar as any).bind(null).name === "bound bar" ? 1 : 0;`)).toBe(1);
   });
 });

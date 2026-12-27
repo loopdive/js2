@@ -17,7 +17,9 @@
  * (#8781) The other realms of a program that makes some are copies of its own, so its realm also stores the names
  * another realm's global object may be asked for ({@link namesOfOtherRealms}).
  */
+import { importedNames } from "../analysis/ast-scope.js";
 import {
+  importedSymbol,
   isPlainAssignmentTarget,
   namedValue,
   outermostParenthesized,
@@ -26,11 +28,16 @@ import {
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
 import { answeringOperands } from "../analysis/carrier-expression.js";
-import { isSymbolKeyed } from "../classes/fnctor-graph-model.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { HELD_GLOBALS } from "../program/builtin-prototype-keys.js";
 import { makesRealms } from "./realm-entry.js";
+
+/** Whether `key` is one of the well-known symbols, which no name of a global equals. */
+function isSymbolKeyed(key: ts.Expression): boolean {
+  const e = skipOuterExpressions(key);
+  return ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === "Symbol";
+}
 
 // Not `readsGlobalThisObject`: whether a name is pristine depends on the names found here.
 const topLevelThis = planTopLevelThis();
@@ -171,26 +178,59 @@ const callsReturnThis = (node: ts.Expression): boolean => {
   );
 };
 
+type Bindings = Set<ts.Symbol | string>;
+
+/** Both literal and computed key scans use the same receivers. Each supplies its own key rules. */
+const receiverFacts = new WeakMap<readonly ts.SourceFile[], ReturnType<typeof globalObjectTest>>();
+
+interface ImportedBinding {
+  readonly source: ts.SourceFile;
+  readonly name: string;
+  readonly local: ts.Symbol;
+}
+
+/** Resolve each import once, including re-exports. Its ultimate target may only become known as a holder later. */
+function importsByTarget(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]) {
+  const imports = new Map<ts.Symbol, ImportedBinding[]>();
+  for (const source of sourceFiles) {
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement)) continue;
+      for (const name of importedNames(statement)) {
+        const local = checker.resolveName(name, statement, ts.SymbolFlags.Value, false);
+        const target = importedSymbol(checker, local);
+        if (!local || !target || local === target) continue;
+        const readers = imports.get(target);
+        const binding = { source, name, local };
+        if (readers) readers.push(binding);
+        else imports.set(target, [binding]);
+      }
+    }
+  }
+  return imports;
+}
+
 /**
- * (#9132) Whether an expression may be the global object: one that spells it, or a name `sources` give it
+ * (#9132) Whether an expression may be the global object: one that spells it, or a name `sourceFiles` give it
  * (`var root = freeSelf || Function("return this")()`, and from there `context = context == null ? root : …`), (#9730)
  * the parameter of a function called with it, (#9575) the call of a function declaration that returns one, or (#10040)
  * a member named `globalThis`. That may be another object, and the names beside it are stored for nothing; in a program
  * that makes realms it may be another realm's, so there it counts for none. A name is found by its binding, or by its
  * text where the checker resolves none.
  */
-function globalObjectTest(
-  checker: ts.TypeChecker,
-  sources: readonly ts.SourceFile[],
-  hasOneRealm: boolean,
-): (node: ObjectSource) => boolean {
+function globalObjectTest(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]) {
+  const hasOneRealm = !makesRealms(sourceFiles);
   const holders = new Set<ts.Symbol | string>();
   /** The functions that may answer the object. */
   const makers = new Set<ts.Symbol | string>();
   // By scope: where a function and a `var` share a name, the checker gives the `var`'s own node another symbol.
   const bindingOf = (name: ts.Identifier): ts.Symbol | string =>
     checker.resolveName(name.text, name, ts.SymbolFlags.Value, false) ?? name.text;
-  const add = (names: Set<ts.Symbol | string>, name: ts.Identifier) => names.add(name.text).add(bindingOf(name));
+  const discovered: [role: Bindings, symbol: ts.Symbol][] = [];
+  const add = (role: Bindings, name: ts.Identifier) => {
+    const symbol = bindingOf(name);
+    if (!role.has(symbol) && typeof symbol !== "string") discovered.push([role, symbol]);
+    role.add(name.text).add(symbol);
+  };
   const isNamed = (names: ReadonlySet<ts.Symbol | string>, node: ts.Node): boolean =>
     ts.isIdentifier(node) && names.has(node.text) && names.has(bindingOf(node));
   const isGlobalMember = (node: ObjectSource): boolean => hasOneRealm && takesGlobalThis(node);
@@ -226,8 +266,31 @@ function globalObjectTest(
     }
     ts.forEachChild(node, visit);
   };
+  // Discover the bindings before resolving any imports, regardless of source order.
+  const sources = new Set(sourceFiles.filter((source) => /this|globalThis|\\/.test(source.text)));
   sources.forEach(visit);
-  return mayBeGlobalObject;
+  if (discovered.length) {
+    const imports = importsByTarget(checker, sourceFiles);
+    const readers = new Set<ts.SourceFile>();
+    // A reader may export a fresh binding. Each symbol enters the worklist at most once per role.
+    while (discovered.length) {
+      for (const [role, symbol] of discovered) {
+        const bindings = imports.get(symbol);
+        if (!bindings) continue;
+        for (const { name, local, source } of bindings) {
+          role.add(name).add(local);
+          readers.add(source);
+        }
+      }
+      discovered.length = 0;
+      for (const source of readers) {
+        sources.add(source);
+        visit(source);
+      }
+      readers.clear();
+    }
+  }
+  return { checker, sources, mayBeGlobalObject };
 }
 
 /** The names of `eligible` that the sources spell, by `rules`, beside the global object or a name they give it. */
@@ -237,9 +300,12 @@ export function namesBesideGlobalObject(
   eligible: Pick<ReadonlySet<string>, "has">,
   ...rules: readonly ((node: ts.Node) => SpelledKeys | undefined)[]
 ): ReadonlySet<string> {
-  // Without one of these texts a source spells neither the object nor a name of its own for it.
-  const sources = sourceFiles.filter((source) => /this|globalThis|\\/.test(source.text));
-  const mayBeGlobalObject = globalObjectTest(checker, sources, !makesRealms(sourceFiles));
+  let facts = receiverFacts.get(sourceFiles);
+  if (facts?.checker !== checker) {
+    facts = globalObjectTest(checker, sourceFiles);
+    receiverFacts.set(sourceFiles, facts);
+  }
+  const { sources, mayBeGlobalObject } = facts;
   const spelled = new Set<string>();
   // Computed keys and script functions reuse one list at many sites. Filter it only
   // once per eligible set, but wait for an actual global receiver before taking it.
