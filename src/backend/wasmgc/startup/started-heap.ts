@@ -34,7 +34,11 @@ export interface StartedHeap {
   readonly functions: readonly WasmFunction[];
 }
 
-/** Nothing when a slot holds what no code can make, or when there are more than `room` values. */
+/** What one value of an object takes in the module, about. */
+export const VALUE_BYTES = 3;
+const bytesOf = ({ kind }: ValType): number => (kind === "i8" ? 1 : kind === "i16" ? 2 : VALUE_BYTES);
+
+/** Nothing when a slot holds what no code can make, or when the values take more than `room` bytes. */
 export function readStartedHeap(
   reader: StateReader,
   types: ObjectTypes,
@@ -86,7 +90,7 @@ export function readStartedHeap(
     const type = reader.typeOf(object);
     const definition = types.get(type)!;
     const length = reader.lengthOf(type, object);
-    left -= 1 + length;
+    left -= VALUE_BYTES + length * (definition.kind === "array" ? bytesOf(slotAt(definition, 0).type) : VALUE_BYTES);
     if (left < 0) return false;
     const values: StartedValue[] = [];
     for (let position = 0; position < length; position++) {

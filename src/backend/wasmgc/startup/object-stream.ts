@@ -51,8 +51,14 @@ export class ObjectStream {
     this.int(Number(BigInt.asIntN(32, value)));
   }
 
-  /** The offset and length of the numbers, which go to the other segment. An f64 is given as its bits. */
-  numbers({ kind }: ValType, values: readonly (number | bigint)[]): void {
+  /** Writes the offset and length of the numbers, which go to the other segment. */
+  numbers(type: ValType, values: readonly (number | bigint)[]): void {
+    this.int(this.array(type, values));
+    this.int(values.length);
+  }
+
+  /** The offset of the numbers in the segment for arrays. An f64 is given as its bits. */
+  array({ kind }: ValType, values: readonly (number | bigint)[]): number {
     const size = NUMBER_SIZE[kind]!;
     const { view, at } = this.#arrays.add(values.length * size);
     values.forEach((value, index) => {
@@ -62,8 +68,7 @@ export class ObjectStream {
       else if (size === 2) view.setInt16(offset, value, true);
       else view.setInt8(offset, value);
     });
-    this.int(at);
-    this.int(values.length);
+    return at;
   }
 
   segments(): { readonly stream: Uint8Array; readonly arrays: Uint8Array } {
