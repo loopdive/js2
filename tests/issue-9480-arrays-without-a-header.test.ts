@@ -200,7 +200,7 @@ describe("#9480 arrays without a header", { timeout: 240_000 }, () => {
     const answers = PROGRAMS.map(
       ([name], id) => `${JSON.stringify(name)} + ": " + new P_${id}(1, 2).who() + result_${id}()`,
     );
-    const source = `${parts.join("\n")}\nfunction test() { return [${answers.join(",\n")}].join("\\n"); }`;
+    const source = `${parts.join("\n")}\nfunction test() { return ${answers.join(' + "\\n" +\n')}; }`;
     const all = (kind: keyof Claims): string[] => PROGRAMS.flatMap(([, , claims]) => claims[kind] ?? []);
     expectClaims(source, { fixed: all("fixed"), int32: all("int32") });
     expect((await run(source)).answer.split("\n")).toEqual(engineAnswerOf(source).split("\n"));

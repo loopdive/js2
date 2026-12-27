@@ -45,6 +45,9 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   if (path === "Object.create") return argumentsFrom(args, 1);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
+  // (#9979) It makes a text of each element, and takes nothing else out of an array.
+  if (path === "Array.prototype.join")
+    return join(likeArrays(self), argument(args, 0), ...objectsOf(self).map((array) => array.indexed()));
   const like = asOfArray(path);
   if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];
