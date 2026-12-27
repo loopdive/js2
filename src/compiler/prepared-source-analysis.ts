@@ -2,7 +2,7 @@
 import { bindRequireResultsAsVariables } from "../checker/ordinary-require.js";
 import { hideNamesFromGlobals } from "../checker/private-script-names.js";
 import { ts } from "../ts-api.js";
-import { boundNames } from "../checker/binder-names.js";
+import { ownChecker } from "../checker/own-checker.js";
 import type { AnalyzeOptions } from "../checker/index.js";
 import { GivenUp } from "../ir/analysis/object-flow/given-up.js";
 import { type KnownTypes, knownTypesInTime } from "../ir/analysis/object-flow/known-types.js";
@@ -59,7 +59,7 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
     // (#8886) An unannotated parameter is the dynamic value there, unless every call passes one primitive type.
     provenTypes: (program, sources, entry) => {
       sourceFiles = sources;
-      return provenTypes(boundNames(program), sources, entry, goal, flowForProofs);
+      return provenTypes(ownChecker(program, entry), sources, entry, goal, flowForProofs);
     },
     // (#9554) What a value of a JavaScript file is does not come from TypeScript's inference. Like that, the flow takes
     // the built-ins for unchanged, also where another module could change them.

@@ -30,7 +30,7 @@ import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
-import { type CompiledLibrary, emitOnLibrary, putOnLibrary } from "./program-library.js";
+import { type CompiledLibrary, emitOnLibrary, libraryPart, putOnLibrary } from "./program-library.js";
 import { emitBesideLibrary } from "./shared-library.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
@@ -116,7 +116,12 @@ export function lowerPreparedProgram(
   const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule<LoweredInstr> => {
     if (backend === "linear")
       return withTextMemory(
-        lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start, nestedCalls }),
+        lowerToLinearMemory(
+          neutral,
+          command
+            ? { reserved: hostAreaEnd(neutral) }
+            : { start, nestedCalls, library: library && libraryPart(library) },
+        ),
       );
     const complete = encodableProgram(neutral);
     const lowered = start ? evaluateStartup(complete, start) : complete;

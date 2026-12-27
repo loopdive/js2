@@ -677,7 +677,8 @@ Useful for stripping development-only branches at compile time.
 ### `--check-types`
 
 Report the type errors of the TypeScript files, as `tsc` does; most of them then
-fail the compile. Without it an annotation is a hint: a wrong one does not stop
+fail the compile. It needs the package `typescript` in version 5.9 installed
+beside js2, which nothing else does. Without the flag an annotation is a hint: a wrong one does not stop
 the compile, and the program computes what its JavaScript would. Syntax errors
 always fail the compile.
 
@@ -688,8 +689,6 @@ such as `return text as any` in a function declared `number` gives `NaN`.
 ```bash
 js2wasm app.ts --check-types
 ```
-
-The legacy compiler (`--no-ir`) always checks types.
 
 ### `--skip-semantic-diagnostics`
 

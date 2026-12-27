@@ -105,7 +105,7 @@ export function compileWithKernels(
   };
 }
 
-/** The clocks and the graphics processor, if the program asks for them. */
+/** The clocks, random bits and the graphics processor, if the program asks for them. */
 function hostRequests(module: WasmModule): Pick<CompileResult, "imports" | "capabilityRequirements"> {
   const imports = buildImportManifest(module);
   const inventory = buildHostImportInventory(module);

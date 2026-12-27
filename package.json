@@ -67,10 +67,14 @@
     "node": ">=20"
   },
   "peerDependencies": {
-    "binaryen": "^132.0.0"
+    "binaryen": "^132.0.0",
+    "typescript": "*"
   },
   "peerDependenciesMeta": {
     "binaryen": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   },
@@ -322,9 +326,6 @@
     "check:issue-ids:against-open-prs": "node scripts/check-issue-ids.mjs --against-open-prs",
     "new:issue-id:allocate": "node scripts/claim-issue.mjs --allocate"
   },
-  "dependencies": {
-    "typescript": "5.9.3"
-  },
   "optionalDependencies": {
     "@wasm-opt/darwin-arm64": "2.0.1",
     "@wasm-opt/linux-arm64": "2.0.1",
@@ -370,6 +371,7 @@
     "three": "0.185.1",
     "ts-morph": "^27.0.2",
     "tsx": "4.23.1",
+    "typescript": "5.9.3",
     "typescript7": "npm:typescript@^7.1.2",
     "uuid": "14.0.1",
     "vite": "^6",

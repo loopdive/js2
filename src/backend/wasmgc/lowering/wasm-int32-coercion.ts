@@ -94,6 +94,13 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
   );
 }
 
+/** The last position of the {@link emitWasmInt32Coercion} that starts at `start`. */
+export function int32CoercionEnd(ops: readonly NeutralInstr[], start: number): number | undefined {
+  const [first, bias, last] = [ops[start], ops[start + 3], ops[start + 13]];
+  const found = first?.op === "i64.reinterpret_f64" && bias?.op === "f64.const" && bias.value === INTEGER_BIAS;
+  return found && last?.op === "if" ? start + 13 : undefined;
+}
+
 /** Where `out` has just widened an i32 or pushed a constant, leaves the i32 instead: whether it did. */
 function replaceInt32Producer(out: LoweredInstr[]): boolean {
   const last = out.at(-1);

@@ -33,8 +33,8 @@ import { changeFunction, insertInFront } from "../packed/edits.js";
 import { onPacked } from "../packed/reading.js";
 import { type NewValues, PackedNewValues } from "./new-values.js";
 
-export function separateUsualTurns(fn: IrFunction): IrFunction {
-  const turnsOf = usualTurnsIn(fn);
+export function separateUsualTurns(fn: IrFunction, dividesLoops = false): IrFunction {
+  const turnsOf = usualTurnsIn(fn, dividesLoops);
   if (!turnsOf) return fn;
   const slots = [...(fn.slots ?? [])];
   const labels = new LabelRanges(fn);

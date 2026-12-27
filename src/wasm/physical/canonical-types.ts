@@ -1,7 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType } from "../model/instructions.js";
 import type { TypeDef } from "../model/module-records.js";
-import { indexPhysicalTypes, type PhysicalTypeEntry, planPhysicalTypeSection, supertypeOf } from "./type-layout.js";
+import {
+  indexPhysicalTypes,
+  isExtensible,
+  type PhysicalTypeEntry,
+  planPhysicalTypeSection,
+  supertypeOf,
+} from "./type-layout.js";
 
 /**
  * Intern physical rec groups structurally. A reference within the group is relative to its start;
@@ -24,14 +30,19 @@ export function canonicalTypes(
     const members = table.entries.slice(start, end + 1).map(({ definition: d }, member) => {
       const t = d.kind === "sub" ? d.type : d;
       const parent = supertypeOf(d);
-      const final = d.kind === "sub" ? d.final : d.kind === "struct" && d.superTypeIdx !== undefined ? !!d.final : true;
       const shape =
         t.kind === "func"
           ? [t.params.map(value), t.results.map(value)]
           : t.kind === "struct"
             ? t.fields.map((f) => [value(f.type), f.mutable])
             : [value(t.element), t.mutable];
-      return [final, parent == null || parent < 0 ? null : ref(parent), t.kind, shape, marks.get(start + member)];
+      return [
+        !isExtensible(d),
+        parent == null || parent < 0 ? null : ref(parent),
+        t.kind,
+        shape,
+        marks.get(start + member),
+      ];
     });
     const key = JSON.stringify(members);
     let canonical = groups.get(key);

@@ -4,7 +4,7 @@
  */
 import { emitWasmInt32Coercion } from "../backend/wasm-int32-coercion.js";
 import { NUMBER_OPERATORS, type WordOperation } from "../core/number-operators.js";
-import { type IrInstr, type IrType, asVal } from "../nodes.js";
+import { type IrInstr, type IrType, type IrValueId, asVal } from "../nodes.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
 
 type BinaryInstr = Extract<IrInstr, { kind: "binary" }>;
@@ -32,42 +32,19 @@ const isZero = (definition: IrInstr | undefined): boolean =>
  * stays one, so a chain of these operators computes in i32 (#1126).
  */
 function emitWordOperation<S>(instr: BinaryInstr, word: WordOperation, ctx: IrBodyLoweringContext<S>, out: S): void {
-  const {
-    emitter,
-    emitValue,
-    coerceToF64ForBitwise,
-    tryTypeOf,
-    definitionOf,
-    requireInstrSink,
-    ensureJsBitwiseRhs,
-    ensureJsBitwiseI64Scratch,
-  } = ctx;
-  const emitToInt32 = (): void => emitWasmInt32Coercion(requireInstrSink(out), ensureJsBitwiseI64Scratch());
+  const { emitter } = ctx;
   const isI32 = (type: IrType | null): boolean => type !== null && asVal(type)?.kind === "i32";
-  const lhsIsI32 = isI32(tryTypeOf(instr.lhs));
-  const rhsIsI32 = isI32(tryTypeOf(instr.rhs));
-
-  emitValue(instr.lhs, out);
-  if (lhsIsI32 && rhsIsI32) {
-    emitValue(instr.rhs, out);
-    emitter.emitI32Bitwise(word, out);
-  } else if ((word === "i32.or" || word === "i32.xor") && isZero(definitionOf(instr.rhs))) {
-    // `x | 0` is how a program says ToInt32, and 0 changes no bit in `x ^ 0` either (#3733).
-    if (!lhsIsI32) {
-      coerceToF64ForBitwise(instr.lhs, out);
-      emitToInt32();
-    }
-  } else {
-    // ToInt32 takes an f64 (#1303).
-    if (!lhsIsI32) coerceToF64ForBitwise(instr.lhs, out);
-    emitValue(instr.rhs, out);
-    if (!rhsIsI32) coerceToF64ForBitwise(instr.rhs, out);
-    // Wasm has no swap: the right operand waits in a local during ToInt32 of the left one.
-    const rhsSlot = ensureJsBitwiseRhs(rhsIsI32);
-    emitter.emitLocalSet(rhsSlot, out);
-    if (!lhsIsI32) emitToInt32();
-    emitter.emitLocalGet(rhsSlot, out);
-    if (!rhsIsI32) emitToInt32();
+  // Each operand is converted as soon as it is there: next to its operand, the conversion can use what that knows.
+  const emitWord = (operand: IrValueId): void => {
+    ctx.emitValue(operand, out);
+    if (isI32(ctx.tryTypeOf(operand))) return;
+    ctx.coerceToF64ForBitwise(operand, out);
+    emitWasmInt32Coercion(ctx.requireInstrSink(out), ctx.ensureJsBitwiseI64Scratch());
+  };
+  emitWord(instr.lhs);
+  // `x | 0` is how a program says ToInt32, and 0 changes no bit in `x ^ 0` either (#3733).
+  if (!((word === "i32.or" || word === "i32.xor") && isZero(ctx.definitionOf(instr.rhs)))) {
+    emitWord(instr.rhs);
     emitter.emitI32Bitwise(word, out);
   }
   if (isI32(instr.resultType)) return;

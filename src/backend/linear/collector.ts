@@ -117,7 +117,7 @@ export class Collector {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #allocator: BumpAllocator;
-  readonly #roots: readonly Variable[];
+  readonly #roots: readonly ModuleVariable[];
   readonly #blocks: TypeSwitch;
   readonly #static: Pick<StaticImage, "start" | "end">;
   readonly #caches: WeakRecords;
@@ -138,9 +138,7 @@ export class Collector {
     this.#types = types;
     this.#layouts = layouts;
     this.#allocator = allocator;
-    this.#roots = globals
-      .filter(({ type }) => types.isReference(type))
-      .map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
+    this.#roots = globals.filter(({ type }) => types.isReference(type));
     this.#blocks = new TypeSwitch(types);
     this.#static = image;
     this.#caches = caches;
@@ -383,8 +381,10 @@ export class Collector {
     const { top } = this.#allocator;
     const [from, shift] = [this.#own.read("from"), this.#own.read("shift")];
     const [copies, block] = [0, 1];
+    const roots = (): Variable[] =>
+      this.#roots.map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
     return this.#sink.helper("__collect_rest", [], [I32], [I32, I32], () => [
-      ...this.#moveVariables(this.#roots),
+      ...this.#moveVariables(roots()),
       ...[this.#compactor.isActive, when([this.#compactor.end(), op("return")])],
       ...[from, shift, op("i32.add"), set(copies)],
       ...this.#followAll(block, i32(this.#static.start), from),

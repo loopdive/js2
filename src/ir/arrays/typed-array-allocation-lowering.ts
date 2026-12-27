@@ -10,13 +10,7 @@ import type { NumberMemory } from "../dynamic/source-number-buffers.js";
 import { irVal, type IrValueId } from "../nodes.js";
 import { emitThrowRangeErrorIf } from "../realm/throw-type-error.js";
 import { irTypedArrayNewSymbol } from "../vector-runtime.js";
-import {
-  asStored,
-  lowerStoredValue,
-  type NumberBufferLoweringHost,
-  toF64,
-  toNumber,
-} from "./number-buffer-lowering.js";
+import { asStored, lowerStoredValue, type NumberBufferLoweringHost, toFloat } from "./number-buffer-lowering.js";
 import { typedArrayAccess } from "./number-memory-access.js";
 import { I32, i32 } from "./place-loops.js";
 
@@ -31,6 +25,13 @@ export function lowerTypedArrayAllocation(
   if (!found) return undefined;
   const { builder } = host;
   const { memory, source } = found;
+  const array = allocateFor(memory, source, host);
+  return memory.struct ? host.resolver!.sealedSites!.typedArrays.make(builder, array, memory) : array;
+}
+
+/** The vector of the numbers that the constructor gets, or of as many zeros. */
+function allocateFor(memory: NumberMemory, source: ts.Expression, host: NumberBufferLoweringHost): IrValueId {
+  const { builder } = host;
   if (!isTable(source)) return allocate(memory, lowerLength(source, memory, host), builder);
   const values = source.elements.map((value) => asStored(lowerStoredValue(value, memory, host), memory, builder));
   const array = allocate(memory, i32(builder, values.length), builder);
@@ -51,7 +52,7 @@ function lowerLength(source: ts.Expression, memory: NumberMemory, host: NumberBu
   const { builder } = host;
   const longest = Math.floor(MAX_BYTE_LENGTH / BUFFER_LAYOUTS[memory.element].bytes);
   if (memory.length !== undefined && memory.length >= 0 && memory.length <= longest) return i32(builder, memory.length);
-  const length = builder.emitUnary("f64.trunc", toF64(toNumber(host.lowerValue(source), builder), builder), F64);
+  const length = builder.emitUnary("f64.trunc", toFloat(host.lowerValue(source), builder), F64);
   return lowerCheckedLength(length, { longest, message: "Invalid typed array length" }, builder);
 }
 

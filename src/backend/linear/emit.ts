@@ -9,6 +9,10 @@ export { call, get, I32, I64, i32, i64, op, set, tee, when } from "../../wasm/mo
 export const readGlobal = (index: number): Instr => ({ op: "global.get", index });
 export const writeGlobal = (index: number): Instr => ({ op: "global.set", index });
 
+/** The same text for the same `content`: instructions may hold big integers. */
+export const textOf = (content: unknown): string =>
+  JSON.stringify(content, (_, value: unknown) => (typeof value === "bigint" ? `${value}n` : value));
+
 /** `[condition] -> []`: traps when the condition holds. */
 export const trapIf = (): Instr => when([op("unreachable")]);
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9412: ToInt32 of an int32 takes no truncation, and every other number gives what the JS engine gives. */
 import { describe, expect, it } from "vitest";
-import { emitWasmInt32Coercion } from "../src/backend/wasmgc/lowering/wasm-int32-coercion.js";
+import { emitWasmInt32Coercion, int32CoercionEnd } from "../src/backend/wasmgc/lowering/wasm-int32-coercion.js";
 import { localGet as get } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
@@ -61,5 +61,11 @@ describe("#9412 ToInt32", () => {
       same(sign * Math.random() * 2 ** (Math.random() * 90));
       same(sign * Math.floor(Math.random() * 2 ** (Math.random() * 60)));
     }
+  });
+
+  it("is found by its start and its end", () => {
+    const body = conversion();
+    expect(int32CoercionEnd(body, 1)).toBe(body.length - 1);
+    expect(int32CoercionEnd(body, 0)).toBeUndefined();
   });
 });

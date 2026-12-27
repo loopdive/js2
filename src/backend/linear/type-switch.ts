@@ -4,10 +4,7 @@
 
 import type { Instr } from "../../wasm/model/instructions.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { i32, op } from "./emit.js";
-
-const keyOf = (code: readonly Instr[]): string =>
-  JSON.stringify(code, (_, value: unknown) => (typeof value === "bigint" ? `${value}n` : value));
+import { i32, op, textOf } from "./emit.js";
 
 export class TypeSwitch {
   /** By number: one of the types that have it. */
@@ -24,7 +21,7 @@ export class TypeSwitch {
     const armOf = new Map<number, number>();
     for (const [each, type] of this.#types) {
       const code = codeOf(type);
-      const key = keyOf(code);
+      const key = textOf(code);
       if (!places.has(key)) places.set(key, arms.push(code) - 1);
       armOf.set(each, places.get(key)!);
     }
