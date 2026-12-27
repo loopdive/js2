@@ -41,8 +41,11 @@ EarleyBoyer all global functions counted as unknown for that reason, and no obje
 - Conditions: comparisons with null and undefined, `typeof x === "…"`, `x` itself, `!`, `&&`, `||`.
 - Only for a parameter or a `var`, `let` or `const` that its declaration alone gives a value (`Names.onlyDeclarationOf`), and
   that no other code can store in. So no store can lie between the condition and the read.
-- Where a condition names a type, as `x === undefined` does, the variable has it, also where the analysis did not say so.
-- Reuse: `typeofComparison`, `typeofOf`, `leavesEarly`, `isPrivate`. `evaluation.ts` gets one call.
+- The analysis does not say of every value that it can be undefined. Once it has found all else (`hasAll`), a read behind
+  conditions that leave nothing over all calls gets what the variable holds, as before: storage and reads of a variable
+  need one type, also in code that never runs. Where only primitives are left of more, undefined is one of them.
+- Reuse: `typeofComparison`, `typeofOf`, `leavesEarly`, `isPrivate`, `EQUALITY_OPERATORS`, `isUnshadowedUndefined`.
+  `NEGATED_EQUALITIES` moves from `number-buffer-lowering.ts` to these. `evaluation.ts` gets one call.
 
 ## Result (2026-12-27, on the branch of #10133)
 
@@ -52,5 +55,5 @@ calls without a result. Its pairs still have no layout, as other causes are left
 Acceptance:
 
 1. `tests/issue-10134-values-behind-conditions.test.ts`: what is left behind 15 conditions, 14 programs where nothing may be
-   left out, 17 programs whose calls Node confirms, and one that gets a layout by it.
+   left out, 17 programs whose calls Node confirms, and 13 compiled programs, one of which gets a layout by it.
 2. The speed guard's programs keep their speed.

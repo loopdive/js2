@@ -159,7 +159,8 @@ export function knownTypesWhile(
     if (isFull && before === flow.growth.count) break;
     isFull = runFromOutside();
     if (flow.callsLeft <= 0) return undefined;
-    if (isFull && audit) break;
+    if (isFull && audit && evaluation.tested.hasAll) break;
+    evaluation.tested.hasAll ||= isFull;
   }
   return {
     flow,

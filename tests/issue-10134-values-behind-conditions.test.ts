@@ -103,6 +103,29 @@ function test() {
   return out.join();
 }`;
 
+/** Bodies of `f(x)` whose condition asks for a type that `x` never has. */
+const NEVER: readonly string[] = [
+  `if (typeof x === "number") return x + 1; return 2;`,
+  `if (typeof x !== "string") return x + 1; return x.length;`,
+  `return typeof x === "number" ? x + 1 : x.length;`,
+  `var y = 0; if (typeof x === "function") { return x; } return 2.5;`,
+  `if (typeof x == "undefined") return (x === undefined ? typeof x : 1); return 2;`,
+  `if (x === null) return x; return 2;`,
+  `if (!x) return x + 1; return 2;`,
+];
+
+/** What `f(x)` does with an undefined that the analysis does not say, where a condition has ruled the objects out. */
+const UNSAID: readonly string[] = [
+  `if (!x) return 1 + x; return x.text();`,
+  `if (!x) return "" + x; return x.text();`,
+  `if (x) return x.text(); var y = x || 5; return y + 1;`,
+  `return typeof x === "object" ? x.text() : String(x);`,
+];
+
+const POINT = `function P(x) { this.x = x; }
+P.prototype.next = function () { return new P(this.x + 1); };
+P.prototype.text = function () { return "P" + this.x; };`;
+
 describe("#10134 values behind conditions", () => {
   it.each(Object.entries(LEFT))("%s", (body, left) => expect(seen(given(body))).toEqual(left));
 
@@ -115,4 +138,32 @@ describe("#10134 values behind conditions", () => {
   });
 
   it("keeps the layout of an object that is told apart from null", () => checkScript(HASH, ["P"]));
+
+  it.each(NEVER)("a condition that never holds: %s", (body) =>
+    checkScript(
+      `${POINT}
+function f(x) { ${body} }
+function test() { return [f("a"), f("bc"), new P(1).next().text()].join(); }`,
+      ["P"],
+    ),
+  );
+
+  it.each(UNSAID)("an undefined that is not known: %s", (body) =>
+    checkScript(
+      `${POINT}
+var o = { [Symbol.iterator]: new P(1) };
+function f(x) { ${body} }
+function test() { return [f(new P(1).next()), f(o[Symbol.iterator]), f(o[Symbol.match])].join(); }`,
+      [],
+    ),
+  );
+
+  it("a number is left of a number and an object, and the undefined that is not known", () =>
+    checkScript(
+      `${POINT}
+var o = { [Symbol.iterator]: new P(1) };
+function f(x) { if (!x) return String(x); return typeof x; }
+function test() { return [f(0), f(new P(1).next()), f(o[Symbol.match])].join(); }`,
+      ["P"],
+    ));
 });

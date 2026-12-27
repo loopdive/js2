@@ -167,17 +167,22 @@ export class Names {
       : this.isInitialized(name) && !this.index.stores.has(symbol);
   }
 
-  /** The parameter or variable of a function that `name` means, where its declaration alone gives it a value. */
+  /**
+   * The parameter or variable of a function that `name` means, where its declaration alone gives it a value. Other than
+   * for `hasOneValue`, a call can find another value than the call before it.
+   */
   onlyDeclarationOf(symbol: ts.Symbol | undefined, name: ts.Identifier): ts.Declaration | undefined {
     const [declaration, ...others] = symbol?.declarations ?? [];
-    if (!declaration || others.length > 0 || !(isBinding(declaration) && api.isIdentifier(declaration.name)))
-      return undefined;
-    const isParameter = api.isParameter(declaration);
+    if (!declaration || others.length > 0) return undefined;
+    if (!isBinding(declaration) || !api.isIdentifier(declaration.name)) return undefined;
     const code = codeAround(declaration);
-    // An inner function can wait while a generator around it declares the variable again.
-    if (!code || !(isParameter || codeAround(name) === code) || !this.index.isPrivate(declaration)) return undefined;
+    if (!code || !this.index.isPrivate(declaration)) return undefined;
+    if (!api.isParameter(declaration)) {
+      // An inner function can wait while a generator around it declares the variable again.
+      if (!declaration.initializer || codeAround(name) !== code) return undefined;
+    }
     const isStored = (this.index.stores.get(symbol!) ?? []).some(({ target }) => target !== declaration.name);
-    return !isStored && (isParameter || declaration.initializer) ? declaration : undefined;
+    return isStored ? undefined : declaration;
   }
 
   /** (#9165) Every read of the name that does not throw finds one value. */

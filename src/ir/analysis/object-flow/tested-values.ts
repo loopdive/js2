@@ -5,11 +5,12 @@
  */
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { EQUALITY_OPERATORS, isUnshadowedUndefined, NEGATED_EQUALITIES } from "../../../shared/ambient-intrinsics.js";
 import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { ts as api } from "../../../ts-api.js";
 import { leavesEarly } from "../../control-flow/jumps.js";
 import { typeofOf } from "./conditions.js";
-import { canBeFalsy, isNullish, isPrimitive, join, keep, type Known, only, type Type } from "./known.js";
+import { canBeFalsy, isNullish, isPrimitive, join, keep, type Known, type Type, UNDEFINED } from "./known.js";
 import { runsApart } from "./start-up.js";
 
 const { SyntaxKind } = api;
@@ -20,31 +21,40 @@ interface Passed {
   readonly holds: boolean;
 }
 
-/** What a condition says of the variable: which types it leaves, and which of them it names, if any. */
-interface Finding {
-  leaves(type: Type): boolean;
-  readonly named: readonly string[];
+/** Which types a condition leaves the variable. */
+type Finding = (type: Type) => boolean;
+
+/** A read of the variable: what the conditions before it say, and over all calls what the variable holds and is left. */
+interface Read {
+  readonly findings: readonly Finding[];
+  readonly held: Set<Type>;
+  readonly left: Set<Type>;
 }
 
 export class TestedValues {
-  readonly #findings = new Map<ts.Identifier, readonly Finding[]>();
-
+  readonly #reads = new Map<ts.Identifier, Read>();
   /**
-   * `declarationOf`: the declaration of what a name means, where it gives the variable its only value.
-   * `isUndefined`: whether the name means the undefined of the language.
+   * Whether the flow has found all values, apart from an undefined that it does not know of. Before, a condition may
+   * leave nothing only because what it leaves is still to come.
    */
-  constructor(
-    private readonly declarationOf: (name: ts.Identifier) => ts.Declaration | undefined,
-    private readonly isUndefined: (name: ts.Identifier) => boolean,
-  ) {}
+  hasAll = false;
+
+  /** `declarationOf`: the declaration of what a name means, where it gives the variable its only value. */
+  constructor(private readonly declarationOf: (name: ts.Identifier) => ts.Declaration | undefined) {}
 
   /** What is left of `value`, all that the variable can be, where `name` reads it. */
   at(name: ts.Identifier, value: Known): Known {
-    if (!this.#findings.has(name)) this.#findings.set(name, this.#find(name));
-    // The analysis does not always say that a value can be undefined, so the types that a condition names are there.
-    return this.#findings
-      .get(name)!
-      .reduce((left, { leaves, named }) => join(keep(left, leaves), only(...named)), value);
+    if (!this.#reads.has(name)) this.#reads.set(name, { findings: this.#find(name), held: new Set(), left: new Set() });
+    const read = this.#reads.get(name)!;
+    if (read.findings.length === 0) return value;
+    const isLeft = (type: Type): boolean => read.findings.every((leaves) => leaves(type));
+    const left = keep(value, isLeft);
+    for (const type of value.types) read.held.add(type);
+    for (const type of left.types) read.left.add(type);
+    if (!this.hasAll || left.open || read.left.size === read.held.size) return left;
+    // The code does not run, or for that undefined only: it is compiled for what the variable holds.
+    if (read.left.size === 0) return value;
+    return isLeft("undefined") && [...read.left].every(isPrimitive) ? join(left, UNDEFINED) : left;
   }
 
   #find(name: ts.Identifier): Finding[] {
@@ -61,7 +71,7 @@ export class TestedValues {
       const name = skipOuterExpressions(operand);
       return api.isIdentifier(name) && this.declarationOf(name) === declaration;
     };
-    if (isTested(node)) return [{ leaves: holds ? (type) => !isNullish(type) : canBeFalsy, named: [] }];
+    if (isTested(node)) return [holds ? (type) => !isNullish(type) : canBeFalsy];
     if (api.isPrefixUnaryExpression(node) && node.operator === SyntaxKind.ExclamationToken)
       return this.#told(node.operand, !holds, declaration);
     if (!api.isBinaryExpression(node)) return [];
@@ -71,38 +81,27 @@ export class TestedValues {
       return [left, right].flatMap((each) => this.#told(each, holds, declaration));
     const ofType = typeofComparison(node);
     if (ofType) return isTested(ofType.operand) ? [ofTag(ofType.tag, holds !== ofType.isNegated)] : [];
-    const equality = EQUALITIES.get(kind);
     const other = isTested(left) ? right : isTested(right) ? left : undefined;
-    const nullish = other && this.#nullish(skipOuterExpressions(other));
-    if (!equality || !nullish) return [];
-    const isSame = (type: Type): boolean => (equality.isLoose ? isNullish(type) : type === nullish);
-    return holds !== equality.isNegated
-      ? [{ leaves: isSame, named: equality.isLoose ? ["null", "undefined"] : [nullish] }]
-      : [{ leaves: (type) => !isSame(type), named: [] }];
-  }
-
-  #nullish(node: ts.Expression): "null" | "undefined" | undefined {
-    if (node.kind === SyntaxKind.NullKeyword) return "null";
-    const isUndefined = api.isVoidExpression(node) || (api.isIdentifier(node) && this.isUndefined(node));
-    return isUndefined ? "undefined" : undefined;
+    const nullish = other && EQUALITY_OPERATORS.has(kind) && nullishOf(skipOuterExpressions(other));
+    if (!nullish) return [];
+    const isLoose = kind === SyntaxKind.EqualsEqualsToken || kind === SyntaxKind.ExclamationEqualsToken;
+    const isEqual = holds !== NEGATED_EQUALITIES.has(kind);
+    return [(type) => (isLoose ? isNullish(type) : type === nullish) === isEqual];
   }
 }
 
-const EQUALITIES: ReadonlyMap<ts.SyntaxKind, { readonly isLoose: boolean; readonly isNegated: boolean }> = new Map([
-  [SyntaxKind.EqualsEqualsEqualsToken, { isLoose: false, isNegated: false }],
-  [SyntaxKind.ExclamationEqualsEqualsToken, { isLoose: false, isNegated: true }],
-  [SyntaxKind.EqualsEqualsToken, { isLoose: true, isNegated: false }],
-  [SyntaxKind.ExclamationEqualsToken, { isLoose: true, isNegated: true }],
-]);
+function nullishOf(node: ts.Expression): "null" | "undefined" | undefined {
+  if (node.kind === SyntaxKind.NullKeyword) return "null";
+  return api.isVoidExpression(node) || isUnshadowedUndefined(node) ? "undefined" : undefined;
+}
 
-function ofTag(tag: string, holds: boolean): Finding {
-  const isSuch = (type: Type): boolean | undefined => {
+/** `typeof` does not tell for an object that is only known by a name, which each such condition leaves. */
+const ofTag =
+  (tag: string, holds: boolean): Finding =>
+  (type) => {
     const own = typeofOf(type);
-    return own === undefined ? undefined : own === tag;
+    return own === undefined || (own === tag) === holds;
   };
-  if (!holds) return { leaves: (type) => isSuch(type) !== true, named: [] };
-  return { leaves: (type) => isSuch(type) !== false, named: isPrimitive(tag) ? [tag] : [] };
-}
 
 /** The conditions that code around `node`, or a statement before it that would have left, has asked in the same run. */
 function* passedBefore(node: ts.Node): Generator<Passed> {
