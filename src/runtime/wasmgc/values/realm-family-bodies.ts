@@ -211,7 +211,8 @@ function value(d: RealmSeedOperands, property: RealmFamilyProperty): NeutralInst
   }
 }
 
-function internedSymbol(box: FuncHandle | undefined, id: number): NeutralInstr[] {
+/** The well-known symbol `id`, an externref. */
+export function internedSymbol(box: FuncHandle | undefined, id: number): NeutralInstr[] {
   if (box === undefined) throw new Error("realm family: well-known symbol needs the native symbol carrier");
   return [
     { op: "i32.const", value: id },
