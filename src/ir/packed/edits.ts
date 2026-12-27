@@ -66,22 +66,6 @@ export function rewriteBuffer(
   return out;
 }
 
-/** Gives both arms of `branch`, an `if`, the value that `valueFor` answers, which may compute it at the end of the arm. */
-export function mapArmValues(
-  packed: PackedFunction,
-  branch: number,
-  valueFor: (value: IrValueId, out: BufferWriter) => IrValueId,
-): void {
-  for (let arm = 0; arm < 2; arm++) {
-    const use = packed.uses[branch]! + 1 + arm;
-    const buffer = packed.buffers[branch]! + arm;
-    const out = new BufferWriter(packed, packed.firsts[buffer]!);
-    const value = valueFor(packed.operands[use]! as IrValueId, out);
-    packed.operands[use] = value;
-    packed.firsts[buffer] = out.first;
-  }
-}
-
 /** Leaves out the blocks that `stays` refuses. Those that stay must not lead to one of them. */
 export function keepBlocks(packed: PackedFunction, stays: (block: number) => boolean): void {
   const kept = Array.from({ length: packed.blockCount }, (_, block) => block).filter(stays);
@@ -102,25 +86,6 @@ export function join(packed: PackedFunction, first: number, second: number): num
   if (first === NONE) return second;
   packed.next[packed.lastOf(first)] = second;
   return first;
-}
-
-/** Puts what `map` answers in the place of each operand of `instr`. Answers whether any changed. */
-export const mapOperands = (packed: PackedFunction, instr: number, map: MapUse): boolean =>
-  mapUses(packed, packed.uses[instr]!, packed.useCount[instr]!, map);
-
-type MapUse = (value: IrValueId, index: number) => IrValueId;
-
-/** The same for the `count` values from `start` on. `map` may add instructions, which can move the column. */
-export function mapUses(packed: PackedFunction, start: number, count: number, map: MapUse): boolean {
-  let changed = false;
-  for (let index = 0; index < count; index++) {
-    const before = packed.operands[start + index]! as IrValueId;
-    const value = map(before, index);
-    if (value === before) continue;
-    packed.operands[start + index] = value;
-    changed = true;
-  }
-  return changed;
 }
 
 /** Puts `rename[value]` in the place of each operand from `start` on that has one. Answers whether there was any. */

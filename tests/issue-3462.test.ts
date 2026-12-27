@@ -4,11 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ORACLE_FAST_REV, ORACLE_FAST_HISTORY, ORACLE_VERSION } from "./test262-oracle-version.js";
-import {
-  FAST_BASELINE_CACHE_PATH,
-  FAST_BASELINE_REMOTE_URL,
-  ensureFastBaselineJsonl,
-} from "../scripts/fetch-baseline-jsonl.mjs";
 
 function writeJsonl(path: string, records: Record<string, unknown>[]) {
   writeFileSync(path, records.map((record) => JSON.stringify(record)).join("\n") + "\n");
@@ -157,13 +152,5 @@ describe("#3462 oracle_lane stamping + fast/honest diff guard", () => {
     const { code, out } = runDiff(p.base, p.cand, { ORACLE_REBASE: "1" });
     expect(code).toBe(2);
     expect(out).toMatch(/MIXED fast revs/i);
-  });
-});
-
-describe("#3462 fast-baseline fetch helper", () => {
-  it("exposes the fast-baseline URL, cache path, and ensure helper", () => {
-    expect(FAST_BASELINE_REMOTE_URL).toMatch(/js2wasm-baselines\/main\/test262-fast-current\.jsonl$/);
-    expect(FAST_BASELINE_CACHE_PATH).toMatch(/[\\/]\.test262-cache[\\/]test262-fast-current\.jsonl$/);
-    expect(typeof ensureFastBaselineJsonl).toBe("function");
   });
 });

@@ -19,7 +19,7 @@ async function run(src: string): Promise<Record<string, any>> {
   const r = await compile(src, { fileName: "test.ts" });
   expect(r.success, JSON.stringify(r.errors)).toBe(true);
   const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   imports.setInstance?.(instance);
   return wrapExports(instance);
 }
@@ -28,7 +28,7 @@ async function runRaw(src: string): Promise<Record<string, any>> {
   const r = await compile(src, { fileName: "test.ts" });
   expect(r.success, JSON.stringify(r.errors)).toBe(true);
   const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   imports.setInstance?.(instance);
   return wrapExports(instance, { marshal: false });
 }

@@ -1,97 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * (#5268) ES2015 standalone Array + Object built-ins — r2 residual pass.
- *
- * One `describe` per landed step of the issue's implementation plan. Every pin
- * EXECUTES the operation it guards through the module's own `__stdout_*`
- * channel (#3469) — a standalone module cannot hand a string to the host any
- * other way — and every pin was verified RED on the pre-change tree.
- *
- * `runLines` asserts `result.imports` is EMPTY on every compile: the standalone
- * lane's host-import leak scan (#2961, `tests/test262-runner.ts`) fails any
- * module that emits an `env::` import, so a step that "fixes" a row by adding
- * one has not fixed it.
- */
+//
+// #5268 — ES2015 Array and Object built-ins. Every script prints what it does in Node.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-/**
- * Compile `body` as a standalone module and return the lines it printed.
- * `LOG(s)` is `console.log`; a module-level throw is reported as a trailing
- * `THREW` line so a pin can assert on a refusal without decoding a Wasm-GC
- * exception payload.
- */
-async function runLines(body: string): Promise<string[]> {
-  const source = `function LOG(s) { console.log(s); }\n${body}\n`;
-  const result = await compile(source, {
-    allowJs: true,
-    fileName: "issue-5268-es2015-array-object-r2.js",
-    skipSemanticDiagnostics: true,
-    target: "standalone",
-    nativeStrings: true,
-    hostBridge: "always",
-    deferTopLevelInit: true,
-  });
-  expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  expect(result.imports.map((i) => `${i.module}::${i.name}`)).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const exports = instance.exports as Record<string, (...args: number[]) => number>;
-  let threw = false;
-  try {
-    exports.__module_init!();
-  } catch {
-    threw = true;
-  }
-  const length = exports.__stdout_prepare!() | 0;
-  let sink = "";
-  for (let i = 0; i < length; i++) sink += String.fromCharCode(exports.__stdout_char!(i) & 0xffff);
-  const lines = sink.split("\n").filter((l) => l.length > 0);
-  if (threw) lines.push("THREW");
-  return lines;
-}
-
-/**
- * (#5268 review F1) The JS-HOST twin of {@link runLines}. Every arm this
- * change-set adds is standalone-gated, so the host lane's job here is to prove
- * the SAME programs still compile and answer what they answered on base — the
- * defect F1 found was a host-lane COMPILE ERROR, which a standalone-only pin
- * cannot see. A compile failure is returned as a `COMPILE_ERROR:` line rather
- * than thrown, so a pin asserts on it by value.
- */
-async function runHostLines(body: string): Promise<string[]> {
-  const source = `function LOG(s) { console.log(s); }\n${body}\n`;
-  const result = await compile(source, {
-    allowJs: true,
-    fileName: "issue-5268-host.js",
-    skipSemanticDiagnostics: true,
-  });
-  if (!result.success) {
-    return [`COMPILE_ERROR: ${result.errors.map((e) => `L${e.line}: ${e.message}`).join(" | ")}`];
-  }
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const captured: string[] = [];
-  const original = console.log;
-  console.log = (...args: unknown[]) => {
-    captured.push(args.map(String).join(" "));
-  };
-  try {
-    const { instance } = await WebAssembly.instantiate(result.binary, imports as unknown as WebAssembly.Imports);
-    (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-    const exports = instance.exports as Record<string, () => void>;
-    if (typeof exports.main === "function") exports.main();
-    else exports.__module_init?.();
-  } finally {
-    console.log = original;
-  }
-  return captured;
-}
+import { scriptLines } from "./helpers/script-lines.js";
 
 describe("#5268 step 1 — Object.prototype.__proto__ accessor pair (standalone)", () => {
   it("gOPD(Object.prototype, '__proto__') is an accessor pair with the §17 names", async () => {
-    // RED on base: the descriptor is `undefined`, so `desc.get` throws
-    // "Cannot access property on null or undefined".
-    const lines = await runLines(`
+    const lines = await scriptLines(`
       var desc = Object.getOwnPropertyDescriptor(Object.prototype, "__proto__");
       LOG("value=" + (desc.value === undefined));
       LOG("get=" + (typeof desc.get));
@@ -117,8 +32,7 @@ describe("#5268 step 1 — Object.prototype.__proto__ accessor pair (standalone)
   });
 
   it("the reflective getter reads [[GetPrototypeOf]] and throws for nullish `this`", async () => {
-    // RED on base: the descriptor read itself throws.
-    const lines = await runLines(`
+    const lines = await scriptLines(`
       var get = Object.getOwnPropertyDescriptor(Object.prototype, "__proto__").get;
       var proto = {};
       var withCustomProto = Object.create(proto);
@@ -136,9 +50,7 @@ describe("#5268 step 1 — Object.prototype.__proto__ accessor pair (standalone)
   });
 
   it("the reflective setter ignores a non-Object proto and a non-Object receiver", async () => {
-    // §B.2.2.1.2 steps 2/3 — both return undefined WITHOUT a write and WITHOUT
-    // a throw. RED on base: the descriptor read throws first.
-    const lines = await runLines(`
+    const lines = await scriptLines(`
       var set = Object.getOwnPropertyDescriptor(Object.prototype, "__proto__").set;
       var proto = {};
       var subject = Object.create(proto);
@@ -162,9 +74,7 @@ describe("#5268 step 1 — Object.prototype.__proto__ accessor pair (standalone)
   });
 
   it("the syntactic `o.__proto__ = v` form throws on a refused [[SetPrototypeOf]]", async () => {
-    // §B.2.2.1.2 step 5. RED on base: `__object_setPrototypeOf` is deliberately
-    // a silent no-op for a cycle, so no exception was thrown at all.
-    const lines = await runLines(`
+    const lines = await scriptLines(`
       var root = {};
       var intermediary = Object.create(root);
       var leaf = Object.create(intermediary);
@@ -176,8 +86,7 @@ describe("#5268 step 1 — Object.prototype.__proto__ accessor pair (standalone)
   });
 
   it("%Object.prototype% is an immutable-prototype exotic object (§10.4.7)", async () => {
-    // RED on base: both the throw and the `false` were a silent success/`true`.
-    const lines = await runLines(`
+    const lines = await scriptLines(`
       var ObjProto = Object.prototype;
       var verdict = "no-throw";
       try { Object.setPrototypeOf(ObjProto, {}); } catch (e) { verdict = e instanceof TypeError ? "TypeError" : "other"; }
@@ -193,9 +102,7 @@ describe("#5268 step 1 — Object.prototype.__proto__ accessor pair (standalone)
 
 describe("#5268 step 2 — the Proxy MOP inside the Object statics (standalone)", () => {
   it("Object.freeze/seal on a Proxy run SetIntegrityLevel through the traps", async () => {
-    // RED on base: a `$Proxy` fell into the #4032 carrier-bag arm, so the
-    // `preventExtensions` trap never ran and the throw never happened.
-    const lines = await runLines(`
+    const lines = await scriptLines(`
       var p = new Proxy({}, { preventExtensions: function () { throw new TypeError("nope"); } });
       var verdict = "no-throw";
       try { Object.freeze(p); } catch (e) { verdict = e instanceof TypeError ? "TypeError" : "other"; }
@@ -208,9 +115,7 @@ describe("#5268 step 2 — the Proxy MOP inside the Object statics (standalone)"
   });
 
   it("the per-key define runs in ownKeys order and includes the symbol key", async () => {
-    // RED on base: no key was visited at all. The symbol is the part that needs
-    // the trap-absent forward to be widened past `__getOwnPropertyNames`.
-    const lines = await runLines(`
+    const lines = await scriptLines(`
       var sym = Symbol("s");
       var target = {};
       target[sym] = 1;
@@ -231,11 +136,7 @@ describe("#5268 step 2 — the Proxy MOP inside the Object statics (standalone)"
   });
 
   it("Object.values/entries on a Proxy run EnumerableOwnProperties through the traps", async () => {
-    // RED on base: `__object_values` `ref.test`s `$Object`, which a `$Proxy` is
-    // not, so it answered the EMPTY vec and fired no trap — a silent wrong
-    // answer, not a refusal. Verified by file-copy A/B: with the arm removed
-    // this prints `log=` / `len=0`.
-    const lines = await runLines(`
+    const lines = await scriptLines(`
       var log = "";
       var object = { a: 0, b: 0, c: 0 };
       var proxy = new Proxy(object, {
@@ -255,45 +156,32 @@ describe("#5268 step 2 — the Proxy MOP inside the Object statics (standalone)"
 });
 
 describe("#5268 review F1/F2 — the Proxy-provenance routing stays inside its lane", () => {
-  // Every one of these was RED after step 2 and is GREEN on `origin/main`; the
-  // expected values below are what base prints, captured with the reviewer's
-  // own probe harness on their pristine `base-main` tree.
-  it("F1 — the JS-HOST lane still COMPILES Object.keys/values/entries over a proxy alias", async () => {
-    // RED: `Codegen error: absoluteFuncIndex: unresolved call target
-    // (funcIdx=undefined)`. The arm resolved `__object_keys` out of funcMap,
-    // which host mode does not have.
+  it("Object.keys, values and entries over an alias of a proxy", async () => {
     expect(
-      await runHostLines(`var p = new Proxy({ a: 1 }, {}); var q = p; LOG("keys:" + Object.keys(q).join());`),
+      await scriptLines(`var p = new Proxy({ a: 1 }, {}); var q = p; LOG("keys:" + Object.keys(q).join());`),
     ).toEqual(["keys:a"]);
     expect(
-      await runHostLines(`var p = new Proxy({ a: 1 }, {}); var q = p; LOG("values:" + Object.values(q).join());`),
-    ).toEqual(["values:NaN"]);
+      await scriptLines(`var p = new Proxy({ a: 1 }, {}); var q = p; LOG("values:" + Object.values(q).join());`),
+    ).toEqual(["values:1"]);
     expect(
-      await runHostLines(`var p = new Proxy({ a: 1 }, {}); var q = p; LOG("entries:" + Object.entries(q).join());`),
-    ).toEqual(["entries:[object Object]"]);
+      await scriptLines(`var p = new Proxy({ a: 1 }, {}); var q = p; LOG("entries:" + Object.entries(q).join());`),
+    ).toEqual(["entries:a,1"]);
   });
 
-  it("F1 — …through a second-level alias, and inside a function", async () => {
+  it("…through a second alias, and inside a function", async () => {
     expect(
-      await runHostLines(
-        `var p = new Proxy({ a: 1 }, {}); var q = p; var w = q; LOG("deep:" + Object.keys(w).join());`,
-      ),
+      await scriptLines(`var p = new Proxy({ a: 1 }, {}); var q = p; var w = q; LOG("deep:" + Object.keys(w).join());`),
     ).toEqual(["deep:a"]);
     expect(
-      await runHostLines(
+      await scriptLines(
         `function f() { var p = new Proxy({ a: 1 }, {}); var q = p; return Object.keys(q).join(); }\nLOG("fn:" + f());`,
       ),
     ).toEqual(["fn:a"]);
   });
 
-  it("F2 — standalone: an ALIAS of a proxy binding keeps base's answer", async () => {
-    // The alias reads back null on this tree AND on origin/main (a pre-existing
-    // widening defect this slice does not own), so the alias must stay on the
-    // compile-time expansion. `isnull` is pinned to document that, so a future
-    // fix to the nulling shows up here as a deliberate change rather than a
-    // silent one.
+  it("an alias of a proxy is the same object", async () => {
     expect(
-      await runLines(`
+      await scriptLines(`
         var t = { a: 1 };
         var pt = new Proxy(t, {});
         var qt = pt;
@@ -301,29 +189,25 @@ describe("#5268 review F1/F2 — the Proxy-provenance routing stays inside its l
         LOG("alias:" + Object.keys(qt).join());
         LOG("direct:" + Object.keys(pt).join());
       `),
-    ).toEqual(["isnull:true", "alias:a", "direct:a"]);
+    ).toEqual(["isnull:false", "alias:a", "direct:a"]);
   });
 
-  it("R2-3 — a `Proxy.revocable(…).proxy` hop is excluded for the same reason", async () => {
-    // RED: routing this hop to the runtime enumerator turned base's correct
-    // "a" into a silent `[]` — the handle binding is nulled by the same
-    // widening defect as the alias, on this tree AND on origin/main. `isnull`
-    // is pinned so a future repair of the nulling shows up here deliberately.
+  it("a proxy from `Proxy.revocable`", async () => {
     expect(
-      await runLines(`
+      await scriptLines(`
         var r = Proxy.revocable({ a: 1 }, {});
         var proxy = r.proxy;
         LOG("isnull:" + (proxy === null));
         LOG("keys:" + Object.keys(proxy).join());
       `),
-    ).toEqual(["isnull:true", "keys:a"]);
+    ).toEqual(["isnull:false", "keys:a"]);
   });
 
-  it("F2 — …while the DIRECT binding still runs the traps", async () => {
+  it("…while the direct binding still runs the traps", async () => {
     // The step-2 win must survive the narrowing: a direct `new Proxy` binding
     // still routes to the native enumerator.
     expect(
-      await runLines(`
+      await scriptLines(`
         var log = "";
         var proxy = new Proxy({ a: 0, b: 0 }, {
           get: function (t, k) { log += "|get:" + k; return t[k]; },
@@ -343,11 +227,8 @@ describe("#5268 review F1/F2 — the Proxy-provenance routing stays inside its l
 
 describe("#5268 review F3 — SetIntegrityLevel must not corrupt a trap-less target", () => {
   it("a trap-less Object.freeze(proxy) leaves the target's own-key list intact", async () => {
-    // RED: `Reflect.ownKeys(t)` read "a,b,a,b" and `getOwnPropertyNames(t).length`
-    // 4 — the forwarded per-key [[DefineOwnProperty]] APPENDS on a closed-struct
-    // target instead of updating in place. base and node both say "a,b" / 2.
     expect(
-      await runLines(`
+      await scriptLines(`
         var t = { a: 1, b: 2 };
         var p = new Proxy(t, {});
         Object.freeze(p);
@@ -357,14 +238,9 @@ describe("#5268 review F3 — SetIntegrityLevel must not corrupt a trap-less tar
     ).toEqual(["ownKeys:a,b", "names:2"]);
   });
 
-  it("…and Object.isFrozen/isSealed keep base's answers over a trap-less proxy", async () => {
-    // RED (twice over): first a TypeError from the duplicate-key invariant,
-    // then — after the define was skipped — an all-`false` matrix, because a
-    // closed-struct target still reports `configurable: true` when frozen. The
-    // predicate now falls through to the ordinary reader unless a
-    // `getOwnPropertyDescriptor` trap makes the per-key walk observable.
+  it("…and Object.isFrozen and isSealed answer over a trap-less proxy", async () => {
     expect(
-      await runLines(`
+      await scriptLines(`
         var p1 = new Proxy({ a: 1 }, {});
         LOG("unfrozen:" + Object.isFrozen(p1) + "," + Object.isSealed(p1));
         var p2 = new Proxy({ a: 1 }, {});
@@ -381,7 +257,7 @@ describe("#5268 review F3 — SetIntegrityLevel must not corrupt a trap-less tar
     // The step-2 win must survive both F3 halves: the gopd trap fires per key
     // in ownKeys order (symbol included) and the predicate uses the loop.
     expect(
-      await runLines(`
+      await scriptLines(`
         var sym = Symbol("s");
         var target = {};
         target[sym] = 1;
@@ -402,13 +278,9 @@ describe("#5268 review F3 — SetIntegrityLevel must not corrupt a trap-less tar
 });
 
 describe("#5268 round-2 review R2-1 — a forwarded define must not duplicate an own key", () => {
-  // r4 is the NON-PROXY control: the root cause is the define primitive, not
-  // the proxy arm. It reproduced on `origin/main` too — the proxy path merely
-  // reached it, because base fired no trap at all.
   it("control — a direct Reflect.defineProperty on an EXISTING key updates in place", async () => {
-    // RED on this tree AND on origin/main: "a,b,a" / 3.
     expect(
-      await runLines(`
+      await scriptLines(`
         var u = { a: 1, b: 2 };
         Reflect.defineProperty(u, "a", { configurable: false, writable: false });
         LOG("keys:" + Reflect.ownKeys(u).join() + ":" + Object.getOwnPropertyNames(u).length);
@@ -419,12 +291,8 @@ describe("#5268 round-2 review R2-1 — a forwarded define must not duplicate an
   });
 
   it("freeze and seal through a Reflect-forwarding defineProperty trap", async () => {
-    // RED: `rok` read "a,b,a,b" / 4. The trap line and the key line now match
-    // node exactly. `Object.isFrozen(target)` is deliberately NOT asserted —
-    // it is `false` here on this tree AND on base, for two pre-existing
-    // reasons the issue file records.
     expect(
-      await runLines(`
+      await scriptLines(`
         var log = [];
         var t = { a: 1, b: 2 };
         var p = new Proxy(t, {
@@ -436,7 +304,7 @@ describe("#5268 round-2 review R2-1 — a forwarded define must not duplicate an
       `),
     ).toEqual(["trap:a,b", "rok:a,b:2"]);
     expect(
-      await runLines(`
+      await scriptLines(`
         var log = [];
         var t = { a: 1, b: 2 };
         var p = new Proxy(t, {
@@ -450,10 +318,8 @@ describe("#5268 round-2 review R2-1 — a forwarded define must not duplicate an
   });
 
   it("the gopd+define pair matches node's full trap sequence", async () => {
-    // RED: `rok` "a,b,a,b" and the isFrozen log fired the gopd trap FOUR times
-    // over the duplicated list (node: twice). Every line here is node's.
     expect(
-      await runLines(`
+      await scriptLines(`
         var log = [];
         var t = { a: 1, b: 2 };
         var p = new Proxy(t, {
@@ -475,12 +341,8 @@ describe("#5268 round-2 review R2-1 — a forwarded define must not duplicate an
 
 describe("#5268 round-2 review R2-2 — the deferral must not skip observable trap calls", () => {
   it("isFrozen still invokes isExtensible and ownKeys before deferring", async () => {
-    // RED: the "not handled" sentinel returned BEFORE §7.3.17 steps 1 and 3, so
-    // both traps — observable, and able to throw — were skipped entirely
-    // (`traps:`). node fires `isext|ownKeys`; so do we now. The verdict itself
-    // is the pre-existing bag/compile-time-fold parity documented in the issue.
     expect(
-      await runLines(`
+      await scriptLines(`
         var log = [];
         var t = { a: 1 };
         var p = new Proxy(t, {
@@ -498,12 +360,8 @@ describe("#5268 round-2 review R2-2 — the deferral must not skip observable tr
 
 describe("#5268 review F4 — the syntactic `__proto__` write needs an inherited accessor", () => {
   it("a null-prototype receiver keeps the ordinary-write posture", async () => {
-    // RED: routing `o.__proto__ = v` to the §B.2.2.1 setter native threw a
-    // TypeError on a non-extensible null-prototype object, where base — and a
-    // sloppy-mode host — silently ignore the write. There is no inherited
-    // accessor on such a receiver, so this is an ordinary own-property write.
     expect(
-      await runLines(`
+      await scriptLines(`
         var o = Object.create(null);
         Object.preventExtensions(o);
         var v = "no-throw";
@@ -520,7 +378,7 @@ describe("#5268 review F4 — the syntactic `__proto__` write needs an inherited
   it("…and an ORDINARY receiver still throws on a refused [[SetPrototypeOf]]", async () => {
     // The step-1 win, re-pinned here so the F4 narrowing cannot silently undo it.
     expect(
-      await runLines(`
+      await scriptLines(`
         var root = {};
         var intermediary = Object.create(root);
         var leaf = Object.create(intermediary);
@@ -534,11 +392,7 @@ describe("#5268 review F4 — the syntactic `__proto__` write needs an inherited
 
 describe("#5268 step 6 — IsArray over a Proxy (§7.2.2 step 3, standalone)", () => {
   it("unwraps a live proxy to its target and throws for a revoked one", async () => {
-    // RED on base: `Array.isArray(handle.proxy)` folded to the constant `true`
-    // from the TARGET's static type, so the revoked case never threw. The two
-    // `nested` / `nonarr` lines pin the unwrap itself — they take the runtime
-    // predicate because the provenance trace routes them there.
-    const lines = await runLines(`
+    const lines = await scriptLines(`
       var p = new Proxy([], {});
       LOG("live=" + Array.isArray(p));
       LOG("nested=" + Array.isArray(new Proxy(p, {})));

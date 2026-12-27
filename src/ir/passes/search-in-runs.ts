@@ -10,7 +10,6 @@
 import { MATCHED_ELEMENTS } from "../../wasm/model/neutral-instructions.js";
 import { searchLoopOf, type SearchBound, type SearchLoop } from "../analysis/search-loops.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
-import { mapDirectUses } from "../core/instruction-fields.js";
 import type {
   IrBinop,
   IrFunction,
@@ -22,6 +21,7 @@ import type {
 } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
 import { type Computation, NewValues } from "./new-values.js";
+import { RecomputedValues } from "./recomputed-values.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 type Loop = IrInstrForLoop | IrInstrWhileLoop;
@@ -51,17 +51,19 @@ const withSteps = (loop: Loop, steps: readonly IrInstr[]): Loop =>
 /** What runs behind the step of the counter. */
 class RunSteps {
   /** What the condition computes, computed again for the counter as it is now. */
-  private readonly copies = new Map<IrValueId, IrValueId>();
+  private readonly recomputed: RecomputedValues;
 
   constructor(
     private readonly search: SearchLoop,
     private readonly loop: IrInstr,
     private readonly added: NewValues,
-  ) {}
+  ) {
+    this.recomputed = new RecomputedValues(search.computed, added);
+  }
 
   code(): readonly IrInstr[] {
     const code: IrInstr[] = [];
-    const next = this.copyOf(this.search.index, code);
+    const next = this.recomputed.of(this.search.index, code);
     const isInBuffer = this.liesInBuffer(next, code);
     const then: IrInstr[] = [];
     const steps = this.search.bounds.reduce(
@@ -102,7 +104,7 @@ class RunSteps {
   private matches(next: IrValueId, out: IrInstr[]): IrValueId {
     const { relation, direction, buffer, key, indexType } = this.search;
     const index = indexType === "i64" ? this.unary("i32.wrap_i64", next, "i32", out) : next;
-    const value = this.copyOf(key, out);
+    const value = this.recomputed.of(key, out);
     return this.answer({ kind: "buffer.matches", relation, direction, buffer, index, value, ...NOTHING }, "i32", out);
   }
 
@@ -126,27 +128,11 @@ class RunSteps {
   private endsOf({ less, greater, orEqual, operands }: SearchBound, out: IrInstr[]): [IrValueId, IrValueId] {
     const goesUp = this.search.step === 1;
     const round = (value: IrValueId, isBound: boolean): IrValueId => {
-      const copy = this.copyOf(value, out);
+      const copy = this.recomputed.of(value, out);
       if (operands !== "f64" || !isBound) return copy;
       return this.unary(goesUp === orEqual ? "f64.floor" : "f64.ceil", copy, "f64", out);
     };
     return [round(greater, goesUp), round(less, !goesUp)];
-  }
-
-  private copyOf(value: IrValueId, out: IrInstr[]): IrValueId {
-    const def = this.search.computed.get(value);
-    if (!def) return value;
-    let copy = this.copies.get(value);
-    if (copy === undefined) {
-      copy = this.added.define(
-        mapDirectUses(def, (operand) => this.copyOf(operand, out)),
-        def.resultType!,
-        def,
-        out,
-      );
-      this.copies.set(value, copy);
-    }
-    return copy;
   }
 
   private answer(computation: Computation, kind: NumberKind, out: IrInstr[]): IrValueId {

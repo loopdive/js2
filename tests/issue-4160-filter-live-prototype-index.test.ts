@@ -7,15 +7,10 @@
  * prototype lookup.
  */
 import { describe, expect, it } from "vitest";
-
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-
-function outcome(result: CompileResult, name: string): IrObservedOutcome | undefined {
-  return result.irOutcomes?.find((candidate) => candidate.displayName === name);
-}
+import { compile } from "../src/index.js";
 
 describe("#4160 live prototype indices in typed filter", () => {
-  it("shares the standalone indexed MOP across a hybrid prepared-IR module", async () => {
+  it("reads each index through the prototype", async () => {
     const result = await compile(
       `
         export function filterDeletedOwn(): number {
@@ -42,35 +37,12 @@ describe("#4160 live prototype indices in typed filter", () => {
 
         export function prepared(value: number): number { return value + 1; }
       `,
-      {
-        fileName: "issue-4160-filter-live-prototype-index.ts",
-        target: "standalone",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-      },
+      { fileName: "issue-4160-filter-live-prototype-index.ts", target: "standalone" },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     expect(WebAssembly.Module.imports(await WebAssembly.compile(result.binary))).toEqual([]);
-
-    // The filter bodies still use the legacy body producer, while a prepared
-    // IR body coexists in the same module. Both see the one module-level pair
-    // of canonical indexed MOP helpers; no parallel IR-only runtime is minted.
-    for (const name of ["filterDeletedOwn", "filterRepeatedDeletes"]) {
-      expect(outcome(result, name)).toMatchObject({
-        kind: "unsupported",
-        legacyBodyEmitted: true,
-        irBodyEmitted: false,
-      });
-    }
-    expect(outcome(result, "prepared")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(result.wat.match(/\(func \$__extern_has_idx\b/g)).toHaveLength(1);
-    expect(result.wat.match(/\(func \$__extern_get_idx\b/g)).toHaveLength(1);
 
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
     const exports = instance.exports as {

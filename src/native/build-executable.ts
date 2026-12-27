@@ -6,8 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { moduleToLlvm } from "./module-to-llvm.js";
-import { PYTHON_ENTRIES, PYTHON_MAIN_C } from "./python-c.js";
+import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
@@ -37,8 +36,6 @@ export interface NativeOptions {
   readonly compiler?: string;
   /** The folder of a release of wgpu-native, with `include` and `lib`, for a program that uses WebGPU. */
   readonly webgpu?: string;
-  /** A Python program, which hands its text over when it has ended, in place of a WASI command. */
-  readonly python?: boolean;
   readonly library?: NativeLibrary;
 }
 
@@ -49,6 +46,14 @@ export interface NativeLibrary {
   /** Files and options for clang. */
   readonly link: readonly string[];
 }
+
+/** The part in C that starts the module, and the exports it calls. */
+export interface ProgramMain {
+  readonly text: string;
+  readonly entries: NativeEntries;
+}
+
+const COMMAND: ProgramMain = { text: MAIN_C, entries: { names: ["_start"] } };
 
 const WEBGPU_LIBRARY = `libwgpu_native.${process.platform === "darwin" ? "dylib" : "so"}`;
 
@@ -63,11 +68,15 @@ function webgpuFlags(folder: string): string[] {
   return [`-I${include}`, `-L${lib}`, "-lwgpu_native", ...[beside, lib].map((path) => `-Wl,-rpath,${path}`)];
 }
 
-/** Writes `binary`, a WASI command that keeps its objects in linear memory, as a program for this machine. */
+/**
+ * Writes `binary`, which keeps its objects in linear memory, as a program for this machine. It is a WASI command unless
+ * `main` starts it in another way.
+ */
 export function buildExecutable(
   binary: Uint8Array,
   output: string,
-  { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu, python = false, library }: NativeOptions = {},
+  { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu, library }: NativeOptions = {},
+  main: ProgramMain = COMMAND,
 ): { compiler: string } {
   if (process.platform === "win32")
     throw new NativeBuildError("native programs can be built on Linux and macOS, not on Windows yet");
@@ -76,7 +85,7 @@ export function buildExecutable(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
     );
   const compiler = findClang(wanted);
-  const text = moduleToLlvm(binary, python ? PYTHON_ENTRIES : undefined, library?.module);
+  const text = moduleToLlvm(binary, main.entries, library?.module);
   if (webgpu === undefined && text.includes("@js2_webgpu("))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   // Beside the result, so that it appears there finished or not at all.
@@ -86,8 +95,7 @@ export function buildExecutable(
     const program = join(folder, "program.ll");
     const runtime = join(folder, "runtime.c");
     writeFileSync(program, text);
-    const main = python ? PYTHON_MAIN_C : MAIN_C;
-    writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, ...(webgpu ? [WEBGPU_RUNTIME_C] : []), main].join("\n"));
+    writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, ...(webgpu ? [WEBGPU_RUNTIME_C] : []), main.text].join("\n"));
     const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu) : [])];
     const inputs = [program, runtime, ...(library?.link ?? [])];
     runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...LINK], cpu);

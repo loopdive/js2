@@ -1,14 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
-import {
-  genericIdentityReturnParamIndex,
-  genericStructFactoryCall,
-  genericStructFactorySourceResultAbi,
-} from "../src/codegen/generic-struct-factory.js";
 import { compile, compileMulti, wrapExports } from "../src/index.js";
-import { ts } from "../src/ts-api.js";
 
 async function instantiate(result: Awaited<ReturnType<typeof compile>>) {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -25,172 +18,7 @@ async function instantiate(result: Awaited<ReturnType<typeof compile>>) {
   return wrapExports(instance, { signatures: result.exportSignatures });
 }
 
-function typedSource(source: string): { checker: ts.TypeChecker; sourceFile: ts.SourceFile } {
-  const fileName = "/generic-struct-factory.ts";
-  const options: ts.CompilerOptions = { noLib: true, noResolve: true, target: ts.ScriptTarget.ES2022 };
-  const sourceFile = ts.createSourceFile(fileName, source, options.target!, true, ts.ScriptKind.TS);
-  const host = ts.createCompilerHost(options, true);
-  host.fileExists = (name) => name === fileName;
-  host.readFile = (name) => (name === fileName ? source : undefined);
-  host.getSourceFile = (name) => (name === fileName ? sourceFile : undefined);
-  host.writeFile = () => {};
-  const program = ts.createProgram([fileName], options, host);
-  return { checker: program.getTypeChecker(), sourceFile };
-}
-
 describe("#1058 generic base-node factories", () => {
-  it("rejects a non-generic call before scanning its binding across the program", () => {
-    const { checker, sourceFile } = typedSource(`
-      function ordinary(value: number): number { return value + 1; }
-      const result = ordinary(41);
-    `);
-    let call: ts.CallExpression | undefined;
-    const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node)) call = node;
-      ts.forEachChild(node, visit);
-    };
-    visit(sourceFile);
-    expect(call).toBeDefined();
-
-    let symbolReads = 0;
-    const observedChecker = new Proxy(checker, {
-      get(target, property) {
-        if (property === "getSymbolAtLocation") {
-          return (node: ts.Node) => {
-            symbolReads++;
-            return target.getSymbolAtLocation(node);
-          };
-        }
-        const value = Reflect.get(target, property, target) as unknown;
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-    const context = {
-      checker: observedChecker,
-      callableSourceFiles: [sourceFile],
-      oracle: {
-        valueDeclarationOf(): never {
-          throw new Error("non-generic resolved calls must not reach the oracle fallback");
-        },
-      },
-    } as unknown as Parameters<typeof genericStructFactoryCall>[0];
-
-    expect(genericStructFactoryCall(context, call!)).toBeNull();
-    expect(genericIdentityReturnParamIndex(context, call!)).toBeUndefined();
-    expect(symbolReads).toBe(0);
-  });
-
-  it("does not treat an arbitrary constructor result as a fresh instantiated generic carrier", async () => {
-    const { checker, sourceFile } = typedSource(`
-      interface Node { kind: number; pos: number; }
-      interface Token<K extends number> extends Node { kind: K; }
-      const shared: Node = { kind: 1, pos: 0 };
-      class ReusingToken implements Node {
-        kind: number;
-        pos = 0;
-        constructor(kind: number) {
-          this.kind = kind;
-          return shared as ReusingToken;
-        }
-      }
-      function make<K extends number>(kind: K): Token<K> {
-        return new ReusingToken(kind) as Token<K>;
-      }
-      const token = make(1);
-    `);
-    let call: ts.CallExpression | undefined;
-    const visit = (node: ts.Node): void => {
-      if (
-        ts.isVariableDeclaration(node) &&
-        ts.isIdentifier(node.name) &&
-        node.name.text === "token" &&
-        node.initializer &&
-        ts.isCallExpression(node.initializer)
-      ) {
-        call = node.initializer;
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(sourceFile);
-    expect(call).toBeDefined();
-    const context = {
-      checker,
-      callableSourceFiles: [sourceFile],
-      oracle: {
-        valueDeclarationOf(node: ts.Node) {
-          const symbol = checker.getSymbolAtLocation(node);
-          return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
-        },
-      },
-    } as unknown as Parameters<typeof genericStructFactoryCall>[0];
-    expect(genericStructFactoryCall(context, call!)).toBeNull();
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("does not assign an owned source ABI to a constructor that may return a shared object", async () => {
-    const { checker, sourceFile } = typedSource(`
-      interface Node { kind: number; }
-      const shared: Node = { kind: 1 };
-      class ReusingNode implements Node {
-        kind = 2;
-        constructor() { return shared as ReusingNode; }
-      }
-      function make<T extends Node>(): T {
-        return new ReusingNode() as T;
-      }
-    `);
-    const declaration = sourceFile.statements.find(
-      (statement): statement is ts.FunctionDeclaration =>
-        ts.isFunctionDeclaration(statement) && statement.name?.text === "make",
-    );
-    expect(declaration).toBeDefined();
-    const context = {
-      checker,
-      callableSourceFiles: [sourceFile],
-      oracle: {
-        valueDeclarationOf(node: ts.Node) {
-          const symbol = checker.getSymbolAtLocation(node);
-          return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
-        },
-      },
-    } as unknown as Parameters<typeof genericStructFactorySourceResultAbi>[0];
-
-    expect(genericStructFactorySourceResultAbi(context, declaration!)).toBeUndefined();
-
-    const result = await compile(
-      `
-        interface Node { kind: number; }
-        const shared: Node = { kind: 1 };
-        class ReusingNode implements Node {
-          kind = 2;
-          constructor() { return shared as ReusingNode; }
-        }
-        function detected<T extends Node>(): T {
-          return new ReusingNode() as T;
-        }
-        function control<T extends Node>(): T {
-          const value = new ReusingNode();
-          return value as T;
-        }
-        export function detectedKind(): number {
-          const value: any = detected<any>();
-          return value.kind;
-        }
-        export function controlKind(): number {
-          const value: any = control<any>();
-          return value.kind;
-        }
-      `,
-      { target: "standalone", platform: "node", skipSemanticDiagnostics: true },
-    );
-    const exports = (await instantiate(result)) as unknown as {
-      controlKind(): number;
-      detectedKind(): number;
-    };
-    expect(exports.detectedKind()).toBe(exports.controlKind());
-    expect(exports.controlKind()).toBe(2);
-  });
-
   it("keeps a memoized callback's later factory capture live", async () => {
     const result = await compileMulti(
       {
@@ -234,7 +62,7 @@ describe("#1058 generic base-node factories", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("dispatches a captured callable returned by a cross-module generic memoizer", async () => {
+  it("dispatches a captured callable returned by a cross-module generic memoizer", async () => {
     const result = await compileMulti(
       {
         "./core.ts": `
@@ -648,7 +476,7 @@ describe("#1058 generic base-node factories", () => {
         `,
       },
       "./entry.ts",
-      { experimentalIR: true, trackIrOutcomes: true, resolve: { consumerDrivenBarrels: true } },
+      { resolve: { consumerDrivenBarrels: true } },
     );
 
     expect((await instantiate(result)).test()).toBe(9);
@@ -955,7 +783,7 @@ describe("#1058 generic base-node factories", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves a literal's nominal identity across a diamond interface return", async () => {
+  it("preserves a literal's nominal identity across a diamond interface return", async () => {
     const result = await compileMulti(
       {
         "./types.ts": `
@@ -1066,7 +894,7 @@ describe("#1058 generic base-node factories", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps TypeScript's LiteralLikeNode view on the shared syntax-node carrier", async () => {
+  it("keeps TypeScript's LiteralLikeNode view on the shared syntax-node carrier", async () => {
     const result = await compileMulti(
       {
         "./src/compiler/types.ts": `

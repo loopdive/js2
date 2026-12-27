@@ -6,8 +6,6 @@ import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
-import { selectCachedRuntimeEvalProvider } from "../scripts/runtime-eval-provider.mjs";
-
 const execFileAsync = promisify(execFile);
 
 const REGRESSION_FILES = [
@@ -16,15 +14,7 @@ const REGRESSION_FILES = [
   "test/built-ins/Function/15.3.5.4_2-13gs.js",
 ] as const;
 
-let liveQuickjsAvailable = false;
-try {
-  liveQuickjsAvailable =
-    existsSync(resolve("test262", REGRESSION_FILES[0])) && selectCachedRuntimeEvalProvider().engine === "quickjs";
-} catch {
-  liveQuickjsAvailable = false;
-}
-
-describe.skipIf(!liveQuickjsAvailable)("ES5 runtime-eval AOT abrupt completion", () => {
+describe.skipIf(!existsSync(resolve("test262", REGRESSION_FILES[0])))("ES5 runtime-eval AOT abrupt completion", () => {
   for (const file of REGRESSION_FILES) {
     it(file, { timeout: 120_000 }, async () => {
       const { stdout } = await execFileAsync(
