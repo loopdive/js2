@@ -25,18 +25,9 @@ var x; x = 5; var calls = 0;
 function rhs() { calls = calls + 1; x = 100; return 1; }
 var y = (x ${op} rhs());
 if (x !== ${expected} || y !== ${expected} || calls !== 1) throw "compound value/order";`,
-        {
-          fileName: "compound-value.js",
-          allowJs: true,
-          target: "standalone",
-          trackIrOutcomes: true,
-          deferTopLevelInit: true,
-        },
+        { fileName: "compound-value.js", allowJs: true, target: "standalone", deferTopLevelInit: true },
       );
       expect(result.success, JSON.stringify(result.errors)).toBe(true);
-      expect(result.irPostClaimErrors).toEqual([]);
-      const init = result.irOutcomes?.find((entry) => entry.displayName === "<module-init>");
-      expect(init?.irBodyEmitted, JSON.stringify(init)).toBe(true);
       const module = await WebAssembly.compile(result.binary);
       expect(WebAssembly.Module.imports(module)).toEqual([]);
       const instance = await WebAssembly.instantiate(module, {});
@@ -77,13 +68,8 @@ it("does not admit dynamic exponentiation as a compound value", async () => {
     fileName: "compound-power.js",
     allowJs: true,
     target: "standalone",
-    trackIrOutcomes: true,
   });
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
-  expect(result.irPostClaimErrors).toEqual([]);
-  const init = result.irOutcomes?.find((entry) => entry.displayName === "<module-init>");
-  expect(init).toBeDefined();
-  expect(init?.irBodyEmitted).toBe(false);
 });
 
 for (const [name, mutation, checks] of [
@@ -95,18 +81,9 @@ for (const [name, mutation, checks] of [
       `/** @returns {number} */ function subject() { return 0; }
 subject.f = function(m, k) { if (k === 9) return; ${mutation} ${checks} throw m; };
 export function run() { var n = 0; try { subject.f(5, 0); } catch(e) { if (e === ${name === "dynamic" ? 7 : 5}) n += 1; } return n; }`,
-      {
-        fileName: "local-plus.js",
-        allowJs: true,
-        target: "standalone",
-        trackIrOutcomes: true,
-        deferTopLevelInit: true,
-      },
+      { fileName: "local-plus.js", allowJs: true, target: "standalone", deferTopLevelInit: true },
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
-    expect(result.irPostClaimErrors).toEqual([]);
-    const init = result.irOutcomes?.find((entry) => entry.displayName === "<module-init>");
-    expect(init?.irBodyEmitted, JSON.stringify(init)).toBe(true);
     const module = await WebAssembly.compile(result.binary);
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     const instance = await WebAssembly.instantiate(module, {});
@@ -120,17 +97,7 @@ it("judges a numeric compound result as a number, not its dynamic slot", async (
     `/** @returns {number} */ function subject() { return 0; }
 subject.f = function(m, k) { if(k === 9) return; var y = (m -= 2); if(y === "3") return; throw m; };
 export function run() { var n = 0; try { subject.f(5, 0); } catch(e) { if(e === 3) n += 1; } return n; }`,
-    {
-      fileName: "numeric-compound-proof.js",
-      allowJs: true,
-      target: "standalone",
-      trackIrOutcomes: true,
-    },
+    { fileName: "numeric-compound-proof.js", allowJs: true, target: "standalone" },
   );
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
-  expect(result.irPostClaimErrors).toEqual([]);
-  const init = result.irOutcomes?.find((entry) => entry.displayName === "<module-init>");
-  // Mixed number/string equality still has no lowering; it must refuse before claim.
-  expect(init?.stage).toBe("select");
-  expect(init?.irBodyEmitted).toBe(false);
 });

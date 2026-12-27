@@ -8,7 +8,7 @@ import {
   type PropertyReadProfiling,
 } from "../src/backend/wasmgc/program/property-read-profile.js";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { WasmModule } from "../src/ir/types.js";
 import {
   compileMulti,
@@ -126,7 +126,6 @@ const withLaterLocals = [
 }, source);
 
 async function build(propertyReadProfiling?: PropertyReadProfiling, checker = source) {
-  await new Promise<void>((ready) => setImmediate(ready));
   const emission = vi.spyOn(binaryEmitter, "emitBinary");
   try {
     const result = await compileMulti(

@@ -78,6 +78,26 @@ const nested = () =>
   });
 
 describe("a packed function", () => {
+  it("reserves the rows for nested instructions and their operands on the first read", () => {
+    const fn = nested();
+    const packed = pack(fn);
+    expect([packed.instrCount, packed.operandCount, packed.firstCount]).toEqual([7, 15, 4]);
+    expect(packed.part).toHaveLength(packed.instrCount);
+    expect(packed.operands).toHaveLength(packed.operandCount);
+    expect(packed.firsts).toHaveLength(packed.firstCount);
+    expect(unpackFunction(packed)).toBe(fn);
+  });
+
+  it("counts empty arms and block terminators separately", () => {
+    const empty: IrInstr = { kind: "if.stmt", cond: v(2), then: [], else: [], result: null, resultType: null };
+    const fn = functionOf({ instrs: [empty], terminator: goesTo(1) }, { instrs: [], terminator: returns(0) });
+    const packed = pack(fn);
+    expect(packed.part).toHaveLength(1);
+    expect([...packed.operands]).toEqual([2, 0]);
+    expect([...packed.firsts]).toEqual([NONE, NONE]);
+    expect(unpackFunction(packed)).toBe(fn);
+  });
+
   it("comes back as itself when nothing changed", () => {
     const fn = nested();
     expect(unpackFunction(pack(fn))).toBe(fn);

@@ -143,6 +143,15 @@ const agreeOnNull = (from: ReferenceStorage["absent"], to: ReferenceStorage["abs
 const optionalNumber = (builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined =>
   builder.numberContent(value) ?? nullableNumbers.get(builder, value);
 
+/** The f64 of `value`, which is known as a number, or as a number or undefined, with that as a hole. */
+export function knownNumber(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {
+  const operand = builder.boxOperand(value) ?? value;
+  const type = builder.typeOf(operand);
+  return type.kind === "val" && type.val.kind === "f64"
+    ? builder.emitQuietNumber(operand)
+    : builder.numberContent(value);
+}
+
 /**
  * A number, or undefined or null, as a site's value, whose box only the uses make that need one. ToNumber of undefined
  * reads the f64. That of null is another number.

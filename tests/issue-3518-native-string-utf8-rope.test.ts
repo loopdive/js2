@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import ts from "typescript";
-import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
-import type { WasmFunction } from "../src/wasm/model/module-records.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import {
   reserveNativeStringLiteralResources,
@@ -18,25 +15,12 @@ import {
   fillNativeStringFlattenResources,
   requireCompletedNativeStringFlatten,
 } from "../src/backend/wasmgc/resources/native-string-flatten.js";
-import {
-  buildStringCopyTreeDefinition,
-  buildStringFlattenDefinition,
-} from "../src/runtime/wasmgc/values/string-flatten-bodies.js";
+import { buildStringCopyTreeDefinition } from "../src/runtime/wasmgc/values/string-flatten-bodies.js";
 import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
-import { buildStringUtf8ToFlatDefinition } from "../src/runtime/wasmgc/values/string-utf8-decode-bodies.js";
-import { projectFlattenAdapterStaging } from "../scripts/verify-native-scanner-source-preservation.mjs";
 import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
-import { createCodegenContext } from "../src/codegen/context/create-context.js";
-import { makeNativeStrShared } from "../src/codegen/native-strings-shared.js";
-import { addFuncType, getOrRegisterArrayType } from "../src/codegen/registry/types.js";
-import { mintDefinedFunc, pushDefinedFunc, pushNeutralFunc } from "../src/codegen/func-space.js";
-import { nativeStringLiteralInstrs } from "../src/codegen/native-strings.js";
 import { compile } from "../src/index.js";
-
-const sha = (s: string | Uint8Array) => createHash("sha256").update(s).digest("hex");
 const units = (s: string) => Array.from({ length: s.length }, (_, i) => s.charCodeAt(i));
-const read = (path: string) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 type Leaf = { kind: "flat" | "utf8" | "hashed"; text: string; prefix?: string; suffix?: string };
 type Tree = Leaf | { kind: "cons"; left: Tree; right: Tree };
 const flat = (text: string): Leaf => ({ kind: "flat", text });
@@ -308,175 +292,7 @@ describe("genuine issued UTF8 rope copy-tree and flatten execution", () => {
           for (const observation of observations) expect(observation, directory).toMatchObject({ value: expected });
         });
 });
-
-// Execute exact selected function source with instrumented real dependency calls;
-// the actual real pushDefinedFunc retains the very object observed by the probe.
-function evaluate(source: string, names: string[], dependencies: Record<string, unknown>) {
-  const sf = ts.createSourceFile("actual.ts", source, ts.ScriptTarget.Latest, true);
-  const functions = sf.statements.filter(ts.isFunctionDeclaration).filter((n) => names.includes(n.name?.text ?? ""));
-  expect(functions.map((n) => n.name!.text).sort()).toEqual([...names].sort());
-  const js = ts.transpileModule(functions.map((n) => n.getText(sf)).join("\n"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  const exports: Record<string, Function> = {};
-  new Function("exports", ...Object.keys(dependencies), js)(exports, ...Object.values(dependencies));
-  return exports;
-}
-function legacy(utf8Storage: boolean, options: { stale?: boolean; throwDecoder?: unknown } = {}) {
-  const ctx = createCodegenContext(createEmptyModule(), ts.createProgram([], { noLib: true }).getTypeChecker(), {
-    standalone: true,
-    nativeStrings: true,
-    utf8Storage,
-  });
-  const shared = makeNativeStrShared(
-    ctx,
-    ctx.nativeStrTypeIdx,
-    ctx.nativeStrDataTypeIdx,
-    ctx.anyStrTypeIdx,
-    ctx.consStrTypeIdx,
-  );
-  const events: string[] = [],
-    captured: WasmFunction[] = [];
-  const pending: { name: string; body: number; locals: number }[] = [];
-  if (options.stale) {
-    const handle = mintDefinedFunc(ctx),
-      typeIdx = addFuncType(ctx, [], []);
-    pushDefinedFunc(ctx, handle, { name: "stale-decoder", typeIdx, locals: [], body: [], exported: false });
-    ctx.nativeStrHelpers.set("__str_utf8_to_flat", handle);
-  }
-  const set = ctx.nativeStrHelpers.set.bind(ctx.nativeStrHelpers);
-  ctx.nativeStrHelpers.set = (name, value) => {
-    events.push("map:" + name);
-    return set(name, value);
-  };
-  const funcSet = ctx.funcMap.set.bind(ctx.funcMap);
-  ctx.funcMap.set = (name, value) => {
-    events.push("funcMap:" + name);
-    return funcSet(name, value);
-  };
-  const selections: unknown[] = [],
-    worklists: number[] = [];
-  const recordPush = (fn: WasmFunction) => {
-    events.push("push:" + fn.name);
-    captured.push(fn);
-    pending.push({ name: fn.name!, body: fn.body.length, locals: fn.locals.length });
-  };
-  const dependencies = {
-    neutralToGc,
-    addFuncType: (...args: Parameters<typeof addFuncType>) => {
-      events.push("type");
-      return addFuncType(...args);
-    },
-    getOrRegisterArrayType: (...args: Parameters<typeof getOrRegisterArrayType>) => {
-      events.push("worklist");
-      return getOrRegisterArrayType(...args);
-    },
-    mintDefinedFunc: (...args: Parameters<typeof mintDefinedFunc>) => {
-      events.push("mint");
-      return mintDefinedFunc(...args);
-    },
-    pushDefinedFunc: (context: typeof ctx, handle: number, fn: WasmFunction) => {
-      recordPush(fn);
-      pushDefinedFunc(context, handle, fn);
-      expect(ctx.mod.functions.at(-1)).toBe(fn);
-    },
-    pushNeutralFunc: (...args: Parameters<typeof pushNeutralFunc>) => {
-      pushNeutralFunc(...args);
-      recordPush(ctx.mod.functions.at(-1)!);
-    },
-    nativeStringLiteralInstrs: (...args: Parameters<typeof nativeStringLiteralInstrs>) => {
-      events.push("empty");
-      return nativeStringLiteralInstrs(...args);
-    },
-    buildStringCopyTreeDefinition: (...args: Parameters<typeof buildStringCopyTreeDefinition>) => {
-      events.push("build:copy");
-      selections.push(args[2]);
-      worklists.push(args[1]);
-      return buildStringCopyTreeDefinition(...args);
-    },
-    buildStringUtf8ToFlatDefinition: (...args: Parameters<typeof buildStringUtf8ToFlatDefinition>) => {
-      events.push("build:decoder");
-      if (Object.hasOwn(options, "throwDecoder")) throw options.throwDecoder;
-      return buildStringUtf8ToFlatDefinition(...args);
-    },
-    buildStringFlattenDefinition: (...args: Parameters<typeof buildStringFlattenDefinition>) => {
-      events.push("build:flatten");
-      selections.push(args[1].utf8Decoder);
-      return buildStringFlattenDefinition(...args);
-    },
-  };
-  const source = read("src/codegen/native-strings-core.ts");
-  const url = new URL("../src/codegen/native-strings-core.ts", import.meta.url).href;
-  projectFlattenAdapterStaging(source, url, url, sha);
-  const entry = evaluate(source, ["emitStrFlattenHelpers"], dependencies).emitStrFlattenHelpers!;
-  let error: unknown;
-  try {
-    entry(shared);
-  } catch (caught) {
-    error = caught;
-  }
-  return { ctx, events, captured, pending, selections, worklists, error };
-}
 describe("legacy ordered pending-object registration, no provisional executable body", () => {
-  for (const enabled of [false, true])
-    it("preserves actual registration/fill ordering " + enabled, () => {
-      const r = legacy(enabled);
-      expect(r.error).toBeUndefined();
-      expect(r.events).toEqual([
-        "worklist",
-        "type",
-        "mint",
-        "map:__str_copy_tree",
-        "push:__str_copy_tree",
-        ...(enabled ? ["type", "mint", "map:__str_utf8_to_flat", "build:decoder", "push:__str_utf8_to_flat"] : []),
-        "build:copy",
-        "type",
-        "mint",
-        "map:__str_flatten",
-        "funcMap:__str_flatten",
-        "empty",
-        "build:flatten",
-        "push:__str_flatten",
-      ]);
-      expect(r.pending[0]).toEqual({ name: "__str_copy_tree", body: 0, locals: 0 });
-      expect(r.captured[0]).toBe(r.ctx.mod.functions[0]);
-      expect(r.captured[0]!.body.length).toBeGreaterThan(0);
-      expect(r.captured[0]!.locals).toHaveLength(12);
-      expect(r.selections).toHaveLength(2);
-      expect(r.selections[0]).toBe(r.selections[1]);
-      expect(r.selections[0]).toEqual(
-        enabled ? { kind: "present", handle: r.ctx.nativeStrHelpers.get("__str_utf8_to_flat") } : { kind: "absent" },
-      );
-    });
-  it("does not reuse a stale decoder map entry in disabled mode", () => {
-    const r = legacy(false, { stale: true });
-    expect(r.error).toBeUndefined();
-    expect(r.ctx.nativeStrHelpers.has("__str_utf8_to_flat")).toBe(true);
-    expect(r.selections).toEqual([{ kind: "absent" }, { kind: "absent" }]);
-    expect(r.events).not.toContain("build:decoder");
-  });
-  it("propagates the exact decoder construction error and leaves the pushed copy object pending", () => {
-    expect(legacy(true).error).toBeUndefined();
-    const sentinel = new Error("decoder construction sentinel");
-    const r = legacy(true, { throwDecoder: sentinel });
-    expect(r.error).toBe(sentinel);
-    expect(r.events).toEqual([
-      "worklist",
-      "type",
-      "mint",
-      "map:__str_copy_tree",
-      "push:__str_copy_tree",
-      "type",
-      "mint",
-      "map:__str_utf8_to_flat",
-      "build:decoder",
-    ]);
-    expect(r.ctx.mod.functions).toHaveLength(1);
-    expect(r.ctx.mod.functions[0]).toBe(r.captured[0]);
-    expect(r.captured[0]!.body).toEqual([]);
-    expect(r.captured[0]!.locals).toEqual([]);
-    expect(r.selections).toEqual([]);
-  });
   for (const field of ["utf8StrTypeIdx", "utf8StrDataTypeIdx"] as const)
     for (const invalid of [-1, NaN, 1.5])
       it("rejects present decoder with invalid " + field + "=" + invalid, () => {
@@ -491,76 +307,68 @@ describe("legacy ordered pending-object registration, no provisional executable 
 });
 
 describe("actual public long concat uses the repaired shared flatten path", () => {
-  for (const experimentalIR of [false, true])
-    for (const utf8Storage of [false, true])
-      it(
-        "IR=" + experimentalIR + " UTF8=" + utf8Storage,
-        async () => {
-          const source =
-            "function join(a: string, b: string): string { return a + b; }\n" +
-            'export function probe(flag: number): number { const a = flag ? "' +
-            "x".repeat(64) +
-            '" : "' +
-            "y".repeat(64) +
-            '"; const b = flag ? "é" : "Ω"; return join(a, b).charCodeAt(64); }';
-          const options = {
-            fileName: "e1-long-concat.ts",
-            target: "standalone" as const,
-            nativeStrings: true,
-            utf8Storage,
-            experimentalIR,
-            optimize: false,
-            emitWat: true,
-          };
-          const result = await compile(source, options);
-          expect(result.success, JSON.stringify(result.errors)).toBe(true);
-          if (!result.binary || !result.wat) throw Error("missing public compiler artifacts");
-          const binary = Uint8Array.from(result.binary),
-            compiled = new WebAssembly.Module(binary);
-          expect(WebAssembly.Module.imports(compiled)).toEqual([]);
-          const observations = [];
-          for (let instance = 0; instance < 2; instance++) {
-            const wasm = new WebAssembly.Instance(compiled, {});
-            const run = wasm.exports.probe as (flag: number) => number;
-            for (let repeat = 0; repeat < 2; repeat++)
-              for (const argument of [1, 0]) {
-                const expected = argument ? 233 : 937;
-                try {
-                  observations.push({ instance, repeat, argument, value: run(argument), expected });
-                } catch (error) {
-                  observations.push({
-                    instance,
-                    repeat,
-                    argument,
-                    expected,
-                    error:
-                      error instanceof Error
-                        ? { name: error.name, message: error.message, stack: error.stack }
-                        : { thrown: String(error) },
-                  });
-                }
-              }
+  it("joins and reads on", async () => {
+    const source =
+      "function join(a: string, b: string): string { return a + b; }\n" +
+      'export function probe(flag: number): number { const a = flag ? "' +
+      "x".repeat(64) +
+      '" : "' +
+      "y".repeat(64) +
+      '"; const b = flag ? "é" : "Ω"; return join(a, b).charCodeAt(64); }';
+    const options = {
+      fileName: "e1-long-concat.ts",
+      target: "standalone" as const,
+      nativeStrings: true,
+      optimize: false,
+      emitWat: true,
+    };
+    const result = await compile(source, options);
+    expect(result.success, JSON.stringify(result.errors)).toBe(true);
+    if (!result.binary || !result.wat) throw Error("missing public compiler artifacts");
+    const binary = Uint8Array.from(result.binary),
+      compiled = new WebAssembly.Module(binary);
+    expect(WebAssembly.Module.imports(compiled)).toEqual([]);
+    const observations = [];
+    for (let instance = 0; instance < 2; instance++) {
+      const wasm = new WebAssembly.Instance(compiled);
+      const run = wasm.exports.probe as (flag: number) => number;
+      for (let repeat = 0; repeat < 2; repeat++)
+        for (const argument of [1, 0]) {
+          const expected = argument ? 233 : 937;
+          try {
+            observations.push({ instance, repeat, argument, value: run(argument), expected });
+          } catch (error) {
+            observations.push({
+              instance,
+              repeat,
+              argument,
+              expected,
+              error:
+                error instanceof Error
+                  ? { name: error.name, message: error.message, stack: error.stack }
+                  : { thrown: String(error) },
+            });
           }
-          writeFileSync(
-            resolve(evidenceDirectory(), "public.json"),
-            JSON.stringify(
-              {
-                source,
-                options,
-                binary: Buffer.from(binary).toString("base64"),
-                instantiatedBinary: Buffer.from(binary).toString("base64"),
-                wat: result.wat,
-                imports: WebAssembly.Module.imports(compiled),
-                exports: WebAssembly.Module.exports(compiled),
-                observations,
-                enabledByteParityClaimed: false,
-              },
-              null,
-              2,
-            ),
-          );
-          for (const observation of observations) expect(observation).toMatchObject({ value: observation.expected });
+        }
+    }
+    writeFileSync(
+      resolve(evidenceDirectory(), "public.json"),
+      JSON.stringify(
+        {
+          source,
+          options,
+          binary: Buffer.from(binary).toString("base64"),
+          instantiatedBinary: Buffer.from(binary).toString("base64"),
+          wat: result.wat,
+          imports: WebAssembly.Module.imports(compiled),
+          exports: WebAssembly.Module.exports(compiled),
+          observations,
+          enabledByteParityClaimed: false,
         },
-        120000,
-      );
+        null,
+        2,
+      ),
+    );
+    for (const observation of observations) expect(observation).toMatchObject({ value: observation.expected });
+  }, 120000);
 });

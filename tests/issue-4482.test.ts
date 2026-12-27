@@ -55,7 +55,7 @@ async function runStandalone(src: string, fn = "f"): Promise<unknown> {
   const mod = await WebAssembly.compile(r.binary as BufferSource);
   // Standalone means standalone — no host bridge may leak in behind these arms.
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = await WebAssembly.instantiate(mod, {});
+  const { exports } = await WebAssembly.instantiate(mod, r.importObject);
   return (exports as Record<string, () => unknown>)[fn]!();
 }
 

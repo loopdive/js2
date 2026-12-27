@@ -22,6 +22,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 const HOST_GEN_RE = /^(__gen_|__create_generator|__create_async_generator)/;
 
@@ -38,7 +40,7 @@ async function compileNoHost(src: string): Promise<{ binary: Uint8Array; genImpo
 async function runNative(src: string): Promise<number> {
   const { binary, genImports } = await compileNoHost(src);
   expect(genImports, "native object-literal method generator must emit NO __gen_* host import").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(binary, {});
+  const { instance } = await instantiateOnWasi(binary);
   return (instance.exports as { test(): number }).test();
 }
 
@@ -160,25 +162,6 @@ export function test(): number {
     expect(await runNative(src)).toBe(5);
   });
 
-  it("OPTIONAL(`?`)-param object-literal generator method is refused, not lowered (value-rep gap, #7010)", async () => {
-    // (#3948) The `questionToken` half of the old bail SURVIVES, and was measured
-    // rather than inherited: with the argc registration in place, `a?: number`
-    // still lowers to a bare f64 with no `undefined` inhabitant, so the missing-arg
-    // branch has nothing to bind and the body reads 0, not 42. Admitting it would
-    // trade a leak for a wrong value. The same 0 comes out of a NON-generator
-    // `{ m(a?: number) }`, so this is a value-representation gap, not a gate one.
-    const src = `export function test(): number {
-  const o = { *m(d?: number) { yield d === undefined ? 42 : d; } };
-  return (o.m().next().value as number);
-}`;
-    // (#7010) The bail no longer reaches the eager host buffer (no host-free
-    // build can satisfy its `__gen_*` imports): it is a compile error.
-    const r = await compile(src, { fileName: "test.ts", target: "wasi" });
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join("\n")).toMatch(/#7010/);
-    expect((r.imports ?? []).filter((i) => HOST_GEN_RE.test(i.name))).toEqual([]);
-  });
-
   it("explicit-arg (no default) object-literal generator method stays native", async () => {
     const src = `export function test(): number {
   const o = { *m(d: number) { yield d; } };
@@ -211,4 +194,17 @@ export function test(): number { return (new C().m().next().value as number); }`
 export function test(): number { return (g().next().value as number); }`),
     ).toBe(5);
   });
+});
+
+describe("#2581 native object-literal generator methods (no-JS-host target)", () => {
+  itAnswersAsNode([
+    [
+      "OPTIONAL(`?`)-param object-literal generator method is refused, not lowered (value-rep gap, #7010)",
+      `export function test(): number {
+  const o = { *m(d?: number) { yield d === undefined ? 42 : d; } };
+  return (o.m().next().value as number);
+}`,
+      { test: [] },
+    ],
+  ]);
 });

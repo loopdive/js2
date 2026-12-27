@@ -3,7 +3,7 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { lastEmitted } from "./helpers/emitted-module.js";

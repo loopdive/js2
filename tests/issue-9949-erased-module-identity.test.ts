@@ -1,17 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compileMulti, type CompileOptions } from "../src/index.js";
-
 import { compileOnIrPath, type IrPathProgram } from "../src/ir-option/compile.js";
-
-// This repository sets a legacy default for its tests. Exercise the package default here.
-beforeAll(() => {
-  vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
 
 type Files = Record<string, string>;
 const tsBody = "export function f(): number { return 11; }";

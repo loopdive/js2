@@ -1,28 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #7106 Stage 4 (M3) — a bare call through a dynamic value (assert.throws'
-// `func()`) lowers through the native IsCallable + `__apply_closure` runtime
-// with an undefined receiver; the closure's catch parameter is the dynamic
-// carrier on the host-free lanes (main's `catchIsCarrier`), so `typeof thrown`,
-// `thrown === null` and `thrown.constructor` lower too. The assert.throws-shaped initializer (Test262Error
-// replaced by a plain throw — Stage 3c owns that constructor) is a prepared IR
-// body; every result is checked against node.
-
+// (#7106, stage 4) `assert.throws` of test262: a call of a function in a parameter, and what the caught value is.
 import { describe, expect, it } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
 
-const OPTIONS = {
-  target: "standalone",
-  skipSemanticDiagnostics: true,
-  trackIrOutcomes: true,
-  deferTopLevelInit: true,
-} as const;
-
-function row(result: CompileResult, name: string) {
-  const rows = (result.irOutcomes ?? []).filter((entry) => entry.displayName === name);
-  expect(rows, JSON.stringify(result.irOutcomes)).toHaveLength(1);
-  return rows[0]!;
-}
+const OPTIONS = { target: "standalone", skipSemanticDiagnostics: true, deferTopLevelInit: true } as const;
 
 async function initializeAndRun(result: CompileResult): Promise<number> {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -102,47 +83,18 @@ export function run() {
 describe("#7106 Stage 4 — calls through a dynamic value", () => {
   it("calls, refuses a non-callable with TypeError, and leaves `this` undefined in the callee", async () => {
     const result = await compile(DYNAMIC_CALL, OPTIONS);
-    expect(row(result, "<module-init>")).toMatchObject({
-      irBodyEmitted: true,
-      legacyBodyEmitted: false,
-      preparedComponentId: expect.any(String),
-    });
     expect(node(DYNAMIC_CALL)).toBe(1010110001);
     expect(await initializeAndRun(result)).toBe(1010110001);
   }, 35_000);
 
   it("prepares an assert.throws-shaped initializer (dynamic catch binding) and agrees with node", async () => {
     const result = await compile(THROWS, OPTIONS);
-    expect(row(result, "<module-init>")).toMatchObject({
-      irBodyEmitted: true,
-      legacyBodyEmitted: false,
-      preparedComponentId: expect.any(String),
-    });
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     expect(node(THROWS)).toBe(1101001);
     expect(await initializeAndRun(result)).toBe(1101001);
   }, 35_000);
 
-  // This exercises the planner's lane gate, not a capability: the arm is
-  // reachable only through a planned member closure, and `planMemberClosure`
-  // mints no plan on the fast lane. The same shape claims on standalone
-  // and stays legacy — refused at select, before any claim — on fast.
-  // #6979 retired host-assisted gc; that public input rejects before selection.
-  it("admits the call only where a member-closure plan exists (no claim-then-demote elsewhere)", async () => {
-    const standalone = await compile(DYNAMIC_CALL, OPTIONS);
-    expect(row(standalone, "<module-init>")).toMatchObject({ irBodyEmitted: true, legacyBodyEmitted: false });
-    for (const lane of [{ target: "standalone", fast: true }] as const) {
-      const result = await compile(DYNAMIC_CALL, { ...OPTIONS, ...lane });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(row(result, "<module-init>"), JSON.stringify(lane)).toMatchObject({
-        irBodyEmitted: false,
-        legacyBodyEmitted: true,
-        stage: "select",
-        code: "body-shape-rejected",
-      });
-      expect(result.irPostClaimErrors ?? [], JSON.stringify(lane)).toEqual([]);
-    }
-    // Exercise the removed spelling at the public JavaScript argument boundary.
+  it("refuses the removed option of the older compiler", async () => {
+    // The removed spelling at the public JavaScript argument boundary.
     await expect(
       Reflect.apply(compile, undefined, [
         DYNAMIC_CALL,

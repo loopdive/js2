@@ -1,45 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * (#6651 cluster H, slice H2) §10.4.2.1 step 1 — a SYMBOL property key on an
- * Array exotic object is neither an array index nor `"length"`, so
- * `[[DefineOwnProperty]]` / `[[GetOwnProperty]]` are the ORDINARY ones.
- *
- * The standalone vec overlay (`vec-overlay.ts`) guarded all four of its natives
- * with `stringKeyGuard`, whose bail RETURNS. For `__vec_dp_value` and
- * `__vec_dp_accessor` that meant the definition was silently DROPPED; for
- * `__vec_gopd` it answered `undefined` for a property the store actually held;
- * and the `__extern_get` / `__vec_prop_get` read prologue skipped the companion
- * consult for a symbol key, so even a definition that had landed was invisible.
- *
- * Measured on the branch base (one standalone module, all eight questions):
- *
- * | question                                                  | base        | spec    |
- * | --------------------------------------------------------- | ----------- | ------- |
- * | `gOPD(arr, sym)` after an accessor define                  | `undefined` | object  |
- * | `arr[sym]` after an accessor define                        | `undefined` | `false` |
- * | the getter ran                                             | never       | once    |
- * | `arr[sym]` after a DATA define                             | `undefined` | `11`    |
- * | `gOPD(arr, sym)` after a plain `arr[sym] = 9` assignment   | `undefined` | object  |
- * | the same three on a PLAIN object (the control)             | correct     | correct |
- *
- * The plain-object column is what makes this a carrier bug rather than a
- * symbol-key bug: the `$Object` define/gOPD natives were always right, and the
- * array-carrier overlay was refusing to reach them.
- *
- * The last row is the #4010 two-table seam: a symbol expando written by plain
- * ASSIGNMENT lands in the #3537 bag, not in the #3251 companion, so the gOPD
- * symbol arm has to fall through to the bag rather than answer the companion's
- * miss. Both directions are pinned below.
- *
- * This is #6485's recorded `is-concat-spreadable-get-order` residual: that test
- * installs `Object.defineProperty(arr, Symbol.isConcatSpreadable, {get})` and
- * asserts the getter is observed in §23.1.3.1's order.
- *
- * Negative direction, pinned in the last two cases: a STRING key must keep the
- * index / `"length"` semantics the overlay exists for (`arr.length` stays live,
- * an index write still lands in the vec), which is what the added symbol arms
- * must not disturb.
- */
+// (#6651, slice H2) A property of an array with a symbol as its key behaves as one of any other object: definitions,
+// descriptors, getters and assignments. A key that is a text keeps the rules for indices and `length`.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -51,7 +12,6 @@ async function runLines(body: string): Promise<string[]> {
     skipSemanticDiagnostics: true,
     target: "standalone",
     nativeStrings: true,
-    hostBridge: "always",
     deferTopLevelInit: true,
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);

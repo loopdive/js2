@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { compile, compileProject } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { js2Exports } from "./helpers/both-answers.js";
 
 const TMP = resolve(dirname(fileURLToPath(import.meta.url)), "../.tmp/issue-4384-moment-js-runtime-body");
 
@@ -144,8 +145,7 @@ export function test(): number { return read([1], 3) === undefined ? 42 : 0; }
   });
 
   it("invokes a four-argument callback selected through a runtime object key", async () => {
-    const result = await compile(
-      `var callbacks = {};
+    const source = `var callbacks = {};
 function register(key, callback) { callbacks[key] = callback; }
 function invoke(key, a, b, c, d) { return callbacks[key](a, b, c, d); }
 register("token", function (a, b, c, d) { return a + b + c + d; });
@@ -154,19 +154,9 @@ function driver() {
   return invoke("token", 10, 11, 12, 9);
 }
 export function test() { return driver(); }
-`,
-      {
-        fileName: "runtime-key-four-argument-callback.js",
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-      },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(WebAssembly.validate(result.binary)).toBe(true);
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const instance = await instantiate(result.binary, imports);
-    expect((instance.exports.test as () => number)()).toBe(42);
+`;
+    const { test } = await js2Exports(source, { fileName: "callback.js", skipSemanticDiagnostics: true });
+    expect(test!()).toBe(42);
   });
 
   it("hoists forward sibling declarations inside a function expression", async () => {
@@ -421,8 +411,7 @@ export function test(): number { return factory(); }
     expect((instance.exports.test as () => number)()).toBe(42);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps an eagerly boxed callable initializer's cell type stable", async () => {
+  it("keeps an eagerly boxed callable initializer's cell type stable", async () => {
     const result = await compile(
       `const factory = function (): number {
   var callback = function (_value: number): number { return 1; };

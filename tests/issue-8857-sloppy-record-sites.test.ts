@@ -296,7 +296,10 @@ var out = solo.call({ k: 1 }) + "|" + solo.self() + "|" + solo.call([]) + "|" + 
       const reads = watFunctionNames(wat)
         .filter((name) => /\bsolo\b/.test(name))
         .map((name) =>
-          watCallTargets(wat, watFunction(wat, name)).filter((target) => target.endsWith("js.object.get")),
+          // (#10003) Either the Get itself or the shared read, which tests the kind of the receiver first.
+          watCallTargets(wat, watFunction(wat, name)).filter((target) =>
+            /(js\.object\.get|__get_with_property_read_base)$/.test(target),
+          ),
         );
       expect(reads.flat()).toHaveLength(1);
     },

@@ -19,6 +19,7 @@
 // Base tree: the numeric-default and omitted-formal cases fail; the
 // string-default (a ref formal, zero-padded + `ref.is_null` default) and
 // explicit-null cases are guards that pass on both trees.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 
@@ -32,15 +33,12 @@ export function at(i) { return __s.charCodeAt(i); }`;
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    hostBridge: "off",
   } as never);
   if (!result.success) return `CE ${result.errors?.[0]?.message?.slice(0, 160)}`;
-  const imports = (result.importObject ?? {}) as Record<string, unknown> & {
-    __setInstance?: (i: WebAssembly.Instance) => void;
+  const { instance } = await WebAssembly.instantiate(result.binary as Uint8Array, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, (...args: number[]) => number> & {
+    __module_init?: () => void;
   };
-  const { instance } = await WebAssembly.instantiate(result.binary as Uint8Array, imports as never);
-  imports.__setInstance?.(instance);
-  const exports = instance.exports as Record<string, (...args: number[]) => number> & { __module_init?: () => void };
   exports.__module_init?.();
   const len = exports.prepare!();
   let out = "";
