@@ -11,6 +11,7 @@ import {
   classFields,
   classHeritage,
   findConstructorImplementation,
+  isDerivedConstructor,
   isTopLevelClass,
 } from "../../shared/class-syntax.js";
 import { refersToPrivateName } from "../../shared/private-names.js";
@@ -297,6 +298,8 @@ const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block }
   (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn) || api.isAccessor(fn)) &&
   fn.body !== undefined &&
   isTopLevelClass(fn.parent) &&
+  // Without a leading `super(…)`, a derived constructor may throw at its end, or give an object of its own.
+  isDerivedConstructor(fn) === (leadingSuper(fn) !== undefined) &&
   nodesOf(fn.body, isSuper).every(({ parent }) => parent === leadingSuper(fn));
 
 const isSuper = ({ kind }: ts.Node): boolean => kind === api.SyntaxKind.SuperKeyword;

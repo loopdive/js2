@@ -46,6 +46,6 @@ function classify(code) { //| func @classify(%0: i32 code) -> string {
 }
 classify(2);              //| func @<module-init>() {
                           //|   %0: i32 = const i32 2
-                          //|   %1: string = call @classify (%0)
+                          //|   %1: string = call @classify (%0) effects={reads=[], writes=[], throws=true, creates=false, runsClosures=false}
                           //|   return
                           //| }

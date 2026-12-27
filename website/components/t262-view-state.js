@@ -7,7 +7,8 @@
  *   /benchmarks/report.html?edition=ES2020
  *
  * Every figure comes from the IR compiler path. The visitor chooses the memory
- * model of the compiled program: WasmGC (the default) or linear memory (#9212).
+ * model of the compiled program: WasmGC (the default) or linear memory (#9212),
+ * or the program for linear memory built as a native executable (#9904).
  * The older lanes (direct codegen, JS host) are history the trend graph draws
  * in the background; no view shows them in detail.
  *
@@ -25,6 +26,7 @@
   const BACKENDS = {
     wasmgc: { label: "WasmGC", note: "browsers, Node.js", target: "standalone", dir: "" },
     linear: { label: "Linear memory", note: "any Wasm runtime", target: "linear", dir: "linear/" },
+    native: { label: "Native", note: "executable, no Wasm runtime", target: "native", dir: "native/" },
   };
   /** Not a backend: the artifacts of direct codegen and the JS host, read as they are. */
   const DIRECT = "direct";
@@ -79,7 +81,7 @@
   };
 
   /**
-   * Fills `node` with the WasmGC / linear memory switch. The choices are links:
+   * Fills `node` with the switch between the backends. The choices are links:
    * each opens a fresh document, so no figure of one backend survives on the
    * other's page. A click takes the edition selected at that moment along.
    */

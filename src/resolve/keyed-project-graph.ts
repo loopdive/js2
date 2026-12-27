@@ -3,17 +3,34 @@
 // A resolved import graph as the multi-file compilers take it: files under virtual keys, and the edges between them.
 
 import * as path from "path";
-import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { ModuleResolver } from "../resolve.js";
 
 /** A resolved import graph in the shape the multi-file compilers take (see `keyedProjectGraph`). */
 export interface KeyedProjectGraph {
-  /** Each file's source, keyed by its path from the root directory (`./`-prefixed unless it starts with a dot). */
+  /** Each file's source, keyed by its path from the virtual root (`./`-prefixed unless it starts with a dot). */
   readonly files: Record<string, string>;
   /** Canonical file path to its key in `files`. */
   readonly fileKeys: Map<string, string>;
   /** Importer key to specifier to target key, as the resolver found each import on disk. */
   readonly projectResolutions: ProjectModuleResolutions;
+}
+
+/**
+ * (#9953) The virtual filesystem resolves .. at its root to the root itself.
+ * If this would make distinct files share a key, place the whole graph
+ * under a common ancestor. Leave ordinary projects' keys and maps alone.
+ */
+function virtualRoot(files: ReadonlyMap<string, string>, rootDir: string): string {
+  const names = new Set<string>();
+  let common = path.resolve(rootDir);
+  for (const file of files.keys()) {
+    const relative = path.relative(rootDir, file);
+    names.add(normalizeMultiFileName(relative));
+    if (!relative.startsWith(`..${path.sep}`)) continue;
+    while (path.relative(common, file).startsWith(`..${path.sep}`)) common = path.dirname(common);
+  }
+  return names.size === files.size ? rootDir : common;
 }
 
 /**
@@ -26,10 +43,11 @@ export function keyedProjectGraph(
   rootDir: string,
   resolver: Pick<ModuleResolver, "canonicalize" | "getResolvedImports">,
 ): KeyedProjectGraph {
+  const root = virtualRoot(allFiles, rootDir);
   const files: Record<string, string> = {};
   const fileKeys = new Map<string, string>();
   for (const [filePath, content] of allFiles) {
-    const relPath = path.relative(rootDir, filePath);
+    const relPath = path.relative(root, filePath);
     const key = relPath.startsWith(".") ? relPath : `./${relPath}`;
     files[key] = content;
     fileKeys.set(resolver.canonicalize(filePath), key);
