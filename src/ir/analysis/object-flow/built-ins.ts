@@ -81,6 +81,9 @@ const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
   ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
 ]);
 
+/** Begins the path of the function behind an accessor. */
+const GETTER = "get ";
+
 const WRITES_LAST_INDEX = /^RegExp\.prototype\.(?!toString$)/;
 
 const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
@@ -187,7 +190,7 @@ export class BuiltIns {
   }
 
   /** A function that the language makes. */
-  function(at: ts.Node | string, role: string, code: Code): Known {
+  function(at: ts.Node, role: string, code: Code): Known {
     return only(this.machine.objectAt(at, role, { ...this.functionShape, code }));
   }
 
@@ -386,13 +389,18 @@ export class BuiltIns {
     if (typeof path !== "string" || typeof key !== "string" || key === "__proto__") return undefined;
     const kind = key === SYMBOL ? "get" : engineProperty(path, key);
     if (kind !== "get") return kind === undefined ? undefined : NONE;
-    const call: Code["call"] = (self) => {
-      this.machine.outside.touch(self);
-      // Those under a symbol give a name (`Symbol.toStringTag`) or the object itself (`Symbol.species`).
-      return join(UNDEFINED, key === SYMBOL ? join(self, STRING) : this.#getter(path, key));
-    };
-    return this.function(`${path}.${key}`, "getter", { call });
+    return only(this.#object(`${GETTER}${path}.${key}`));
   }
+
+  /** What the getter behind the property at `path` gives. */
+  readonly #getterRow =
+    (path: string): Row =>
+    ({ self }) => {
+      const end = path.lastIndexOf(".");
+      const key = path.slice(end + 1);
+      // Those under a symbol give a name (`Symbol.toStringTag`) or the object itself (`Symbol.species`).
+      return join(UNDEFINED, key === SYMBOL ? join(self, STRING) : this.#getter(path.slice(0, end), key));
+    };
 
   /** `size`, `flags`, …: accessors of a prototype. */
   #getter(path: string, name: string): Known {
@@ -510,7 +518,10 @@ export class BuiltIns {
   }
 
   /** A typed array does what an array does, where no table has another row for it. */
-  readonly #rowOf = (path: string): Row | undefined => this.#rows.get(path) ?? this.#rows.get(asOfArray(path));
+  readonly #rowOf = (path: string): Row | undefined =>
+    path.startsWith(GETTER)
+      ? this.#getterRow(path.slice(GETTER.length))
+      : (this.#rows.get(path) ?? this.#rows.get(asOfArray(path)));
 
   /** What the tables say of a function, or anything that can come of its arguments. */
   #result(path: string, call: Call): Known {

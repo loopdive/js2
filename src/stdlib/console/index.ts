@@ -5,6 +5,7 @@
  */
 import { format } from "./format.js";
 
+// Spelled out for the audit behind `library-facts.ts`: a loop over the names could define any property.
 const { log, warn, error, info, debug } = console;
 const printers = {
   log: (...args: unknown[]): void => log(format(args)),

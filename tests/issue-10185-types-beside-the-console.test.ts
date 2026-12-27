@@ -57,6 +57,7 @@ describe("#10185 the part of the console library for objects that print themselv
     `const make = Symbol["for"], key = make("a");`,
     `const { for: make } = Symbol;`,
     `const make = Symbol.for;`,
+    `const make = (name, symbol) => symbol(name); make("a", Symbol.for);`,
   ])("is in a program with %s", (code) => {
     expect(has(code)).toBe(true);
   });
@@ -81,6 +82,15 @@ describe("#10185 the audit of what a file changes", () => {
     expect(found(`${get("Map.prototype", '"size"')} Object.freeze(read(String.prototype));`)).toEqual([]);
   });
 
+  it("reports what changes a getter of the language, or hands it on", () => {
+    const get = 'const { get } = Object.getOwnPropertyDescriptor(Map.prototype, "size");';
+    const kinds = (code: string) => found(get + code).map(({ kind }) => kind);
+    expect(kinds("get.call = () => 1;")).toEqual(["change"]);
+    expect(kinds('Object.defineProperty(get, "call", { value: 1 });')).toEqual(["change"]);
+    expect(kinds("Object.setPrototypeOf(get, null);")).toEqual(["change"]);
+    expect(kinds("other(get);")).toEqual(["pass"]);
+  });
+
   it("does not take a getter of the program or an unknown one for one of them", () => {
     const own = "Object.defineProperty(Map.prototype, 'size', { get() { Object.prototype.changed = 1; } });";
     const call = (object: string) => `Object.getOwnPropertyDescriptor(${object}, "size").get.call(String.prototype);`;
@@ -94,6 +104,20 @@ describe("#10185 the audit of what a file changes", () => {
     const run = (name: string) => found(`RegExp.prototype.${name}.call(RegExp.prototype, "");`).map(({ kind }) => kind);
     expect(run("toString")).toEqual([]);
     expect(run("test")).toEqual(["change"]);
+  });
+});
+
+describe("#10185 a getter of the language", () => {
+  it.each([
+    "Object.getOwnPropertyDescriptors(Map.prototype).size.get",
+    'Reflect.getOwnPropertyDescriptor(Map.prototype, "size").get',
+    'Map.prototype.__lookupGetter__("size")',
+  ])("is the same function as %s", (other) => {
+    const program = (into: string) =>
+      `${TWICE} const { get } = Object.getOwnPropertyDescriptor(Map.prototype, "size");
+       get.v = 1; ${into}.v = "s"; twice(get.v); export {};`;
+    expect(proven({ "main.js": program(other) })).toEqual([]);
+    expect(proven({ "main.js": program("({})") })).toEqual(["twice(value number) number"]);
   });
 });
 

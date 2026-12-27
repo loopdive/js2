@@ -81,8 +81,10 @@ const makesWrapper = (node: ts.Node): boolean =>
 /** `Symbol.for(name)`: only a name that the code spells tells that it is not Node's `nodejs.util.inspect.custom`. */
 const mayMakeAnySymbol = (node: ts.Node): boolean => {
   if (!(ts.isIdentifier(node) || ts.isStringLiteralLike(node)) || node.text !== "for") return false;
-  const call = node.parent.parent;
-  return !(ts.isCallExpression(call) && call.arguments[0] !== undefined && ts.isStringLiteralLike(call.arguments[0]));
+  const { parent: access } = node;
+  const [name] =
+    ts.isCallExpression(access.parent) && access.parent.expression === access ? access.parent.arguments : [];
+  return name === undefined || !ts.isStringLiteralLike(name);
 };
 
 /** Each optional part, by the nodes without one of which a program makes no object of its kinds. */
