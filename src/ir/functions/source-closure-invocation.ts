@@ -11,11 +11,6 @@ import {
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
 import { IrUnsupportedError } from "../outcomes.js";
-import {
-  requireIrPlanningOwnerUnitId,
-  type IrPlanningDiagnosticOwner,
-  type IrPlanningIdentityContext,
-} from "../planning-identity.js";
 import { isMemberClosure } from "../classes/class-values.js";
 import { endsExpectedArguments } from "./parameter-entry-bindings.js";
 import { assertSourceClosureInvocationEffects } from "./source-closure-invocation-effects.js";
@@ -114,35 +109,27 @@ function planInvocation(
 }
 
 /**
- * Conservative whole-source effect proof: no unknown call, getter, escape or prototype/member mutation. A site's own
- * refusal is located at its unit; the whole-source proof has no site of its own and refuses on behalf of the first
- * certified one (#7814). The caller's cursor is restored, so a later planning step keeps its own fallback owner.
+ * The `.call`/`.apply` sites whose closure is called directly, by a conservative whole-source proof: no unknown call,
+ * getter, escape or prototype/member mutation. (#8896) A program outside the proof has none: its sites are ordinary
+ * calls of the member the realm holds.
  */
 export function prepareSourceClosureInvocations(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
-  identity: IrPlanningIdentityContext,
-  diagnostic: IrPlanningDiagnosticOwner,
 ): ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan> {
-  const fallback = diagnostic.active;
-  const locate = (site: ts.CallExpression) => (diagnostic.active = requireIrPlanningOwnerUnitId(identity, site));
   const plans = new Map<ts.CallExpression, SourceClosureInvocationPlan>();
   const discover = (node: ts.Node): void => {
-    if (ts.isCallExpression(node)) {
-      const site = invocationSite(checker, node);
-      if (site) {
-        locate(node);
-        plans.set(node, planInvocation(checker, node, site));
-      }
-    }
+    const site = ts.isCallExpression(node) ? invocationSite(checker, node) : undefined;
+    if (site) plans.set(node as ts.CallExpression, planInvocation(checker, node as ts.CallExpression, site));
     ts.forEachChild(node, discover);
   };
-  sources.forEach(discover);
-  if (plans.size) {
-    locate(plans.keys().next().value!);
-    assertSourceClosureInvocationEffects(checker, sources, plans);
+  try {
+    sources.forEach(discover);
+    if (plans.size) assertSourceClosureInvocationEffects(checker, sources, plans);
+  } catch (error) {
+    if (!(error instanceof IrUnsupportedError)) throw error;
+    return new Map();
   }
-  diagnostic.active = fallback;
   return plans;
 }
 

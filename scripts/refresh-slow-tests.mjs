@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Regenerate tests/test262-slow-tests.json from the committed baseline JSONL.
+// Regenerate tests/test262-slow-tests-standalone.json from a full run's JSONL.
 //
 // The slow-tests JSON is a `{ testPath: durationMs }` map consumed by
 // `tests/test262-shared.ts` to assign weighted shards and sort each shard's
@@ -15,7 +15,7 @@
 // better balancing signal than replacing the map from one unusually fast or
 // slow runner.
 //
-// Default source JSONL: benchmarks/results/test262-standalone-results.jsonl.
+// Default source JSONL: benchmarks/results/test262-standalone-ir-results.jsonl.
 // Standalone is the only target since the JS host mode left main (#8057).
 import { readFileSync, writeFileSync } from "fs";
 import { fileURLToPath } from "url";
@@ -45,7 +45,7 @@ const threshold = (() => {
 const target = argValue("--target") || "standalone";
 if (target === "gc") throw jsHostModeRemovedError("--target gc");
 if (target !== "standalone") throw new Error("--target must be standalone");
-const defaultInput = resolve(REPO_ROOT, "benchmarks/results/test262-standalone-results.jsonl");
+const defaultInput = resolve(REPO_ROOT, "benchmarks/results/test262-standalone-ir-results.jsonl");
 const defaultOutput = resolve(REPO_ROOT, "tests/test262-slow-tests-standalone.json");
 const inputArgs = argValues("--input");
 const INPUTS = (inputArgs.length > 0 ? inputArgs : [defaultInput]).map((input) => resolve(REPO_ROOT, input));

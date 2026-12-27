@@ -6,11 +6,42 @@ import _kernels
 import _staged
 import _webgpu
 
-float32 = "torch.float32"
+
+@_staged.value
+class dtype:
+    is_complex = False
+
+    def __init__(self, name, is_floating_point):
+        self._name = name
+        self.is_floating_point = is_floating_point
+
+    def __eq__(self, other):
+        return self is other
+
+    def __ne__(self, other):
+        return self is not other
+
+    def __repr__(self):
+        return "torch." + self._name
+
+
+# Under this name also where a parameter is called \`dtype\`.
+_Type = dtype
+
+float32 = dtype("float32", True)
 float = float32
-long = "torch.int64"
+long = dtype("int64", False)
 int64 = long
-bool = "torch.bool"
+bool = dtype("bool", False)
+Size = _staged.size
+
+
+class memory_format:
+    pass
+
+
+class Generator:
+    pass
 
 
 @_staged.value
@@ -65,7 +96,16 @@ def _kernels_of(first, *others):
 class Tensor:
     """Elements of four bytes each at an address: single floats, or integers for the other types."""
 
-    def __init__(self, shape, dtype, address, strides=None, storage=None, device=_CPU):
+    requires_grad = False
+    is_leaf = True
+    is_meta = False
+    _is_param = False
+    _is_buffer = False
+    grad = None
+    grad_fn = None
+
+    def __new__(cls, shape, dtype, address, strides=None, storage=None, device=_CPU):
+        self = object.__new__(cls)
         self.shape = _staged.size(tuple(shape))
         self.dtype = dtype
         self.device = device
@@ -73,6 +113,33 @@ class Tensor:
         self._strides = _strides_of(self.shape) if strides is None else tuple(strides)
         # The same for all tensors that share elements.
         self._storage = address if storage is None else storage
+        return self
+
+    @staticmethod
+    def _make_subclass(cls, data, requires_grad=False):
+        made = Tensor.__new__(cls, data.shape, data.dtype, data._address, data._strides, data._storage, data.device)
+        made.requires_grad = requires_grad
+        return made
+
+    def requires_grad_(self, requires_grad=True):
+        self.requires_grad = requires_grad
+        return self
+
+    @property
+    def data(self):
+        return self.detach()
+
+    @data.setter
+    def data(self, other):
+        """Have the elements of the other one, for all who have this tensor."""
+        self.shape, self.dtype, self.device = other.shape, other.dtype, other.device
+        self._address, self._strides, self._storage = other._address, other._strides, other._storage
+
+    def is_floating_point(self):
+        return self.dtype.is_floating_point
+
+    def is_complex(self):
+        return False
 
     def _view(self, shape, strides, address=None):
         return Tensor(shape, self.dtype, self._address if address is None else address, strides, self._storage, self.device)
@@ -125,6 +192,28 @@ class Tensor:
         else:
             _kernels_of(self).fill_int(self._address, int(value), *_four(self.shape, 1), *_four(self._strides))
         return self
+
+    def zero_(self):
+        return self.fill_(0)
+
+    def _all(self):
+        """The address of its elements for random numbers, if nothing else lies between them."""
+        assert self.device == _CPU, "random numbers are made on the CPU: move the tensor afterwards"
+        assert self.is_contiguous(), "random numbers for a part of a tensor are not supported"
+        return self._floats()
+
+    def uniform_(self, a=0.0, b=1.0, generator=None):
+        assert generator is None, "a generator is not supported"
+        _kernels.uniform(self._all(), self.numel(), a, b)
+        return self
+
+    def normal_(self, mean=0.0, std=1.0, generator=None):
+        assert generator is None, "a generator is not supported"
+        _kernels.normal(self._all(), self.numel(), mean, std)
+        return self
+
+    def softmax(self, dim, dtype=None):
+        return softmax(self, dim, dtype)
 
     def _expanded(self, shape):
         missing = len(shape) - len(self.shape)
@@ -351,14 +440,8 @@ class Tensor:
             return [self._view((), (), self._address + 4 * (index * stride))._number() for index in _staged.indices(size)]
         return [self[index].tolist() for index in range(self.shape[0])]
 
-    def to(self, *targets, device=None, dtype=None, non_blocking=False):
-        for target in targets:
-            if isinstance(target, Tensor):
-                device, dtype = target.device, target.dtype
-            elif isinstance(target, str) and target.startswith("torch."):
-                dtype = target
-            else:
-                device = target
+    def to(self, *targets, **options):
+        device, dtype, _, _ = _parse_to(*targets, **options)
         assert dtype is None or dtype == self.dtype, "a conversion between types is not supported"
         place = self.device if device is None else _placed(device)
         return self if place == self.device else self._copy_on(place)
@@ -373,17 +456,15 @@ class Tensor:
             raise IndexError("index out of range in self")
         return made
 
-    def _move(self, target):
-        """Become the copy on that device, for all who have this tensor."""
-        copy = self.to(target)
-        self.device, self._address, self._storage = copy.device, copy._address, copy._storage
-        self._strides = copy._strides
-
     def cpu(self):
         return self.to(_CPU)
 
     def detach(self):
         return self._view(self.shape, self._strides)
+
+    def float(self):
+        assert self.dtype == float32, "a conversion to floats is not supported"
+        return self
 
     def long(self):
         assert self.dtype != float32, "a conversion to integers is not supported"
@@ -391,6 +472,35 @@ class Tensor:
             return self
         copy = self.clone()
         return Tensor(self.shape, long, copy._address, device=self.device)
+
+
+for _name in "__hash__ char cuda double get_device half int short".split():
+    setattr(Tensor, _name, _staged.absent("torch.Tensor." + _name))
+
+
+def _parse_to(*targets, device=None, dtype=None, non_blocking=False, memory_format=None):
+    """The device, type, wait and layout that the arguments of \`to\` name."""
+    for target in targets:
+        if isinstance(target, Tensor):
+            device, dtype = target.device, target.dtype
+        elif isinstance(target, _Type):
+            dtype = target
+        elif target is True or target is False:
+            non_blocking = target
+        elif target is not None:
+            device = target
+    assert memory_format is None, "a memory format is not supported"
+    return device, dtype, non_blocking, memory_format
+
+
+def _has_compatible_shallow_copy_type(one, other):
+    return True
+
+
+def typename(value):
+    if isinstance(value, Tensor):
+        return "torch.FloatTensor" if value.dtype == float32 else "torch.LongTensor" if value.dtype == long else "torch.BoolTensor"
+    return _staged.type_name(value)
 
 
 def _has(items, wanted):
@@ -632,4 +742,12 @@ def _settle(starts, tensors):
     if accelerator_end is not None:
         _webgpu.reset(accelerator_end)
     return settled
+
+
+from torch._C._VariableFunctions import dropout, embedding, layer_norm, relu, softmax
+
+
+def __getattr__(name):
+    """For PyTorch's own files, which mention much that is not here."""
+    return _staged.absent("torch." + name)
 `;

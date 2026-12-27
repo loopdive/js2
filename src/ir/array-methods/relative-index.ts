@@ -19,22 +19,30 @@ export function emitRelativeIndex(
   length: IrValueId,
   downward = false,
 ): IrValueId {
+  const end = () => b.emitUnary("f64.convert_i32_s", length, F64);
+  return b.emitUnary("i32.trunc_sat_f64_s", emitRelativePlace(b, index, end, downward), I32);
+}
+
+/** (#9888) The same as a number, for an array of any `length`. */
+export function emitRelativePlace(
+  b: IrFunctionBuilder,
+  index: IrValueId,
+  length: () => IrValueId,
+  downward = false,
+): IrValueId {
   const zero = b.emitConst({ kind: "f64", value: 0 }, F64);
   const notANumber = b.emitBinary("f64.ne", index, index, I32);
   const n = b.emitSelect(notANumber, zero, b.emitUnary("f64.trunc", index, F64), F64);
-  const end = b.emitUnary("f64.convert_i32_s", length, F64);
+  const end = length();
   const fromEnd = b.emitBinary("f64.add", end, n, F64);
   const nonNegative = b.emitBinary("f64.ge", n, zero, I32);
-  let start: IrValueId;
   if (downward) {
     const last = b.emitBinary("f64.sub", end, b.emitConst({ kind: "f64", value: 1 }, F64), F64);
     const clamped = b.emitSelect(b.emitBinary("f64.lt", n, last, I32), n, last, F64);
-    start = b.emitSelect(nonNegative, clamped, fromEnd, F64);
-  } else {
-    const clamped = b.emitSelect(b.emitBinary("f64.lt", fromEnd, zero, I32), zero, fromEnd, F64);
-    start = b.emitSelect(nonNegative, n, clamped, F64);
+    return b.emitSelect(nonNegative, clamped, fromEnd, F64);
   }
-  return b.emitUnary("i32.trunc_sat_f64_s", start, I32);
+  const clamped = b.emitSelect(b.emitBinary("f64.lt", fromEnd, zero, I32), zero, fromEnd, F64);
+  return b.emitSelect(nonNegative, n, clamped, F64);
 }
 
 /** The places from the f64 `start` to `end` of an array of the i32 `length`: all, where neither is given. */

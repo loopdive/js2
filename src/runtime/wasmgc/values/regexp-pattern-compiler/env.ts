@@ -111,7 +111,6 @@ export const K_REP = 16; // child, a = min, b = max (-1 unbounded), c = greedy
 export const K_GROUP = 17; // child, a = capture index, b = the alias of its repeated name (0: none)
 
 export const NODE_W = 6;
-export const N_KIND = 0;
 export const N_A = 1;
 export const N_B = 2;
 export const N_C = 3;

@@ -11,6 +11,7 @@
 //
 // Every program is compiled with `target: "standalone"` and instantiated with NO
 // import object — the host-free assertion.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -24,8 +25,8 @@ async function runStandalone(source: string): Promise<unknown> {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports, "standalone output leaked host imports").toEqual([]);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => unknown }).test();
 }
 
 describe("#6651 RS1 — §7.1.1.1 step 5 skips a shadowed-to-nullish toString", () => {

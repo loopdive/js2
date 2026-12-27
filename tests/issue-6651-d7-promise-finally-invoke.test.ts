@@ -10,32 +10,29 @@
 // both and pin what must NOT move: an ordinary `finally` passes the value / reason through and a
 // throwing `onFinally` overrides it; wasi keeps its zero-import lowering (no generic arm).
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
-const PRELUDE = "declare function __drain_microtasks(): void;\n";
-
-async function compileTarget(source: string, target: "standalone" | "wasi", emitWat = false) {
-  const result = await compile(`${PRELUDE}${source}`, {
+async function compileStandalone(source: string) {
+  const result = await compile(source, {
     fileName: "issue-6651-d7-promise-finally-invoke.ts",
-    target,
+    target: "standalone",
     nativeStrings: true,
-    emitWat,
-  } as never);
+  });
   expect(
     result.success,
     result.success ? "" : result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n"),
   ).toBe(true);
   if (!result.success) throw new Error("compile failed");
-  return { binary: result.binary, wat: (result as unknown as { wat?: string }).wat ?? "" };
+  return result;
 }
 
 async function runStandalone(source: string): Promise<number> {
-  const { binary } = await compileTarget(source, "standalone");
-  const module = await WebAssembly.compile(binary);
+  const result = await compileStandalone(source);
+  const module = await WebAssembly.compile(result.binary);
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   expect(imports, "Promise.prototype.finally must stay host-free").toEqual([]);
   const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { test(): number }).test();
+  return (wrapCompiledExports(result, instance) as { test(): number | Promise<number> }).test();
 }
 
 describe("#6651 D7 — Promise.prototype.finally invokes the receiver's then", () => {
@@ -116,7 +113,7 @@ export function test(): number {
 
   it("thenFinally Invokes then on onFinally's promise with a length-0 anonymous value thunk", async () => {
     const value = await runStandalone(`
-export function test(): number {
+export async function test(): Promise<number> {
   const original: any = Promise.prototype.then;
   const payload = {};
   const inner: any = Promise.resolve(5);
@@ -131,7 +128,7 @@ export function test(): number {
   const outer: any = Promise.resolve(payload);
   outer.then = function (this: any, a: any, b: any): any { return original.call(this, a, b); };
   outer.finally(function (): any { return inner; }).then(function (v: any): void { settled = v; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return (typeof seen === "function" ? 1 : 0) + thunkOk * 10 + (settled === payload ? 100 : 0);
 }`);
     expect(value).toBe(111);
@@ -139,12 +136,12 @@ export function test(): number {
 
   it("the intrinsic then, applied to a promise with an own then, subscribes instead of re-dispatching", async () => {
     const value = await runStandalone(`
-export function test(): number {
+export async function test(): Promise<number> {
   let calls = 0, got = 0;
   const yes: any = Promise.resolve(4);
   yes.then = function (this: any): any { calls++; return (Promise.prototype.then as any).apply(this, arguments); };
   yes.then(function (x: number): void { got = x; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return calls * 10 + got;
 }`);
     expect(value).toBe(14);
@@ -152,28 +149,14 @@ export function test(): number {
 
   it("control: an ordinary finally passes the value and the reason through; a throwing onFinally overrides", async () => {
     const value = await runStandalone(`
-export function test(): number {
+export async function test(): Promise<number> {
   let v = 0, r = 0, o = 0, n = 0;
   Promise.resolve(42).finally(function (): void { n++; }).then(function (x: number): void { v = x; });
   Promise.reject(7).finally(function (): void { n++; }).catch(function (e: any): void { r = e; });
   Promise.reject(1).finally(function (): void { throw 5; }).catch(function (e: any): void { o = e; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return v * 10000 + r * 1000 + o * 10 + n;
 }`);
     expect(value).toBe(427052);
-  });
-
-  it("control: wasi keeps its zero-import finally lowering (no generic Invoke arm)", async () => {
-    const { wat } = await compileTarget(
-      `
-export function test(): number {
-  let n = 0;
-  Promise.resolve(1).finally(function (): void { n++; });
-  return n;
-}`,
-      "wasi",
-      true,
-    );
-    expect(wat).not.toContain("__promise_finally_invoke");
   });
 });

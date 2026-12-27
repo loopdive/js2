@@ -99,7 +99,7 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
     made(index: number, value: unknown): unknown {
       const { kind } = nodes[index]!;
       made.set(value, kind);
-      if (kind?.form === "fixed") contents.set(value as unknown[], [...(value as unknown[])]);
+      if (kind?.form === "fixed") contents.set(value as unknown[], Array.prototype.slice.call(value));
       return value;
     },
     used(index: number, value: unknown): unknown {

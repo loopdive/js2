@@ -1,52 +1,99 @@
-# A Node HTTP server on Cloudflare workerd through WASI
+# A persistent Node HTTP server on Cloudflare workerd through WASI
 
-[server.js](server.js) runs under Node and compiles to a WASI Preview 1 command.
-It uses `node:http` to serve JSON and echo a binary upload. The Worker needs
-neither a Node process nor Cloudflare's `nodejs_compat` flag. For this subset
-of `node:http`, js2 selects its [compact HTTP implementation](../../scripts/node-lib/runtime/lean/http.js).
+[server.js](server.js) serves JSON and echoes a binary upload. The same file
+runs under Node, under [Cloudflare's node:http](https://developers.cloudflare.com/workers/runtime-apis/nodejs/http/)
+and compiled to Wasm with two different HTTP libraries.
+
+| Mode | HTTP implementation in workerd | Lifetime |
+| --- | --- | --- |
+| `native` | Cloudflare's `nodejs_compat` through `httpServerHandler` | One JS server per isolate |
+| `fresh` | js2's compact `node:http` in `command.wasm` | New instance per request |
+| `persistent` (default) | Same `command.wasm` | Reuse one idle instance |
+| `original` (optional) | Node's own JavaScript HTTP and stream modules in `original.wasm` | Reuse one idle instance |
+
+All WASI modes explicitly turn off `nodejs_compat`. The two builds share
+js2's existing [WASI socket bindings](../../scripts/node-lib/runtime/wasi/bindings/net/).
+[original.js](original.js) asks for Node's `Server` class. That selects
+Node's `lib/http.js`, `_http_server`, `net`, `buffer` and internal modules
+from the library shipped with js2. The [module selection test](../../tests/issue-10044-workerd-node-library.test.ts)
+checks both paths. The original build uses js2's bindings for the native
+parts of Node, including the HTTP parser.
 
 ## Run locally
 
-From the repository root with dependencies installed and Node 24:
+From the repository root with dependencies installed and Node 25.9:
 
 ```sh
-node --experimental-wasm-exnref --stack-size=4000 --max-old-space-size=6000 --import tsx src/cli.ts examples/workerd-node/server.js --target wasi --no-optimize --no-dts -o examples/workerd-node
+node --stack-size=4000 --max-old-space-size=6000 --import tsx src/cli.ts examples/workerd-node/command.js --target wasi --no-optimize --no-dts -o examples/workerd-node
 npx --yes workerd@1.20261223.1 serve examples/workerd-node/config.capnp
 ```
 
-The compiler warns that it cannot export the server object. Only the Node
-comparison uses that export. The Worker calls the command's `_start`.
-
-In another terminal:
+In another terminal, the `x-wasm-request` header counts calls on that
+instance. For two requests in sequence it should go from 1 to 2.
 
 ```sh
 curl -i http://127.0.0.1:8787/
-curl --data-binary 'Grüße 🌍' http://127.0.0.1:8787/echo
+curl -i --data-binary 'Grüße 🌍' http://127.0.0.1:8787/echo
 ```
 
-For a direct comparison, run the following after the build. The check starts
-Node and workerd on temporary loopback ports and closes them afterwards.
+These commands start their own servers on temporary loopback ports:
 
 ```sh
-npx --yes --package=workerd@1.20261223.1 -- node --experimental-wasm-exnref tests/dogfood/workerd-node-test.mjs
+npx --yes --package=workerd@1.20261223.1 -- node tests/dogfood/workerd-node-test.mjs
+npx --yes --package=workerd@1.20261223.1 -- node examples/workerd-node/bench.mjs
 ```
 
-## How one request reaches the server
+To include the original modules, also build the larger module below, then
+append `--original` to either command. Both programs also accept a path
+to a local workerd executable. Node 24.4.1 needs `--experimental-wasm-exnref`
+after `node` to validate the module.
 
-1. [worker.js](worker.js) receives a Fetch request and constructs one HTTP/1.0
-   request with a fixed Host and a byte count. The version allows the server
-   to finish the response by closing the connection.
-2. [socket.js](socket.js) starts a fresh instance of the imported module. It
-   supplies a listening socket on descriptor 3. The server discovers it through
-   `fd_fdstat_get`, waits with `poll_oneoff` and accepts descriptor 4 through
-   `sock_accept`. No TCP socket opens inside the module.
-3. The handler reads and writes bytes through `fd_read` and `fd_write`.
-   Closing descriptor 4 ends that instance. The Worker returns the status,
-   content type and body.
+```sh
+node --stack-size=4000 --max-old-space-size=9600 --import tsx src/cli.ts examples/workerd-node/original.js --target wasi --no-optimize --no-dts -o examples/workerd-node
+```
 
-This is a local proof of concept. It buffers requests (64 KiB maximum) and
-responses, forwards no client headers, and shares no application state across
-requests. The adapter advances a virtual clock for short scheduler sleeps
-and stops after 100 ms of virtual time or 256 polls. There is no filesystem,
-outbound networking, upgrade or streaming to the client. The adapter handles the response shapes of this
-example only. Cloudflare's hosted service has not been tested.
+## How reuse and streaming work
+
+1. [worker.js](worker.js) sends one HTTP/1.0 request over a virtual connection.
+   For a known length the guest reads the upload as it arrives. Unknown lengths
+   require buffering to compute the byte count. Both paths cap uploads at 64 KiB.
+2. [socket.js](socket.js) presents a listener on descriptor 3 and a client on
+   descriptor 4. WebAssembly JavaScript Promise Integration lets `fd_read`
+   wait for the next chunk within the current request. `fd_write` copies
+   bytes out of Wasm memory and forwards them to the response stream.
+3. [command.js](command.js) closes the listener after accepting one request.
+   The command returns after the connection closes. The next request calls
+   `serve()` to listen again on the same server. Only the first calls
+   `_start()`. No pending promise crosses the request boundary.
+4. Overlapping requests get separate instances. At most one idle instance
+   stays cached. A trap discards the affected instance. Application globals
+   can persist, so they must never hold private data from a previous request.
+
+This local example forwards only the method, request target and body, and
+returns status, content type and body. It handles the demo's responses only.
+There is no filesystem, outbound network, upgrade or durable storage. The
+adapter advances a virtual clock for short scheduler sleeps with a 100 ms
+budget per request and a limit of 256 polls without read progress. Hosted
+Cloudflare Workers have not been tested.
+
+## Local HTTP latency
+
+One run on a busy Apple Silicon Mac, 2026-12-27, with Node 25.9.0 as the
+client and workerd 1.20261223.1. The unoptimized compact module was
+1,527,907 bytes and the original-module build was 8,839,699 bytes.
+
+| Mode | GET / p50 | GET / p95 | POST /echo p50 | POST /echo p95 |
+| --- | ---: | ---: | ---: | ---: |
+| native | 1.567 ms | 5.622 ms | 2.068 ms | 6.256 ms |
+| fresh | 6.443 ms | 78.099 ms | 9.688 ms | 89.790 ms |
+| persistent | 2.420 ms | 15.655 ms | 5.894 ms | 40.499 ms |
+| original | 6.206 ms | 57.707 ms | 7.441 ms | 71.387 ms |
+
+[bench.mjs](bench.mjs) rotates the order over four rounds with a new
+workerd process per mode each round. Each cell covers 200 sequential
+requests (50 per round after 10 warmups). The timer covers loopback HTTP
+through the last byte, including the 4 KiB echo body. After each request
+the client checks the instance counter and compares status, media type
+and bytes with Node. Only fresh and persistent use identical Wasm and
+isolate the effect of reuse. The tails varied under load. These numbers
+do not predict production latency or include workerd startup.

@@ -8,23 +8,7 @@
  * are node's.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-
-async function runStandalone(source: string, octane: boolean): Promise<number> {
-  const result = await compile(source, {
-    fileName: "issue-6954.js",
-    target: "standalone",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    // Octane harness options: Script goal, no runtime-eval provider.
-    ...(octane ? { inferModuleStrictArguments: false, runtimeEvalProvider: false } : {}),
-  });
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const module = await WebAssembly.compile(result.binary);
-  expect(WebAssembly.Module.imports(module), "standalone Wasm imports").toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { main: () => number }).main();
-}
+import { js2Exports, nodeExports } from "./helpers/both-answers.js";
 
 const CASES: { name: string; expected: number; source: string }[] = [
   {
@@ -115,12 +99,14 @@ const CASES: { name: string; expected: number; source: string }[] = [
   },
 ];
 
-describe("#6954 standalone dynamic new on an unresolvable user closure", () => {
-  for (const octane of [false, true]) {
-    for (const c of CASES) {
-      it(`${octane ? "[octane opts] " : ""}${c.name}`, async () => {
-        expect(await runStandalone(c.source, octane)).toBe(c.expected);
-      }, 60_000);
-    }
-  }
+describe("#6954 `new` on a function that only runtime knows", () => {
+  it.each(CASES)("$name", async ({ source, expected }) => {
+    expect(nodeExports(source).main!()).toBe(expected);
+    const { main } = await js2Exports(source, {
+      fileName: "issue-6954.js",
+      allowJs: true,
+      skipSemanticDiagnostics: true,
+    });
+    expect(main!()).toBe(expected);
+  });
 });

@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { compileMulti, wrapExports } from "../src/index.js";
 
 const SOURCES = {
@@ -47,12 +46,7 @@ export function probe(): number {
 async function compileAndRun(
   target: "standalone",
 ): Promise<{ value: number; imports: WebAssembly.ModuleImportDescriptor[] }> {
-  const result = await compileMulti(SOURCES, "./main.ts", {
-    target,
-    platform: "node",
-    skipSemanticDiagnostics: true,
-    experimentalIR: false,
-  });
+  const result = await compileMulti(SOURCES, "./main.ts", { target, platform: "node", skipSemanticDiagnostics: true });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
 
@@ -94,13 +88,7 @@ export function probe(): number {
 `,
       },
       "./factory.ts",
-      {
-        target: "standalone",
-        platform: "node",
-        skipSemanticDiagnostics: true,
-        experimentalIR: false,
-        emitWat: true,
-      },
+      { target: "standalone", platform: "node", skipSemanticDiagnostics: true, emitWat: true },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -108,8 +96,7 @@ export function probe(): number {
     expect(result.wat).not.toContain("__call_cprop_deferred");
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("projects a NodeArray argument and exports a concrete factory result through a union callback", async () => {
+  it("projects a NodeArray argument and exports a concrete factory result through a union callback", async () => {
     const result = await compileMulti(
       {
         "./types.ts": `
@@ -167,12 +154,7 @@ export function probe(): number {
 `,
       },
       "./factory.ts",
-      {
-        target: "standalone",
-        platform: "node",
-        skipSemanticDiagnostics: true,
-        experimentalIR: false,
-      },
+      { target: "standalone", platform: "node", skipSemanticDiagnostics: true },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);

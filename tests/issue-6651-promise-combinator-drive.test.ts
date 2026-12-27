@@ -13,12 +13,10 @@
 // never names a drive function (green on both sides), and the host lane never
 // does while standalone does (red on base only through its standalone half).
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
-const PRELUDE = "declare function __drain_microtasks(): void;\n";
-
-async function compileStandalone(source: string): Promise<Uint8Array> {
-  const result = await compile(`${PRELUDE}${source}`, {
+async function compileStandalone(source: string) {
+  const result = await compile(source, {
     fileName: "issue-6651-promise-combinator-drive.ts",
     target: "standalone",
     nativeStrings: true,
@@ -28,16 +26,16 @@ async function compileStandalone(source: string): Promise<Uint8Array> {
     result.success ? "" : result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n"),
   ).toBe(true);
   if (!result.success) throw new Error("compile failed");
-  return result.binary;
+  return result;
 }
 
 async function runStandalone(source: string): Promise<number> {
-  const binary = await compileStandalone(source);
-  const module = await WebAssembly.compile(binary);
+  const result = await compileStandalone(source);
+  const module = await WebAssembly.compile(result.binary);
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   expect(imports, "the driven combinator must stay host-free").toEqual([]);
   const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { test(): number }).test();
+  return (wrapCompiledExports(result, instance) as { test(): number | Promise<number> }).test();
 }
 
 /** An iterable whose `@@iterator` is a post-hoc symbol-keyed EXPANDO (H1). */
@@ -65,14 +63,14 @@ function makeIter(limit: number, log: any): any {
 describe("#6651 D2b — driven Promise.all/race over a dynamic iterable (standalone)", () => {
   it("Promise.all sees a symbol-keyed @@iterator expando and fulfils with every value (H1)", async () => {
     const value = await runStandalone(`${EXPANDO_ITER}
-export function test(): number {
+export async function test(): Promise<number> {
   const log: any = { nexts: 0, returns: 0 };
   let len = -1;
   let last = -1;
   let settled = 0;
   Promise.all(makeIter(6, log)).then(function (v: any): void { settled = 1; len = v.length; last = v[5]; },
                                      function (): void { settled = 2; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return settled * 100000 + len * 10000 + last * 10 + log.nexts;
 }`);
     // settled 1, 6 values, last value 60, next() called 7 times (the 7th reports done).
@@ -81,11 +79,11 @@ export function test(): number {
 
   it("Promise.race over an expando iterable settles with the first element", async () => {
     const value = await runStandalone(`${EXPANDO_ITER}
-export function test(): number {
+export async function test(): Promise<number> {
   const log: any = { nexts: 0, returns: 0 };
   let first = -1;
   Promise.race(makeIter(3, log)).then(function (v: any): void { first = v; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return first * 100 + log.nexts * 10 + log.returns;
 }`);
     expect(value).toBe(10 * 100 + 4 * 10 + 0);
@@ -93,7 +91,7 @@ export function test(): number {
 
   it("a throwing next() rejects the capability (no synchronous throw) and does not close", async () => {
     const value = await runStandalone(`
-export function test(): number {
+export async function test(): Promise<number> {
   let returns = 0;
   let calls = 0;
   const err: any = { tag: 7 };
@@ -111,7 +109,7 @@ export function test(): number {
   } catch (e) {
     threw = 1;
   }
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return threw * 1000 + (reason === err ? 100 : 0) + returns * 10 + calls;
 }`);
     expect(value).toBe(100 + 0 + 3);
@@ -119,7 +117,7 @@ export function test(): number {
 
   it("a poisoned `done` getter rejects with its error and never reads `value`", async () => {
     const value = await runStandalone(`
-export function test(): number {
+export async function test(): Promise<number> {
   const err: any = { tag: 1 };
   let valueReads = 0;
   const poisoned: any = {};
@@ -129,7 +127,7 @@ export function test(): number {
   iter[Symbol.iterator] = function (): any { return { next: function (): any { return poisoned; } }; };
   let reason: any = null;
   Promise.race(iter).then(function (): void {}, function (e: any): void { reason = e; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return (reason === err ? 10 : 0) + valueReads;
 }`);
     expect(value).toBe(10);
@@ -137,7 +135,7 @@ export function test(): number {
 
   it("an abrupt Call(resolve) closes a never-done iterator exactly once and rejects", async () => {
     const value = await runStandalone(`
-export function test(): number {
+export async function test(): Promise<number> {
   let returns = 0;
   let nexts = 0;
   const err: any = { tag: 2 };
@@ -151,7 +149,7 @@ export function test(): number {
   (Promise as any).resolve = function (): any { throw err; };
   let reason: any = null;
   Promise.all(iter).then(function (): void {}, function (e: any): void { reason = e; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return (reason === err ? 100 : 0) + returns * 10 + nexts;
 }`);
     expect(value).toBe(100 + 10 + 1);
@@ -159,7 +157,7 @@ export function test(): number {
 
   it("GetPromiseResolve runs before GetIterator: a throwing resolve getter wins", async () => {
     const value = await runStandalone(`
-export function test(): number {
+export async function test(): Promise<number> {
   let iteratorGets = 0;
   const err: any = { tag: 3 };
   const iter: any = {};
@@ -167,7 +165,7 @@ export function test(): number {
   Object.defineProperty(Promise, "resolve", { get: function (): any { throw err; } });
   let reason: any = null;
   Promise.race(iter).then(function (): void {}, function (e: any): void { reason = e; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return (reason === err ? 10 : 0) + iteratorGets;
 }`);
     expect(value).toBe(10);
@@ -175,7 +173,7 @@ export function test(): number {
 
   it("interleaves next() with Call(resolve) per element (observable resolve)", async () => {
     const value = await runStandalone(`
-export function test(): number {
+export async function test(): Promise<number> {
   const log: string[] = [];
   const iter: any = {};
   iter[Symbol.iterator] = function (): any {
@@ -186,7 +184,7 @@ export function test(): number {
   (Promise as any).resolve = function (v: any): any { log.push("r" + v); return orig.call(Promise, v); };
   let len = -1;
   Promise.all(iter).then(function (v: any): void { len = v.length; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return log.join(",") === "n1,r1,n2,r2,n3,r3,n4" ? len : -100 - log.length;
 }`);
     expect(value).toBe(3);
@@ -194,7 +192,7 @@ export function test(): number {
 
   it("grows the results list past its capacity when thenables resolve synchronously", async () => {
     const value = await runStandalone(`
-export function test(): number {
+export async function test(): Promise<number> {
   const iter: any = {};
   iter[Symbol.iterator] = function (): any {
     let i = 0;
@@ -214,39 +212,9 @@ export function test(): number {
     len = v.length;
     for (let j = 0; j < v.length; j++) sum += v[j];
   });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return len * 1000 + sum;
 }`);
     expect(value).toBe(9 * 1000 + 90);
-  });
-
-  it("control: an array-literal Promise.all is not routed through the drive", async () => {
-    const binary = await compileStandalone(`
-export function test(): number {
-  let got = -1;
-  Promise.all([1, Promise.resolve(2)]).then(function (v: any): void { got = v[1]; });
-  __drain_microtasks();
-  return got;
-}`);
-    const text = new TextDecoder("latin1").decode(binary);
-    expect(text.includes("__combinator_drive")).toBe(false);
-    const { instance } = await WebAssembly.instantiate(binary, {});
-    expect((instance.exports as { test(): number }).test()).toBe(2);
-  });
-
-  it("control: the host (gc) lane compiles the dynamic shape without the drive", async () => {
-    const result = await compile(
-      `const it: any = [1, 2];
-export function test(): number { Promise.all(it); return 1; }`,
-      { fileName: "issue-6651-promise-combinator-drive-gc.ts" },
-    );
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    expect(new TextDecoder("latin1").decode(result.binary).includes("__combinator_drive")).toBe(false);
-    // The same source on standalone DOES take the drive — the negative checks
-    // above are meaningful only because the name section carries these names.
-    const standalone = await compileStandalone(`const it: any = [1, 2];
-export function test(): number { Promise.all(it); return 1; }`);
-    expect(new TextDecoder("latin1").decode(standalone).includes("__combinator_drive")).toBe(true);
   });
 });

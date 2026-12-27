@@ -61,15 +61,15 @@ Read the issue's problem description and sample test files. Then:
 
 ### Changes
 
-**File: src/codegen/expressions.ts**
-- Function `compileCallExpression` (line ~1234)
+**File: src/ir/from-ast.ts**
+- Function `lowerCall` (line ~1234)
 - After the `Object.defineProperty` case (line ~1250), add a type check:
-  - Emit `ref.test $ObjectStruct` on the first argument
-  - If false, emit `throw TypeError("Object.defineProperty called on non-object")`
-- Follow the pattern used in `compileObjectFreeze` (line ~1300) for the guard
+  - Ask the runtime's object test for the first argument
+  - If false, throw `TypeError("Object.defineProperty called on non-object")`
+- Follow the pattern used for `Object.freeze` (line ~1300) for the guard
 
-**File: src/codegen/index.ts**
-- Function `compileClassDeclaration` (line ~800)
+**File: src/ir/classes/class-declarations.ts**
+- Function `lowerClassDeclaration` (line ~800)
 - In the static member loop, check computed property name against "prototype"
 - Use `resolveConstantExpression` to evaluate the name at compile time
 
@@ -109,18 +109,15 @@ Do not run `tmux kill-pane` yourself — the lead manages pane cleanup.
 
 ## Key files
 
-- Codegen: `src/codegen/expressions.ts`, `src/codegen/index.ts`, `src/codegen/statements.ts`, `src/codegen/type-coercion.ts`
-- Property access: `src/codegen/property-access.ts`
-- Array methods: `src/codegen/array-methods.ts`
-- Object ops: `src/codegen/object-ops.ts`
+- The layers and where a change goes: `docs/architecture/codegen-axes.md`
+- IR: `src/ir/from-ast.ts`, `src/ir/nodes.ts`, `src/ir/lower.ts`, `src/ir/runtime/`, `src/ir/passes/`
+- Backends: `src/backend/wasmgc/`, `src/backend/linear/`
 - Runtime: `src/runtime.ts`
 - Issues: `plan/issues/sprints/{N}/` (current sprint), `plan/issues/backlog/` (unscheduled)
 
 ## Key patterns to know
 
-- `VOID_RESULT` sentinel — `InnerResult = ValType | null | typeof VOID_RESULT`
 - Ref cells for mutable closure captures — `struct (field $value (mut T))`
-- `coerceType(from, to)` in type-coercion.ts for type conversions
 - `ref.test` before `ref.cast` to prevent illegal_cast traps
 - `extern.convert_any` for ref→externref
 - `__box_number` import for f64→externref
