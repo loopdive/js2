@@ -34,6 +34,12 @@ describe("Python values without a known type", () => {
     "versions",
     "integers",
     "integers-everywhere",
+    "empty-containers",
+    "empty-arguments",
+    "missing-keys",
+    "long-integers-in-containers",
+    "long-literals",
+    "steps",
   ])("print what CPython prints: %s", async (name) => {
     const { output, error } = await run(fixture(`objects/${name}.py`));
     expect(error).toBeUndefined();
@@ -63,19 +69,22 @@ describe("Python values without a known type", () => {
     expect({ output, error }).toEqual({ output: "before\n", error: expected });
   });
 
-  it.each(["references", "returning"])("releases what a program no longer holds: %s", async (name) => {
-    const pagesAfter = async (times: number): Promise<number> => {
-      const source = fixture(`objects/${name}.py`).replace("TIMES = 50", `TIMES = ${times}`);
-      const { input, objects: use } = pythonProgram(source, "main.py", objects);
-      const program = compileSourceProgram(input, "main.py", "wasmgc", 0);
-      const module = joinLibrary(program, objects.library, use!.stubs, objects.selection(use!.names));
-      module.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
-      const { instance } = await WebAssembly.instantiate(emitBinary(module) as BufferSource, {});
-      (instance.exports.__module_init as () => void)();
-      return (instance.exports.memory as WebAssembly.Memory).buffer.byteLength;
-    };
-    expect(await pagesAfter(400)).toBe(await pagesAfter(20));
-  });
+  it.each(["references", "returning", "integers-in-lists"])(
+    "releases what a program no longer holds: %s",
+    async (name) => {
+      const pagesAfter = async (times: number): Promise<number> => {
+        const source = fixture(`objects/${name}.py`).replace("TIMES = 50", `TIMES = ${times}`);
+        const { input, objects: use } = pythonProgram(source, "main.py", objects);
+        const program = compileSourceProgram(input, "main.py", "wasmgc", 0);
+        const module = joinLibrary(program, objects.library, use!.stubs, objects.selection(use!.names));
+        module.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
+        const { instance } = await WebAssembly.instantiate(emitBinary(module) as BufferSource, {});
+        (instance.exports.__module_init as () => void)();
+        return (instance.exports.memory as WebAssembly.Memory).buffer.byteLength;
+      };
+      expect(await pagesAfter(400)).toBe(await pagesAfter(20));
+    },
+  );
 
   it("have a smaller library than the program that uses more of it", () => {
     const small = compile("def add(a, b):\n    return a + b\nprint(add(1, 2))").length;
@@ -106,7 +115,10 @@ describe("Python values without a known type", () => {
     ],
     ["def f(x):\n    return x is 5\nf([1, 'a'][0])", "'is' between numbers or texts is not supported"],
     ["def f(x):\n    return hash(x)\nf([1, 'a'][0])", "the function 'hash' is not defined or not supported"],
-    ["def g(xs: list[int]):\n    return sorted(xs)", "a value of type list[int] cannot be used as an object yet"],
+    [
+      "def g(xs: list[int], y):\n    y.append(xs)\ng([1], [1, 'a'])",
+      "a value of type list[int] cannot be used as an object yet",
+    ],
   ])("are refused where they are not supported yet: %s", (source, message) => {
     expect(() => compile(source)).toThrow(message);
   });

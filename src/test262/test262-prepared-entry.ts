@@ -40,10 +40,12 @@ import { type Graph, markedAsWritten, withWrittenForms } from "./prepared-inline
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import { linkError } from "./prepared-module-linking.js";
+import { sameBytes } from "./same-bytes.js";
 import {
   preparedFrontendRejectionObservation,
   runPreparedIrPipelinePresentation,
   sourceFailsCompileGates,
+  type PipelineInput,
 } from "../compiler.js";
 import type { PreparedIrPipelinePresentationResult } from "../compiler/ir-program-presentation.js";
 import type { JavaScriptAdapterManifestV1 } from "../adapter-manifest.js";
@@ -61,6 +63,7 @@ import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from ".
 import { failResult } from "../compiler/output.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
+import { type UnknownsOfSources, unknownsOfSources } from "../compiler/program-unknowns.js";
 import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
@@ -107,6 +110,7 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly globalNames?: readonly string[];
   /** (#9504) `IrWholeProgramPreparationInput.joinSources`. */
   readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
+  readonly completeModule?: PipelineInput["completeModule"];
   /** The run-time checks that miss, so that their slow paths run. */
   readonly forcedMisses?: ForcedMisses;
   /**
@@ -193,9 +197,9 @@ function strictOptions(options: Test262CompileOptions): Test262CompileOptions {
   // These are explicit strict-wrapper defaults, never a waiver for true.
   if (copy.sourceMap === undefined) copy.sourceMap = false;
   if (copy.optimize === undefined) copy.optimize = false;
-  // (#8759, #9504) No data: a library supply reads its library when a program names it, and `joinSources` is code.
-  const { realmLibraries, libraryImages, joinSources, ...data } = copy;
-  const code = { realmLibraries, libraryImages, joinSources };
+  // (#8759, #9504) No data: a library supply reads its library when a program names it, and the last two are code.
+  const { realmLibraries, libraryImages, joinSources, completeModule, ...data } = copy;
+  const code = { realmLibraries, libraryImages, joinSources, completeModule };
   return Object.freeze({ ...(freezePreparedIrValue(data) as Test262CompileOptions), ...code } as Test262CompileOptions);
 }
 function sourceGraph(files: Record<string, string>, entryFile: string): Record<string, string> {
@@ -276,7 +280,6 @@ function typedArrayGetter<T>(key: PropertyKey): (view: object) => T {
 const typedArrayTag = typedArrayGetter<string | undefined>(Symbol.toStringTag);
 const typedArrayBuffer = typedArrayGetter<ArrayBufferLike>("buffer");
 const typedArrayOffset = typedArrayGetter<number>("byteOffset");
-const typedArrayLength = typedArrayGetter<number>("length");
 const arrayBufferMode = Function.prototype.call.bind(
   (Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable") ??
     Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength"))!.get!,
@@ -331,12 +334,6 @@ function observeResult(value: object): readonly DataRow[] {
   };
   visit(value);
   return rows;
-}
-function sameBytes(view: Uint8Array, bytes: Uint8Array): boolean {
-  const length = typedArrayLength(bytes);
-  if (typedArrayLength(view) !== length) return false;
-  for (let index = 0; index < length; index++) if (view[index] !== bytes[index]) return false;
-  return true;
 }
 function unchanged(rows: readonly DataRow[]): boolean {
   for (const row of rows) {
@@ -690,10 +687,9 @@ function present(
   // Module code is strict, so no direct eval in it runs as a sloppy Script, but a `Function` text is one everywhere.
   // A text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // The gates and elision need the original graph. When they change its texts, finish with that
   // checker before analyzing the replacement. The fallback for written forms uses the elided graph.
-  const selectSources = (): CompileResult | { files: Record<string, string>; checked?: MultiTypedAST } => {
+  const selectSources = (): CompileResult | SelectedSources => {
     // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
     const { files: parserFiles, ast: suppliedAst } = linkedGraph(
       readable ? { ...exactFiles, [entryFile]: readable.source } : exactFiles,
@@ -715,12 +711,18 @@ function present(
     const givesTexts = standalone && scriptGoal && options.allowJs === true;
     const unelided = elide(deferringFiles, deferringAst, profile, options, importable);
     const elidedFiles = givesTexts ? withRealmTexts(unelided, entryFile) : unelided;
-    return { files: elidedFiles, checked: elidedFiles === deferringFiles ? deferringAst : undefined };
+    const unknowns =
+      options.performanceReport === "unknowns"
+        ? unknownsOfSources(deferringAst.sourceFiles, deferringAst.entryFile, importable.size > 0)
+        : undefined;
+    return { files: elidedFiles, checked: elidedFiles === deferringFiles ? deferringAst : undefined, unknowns };
   };
+  let unknowns: UnknownsOfSources | undefined;
   const plan = (graph: Graph): LibraryPlan | CompileResult => {
     const { writtenOver } = graph;
     const joins = (libraries: readonly SourceSupply[]) => Object.assign(analysis, { libraries, writtenOver });
     joins([]);
+    const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, unknowns };
     return planWithTexts(request, graph, analyze, joins);
   };
   // (#10027) End the selection frame before building a new graph. Only overwritten texts need the old graph for retry.
@@ -729,6 +731,7 @@ function present(
     const selected = selectSources();
     if ("success" in selected) return selected;
     const { files, checked } = selected;
+    unknowns = selected.unknowns;
     const ast = checked ?? analyze(files);
     if (!standalone || options.allowJs !== true) return plan({ files, ast, writtenOver: new Map() });
     // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
@@ -934,6 +937,16 @@ export function suppliesOf(
 /** The sources of a graph of Modules but the literal texts, each of which is a Script. */
 const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
   new Set(Object.keys(graph).map(normalizeMultiFileName).filter((fileName) => !isLiteralDynamicCodeFile({ fileName })));
+
+/** The program after the gates and elision. */
+interface SelectedSources {
+  readonly files: Record<string, string>;
+  /** Its checked graph, where that is there already. */
+  readonly checked?: MultiTypedAST;
+  /** (#9864) What the sources show before unused functions are left out of them, for a report that asks. */
+  readonly unknowns?: UnknownsOfSources;
+}
+
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
   readonly exactFiles: Record<string, string>;
@@ -949,6 +962,8 @@ interface PresentRequest {
   readonly pipeline: Pipeline;
   /** The discovery's `allowPublication`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
+  /** (#9864) For a compile that asks for them. */
+  readonly unknowns?: UnknownsOfSources;
   /** Hears of the abort sites ({@link AbortBodies}). */
   readonly meetAbort?: (reason: string) => boolean;
   /** Why the program is not on the image it asked for: a warning of the result. */
@@ -993,7 +1008,7 @@ function suppliedSourceMap(json: string, files: Record<string, string>): string 
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, meetAbort, misfit }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, unknowns, meetAbort, misfit }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -1017,7 +1032,14 @@ function presentAnalyzed(
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
-  const { realmLibraries: _supplied, libraryImages: _images, joinSources, besideLinear, ...own } = options;
+  const {
+    realmLibraries: _supplied,
+    libraryImages: _images,
+    joinSources,
+    completeModule,
+    besideLinear,
+    ...own
+  } = options;
   const strictSyntax = singleSource || options.moduleGoal === true ? { strictJsSyntax: true } : {};
   const pipelineOptions = freezePreparedIrValue({ ...own, ...strictSyntax }) as Test262CompileOptions;
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
@@ -1047,6 +1069,7 @@ function presentAnalyzed(
     literalDynamicCodeSources,
     importableModules,
     joinSources,
+    completeModule,
     besideLinear,
     },
     abortBodies,
@@ -1135,7 +1158,7 @@ function presentAnalyzed(
           }
         : {}),
       ...(reported &&
-        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: library ? undefined : result.binary })),
+        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: library ? undefined : result.binary }, unknowns)),
       ...(throws && {
         unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
       }),
