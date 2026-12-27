@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) `btoa` and `atob` (HTML Standard §8.3). */
 import { DOMException } from "./dom-exception.js";
-import { argumentCount, defineGlobal } from "./values.js";
+import { argumentCount, globalValue } from "./values.js";
 
 const DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -37,5 +37,5 @@ function atob(input: string): string {
   return decoded;
 }
 
-defineGlobal("btoa", btoa);
-defineGlobal("atob", atob);
+Object.defineProperty(globalThis, "btoa", globalValue(btoa));
+Object.defineProperty(globalThis, "atob", globalValue(atob));

@@ -5,7 +5,7 @@ import { Body, takeContent } from "./body.js";
 import { Headers } from "./headers.js";
 import { ReadableStream } from "./streams.js";
 import { normalUrl, URL } from "./url.js";
-import { argumentCount, defineClass, isObject, isToken, text } from "./values.js";
+import { argumentCount, globalClass, isObject, isToken, text } from "./values.js";
 
 /** What a request says about how it wants to be sent; js2 only keeps it. */
 const SETTINGS = {
@@ -179,4 +179,4 @@ class Request extends Body {
   }
 }
 
-defineClass(Request);
+Object.defineProperty(globalThis, "Request", globalClass(Request));

@@ -17,7 +17,7 @@ import {
   updateQuery,
   type UrlRecord,
 } from "./url-record.js";
-import { argumentCount, defineClass, text } from "./values.js";
+import { argumentCount, globalClass, text } from "./values.js";
 
 function parse(input: string, base: string | undefined): UrlRecord | null {
   const baseRecord = base === undefined ? null : parseRecord(base, null);
@@ -183,6 +183,6 @@ class URL {
   }
 }
 
-defineClass(URL);
-defineClass(URLSearchParams, true);
+Object.defineProperty(globalThis, "URL", globalClass(URL));
+Object.defineProperty(globalThis, "URLSearchParams", globalClass(URLSearchParams, true));
 export { URL };

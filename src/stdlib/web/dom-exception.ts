@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) `DOMException` (Web IDL §2.8.1). */
-import { defineClass } from "./values.js";
+import { globalClass } from "./values.js";
 
 /** The names that have a code, by it; the empty places are codes of names that are gone. */
 const CODED_NAMES =
@@ -33,7 +33,7 @@ class DOMException extends Error {
   }
 }
 
-defineClass(DOMException);
+Object.defineProperty(globalThis, "DOMException", globalClass(DOMException));
 for (const [name, value] of [
   ...CODES,
   ["DOMStringSizeError", 2],

@@ -32,6 +32,8 @@ export interface SourceSupply {
   readonly inEveryRealm?: () => Omit<EveryRealmLibrary, "name">;
   /** (#9262) What the library makes and none of its globals leads to, as expressions, for a build that freezes. */
   readonly inner?: readonly string[];
+  /** (#10194) The supplies whose texts are joined to `text`. */
+  readonly parts?: readonly SourceSupply[];
 }
 
 interface CompiledSupply {
@@ -195,7 +197,9 @@ export function withLibrarySources(
 export function markSuppliedSource(source: ts.SourceFile, supplies: readonly SourceSupply[]): void {
   const supply = supplies.find(({ library }, place) => source.fileName.endsWith(libraryFileName(library, place)));
   if (supply === undefined) return;
-  const leavesBuiltIns = LEAVES_BUILT_INS.has(fnv1a64(source.text.slice(UNCHECKED.length)));
+  const { text, parts = [supply] } = supply;
+  const leavesBuiltIns =
+    source.text === UNCHECKED + text && parts.every((part) => LEAVES_BUILT_INS.has(fnv1a64(part.text)));
   markLibrarySource(source, { ...supply.library, leavesBuiltIns });
 }
 

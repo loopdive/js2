@@ -6,13 +6,13 @@
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { auditSource } from "../scripts/npm-globals/audit-source.mts";
-import { leavesBuiltIns, LIBRARIES } from "../scripts/lib/library-proof.mts";
+import { leavesBuiltIns, provenLibraries } from "../scripts/lib/library-proof.mts";
 import { fnv1a64 } from "../src/shared/contracts/text-digest.js";
 import { LEAVES_BUILT_INS } from "../src/stdlib/generated/library-facts.js";
 import { expected, runAll } from "./helpers/number-vector-programs.js";
 
 const SLOW = 180_000;
-const proven = LIBRARIES.filter(({ text }) => LEAVES_BUILT_INS.has(fnv1a64(text)));
+const proven = provenLibraries();
 /** The proven libraries, and the console's only with all parts at once. */
 const longest = new Map(
   proven.toSorted((a, b) => a.text.length - b.text.length).map((each) => [each.library.name, each]),
@@ -34,18 +34,23 @@ function bodies(text: string): (readonly [at: number, name: string])[] {
 
 describe("#10137 what is stored about the libraries", () => {
   it("is current: else run node --import tsx scripts/build-library-facts.mts", () => {
-    expect(proven.map(({ library }) => library.name)).toEqual(
-      LIBRARIES.filter(leavesBuiltIns).map(({ library }) => library.name),
-    );
-    expect(proven.map(({ library }) => library.name)).toContain("timers");
-    expect(LEAVES_BUILT_INS.size).toBe(proven.length);
+    const texts = proven.flatMap((library) => library.parts ?? [library]);
+    expect(new Set(texts.map(({ text }) => fnv1a64(text)))).toEqual(LEAVES_BUILT_INS);
+    expect(texts.map(({ library }) => library.name)).toEqual(expect.arrayContaining(["timers", "web-urls"]));
   });
 
   it("counts on an audit that walks every function a program can reach", () => {
-    // `utf8.ts` brings each of the two libraries the half for the other direction.
+    // `utf8.ts` brings each of the two libraries for texts the half for the other direction.
     const unused: Record<string, readonly string[]> = {
       "text-decoder": ["utf8Bytes"],
       "text-encoder": ["constructor", "write", "end", "malformed", "begin"],
+      web: [
+        // For the parts that are not proven: `Request`, `Response` and `WritableStream`.
+        ...["normalUrl", "first", "forgetStrategy", "readBytes", "writeMultipart"],
+        ...["constructor", "indexOfBytes", "readMultipart"],
+        // Of the two classes for hashes, for Node's `crypto`.
+        ...["size", "copy", "block", "size", "copy"],
+      ],
     };
     for (const { library, text } of longest.values()) {
       let changed = `${text}\n__program();`;

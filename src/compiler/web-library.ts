@@ -92,5 +92,5 @@ export function joinWebLibrary(supplies: readonly SourceSupply[]): readonly Sour
   if (parts.length === 0) return supplies;
   const globals = parts.flatMap(({ library }) => library.globals);
   const web = librarySupply("web", parts.map(({ text }) => text).join(""), globals);
-  return [...supplies.filter((supply) => !parts.includes(supply)), web];
+  return [...supplies.filter((supply) => !parts.includes(supply)), { ...web, parts }];
 }

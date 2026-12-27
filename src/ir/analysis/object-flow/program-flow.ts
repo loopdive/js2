@@ -44,6 +44,7 @@ import {
   INDEX,
   isIndex,
   isIndexName,
+  isPrivate,
   type Key,
   type Accessor,
   type Run,
@@ -230,12 +231,15 @@ export class ProgramFlow implements Machine {
 
   #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known): Known {
     const found = new Cell();
-    found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
-    if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
     const runOn =
       (receiver: Known): Run =>
       (getter) =>
         this.call(getter, self ?? receiver, { listed: [] }, at);
+    if (!isPrivate(key)) {
+      found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
+      if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
+    } else if (of.open)
+      for (const each of this.outside.withPrivateNames()) each.read(key, runOn(openPart(of)), found, NONE);
     for (const each of this.#aboveOpen(of)) each.read(key, runOn(openPart(of)), found, NONE);
     for (const type of of.types) {
       if (type === "undefined" || type === "null") continue;
@@ -294,7 +298,7 @@ export class ProgramFlow implements Machine {
   }
 
   #put(into: Known, key: Key, value: Known, runOn: (self: Known) => Run): void {
-    if (into.open) this.outside.handOut(value);
+    if (into.open && !isPrivate(key)) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
     for (const each of this.#aboveOpen(into)) each.runSetters(key, runOn(openPart(into)));
@@ -415,7 +419,8 @@ export class ProgramFlow implements Machine {
       const isGlobal = this.audit?.listsReach && typeof type !== "string" && isGlobalObject(type);
       return this.call(this.read(self, key, at), self, args, at, isGlobal ? UNDEFINED : self);
     });
-    if (of.open) {
+    if (of.open && isPrivate(key)) results.push(this.call(this.read(openPart(of), key, at), openPart(of), args, at));
+    else if (of.open) {
       this.audit?.reportMethod(of, key, at);
       results.push(this.call(this.audit?.propertyOf(of, key) ?? openPart(of), NONE, args, at));
       // It may be an array, a Map or a Set that was handed out, and then it is no function.

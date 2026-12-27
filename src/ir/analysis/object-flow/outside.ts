@@ -76,6 +76,8 @@ export class Outside {
   readonly anything: Known;
   /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
+  /** That there is another one. */
+  readonly #newlyHandedOut: Fact;
   readonly #anyHandedOut: AbstractObject;
   /** (#9067) What `gatherShared` found, by the key that it is stored under. */
   readonly #shared = new Map<Key, Cell>();
@@ -101,6 +103,7 @@ export class Outside {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
     this.#firstCall = new Fact(flow.growth);
+    this.#newlyHandedOut = new Fact(flow.growth);
     this.#anyHandedOut = new AbstractObject(
       { at: "outside", site: "outside", isOnlyOne: () => false },
       { name: OBJECT, isIterable: true },
@@ -188,6 +191,13 @@ export class Outside {
     return join(...keys.map((each) => this.#shared.get(each)!));
   }
 
+  /** (#10194) What an unknown object can be that has a private name: one that the file has made or given that name. */
+  *withPrivateNames(): Iterable<AbstractObject> {
+    this.#newlyHandedOut.read();
+    yield this.#anyHandedOut;
+    yield* this.#handedOut.keys();
+  }
+
   /** Finds the objects of the language and of the host in what was handed out. */
   gatherShared(): void {
     for (const object of [this.#anyHandedOut, ...this.#handedOut.keys()])
@@ -237,6 +247,7 @@ export class Outside {
       this.#give(object, this.#handedOut, () => {
         if (!this.#handedOut.has(object)) this.#handedOut.set(object, this.flow.cell());
         object.release(this.#anyHandedOut);
+        this.#newlyHandedOut.changed();
         this.flow.builtIns.handedOut(object);
       });
       this.#handedOut.get(object)!.add(self);

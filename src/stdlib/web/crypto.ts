@@ -10,7 +10,7 @@ import { fillRandomly } from "../cryptography/random.js";
 import { sha1 } from "../cryptography/sha1.js";
 import { sha256 } from "../cryptography/sha256.js";
 import { DOMException } from "./dom-exception.js";
-import { argumentCount, bytesOf, defineClass, defineGlobal, isObject, OWN } from "./values.js";
+import { argumentCount, bytesOf, globalClass, globalValue, isObject, OWN } from "./values.js";
 
 /** The most bytes that one call of `getRandomValues` fills. */
 const RANDOM_BYTES = 65536;
@@ -196,7 +196,7 @@ class Crypto {
   }
 }
 
-defineClass(CryptoKey);
-defineClass(SubtleCrypto);
-defineClass(Crypto);
-defineGlobal("crypto", new Crypto(OWN));
+Object.defineProperty(globalThis, "CryptoKey", globalClass(CryptoKey));
+Object.defineProperty(globalThis, "SubtleCrypto", globalClass(SubtleCrypto));
+Object.defineProperty(globalThis, "Crypto", globalClass(Crypto));
+Object.defineProperty(globalThis, "crypto", globalValue(new Crypto(OWN)));

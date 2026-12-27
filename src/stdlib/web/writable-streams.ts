@@ -2,7 +2,7 @@
 /** (#10057) `WritableStream` with its default writer (Streams Standard §5). */
 import { AbortController, type AbortSignal } from "./abort.js";
 import { checkedFunction, ChunkQueue, invalidState, type Strategy } from "./stream-queue.js";
-import { defineClass, isObject, OWN } from "./values.js";
+import { globalClass, isObject, OWN } from "./values.js";
 
 interface Sink {
   readonly start?: (controller: WritableStreamDefaultController) => unknown;
@@ -422,6 +422,6 @@ class WritableStream {
   }
 }
 
-defineClass(WritableStreamDefaultController);
-defineClass(WritableStreamDefaultWriter);
-defineClass(WritableStream);
+Object.defineProperty(globalThis, "WritableStreamDefaultController", globalClass(WritableStreamDefaultController));
+Object.defineProperty(globalThis, "WritableStreamDefaultWriter", globalClass(WritableStreamDefaultWriter));
+Object.defineProperty(globalThis, "WritableStream", globalClass(WritableStream));

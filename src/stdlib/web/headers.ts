@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) `Headers` (Fetch Standard §5.1). */
-import { argumentCount, defineClass, isObject, isToken, pairsOf } from "./values.js";
+import { argumentCount, globalClass, isObject, isToken, pairsOf } from "./values.js";
 
 const NOT_A_PAIR = "Headers constructor: expected name/value pair to be length 2.";
 
@@ -118,6 +118,6 @@ class Headers {
   }
 }
 
-defineClass(Headers, true);
+Object.defineProperty(globalThis, "Headers", globalClass(Headers, true));
 
 export { Headers };

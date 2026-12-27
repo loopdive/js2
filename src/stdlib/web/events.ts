@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) `Event`, `CustomEvent` and `EventTarget` (DOM Standard §2), for targets that are in no tree. */
-import { argumentCount, defineClass, isObject } from "./values.js";
+import { argumentCount, globalClass, isObject } from "./values.js";
 
 interface EventOptions {
   readonly bubbles?: boolean;
@@ -243,8 +243,8 @@ for (const holder of [Event, Event.prototype])
   ["NONE", "CAPTURING_PHASE", "AT_TARGET", "BUBBLING_PHASE"].forEach((name, value) =>
     Object.defineProperty(holder, name, { value, enumerable: true }),
   );
-defineClass(Event);
-defineClass(CustomEvent);
-defineClass(EventTarget);
+Object.defineProperty(globalThis, "Event", globalClass(Event));
+Object.defineProperty(globalThis, "CustomEvent", globalClass(CustomEvent));
+Object.defineProperty(globalThis, "EventTarget", globalClass(EventTarget));
 
 export { Event, EventTarget };
