@@ -301,7 +301,12 @@ import {
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { IR_CLOSURE_ARGUMENT_LIST, closureMethodArity } from "../core/closure-invocation-callables.js";
-import { containsDynamic, inCarrierForm, inCarrierTypes, mentionsDynamicDialect } from "./dynamic-carrier-types.js";
+import {
+  functionNamesDynamic,
+  inCarrierForm,
+  inCarrierTypes,
+  mentionsDynamicDialect,
+} from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
 
@@ -591,12 +596,13 @@ export function legalizeDynamicValues(
     slots.push({ index, name, type });
     return index;
   };
+  let nonConstructors: readonly string[] | undefined;
   const functionOperations = {
     slot,
     ...builders,
     program,
     objects: objectKinds(admitted),
-    nonConstructors: heldNonConstructors(program),
+    nonConstructors: () => (nonConstructors ??= heldNonConstructors(program)),
     proxies: memberAccess.proxies,
   };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
@@ -816,7 +822,7 @@ export function legalizeDynamicValues(
   };
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.
-  if (containsDynamic(legalized)) gap("on a value of composite type");
+  if (functionNamesDynamic(legalized)) gap("on a value of composite type");
   readBase.record(legalized);
   return legalized;
 }

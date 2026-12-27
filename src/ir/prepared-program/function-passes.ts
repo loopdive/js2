@@ -10,7 +10,7 @@ import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { type BulkElements, storeInBulk } from "../passes/bulk-loops.js";
 import { cleanUp, type CleanUpChoices } from "../passes/clean-up.js";
-import type { ProgramAnswers } from "../passes/constant-fold.js";
+import { foldConstants, type ProgramAnswers } from "../passes/constant-fold.js";
 import { constantSlots } from "../passes/constant-slots.js";
 import { convertIndexes } from "../passes/convert-indexes.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
@@ -84,7 +84,10 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
   return {
     hygiene,
-    foldAnswers: (fn: IrFunction, answers: ProgramAnswers) => cleanUp(fn, cleaning, answers),
+    /** A function that `change` changes, cleaned up. */
+    cleanedAfter: (fn: IrFunction, change: (packed: PackedFunction) => boolean) => cleanUp(fn, cleaning, change),
+    foldAnswers: (fn: IrFunction, answers: ProgramAnswers) =>
+      cleanUp(fn, cleaning, (packed) => foldConstants(packed, { ...cleaning, answers })),
     validate,
     validateStep,
     withoutBoxes,
