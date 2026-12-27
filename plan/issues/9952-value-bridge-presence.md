@@ -58,3 +58,5 @@ A TypeScript entry re-exporting a JavaScript rest function was a separate
 control. Both backends observed one argument for an empty call before
 the wrapper change and zero afterwards. All 12 focused tests now pass.
 The earlier combined run passed all 49 tests under UTC.
+
+The permanent reproductions are in tests/value-bridge-presence.test.ts.
