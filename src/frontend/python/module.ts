@@ -20,6 +20,7 @@ import type {
   Annotation,
   ClassDefinition,
   Definition,
+  Expression,
   FunctionDefinition,
   ImportedNames,
   Node,
@@ -106,6 +107,14 @@ export interface ModuleStorage {
   lower(callee: PythonFunction): void;
 }
 
+/** Literal floats and ratios of literal floats in the library, e.g. ONE_THIRD = 1.0/3.0. */
+function libraryFloat(value: Expression): number | undefined {
+  if (value.kind === "float") return value.value;
+  if (value.kind !== "arithmetic" || value.operator !== "/") return undefined;
+  const { left, right } = value;
+  return left.kind === "float" && right.kind === "float" && right.value !== 0 ? left.value / right.value : undefined;
+}
+
 export class PythonModule {
   /** The library modules it imports, by name. */
   readonly imports: ReadonlySet<string>;
@@ -119,6 +128,8 @@ export class PythonModule {
   private readonly functions = new Map<string, PythonFunction>();
   private readonly classes = new Map<string, InstanceType>();
   private readonly variables = new Map<string, ModuleVariable>();
+  /** Floating-point constants from the library source, visible to its functions and as module attributes. */
+  readonly floats = new Map<string, number>();
   /** The functions without types: its own in Python's library, else those it imports from there. */
   private readonly generics = new Map<string, GenericFunction>();
   /** The full names of the exceptions that it defines or imports, by the names they have here. */
@@ -201,16 +212,20 @@ export class PythonModule {
     }
   }
 
-  /** The functions of a module of the library, and their other names: `bisect = bisect_right`. It does nothing else. */
+  /** Functions, aliases such as bisect = bisect_right and constants of a library. */
   private defineGenerics(statements: readonly Statement[]): void {
     for (const [name, fullName] of exceptionsOf(this.name)) this.exceptions.set(name, fullName);
     for (const statement of statements)
       if (statement.kind === "class") this.defineException(statement);
       else if (statement.kind === "function")
         this.generics.set(statement.name, { module: this, definition: statement });
-      else if (statement.kind === "assign" && statement.target.kind === "name" && statement.value.kind === "name") {
-        const found = this.generics.get(statement.value.name);
-        if (found) this.generics.set(statement.target.name, found);
+      else if (statement.kind === "assign" && statement.target.kind === "name") {
+        const { target, value } = statement;
+        const found = value.kind === "name" && this.generics.get(value.name);
+        if (found) this.generics.set(target.name, found);
+        const number = libraryFloat(value);
+        if (number !== undefined) this.floats.set(target.name, number);
+        else this.floats.delete(target.name);
       }
   }
 

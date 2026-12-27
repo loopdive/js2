@@ -114,6 +114,9 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     return textConstant(body, at.value);
   },
   name: (body, at) => {
+    // A constant of a library is one of its variables, too.
+    const float = body.isLocal(at.name) ? undefined : body.module.floats.get(at.name);
+    if (float !== undefined) return { type: "float", id: floatConstant(body, float) };
     if (body.isOwnName(at.name)) return body.read(at.name, at);
     if (at.name === "__name__") return textConstant(body, body.module.moduleName);
     return typeNamed(body, at.name) ?? body.read(at.name, at);
@@ -183,7 +186,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
         type: "float",
         id: floatConstant(
           body,
-          memberOf(library, at, ({ constants }) => constants),
+          body.module.library(library)?.floats.get(at.name) ?? memberOf(library, at, ({ constants }) => constants),
         ),
       };
     const own = body.unfinished(at.object);
