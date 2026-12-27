@@ -98,9 +98,10 @@ function mapWrites(fn: IrFunction): number {
   }
 }
 
-it("writes each constant once, however many buffers follow it", () => {
-  expect(mapWrites(pairs(50))).toBe(100);
-  expect(mapWrites(pairs(400))).toBe(800);
+it("writes no table for a buffer, however many constants stand in front of it", () => {
+  // One entry for each different constant and one for the branches: the numbers of their fixed parts.
+  expect(mapWrites(pairs(50))).toBe(51);
+  expect(mapWrites(pairs(400))).toBe(401);
 });
 
 it.each([

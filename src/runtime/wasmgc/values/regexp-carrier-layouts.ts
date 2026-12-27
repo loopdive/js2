@@ -101,6 +101,7 @@ export function declareNativeRegExpType(i32ArrayTypeKey: string, anyStringTypeKe
   const shape = nativeRegExpShape(words, text);
   return {
     ...shape,
+    role: "js-object" as const,
     fields: [
       ...shape.fields,
       { name: "captureNames", type: words, mutable: false },
