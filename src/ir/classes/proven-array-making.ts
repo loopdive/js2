@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9115, #9151, #9480) The code that makes a proven array, in one of its two forms (`proven-array-forms.ts`). */
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType, irVec } from "../core/types.js";
