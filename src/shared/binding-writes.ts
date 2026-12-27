@@ -231,6 +231,9 @@ export function isNonReferenceName(id: ts.Identifier): boolean {
   return isDeclaredLocalName(id) || ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent);
 }
 
+/** `node` stands for a variable, where it is declared or used. Like {@link isNonReferenceName} it counts too many. */
+export const namesVariable = (node: ts.Identifier): boolean => isDeclaredLocalName(node) || !isNonReferenceName(node);
+
 /**
  * A node in a type position, which the emitted program erases: it reads no binding at run time. That is a type
  * annotation or argument, a type alias, interface or type parameter, a type-level `typeof`, a type-only import or

@@ -71,3 +71,11 @@ export function landingBenchmarkProgram(id) {
   if (!program) throw new Error(`unknown landing benchmark program ${id}`);
   return program;
 }
+
+/** The module-size lanes the page shows, each with the name of its byte count in the generator. */
+export const MODULE_SIZE_LANES = Object.freeze({
+  "AOT compiled": "aotBytes",
+  "Linear memory": "linearBytes",
+  Interpreter: "interpreterBytes",
+  Engine: "engineBytes",
+});
