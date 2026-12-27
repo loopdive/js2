@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // (#8176) `scripts/check-prepared-closure.mjs` on small `src/` trees: an import of a module that belongs to the users of
-// the compiler (`src/interp/`, `src/run/` and others) fails and names the chain, an import of types alone does not.
+// the compiler (`src/run/`, `src/link/` and others) fails and names the chain, an import of types alone does not.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,42 +27,42 @@ function gate(files?: Record<string, string>) {
 }
 
 describe("#8176 Prepared-path closure gate", () => {
-  it("passes a closure without src/interp, type-only imports included", () => {
+  it("passes a closure without src/run, type-only imports included", () => {
     const { status, output } = gate({
       "compiler/driver.ts": `import { lower } from "../ir/lower.js";\nexport const run = lower;\n`,
-      "ir/lower.ts": `import type { Context } from "../interp/context.js";\nexport const lower = (c?: Context) => c;\n`,
-      "interp/context.ts": `export interface Context {}\n`,
+      "ir/lower.ts": `import type { Context } from "../run/context.js";\nexport const lower = (c?: Context) => c;\n`,
+      "run/context.ts": `export interface Context {}\n`,
     });
     expect(output).toContain("OK — 2 modules");
     expect(status).toBe(0);
   });
 
-  it("fails a value import into src/interp and names the import chain once", () => {
+  it("fails a value import into src/run and names the import chain once", () => {
     const { status, output } = gate({
       "compiler/driver.ts": `import { lower } from "../ir/lower.js";\nexport const run = lower;\n`,
-      "ir/lower.ts": `export { NAME as lower } from "../interp/names.js";\n`,
-      "interp/names.ts": `import { deep } from "./deep.js";\nexport const NAME = deep;\n`,
-      "interp/deep.ts": `export const deep = 1;\n`,
+      "ir/lower.ts": `export { NAME as lower } from "../run/names.js";\n`,
+      "run/names.ts": `import { deep } from "./deep.js";\nexport const NAME = deep;\n`,
+      "run/deep.ts": `export const deep = 1;\n`,
     });
     expect(status).toBe(1);
     expect(output).toContain("loads 2 module(s) from above it through 1 import(s)");
-    expect(output).toContain("compiler/driver.ts\n    -> ir/lower.ts\n    -> interp/names.ts");
-    expect(output).not.toContain("-> interp/deep.ts");
+    expect(output).toContain("compiler/driver.ts\n    -> ir/lower.ts\n    -> run/names.ts");
+    expect(output).not.toContain("-> run/deep.ts");
   });
 
-  it("reports every import that enters src/interp, dynamic ones included", () => {
+  it("reports every import that enters src/run, dynamic ones included", () => {
     const { status, output } = gate({
       "compiler/driver.ts": `import "../ir/a.js";\nexport const run = () => import("../ir/b.js");\n`,
-      "ir/a.ts": `import { shared } from "../interp/shared.js";\nexport const a = shared;\n`,
-      "ir/b.ts": `import { shared } from "../interp/shared.js";\nexport const b = () => import("../interp/late.js");\n`,
-      "interp/shared.ts": `export const shared = 1;\n`,
-      "interp/late.ts": `export const late = 1;\n`,
+      "ir/a.ts": `import { shared } from "../run/shared.js";\nexport const a = shared;\n`,
+      "ir/b.ts": `import { shared } from "../run/shared.js";\nexport const b = () => import("../run/late.js");\n`,
+      "run/shared.ts": `export const shared = 1;\n`,
+      "run/late.ts": `export const late = 1;\n`,
     });
     expect(status).toBe(1);
     expect(output).toContain("loads 2 module(s) from above it through 3 import(s)");
-    expect(output).toContain("-> ir/a.ts\n    -> interp/shared.ts");
-    expect(output).toContain("-> ir/b.ts\n    -> interp/shared.ts");
-    expect(output).toContain("-> ir/b.ts\n    -> interp/late.ts");
+    expect(output).toContain("-> ir/a.ts\n    -> run/shared.ts");
+    expect(output).toContain("-> ir/b.ts\n    -> run/shared.ts");
+    expect(output).toContain("-> ir/b.ts\n    -> run/late.ts");
   });
 
   it("fails an import of the command line's files", () => {

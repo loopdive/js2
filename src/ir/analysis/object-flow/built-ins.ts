@@ -24,6 +24,7 @@ import {
   STRING,
   type Type,
   UNDEFINED,
+  Reason,
 } from "./known.js";
 import {
   type AbstractObject,
@@ -222,8 +223,7 @@ export class BuiltIns {
     const error = this.machine.objectAt(at, "error", {
       name: "Error",
       prototype: join(...[...ERROR_KINDS].map(this.prototype)),
-      inherent: (name) =>
-        name in Error.prototype ? undefined : open("property of an error that the engine throws", at, From.given),
+      inherent: (name) => (name in Error.prototype ? undefined : open(Reason.caughtProperty, at, From.given)),
     });
     const made = only(error);
     fillThrown({ self: made, args: { listed: [] }, at, in: this });
@@ -341,9 +341,7 @@ export class BuiltIns {
       unspelled: () => {
         const { audit } = this.machine;
         if (audit) return audit.canLeadAway(ANY) ? this.anyProperty(path) : undefined;
-        return NOTHING_OF_ITS_OWN.test(path)
-          ? undefined
-          : open("built-in property under a key that is not spelled", this.source);
+        return NOTHING_OF_ITS_OWN.test(path) ? undefined : open(Reason.unspelledKey, this.source);
       },
     });
   }

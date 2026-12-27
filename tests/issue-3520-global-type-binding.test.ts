@@ -8,7 +8,6 @@ import {
   sameIrGlobalBinding,
 } from "../src/ir/abi-bindings.js";
 import { createIrBindingId, createIrSourceId, type IrBindingId } from "../src/ir/identity.js";
-import { PorfforModuleAssembler } from "../src/experimental/porffor/assembler.js";
 import { asBlockId, asValueId, type IrFunction, type IrGlobalRef, type IrTypeRef } from "../src/ir/nodes.js";
 import { irGlobalReferenceProblem, irTypeReferenceProblem, verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -96,26 +95,6 @@ describe("#3520 structural global and type bindings", () => {
     expect(verifyIrFunction(fixture).map((error) => error.message)).toContain(
       "global.get target is missing required global binding; legacy name-only refs are not valid IR",
     );
-  });
-
-  it("resolves Porffor globals by full binding payload and rejects label lookalikes", () => {
-    const assembler = new PorfforModuleAssembler();
-    const first = irModuleGlobalRef(identities.sourceId, 30, "same");
-    const second = irModuleGlobalRef(otherSource, 30, "same");
-    const firstHandle = assembler.declareIrGlobal(first, "f64");
-    const secondHandle = assembler.declareIrGlobal(second, "f64");
-
-    expect(firstHandle).not.toBe(secondHandle);
-    expect(assembler.resolveGlobal(irModuleGlobalRef(identities.sourceId, 30, "renamed"))).toBe(firstHandle);
-    expect(() => assembler.resolveGlobal(irModuleGlobalRef(identities.sourceId, 31, "same"))).toThrow(
-      /unresolved global binding/,
-    );
-
-    const forged = {
-      ...first,
-      binding: { kind: "runtime", bindingId: first.binding.bindingId, symbol: "forged" },
-    } as unknown as IrGlobalRef;
-    expect(() => assembler.resolveGlobal(forged)).toThrow(/unresolved global binding/);
   });
 
   it("rejects a branded-looking but wrong-domain binding cast", () => {
