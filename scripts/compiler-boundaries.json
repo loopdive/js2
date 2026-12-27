@@ -214,6 +214,7 @@
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
         "src/ir/analysis/search-loops.ts",
+        "src/ir/analysis/bulk-loops.ts",
         "src/ir/analysis/zero-signs.ts",
         "src/ir/analysis/number-choices.ts",
         "src/ir/analysis/number-places.ts",
