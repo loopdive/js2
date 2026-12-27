@@ -33,10 +33,12 @@ import {
   argument,
   type Arguments,
   argumentsFrom,
+  canMeet,
   type Cell,
   type Code,
   INDEX,
   type Key,
+  NUMBERED,
   SYMBOL,
   type Shape,
   UNKNOWN_KEYS,
@@ -332,11 +334,12 @@ export class BuiltIns {
       code: isFunction ? this.#code(path) : undefined,
       isBuiltIn: true,
       inherent: (name) => this.#property(path, name),
-      unspelled: () => {
+      unspelled: (key) => {
         this.#findUnspelled(path);
+        if (key === NUMBERED) return this.#numberedProperty(path);
         const { audit } = this.machine;
-        if (audit) return audit.canLeadAway(ANY) ? this.anyProperty(path) : undefined;
-        if (path !== "Object.prototype") return open("built-in property under a key that is not spelled", this.source);
+        if (audit && !audit.canLeadAway(ANY)) return undefined;
+        if (audit || path !== "Object.prototype") return this.anyProperty(path);
         // Nearly every value has these: an unknown key is taken to mean none of them, (#10051) but for the one that leads on.
         return this.machine.isGiven("constructor") ? this.#property(path, "constructor") : undefined;
       },
@@ -352,6 +355,13 @@ export class BuiltIns {
       only(this.#object(path + ANY_FUNCTION)),
       ...[...values, "constructor", "prototype"].map((name) => this.#property(path, name) ?? NONE),
     );
+  }
+
+  /** What a name that ends in a digit gives, as `log2` does. */
+  #numberedProperty(path: string): Known | undefined {
+    if (path === GLOBAL_OBJECT) return this.anyProperty(path);
+    const names = engineProperties(path).filter((name) => canMeet(NUMBERED, name));
+    return join(...names.map((name) => this.#property(path, name) ?? NONE));
   }
 
   #property(path: string, name: string): Known | undefined {
@@ -384,6 +394,8 @@ export class BuiltIns {
     if (NUMERIC.has(name)) return NUMBER;
     // Without one to be on, a view makes its own.
     if (name === "buffer") return join(this.buffers, only(this.make("ArrayBuffer", this.source)));
+    // `caller` and `arguments`, which engines answer with the function and its arguments, and js2 with null.
+    if (path === "Function.prototype" && !this.machine.audit) return only("null", "undefined");
     if (path === "RegExp.prototype") return name === "source" || name === "flags" ? STRING : BOOLEAN;
     return open(`built-in property ${name}`, this.source, From.given);
   }

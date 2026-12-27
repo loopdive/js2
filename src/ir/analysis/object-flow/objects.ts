@@ -151,7 +151,7 @@ export interface Shape {
   /** Names that can be such properties, where the language gives only these. */
   readonly inherentNames?: readonly string[];
   /** What a key that the file does not spell can give of those properties. */
-  readonly unspelled?: () => Known | undefined;
+  readonly unspelled?: (key: typeof ANY | typeof NUMBERED) => Known | undefined;
   /** An array, or another object that the language iterates by itself. */
   readonly isIterable?: boolean;
   /**
@@ -501,7 +501,7 @@ export class AbstractObject {
     if (setters.length > getters.length) found.add(UNDEFINED);
     found.add(this.#others);
     if (canMeet(this.#elementKey, key)) found.add(this.elements);
-    if (key === ANY || key === NUMBERED) found.add(this.shape.unspelled?.() ?? NONE);
+    if (key === ANY || key === NUMBERED) found.add(this.shape.unspelled?.(key) ?? NONE);
     const others = this.isBuiltIn ? this.progress.outside.builtIns : this.#anyHandedOut;
     others?.read(key, run, found, NONE, seen);
     if (typeof key === "string" && this.isAlways(key)) return;
