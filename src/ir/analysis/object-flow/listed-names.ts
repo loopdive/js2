@@ -46,3 +46,13 @@ export function listedNames(
   const lists = types!.map((type) => (typeof type === "string" ? undefined : type.ownKeys()));
   return lists.includes(undefined) ? undefined : new Set(lists.flatMap((names) => [...names!]));
 }
+
+/** (#9943) The names that `Object.keys(o)[i]` can be, if `isPlain`: an index past the end finds nothing. */
+export function nameInList(
+  node: ts.Expression,
+  knownAt: (node: ts.Expression) => Known,
+  isPlain: (at: ts.Node) => boolean,
+): ReadonlySet<Key> | undefined {
+  const names = api.isElementAccessExpression(node) ? listedNames(node.expression, knownAt) : undefined;
+  return names && isPlain(node) ? names : undefined;
+}

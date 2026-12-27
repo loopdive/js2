@@ -1082,7 +1082,7 @@ export interface IrFromAstResolver
    * one `dyn.member_set`, legalized by the realm. The ordinary pipeline keeps its refusal.
    */
   dynamicCompoundMemberWrites?(): boolean;
-  /** (#7354 U) The function's body is the run-time abort (`abort-bodies.ts`); its statements are not lowered. */
+  /** The body is the run-time abort, as it was refused (#7354 U) or nothing runs it (#9943): it is not lowered. */
   abortedBody?(fn: ts.FunctionLikeDeclaration): boolean;
   /** (#9021) What the refused statement, function body or function throws (`unsupported-throws.ts`). */
   refusedCode?(node: ts.Node): string | undefined;

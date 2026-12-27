@@ -81,6 +81,8 @@ interface Made {
 export class Functions {
   readonly #activations = new Map<object, Activation>();
   readonly #constructed = new Set<AbstractObject>();
+  /** The function that `new` was called on, for each object that the file makes. */
+  readonly #makers = new Map<AbstractObject, AbstractObject>();
   readonly #callers = new Map<ts.Node, Set<ts.Node>>();
   /** The classes whose parents are making an object: `P = class extends P {}` joins a class with its own parent. */
   readonly #inParents = new Set<ts.ClassLikeDeclaration>();
@@ -210,7 +212,7 @@ export class Functions {
     const start: Start = { parameters, body };
     const create = (at: ts.Node): AbstractObject => this.#create(at, around, fn, { name, maker: object, start });
     const object: AbstractObject = this.flow.objectAt(fn, "function", {
-      ...this.#functionShape,
+      ...this.flow.builtIns.functionShape,
       prototype: this.flow.builtIns.prototype(kind),
       code: isConstructor ? { call, construct: call, create, start } : { call },
     });
@@ -243,7 +245,7 @@ export class Functions {
       body: ctor?.body,
       parents: parent && (() => startsOf(object.prototypes)),
     };
-    const shape = this.#functionShape;
+    const shape = this.flow.builtIns.functionShape;
     const object: AbstractObject = this.flow.objectAt(node, "function", {
       ...shape,
       prototype: parent ? objectPart(parent) : shape.prototype,
@@ -269,7 +271,7 @@ export class Functions {
     if (prototypes.open) this.flow.outside.call(self, args);
     this.#inParents.delete(node);
     const { result, self: made } = this.activation(node);
-    result.add(only(...objectsOf(join(...results))));
+    result.add(objectPart(join(...results)));
     // It gets the fields of the class.
     made.add(result);
     this.flow.takenApart.add(result);
@@ -278,15 +280,6 @@ export class Functions {
 
   prototypeOf(node: ts.ClassLikeDeclaration): AbstractObject {
     return this.flow.madeAt(node, "prototype")!;
-  }
-
-  get #functionShape(): Shape {
-    return {
-      name: "Function",
-      prototype: this.flow.builtIns.prototype("Function"),
-      inherent: (name) => (name === "name" ? STRING : name === "length" ? NUMBER : undefined),
-      inherentNames: ["name", "length"],
-    };
   }
 
   #generatorPrototype(fn: FunctionNode, isAsync: boolean): AbstractObject {
@@ -304,6 +297,11 @@ export class Functions {
     const prototype = this.#plainPrototype(node, above);
     object.startWithValue("prototype", only(prototype));
     prototype.startWithValue("constructor", only(object));
+  }
+
+  /** What `new.target` is where `self` is what is made. */
+  targetOf(self: Known): Known {
+    return only(...objectsOf(self).flatMap((made) => this.#makers.get(made) ?? []));
   }
 
   /** Whether the file makes objects with the function. */
@@ -331,6 +329,7 @@ export class Functions {
     const isObject = [...given.types].every((type) => typeof type !== "string");
     const prototype = isObject ? given : join(objectPart(given), this.flow.builtIns.prototype("Object"));
     const instance = objectOf({ name, prototype });
+    this.#makers.set(instance, maker);
     const callable: NewObject = {
       functions: (callee) =>
         this.#declarationsIn(

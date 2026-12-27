@@ -36,6 +36,7 @@ import {
   INDEX,
   type Key,
   SYMBOL,
+  type Shape,
 } from "./objects.js";
 import { GLOBAL_OBJECT } from "./audit.js";
 import { ANY_FUNCTION, AnyFunctions } from "./built-ins/any-function.js";
@@ -120,6 +121,16 @@ interface Generator {
   readonly isAsync: boolean;
 }
 
+const THROWN_BY_ENGINE = [
+  "TypeError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "URIError",
+  "AggregateError",
+  "SuppressedError",
+];
+
 const pathOf = (type: Type): unknown => (typeof type === "string" ? undefined : type.origin.at);
 
 export class BuiltIns {
@@ -172,9 +183,19 @@ export class BuiltIns {
 
   readonly prototype = (owner: string): Known => only(this.#object(`${owner}.prototype`));
 
+  /** What every function has. */
+  get functionShape(): Shape {
+    return {
+      name: "Function",
+      prototype: this.prototype("Function"),
+      inherent: (name) => (name === "name" ? STRING : name === "length" ? NUMBER : undefined),
+      inherentNames: ["name", "length"],
+    };
+  }
+
   /** A function that the language makes. */
   function(at: ts.Node, role: string, code: Code): Known {
-    return only(this.machine.objectAt(at, role, { name: "Function", prototype: this.prototype("Function"), code }));
+    return only(this.machine.objectAt(at, role, { ...this.functionShape, code }));
   }
 
   object(at: ts.Node, role: string): AbstractObject {
@@ -204,12 +225,17 @@ export class BuiltIns {
   error(at: ts.Node): Known {
     const error = this.machine.objectAt(at, "error", {
       name: "Error",
-      prototype: this.prototype("Error"),
+      prototype: join(...THROWN_BY_ENGINE.map(this.prototype)),
       inherent: (name) =>
         name in Error.prototype ? undefined : open("property of an error that the engine throws", at, From.given),
     });
-    constructorAt("Error")!.fill!({ self: only(error), args: { listed: [] }, at, in: this });
-    return only(error);
+    const made = only(error);
+    constructorAt("Error")!.fill!({ self: made, args: { listed: [] }, at, in: this });
+    // Those of an AggregateError and of a SuppressedError.
+    const caught = join(this.machine.thrown, made);
+    this.machine.define(made, "errors", this.#arrayAs("errors", at, [caught]));
+    for (const name of ["error", "suppressed"]) this.machine.define(made, name, caught);
+    return made;
   }
 
   match(at: ts.Node): Known {

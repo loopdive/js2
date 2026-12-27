@@ -50,6 +50,8 @@ function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, 
 
 function define({ outside }: Machine, target: Known, accessor: Accessor, key: Key, fn: Known): void {
   for (const object of outside.changed(target, key)) object.define(accessor, key, present(fn));
+  // The language itself reads the properties of its own objects.
+  if (target.open || objectsOf(target).some(({ isBuiltIn }) => isBuiltIn)) outside.handOutLoose(present(fn));
 }
 
 function defineAll(call: Call, target: Known, descriptors: Known): void {

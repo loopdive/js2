@@ -54,10 +54,37 @@ One value that the analysis does not know can be any object that unknown code ha
   that can't be lowered: its object, name and length stay, and running it would end the program instead of giving a wrong
   answer. `hasAbortBody` is the one question for both reasons.
 
+- `tests/helpers/functions-that-run.ts`: marks each function that the analysis calls dead and runs the program in Node.
+  A mark that runs is a fault of the analysis. No module is compiled, so a case costs 20 ms.
+
+### What the comparison with Node corrected
+
+A review with fresh context and the same comparison over test262 found places in the flow that answer "not known" and
+lose what the value carries, so that a function that runs looked dead:
+
+- the result of `yield*`, and what `return` and `throw` of a hand-written iterator give it
+- `reason` of `Promise.allSettled`, `errors` of an AggregateError, `error` and `suppressed` of a SuppressedError
+- the class of an error that the engine throws (`TypeError` and others, not only `Error`)
+- `new.target`, which was read as `this.constructor`: `Functions.targetOf`
+- private methods of an object that a parent constructor returns instead of `this`
+- the names of bound and built-in-made functions: one `BuiltIns.functionShape` for all
+- `__proto__` as a computed key, where the program has that text: `ProgramFlow.prototypeKeys`
+- `Object.keys(o)[i]` past the end, where a prototype has something under that index: `nameInList`
+- the text of a module's name in `import(x)`, and the options next to it
+- accessors that the program defines on an object of the language or on one that it does not know
+- `f() = 1`, which runs `f` before it throws
+- a built-in under a name that the language calls: `toJSON: Date.prototype.toJSON` calls the object's `toISOString`
+
+Not covered, as before: a key that the program only puts together while it runs (`"__pro" + "to__"`, or a part cut from a
+longer text) counts as any name but `__proto__`. Taking each text that merely contains the word for such a key made the
+analysis of Acorn give up, because of one error message. Keys in JSON texts are covered.
+
+A trap in such a body has no row that explains it: it would be a fault of the analysis, not code that is missing.
+
 Acceptance:
 
 1. `tests/issue-9943-functions-that-never-run.test.ts`: the code is gone where nothing runs it, and stays for each way
    in which the language runs a function implicitly. Both backends.
-2. test262 samples with the analysis forced on for every program: no new failure.
+2. No function that runs in Node counts as dead, over all of test262's scripts and the cases of the test file.
 3. eventemitter3 and js-yaml have at most a few objects that unknown code may have.
 4. Quality: no second kind of body without code, no second list of names.

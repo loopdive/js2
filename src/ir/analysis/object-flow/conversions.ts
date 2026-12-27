@@ -2,6 +2,7 @@
 //
 // (#8944) Which objects can be turned into text or a number: only those run a `toString` or `valueOf` that no call in
 // the file spells. (#9902) And which functions can themselves become text, so that the program has to keep it.
+import { ERROR_CAPTURE_STACK_TRACE } from "../../../runtime/contracts/realm-error-family.js";
 import type { ts } from "../../../ts-api.js";
 import { asOfArray } from "./engine-properties.js";
 import { join, type Known, NONE, objectsOf } from "./known.js";
@@ -61,7 +62,7 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
   if (path === "Object.create") return argumentsFrom(args, 1);
   // The function that it gets only names the calls to leave out.
-  if (path === "Error.captureStackTrace") return argument(args, 0);
+  if (path === `Error.${ERROR_CAPTURE_STACK_TRACE}`) return argument(args, 0);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
   const like = asOfArray(path);

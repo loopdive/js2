@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9943) A function that nothing runs has no code in the module, also in a bundle of CommonJS modules.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { comparedWithNode } from "./helpers/functions-that-run.js";
 import { BACKENDS, compiled, keepsText, runs } from "./helpers/whole-program.js";
 
 const SLOW = 120_000;
@@ -200,7 +201,38 @@ const RUNS: Record<string, readonly string[]> = {
   ],
 };
 
+/** Values that take a way of their own to the place that calls them. Each needs a program of its own. */
+const CARRIED: readonly string[] = [
+  `var o={toJSON:Date.prototype.toJSON,toISOString(){ran()}};JSON.stringify(o)`,
+  `class C{toISOString(){ran()}};C.prototype.toJSON=Date.prototype.toJSON;JSON.stringify(new C)`,
+  `var o={toString:Array.prototype.toString,join(){ran()}};""+o`,
+  `var f=()=>{ran();return {}};try{f()=1}catch{}`,
+  `var f=()=>{ran();return {}};try{f()++}catch{}`,
+  `function*g(){(yield* h())()};function*h(){return ()=>ran()};g().next()`,
+  `function*g(){(yield* {[Symbol.iterator](){return {next(){return {done:true,value:()=>ran()}}}}})()};g().next()`,
+  `async function*g(){(yield* h())()};async function*h(){return ()=>ran()};await g().next()`,
+  `(await Promise.allSettled([Promise.reject(()=>ran())]))[0].reason()`,
+  `(await Promise.allSettled([()=>ran()]))[0].value()`,
+  `try{await Promise.any([Promise.reject(()=>ran())])}catch(e){e.errors[0]()}`,
+  `TypeError.go=()=>ran();try{null.x}catch(e){e.constructor.go()}`,
+  `function F(){new.target.s()};F.prototype={};F.s=()=>ran();new F`,
+  `class A{constructor(){new.target.s()}};class B extends A{static s(){ran()}};new B`,
+  `class B{constructor(o){return o}};class S extends B{#p(){ran()} static go(o){o.#p()}};var o={};new S(o);S.go(o)`,
+  `class B{constructor(o){return o}};class S extends B{get #p(){ran()} static go(o){o.#p}};var o={};new S(o);S.go(o)`,
+  `class B{constructor(o){return o}};class S extends B{#p=()=>ran();static go(o){o.#p()}};var o={};new S(o);S.go(o)`,
+  `var o={length(){ran()},name(){}};for(const k of Object.getOwnPropertyNames((()=>{}).bind()))o[k]()`,
+  `var t={};t[Object.keys({["__proto__"]:1})[0]]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(JSON.parse('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `Array.prototype[1]="b";var o={a(){},b(){ran()}};o[Object.keys({a:1})[1]]()`,
+  `import({toString(){ran();throw 1}}).catch(()=>{})`,
+  `Object.defineProperty(String.prototype,"toLocaleString",{get(){ran();return ()=>""}});["a"].toLocaleString()`,
+  `Object.defineProperty(this,"zz",{get(){ran()}});zz`,
+];
+
 describe("#9943 — functions that nothing runs", () => {
+  // A compile blocks the worker, and vitest gives up on one that reports nothing for a minute.
+  afterEach(() => new Promise<void>((resolve) => setImmediate(resolve)));
+
   it.each(both(DROPS))(
     "%s leaves out the code of %s",
     async (backend, _name, code) => {
@@ -211,12 +243,19 @@ describe("#9943 — functions that nothing runs", () => {
     SLOW,
   );
 
-  it.each(both(RUNS))(
-    "%s keeps what runs by %s",
-    async (backend, _name, codes) => {
+  it.each([...CARRIED, ...Object.values(RUNS).flat()])("knows what runs in Node: %s", async (code) => {
+    const { wrong, calls } = await comparedWithNode(code);
+    expect(wrong).toEqual([]);
+    expect(calls).toBeGreaterThan(0);
+  });
+
+  // Both backends leave out the same functions.
+  it.each(Object.entries(RUNS))(
+    "keeps what runs by %s",
+    async (_name, codes) => {
       const checked = codes.map((code) => `{ count = 0; ${code}; if (count === 0) throw ${JSON.stringify(code)}; }`);
       const program = `let count = 0; function ran() { count++; }\n${checked.join("\n")}`;
-      runs((await compiled(program, backend)).binary);
+      runs((await compiled(program, "wasmgc")).binary);
     },
     SLOW,
   );
