@@ -36,7 +36,7 @@ such a store through all types of the program again. The list of all types was b
 
 Acceptance: the same bytes for both targets, and the step no longer shows in the profile.
 
-## Result (2026-12-26, 4-core cloud container, Node 25.9, four compiles at the same time)
+## Result (2026-12-26, 4-core cloud container, Node 22.24, four compiles at the same time)
 
 Compile time in seconds, second program of the pair with linear memory beside WasmGC:
 
