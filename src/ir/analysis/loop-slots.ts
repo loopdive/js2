@@ -21,6 +21,21 @@ export function seesLoop(def: SlotDef, loop: IrLoop, inside: ReadonlySet<IrInstr
   return value.loop === loop || value.inputs.some((input) => seesLoop(input, loop, inside, seen));
 }
 
+/** A read in `loop` that `def` reaches can have what an earlier run of `loop` wrote, as in `for (…) { for (…) n++; }`. */
+export function seesEarlierRun(
+  def: SlotDef,
+  loop: IrLoop,
+  inside: ReadonlySet<IrInstr>,
+  seen = new Set<SlotDef>(),
+): boolean {
+  const value = unguarded(def);
+  if (value.kind !== "merge") return value.kind === "unknown";
+  if (value.loop === loop) return seesLoop(value.inputs[0]!, loop, inside);
+  if (seen.has(value)) return false;
+  seen.add(value);
+  return value.inputs.some((input) => seesEarlierRun(input, loop, inside, seen));
+}
+
 export function slotsWrittenIn(loop: IrLoop): ReadonlySet<number> {
   const written = new Set<number>();
   forEachInstrDeep(loop, (instr) => {

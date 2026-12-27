@@ -5,6 +5,7 @@ import { labelRangeOf, relabelled } from "../core/labels.js";
 import {
   forEachInstrDeep,
   asLabelId,
+  flatMapArray,
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
@@ -30,6 +31,13 @@ function sizeOf(root: IrInstr): number {
   let size = 0;
   forEachInstrDeep(root, () => size++);
   return size;
+}
+
+/** `loop` but for `left`. */
+export function withoutInstructions(loop: IrLoop, left: ReadonlySet<IrInstr>): IrLoop {
+  const without = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
+    flatMapArray(buffer, (instr) => (left.has(instr) ? [] : mapNestedBuffers(instr, without)));
+  return mapNestedBuffers(loop, without) as IrLoop;
 }
 
 /** How far the labels of a copy are from those of the function, and its label for the way out. */

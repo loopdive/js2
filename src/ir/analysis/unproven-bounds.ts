@@ -4,9 +4,10 @@
  * number `n` may be the bound, so `i` has no end, and each read converts it.
  */
 import { numberComparisonOf } from "../../shared/contracts/number-comparisons.js";
-import { directUses, forEachInstrDeep, type IrInstr, type IrValueId } from "../core/nodes.js";
-import { stateSlotsOf } from "./effects.js";
-import { int32Range, uint32Range } from "./integer-range.js";
+import { directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { effectsOf } from "./effects.js";
+import { int32Range, safeRange } from "./integer-range.js";
+import { instructionsOf } from "./loop-constants.js";
 import { isIrLoop, type IrLoop } from "./slot-ssa.js";
 import { slotTestsOf } from "./slot-tests.js";
 import type { IntegerRanges } from "./value-ranges.js";
@@ -19,17 +20,13 @@ export interface UnprovenBounds {
   /** The slots of the counters, each with a read of it at such a comparison. */
   readonly counters: ReadonlyMap<number, IrValueId>;
   /** What the loop makes integers of that is computed from the counters. */
-  readonly conversions: readonly Conversion[];
-}
-
-interface Conversion {
-  readonly value: IrValueId;
-  /** An index has to be an int32. A division and a bitwise operator take any 32 bits. */
-  readonly isIndex: boolean;
+  readonly conversions: readonly IrValueId[];
 }
 
 /** More would seldom be a bound, and each of them runs also where the loop does not. */
 const MAX_COMPUTATIONS = 8;
+
+const INTEGER_OF_NUMBER: ReadonlySet<string> = new Set(["i32.trunc_sat_f64_s", "i64.trunc_f64_s"]);
 
 /** What `CheckedMagnitudes` follows from its operands. */
 const SUMS: ReadonlySet<string> = new Set(["f64.add", "f64.sub", "f64.mul"]);
@@ -37,14 +34,9 @@ const SUMS: ReadonlySet<string> = new Set(["f64.add", "f64.sub", "f64.mul"]);
 /** `undefined` for a loop that gains nothing from a check of its bounds. */
 export function unprovenBoundsOf(loop: IrLoop, ranges: IntegerRanges): UnprovenBounds | undefined {
   const { defs } = ranges;
-  const inside: IrInstr[] = [];
-  const written = new Set<number>();
-  forEachInstrDeep(loop, (instr) => {
-    inside.push(instr);
-    if (instr.kind === "slot.write") written.add(instr.slotIndex);
-    for (const slot of stateSlotsOf(instr)) written.add(slot);
-  });
-  const isInside = new Set(inside);
+  const isInside = instructionsOf(loop);
+  const inside = [...isInside];
+  const written = effectsOf(loop).writeSlots;
 
   const computations = new Set<IrInstr>();
   /** Whether each pass computes the same `value`. Then `steps` gets what computes it. */
@@ -58,8 +50,12 @@ export function unprovenBoundsOf(loop: IrLoop, ranges: IntegerRanges): UnprovenB
     return def.kind === "const";
   };
 
-  /** What limits `value` as soon as it has a limit itself: the parts of a sum or a product that no pass changes. */
-  const steadyParts = (value: IrValueId): readonly IrValueId[] => {
+  const counters = new Map<number, IrValueId>();
+  /**
+   * What limits `value` as soon as it has a limit itself: the parts of a sum or a product that no pass changes. Nothing
+   * for one with a part that stays without a limit.
+   */
+  const steadyParts = (value: IrValueId): readonly IrValueId[] | undefined => {
     if (ranges.numbersOf(value)) return [];
     const steps = new Set<IrInstr>();
     if (isSteady(value, steps)) {
@@ -67,40 +63,42 @@ export function unprovenBoundsOf(loop: IrLoop, ranges: IntegerRanges): UnprovenB
       return [value];
     }
     const def = defs.get(value);
-    return def?.kind === "binary" && SUMS.has(def.op) ? [def.lhs, def.rhs].flatMap(steadyParts) : [];
+    if (def?.kind === "slot.read") return counters.has(def.slotIndex) ? [] : undefined;
+    if (def?.kind !== "binary" || !SUMS.has(def.op)) return undefined;
+    const [left, right] = [steadyParts(def.lhs), steadyParts(def.rhs)];
+    return left && right && [...left, ...right];
   };
 
   const bounds = new Set<IrValueId>();
-  const counters = new Map<number, IrValueId>();
+  // The loops around come first, so that `counters` has theirs when a bound asks for it.
   for (const { slot, reads, bound } of inside.filter(isIrLoop).flatMap((inner) => unlimitedTestsOf(inner, ranges))) {
-    const parts = written.has(slot) ? steadyParts(bound) : [];
+    const parts = written.has(slot) ? steadyParts(bound) : undefined;
+    if (!parts) continue;
     for (const part of parts) bounds.add(part);
-    if (parts.length > 0) counters.set(slot, reads[0]!);
+    counters.set(slot, reads[0]!);
   }
   if (bounds.size === 0 || computations.size > MAX_COMPUTATIONS) return undefined;
 
   const counted = computedFrom(counters.keys(), inside);
-  const conversions = inside.flatMap(conversionsIn).filter(({ value }) => counted.has(value));
+  const conversions = inside.flatMap(convertedBy).filter((value) => counted.has(value));
   if (conversions.length === 0) return undefined;
   const steps = inside.filter((instr) => computations.has(instr));
   return { bounds: [...bounds], computations: steps, counters, conversions };
 }
 
-/** How many of the conversions start from an integer of 32 bits. None does as long as a counter is a Number. */
+/**
+ * How many of the conversions start from an integer. An index past int32 is computed as an i64 (`wide-values.ts`), which
+ * is as fast. None starts from one as long as a counter is a Number.
+ */
 export function savedConversions({ counters, conversions }: UnprovenBounds, ranges: IntegerRanges): number {
   if (![...counters.values()].every((counter) => int32Range(ranges.rangeOf(counter)))) return 0;
-  return conversions.filter(({ value, isIndex }) => {
-    const range = ranges.rangeOf(value);
-    return int32Range(range) || (!isIndex && uint32Range(range));
-  }).length;
+  return conversions.filter((value) => safeRange(ranges.rangeOf(value))).length;
 }
 
-function conversionsIn(instr: IrInstr): Conversion[] {
-  if (instr.kind === "binary" && instr.op.startsWith("js."))
-    return [instr.lhs, instr.rhs].map((value) => ({ value, isIndex: false }));
-  if (instr.kind !== "unary") return [];
-  const isIndex = instr.op === "i32.trunc_sat_f64_s";
-  return isIndex || instr.op === "i64.trunc_f64_s" ? [{ value: instr.rand, isIndex }] : [];
+/** The Numbers that `instr` makes integers of: an index, or the operands of an operator on 32 bits. */
+function convertedBy(instr: IrInstr): readonly IrValueId[] {
+  if (instr.kind === "binary") return instr.op.startsWith("js.") ? [instr.lhs, instr.rhs] : [];
+  return instr.kind === "unary" && INTEGER_OF_NUMBER.has(instr.op) ? [instr.rand] : [];
 }
 
 /** The values of `instrs` that arithmetic makes of what `slots` hold, also by way of other slots. */
