@@ -11,5 +11,8 @@ struct output {
 extern struct output js2_outputs[2];
 void js2_append(struct output *output, const void *data, uint32_t size);
 
-/** Adds a file. `data` is NULL for the one that takes all that is written to it. */
-void js2_add_file(const char *name, uint32_t length, const uint8_t *data, uint32_t size);
+/** The folder for temporary files, and `/dev/null`. */
+void js2_add_folders(void);
+
+/** In nanoseconds since 1970. */
+uint64_t js2_now(void);

@@ -28,10 +28,15 @@ __attribute__((export_name("js2_add_extension"))) void js2_add_extension(const c
 }
 
 __attribute__((export_name("js2_start"))) void js2_start(void) {
-  js2_add_file("dev/null", 8, NULL, 0);
+  js2_add_folders();
   PyImport_AppendInittab("zlib", PyInit_zlib);
   PyImport_AppendInittab("_bz2", PyInit__bz2);
   PyImport_AppendInittab("_ctypes", PyInit__ctypes);
+  // Python's default without a language of the system: files are UTF-8, not ASCII.
+  PyPreConfig before;
+  PyPreConfig_InitIsolatedConfig(&before);
+  before.utf8_mode = 1;
+  check(Py_PreInitialize(&before));
   PyConfig config;
   PyConfig_InitIsolatedConfig(&config);
   config.write_bytecode = 0;
@@ -44,7 +49,6 @@ __attribute__((export_name("js2_start"))) void js2_start(void) {
   for (int i = 0; i < 3; i++) check(PyWideStringList_Append(&config.module_search_paths, folders[i]));
   check(PyConfig_SetString(&config, &config.home, L"/python"));
   check(PyConfig_SetString(&config, &config.executable, L"/python/bin/python3.14"));
-  check(PyConfig_SetString(&config, &config.stdio_encoding, L"utf-8"));
   check(Py_InitializeFromConfig(&config));
   PyConfig_Clear(&config);
 }

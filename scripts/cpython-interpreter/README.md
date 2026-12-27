@@ -8,7 +8,9 @@ Node, and takes a few minutes with 4 cores (seconds the second time). What for:
 | File | |
 | --- | --- |
 | `program.c` | what the compiler and the program's host call |
-| `files.c` | WASI inside of the module: files in memory, what is printed, time and random bits |
+| `files.c`, `tree.c` | WASI's functions for files: those of the compiler, and temporary ones in `/tmp` that the program writes |
+| `system.c` | the rest of WASI: the time and random bits from the host, and what does not exist here |
+| `rust-calls.c` | WASI under the names by which Rust calls it |
 | `foreign-calls.c` | what `_ctypes` asks of the system and of libffi |
 | `calls.s` | calls a function of a package with as many arguments as it takes |
 | `library.mjs` | packs `Lib/` |

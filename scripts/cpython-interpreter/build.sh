@@ -38,6 +38,9 @@ if [ ! -e "$build/Makefile" ]; then
     CPP="$sdk/bin/clang-cpp --target=wasm32-wasip1" AR=$sdk/bin/llvm-ar RANLIB=$sdk/bin/ranlib "$source/configure" \
     --host=wasm32-wasip1 --build="$(uname -m)-linux-gnu" --with-build-python="$(command -v python3.14)" \
     --without-doc-strings --without-mimalloc --with-ensurepip=no --disable-test-modules >configure.log 2>&1)
+  # In files.c.
+  printf '#define HAVE_DUP 1\n#define HAVE_DUP3 1\n#define dup3(from, to, flags) dup2(from, to)\n%s\n' \
+    'int dup(int); int dup2(int, int);' >>"$build/pyconfig.h"
 fi
 make -C "$build" -j "$(nproc)" OPT="-Oz -DNDEBUG -DPY_CALL_TRAMPOLINE" libpython3.14.a Modules/expat/libexpat.a \
   Modules/_decimal/libmpdec/libmpdec.a Modules/_hacl/libHacl_{HMAC,Hash_{BLAKE2,MD5,SHA1,SHA2,SHA3}}.a >"$build/make.log" 2>&1
@@ -62,7 +65,7 @@ printf '#define HAVE_LONG_DOUBLE 1\n#define FFI_HIDDEN\n' >"$types/fficonfig.h"
 ffi=(-I"$types" -I"$work/libffi/include" -DHAVE_FFI_PREP_CIF_VAR=0 -DHAVE_FFI_PREP_CLOSURE_LOC=1)
 compile "$work/libffi/src/types.c" "$source"/Modules/_ctypes/{_ctypes,callbacks,callproc,cfield,stgdict}.c \
   "$here/foreign-calls.c" -- "${python[@]}" "${ffi[@]}"
-compile "$here"/{files,program}.c -- "${python[@]}" -Wall
+compile "$here"/{files,program,rust-calls,system,tree}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
@@ -72,13 +75,13 @@ c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 {
   nm --defined-only "$build/libpython3.14.a" | awk '$2 ~ /[TDBRS]/ && $3 ~ /^_?Py/ {print $3}'
   nm --defined-only "${c[@]}" | awk '$2 ~ /[TWDBR]/ && ($3 !~ /^_/ || $3 ~ /^(_CLOCK|__wasilibc)_/) {print $3}'
-  nm --defined-only "$compiled/files.o" | awk '$3 ~ /^wasi_snapshot/ {print $3}'
+  nm --defined-only "$compiled"/{files,rust-calls,system}.o | awk '$3 ~ /^wasi_snapshot/ {print $3}'
   # Names with an underscore are the C library's own, but its headers bring some into the library of C++.
   comm -12 <(nm --defined-only "${c[@]}" | awk '$2 ~ /[TW]/ && $3 ~ /^_/ {print $3}' | sort -u) \
     <(nm --undefined-only "$libraries"/{libc++,libc++abi}.a | awk '{print $2}' | sort -u)
 } | sort -u | sed 's/^/--export=/' >"$work/interpreter-exports.txt"
 
-# The first definition of a function counts, so files.c takes the place of wasi-libc's calls to a host.
+# The first definition of a function counts, so files.c and system.c take the place of wasi-libc's calls to a host.
 $clang -mexec-model=reactor "$compiled"/*.o "$build/libpython3.14.a" "$build"/Modules/_decimal/libmpdec/libmpdec.a \
   "$build"/Modules/_hacl/*.a "$build/Modules/expat/libexpat.a" \
   -lc-printscan-long-double -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \

@@ -34,7 +34,7 @@ for path in ("/missing", "/" + "x" * 5000):
     except OSError as error: print(type(error).__name__)
 `;
     expect(await run(program)).toMatchObject({
-      output: "[('a', 1), ('b', 2)] True 3\nimport words\nFileNotFoundError\nFileNotFoundError\n",
+      output: "[('a', 1), ('b', 2)] True 3\nimport words\nFileNotFoundError\nOSError\n",
       errorOutput: "",
     });
   });
