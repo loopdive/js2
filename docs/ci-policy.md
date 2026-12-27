@@ -491,7 +491,7 @@ Owner decision, 2026-11-26.
 | `merge_group` | IR path (`TEST262_COMPILER_PATH=ir`, standalone), every edition through `gatedThrough` (`scripts/test262-current-edition.json`: ES5 and ES2015, 80 shards, #8864, #9012) | **gate**: fails when a test of those editions went pass → not-pass against the IR measurement of the group's `base_sha` |
 | `push` to main | the IR edition measurement only when the queue did not measure this SHA; and (#7537) the legacy lane's **completed editions** (ES5, 16 shards, 8 at a time, providers built), never promoted. One lane at a time: a waiting merge is replaced by a newer one (#8833) | the completed-edition check: per test against the previous push's `test262-legacy-completed-measurement`, re-checked once; a confirmed failure turns main red and labels the merged PR(s) (phase 1: label and alarm only, see below) |
 | `schedule` (**daily**, 21:17 UTC) / dispatch | full legacy matrix (102 shards) with the high-water floor, edition ratchet and #1897 guard, then `promote-baseline`; full-corpus IR measurement. Both matrices run at `max-parallel: 20`, so about 80 of the ~120 runners stay free for the merge queue (#8913) | the legacy gates; a breach fails the scheduled run, blocks promotion, and names the commits since the last green full run (daily or `full_run` dispatch). `-f full_run=true` runs this same job set by hand |
-| dispatch with `compiler_path_measurement`, every two hours from `test262-ir-site-refresh.yml` (#9060) | the full corpus on the IR path for WasmGC, at `max-parallel: 100`. With `linear_memory` (#9668) also for linear memory: each program is prepared once and lowered twice, in 256 shards. The refresh sets it when `src/backend/linear` changed since the last measurement of linear memory, and otherwise once a day, with the first measurement after midnight UTC (#9811, project-lead decision, 2026-12-26). The site keeps showing the last linear figures with their commit. Two artifacts, `test262-ir-standalone-measurement` and `test262-ir-linear-measurement`, which the site publishes. The compile time of both is in the rows of WasmGC (`compile_ms`), so do not compare it with that of other runs | none |
+| dispatch with `compiler_path_measurement`, every two hours from `test262-ir-site-refresh.yml` (#9060) | the full corpus on the IR path for WasmGC, at `max-parallel: 100`. With `linear_memory` (#9668) also for linear memory: each program is prepared once and lowered twice, in 256 shards. The refresh sets it when `src/backend/linear` changed since the last measurement of linear memory, and otherwise once a day, with the first measurement after midnight UTC (#9811, project-lead decision, 2026-12-26). The site keeps showing the last linear figures with their commit. Two artifacts, `test262-ir-standalone-measurement` and `test262-ir-linear-measurement`, which the site publishes: its last job starts the refresh again, because GitHub starts no `workflow_run` for the end of a run that `GITHUB_TOKEN` dispatched (#9881). The compile time of both is in the rows of WasmGC (`compile_ms`), so do not compare it with that of other runs | none |
 
 **Edition measurement details:**
 
@@ -850,8 +850,9 @@ The sweep now merges a ready PR with the queued ones that share a file with it, 
 leaves it out while one conflicts: `skip (conflicts-with-queued:#9405 (shared: …))`.
 It writes a comment on the PR, once per head, also for a conflict with `main`.
 
-**What to do:** merge the PR named there into your branch at once and push. Your PR is
-then queued right behind it and lands in the same round.
+**What to do:** wait until the PR named there has landed, then merge `main` once and
+push. Do not merge the other PR itself: GitHub merges from one common ancestor, and a
+PR with two of them can stay conflicting there while git merges it cleanly (#9907).
 
 ### The labels `priority` and `queue-check` (#9498)
 
@@ -1178,6 +1179,20 @@ comparing main against an older committed snapshot would freeze an accepted
 change. The job then explicitly dispatches `deploy-pages.yml`, because
 `[skip ci]` suppresses push-triggered deployment.
 
+### The website on runboxed.org (#9940)
+
+After GitHub Pages, `deploy-pages.yml` publishes the same `dist/pages` as the
+Cloudflare Worker `js2-website` on `https://runboxed.org`
+(`website/cloudflare/`). The step needs the repository secret
+`CLOUDFLARE_API_TOKEN` (Cloudflare's token template "Edit Cloudflare Workers",
+limited to the one account and the zone `runboxed.org`) and skips itself
+without it.
+
+Cloudflare's free plan takes at most 20,000 files of 25 MiB each, and the site
+has about 57,000. `website/cloudflare/assetsignore` leaves out the test262
+sources and the raw result rows; the Worker reads those, and any path it does
+not know, from GitHub Pages. So GitHub Pages has to stay on.
+
 ---
 
 ## 7. Mapping: required check → workflow → why
@@ -1341,8 +1356,15 @@ goes through §8, not through a workflow edit.
 
 `quality-lane (speed)` compiles six Octane programs and Acorn (WasmGC and linear memory) with the compiler of the
 commit a queue entry is built on and with the entry's own, and times both builds in turns on the same runner
-(`benchmarks/speed-guard/`). It fails when a program takes 1.25 times as long or no longer runs. Only entries that
-change `src/` are measured. It runs in the queue, not on main.
+(`benchmarks/speed-guard/`). It fails when a program takes more than 1.25 times as long or no longer runs. Only entries that
+change `src/` are measured. It runs in the queue, not on main. A timed call has to contain several garbage collections
+(#9914), so keep `CALL_MS` far above the 25 ms that one takes in Splay.
+
+Every selected name gets a row. The timed count includes regressions. Equal bytes establish unchanged output
+without a timing. A loss accepted by name is still counted as regressed or broken. A missing source, failing base
+or invalid timing stays unavailable after retries. Partial coverage raises a warning and all available comparisons
+still count. If no timing or byte comparison survives and an input is unavailable, the lane exits 2 (incomplete).
+An unaccepted loss always takes priority and exits 1. Empty or unknown names in `--only` are errors.
 
 - Reproduce: `pnpm run check:speed --base <commit> [--only richards,acorn-linear]`.
 - Accept a loss in the PR's own issue file, by program and with a reason:

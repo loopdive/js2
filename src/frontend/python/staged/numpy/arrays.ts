@@ -11,7 +11,6 @@ import _kernels as _k
 import _staged
 import math
 import operator
-from _formats import text as _text_at
 
 
 class _NoValueType: pass
@@ -242,6 +241,16 @@ def vdot(a, b):
 # Texts
 
 _options = {"precision": 8, "threshold": 1000, "edgeitems": 3, "linewidth": 75, "suppress": False}
+
+
+_ASCII = "".join([chr(code) for code in range(128)])
+
+
+def _text_at(address, length):
+    made = ""
+    for index in range(length):
+        made += _ASCII[_k.byte(address + index)]
+    return made
 
 
 def set_printoptions(precision=None, threshold=None, edgeitems=None, linewidth=None, suppress=None):

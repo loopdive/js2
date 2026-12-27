@@ -29,6 +29,7 @@ import type { ProvenOperation } from "../ir/text/type-proofs.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
+import { transpileModule } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 
 /** Recorded on every row a benchmark publishes, so a reader can tell where a series switched paths. */
@@ -115,7 +116,7 @@ export type PreparedBenchmarkBuild = PreparedBenchmarkBinary | PreparedBenchmark
 
 /** TypeScript to the ECMAScript module it denotes: the workload a benchmark measures is JS. */
 export function stripTypes(source: string): string {
-  return ts.transpileModule(source, {
+  return transpileModule(source, {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.ESNext,

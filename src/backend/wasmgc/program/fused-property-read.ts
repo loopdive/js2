@@ -2,7 +2,12 @@
 
 import { liveDataKeys } from "./live-data-keys.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
-import { normalizedOwnRead, type OwnDataReadSites, profileOwnDataReads } from "./inline-own-data-read.js";
+import {
+  guardsOrdinaryBase,
+  normalizedOwnRead,
+  type OwnDataReadSites,
+  profileOwnDataReads,
+} from "./inline-own-data-read.js";
 import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
@@ -38,6 +43,7 @@ import { specializeArrayReads } from "./array-reads.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { localGet as local } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { codeRows, contains, LOCAL_READS, mayContain, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
 
 interface ReadSlots {
   readonly globalVariables?: GlobalVariableSlots;
@@ -147,21 +153,7 @@ function preparePropertyReads<
   )
     return withoutSites();
 
-  // The hinted read exits its block before looking at properties unless its input is ordinary.
-  const [, , , realmMiss, base, stash, test, invert, objectMiss] = fast.body;
-  if (
-    realmMiss?.op !== "br_if" ||
-    realmMiss.depth !== 0 ||
-    base?.op !== "local.get" ||
-    base.index !== 0 ||
-    stash?.op !== "local.tee" ||
-    test?.op !== "object.is" ||
-    test.type !== objectTest.type ||
-    invert?.op !== "i32.eqz" ||
-    objectMiss?.op !== "br_if" ||
-    objectMiss.depth !== 0
-  )
-    return withoutSites();
+  if (!guardsOrdinaryBase(fast, objectTest.type)) return withoutSites();
 
   let fastUsesReceiver = false;
   walkInstructionDag<NeutralInstr>([fast], (op) => {
@@ -176,16 +168,17 @@ function preparePropertyReads<
   const isGlobal = (op: NeutralInstr | undefined): op is Extract<PlainInstr, { op: "global.get" }> =>
     op?.op === "global.get" && !closed.globals[op.index]?.mutable;
   const owners = training && new Set<number>();
+  const guards = seek([], closed, { calls: [slots.guard] });
   const functions = closed.functions.map((fn, functionIndex) => {
+    if (!contains(fn.body, guards)) return fn;
     const reads = new Map<number, number>();
-    let containsGuard = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "local.get") reads.set(op.index, (reads.get(op.index) ?? 0) + 1);
-      if (isCall(op, slots.guard)) containsGuard = true;
-    });
-    if (!containsGuard) return fn;
+    for (const row of rowsOf(fn.body, LOCAL_READS)) {
+      const index = codeRows().operand[row]!;
+      reads.set(index, (reads.get(index) ?? 0) + 1);
+    }
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
+      if (!mayContain(ops, guards)) return ops;
       const existing = memo.get(ops);
       if (existing) return existing;
       const result: NeutralInstr[] = [];

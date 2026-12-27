@@ -29,6 +29,7 @@ export interface ResidualProgram {
   readonly statements: readonly Statement[];
   /** The C of the kernels that it can call. */
   readonly kernels: ReadonlySet<string>;
+  readonly callsKernels: boolean;
 }
 
 export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
@@ -115,7 +116,7 @@ function evaluated(
     if (!(error instanceof Raised)) throw error;
     run.raiseLater(error);
   }
-  return { statements: run.residual.program(), kernels };
+  return { statements: run.residual.program(), kernels, callsKernels: run.residual.kernels.size > 0 };
 }
 
 const parsed = new Map<string, readonly Statement[]>();
