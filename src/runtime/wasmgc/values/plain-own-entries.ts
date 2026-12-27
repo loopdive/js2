@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9968) The entries of a plain object, read off its table: what the quick answers of for-in (`plain-for-in-keys.ts`),
- * `Object.values` and `Object.entries` (`plain-own-values.ts`), a copy (`plain-own-copy.ts`) and `Object.assign`
- * (`plain-own-assign.ts`) share. An entry holds the number it was
- * created by. Names have the order of these numbers, which have gaps where a property was deleted.
+ * `Object.keys`, `Object.values` and `Object.entries` (`plain-own-lists.ts`), a copy (`plain-own-copy.ts`) and
+ * `Object.assign` (`plain-own-assign.ts`) share. An entry holds the number it was created by. Names have the order of
+ * these numbers, which have gaps where a property was deleted.
  */
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArgumentVectorTypes } from "./argument-vector-bodies.js";
@@ -25,7 +25,11 @@ import {
 import { guardOrdinaryObject } from "./fresh-ordinary-record-body.js";
 import type { GlobalObjectOperands } from "./global-key-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import {
+  asOrdinaryObject,
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  PLAIN_MARKS,
+} from "./ordinary-object-descriptor-common.js";
 import { scanLivePropertyEntries } from "./ordinary-object-storage-bodies.js";
 
 export type PlainObjectOperands = BuiltinFunctionPrototypeOperands &
@@ -43,8 +47,6 @@ export const scanSlots = (d: PlainObjectOperands) => ({
   capacity: i32Local("capacity"),
 });
 
-/** Marks that change neither which keys an object has nor their order. */
-export const ALLOWED_MARKS = flags.nonExtensible | flags.sealed | flags.frozen | flags.nullPrototype;
 /** How many blocks lie around the body of a scan: its two tests, its loop and its block. */
 export const SCAN_DEPTH = 4;
 
@@ -106,7 +108,7 @@ export const admitPlainObject = (
   d: PlainObjectOperands,
   owner: number,
   object: readonly NeutralInstr[] = passedObject(0),
-  allowed: number = ALLOWED_MARKS,
+  allowed: number = PLAIN_MARKS,
 ): NeutralInstr[] => {
   const leave: NeutralInstr = { op: "br_if", depth: 0 };
   return [
@@ -141,13 +143,25 @@ export const refuseArrayIndex = (d: PlainObjectOperands, at: EntryScanLocals, de
   { op: "br_if", depth },
 ];
 
-/** In a scan: leaves the block around it for a property that is no enumerable data property. */
-export const refuseUnlessData = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [
-  ...entryFlag(d, at, flags.enumerable | flags.accessor | flags.moduleBinding),
+/**
+ * In a scan: leaves the block around it for a property that is not enumerable, has a flag of `refused` or is a module's
+ * binding. That one may have no value yet, and then even a question for its attributes throws.
+ */
+export const refuseUnlessEnumerable = (
+  d: PlainObjectOperands,
+  at: EntryScanLocals,
+  depth: number,
+  refused = 0,
+): NeutralInstr[] => [
+  ...entryFlag(d, at, flags.enumerable | flags.moduleBinding | refused),
   n(flags.enumerable),
   { op: "i32.ne" },
   { op: "br_if", depth },
 ];
+
+/** In a scan: leaves the block around it for a property that is no enumerable data property. */
+export const refuseUnlessData = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] =>
+  refuseUnlessEnumerable(d, at, depth, flags.accessor);
 
 /** In a scan: leaves the block around it for a key that is no name. Names alone have the order they were created in. */
 export const refuseUnlessName = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [

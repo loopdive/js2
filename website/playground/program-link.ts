@@ -1,23 +1,28 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10042) Links that open the playground with a program. The program is in the hash, which no server gets to see. */
 
-export interface LinkedProgram {
-  readonly fileName: string;
-  readonly text: string;
-}
+/** The files of a program by name, the one that starts it first. */
+export type LinkedProgram = Readonly<Record<string, string>>;
 
 const FILE_NAME = /^[\w-]+\.(?:js|ts|py)$/;
 
 /** The address of `program` in the playground at `playground`. */
-export function programLink(playground: string, { fileName, text }: LinkedProgram): string {
-  return `${playground}#${new URLSearchParams({ file: fileName, code: text })}`;
+export function programLink(playground: string, program: LinkedProgram): string {
+  const values = new URLSearchParams();
+  for (const [name, text] of Object.entries(program)) {
+    values.append("file", name);
+    values.append("code", text);
+  }
+  return `${playground}#${values}`;
 }
 
 /** The program that the hash of an address names. */
 export function linkedProgram(hash: string): LinkedProgram | undefined {
   const values = new URLSearchParams(hash.slice(1));
-  const text = values.get("code");
-  if (text === null) return undefined;
-  const fileName = values.get("file") ?? "";
-  return { fileName: FILE_NAME.test(fileName) ? fileName : "program.ts", text };
+  const names = values.getAll("file");
+  const texts = values.getAll("code");
+  if (texts.length === 0) return undefined;
+  if (names.length === texts.length && names.every((name) => FILE_NAME.test(name)))
+    return Object.fromEntries(names.map((name, at) => [name, texts[at]!]));
+  return { "program.ts": texts[0]! };
 }
