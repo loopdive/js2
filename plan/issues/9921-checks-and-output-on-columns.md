@@ -1,0 +1,60 @@
+---
+id: 9921
+title: "The checks before the output and the Wasm output read the columns of a function"
+status: in-progress
+sprint: current
+created: 2026-12-27
+updated: 2026-12-27
+priority: high
+horizon: l
+feasibility: medium
+reasoning_effort: high
+task_type: refactor
+area: codegen
+goal: performance
+parent: 9375
+related: [9375, 9853, 9868, 9908]
+assignee: "ttraenkler/claude-output-on-columns"
+---
+
+# #9921 — The checks before the output and the Wasm output read the columns of a function
+
+A child of [9375](9375-rebuild-only-what-changed.md), on top of [9908](9908-functions-on-shared-columns.md): the third
+piece of the migration to columns of numbers.
+
+## Problem
+
+Profile of the second Acorn build in a process, 2026-12-27, head 1fd53519a, as an esbuild bundle under Node 24 (running the
+sources with tsx adds about 1.5 s of its own): 18.7 s in all, `acceptPreparedIrProgram` 1.33 s, `emitAcceptedIrProgram`
+0.98 s. Of that:
+
+- `lowerIrFunctionBody` 0.45 s, of which 0.33 s decide where each value is computed. That part is 350 lines in the middle
+  of a function of 1,300 lines, with about fifteen maps from values to other things, filled by three walks over the objects.
+- Physical validation 0.17 s. It belongs to the final steps on Wasm code, another piece.
+- Acceptance is flat. Its consumers walk the same list of all instructions again and again, mostly to find a few kinds.
+
+## Implementation Plan
+
+Target structure:
+
+- `src/ir/packed/by-part.ts`: `askedByPart(ask)` asks a question that only the fixed part of an instruction decides once
+  per part. `regions.ts` says which operands are read before the buffers and at the end of which buffer the others are;
+  `row-effects.ts` is `effectsOf` for rows. All are for any reader of columns.
+- `src/ir/analysis/value-places.ts`: one number per value for where it is computed (`atUse`, `kept`, `stored`), from
+  one walk over the rows. `emission-schedule.ts` finds what may not wait for its use, `nested-stackification.ts` and
+  the splitting of deep trees work on the same columns. `emission-schedule-check.ts` stays an independent check.
+- `src/ir/lowering/value-placement.ts` runs these steps in order. `lower-generic.ts` only asks for the answer.
+- `backend-legality.ts` checks each fixed part once per backend, and only what is not legal by itself with the resolver.
+
+Removed: `lowering/buffer-walks.ts`, the adapter `src/ir/nested-stackification.ts`, two copies of the code that emits
+the instructions of a block and of a buffer.
+
+Quality: no map from values where a column does; one place that decides between stack and local, one that emits by it;
+plain loops over numbers, so that they read the same in any C-like language.
+
+## Acceptance criteria
+
+- The same bytes for the 805 programs of `scripts/prepared-byte-identity.mts`, also with the self-checks on, and for
+  Acorn (sha256 `efe0120408b7…`).
+- Acorn's whole build before and after, three processes each.
+- `lower-generic.ts` is shorter, and no new function is longer than what it replaces.
