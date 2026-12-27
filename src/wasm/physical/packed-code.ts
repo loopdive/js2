@@ -429,11 +429,11 @@ export class PackedCode {
     return body;
   }
 
-  /** The instruction of a row, to read only: any list nested in it is empty. */
+  /** The instruction of a row, to read only. If it is structured, its lists are empty and its position is missing. */
   shallow(row: number): LoweredInstr {
     return this.part(row) ?? this.#read(row, new Map());
   }
-  /** The instruction of a row without nested code. */
+  /** A new instruction like the one in a row, with all that is nested in it. */
   instruction(row: number): Instr {
     return this.#read(row, new Map());
   }

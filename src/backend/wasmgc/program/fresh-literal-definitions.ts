@@ -3,7 +3,6 @@
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { leaves } from "../../../wasm/model/branch-targets.js";
 import type { PackedCode } from "../../../wasm/physical/packed-code.js";
-import { isLocalAccess } from "../../../wasm/physical/shared-locals.js";
 import type { StackEffect } from "./operand-start.js";
 
 /** What the code of a module tells the search about its rows. */
@@ -44,10 +43,9 @@ export interface FreshLiteral {
 /** Bounds the size of the code that makes one table. */
 export const MAX_DEFINITIONS = 32;
 
-const DESCRIPTOR = "f64.const";
 /** Whether `row` is the descriptor word of an ordinary data property. */
 export const isFullDescriptor = (code: PackedCode, row: number): boolean =>
-  code.is(row, DESCRIPTOR) && code.operand(row, 0) === FULL_DATA_DESCRIPTOR;
+  code.is(row, "f64.const") && code.operand(row, 0) === FULL_DATA_DESCRIPTOR;
 
 /** Whether control can leave the rows from `from` to `to` other than behind the last one, or by an exception. */
 function escapes(code: PackedCode, from: number, to: number, depth = 0, seen = new Map<number, number>()): boolean {
@@ -76,7 +74,7 @@ function definitionAt(
   const value = receiver + 2;
   let height = 0;
   for (let row = value; row < end; row++) {
-    if (height === 1 && row + 1 < end && code.is(row, DESCRIPTOR) && defines(row + 1))
+    if (height === 1 && row + 1 < end && code.is(row, "f64.const") && defines(row + 1))
       return isFullDescriptor(code, row) ? { text, key, from, receiver, value, end: row, next: row + 2 } : undefined;
     const change = usable(row) ? effect(row) : undefined;
     if (!change || change[0] > height) return undefined;
@@ -101,7 +99,8 @@ export function freshDefinitions(
   const isKept = start < end && code.is(start, "local.tee");
   if (!isKept && !(start < end && code.is(start, "local.set"))) return undefined;
   const owner = code.word(start, 0);
-  const names = (row: number) => isLocalAccess(code.op[row]!) && code.first[row] === owner;
+  const names = (row: number) =>
+    code.is(row, "local.get", owner) || code.is(row, "local.set", owner) || code.is(row, "local.tee", owner);
   const usable = (row: number) =>
     (!guarded || reader.inert(row)) && !names(row) && !code.nestedIn(row).some((list) => code.some(list, names));
   const definitions: FreshDefinition[] = [];

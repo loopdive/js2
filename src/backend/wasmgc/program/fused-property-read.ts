@@ -283,8 +283,7 @@ export function fusePropertyReads<
 >(
   original: M,
   lifted: M,
-  /** Puts the module in columns, with the steps that come before the change of the descriptors' shape. */
-  pack: (module: M) => Packed<M>,
+  packPopulated: (module: M) => Packed<M>,
   training?: PropertyReadTrainingRequest<Packed<M>>,
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
   compactRecordParentCache = false,
@@ -297,7 +296,7 @@ export function fusePropertyReads<
     return project(profileOwnDataReads(module, { ...training, fingerprint }, sites));
   };
   const prepared = preparePropertyReads(original, lifted, !!training, finalize);
-  if (prepared.kind === "complete") return finish(prepared.complete, pack);
+  if (prepared.kind === "complete") return finish(prepared.complete, packPopulated);
   const { slots, helper, emitted, objectTest, receiverReads, fast, getter, owners } = prepared;
   let layout: NativeReceiverSlots | undefined = prepared.layout;
   const getters = [slots.get, helper, ...(slots.probes ?? [])];
@@ -511,7 +510,7 @@ export function fusePropertyReads<
     });
     // Place keys after matching general operations. Populate every literal table
     // before changing the descriptor shape, including for the training fingerprint.
-    const filled = pack(recorded.placeKeys?.(complete) ?? complete);
+    const filled = packPopulated(recorded.placeKeys?.(complete) ?? complete);
     return layout && inlineHeat?.size ? liveDataKeys(filled, layout.propEntry, layout.hashedString) : filled;
   };
   const sites = profiledHelpers &&

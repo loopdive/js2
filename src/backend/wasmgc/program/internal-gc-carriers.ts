@@ -74,7 +74,8 @@ function runPasses<M extends ClosedProjection>(
   const targetProfile = preparedCallTargets(mod.types);
   const singletonReads = planBuiltinSingletonReads(mod);
   const realm = registeredBuiltinRealm(mod.types);
-  const populate = (module: M) => {
+  /** Puts the module in columns, with the steps that come before the shape of the descriptors changes. */
+  const packPopulated = (module: M) => {
     const reads = pack(singletonReads?.(module) ?? module);
     return realm?.literals ? populateLiteralTables(reads, realm.literals, realm.program) : reads;
   };
@@ -91,7 +92,7 @@ function runPasses<M extends ClosedProjection>(
   const projected = fusePropertyReads(
     mod,
     liftInvocationContext(closed, targetProfile),
-    populate,
+    packPopulated,
     training,
     (fused, onProject) =>
       outlineRelationalMissArms(

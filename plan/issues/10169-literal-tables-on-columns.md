@@ -40,6 +40,9 @@ objects: `populateLiteralTables` and, with a profile, `liveDataKeys`.
 
 ## Result (2026-12-27)
 
-Same bytes for Acorn. `tests/issue-7996-prepared-helper-layouts.test.ts` failed on main (since before 2026-12-26: it
+Same bytes for Acorn, the 805 programs and 28 builds for linear memory and with host services. 104,000 random modules
+give the same as with the old steps. A shared list is visited once, inner lists first, so deep nesting costs no stack here.
+
+`tests/issue-7996-prepared-helper-layouts.test.ts` failed on main (since before 2026-12-26: it
 encoded object operations, and types that only later steps make fit). It runs again. One of its counts was out of date:
 a first scan now looks up two own cells by their key, and it still holds that a second scan looks up none.

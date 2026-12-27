@@ -59,19 +59,25 @@ function tableOf(entries: readonly Entry[]): Table {
 
 /** What stays the same for all functions of a module. */
 interface LiteralPass {
-  readonly mod: PackedStorage;
-  readonly code: PackedCode;
   readonly d: LiteralTableSlots;
   /** Whether a row calls the function `target`, if there is one. */
   readonly calls: (row: number, target: number | undefined) => boolean;
   readonly reader: LiteralReader;
-  /** Whether a row allocates an object literal, and the rows that push the new object's prototype instead. */
+  /** Whether a row allocates an object literal. */
   readonly allocates: (row: number) => boolean;
+  /** Whether a list has an allocation or the definition of a class field, at any depth. */
+  readonly isSought: (list: number) => boolean;
+  /** The rows that push the prototype of an object literal. */
   readonly prototype: readonly number[];
 }
 
 /** Where the value of a class field ends that starts at `at`: a load, whose result may be kept in a local. */
-function fieldValueEnd({ code, d, calls }: LiteralPass, at: number, end: number, owner: number): number | undefined {
+function fieldValueEnd(
+  { reader: { code }, d, calls }: LiteralPass,
+  at: number,
+  end: number,
+  owner: number,
+): number | undefined {
   if (at >= end) return;
   const load = code.is(at, "global.get") || (code.is(at, "local.get") && code.word(at, 0) !== owner);
   if (!load && !calls(at, d.undefinedValue)) return;
@@ -81,7 +87,8 @@ function fieldValueEnd({ code, d, calls }: LiteralPass, at: number, end: number,
 /** Definitions of class fields with distinct stable names. Only inert loads may compute their values: an initializer
  * that observes the receiver must see all preceding definitions. */
 function fieldRun(pass: LiteralPass, start: number, to: number) {
-  const { code, d, calls, reader } = pass;
+  const { d, calls, reader } = pass;
+  const { code } = reader;
   if (!code.is(start, "local.tee") && !code.is(start, "local.get")) return;
   const owner = code.word(start, 0);
   const entries: (Entry & { value: readonly [from: number, to: number] })[] = [];
@@ -104,7 +111,7 @@ type FieldRun = NonNullable<ReturnType<typeof fieldRun>>;
 const rowsBetween = (from: number, to: number): number[] => Array.from({ length: to - from }, (_, at) => from + at);
 
 /** The property table of `entries`, whose values are in the locals from `first` on. */
-const literalTable = ({ d, code }: LiteralPass, { entries, size }: Table, first: number): NeutralInstr[] =>
+const literalTable = ({ d, reader: { code } }: LiteralPass, { entries, size }: Table, first: number): NeutralInstr[] =>
   knownPropertyTable(
     { entryTypeIdx: d.propEntry, mapTypeIdx: d.propMap },
     size,
@@ -141,7 +148,8 @@ function fillFields(pass: LiteralPass, run: FieldRun, first: number, target: num
 /** Check before the first definition. Keep the receiver, prototype and
  * private elements. A miss runs the original instructions exactly once. */
 function initializeFields(pass: LiteralPass, run: FieldRun, first: number): CodeEntry[] {
-  const { code, d } = pass;
+  const { d, reader } = pass;
+  const { code } = reader;
   const { start, end, owner } = run;
   const target = first;
   const field = (field: number): NeutralInstr[] => [localGet(target), { op: "record.get", type: d.object, field }];
@@ -207,21 +215,20 @@ function literalReader(
   };
 }
 
+/** Rows with their tables built in one step, and how many locals for values those use. Without any they are as before. */
+type Rewritten = { readonly entries: readonly CodeEntry[]; readonly temps: number };
+
 /**
- * A copy of the list `root` with its tables built in one step. The new locals begin at `first`: `target` for the object
- * with the fields, where the function defines some, and `temps` ones for values.
+ * The list `root` with its tables built in one step, as a new list if there are any. The new locals begin at `first`:
+ * `target` for the object with the fields, where the function defines some, and `temps` ones for values.
  */
-function populateBody(
-  pass: LiteralPass,
-  root: number,
-  first: number,
-  fields: boolean,
-  isSought: (list: number) => boolean,
-) {
-  const { code, d, reader, allocates, prototype } = pass;
+function populateBody(pass: LiteralPass, root: number, first: number, fields: boolean) {
+  const { d, reader, allocates, isSought, prototype } = pass;
+  const { code } = reader;
   const values = fields ? first + 1 : first;
   const guarded = guardedLists(code, root);
-  type Rewritten = { readonly entries: readonly CodeEntry[]; readonly temps: number; readonly isChanged: boolean };
+  // How many locals for values each list uses, those inside it included. A literal around it uses the next ones.
+  const rewritten = new Map<number, { readonly list: number; readonly temps: number }>();
 
   /** Leaves the code of the values in its place, and makes the object behind it. */
   function rewriteLiteral({ owner, definitions }: FreshLiteral, isGuarded: boolean): Rewritten {
@@ -238,52 +245,40 @@ function populateBody(
       { op: "record.new", type: d.object },
       localSet(owner),
     ];
-    return { entries, temps: inner + definitions.length, isChanged: true };
+    return { entries, temps: inner + definitions.length };
   }
 
+  /** `row` with the lists that took the place of those nested in it. */
   function rewriteRow(row: number): Rewritten {
-    const lists = Array.from(code.nestedIn(row));
-    const inner = lists.map((list) => rewriteList(list));
-    const isChanged = inner.some(({ list }, at) => list !== lists[at]);
-    const nested = inner.map(({ list }) => list);
-    return {
-      entries: [isChanged ? { of: row, nested } : row],
-      temps: Math.max(0, ...inner.map(({ temps }) => temps)),
-      isChanged,
-    };
+    const inner = Array.from(code.nestedIn(row), (list) => rewritten.get(list) ?? { list, temps: 0 });
+    const temps = Math.max(0, ...inner.map(({ temps }) => temps));
+    return { entries: [temps ? { of: row, nested: inner.map(({ list }) => list) } : row], temps };
   }
 
   function rewriteRows(from: number, to: number, isGuarded: boolean): Rewritten {
     const entries: CodeEntry[] = [];
-    let [temps, isChanged] = [0, false];
+    let temps = 0;
     for (let row = from; row < to; ) {
       const literal = allocates(row) ? freshDefinitions(reader, row + 1, to, isGuarded) : undefined;
       const run = fields && !literal ? fieldRun(pass, row, to) : undefined;
       const part = literal
         ? rewriteLiteral(literal, isGuarded)
         : run
-          ? { entries: initializeFields(pass, run, first), temps: run.entries.length, isChanged: true }
+          ? { entries: initializeFields(pass, run, first), temps: run.entries.length }
           : rewriteRow(row);
       for (const entry of part.entries) entries.push(entry);
       temps = Math.max(temps, part.temps);
-      isChanged ||= part.isChanged;
       row = literal?.next ?? run?.end ?? row + 1;
     }
-    return { entries, temps, isChanged };
+    return { entries, temps };
   }
 
-  // How many locals for values each list uses, those inside it included. A literal around it uses the next ones.
-  const rewritten = new Map<number, { readonly list: number; readonly temps: number }>();
-  function rewriteList(list: number): { readonly list: number; readonly temps: number } {
-    if (!isSought(list)) return { list, temps: 0 };
-    let result = rewritten.get(list);
-    if (!result) {
-      const { entries, temps, isChanged } = rewriteRows(code.start(list), code.end(list), guarded.has(list));
-      rewritten.set(list, (result = { list: isChanged ? code.add(entries) : list, temps }));
-    }
-    return result;
+  for (const list of code.innerFirst(root)) {
+    if (!isSought(list)) continue;
+    const { entries, temps } = rewriteRows(code.start(list), code.end(list), guarded.has(list));
+    if (temps) rewritten.set(list, { list: code.add(entries), temps });
   }
-  return rewriteList(root);
+  return rewritten.get(root);
 }
 
 /** Specialize literal allocation and field definitions after layout selection. */
@@ -310,30 +305,28 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
   if (literal === undefined && d.element === undefined) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
   const pass: LiteralPass = {
-    mod,
-    code,
     d,
     calls,
     reader: literalReader(mod, d, types, calls),
     allocates: (row) => calls(row, literal),
+    isSought: code.holding((row) => calls(row, d.element) || calls(row, literal)),
     prototype: maker.slice(0, 2),
   };
   const setsElements = code.holding((row) => calls(row, d.element));
-  const isSought = code.holding((row) => calls(row, d.element) || calls(row, literal));
   const functions = mod.functions.map((fn, index) => {
-    if (!program.has(index) || !isSought(fn.list)) return fn;
+    if (!program.has(index) || !pass.isSought(fn.list)) return fn;
     const sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return fn;
     const fields = setsElements(fn.list);
-    const { list, temps } = populateBody(pass, fn.list, sig.params.length + fn.locals.length, fields, isSought);
-    if (!temps) return fn;
-    const locals = Array.from({ length: temps }, (_, i) => ({
+    const populated = populateBody(pass, fn.list, sig.params.length + fn.locals.length, fields);
+    if (!populated) return fn;
+    const locals = Array.from({ length: populated.temps }, (_, i) => ({
       name: "literalValue" + i,
       type: { kind: "anyref" as const },
     }));
     return {
       ...fn,
-      list,
+      list: populated.list,
       locals: [
         ...fn.locals,
         ...(fields ? [{ name: "fieldTarget", type: { kind: "ref_null" as const, typeIdx: d.object } }] : []),

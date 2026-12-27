@@ -7,7 +7,7 @@ import { indexPhysicalTypes } from "./type-layout.js";
 const READ = opNumber("local.get");
 const WRITE = opNumber("local.set");
 const WRITE_AND_KEEP = opNumber("local.tee");
-export const isLocalAccess = (op: number): boolean => op === READ || op === WRITE || op === WRITE_AND_KEEP;
+const isLocalAccess = (op: number): boolean => op === READ || op === WRITE || op === WRITE_AND_KEEP;
 
 /** One nested instruction list on the current path. */
 interface Region {
