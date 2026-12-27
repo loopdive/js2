@@ -15,7 +15,7 @@ const HOST_SERVICES: ReadonlyMap<string, ImportIntent> = new Map([
   [EMBEDDER_RANDOM.name, { type: "random_bits" }],
 ]);
 
-function classifyImport(name: string, mod: WasmModule): ImportIntent {
+function classifyImport(name: string, mod: WasmModule<unknown>): ImportIntent {
   // String literals
   const strValue = mod.stringLiteralValues.get(name);
   if (strValue !== undefined) return { type: "string_literal", value: strValue };
@@ -332,7 +332,7 @@ function classifyImport(name: string, mod: WasmModule): ImportIntent {
 
 const NUMERIC_VAL_KINDS: ReadonlySet<string> = new Set(["i32", "i64", "f32", "f64", "v128", "i8", "i16"]);
 
-function buildImportManifest(mod: WasmModule): ImportDescriptor[] {
+function buildImportManifest(mod: WasmModule<unknown>): ImportDescriptor[] {
   const manifest: ImportDescriptor[] = [];
   // Codegen can request the same adapter helper from more than one lowering
   // path (for example, a Node fs call plus the surrounding numeric coercion

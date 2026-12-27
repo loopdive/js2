@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { BlockType, Instr } from "../ir/types.js";
-import { SOURCE_POS } from "../wasm/model/instructions.js";
+import { type BlockType, SOURCE_POS } from "../wasm/model/instructions.js";
+import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import { type EncodedCode, WasmEncoder } from "./encoder.js";
 import { bodyRecording, heapTypeImmediate, type BodyRecordingContext } from "./index-resolution.js";
 import { valCtx, vIdx, vSignature } from "./index-validation.js";
@@ -18,10 +18,10 @@ import { encodeValType } from "./type-encoding.js";
  * another function with a different parameter/local count.
  */
 interface InstrArrayEmitCache {
-  shared: Set<Instr[]>;
-  code: WeakMap<Instr[], EncodedCode>;
-  encoding: WeakSet<Instr[]>;
-  remainingUses: Map<Instr[], number>;
+  shared: Set<LoweredInstr[]>;
+  code: WeakMap<LoweredInstr[], EncodedCode>;
+  encoding: WeakSet<LoweredInstr[]>;
+  remainingUses: Map<LoweredInstr[], number>;
 }
 
 let instrArrayEmitCache: InstrArrayEmitCache | null = null;
@@ -34,7 +34,7 @@ export function setInstrArrayEmitCache(cache: InstrArrayEmitCache | null): void 
  * Encodes `instrs` and records where the source position changes. An instruction without a position belongs to the one
  * before it, or to the instruction around it.
  */
-function encodePositionedInstrs(instrs: Instr[], enc: WasmEncoder, recording: BodyRecordingContext): void {
+function encodePositionedInstrs(instrs: LoweredInstr[], enc: WasmEncoder, recording: BodyRecordingContext): void {
   let position = recording.position;
   for (const instr of instrs) {
     position = instr[SOURCE_POS] ?? position;
@@ -68,12 +68,12 @@ function encodeBlockType(bt: BlockType, enc: WasmEncoder): void {
  * with multiple parents need retained bytes; ordinary tree nodes keep the
  * direct encoder path and avoid cache allocation/copy overhead.
  */
-export function makeInstrArrayEmitCache(root: Instr[]): InstrArrayEmitCache {
-  const parentCounts = new Map<Instr[], number>();
+export function makeInstrArrayEmitCache(root: LoweredInstr[]): InstrArrayEmitCache {
+  const parentCounts = new Map<LoweredInstr[], number>();
   parentCounts.set(root, 1);
-  const visited = new Set<Instr[]>();
+  const visited = new Set<LoweredInstr[]>();
   const pending = [root];
-  const recordChild = (child: Instr[]): void => {
+  const recordChild = (child: LoweredInstr[]): void => {
     parentCounts.set(child, (parentCounts.get(child) ?? 0) + 1);
     if (!visited.has(child)) pending.push(child);
   };
@@ -103,8 +103,8 @@ export function makeInstrArrayEmitCache(root: Instr[]): InstrArrayEmitCache {
     }
   }
 
-  const shared = new Set<Instr[]>();
-  const remainingUses = new Map<Instr[], number>();
+  const shared = new Set<LoweredInstr[]>();
+  const remainingUses = new Map<LoweredInstr[], number>();
   for (const [instrs, count] of parentCounts) {
     if (count > 1) {
       shared.add(instrs);
@@ -114,7 +114,7 @@ export function makeInstrArrayEmitCache(root: Instr[]): InstrArrayEmitCache {
   return { shared, code: new WeakMap(), encoding: new WeakSet(), remainingUses };
 }
 
-function finishInstrArrayUse(cache: InstrArrayEmitCache, instrs: Instr[]): void {
+function finishInstrArrayUse(cache: InstrArrayEmitCache, instrs: LoweredInstr[]): void {
   const remaining = (cache.remainingUses.get(instrs) ?? 1) - 1;
   if (remaining > 0) {
     cache.remainingUses.set(instrs, remaining);
@@ -125,7 +125,7 @@ function finishInstrArrayUse(cache: InstrArrayEmitCache, instrs: Instr[]): void 
 }
 
 /** Encode one instruction array, reusing bytes only for shared DAG nodes. */
-export function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
+export function encodeInstrArray(instrs: LoweredInstr[], enc: WasmEncoder): void {
   const recording = bodyRecording;
   if (recording?.encoder === enc) {
     if (recording.activeArrays.has(instrs))
@@ -171,7 +171,7 @@ export function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
 }
 
 /** Encode one instruction: its opcode, then its immediates. */
-export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
+export function encodeInstr(instr: LoweredInstr, enc: WasmEncoder): void {
   switch (instr.op) {
     case "block":
     case "loop":

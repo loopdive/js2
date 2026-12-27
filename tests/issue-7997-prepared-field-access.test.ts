@@ -12,6 +12,7 @@ import type { Instr } from "../src/wasm/model/instructions.js";
 import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -109,7 +110,8 @@ const script = `
 
   function Tiny(n) { this.label = "fresh"; this.score = n; this.done = false; }
   function createTiny(n) { return new Tiny(n); }
-  function enumerate(o) { note(Object.keys(o).length); }
+  // Unlike Object.keys, this makes a property table of a compact record.
+  function enumerate(o) { note(Object.getOwnPropertyNames(o).length); }
   state = createTiny(21);
   note(score()); note(score()); state.score = 22; note(score());
   enumerate(state);
@@ -267,7 +269,7 @@ it.each([
       expect(WebAssembly.Module.imports(mod)).toEqual([]);
       const instance = new WebAssembly.Instance(mod);
       expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
-      const captured = emission.mock.calls.at(-1)?.[0];
+      const captured = lastEmitted(emission);
       if (!captured) throw new Error("Missing Wasm emission");
       observe(structuredClone(captured));
     } finally {
