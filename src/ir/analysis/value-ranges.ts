@@ -44,20 +44,25 @@ import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
 import { numberChoiceOf } from "./number-choices.js";
 import { quotientOf, roundedQuotientOf, signedRemainderOf, type RoundedQuotient } from "./integer-divisions.js";
 import { computeSlotSsa, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
+import { ByValue } from "./by-value.js";
+import { NONE } from "../packed/packed-function.js";
+import { readingOf } from "../packed/reading.js";
 import type { SlotTest } from "./slot-tests.js";
 
 export type IrDefinitions = ReadonlyMap<IrValueId, IrInstr>;
 
 /** The instruction defining each value of a function, in the order in which they get their values. */
 export const definitionsOf = rememberedByFunction((fn): IrDefinitions => {
-  const defs = new Map<IrValueId, IrInstr>();
-  const walk = (buffer: readonly IrInstr[]): void => {
-    for (const instr of buffer) {
-      forEachNestedBuffer(instr, walk);
+  const packed = readingOf(fn);
+  const defs = new ByValue<IrInstr>(packed.valueRange);
+  const walk = (first: number): void => {
+    for (let place = first; place !== NONE; place = packed.next[place]!) {
+      if (packed.bufferCount[place]) packed.forEachBuffer(place, walk);
+      const instr = packed.sources[place]!;
       if (instr.result !== null) defs.set(instr.result, instr);
     }
   };
-  for (const { instrs } of fn.blocks) walk(instrs);
+  for (let block = 0; block < packed.blockCount; block++) walk(packed.blockFirst[block]!);
   return defs;
 });
 

@@ -20,6 +20,9 @@ def _modulo_by_zero() -> None:
 def _float_division_by_zero() -> None:
     raise ZeroDivisionError("float division by zero")
 
+def _negative_shift() -> None:
+    raise ValueError("negative shift count")
+
 def _range_step_error() -> None:
     raise ValueError("range() arg 3 must not be zero")
 

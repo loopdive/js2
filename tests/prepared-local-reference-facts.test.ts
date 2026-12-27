@@ -3,6 +3,7 @@
 import { expect, it } from "vitest";
 import { carryLocalReferenceFacts } from "../src/backend/wasmgc/program/local-reference-facts.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
+import { forgetCode } from "../src/wasm/physical/code-columns.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import type { WasmFunction } from "../src/wasm/model/module-records.js";
@@ -736,6 +737,7 @@ it("folds a same-global result across a branch and keeps its effectful producer 
   const branch = before.functions[choose]!.body.at(-1)!;
   if (branch.op !== "if") throw new Error("missing result branch");
   branch.else = [global(1)];
+  forgetCode();
   const mixed = carryLocalReferenceFacts(before);
   expect(comparisons(mixed, 0)).toBe(1);
   expect(runner(mixed)(0)).toBe(12);

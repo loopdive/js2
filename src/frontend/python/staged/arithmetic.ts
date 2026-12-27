@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's arithmetic on two numbers that are known. */
 import { refuse } from "../diagnostics.js";
-import type { ArithmeticOperator, BitOperator, Node } from "../syntax.js";
+import { isBitOperator, isShift, type ArithmeticOperator, type BitOperator, type Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import { type Constant, float, int } from "./values.js";
 
@@ -52,15 +52,12 @@ export function calculatedNow(
   return float(quotient !== 0 ? Math.round(quotient) : withSign(0, left / right));
 }
 
-const isBitOperator = (operator: ArithmeticOperator): operator is BitOperator =>
-  ["|", "^", "&", "<<", ">>"].includes(operator);
-
 function combined(operator: BitOperator, one: NumberConstant, two: NumberConstant, at: Node): Constant {
   if (one.kind === "float" || two.kind === "float")
     return raise("TypeError", `unsupported operand type(s) for ${operator}: '${one.kind}' and '${two.kind}'`, at);
   const [left, right] = [BigInt(one.value), BigInt(two.value)];
-  const isShift = operator === "<<" || operator === ">>";
-  if (isShift && right < 0n) return raise("ValueError", "negative shift count", at);
+  const shift = isShift(operator);
+  if (shift && right < 0n) return raise("ValueError", "negative shift count", at);
   if (operator === "<<" && right > 64n) return left ? exact(Infinity, at) : int(0);
   const value = {
     "|": () => left | right,
@@ -69,7 +66,7 @@ function combined(operator: BitOperator, one: NumberConstant, two: NumberConstan
     "<<": () => left << right,
     ">>": () => left >> right,
   }[operator]();
-  const isTruth = !isShift && one.kind === "bool" && two.kind === "bool";
+  const isTruth = !shift && one.kind === "bool" && two.kind === "bool";
   return isTruth ? { kind: "bool", value: value !== 0n } : exact(Number(value), at);
 }
 

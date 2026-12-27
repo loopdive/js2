@@ -10,6 +10,7 @@ import { irUnitFuncRef } from "../ir/core/callable-bindings.js";
 import type { NumberKind } from "../ir/core/machine-operators.js";
 import type { IrFuncRef, IrGlobalRef } from "../ir/core/value-references.js";
 import type { TypedIrProgramGlobal } from "../ir/program/input-contracts.js";
+import type { HostStub } from "../shared/contracts/host-stub.js";
 import { createIrSourceId } from "../shared/contracts/identity-values.js";
 import type { IrSourceId, IrUnitId } from "../shared/contracts/ir-identity.js";
 import { I32, irTypeOf } from "./machine-code.js";
@@ -28,12 +29,6 @@ export interface DataSegment {
 export interface Signature {
   readonly parameters: readonly NumberKind[];
   readonly result: NumberKind | undefined;
-}
-
-export interface HostStub {
-  /** The name of the function in the module, and that of the host's. */
-  readonly name: string;
-  readonly host: string;
 }
 
 interface NewFunction {
@@ -145,12 +140,11 @@ export abstract class AddressedModule {
    * anything from: raw instructions are not looked at, and the result is read from a variable.
    */
   protected placeHost(
-    host: string,
-    name: string,
+    { host, name, from }: HostStub,
     { parameters, result }: Signature,
     position: ProgramFunction["position"],
   ): IrFuncRef {
-    this.hosts.push({ name, host });
+    this.hosts.push({ name, host, from });
     return this.placeFunction({ name, position, result }, (builder) => {
       parameters.forEach((kind, index) => builder.addParam(`arg${index}`, irTypeOf(kind)));
       builder.openBlock();
