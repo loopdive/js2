@@ -60,9 +60,8 @@ import { runHarness as runJsdomUpstreamSuite } from "../tests/dogfood/jsdom-upst
 import { runHarness as runPrettier } from "../tests/dogfood/prettier-harness.mjs";
 import { runHarness as runPrettierUpstreamSuite } from "../tests/dogfood/prettier-upstream-suite.mjs";
 import { runHarness as runReact } from "../tests/dogfood/react-harness.mjs";
-import { runHarness as runReactUpstreamSuite } from "../tests/dogfood/react-upstream-suite.mjs";
+import { reactSuiteTests, runReactDomSuite, runReactSuite } from "../tests/dogfood/react-jest-suite.mjs";
 import { runHarness as runLitUpstreamSuite } from "../tests/dogfood/lit-upstream-suite.mjs";
-import { runHarness as runReactDomUpstreamSuite } from "../tests/dogfood/react-dom-upstream-suite.mjs";
 import { runHarness as runHonoUpstreamSuite } from "../tests/dogfood/hono-upstream-suite.mjs";
 import { runHarness as runLodashUpstreamSuite } from "../tests/dogfood/lodash-upstream-suite.mjs";
 import { runHarness as runUuidUpstreamSuite } from "../tests/dogfood/uuid-upstream-suite.mjs";
@@ -136,8 +135,8 @@ const UPSTREAM_SUITE_RUNNERS = new Map([
   ["marked", runMarkedUpstreamSuite],
   ["moment", runMomentUpstreamSuite],
   ["prettier", runPrettierUpstreamSuite],
-  ["react", runReactUpstreamSuite],
-  ["react-dom", runReactDomUpstreamSuite],
+  ["react", runReactSuite],
+  ["react-dom", runReactDomSuite],
   ["redux", runReduxUpstreamSuite],
   ["styled-components", runStyledComponentsUpstreamSuite],
   ["stylelint", runStylelintUpstreamSuite],
@@ -1618,26 +1617,7 @@ if (!perfOnly && selectedPackages.has("react")) {
       entryFile: reactReport.react.entryModule.replace(/^package\//, ""),
       shape: "cjs-project",
       report: reactReport,
-      // (#3958) These are React's REAL upstream tests now, not the five
-      // hand-transcribed vectors this card used to report. The denominator is
-      // `scored`, NOT the admitted count: a test the harness cannot reproduce
-      // natively says nothing about the compiler and is excluded from the
-      // score. `admitted` / `upstreamTestsSeen` ride along so the card can say
-      // out loud that this is a slice of React's suite — 20% of it — rather
-      // than letting "39/53" read as the whole thing.
-      tests: {
-        kind: "upstream-suite",
-        passed: reactSuite.results?.passed ?? null,
-        total: reactSuite.results?.scored ?? null,
-        passRatePct: reactSuite.summary?.passRatePct ?? null,
-        admitted: reactSuite.extraction?.admitted ?? null,
-        executed: reactSuite.results?.executed ?? null,
-        upstreamTestsSeen: reactSuite.extraction?.upstreamTestsSeen ?? null,
-        harnessIncompatible: reactSuite.results?.harnessIncompatible ?? null,
-        unavailableInfra: countUnavailableInfrastructure(reactSuite),
-        quarantined: reactSuite.compile?.quarantined?.length ?? null,
-        sourceIssue: 3958,
-      },
+      tests: reactSuiteTests(reactSuite, 3958),
       playground: buildNpmSuitePlayground(reactSuite, {
         label: "React upstream unit tests",
       }),
@@ -1712,151 +1692,20 @@ if (!perfOnly && selectedPackages.has("react-dom")) {
   console.log("[npm-compat] react-dom — package entry + react-dom's own upstream unit tests...");
   const reactDomEntry = NPM_COMPAT_CATALOG.find((entry) => entry.name === "react-dom");
   const reactDomReport = await runNpmCompatCatalogHarness("react-dom", { quiet: true });
-  // (#4604) react-dom is the roster's largest suite by an order of magnitude
-  // and has twice burned a whole CI run with `quiet: true` hiding all
-  // progress — a 350-min timeout and a genuine hang produce the same
-  // single-line log. NPM_COMPAT_SUITE_LOGS=1 (set by npm-compat-refresh.yml)
-  // keeps its per-batch [dogfood] lines so the job log shows which lane and
-  // batch the clock went to.
+  // Hours of work: NPM_COMPAT_SUITE_LOGS=1 (set by npm-compat-refresh.yml) keeps a line per program, so that the job's
+  // log shows where the time went (#4604).
   const reactDomSuite = await runConfiguredUpstreamSuite("react-dom", {
     quiet: process.env.NPM_COMPAT_SUITE_LOGS !== "1",
   });
-  const reactDomImplementationReport = {
-    ...reactDomReport,
-    // The package-entry probe only compiles the small environment selector.
-    // The compatibility verdict must come from the real shared + client
-    // production renderer that the upstream tests execute.
-    compile: {
-      ...reactDomReport.compile,
-      success: reactDomSuite.compile?.success ?? false,
-      durationMs: reactDomSuite.compile?.durationMs ?? reactDomReport.compile?.durationMs,
-      binaryBytes: reactDomSuite.compile?.binaryBytes ?? 0,
-      error: reactDomSuite.summary?.implementationError ?? null,
-    },
-    validation: reactDomSuite.validation,
-  };
   packages.push(
     await buildPackageEntry({
       name: "react-dom",
       version: reactDomEntry.version,
       issue: 3982,
-      // The card reports the real renderer result, so link the renderer rather
-      // than the tiny environment-selecting package entry.
-      entryFile: reactDomSuite.reactDom.modules[1].replace(/^package\//, ""),
+      entryFile: reactDomEntry.entryModule.replace(/^package\//, ""),
       shape: reactDomEntry.shape,
-      report: reactDomImplementationReport,
-      // (#3982) The suite landed in PR #4079 but this card kept saying
-      // "not-integrated" — the same failure mode as lit/#3977: a suite that
-      // exists in tests/dogfood/ is invisible to the dashboard until THIS
-      // generator runs it, because the refresh workflow regenerates from this
-      // file alone. Denominator is `scored`, not the admitted count, matching
-      // the react card: a test the harness cannot reproduce natively says
-      // nothing about the compiler.
-      tests: {
-        kind: "upstream-suite",
-        status: reactDomSuite.summary?.implementationInvalid ? "blocked" : "measured",
-        reason: reactDomSuite.summary?.implementationInvalid
-          ? "react-dom implementation did not produce a valid Wasm module; no upstream test executed in Wasm"
-          : null,
-        passed: reactDomSuite.results?.passed ?? null,
-        total: reactDomSuite.results?.scored ?? null,
-        passRatePct: reactDomSuite.summary?.passRatePct ?? null,
-        admitted: reactDomSuite.extraction?.admitted ?? null,
-        upstreamTestsSeen: reactDomSuite.extraction?.upstreamTestsSeen ?? null,
-        harnessIncompatible: reactDomSuite.results?.harnessIncompatible ?? null,
-        unavailableInfra: countUnavailableInfrastructure(reactDomSuite),
-        // Why 0 can be scored while 1,942 are admitted: while #3982 is open the
-        // implementation module itself may be rejected, and the suite's OWN
-        // test file pins that this is REPORTED with the compiler's message,
-        // never a silent zero. Carry that explanation onto the card (the lit
-        // card does the same via implementationInvalidTests, #3977/#3978).
-        implementationInvalidTests: reactDomSuite.summary?.implementationInvalidTests ?? null,
-        implementationError: reactDomSuite.summary?.implementationError ?? null,
-        // Server-renderer tests run in a separate published browser bundle.
-        // Keep the lane visible in the committed artifact instead of folding
-        // its failures into the client renderer's denominator.
-        server: {
-          passed: reactDomSuite.server?.results?.passed ?? null,
-          total: reactDomSuite.server?.results?.scored ?? null,
-          passRatePct: reactDomSuite.server?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.server?.extraction?.admitted ?? null,
-          selected: reactDomSuite.server?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.server?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.server?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.server?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.server?.compile
-            ? {
-                success: reactDomSuite.server.compile.success ?? false,
-                durationMs: reactDomSuite.server.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.server.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.server.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.server?.validation ?? null,
-        },
-        // Browser Fizz is a third, independently published renderer graph.
-        // Keep its denominator separate from both the client and legacy SSR
-        // lanes: a Fizz test never ran against the client module merely
-        // because it came from the same upstream test directory.
-        fizz: {
-          passed: reactDomSuite.fizz?.results?.passed ?? null,
-          total: reactDomSuite.fizz?.results?.scored ?? null,
-          passRatePct: reactDomSuite.fizz?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.fizz?.extraction?.admitted ?? null,
-          selected: reactDomSuite.fizz?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.fizz?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.fizz?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.fizz?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.fizz?.compile
-            ? {
-                success: reactDomSuite.fizz.compile.success ?? false,
-                durationMs: reactDomSuite.fizz.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.fizz.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.fizz.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.fizz?.validation ?? null,
-        },
-        nodeFizz: {
-          passed: reactDomSuite.nodeFizz?.results?.passed ?? null,
-          total: reactDomSuite.nodeFizz?.results?.scored ?? null,
-          passRatePct: reactDomSuite.nodeFizz?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.nodeFizz?.extraction?.admitted ?? null,
-          selected: reactDomSuite.nodeFizz?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.nodeFizz?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.nodeFizz?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.nodeFizz?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.nodeFizz?.compile
-            ? {
-                success: reactDomSuite.nodeFizz.compile.success ?? false,
-                durationMs: reactDomSuite.nodeFizz.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.nodeFizz.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.nodeFizz.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.nodeFizz?.validation ?? null,
-        },
-        edgeFizz: {
-          passed: reactDomSuite.edgeFizz?.results?.passed ?? null,
-          total: reactDomSuite.edgeFizz?.results?.scored ?? null,
-          passRatePct: reactDomSuite.edgeFizz?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.edgeFizz?.extraction?.admitted ?? null,
-          selected: reactDomSuite.edgeFizz?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.edgeFizz?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.edgeFizz?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.edgeFizz?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.edgeFizz?.compile
-            ? {
-                success: reactDomSuite.edgeFizz.compile.success ?? false,
-                durationMs: reactDomSuite.edgeFizz.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.edgeFizz.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.edgeFizz.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.edgeFizz?.validation ?? null,
-        },
-        sourceIssue: 3982,
-      },
+      report: reactDomReport,
+      tests: reactSuiteTests(reactDomSuite, 3982),
       playground: buildNpmSuitePlayground(reactDomSuite, {
         label: "React DOM upstream unit tests",
       }),

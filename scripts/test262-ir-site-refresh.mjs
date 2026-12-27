@@ -2,20 +2,21 @@
 //
 // The site publishes the newest FULL-corpus IR measurement (scripts/test262-ir-site-measurements.mjs).
 // test262-ir-site-refresh.yml runs this after every Test262 Sharded run on main, so after every merge
-// (#9060), and on a schedule. Each call takes one step:
+// (#9060), at the end of a full run that it dispatched itself (#9881), and on a schedule. Each call takes one step:
 //   wait     a dispatched or scheduled Test262 Sharded run is still in flight
 //   deploy   the newest full measurement finished but no Pages deploy started after it
 //   measure  something that can change a result changed on main since the last attempt, and that attempt started
 //            REFRESH_INTERVAL_MS ago or longer: dispatch an IR-only full measurement (compiler_path_measurement, no
 //            promotion) of WasmGC. It measures linear memory too (linear_memory, #9668) when that backend changed since
-//            its last measurement, and otherwise once a night (#9811): both together take two to four times the runners
+//            its last measurement, and otherwise once a night (#9811). The same programs then run as native ones (#9904)
 //   none     nothing is due. A failed attempt counts as one, so a real failure cannot loop.
 //
-// Usage: node scripts/test262-ir-site-refresh.mjs   (GITHUB_REPOSITORY and GH_TOKEN set)
+// Usage: node scripts/test262-ir-site-refresh.mjs   (GITHUB_REPOSITORY and GH_TOKEN set; ENDING_RUN: the run that
+// started this one with its last job, which is waited for first)
 import { realpathSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ghWithRetry } from "./lib/gh-api-retry.mjs";
+import { ghWithRetry, sleepSeconds } from "./lib/gh-api-retry.mjs";
 import { unchangedSince } from "./test262-unchanged-since.mjs";
 
 export const MEASUREMENT_WORKFLOW = "test262-sharded.yml";
@@ -28,6 +29,8 @@ export const REFRESH_INTERVAL_MS = 2 * 60 * 60 * 1000;
 export const LINEAR_BACKEND = "src/backend/linear";
 /** The merged job of the lane for linear memory uploads it (test262-sharded.yml). */
 export const LINEAR_ARTIFACT = "test262-ir-linear-measurement";
+/** (#9904) The same programs as native ones, measured in the same run. */
+export const NATIVE_ARTIFACT = "test262-ir-native-measurement";
 /** Events whose Test262 Sharded run on main can measure the full IR corpus, and how many of each to read. */
 const FULL_EVENTS = { workflow_dispatch: 10, schedule: 2 };
 
@@ -72,8 +75,17 @@ export function decide(state) {
   if (last && unchangedSince(last.head_sha))
     return { action: "none", reason: `nothing to measure changed since run ${last.id} (${last.head_sha})` };
   const linear = linearDue(state);
-  const backends = linear ? "WasmGC and linear memory" : "WasmGC";
+  const backends = linear ? "WasmGC, linear memory and native programs" : "WasmGC";
   return { action: "measure", linear, reason: `tip ${tip} is due for a full IR measurement of ${backends}` };
+}
+
+/** (#9881) Waits until the run whose last job started this one is completed: `decide` waits for a run in flight. */
+export function awaitEnd({ repository, run, gh = ghWithRetry, sleep = sleepSeconds, attempts = 18 }) {
+  const ended = () => JSON.parse(gh(["api", `repos/${repository}/actions/runs/${run}`])).status === "completed";
+  for (let attempt = 1; !ended(); attempt++) {
+    if (attempt === attempts) throw new Error(`run ${run} did not end`);
+    sleep(10);
+  }
 }
 
 /** Reads the state from the Actions API. */
@@ -145,4 +157,8 @@ export function refresh({ repository, gh = ghWithRetry, log = console.log }) {
 }
 
 const invokedDirectly = process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invokedDirectly) refresh({ repository: process.env.GITHUB_REPOSITORY });
+if (invokedDirectly) {
+  const { GITHUB_REPOSITORY: repository, ENDING_RUN: run } = process.env;
+  if (run) awaitEnd({ repository, run });
+  refresh({ repository });
+}

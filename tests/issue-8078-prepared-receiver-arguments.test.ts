@@ -10,6 +10,7 @@ import {
 } from "../src/backend/wasmgc/program/receiver-arguments.js";
 import { nullableSuccessPrefix } from "../src/backend/wasmgc/program/ascii-word-proofs.js";
 import { cursorLiteralArguments } from "../src/backend/wasmgc/program/cursor-literal-arguments.js";
+import { contains, LOCAL_WRITES } from "../src/wasm/physical/code-columns.js";
 import { asciiClassTables } from "../src/backend/wasmgc/program/ascii-class-table.js";
 import { forwardI32SwitchCalls } from "../src/backend/wasmgc/program/i32-switch-calls.js";
 import { inlineProfiledMethods } from "../src/backend/wasmgc/program/profiled-method-inlining.js";
@@ -597,6 +598,10 @@ it("proves cursor literals through both direct entry points, excluding changed o
       ],
     ]),
   );
+  // The columns move into larger room while the helper is written down.
+  const moving = withNewBodies(mod);
+  contains(Array<NeutralInstr>(4096).fill({ op: "nop" }), LOCAL_WRITES);
+  expect(cursorLiteralArguments(moving, pairs, tagType)).toEqual(prove());
   mod.functions[3]!.body[3] = num(1);
   expect(prove()).toEqual(new Map([[1, new Map([[1, globalGet(0)]])]]));
   mod.functions[3]!.body[3] = bitmap;

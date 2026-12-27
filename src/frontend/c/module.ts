@@ -2,6 +2,7 @@
 /** The functions and variables of a C program and of the library it uses, each of which is made when it is asked for. */
 import type { NumberKind } from "../../ir/core/machine-operators.js";
 import type { IrFuncRef } from "../../ir/core/value-references.js";
+import { PYTORCH } from "../../shared/contracts/compiled-functions.js";
 import { WEBGPU_KERNEL_HOST } from "../../shared/contracts/webgpu-kernels-abi.js";
 import { AddressedModule, type DataSegment, type ModuleHome } from "../addressed-module.js";
 import type { ProgramInput } from "../program-input.js";
@@ -12,10 +13,11 @@ import { StaticData } from "./static-data.js";
 import type { FunctionDefinition, Node, TranslationUnit, Variable } from "./syntax.js";
 import { type FunctionType, isScalar, kindOf } from "./types.js";
 
-/** What the names of the functions begin with that the host of the program provides, and where it does. */
+/** What the names of the functions begin with that come from outside of the C program, and where from. */
 const HOSTS = [
   { prefix: "__wasi_", from: "wasi_snapshot_preview1" },
   { prefix: "__webgpu_", from: WEBGPU_KERNEL_HOST },
+  { prefix: "__pytorch_", from: PYTORCH },
   { prefix: "__embedder_", from: "env" },
 ];
 /** The library's function that a program begins with. */

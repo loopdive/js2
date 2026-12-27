@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9491) Compile a Python file and run it: `pnpm run python <file.py> [--backend linear] [--out <file.wasm>]`.
- * With `--evaluate` it needs no types and can import `torch` and files beside it (#9550).
+ * With `--evaluate` it needs no types and can import `torch` and files beside it (#9550). `--host-kernels` leaves the
+ * heavy calculations to a host such as `examples/python-wasmtime-host/` (#9920). `--native <program>` writes a program for this
+ * machine (#9928), which does those with the PyTorch of the interpreter that `--native-torch` names.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -9,15 +11,31 @@ import { parseArgs } from "node:util";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
 import { PythonCompileError } from "../src/frontend/python/diagnostics.js";
 import type { SourceFile } from "../src/frontend/python/staged/program.js";
+import { buildExecutable } from "../src/native/build-executable.js";
+import { withTorch } from "./native-torch/library.mjs";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { backend: { type: "string", default: "wasmgc" }, evaluate: { type: "boolean" }, out: { type: "string" } },
+  options: {
+    backend: { type: "string" },
+    evaluate: { type: "boolean" },
+    "host-kernels": { type: "boolean" },
+    native: { type: "string" },
+    "native-torch": { type: "string" },
+    out: { type: "string" },
+  },
 });
-const { backend, evaluate, out } = values;
+const { evaluate, native, out, "native-torch": torch } = values;
+const hostKernels = values["host-kernels"] || torch !== undefined;
+const backend = values.backend ?? (native ? "linear" : "wasmgc");
 const [file] = positionals;
-if (!file || (backend !== "wasmgc" && (backend !== "linear" || evaluate))) {
-  console.error("usage: run-python.mts <file.py> [--evaluate | --backend wasmgc|linear] [--out <file.wasm>]");
+const isBackend = backend === "linear" || (backend === "wasmgc" && !native);
+if (!file || !isBackend || (hostKernels && !(evaluate && (torch ? native : out && !native)))) {
+  console.error(
+    "usage: run-python.mts <file.py> [--evaluate] [--backend wasmgc|linear] [--out <file.wasm>]\n" +
+      "       run-python.mts <file.py> --evaluate --host-kernels --out <file.wasm>\n" +
+      "       run-python.mts <file.py> --native <program> [--evaluate [--native-torch <python>]]",
+  );
   process.exit(2);
 }
 
@@ -29,14 +47,18 @@ function besides(name: string): SourceFile | undefined {
 try {
   const text = readFileSync(file, "utf8");
   const module = evaluate
-    ? compileEvaluatedPython({ name: file, text }, besides)
+    ? compileEvaluatedPython({ name: file, text }, besides, { hostKernels, backend })
     : compilePython(text, { backend, fileName: file });
   if (out) writeFileSync(out, module);
-  const { output, error } = await runPython(module);
-  process.stdout.write(output);
-  if (error !== undefined) {
-    console.error(error);
-    process.exitCode = 1;
+  if (native && torch) withTorch(torch, (library) => buildExecutable(module, native, { python: true, library }));
+  else if (native) buildExecutable(module, native, { python: true });
+  else if (!hostKernels) {
+    const { output, error } = await runPython(module);
+    process.stdout.write(output);
+    if (error !== undefined) {
+      console.error(error);
+      process.exitCode = 1;
+    }
   }
 } catch (error) {
   if (!(error instanceof PythonCompileError)) throw error;
