@@ -21,18 +21,14 @@ export const ownSources = ({ sourceFiles }: MultiTypedAST): ts.SourceFile[] =>
 /** The name of a file of the program in its JavaScript form. */
 const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
 
-/** Erase the syntax but keep the original file names throughout a graph
- * if two sources would otherwise share one JavaScript path. The second
- * checker accepts both extensions. It must see the same specifiers as the first. */
+/** A resolution table may describe only some imports. Renaming its entries
+ * could redirect an unlisted import to a mapped target. Keep the original
+ * graph keys in that case, and whenever erasure would merge two files. */
 function projectedNames(files: Readonly<Record<string, string>>, resolutions?: ProjectModuleResolutions) {
+  if (resolutions) return undefined;
   const keys = Object.keys(files);
   const outputs = new Set(keys.map((name) => normalizeMultiFileName(javaScriptName(name))));
-  if (outputs.size !== keys.length) return undefined;
-  for (const edges of Object.values(resolutions ?? {})) {
-    const specifiers = Object.keys(edges);
-    if (new Set(specifiers.map(stripSpecifier)).size !== specifiers.length) return undefined;
-  }
-  return javaScriptName;
+  return outputs.size === keys.length ? javaScriptName : undefined;
 }
 
 /** Whether a declaration only says that something is there. */
@@ -77,19 +73,6 @@ function javaScriptText(source: ts.SourceFile, program: TypeErasure): EditedText
   return editText(source.text, edits);
 }
 
-const stripSpecifier = (specifier: string) => (specifier.startsWith(".") ? javaScriptName(specifier) : specifier);
-
-function stripResolutions(resolutions: ProjectModuleResolutions): ProjectModuleResolutions {
-  return Object.fromEntries(
-    Object.entries(resolutions).map(([importer, edges]) => [
-      javaScriptName(importer),
-      Object.fromEntries(
-        Object.entries(edges).map(([specifier, target]) => [stripSpecifier(specifier), javaScriptName(target)]),
-      ),
-    ]),
-  );
-}
-
 export function javaScriptProgram(
   files: Readonly<Record<string, string>>,
   entry: string,
@@ -122,7 +105,7 @@ export function javaScriptProgram(
   return {
     files: output,
     entry: outputOf(entry),
-    ...(resolutions ? { resolutions: rename ? stripResolutions(resolutions) : resolutions } : {}),
+    ...(resolutions ? { resolutions } : {}),
     nameOf: (fileName) => names.get(normalizeMultiFileName(fileName))!,
     locate(row) {
       const source = row.file === undefined ? undefined : placed.get(normalizeMultiFileName(row.file));

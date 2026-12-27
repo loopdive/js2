@@ -70,6 +70,18 @@ describe.each(["standalone", "linear"] as const)("source identity on %s", (targe
     const projectResolutions = { "main.ts": { "./a.ts": "left.ts", "./a.js": "right.js" } };
     expect((await run(files, "main.ts", { target }, projectResolutions)).value).toBe(1122);
   });
+
+  it.each(["ts", "js"])("preserves fallback edges with a partial .%s mapping", async (extension) => {
+    const mapped = "./a." + extension;
+    const fallback = extension === "ts" ? "a.js" : "a.ts";
+    const files = {
+      "main.ts": `import {f as x} from "${mapped}"; import {f as y} from "./${fallback}"; export function f(){return x()*100+y();}`,
+      "left.ts": tsBody,
+      [fallback]: jsBody,
+    };
+    expect((await run(files, "main.ts", { target }, { "main.ts": { [mapped]: "left.ts" } })).value).toBe(1122);
+  });
+
   it("refuses ambiguous normalized input before selecting a body", async () => {
     const files = { "folder/../entry.ts": tsBody, "entry.ts": jsBody };
     for (const inputs of [files, reverse(files)]) {

@@ -40,7 +40,13 @@ module gave 2222 instead of 1122. The same issue affects TSX and MTS.
 On 5d49e835797fd the two modules imported together returned 2222,
 as if both imports referenced the JavaScript file. With the fix the
 result is 1122 for TypeScript, TSX and MTS with their respective siblings.
-All 12 new tests pass on the two IR backends combined. The larger run
+All 16 new tests pass on the two IR backends combined. The earlier larger run
 passed 82 of 87. The five failures and Vitest worker timeout reproduce
 without this change. Four assertions expected structuredClone rejection
 and one expected the host timezone in the guest Date string.
+
+A partial resolution map can also redirect a fallback import. In the first
+revision a mapped ./a.ts and an unmapped ./a.js both resolved to the
+left file, as did the converse. Four additional assertions went from
+1111 to 1122 by preserving every supplied resolution map as a unit.
+This does not change TypeScript resolution policy before graph construction.
