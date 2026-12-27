@@ -370,6 +370,8 @@ describe("Test262 strict prepared entry", () => {
       const ast = original(...args);
       const fixture = ast.sourceFiles.find((source) => source.fileName.endsWith("extra.ts"));
       if (!fixture) throw new Error("mandatory genuine extra root absent");
+      // The program with the proven types is made at the first question, and gives each file its name again.
+      void ast.checker;
       // Negative drift on a real analyzed graph, never a fabricated positive.
       Reflect.set(fixture, field, field === "fileName" ? "foreign.ts" : "export const changed = 0;");
       return ast;
