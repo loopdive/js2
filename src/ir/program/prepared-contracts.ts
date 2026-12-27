@@ -44,6 +44,12 @@ export interface PreparedIrAbiSnapshot {
   readonly entries: readonly PreparedIrAbiEntry[];
 }
 
+/**
+ * (#10221) The keys that a program asks objects for. "spelled": each is a text of the program or a number, which names no
+ * method of a built-in. "any": it builds some, and finds every method of the built-ins that it holds.
+ */
+export type AskedKeys = "spelled" | "any";
+
 /** One complete producer input while the frontend still owns preparation. */
 export interface PreparedIrProgramProducerInput {
   readonly inventory: IrUnitInventory;
@@ -100,6 +106,8 @@ export interface PreparedIrProgram {
    * from, or starts from one. Each plan answers for it from its own closed list.
    */
   readonly wholeRuntime?: true;
+  /** (#10221) Absent where `ir` alone says which built-ins the program reaches. */
+  readonly askedKeys?: AskedKeys;
   readonly runtime: readonly PreparedIrProgramRuntimeProjection[];
   readonly reconciliation: "complete";
   readonly sealed: true;

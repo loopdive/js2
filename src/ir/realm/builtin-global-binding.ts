@@ -75,7 +75,6 @@ import {
   replacesByName,
 } from "./global-names-by-key.js";
 import { isMathUnreached } from "./unreached-math.js";
-import { asksUnspelledKey } from "./unspelled-keys.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
@@ -377,15 +376,6 @@ function builtinGlobalFacts(
     writtenKeys?.has(member.name.text) === false &&
     !escaped.has(name) &&
     (!(written.has(name) || writesArraysByKey) || isDirectMathCallee(member));
-  let asksAnyKey: boolean | undefined;
-  // (#10220) The compiler's own files mean the built-in, whatever the program stores. A call that isn't folded holds
-  // every method of the built-ins in the program, which one that asks for a key it doesn't spell relies on (#10221 is to say so where the realm is planned).
-  const foldsForItself = ({ fileName }: ts.SourceFile): boolean =>
-    isValueBridgeFile(fileName) &&
-    !(asksAnyKey ??= asksUnspelledKey(
-      sourceFiles.filter((file) => !isValueBridgeFile(file.fileName)),
-      checkerOracleOf(checker),
-    ));
   const hasBinding = (id: ts.Identifier): boolean => {
     const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
@@ -468,7 +458,8 @@ function builtinGlobalFacts(
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
         !runsAfterUnseenCode(identifier.getSourceFile()) &&
-        (foldsForItself(identifier.getSourceFile()) ||
+        // (#10220) The compiler's own files mean the built-in, whatever the program stores.
+        (isValueBridgeFile(identifier.getSourceFile().fileName) ||
           isUnreached(identifier.text) ||
           keepsMember(identifier.text, member)) &&
         pristine(identifier)
