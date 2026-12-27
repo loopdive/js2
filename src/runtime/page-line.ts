@@ -148,14 +148,17 @@ function requestReader(texts: string[]) {
   return (request: readonly number[], operation: PageRequest[0], object: number): PageRequest => {
     numbers = request;
     at = 1;
-    const member = value();
-    if (typeof member !== "string") return disagree();
+    const owner =
+      operation === "call" && numbers[at]! % TAGS === TAG.method ? Math.floor(numbers[at++]! / TAGS) : undefined;
+    const name = value();
+    if (typeof name !== "string") return disagree();
+    const member = owner === undefined ? name : { o: owner, m: name };
     // Build the common short tuples without growing an array. A nested call
     // can start immediately, so the decoded arguments belong to this request.
     if (at >= numbers.length) return [operation, object, member] as PageRequest;
     const first = value();
     if (at >= numbers.length) return [operation, object, member, first] as PageRequest;
-    const values: [PageRequest[0], number, string, ...Wire[]] = [operation, object, member, first, value()];
+    const values: [PageRequest[0], number, typeof member, ...Wire[]] = [operation, object, member, first, value()];
     while (at < numbers.length) values.push(value());
     return values as PageRequest;
   };

@@ -1,19 +1,22 @@
 # CLI Reference
 
-`js2wasm` compiles a single TypeScript or JavaScript entry file to a WebAssembly
-GC module, plus auxiliary outputs (WAT, `.d.ts`, imports helper, optionally
-WIT).
+`js2wasm` compiles a TypeScript or JavaScript entry file. By default it
+uses the [whole-program IR path](compiler.md#compiler-path) and emits a
+standalone WebAssembly GC module.
 
 ```text
 Usage: js2wasm <input.ts> [options]
 ```
 
-For a guided walkthrough, see [`docs/getting-started.md`](getting-started.md).
+This reference describes this checkout. [Release 0.72.0](release-notes/v0.72.0.md)
+defaults to standalone with the direct compiler. It predates `--no-ir`,
+`--emit-wat` and `--beside-linear`. For the installed version, check
+`js2wasm --help`. See [Getting started](getting-started.md) for examples.
 
 ## Output files
 
-Every successful compile writes the following into the current working
-directory (or into `--out <dir>`) — not next to the input file:
+A regular module build writes to the current directory or `--out <dir>`.
+`--wat` and `explain` print to stdout instead. `--native` writes an executable.
 
 | File | Default | Change with |
 |------|---------|-------------|
@@ -21,17 +24,15 @@ directory (or into `--out <dir>`) — not next to the input file:
 | `<name>.wat` | no | enable with `--emit-wat` |
 | `<name>.d.ts` | yes | `--no-dts` |
 | `<name>.imports.js` | yes | (always emitted) |
-| `<name>.wit` | no | enable with `--wit` |
+| `<name>.wit` | no | enable with `--no-ir --wit` |
+| `<name>.performance.json` | when a report is available | disable with `--no-performance-report` |
 
 ## Output flags
 
 ### `-o, --out <dir>`
 
-Output directory, which must already exist; `--out=<dir>` also works. Defaults to the current working
-directory (#2816). Writing
-beside the input was a footgun for inputs that live inside the installed package
-(e.g. an example under `node_modules/@loopdive/js2/examples/...`), which would
-dump artifacts into `node_modules`.
+The CLI creates the output directory if needed. The input basename determines
+the output filenames. `--out=<dir>` also works.
 
 ```bash
 js2wasm src/main.ts -o dist/
@@ -187,7 +188,7 @@ What kind of module to emit; `--target=<t>` also works.
 
 | Value | Description |
 |-------|-------------|
-| `standalone` (default) | Pure WasmGC with no imports from a JS host or WASI. Same as `--standalone`. |
+| `standalone` (default) | WasmGC without WASI. Programs can request host services such as clocks and timers. Same as `--standalone`. |
 | `wasi` | WasmGC that reads and writes through WASI Preview 1 (`fd_write`, `proc_exit`). |
 | `linear` | Linear-memory module (no WasmGC). |
 
@@ -198,7 +199,7 @@ them is an error, and so are `--allow-fs` and `--host-accelerator`. Release 0.71
 still has that mode and defaults to `web`, so pass `--target standalone` there.
 
 ```bash
-js2wasm hello.ts --no-ir --target wasi
+js2wasm hello.ts --target wasi
 ```
 
 To **run** the resulting `.wasm` — the exact Wasmtime `-W` proposal flags (and
@@ -244,7 +245,8 @@ js2wasm render.js --target linear --threads
 
 ### `--allocator <bump|arena-reset>`
 
-Linear-backend allocator (#1856); requires `--target linear`. `bump` (default)
+For `--target linear`, the IR path supports only `bump`. Use `--no-ir` for
+`arena-reset`. The default `bump`
 is an allocate-and-exit arena with the smallest binary. `arena-reset` reclaims
 between primitive-only exported calls; aggregate or global escapes fall back,
 and explicit `__arena_reset` / `__arena_used` exports are kept.
@@ -327,8 +329,9 @@ What it does not do yet:
 - An error that leaves a function which takes and returns only numbers, or the
   top level of the module, reaches JavaScript as a `WebAssembly.Exception`
   without a message.
-- It lacks `--wit`, `--link`, `--utf8-storage` and `.cts` files. `--target linear`
-  has no input or output.
+- It lacks `--wit`, `--link`, `--utf8-storage` and `.cts` files.
+  `--target linear` alone does not select WASI. For a command using linear
+  memory, pass `{ target: "linear", environment: "wasi" }` to the [API](compiler.md#output-and-execution).
 - It also lacks `--allocator` other than `bump`, `--package-linking`
   other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
   `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.
@@ -338,21 +341,21 @@ What it does not do yet:
 - A function whose result you declare as `number` or `boolean`, or that is called
   without `wrapCompiledExports`, answers a number even where it returns something
   else: `NaN` for a string.
-- The module is larger and takes longer to compile: about 3 times the size and 2.4
-  times the time on nine playground examples.
-- TypeScript types do not speed it up: a loop over a `Float64Array` took 18 times as
-  long as on the direct path in our test, a recursive number function 4 times. Use
-  `--no-ir` for such code. Code without types tends to be faster than on the direct
-  path.
-- `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the
-  direct path.
-- `eval` and `new Function` throw, also with a literal text.
+- In the [comparison made when the default changed](../CHANGELOG.md),
+  nine playground examples produced modules about three times as large and
+  took 2.4 times as long to compile. A `Float64Array` loop and a recursive
+  numeric function took 18 and 4 times as long to run as on the direct path.
+  Measure size, compilation and execution separately for your own program.
+- `compileToWat` and `compileToObject` use the direct path. Incremental calls
+  normally do too. The `guardKeys` and `freezeBuiltIns` options force IR even
+  with `ir: false`. Guarded incremental calls delegate to the public compile
+  functions. `compileToObject` rejects those guards.
+- The compiler can resolve [some `eval` and `Function` strings](../tests/issue-9378-texts-passed-to-eval.test.ts) ahead of time. Test any string supplied at run time separately.
 - `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
   other encodings with a `RangeError`, as the standard does for unknown ones.
-- `Date.now()` and `new Date()` answer 0 without `--target wasi`, as on the direct path.
-- With `--target wasi` it has the part of `process` and `node:fs` that commands use for
-  input and output ([list](standalone-io.md#process-and-nodefs)) and no other module of
-  Node. A program with timers or input is larger there: 300 to 850 KB.
+- A standalone program using `Date.now()` can import `env.__date_now`. Supply the clock through `buildCompiledImports(result, { dateNow: Date.now })`.
+- With `--target wasi` a command also has the parts of `process` and `node:fs`
+  used for [input and output](standalone-io.md#process-and-nodefs).
 
 With `--target wasi` both paths make a command. It runs the modules, then the exported
 `main` if that takes no arguments and returns nothing or a promise of nothing. On the IR
@@ -510,12 +513,16 @@ itself, or from `<dir>`: ship the two files together.
 
 ### `--utf8-storage`
 
+Requires `--no-ir`.
+
 Dual i8/i16 string storage (#1588): strings proven UTF-8 (literals, JSON,
 decoder results, …) are stored i8-backed for a cheaper Component Model
 boundary. Implies native strings on the WasmGC backend. Off by default; output
 is byte-identical when off.
 
 ### `--link <ns>`
+
+Requires `--no-ir`.
 
 Leave the external namespace `<ns>` as link-time imports instead of
 inline-lowering it (repeatable; `--link=<ns>` also works). The imports are
@@ -528,6 +535,9 @@ into a self-contained module.
 
 ### `--package-linking <separate|merge|off>`
 
+The IR path accepts `off` and compiles the project together. Use `--no-ir` for
+`separate` and `merge`.
+
 How npm package imports are compiled for a project (`--package-linking=<mode>`
 also works). `separate` compiles each package to its own cached provider
 module and instantiates it alongside the consumer, keeping the consumer's
@@ -535,7 +545,7 @@ compiler errors authoritative (no bundled retry). `merge` statically combines
 the providers into one binary with Binaryen `wasm-merge`. `off` compiles the
 whole project as one source bundle. Without the flag, the CLI uses the
 single-file path unless the entry has a relative import; the project API
-(`compileProject()`) defaults to automatic linking with a compatibility
+(`compileProject()`) on the direct path defaults to automatic linking with a compatibility
 fallback.
 
 ### `--cache-dir <dir>`
@@ -576,40 +586,20 @@ that does not fit on it.
 
 ### `--host-bridge <auto|always|off>`
 
-Controls whether the module exports the **host bridge** — the interop surface a
-**JavaScript** host uses to reach inside WasmGC values it cannot otherwise read:
-`__vec_*` (materialize arrays), `__sget_*` / `__sset_*` (compiled-struct fields;
-a plain `obj.field` on a WasmGC struct yields `undefined`), `__call_fn*`
-(invoke closures), `__exn_render_*` (render a natively-thrown payload),
-`__stdout_*` (drain the host-free print sink).
+On the default IR path, keep `auto` to exchange data with JavaScript.
+Use `instantiateBytes` from the generated `.imports.js` and call its wrapped
+`exports` for strings, arrays and objects. See [the loader example](getting-started.md#pass-strings-arrays-and-objects).
+`off` disables the data bridge. WASI commands use a numeric boundary.
 
-| Value | Effect |
-|-------|--------|
-| `auto` (default) | **Off** for `standalone` and `wasi`. |
-| `always` | Always publish it — what a JS harness that inspects the module needs. |
-| `off` | Never publish it. |
-
-These exports are the **calling convention** of the JS value adapter, not debug
-information: `src/runtime.ts` cannot materialize an array or read a struct field
-without them. But a `wasi` / `standalone` binary runs under a JS-free host
-(wasmtime), where the only consumers are inspection tools — and because exports
-are GC roots, `wasm-opt` cannot strip anything they transitively pin. A
-standalone program that returned one array used to ship ~21 kB of
-float-formatting tables it never called.
+The direct compiler has a separate bridge for inspecting WasmGC values through
+exported helpers. It includes accessors for arrays and struct fields. Keeping
+these helpers exported can prevent the optimizer from removing their dependencies.
+Use `always` only with `--no-ir`, for example when a JavaScript harness inspects
+a WASI module after execution.
 
 ```bash
-# a deployable pure-Wasm binary — the default for this target
-js2wasm hello.ts --no-ir --target wasi -O3
-
-# same program, but a JS harness will inspect it afterwards
 js2wasm hello.ts --no-ir --target wasi -O3 --host-bridge always
 ```
-
-If you instantiate a standalone module **from JavaScript** and read its values,
-pass `--host-bridge always` (or `hostBridge: "always"` to `compile()`). Every
-consumer guards each access with a `typeof exports.__x === "function"` check, so
-a missing bridge degrades rather than throws — which means the symptom is
-silently wrong output, not a crash. Ask for it explicitly.
 
 ## Host-surface flags
 
@@ -626,17 +616,16 @@ flag (#2603).
 
 ### `--no-host-imports`
 
-Strict host-free check: reject any `env` import that is not on the allowlist
-(#1524). Implied by `--target wasi`.
+The direct compiler checks `env` imports against its allowlist and enables
+this check by default on WASI. On the IR path [this option has no effect](../src/ir-option/options.ts).
+Inspect the actual imports of a compiled module with `WebAssembly.Module.imports`.
 
 ### `--allow-host-imports`
 
-Write the module although it needs a Node module that no one provides. Without this flag a program
-that uses, for example, `node:crypto` is an error and nothing is written. With it, your own
-JavaScript code has to provide the imports the command lists.
-
-It also turns the strict host-free check off for a WASI build, for temporarily mixing host and
-WASI imports while migrating a program.
+This disables the direct compiler's strict import check. The CLI also skips
+its final refusal for a `missing-node-module` diagnostic. The embedder must
+supply any imports that remain. Earlier IR checks for missing modules still
+apply and can stop compilation before the CLI reaches this step.
 
 ## Define / mode flags
 
@@ -729,8 +718,8 @@ which has a `schemaVersion` of its own.
 
 ### `--no-performance-report`
 
-Leave out the performance report. By default every compile writes it to
-`<name>.performance.json`; the module is the same with and without it.
+Leave out the performance report. A regular IR module build writes it to
+`<name>.performance.json` by default. This flag leaves the module unchanged.
 
 Its field `types` counts the operations of the source that need to know a type
 (calculations, comparisons, conditions, calls, reading or writing a property):
@@ -806,7 +795,7 @@ js2wasm src/api.ts -o dist/ -O3 --no-ir --wit --mode production
 WASI command-line tool:
 
 ```bash
-js2wasm tools/hello.ts --no-ir --target wasi
+js2wasm tools/hello.ts --target wasi
 wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y hello.wasm
 ```
 

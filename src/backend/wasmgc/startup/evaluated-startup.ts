@@ -3,12 +3,12 @@
 // (#9059) A program's top-level code, run while compiling: the WasmGC counterpart of `linear/evaluated-startup.ts`. The
 // emitted module only makes the objects that are left.
 
-import { withBody } from "../../../wasm/model/instruction-walk.js";
+import { rewriteInstructions, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import { withoutFinishedSetups } from "../../../wasm/physical/finished-setups.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { rewriteBodies, roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
+import { roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { ConstantObjects } from "./constant-objects.js";
 import { creationOrder } from "./creation-order.js";
@@ -103,17 +103,10 @@ function isUsedTwice({ globals, objects }: StartedHeap, shared: ReadonlySet<numb
 
 /** Rewrites code for a module that has its globals at `positions`. A list that two bodies share stays one. */
 function withGlobalsAt(positions: ReadonlyMap<number, number>): (body: Instr[]) => Instr[] {
-  const lists = new Map<Instr[], Instr[]>();
-  const move = (body: Instr[]): Instr[] => {
-    const known = lists.get(body);
-    if (known) return known;
-    const moved = body.map((instr) =>
-      instr.op === "global.get" || instr.op === "global.set"
-        ? { ...instr, index: positions.get(instr.index)! }
-        : rewriteBodies(instr, move),
-    );
-    lists.set(body, moved);
-    return moved;
-  };
-  return move;
+  return rewriteInstructions((body, at) => {
+    const instr = body[at]!;
+    return instr.op === "global.get" || instr.op === "global.set"
+      ? [{ ...instr, index: positions.get(instr.index)! }]
+      : undefined;
+  });
 }

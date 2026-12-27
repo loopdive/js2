@@ -19,7 +19,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
 import { getNamed, realmCall, typeErrorAnswer, whereInherits } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
-import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
+import { holdsFamily, reachesSymbol } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
@@ -420,7 +420,7 @@ export function regexpMatchOrSearch(
   } = call;
   const unsupported = methodAbort(b, instr, `String.prototype.${method}`);
   if (!holdsFamily(b.program, "regexp")) return unsupported(NO_EXEC_RESULT)(result);
-  if (mayReplaceSymbolMethod(b.program.objects, method)) {
+  if (reachesSymbol(b.program.objects, method)) {
     const created = byCreatedRegExp(b, instr, method, receiver, pattern, "");
     return pattern === undefined
       ? created(result)
