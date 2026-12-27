@@ -795,6 +795,7 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** An operation on the dynamic `value` that answers a string. */
   private pushStringOf(
     kind: "dyn.typeof" | "dyn.to_string" | "dyn.object_tag" | "dyn.string_carrier",
     value: IrValueId,

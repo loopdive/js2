@@ -5,7 +5,10 @@ import { onPacked } from "../packed/reading.js";
 
 type IrCall = Extract<IrInstr, { kind: "call" }>;
 
-/** Replace every call of `fn` (nested buffers included) for which `replace` answers another; `fn` itself without one. */
+/**
+ * Replace every call of `fn` (nested buffers included) for which `replace` answers another; `fn` itself without one.
+ * The blocks of `fn` are in order, as the builder makes them.
+ */
 export const replaceCalls = (fn: IrFunction, replace: (call: IrCall) => IrCall | undefined): IrFunction =>
   onPacked(fn, (packed) => {
     let changed = false;

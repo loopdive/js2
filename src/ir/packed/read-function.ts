@@ -7,8 +7,8 @@ import { PackedFunction } from "./packed-function.js";
 
 /** (#9853) `fn` as columns of numbers. */
 export function readFunction(fn: IrFunction, parts: FixedParts): PackedFunction {
-  // Most instructions have a value, so the count of values saves counting them.
-  const rows = fn.valueCount;
+  // Those inside of others make the columns grow, which is cheaper than counting them first.
+  const rows = fn.blocks.reduce((count, { instrs }) => count + instrs.length, 0);
   const room = { instructions: rows, operands: rows, buffers: 0, blocks: fn.blocks.length };
   const packed = new PackedFunction(fn, parts, room);
   for (const block of fn.blocks) readBlock(packed, block);

@@ -44,15 +44,17 @@ first build in a process: 2,077 readings of 696,000 instructions, 173,000 of whi
 
 - `FixedParts.numberOf`: the key of a part is a list of numbers, two for each field, in the `ValueNumbers` that value reuse
   has already. Its buckets grow with the entries.
-- `readFunction` takes the room from the count of values and does not walk through the function first.
-- `irVal`, `irDynamic`, `irString`, `irBoolean` and `irIntrinsicFuncRef` answer one object for each content.
+- `readFunction` takes the room from the lengths of the blocks and does not walk through the function first.
+- `irVal` (for a plain kind and for the Boolean), `irDynamic`, `irString`, `irBoolean` and `irIntrinsicFuncRef` answer
+  one object for each content. Modules with constants of their own (`from-ast.ts` and others) still write `{ kind: "string" }`.
 - Two flags of a fixed part say whether it names the dynamic value and whether it is an operation of the JS dialect.
   `mentionsDynamicDialect` and `functionNamesDynamic` read them.
 - `replaceCalls` changes the columns in place, so the function behind it keeps them.
+- The legalization makes the list of built-ins that cannot be constructed when a `new` first asks for it.
 - The builder fills the columns while it lowers: only if that measures faster (see below).
 
 Quality: no second table of lists of numbers, one way to give an instruction its operands, one object for the string and
-the Boolean type instead of copies in three modules.
+the Boolean type instead of the copies in `builder.ts`, `boolean-brand.ts` and `dynamic-value-types.ts`.
 
 ## Acceptance criteria
 
@@ -62,7 +64,7 @@ the Boolean type instead of copies in three modules.
 
 ## Result
 
-- 805 programs, with the self-checks on: 0 differ. Acorn: the same module (sha256 `efe0120408b7…`).
+- 805 programs of the merged foundation (15f11367e), with the self-checks on: 0 differ. Acorn: the same module (sha256 `efe0120408b7…`).
 - All 173,168 instructions of an Acorn build have the same number as with texts.
 - Three processes each, in turns, second build in the process, same machine (shared, so times scatter):
 
@@ -73,13 +75,17 @@ the Boolean type instead of copies in three modules.
 
   Reading: 0.86 s before, 0.60 s after. The difference of the whole build is about as large as its scatter.
 
+- The programs above take the Prepared path. With `ir: false`, where the IR sees class shapes that refer to themselves, the
+  review found an endless recursion in `containsDynamic`; it is fixed and has a test.
+- `assertNoDynamicValues` still walks through the whole function: it checks what the steps before it claim, async states
+  included, so it does not ask the columns.
+
 ### Tried and dropped: the builder writes the columns
 
 `pushInstr` gave each instruction its row at once, and `finish` handed the columns in as the reading of the function. It
-gave the right columns, but cost 204 to 265 ms for the 42,500 instructions of a build, where reading the finished functions
-costs about 60 to 120 ms less. As long as the lowering makes the objects too, writing a row early saves
-nothing, and the tables are colder between two pieces of lowering than in one loop. The other direction does not
-promise much either: the objects themselves are cheap, what costs is to find the number of a fixed part, and that stays.
+gave the right columns, but reading took 834 to 979 ms per build instead of 740 to 860 ms (three processes each). As long
+as the lowering makes the objects too, writing a row early saves nothing, and the number of a fixed part has to be found
+either way.
 
 So the builder should write columns only when it makes no objects any more. For that the legalization has to stop asking for
 them: its algorithms (about 200 modules under `src/ir/program/`) take and answer instructions as objects.

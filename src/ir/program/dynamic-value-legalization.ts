@@ -596,12 +596,13 @@ export function legalizeDynamicValues(
     slots.push({ index, name, type });
     return index;
   };
+  let nonConstructors: readonly string[] | undefined;
   const functionOperations = {
     slot,
     ...builders,
     program,
     objects: objectKinds(admitted),
-    nonConstructors: () => heldNonConstructors(program),
+    nonConstructors: () => (nonConstructors ??= heldNonConstructors(program)),
     proxies: memberAccess.proxies,
   };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
