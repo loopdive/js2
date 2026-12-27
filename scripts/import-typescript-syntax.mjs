@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // Writes `src/frontend/typescript-syntax`: the parser, scanner, node factory, syntax tests and module lookup of the
-// installed `typescript` package, without its type checker, emitter and editor services (#9863).
+// installed `typescript` package, without its type checker, emitter and editor services (#9863), and the declarations of
+// the built-ins, without their comments (#10033).
 //   node scripts/import-typescript-syntax.mjs [--check]
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -47,6 +48,7 @@ const EXPORTED_NAMES = [
   "resolveTripleslashReference",
   "skipParentheses",
   "version",
+  "versionMajorMinor",
 ];
 
 /** The classes of nodes and symbols with the methods and with `text`, as the package has them. It adds them with its editor services. */
@@ -60,6 +62,68 @@ const NODE_CLASSES = {
 };
 /** The methods of those classes that serve an editor. */
 const isForEditors = (node) => ts.isMethodDeclaration(node) && /^get.*(?:JsDoc|Documentation)/.test(node.name.text);
+
+/**
+ * The declarations of ECMAScript's built-ins, of the files that declare something: `lib.es2015.d.ts` and the like only
+ * refer to others. js2 knows a built-in, and the types of what it answers, by these.
+ */
+const ECMASCRIPT_LIBRARY = [
+  "es5",
+  "es2015.core",
+  "es2015.collection",
+  "es2015.generator",
+  "es2015.iterable",
+  "es2015.promise",
+  "es2015.proxy",
+  "es2015.reflect",
+  "es2015.symbol",
+  "es2015.symbol.wellknown",
+  "es2016.array.include",
+  "es2016.intl",
+  "es2017.object",
+  "es2017.string",
+  "es2017.intl",
+  "es2017.typedarrays",
+  "es2017.date",
+  "es2017.sharedmemory",
+  "es2018.asyncgenerator",
+  "es2018.asynciterable",
+  "es2018.intl",
+  "es2018.promise",
+  "es2018.regexp",
+  "es2019.array",
+  "es2019.intl",
+  "es2019.object",
+  "es2019.string",
+  "es2019.symbol",
+  "es2020.bigint",
+  "es2020.date",
+  "es2020.intl",
+  "es2020.number",
+  "es2020.promise",
+  "es2020.sharedmemory",
+  "es2020.string",
+  "es2020.symbol.wellknown",
+  "es2021.intl",
+  "es2021.promise",
+  "es2021.string",
+  "es2021.weakref",
+  "es2022.array",
+  "es2022.error",
+  "es2022.intl",
+  "es2022.object",
+  "es2022.regexp",
+  "es2022.string",
+  "es2023.array",
+  "es2023.collection",
+  "es2023.intl",
+  "es2024.arraybuffer",
+  "es2024.collection",
+  "es2024.string",
+  "esnext.collection",
+  "esnext.disposable",
+  "esnext.float16",
+];
 
 const COPY = join(import.meta.dirname, "../src/frontend/typescript-syntax");
 const lib = dirname(createRequire(import.meta.url).resolve("typescript"));
@@ -236,10 +300,42 @@ ${types
   .join("\n")}
 `;
 
+/** The text of a declaration file without its comments. Those that refer to another file stand first and stay. */
+function withoutComments(name) {
+  const source = readFileSync(join(lib, `lib.${name}.d.ts`), "utf8");
+  const scanner = ts.createScanner(ts.ScriptTarget.ESNext, /*skipTrivia*/ false, ts.LanguageVariant.Standard, source);
+  let kept = "";
+  let inTemplate = false; // The types in one, as in `${number}px`, have no braces.
+  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
+    if (inTemplate && kind === ts.SyntaxKind.CloseBraceToken) kind = scanner.reScanTemplateToken(false);
+    if (kind === ts.SyntaxKind.TemplateHead) inTemplate = true;
+    if (kind === ts.SyntaxKind.TemplateTail) inTemplate = false;
+    const part = scanner.getTokenText();
+    const isComment = kind === ts.SyntaxKind.SingleLineCommentTrivia || kind === ts.SyntaxKind.MultiLineCommentTrivia;
+    if (!isComment || part.startsWith("/// <reference lib=")) kept += part;
+  }
+  return kept.replace(/\s*\n\s*/g, "\n").trim();
+}
+const quoted = (content) => `\`${content.replace(/[\\`]|\$(?=\{)/g, "\\$&")}\``;
+const library = `${header}
+export const ECMASCRIPT = ${quoted(ECMASCRIPT_LIBRARY.map(withoutComments).join("\n"))};
+export const DOM = ${quoted(withoutComments("dom"))};
+export const DECORATORS = ${quoted(withoutComments("decorators"))};
+export const LEGACY_DECORATORS = ${quoted(withoutComments("decorators.legacy"))};
+`;
+const libraryDeclarations = `${header}
+export const ECMASCRIPT: string;
+export const DOM: string;
+export const DECORATORS: string;
+export const LEGACY_DECORATORS: string;
+`;
+
 const check = process.argv.includes("--check");
 for (const [name, content] of [
   ["syntax.js", syntax],
   ["syntax.d.ts", declarations],
+  ["library.js", library],
+  ["library.d.ts", libraryDeclarations],
 ]) {
   const path = join(COPY, name);
   if (!check) writeFileSync(path, content);

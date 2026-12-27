@@ -21,6 +21,7 @@ import {
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
+import { loadTypescriptPackage } from "../frontend/typescript-package.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports, isIdentifierName, type ExportTypes } from "../value-bridge-exports.js";
 import { missingLanguages } from "../compiler/intl-library.js";
@@ -400,6 +401,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (nodeLacks.length) return failResult(lackRows(nodeLacks));
   const duplicate = duplicateSource(program.files);
   if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
+  if (options.checkTypes) await loadTypescriptPackage();
   const ast = analyzeMultiSource(
     program.files,
     program.entry,

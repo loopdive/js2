@@ -112,9 +112,8 @@ bun build --compile --target=node --outfile js2wasm dist/js2wasm-standalone.mjs
 
 `build:standalone-cli` creates a relocatable `dist/js2wasm-standalone.mjs`
 bundle for native-executable workflows. Unlike the normal npm library build, it
-bundles the core compiler dependencies and embeds TypeScript's `lib.*.d.ts`
-declarations, so the generated file does not need to remain next to
-`node_modules/typescript/lib` after it is moved or compiled. The `--ts7`
+bundles the `typescript` package, which `--check-types` uses, so the generated file
+works without `node_modules` after it is moved or compiled. The `--ts7`
 preview backend and Binaryen optimizer remain development/optimization opt-ins
 and are not bundled into this standalone artifact. If you use `-O` with the
 standalone CLI, install `binaryen` next to the runner or put `wasm-opt` on PATH;

@@ -6,7 +6,7 @@
 //
 //   node scripts/build-js2-executable.mjs [output file, default dist/js2]
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -18,13 +18,6 @@ const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 25 || (major === 25 && minor < 5)) {
   throw new Error(`Node 25.5 or newer is needed for --build-sea, this is ${process.version}`);
 }
-
-const libraryFolder = join(ROOT, "node_modules", "typescript", "lib");
-const typescriptLibrary = Object.fromEntries(
-  readdirSync(libraryFolder)
-    .filter((name) => /^lib\.es.*\.d\.ts$/.test(name))
-    .map((name) => [name, readFileSync(join(libraryFolder, name), "utf8")]),
-);
 
 const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const work = mkdtempSync(join(tmpdir(), "js2-executable-"));
@@ -38,10 +31,9 @@ try {
     platform: "node",
     format: "cjs",
     target: `node${major}`,
-    external: ["binaryen", "typescript7", "typescript7/*"],
+    external: ["binaryen", "typescript", "typescript7", "typescript7/*"],
     define: {
       JS2_VERSION: JSON.stringify(process.env.JS2_BUILD_VERSION ?? version),
-      TYPESCRIPT_LIBRARY: JSON.stringify(typescriptLibrary),
       "import.meta.url": "__fileUrl",
     },
     banner: { js: 'const __fileUrl = require("node:url").pathToFileURL(__filename).href;' },

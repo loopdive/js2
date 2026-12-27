@@ -90,6 +90,7 @@
         "src/frontend/builtins/prepare-string-output.ts",
         "src/frontend/typescript.ts",
         "src/frontend/typescript-names.ts",
+        "src/frontend/typescript-package.ts",
         "src/frontend/typescript-syntax",
         "src/frontend/function-export-signature.ts"
       ],

@@ -35035,6 +35035,7 @@ export {
   updateSourceFile,
   validateLocaleAndSetLanguage,
   version,
+  versionMajorMinor,
   visitNodes,
   walkUpBindingElementsAndPatterns,
 };

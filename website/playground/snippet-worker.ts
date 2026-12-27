@@ -2,7 +2,6 @@
 /** (#10042) Compiles and runs the code snippets of the website, away from the page, which can end an endless loop. */
 import { compile } from "../../src/index.js";
 import { instantiateStandalone, mainAnswer, type StandaloneInstance } from "./standalone-embedder.js";
-import "./ts-lib-files.js";
 
 export type SnippetMessage =
   | { readonly kind: "compiling" | "running" }

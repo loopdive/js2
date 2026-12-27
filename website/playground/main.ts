@@ -11,7 +11,6 @@ import {
 } from "monaco-editor/esm/vs/language/typescript/monaco.contribution.js";
 import tsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
 import * as ts from "typescript";
-import "./ts-lib-files.js";
 import { isPythonFile } from "../../src/compiler/python-files.js";
 import type { CompileResult } from "../../src/index.js";
 import { optimizeBinaryAsync } from "../../src/optimize.js";

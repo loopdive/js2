@@ -925,7 +925,6 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 
 export { entryHasRelativeImports } from "./compiler.js";
 export { getBarePackageName, keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
-export { preloadLibFiles } from "./checker/index.js";
 export { getEntryExportNames, treeshake } from "./treeshake.js";
 export { generateWit } from "./wit-generator.js";
 export type { WitGeneratorOptions } from "./wit-generator.js";

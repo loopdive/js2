@@ -4,7 +4,8 @@
  * a wake-up call and the page.
  * Read from the checked program before anything is compiled: the errors name what the program asks for and where.
  */
-import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
+import type { MultiTypedAST } from "../checker/index.js";
+import { isDomDeclaration } from "../checker/library-text.js";
 import {
   GLOBAL_VALUE_NAMES,
   HOST_ONLY_GLOBAL_NAMES,

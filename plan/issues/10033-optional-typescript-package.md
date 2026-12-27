@@ -1,0 +1,53 @@
+---
+id: 10033
+title: "js2 works without the package `typescript`, which only --check-types needs"
+status: done
+completed: 2026-12-27
+created: 2026-12-27
+updated: 2026-12-27
+priority: high
+feasibility: medium
+reasoning_effort: medium
+task_type: refactor
+area: frontend, packaging
+goal: ir-full-coverage
+sprint: current
+related: [9862, 9863, 9870, 9988, 10009]
+---
+
+# #10033 — An optional `typescript` package
+
+## Problem
+
+Since #10009 no compile asks TypeScript's checker, unless the caller wants type errors. The package (23 MB on the disk) was
+still a dependency and was loaded at every start, for three reasons:
+
+- `type-checker.ts` imported it statically.
+- The declarations of the built-ins (`lib.*.d.ts`) were read from its folder. Four places brought them along where that
+  folder is missing: the playground (two loaders), the bundled command line and the `js2` executable.
+- `sloppyScriptCertainlyParses`, a proof about the texts of `eval` and `Function`, made a program of the text to ask for
+  the checker's errors.
+
+## Implementation Plan
+
+- `scripts/import-typescript-syntax.mjs` also writes `library.js`: the declarations that js2 uses, without comments.
+  `src/checker/library-text.ts` is the one place that hands them out. The four loaders and `preloadLibFiles` go.
+- `src/frontend/typescript-package.ts` loads the package at the first use, checks its version and says what to install.
+  `compile` awaits it with `checkTypes`, so that a page's bundler can load it on demand too.
+- The proof about texts keeps js2's own checks; who runs a text asks `isValidScript` as well, as before.
+- `package.json`: an optional peer dependency instead of a dependency.
+- Quality: `src/checker/index.ts` loses the library's names and files (300 lines); no second list of the library's files.
+
+## Result
+
+- A test compiles TypeScript and JavaScript while an import of the package throws, and checks both error texts.
+- `library.js` has the same tokens as the files of the package (150,890 compared) in 0.78 MB instead of 2.4 MB.
+- The proof about texts was compared with Node on 23,424 test262 files. Together with js2's early errors it accepts no text
+  that Node 22 refuses, except those with `using`, which Node 22 does not know. TypeScript's checker had refused some valid
+  texts, such as a comparison of a Boolean object with `true`.
+
+Different from before:
+
+- `--check-types` and `packageReach` need `typescript` 5.9 installed beside js2, and say so.
+- `preloadLibFiles` is gone from the API: a page needs no declaration files any more.
+- `/// <reference lib="…" />` in a source adds nothing: what js2 supports is always declared.
