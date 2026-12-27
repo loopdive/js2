@@ -9,12 +9,14 @@ import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
+import { describeCalls } from "../passes/describe-calls.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeInstances } from "../passes/scalar-instances.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
+import { hasProgramAccessors } from "../program/program-accessors.js";
 import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
@@ -160,7 +162,13 @@ export function optimizePreparedIrProgramIr(
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
   for (const record of [...mono.cloneUnitProvenance.values(), ...guessed.derivedUnits]) derived.add(record);
-  const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
+  const described = standalone
+    ? describeCalls(guessed.functions, {
+        hasAllClosures: !input.wholeRuntime,
+        hasAccessors: input.wholeRuntime || hasProgramAccessors(guessed.functions),
+      })
+    : guessed.functions;
+  const tagged = withCheckedUnions({ ...inlined, functions: described });
   const planned =
     standalone && truthTells ? specializePreparedKindTests(tagged.functions, unboxBoolean) : tagged.functions;
   const folded = planned.map((fn) =>

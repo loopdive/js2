@@ -182,7 +182,7 @@ class FunctionZeros {
 
 export class ProgramZeros {
   private readonly told = new Set<PlaceKey>();
-  private readonly functions = new Map<IrFunction, FunctionZeros>();
+  private readonly functions = new WeakMap<IrFunction, FunctionZeros>();
 
   /** `known` are those of the `functions` of a program that run by its own calls only. The host reads the places `ofHost`. */
   constructor(
