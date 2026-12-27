@@ -87,6 +87,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly backend?: "wasmgc" | "linear";
   /** (#8054) A Prepared compile of a package graph resolved on disk: the import edges `keyedProjectGraph` found. */
   readonly projectResolutions?: ProjectModuleResolutions;
+  /** Candidate argument lists for dynamic Function calls in imported modules. */
+  readonly observedFunctionTexts?: readonly (readonly string[])[];
   /** (#8373) The realm libraries a single-source program that names one of their keys gets. */
   readonly realmLibraries?: readonly RealmLibrarySupply[];
   /** (#9482) For a build whose size does not count: a program goes on one of them where it holds what the program needs. */
@@ -779,6 +781,7 @@ function planWithTexts(
           analyzedFiles[entryKey]!,
           isolatedEval,
           sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
+          options.observedFunctionTexts,
         ).filter(({ kind }) => kind === "function" || options.inferModuleStrictArguments !== true);
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
