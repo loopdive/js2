@@ -1,6 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Arithmetic on numbers and texts: done now where both are known, otherwise by the residual program. */
-import type { ArithmeticOperator, ComparisonOperator, Expression, Node } from "../syntax.js";
+import { refuse } from "../diagnostics.js";
+import {
+  isBitOperator,
+  type ArithmeticOperator,
+  type ComparisonOperator,
+  type Expression,
+  type Node,
+} from "../syntax.js";
 import { calculatedNow, type NumberConstant } from "./arithmetic.js";
 import type { Residual } from "./residual.js";
 import {
@@ -49,6 +56,8 @@ export function calculated(
   if (left.kind === "str" && (right.kind === "int" || right.kind === "bool") && operator === "*")
     return str(left.value.repeat(Math.max(0, Number(right.value))));
   if (!areTexts && !(isNumber(left) && isNumber(right))) return undefined;
+  if (isBitOperator(operator) && (typeName(left) === "float" || typeName(right) === "float"))
+    return refuse(`'${operator}' of a float is not supported`, at);
   const [one, two] = [left as Scalar, right as Scalar];
   const known = neutral(operator, one, two);
   if (known) return known;

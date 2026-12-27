@@ -31,7 +31,7 @@ import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
-import { mayBeString, stringLane } from "./string-lane.js";
+import { mayBePrimitive, stringLane } from "./string-lane.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import { arrayTypes } from "./source-number-vectors.js";
@@ -47,7 +47,7 @@ import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction, IrFuncRef } from "../core/nodes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import { destructuredValue, isDecoratorCode, passedOn } from "./value-destinations.js";
-import { namesUsedOften } from "../objects/names-used-often.js";
+import { sharedNamesOf } from "../objects/shared-names.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import { F64 } from "../program/dynamic-value-types.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
@@ -61,6 +61,7 @@ import {
   legalizeDynamicValues,
   refuseUnadmittedThrows,
 } from "../program/dynamic-value-legalization.js";
+import { sourceBuiltinCalls } from "../program/dynamic-builtin-call.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
 import { copyInBlocks } from "../program/block-copy-loops.js";
@@ -71,6 +72,7 @@ import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
 import { heldRealmObject } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
+import { writesImmutableBinding } from "../bindings/const-binding-writes.js";
 import {
   refuseReplacedGlobal,
   unboundProgramGlobal,
@@ -106,7 +108,11 @@ import { remembered } from "./remembered-answers.js";
 import { memberOwnersOf } from "./source-member-owners.js";
 import { hasNoAnnotation, syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
-import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
+import {
+  isInWithBody,
+  isTopLevelStatementDeclaration,
+  type RepeatedGlobals,
+} from "../../shared/var-declaration-lists.js";
 import {
   isPlainAssignmentTarget,
   skipOuterExpressions,
@@ -125,6 +131,7 @@ import {
   programParts,
 } from "../realm-library/program-parts.js";
 import { globalKeyPlans, leavesRealmGlobals } from "../realm/declared-global-keys.js";
+import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { detachedGlobalFunctions } from "../realm/global-function-values.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
 import { makesRealms } from "../realm/realm-entry.js";
@@ -140,7 +147,7 @@ import {
 } from "../functions/function-declaration-values.js";
 import { primitiveSignature } from "../../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
-import { templateSites } from "../arrays/template-homes.js";
+import { homeSites, type HomeSite } from "../modules/site-homes.js";
 import { scriptBlockFunctions } from "../functions/annexb-block-function-values.js";
 import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js";
 import type { CodeStrictness } from "../from-ast.js";
@@ -481,8 +488,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly declarationValues: readonly ValueDeclaration[];
   /** (#7372 2a) The script's Annex B block functions (`annexb-block-function-values.ts`). */
   readonly blockFunctions: readonly AnnexBBlockFunction[];
-  /** (#8955) The program's tagged templates, each with a home (`template-homes.ts`). */
-  readonly templateSites: readonly ts.TaggedTemplateExpression[];
+  /** The program's tagged templates and classes with a home (`site-homes.ts`). */
+  readonly homeSites: readonly HomeSite[];
   /** The dynamic (or host Promise) contract of a parameter of `declaration`, if any. */
   readonly parameter: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => IrType | undefined;
   /** The dynamic result contract of `declaration`, or natively its Boolean carrier, if any. */
@@ -971,7 +978,7 @@ export function programDynamicContracts(
   const sharedFunctionOwner =
     sharedFunctionInitializer ??
     (builtinCaller || needsSharedFunctions(imports, facts) ? sharedFunctionFallback : undefined);
-  const sharedNames = sharedFunctionOwner && namesUsedOften(sourceFiles);
+  const sharedNames = sharedFunctionOwner && sharedNamesOf(sourceFiles);
   const scripts = ownStartup.filter((source) => sourceGoal(source) !== "module");
   const unbacked = propertyVars ? [] : libraryGlobals(sourceFiles);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(scripts, own, repeatedGlobals, unbacked, globalNames);
@@ -993,6 +1000,7 @@ export function programDynamicContracts(
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
+  const sourceBuiltins = sourceBuiltinCalls(legalizationProgram);
   const arrayType = arrayTypes(provenance.numberVectors);
   return {
     ...provenance,
@@ -1001,14 +1009,17 @@ export function programDynamicContracts(
     evalGlobalNames,
     bindingHomes: { ...provenance.bindingHomes, repeatedGlobals },
     scriptVarProperties: propertyVars,
-    globalKeyPlan: globalKeyPlans(nativeDynamicLane(policy) ? startupSources : [], sourceGoal, propertyVars, {
-      ...globalNames,
-      ...detachedGlobalFunctions(checker, sourceFiles, literalCallees),
-    }),
+    globalKeyPlan: globalKeyPlans(
+      nativeDynamicLane(policy) ? startupSources : [],
+      sourceGoal,
+      propertyVars,
+      { ...globalNames, ...detachedGlobalFunctions(checker, sourceFiles, literalCallees) },
+      [...GLOBAL_FUNCTION_IDS.keys()].some(globals.replacesFunction),
+    ),
     ...globalVarTests(repeatedGlobals, propertyVars),
     declarationValues,
     blockFunctions,
-    templateSites: functionObjects ? templateSites(own, identity.moduleInitUnitIdBySourceFile) : [],
+    homeSites: functionObjects ? homeSites(checker, own, identity.moduleInitUnitIdBySourceFile) : [],
     codeStrictness,
     ambientThisMayBeGlobal: facts.absent.ambientThisMayBeGlobal,
     parameter: (declaration, place) => arrayType(place) ?? sourceDynamicParameter(checker, policy, declaration, place),
@@ -1073,6 +1084,7 @@ export function programDynamicContracts(
         // (`legalizeDerived`): only this legalization may call it, or (#9600) a shared named access, which needs it.
         {
           ...legalizationProgram(),
+          sourceBuiltins,
           sharedNames,
           ownDataGroups: nativeDynamicLane(policy),
           ...(readBase ? { propertyReadBase: readBase } : {}),
@@ -1115,7 +1127,8 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     heldRealmObject: (name) => heldRealmObject(objects.realmFamilies, name),
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
     dynamicForInPlan: forInPlanOf(
-      (node) => mayBeString(checker.getTypeAtLocation(node)),
+      // The checker types no expression inside a with statement.
+      (node) => isInWithBody(node, true) || mayBePrimitive(checker.getTypeAtLocation(node)),
       objects.realmFamilies.has("proxy"),
     ),
   }) satisfies ProgramDynamicContracts["resolver"];
@@ -1200,6 +1213,8 @@ function refuseImplicitDynamicFlows(
     ts.isElementAccessExpression(parent.left) &&
     isPlainAssignmentTarget(parent.left) &&
     numberVectors.buffers.memoryOf(parent.left.expression) !== undefined;
+  const storesNothing = (e: ts.Node): boolean =>
+    ts.isBinaryExpression(e) && ts.isIdentifier(e.left) && writesImmutableBinding(e.left);
   const visit = (node: ts.Node): void => {
     if (runsNever(node)) return;
     const { parent } = node;
@@ -1211,6 +1226,7 @@ function refuseImplicitDynamicFlows(
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
+      storesNothing(parent) ||
       isStoredIntoBuffer(e) ||
       isPassedAsProven(e, oracle) ||
       isReturnedAsProven(e) ||

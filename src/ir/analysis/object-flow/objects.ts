@@ -7,7 +7,18 @@ import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
 import { bothFields, type Fields, type Start } from "./constructor-fields.js";
 import { Fact, Growth } from "./facts.js";
-import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED, wider } from "./known.js";
+import {
+  isNothing,
+  join,
+  type Known,
+  NONE,
+  objectsOf,
+  type Open,
+  openPart,
+  type Type,
+  UNDEFINED,
+  wider,
+} from "./known.js";
 
 import { type Certainty, PropertyValues } from "./property-values.js";
 
@@ -127,6 +138,11 @@ export interface Shape {
   readonly unspelled?: () => Known | undefined;
   /** An array, or another object that the language iterates by itself. */
   readonly isIterable?: boolean;
+  /**
+   * (#9765) All that a typed array can hold: what is stored in it is converted to this. An instance of a class of the
+   * file has none, because the parent of the class can be another one from time to time.
+   */
+  readonly element?: Known;
   readonly isBuiltIn?: boolean;
 }
 
@@ -191,6 +207,7 @@ export class AbstractObject {
     this.#others = new Cell(growth);
     this.prototypes = new Cell(growth);
     this.#iterated = new Cell(growth);
+    if (shape.element) this.elements.add(shape.element);
   }
 
   get name(): string {
@@ -216,11 +233,32 @@ export class AbstractObject {
 
   /** What iterating it gives besides its elements. */
   get iterated(): Known {
+    if (this.shape.element) return NONE;
     this.#state.read();
     return this.#anyHandedOut ? join(this.#iterated, this.#anyHandedOut.iterated) : this.#iterated;
   }
 
+  inheritsFrom(path: string): boolean {
+    return [...this.chain()].some(({ origin }) => origin.at === path);
+  }
+
+  /** (#9765) A typed array, or an object that inherits from what they do, as an instance of a class of the file. */
+  get isTypedArray(): boolean {
+    return this.shape.element !== undefined || this.inheritsFrom("%TypedArray%.prototype");
+  }
+
+  /** What a method puts into an array, a Map or a Set. */
+  insert(value: Known): void {
+    if (!this.shape.element) this.elements.add(value);
+  }
+
+  /** The key is that of an element of a typed array and nothing else, whatever the prototypes have. */
+  #isOfElement(key: Key): boolean {
+    return this.shape.element !== undefined && isIndex(key) && key !== ANY;
+  }
+
   store(key: Key, value: Known, run: Run): void {
+    if (this.#isOfElement(key)) return;
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (typeof key === "string") this.#properties.add(key, value);
@@ -253,7 +291,7 @@ export class AbstractObject {
   }
 
   define(accessor: Accessor, key: Key, fn: Known): void {
-    if (fn.types.size === 0 && !fn.open) return;
+    if (isNothing(fn)) return;
     this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "").add(fn);
   }
 
@@ -374,7 +412,7 @@ export class AbstractObject {
   offers(name: string): boolean {
     const isStored = this.#properties.get(name) !== undefined || this.isFixed(name);
     const unspelled = isIndexName(name) ? [this.#others, this.elements] : [this.#others];
-    const others = unspelled.some(({ types, open }) => types.size > 0 || open !== undefined);
+    const others = !unspelled.every(isNothing);
     return isStored || others || this.shape.inherent?.(name) !== undefined;
   }
 
@@ -427,6 +465,10 @@ export class AbstractObject {
   read(key: Key, run: Run, found: Cell, absent = UNDEFINED, seen = new Set<AbstractObject>()): void {
     if (seen.has(this)) return;
     seen.add(this);
+    if (this.#isOfElement(key)) {
+      found.add(join(this.elements, absent));
+      return;
+    }
     this.#state.read();
     for (const cell of this.#held(key)) found.add(cell);
     const [getters, setters] = [this.#found(this.#accessors.get, key), this.#found(this.#accessors.set, key)];
@@ -452,9 +494,7 @@ export class AbstractObject {
 
   /** `object.__proto__ = …` gives it another prototype. */
   get hasSetPrototype(): boolean {
-    return (
-      this.prototypes.open !== undefined || [...this.chain()].some(({ origin: { at } }) => at === "Object.prototype")
-    );
+    return this.prototypes.open !== undefined || this.inheritsFrom("Object.prototype");
   }
 
   /** What a read of `name` can find that the file stored, and not the language. */
@@ -484,7 +524,7 @@ export class AbstractObject {
   /** The getter and the setter, or the one of them, that are all the object ever has under `name`. */
   onlyAccessors(name: string): OnlyAccessors | undefined {
     const stored = join(this.#properties.get(name) ?? NONE, this.#others);
-    if (stored.types.size > 0 || stored.open !== undefined) return undefined;
+    if (!isNothing(stored)) return undefined;
     const found: { [accessor in Accessor]?: AbstractObject } = {};
     for (const accessor of ["get", "set"] as const) {
       const { types, open } = join(...this.#found(this.#accessors[accessor], name));
@@ -531,13 +571,35 @@ export class AbstractObject {
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */
   names(): string[] | undefined {
+    return isNothing(this.elements) ? this.#namesBesideElements() : undefined;
+  }
+
+  #namesBesideElements(): string[] | undefined {
     this.#state.read();
-    const isSpelled = [this.#others, this.elements].every(({ types, open }) => types.size === 0 && !open);
     const names = [...this.#properties.names(), ...this.#accessors.get.keys()];
     const others = this.#anyHandedOut ? this.#anyHandedOut.names() : [];
-    return isSpelled && others && !names.includes("")
+    return isNothing(this.#others) && others && !names.includes("")
       ? [...names, ...others].filter((name) => name === SYMBOL || !name.startsWith("@@"))
       : undefined;
+  }
+
+  /**
+   * What names its own properties but those under symbols, where the file spells all but the indexes. The language gives
+   * some objects more.
+   */
+  spelledKeys(): ReadonlySet<Key> | undefined {
+    const names = this.#namesBesideElements();
+    // What only has a setter is not among the names.
+    const setters = [...this.#accessors.set.keys()];
+    if (!names || setters.includes("")) return undefined;
+    const keys = new Set<Key>([...names, ...setters].filter((name) => name !== SYMBOL));
+    return isNothing(this.elements) ? keys : keys.add(INDEX);
+  }
+
+  /** The same for all names it has, also those that `for … in` leaves out: undefined where the language gives it some. */
+  ownKeys(): ReadonlySet<Key> | undefined {
+    const isPlain = !this.shape.inherent && !this.isBuiltIn && !this.isIterable && isNothing(this.elements);
+    return isPlain ? this.spelledKeys() : undefined;
   }
 
   #held(key: Key): readonly Cell[] {

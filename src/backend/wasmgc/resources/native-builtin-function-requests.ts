@@ -118,6 +118,8 @@ export interface NativeBuiltinFunctionRequirements {
   readonly nonExtensibleObjects?: true;
   /** (#8150) The program takes for-in key snapshots, which walk a partially materialized prototype too. */
   readonly forInKeys?: true;
+  /** (#8162) The program can make a module namespace object. */
+  readonly moduleBindings?: true;
   /** (#9190) The program asks which objects the realm made. */
   readonly brandsBuiltIns?: true;
   /** (#9262) The program freezes the built-ins when it starts. */
@@ -221,6 +223,7 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     "listsStringKeys",
     "nonExtensibleObjects",
     "forInKeys",
+    "moduleBindings",
     "brandsBuiltIns",
     "freezesBuiltIns",
   ] as const;
@@ -558,7 +561,7 @@ function holdsCompleteRow({ identityOnly, properties }: HeldOwnKeys, row: Native
  * The held catalog rows a complete own-key query must refuse because the realm did not seed all of their keys: the
  * string keys for a full own-name query, or with `allKeys` (the Object integrity walk) every key, Symbols
  * included, of every row and of the realm root (Object.prototype, its held keys the root's properties and the
- * Object.prototype methods). That walk also reads or sets the attributes of every key, which an identity-only row's
+ * Object.prototype methods). The integrity walk also reads or sets the attributes of every key, which an identity-only row's
  * catalog does not list completely and a fixed row's must keep: it refuses those rows whole. (#8547) A row that stores its
  * complete list is refused by neither: its fixed mark aborts a define.
  */
@@ -575,11 +578,7 @@ function partialOwnKeyRows(
         .map(({ initialName }) => ({ key: initialName })),
     ],
   };
-  const rows: readonly HeldOwnKeys[] = [
-    ...requests.intrinsics,
-    ...(requests.objects ?? []),
-    ...(allKeys ? [root] : []),
-  ];
+  const rows: readonly HeldOwnKeys[] = [...requests.intrinsics, ...(requests.objects ?? []), root];
   return rows.flatMap((held) => {
     const row = NATIVE_REALM_CATALOG.intrinsics.find(
       ({ id, callable }) =>

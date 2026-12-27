@@ -15,6 +15,7 @@ import {
   rewriteByPath,
   type KnownKinds,
   type PreparedPath,
+  type PreparedValues,
 } from "./prepared-value-flow.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
@@ -68,7 +69,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 
-export { knownKinds, valueDefinitions, type KnownKinds } from "./prepared-value-flow.js";
+export { knownKinds, type KnownKinds } from "./prepared-value-flow.js";
 export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
 /** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
 export const anyOf = (b: Pick<ChainBuilders, "fresh">, tests: readonly Arm[]): Arm =>
@@ -119,6 +120,7 @@ export function byCode<K>(
 export function specializePreparedKindTests(
   functions: readonly IrFunction[],
   unboxBoolean: boolean,
+  finish?: (values: PreparedValues, folded: IrFunction) => IrFunction,
 ): readonly IrFunction[] {
   return mapPreparedValues(functions, (values) => {
     const { types, boundsOf } = values;
@@ -175,7 +177,8 @@ export function specializePreparedKindTests(
             },
           ];
     };
-    return rewriteByPath(values, replacementOf, () => next);
+    const folded = rewriteByPath(values, replacementOf, () => next);
+    return finish ? finish(values, folded) : folded;
   });
 }
 
@@ -587,7 +590,7 @@ export function conversionBuilders(
     const sourceText: Arm = (r) => {
       if (variant.receiver === "proxy") return functionToString(statics(), { instr, receiver: value }, r);
       if (hint === "number") return boxedNaN(instr, r);
-      return functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
+      return functionSourceText({ ...builders, program }, instr, value, unknownText)(r);
     };
     const b = {
       carrier: CARRIER,

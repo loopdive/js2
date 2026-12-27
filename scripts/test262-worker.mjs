@@ -162,12 +162,12 @@ const REALM_LIBRARIES = takesCompiledLibraries(process.env.TEST262_REALM_LIBRARY
   ? compiledSupplies(await wholeRealmLibraries(compilerBundle), compilerBundle.decodeLibrary)
   : [];
 
-/** (#9668) The program of job `id` for linear memory, which the job behind it runs. */
+/** (#9668) The program of job `id` for linear memory, which the job behind it runs, and (#9904) the one behind that. */
 let compiledBeside;
 /** Undefined where that job has to compile its program itself. */
-function takeCompiledBeside({ compiledWith }) {
+function takeCompiledBeside({ compiledWith, keepsProgram }) {
   const beside = compiledBeside;
-  compiledBeside = undefined;
+  if (!keepsProgram) compiledBeside = undefined;
   return compiledWith !== undefined && beside?.id === compiledWith ? beside.result : undefined;
 }
 
@@ -1158,12 +1158,12 @@ process.on("message", async (msg) => {
       preparedRequest && {
         ...preparedRequest,
         ...preparedJobOptions(msg, fixtureGraph),
-        // What the prewarm compiles is for WasmGC. Elsewhere the compiler takes its own text of them.
-        realmLibraries: target === "linear" ? [] : REALM_LIBRARIES,
+        realmLibraries: REALM_LIBRARIES,
         besideLinear: msg.besideLinear === true,
       },
     );
     if (msg.besideLinear === true) compiledBeside = { id, result: compilerBundle.linearResult(result) };
+    if (msg.keepsProgram === true) compiledBeside = { id: msg.compiledWith, result };
     preparedResult = result;
     preparedCompilationSucceeded = !compileResultHasErrors(result);
     if (linkedHarness?.fellBack) noteLinkedFallback(linkedHarness.fallbackReason);
@@ -1515,7 +1515,7 @@ process.on("message", async (msg) => {
           id,
           process.pid,
         );
-        instance = preparedExecution.instance;
+        instance = msg.asNative ? { exports: compilerBundle.runObserved(result.binary) } : preparedExecution.instance;
       } else
         instance = await instantiateTest262Module(result.binary, importObj, {
           target,
@@ -1544,7 +1544,8 @@ process.on("message", async (msg) => {
       // Real Wasm compile/link failures stay as compile_error. A throw from
       // the module's start function — which surfaces as WebAssembly.Exception
       // or a plain Error — is a runtime throw, not a compile failure.
-      if (err instanceof WebAssembly.CompileError || err instanceof WebAssembly.LinkError) {
+      const isUnbuilt = err?.name === "NativeBuildError" || err?.name === "NativeUnsupportedError";
+      if (isUnbuilt || err instanceof WebAssembly.CompileError || err instanceof WebAssembly.LinkError) {
         sendOwnedResult({
           id,
           status: "compile_error",

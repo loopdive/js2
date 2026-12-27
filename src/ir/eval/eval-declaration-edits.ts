@@ -45,6 +45,8 @@ export function declarationEdits(
   const storePast = (name: string, value: string): string | undefined => {
     const place = places.get(name);
     if (typeof place === "object") return optionalStore(place, value);
+    if (place === "past-with") return `${storePastWith(name)}(${value});`;
+    if (place === "lexical") return "";
     return place === "hidden" ? `${receiver}.${name} = ${value};` : undefined;
   };
   const visit = (node: ts.Node): boolean => {
@@ -120,14 +122,18 @@ const create = (name: string, global: string, held?: HeldBuiltin): string =>
 const createVar = (name: string, global: string, held?: HeldBuiltin): string =>
   inStrictCode(`if (!${has("hasOwnProperty", global, name)}) ${create(name, global, held)}`);
 
-/** CreateGlobalFunctionBinding (§9.1.1.4.18) without the function's value. */
+/**
+ * CreateGlobalFunctionBinding (§9.1.1.4.18) without the function's value. A property that `delete` cannot remove takes
+ * the function where it is an enumerable one with a value.
+ */
 const createFunction = (name: string, global: string, held?: HeldBuiltin): string =>
-  inStrictCode(
-    (held
-      ? ""
-      : `try { delete ${global}.${name}; } catch (error) { if (!${has("propertyIsEnumerable", global, name)}) throw error; } `) +
-      create(name, global, held),
-  );
+  inStrictCode((held ? "" : removeOwn(name, global)) + create(name, global, held));
+
+function removeOwn(name: string, global: string): string {
+  const isAccessor = ["__lookupGetter__", "__lookupSetter__"].map((asked) => has(asked, global, name)).join(" || ");
+  const isRefused = `!${has("propertyIsEnumerable", global, name)} || ${isAccessor}`;
+  return `try { delete ${global}.${name}; } catch (error) { if (${isRefused}) throw error; } `;
+}
 
 /** The TypeError where CanDeclareGlobalVar (§9.1.1.4.15) or CanDeclareGlobalFunction (§9.1.1.4.16) is false. */
 function checkDeclarable(name: string, global: string, isFunction: boolean, held: HeldBuiltin): string {
@@ -139,6 +145,12 @@ function checkDeclarable(name: string, global: string, isFunction: boolean, held
 /** The descriptor object of the global's own property `name`. */
 export const ownDescriptor = (name: string, global: string, held: HeldBuiltin): string =>
   `${held("Object.getOwnPropertyDescriptor")}(${global}, "${name}")`;
+
+const storePastWith = (name: string): string => `${WRITTEN_NAME_PREFIX}store_${name}`;
+
+/** The function of the caller's body that stores into its `name`, which no `with` in the body hides from it. */
+export const storeOfBody = (name: string): string =>
+  `function ${storePastWith(name)}(${WRITTEN_VALUE}) { ${name} = ${WRITTEN_VALUE}; }`;
 
 const setterOf = (name: string): string => `${WRITTEN_NAME_PREFIX}set_${name}`;
 

@@ -17,6 +17,7 @@ import {
   From,
   isNullish,
   isPrimitive,
+  isNothing,
   join,
   keep,
   type Known,
@@ -40,6 +41,7 @@ import {
   argumentsFrom,
   Cell,
   INDEX,
+  isIndex,
   isIndexName,
   type Key,
   type Run,
@@ -72,6 +74,13 @@ interface Iteration {
 
 /** Calls of it run a function that the file does not create. */
 const isElsewhere = (callee: Known): boolean => callee.open !== undefined || callee.types.has("Function");
+
+/**
+ * Whether the file has given `list`, or what it inherits from, an iterator of its own; `found` is what it iterates with.
+ * A value that the file stores on the prototype of a built-in is not listed next to the open part.
+ */
+const hasOwnIterator = (list: AbstractObject, found: Known): boolean =>
+  ownObjects(found).length > 0 || ownObjects(list.added(SYMBOL)).length > 0;
 
 export class ProgramFlow implements Machine {
   readonly growth = new Growth();
@@ -248,7 +257,7 @@ export class ProgramFlow implements Machine {
     this.#put(into, key, value, (self) => (setter) => this.call(setter, self, { listed: [value] }, this.source));
   }
 
-  /** The same for a property that code creates, which runs no setter. */
+  /** The same for a property that code or the language creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void {
     this.#put(into, key, value, () => () => NONE);
   }
@@ -266,6 +275,7 @@ export class ProgramFlow implements Machine {
         key === "__proto__" ||
         (key === ANY && this.audit?.canLeadAway(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
+      if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn(self));
       if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
       if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
@@ -278,9 +288,9 @@ export class ProgramFlow implements Machine {
   }
 
   /** A built-in gets the objects, and may use all that they hold. */
-  convert(values: Known, reason: string, at: ts.Node): void {
+  convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void {
     this.list(values, reason, at);
-    this.conversions.add(values);
+    this.conversions.add(values, builtIn);
   }
 
   remove(from: Known, key: Key): void {
@@ -306,7 +316,7 @@ export class ProgramFlow implements Machine {
         if (type.isIterable) values.push(awaited(this.elements(iterable, at)));
         const method = this.read(iterable, SYMBOL, at);
         const known = objectsOf(method);
-        const isOwn = ownObjects(method).length > 0;
+        const isOwn = hasOwnIterator(type, method);
         if (type.isIterable && !isOwn && !delegate) continue;
         // Next to the method that iterates a built-in, the open part stands for other symbols.
         const isBuiltIn = known.length > 0 && !isOwn;
@@ -324,6 +334,19 @@ export class ProgramFlow implements Machine {
       }
     }
     return join(...values);
+  }
+
+  /** Whether what `iterate` gives for these lists are their elements in turn, as no code of the file iterates them. */
+  givesElements(lists: Known, at: ts.Node): boolean {
+    return objectsOf(lists).every((list) => {
+      const method = this.read(only(list), SYMBOL, at);
+      if (!list.isIterable || hasOwnIterator(list, method)) return false;
+      const iterators = objectsOf(this.call(only(...objectsOf(method)), only(list), { listed: [] }, at));
+      // The analysis gives each iterator a `next` of its own; the file would replace the one above.
+      return iterators.every(({ prototypes }) =>
+        objectsOf(prototypes).every((above) => isNothing(above.added("next"))),
+      );
+    });
   }
 
   // ── Calls ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -391,7 +414,9 @@ export class ProgramFlow implements Machine {
       const held = type.name === PROMISE ? type.elements : NONE;
       if (!isOwn) return held === NONE ? only(type) : held;
       this.thenables.add(only(type));
-      return join(held, this.#settledBy(then, only(type), at));
+      // (#9849) An object stands for several of a run, and not each of them has to have a `then`, or one to call.
+      const isSettled = [...then.types].every((each) => (typeof each === "string" ? each : each.name) === "Function");
+      return join(held, isSettled ? NONE : only(type), this.#settledBy(then, only(type), at));
     });
     return join(openPart(value), ...values);
   }

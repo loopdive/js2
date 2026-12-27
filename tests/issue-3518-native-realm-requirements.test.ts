@@ -627,6 +627,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Float32Array%",
       "%Float64Array%",
       "%Uint8ClampedArray%",
+      "%Float16Array%",
       "%AwaitFulfilledFunctions%",
       "%AwaitRejectedFunctions%",
       // (#8386) the async generators

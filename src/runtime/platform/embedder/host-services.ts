@@ -235,18 +235,22 @@ const OTHER_SERVICES: readonly Service[] = [
   },
 ];
 
-/** `program` with the services it asks its embedder for; its instructions belong to the new module afterwards. */
-export function withHostServices<M extends Module>(program: M, hidesTime: boolean): M {
-  const services = [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...OTHER_SERVICES];
-  const asked = services.flatMap((service) => {
+interface AskedService extends Omit<Service, "hosts"> {
+  /** Where the program's function for it is. */
+  readonly at: number;
+  readonly hosts: readonly Host[];
+}
+
+const askedOf = (program: Module, services: readonly Service[]): AskedService[] =>
+  services.flatMap((service) => {
     const at = askedPosition(program, service.contract);
     return at === undefined
       ? []
       : [{ ...service, at, hosts: service.hosts(signatureAt(program, program.functions[at]!.typeIdx).params) }];
   });
-  if (asked.length === 0) return program;
-  const module = openModule(program);
-  const hosts = [...new Set(asked.flatMap((service) => service.hosts))];
+
+/** Imports `hosts` into the open `module`. */
+function importHosts(module: Module, hosts: readonly Host[]): void {
   const imports = importHostFunctions(module, hosts);
   module.platformCapabilityImportProvenance = new Map(
     imports.flatMap((entry, index) => {
@@ -254,36 +258,102 @@ export function withHostServices<M extends Module>(program: M, hidesTime: boolea
       return provenance ? [[entry, provenance] as const] : [];
     }),
   );
+}
+
+/** Imports `hosts` into the open `module`, and lets the services `asked` of it call them. */
+function serve(module: Module, asked: readonly AskedService[], hosts: readonly Host[]): void {
+  importHosts(module, hosts);
   for (const { at, hosts: own, code } of asked) {
     const indices = own.map((host) => hosts.indexOf(host));
     replaceBody(module, at, code(indices, module));
   }
+}
+
+/** `program` with the services it asks its embedder for; its instructions belong to the new module afterwards. */
+export function withHostServices<M extends Module>(program: M, hidesTime: boolean): M {
+  const asked = askedOf(program, [...(hidesTime ? STILL_TIME : RUNNING_TIME), ...OTHER_SERVICES]);
+  if (asked.length === 0) return program;
+  const module = openModule(program);
+  const hosts = [...new Set(asked.flatMap((service) => service.hosts))];
+  serve(module, asked, hosts);
   if (hidesTime && hosts.includes(CLOCK)) {
     const time = stillTime(hosts.indexOf(CLOCK), module);
     startBehind(module, time.begin());
     time.connectExports();
-  } else if (hosts.includes(MONOTONIC_CLOCK)) {
-    startBehind(module, [
-      { op: "call", funcIdx: hosts.indexOf(MONOTONIC_CLOCK) },
-      { op: "global.set", index: originOf(module) },
-    ]);
-  }
+  } else if (hosts.includes(MONOTONIC_CLOCK)) startClock(module, hosts.indexOf(MONOTONIC_CLOCK));
   return module;
 }
 
+/**
+ * (#9595) What a compiled library may ask for. It is finished before its programs are known, so its first functions stand
+ * for these: a program that needs the first of them imports those in their place, and no other index moves.
+ */
+const LIBRARY_HOSTS: readonly Host[] = [CLOCK, MONOTONIC_CLOCK, WAKE, RANDOM];
+export const HOST_SLOTS = LIBRARY_HOSTS.length;
+/** The slots of a program that asks for the date alone, and of one that asks for any time or waits. */
+export const DATE_SLOTS = 1;
+export const TIME_SLOTS = 3;
+
+/** Turns the imports of the open `module` from the one at `first` into functions of its own, which keep their indices. */
+function fillSlots(module: Module, first: number): void {
+  const slots = module.imports.splice(first).map(({ name, desc }): WasmFunction => {
+    if (desc.kind !== "func") throw new Error("host services: a slot is a function");
+    // Nobody asks: so no answer looks like one.
+    const body = signatureAt(module, desc.typeIdx).results.map((): Instr => ({ op: "f64.const", value: NaN }));
+    return { name, typeIdx: desc.typeIdx, locals: [], body, exported: false };
+  });
+  module.functions.unshift(...slots);
+  module.funcOrdinalToPosition = module.funcOrdinalToPosition.map((position) => position + slots.length);
+}
+
+/**
+ * The finished `library`, whose functions call those at `called`, behind its {@link HOST_SLOTS}, and how many of these it
+ * asks. Its instructions are used up.
+ */
+export function withHostSlots<M extends Module>(
+  library: M,
+  called: ReadonlySet<number>,
+): { readonly module: M; readonly slots: number } {
+  const module = openModule(library);
+  const isServed = ({ at, hosts }: AskedService): boolean =>
+    called.has(at) && hosts.every((host) => LIBRARY_HOSTS.includes(host));
+  const asked = askedOf(library, [...RUNNING_TIME, ...OTHER_SERVICES]).filter(isServed);
+  serve(module, asked, LIBRARY_HOSTS);
+  fillSlots(module, 0);
+  const slots = Math.max(0, ...asked.flatMap(({ hosts }) => hosts.map((host) => LIBRARY_HOSTS.indexOf(host) + 1)));
+  return { module, slots };
+}
+
+/** `program`, which is on a library with slots, with its first `count` hosts. Its instructions are used up. */
+export function onHostSlots<M extends Module>(program: M, count: number): M {
+  const module = openModule(program);
+  importHosts(module, LIBRARY_HOSTS);
+  fillSlots(module, count);
+  const now = LIBRARY_HOSTS.indexOf(MONOTONIC_CLOCK);
+  if (count > now) startClock(module, now);
+  return module;
+}
+
+/** The start reads the time that the agent's begins with. */
+const startClock = (module: Module, now: number): void =>
+  startBehind(module, [
+    { op: "call", funcIdx: now },
+    { op: "global.set", index: originOf(module) },
+  ]);
+
 /** The module's start reads the clock first. The host hears last of the timers that a start in the compiler left. */
 function startBehind(module: Module, readClock: Instr[]): void {
-  const [start, defersStart, runJobs] = [
-    module.startFuncIdx,
-    module.exports.some(({ name }) => name === START_UP),
-    module.exports.find(({ name }) => name === RUN_JOBS)?.desc.index,
-  ];
+  const start = module.startFuncIdx;
+  const defersStart = module.exports.some(({ name }) => name === START_UP);
+  const runJobs = module.exports.find(({ name }) => name === RUN_JOBS)?.desc;
+  // A global index can also name an unrelated function of the right signature.
+  if (runJobs && runJobs.kind !== "func") throw new Error(`host services: ${RUN_JOBS} must be a function`);
   const call = (funcIdx: FuncHandle | undefined): Instr[] => (funcIdx === undefined ? [] : [{ op: "call", funcIdx }]);
   module.startFuncIdx = defineFunction(
     module,
     "__start_clock",
     { params: [], results: [] },
-    bodyOnly(...readClock, ...call(start), ...(defersStart ? [] : call(runJobs))),
+    bodyOnly(...readClock, ...call(start), ...(defersStart ? [] : call(runJobs?.index))),
   );
 }
 

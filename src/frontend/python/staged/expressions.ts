@@ -9,11 +9,11 @@ import type { Evaluator } from "./evaluator.js";
 import { keyName } from "./dicts.js";
 import { isPythonBuiltin } from "./python-names.js";
 import { itemOf } from "./items.js";
-import { enter, entriesOf } from "./dicts.js";
+import { enter } from "./dicts.js";
 import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
 import { collected, elementType } from "./loops.js";
 import { comparison, isKnownTrue, negation, operated, truth } from "./operators.js";
-import { negated } from "./scalars.js";
+import { calculated, negated } from "./scalars.js";
 import { Scope } from "./scope.js";
 import { assign } from "./targets.js";
 import { formatted, joined, reprOf, textOf } from "./text.js";
@@ -68,11 +68,17 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       const name = key && evaluate(run, scope, key);
       const given = evaluate(run, scope, value);
       if (name) enter(dict, name, given, key!);
-      else if (given.kind === "dict") for (const [name, one] of entriesOf(given)) enter(dict, name, one, at);
+      else if (given.kind === "dict") for (const [name, one] of given.entries()) enter(dict, name, one, at);
       else refuse(`'**' of a ${typeName(given)} is not supported`, value);
     }
     return dict;
   },
+  named: (run, scope, { target, value }) => {
+    const given = evaluate(run, scope, value);
+    assign(run, scope.function, target, given);
+    return given;
+  },
+  yield: (_, __, at) => refuse("'yield' is not supported here", at),
   starred: (_, __, at) => refuse("'*' is not supported here", at),
   slice: (run, scope, { start, stop, step }) => {
     const bound = (value: Expression | undefined): Value => (value ? evaluate(run, scope, value) : NONE);
@@ -93,11 +99,17 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     const spec = evaluate(run, scope, at.spec);
     return formatted(run, value, spec.kind === "str" ? spec.value : refuse("this format is not supported", at), at);
   },
-  negate: (run, scope, at) => {
-    const value = evaluate(run, scope, at.operand);
-    if (isNumber(value)) return negated(run.residual, value, at);
-    return run.special(value, "__neg__", [], at) ?? refuse(`'-' of a ${typeName(value)} is not supported`, at);
-  },
+  negate: (run, scope, at) =>
+    signed(run, evaluate(run, scope, at.operand), "-", "__neg__", at, (value) => negated(run.residual, value, at)),
+  // A truth value becomes a number.
+  plus: (run, scope, at) =>
+    signed(run, evaluate(run, scope, at.operand), "+", "__pos__", at, (value) =>
+      calculated(run.residual, "+", int(0), value, at),
+    ),
+  invert: (run, scope, at) =>
+    signed(run, evaluate(run, scope, at.operand), "~", "__invert__", at, (value) =>
+      typeName(value) === "float" ? undefined : calculated(run.residual, "-", int(-1), value, at),
+    ),
   not: (run, scope, { operand }) => negation(run, truthOf(run, scope, operand)),
   arithmetic: (run, scope, at) =>
     operated(run, at.operator, evaluate(run, scope, at.left), evaluate(run, scope, at.right), at),
@@ -160,7 +172,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       };
       if (name !== undefined) named(name, given);
       else if (given.kind === "dict")
-        for (const [key, one] of entriesOf(given))
+        for (const [key, one] of given.entries())
           named(key.kind === "str" ? key.value : refuse("keywords must be strings", value), one);
       else refuse(`'**' of a ${typeName(given)} is not supported`, value);
     }
@@ -168,6 +180,21 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     return run.call(callee, { values, keywords }, at);
   },
 };
+
+/** `sign` in front of `value`: what `ofNumber` makes of a number, or the method `special` of an object. */
+function signed(
+  run: Evaluator,
+  value: Value,
+  sign: string,
+  special: string,
+  at: Node,
+  ofNumber: (value: Scalar) => Value | undefined,
+): Value {
+  return (
+    (isNumber(value) ? ofNumber(value) : run.special(value, special, [], at)) ??
+    refuse(`'${sign}' of a ${typeName(value)} is not supported`, at)
+  );
+}
 
 /** Python has one object for each of these numbers. */
 const isSmall = (value: number): boolean => value >= -5 && value <= 256;

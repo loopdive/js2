@@ -135,6 +135,6 @@ export function ownKeys(b: ObjectStaticBuilders, instr: IrInstr): InternalMethod
       ...answeredKeys(b, instr, answer)(result),
       ...checkAgainstTarget(b, instr, target, result),
     ],
-    forward: (target) => ownKeyList(b, instr, b.program, target, "js.object.own-keys"),
+    forward: (target) => ownKeyList(target, "js.object.own-keys"),
   };
 }

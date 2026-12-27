@@ -3,6 +3,7 @@
 import { expect, it } from "vitest";
 import { carryLocalReferenceFacts } from "../src/backend/wasmgc/program/local-reference-facts.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
+import { forgetCode } from "../src/wasm/physical/code-columns.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import type { WasmFunction } from "../src/wasm/model/module-records.js";
@@ -443,6 +444,35 @@ function cells(mutable: boolean, type: ValType = any, locals: ValType[] = [owner
   return mod;
 }
 
+it.each(["call", "tail", "shared"])("joins indirect exits and forgets mutable fields (%s)", (mode) => {
+  const mod = cells(true, any, [owner, any, ref]);
+  const write = add(mod, "write", [owner], [ref], [get(0), nil, clear, ...record]);
+  mod.tables.push({ elementType: "funcref", min: 1 });
+  mod.elements.push({ tableIdx: 0, offset: [n(0)], funcIndices: [write] });
+  const target = { typeIdx: mod.functions[write]!.typeIdx, tableIdx: 0 };
+  const invoke: NeutralInstr[] = [get(0), n(0)];
+  if (mode === "call") invoke.push({ op: "call_indirect", ...target }, { op: "return" });
+  else invoke.push({ op: "return_call_indirect", ...target });
+  const branch = (value: number): NeutralInstr[] => [
+    get(1),
+    n(value),
+    { op: "i32.eq" },
+    { op: "if", blockType: empty, then: invoke },
+  ];
+  const body = mode === "shared" ? [...branch(1), ...branch(2), nil] : [...branch(1), nil];
+  const bridge = add(mod, "bridge", [owner, i32], [ref], body);
+
+  // The indirect exit returns a record and clears the previously read field.
+  const save = [...record, box, tee(1), load, set(2)];
+  const returned = [get(1), get(0), call(bridge), tee(3), isNull];
+  mod.functions[0]!.body = [...save, ...returned, get(1), load, isNull, { op: "i32.sub" }];
+  const before = runner(mod);
+  const after = runner(carryLocalReferenceFacts(mod));
+  const expected = mode === "shared" ? [1, -1, -1] : [1, -1, 1];
+  expect([before(0), before(1), before(2)]).toEqual(expected);
+  expect([after(0), after(1), after(2)]).toEqual(expected);
+});
+
 it("keeps a trapping struct.get when its declared non-null field makes the result test constant", () => {
   const mod = cells(false, { kind: "ref", typeIdx: 0 });
   mod.functions[0]!.body = [
@@ -707,6 +737,7 @@ it("folds a same-global result across a branch and keeps its effectful producer 
   const branch = before.functions[choose]!.body.at(-1)!;
   if (branch.op !== "if") throw new Error("missing result branch");
   branch.else = [global(1)];
+  forgetCode();
   const mixed = carryLocalReferenceFacts(before);
   expect(comparisons(mixed, 0)).toBe(1);
   expect(runner(mixed)(0)).toBe(12);

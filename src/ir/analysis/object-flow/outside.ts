@@ -211,6 +211,7 @@ export class Outside {
       this.#give(object, this.#handedOut, () => {
         if (!this.#handedOut.has(object)) this.#handedOut.set(object, this.flow.cell());
         object.release(this.#anyHandedOut);
+        this.flow.builtIns.handedOut(object);
       });
       this.#handedOut.get(object)!.add(self);
     }
@@ -238,6 +239,7 @@ export class Outside {
     const runEach = (objects: Iterable<AbstractObject>, run: (object: AbstractObject) => void): void => {
       for (const object of objects) clock.at(this.#since.get(object)!, () => run(object));
     };
+    for (const object of this.flow.conversions.runGetters()) clock.at(object.born, () => this.touch(only(object)));
     runEach(this.#touched, (object) => this.#runAccessors(object));
     const holdersOf = this.#holders();
     const converted = this.flow.conversions.reached();

@@ -1,14 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9115, #9151) The accesses of proven arrays and the calls of their methods, site by site (`proven-array-forms.ts`). */
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { isSearching, isVisiting } from "../analysis/object-flow/array-methods.js";
 import { i32LiteralValue } from "../analysis/i32-slots.js";
+import { emitNullishTest } from "../control-flow/logical-select.js";
+import { irBool } from "../numeric/boolean-brand.js";
 import { throwIfNullish } from "./present-values.js";
+import { visitArray } from "./proven-array-callbacks.js";
+import { concatArrays, sliceArray } from "./proven-array-copies.js";
 import { arrayElements } from "./proven-array-elements.js";
 import { growingArray, provenArray } from "./proven-array-forms.js";
 import { elementKey, isNumberAlone, lengthKey } from "./proven-array-keys.js";
+import { searchArray } from "./proven-array-searches.js";
+import { joinTexts } from "./proven-array-texts.js";
 import { receiverOf, type SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray, SealedArrays } from "./sealed-facts.js";
 import type { MemberSite } from "./sealed-members.js";
@@ -83,19 +90,40 @@ export class ProvenArrayMember implements MemberSite {
   }
 }
 
+/** (#9872) `Array.isArray` of such an array, or of null or undefined. */
+export function lowerArrayTest(
+  call: ts.CallExpression,
+  builder: IrFunctionBuilder,
+  { tests }: SealedArrays,
+  { value }: SealedCallSource,
+): IrValueId | undefined {
+  const known = tests.get(call);
+  if (!known) return undefined;
+  const asked = value(call.arguments[0]!);
+  return known.mayBeNullish
+    ? builder.emitUnary("i32.eqz", emitNullishTest(builder, asked), irBool())
+    : builder.emitConst({ kind: "bool", value: true }, irBool());
+}
+
 /** The call of a method on such an array, or undefined where it is another call. */
 export function lowerArrayCall(
   call: ts.CallExpression,
   builder: IrFunctionBuilder,
-  { calls }: SealedArrays,
+  arrays: SealedArrays,
   shapes: SealedShapes,
   source: SealedCallSource,
 ): IrValueId | undefined {
-  const known = calls.get(call);
+  const known = arrays.calls.get(call);
   if (!known) return undefined;
   const receiver = receiverOf(call.expression as ts.PropertyAccessExpression, known, builder, source);
+  const { method } = known;
+  if (isVisiting(method)) return visitArray(call, method, builder, receiver, known, shapes, source);
+  if (isSearching(method)) return searchArray(call, method, builder, receiver, known, shapes, source);
+  if (method === "concat") return concatArrays(call, builder, receiver, known, arrays, shapes, source);
+  if (method === "join") return joinTexts(call, builder, receiver, known, shapes, source);
+  if (method === "slice") return sliceArray(call, builder, receiver, known, shapes, source);
   const elements = arrayElements(builder, known, shapes);
   const given = call.arguments.map((argument) => elements.into(source.value(argument)));
   const array = growingArray(builder, receiver, known, shapes, elements);
-  return known.method === "push" ? array.push(given) : elements.from(array.pop());
+  return method === "push" ? array.push(given) : elements.from(array.pop());
 }

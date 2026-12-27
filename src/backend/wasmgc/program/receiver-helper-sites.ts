@@ -1,10 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import {
+  codeRows,
+  contains,
+  LOCAL_WRITES,
+  rowsOf,
+  seek,
+  siteAt,
+  type Sought,
+} from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -60,23 +68,6 @@ export function receiverPrologue(
   };
 }
 
-export function inspectReceiverSites(
-  fn: WasmFunction<NeutralInstr>,
-  visit: (ops: NeutralInstr[], i: number, op: NeutralInstr) => void,
-): void {
-  const seen = new Set<NeutralInstr[]>();
-  function scan(ops: NeutralInstr[]): void {
-    if (seen.has(ops)) return;
-    seen.add(ops);
-    for (let i = 0; i < ops.length; i++) {
-      const op = ops[i]!;
-      visit(ops, i, op);
-      walkChildren(op, scan);
-    }
-  }
-  scan(fn.body);
-}
-
 /** The native cursor authenticates its ordinary receiver in its guarded
  * prologue. Only that saved local can share an always-initialized view. */
 export function nativeCursorReceiver(fn: WasmFunction<NeutralInstr>, object: number): number | undefined {
@@ -107,19 +98,12 @@ export function nativeCursorReceiver(fn: WasmFunction<NeutralInstr>, object: num
     )
       continue;
     let writes = 0;
-    walkInstructionDag(fn.body, (op) => {
-      if ((op.op === "local.tee" || op.op === "local.set") && op.index === save.index) writes++;
-    });
+    for (const row of rowsOf(fn.body, LOCAL_WRITES)) if (codeRows().operand[row] === save.index) writes++;
     if (writes === 1) return save.index;
   }
 }
 
-function collectProbes(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  slots: NativeReceiverSlots,
-  fn: WasmFunction<NeutralInstr>,
-  params: ValType[],
-) {
+function collectProbes(slots: NativeReceiverSlots, fn: WasmFunction<NeutralInstr>, params: ValType[], sought: Sought) {
   const probes: Probe[] = [];
   const parents = new Map<number, number>();
   const uncertain = new Set<number>();
@@ -127,7 +111,8 @@ function collectProbes(
     const type = params[local] ?? fn.locals[local - params.length]?.type;
     return (type?.kind === "ref_null" || type?.kind === "ref") && type.typeIdx === slots.object;
   };
-  inspectReceiverSites(fn, (ops, i, op) => {
+  for (const row of rowsOf(fn.body, sought)) {
+    const { ops, i, op } = siteAt(row);
     if ((op.op === "local.set" || op.op === "local.tee") && op.index < params.length) uncertain.add(op.index);
     if (op.op === "local.set") {
       const field = ops[i - 1],
@@ -141,19 +126,18 @@ function collectProbes(
       )
         parents.set(op.index, owner.index);
     }
-    if (op.op !== "call" || ops[i - 2]?.op !== "object.non_null") return;
+    if (op.op !== "call" || ops[i - 2]?.op !== "object.non_null") continue;
     const base = ops[i - 3],
       key = ops[i - 1];
     if (
       base?.op !== "local.get" ||
       !object(base.index) ||
       key?.op !== "local.get" ||
-      params[key.index]?.kind !== "anyref" ||
-      physicalFunctionIndex(mod, op.funcIdx) !== slots.findOwn
+      params[key.index]?.kind !== "anyref"
     )
-      return;
+      continue;
     probes.push({ ops, start: i - 3, parameter: key.index, owner: parents.get(base.index) });
-  });
+  }
   return { probes, uncertain };
 }
 
@@ -163,12 +147,13 @@ function collectProbes(
  */
 export function literalLocals(fn: WasmFunction<NeutralInstr>) {
   const locals = new Map<number, number | undefined>();
-  inspectReceiverSites(fn, (ops, i, op) => {
-    if (op.op !== "local.set" && op.op !== "local.tee") return;
+  for (const row of rowsOf(fn.body, LOCAL_WRITES)) {
+    const { ops, i, op } = siteAt(row);
+    if (op.op !== "local.set" && op.op !== "local.tee") continue;
     const value = ops[i - 1];
     const global = value?.op === "global.get" ? value.index : undefined;
     locals.set(op.index, !locals.has(op.index) || locals.get(op.index) === global ? global : undefined);
-  });
+  }
   return locals;
 }
 
@@ -205,17 +190,18 @@ function observeCalls(
   mod: PhysicalModuleStorage<NeutralInstr>,
   fn: WasmFunction<NeutralInstr>,
   helpers: Map<number, Helper>,
-  calls: typeof inspectReceiverSites,
+  sought: Sought,
 ) {
   let locals: ReturnType<typeof literalLocals> | undefined;
-  calls(fn, (ops, i, op) => {
+  for (const row of rowsOf(fn.body, sought)) {
+    const { ops, i, op } = siteAt(row);
     if (op.op === "function.value") {
       helpers.delete(physicalFunctionIndex(mod, op.function));
-      return;
+      continue;
     }
-    if (op.op !== "call" && op.op !== "return_call") return;
+    if (op.op !== "call" && op.op !== "return_call") continue;
     const helper = helpers.get(physicalFunctionIndex(mod, op.funcIdx));
-    if (!helper) return;
+    if (!helper) continue;
     // Decode only the suffix of unambiguous single-value pushes. An unknown
     // stack effect rules out this argument and all preceding ones.
     const args: (number | undefined)[] = [];
@@ -234,7 +220,7 @@ function observeCalls(
         old = helper.keys.get(parameter);
       helper.keys.set(parameter, old === undefined || old === key ? (key ?? null) : null);
     }
-  });
+  }
 }
 
 // A scanner keeps its resolved PropEntry in a nullable local. Its key is
@@ -255,13 +241,14 @@ function cursorStoreKeys(
     sources.set(ops, assignments);
   }
   const cells = new Map<number, number | undefined>();
-  inspectReceiverSites(fn, (ops, i, op) => {
-    if (op.op !== "local.set" && op.op !== "local.tee") return;
+  for (const row of rowsOf(fn.body, LOCAL_WRITES)) {
+    const { ops, i, op } = siteAt(row);
+    if (op.op !== "local.set" && op.op !== "local.tee") continue;
     const type = fn.locals[op.index - helper.arity]?.type;
-    if (type?.kind !== "ref_null" || type.typeIdx !== slots.propEntry) return;
+    if (type?.kind !== "ref_null" || type.typeIdx !== slots.propEntry) continue;
     const key = sources.get(ops)?.get(i);
     cells.set(op.index, cells.has(op.index) && cells.get(op.index) !== key ? undefined : key);
-  });
+  }
   // Only accept the exact operand suffix in this sequence. A shared
   // instruction object may have different operands in another arm.
   return (ops: NeutralInstr[], at: number) => {
@@ -285,16 +272,23 @@ export function receiverHelperSites(
   slots: NativeReceiverSlots,
   indices: ReadonlyMap<number, number>,
   reserve?: (key: number, parent: boolean) => void,
-  calls = inspectReceiverSites,
 ): Map<number, HelperSites> {
   const sites = new Map<number, HelperSites>();
   if (mod.imports.length || !indices.size) return sites;
   const types = indexPhysicalTypes(mod.types).entries;
   const helpers = new Map<number, Helper>();
+  const looksUp = seek([], mod, { calls: [slots.findOwn] });
+  const probesAndWrites = seek(["local.set", "local.tee"], mod, { calls: [slots.findOwn] });
   for (const [i, fn] of mod.functions.entries()) {
     const sig = types[fn.typeIdx]?.definition;
-    if (fn.exported || sig?.kind !== "func" || !sig.params.some((t) => t.kind === "anyref")) continue;
-    const { probes, uncertain } = collectProbes(mod, slots, fn, sig.params);
+    if (
+      fn.exported ||
+      sig?.kind !== "func" ||
+      !sig.params.some((t) => t.kind === "anyref") ||
+      !contains(fn.body, looksUp)
+    )
+      continue;
+    const { probes, uncertain } = collectProbes(slots, fn, sig.params, probesAndWrites);
     if (probes.length >= (i === slots.cursor?.arrayScan ? 1 : 2)) {
       helpers.set(i, { arity: sig.params.length, probes, keys: new Map(), uncertain });
     }
@@ -307,7 +301,8 @@ export function receiverHelperSites(
     for (const op of g.init) if (op.op === "function.value") helpers.delete(physicalFunctionIndex(mod, op.function));
   }
   if (!helpers.size) return sites;
-  for (const fn of mod.functions) observeCalls(mod, fn, helpers, calls);
+  const uses = seek([], mod, { calls: helpers, values: helpers });
+  for (const fn of mod.functions) observeCalls(mod, fn, helpers, uses);
   for (const [index, helper] of helpers) {
     const { probes, keys, uncertain } = helper;
     const provenKeys = new Map<number, number>();

@@ -35,6 +35,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   guardKeys: "forwarded",
   freezeBuiltIns: "forwarded",
   target: "forwarded",
+  besideLinear: "read",
   environment: "forwarded",
   webgpu: "read",
   fileName: "read",
@@ -74,6 +75,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // Which programs compile, and as what.
   allowJs: "read",
+  checkTypes: "read",
   skipSemanticDiagnostics: "forwarded",
   enforceJsEarlyErrors: "forwarded",
   strictJsSyntax: refused("Use 'enforceJsEarlyErrors', which stops on every early error.", false),
@@ -91,6 +93,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   // The output's form.
   prefer: "forwarded",
   laneWidth: "forwarded",
+  threads: "forwarded",
   optimize: "read",
   preserveDebugNames: "read",
   performanceReport: "read",

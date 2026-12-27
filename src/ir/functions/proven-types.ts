@@ -30,6 +30,7 @@ import {
 } from "./calls-in-sight.js";
 import { recordKnownClosure } from "../../shared/known-closures.js";
 import { type KnownClosureGroup, knownClosures } from "./known-closures.js";
+import { mixedTailCalls } from "./tail-call-cycles.js";
 import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
@@ -61,18 +62,20 @@ export interface ProgramGoal {
   readonly sharesRealm?: boolean;
   /** (#9190) A guarded key misses a built-in: only the numbers are proven then, without the object flow. */
   readonly guardsKeys?: boolean;
+  /** (#9912) For a Script whose other top-level names are private (`declareOnly`): its global ones. */
+  readonly globalNames?: readonly string[];
 }
 
 /**
- * What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. `flows` gets the
- * flow this ran over a file, which holds for the file with the proven types declared as well.
+ * What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. The flow that
+ * `flowOver` gives for a file holds for the file with the proven types declared as well.
  */
 export function provenTypes(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
   { isScript, sharesRealm, guardsKeys }: ProgramGoal = {},
-  flows?: Map<ts.SourceFile, KnownTypes | undefined>,
+  flowOver: typeof knownTypesInTime = knownTypesInTime,
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (sources.some(hasDynamicScope)) return [];
@@ -85,13 +88,37 @@ export function provenTypes(
   if (others.length > 0 || sharesRealm || guardsKeys) return proven;
   const numberOf = (node: ts.Node) =>
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
-  const types = knownTypesInTime(source, checker, { proven: numberOf, isScript });
-  flows?.set(source, types);
+  const types = flowOver(source, checker, { proven: numberOf, isScript });
   if (!types) return proven;
   for (const fn of calls.keys() as Iterable<NamedFunction>)
     if (fn.getSourceFile() === source)
       proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));
-  return [...proven, ...knownClosures(source, types).flatMap(declaredByCalls)];
+  return withTailCalls(source, types, proven, knownClosures(source, types));
+}
+
+/** `proven` and the forms of `closures`, but for the results that strict tail calls keep from having a type (#9799). */
+function withTailCalls(
+  source: ts.SourceFile,
+  types: KnownTypes,
+  proven: readonly ProvenDeclaration[],
+  closures: readonly KnownClosureGroup[],
+): readonly ProvenDeclaration[] {
+  const mixed = mixedTailCalls(
+    [
+      ...proven
+        .filter(({ declaration }) => !ts.isParameter(declaration) && declaration.getSourceFile() === source)
+        .map(({ declaration, type }) => ({ functions: new Set([declaration]), type })),
+      ...closures.map(({ literals, closure }) => ({ functions: literals, type: closure.result })),
+    ],
+    types,
+  );
+  const isMixed = ({ literals }: KnownClosureGroup): boolean => [...literals].some((literal) => mixed.has(literal));
+  return [
+    ...proven.filter(({ declaration }) => !mixed.has(declaration)),
+    ...closures.flatMap((group) =>
+      declaredByCalls(isMixed(group) ? { ...group, closure: { ...group.closure, result: "any" } } : group),
+    ),
+  ];
 }
 
 /**

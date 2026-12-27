@@ -17,6 +17,8 @@ export interface ProgramModules {
   bindingOf(binding: ImportBinding): ts.Declaration | undefined;
   /** Whether code gets the value of the declaration otherwise than by an import that names it. */
   isHandedOut(declaration: ts.Declaration): boolean;
+  /** Whether that is so of a variable of the module. */
+  handsOutVariable(source: ts.SourceFile): boolean;
 }
 
 /** Whether statements of the file import others. */
@@ -31,6 +33,7 @@ export const onlyModule = (source: ts.SourceFile): ProgramModules => ({
   isEntryLast: !importsFiles(source),
   bindingOf: () => undefined,
   isHandedOut: () => false,
+  handsOutVariable: () => false,
 });
 
 export interface ProgramOrder {
@@ -55,6 +58,8 @@ export function programModules(
   const own = new Set(sources);
   const requestsModule = moduleRequests(checker);
   const handedOut = new Set<ts.Declaration>();
+  /** The modules whose namespace object code can get. */
+  const spread = new Set<ts.SourceFile>();
   const bindingOf = (binding: ImportBinding): ts.Declaration | undefined => {
     const resolution = exports.importBinding(binding);
     return resolution !== undefined && isResolvedBinding(resolution) ? resolution : undefined;
@@ -84,11 +89,23 @@ export function programModules(
     const { importClause } = statement;
     const names = importClause?.namedBindings;
     if (importClause?.name && !isKnown(importClause)) return false;
-    return !names || (api.isNamespaceImport(names) ? handOut(module) : names.elements.every(isKnown));
+    if (!names || !api.isNamespaceImport(names)) return !names || names.elements.every(isKnown);
+    spread.add(module);
+    return handOut(module);
   };
   if (!sources.every(({ statements }) => statements.every(followRequest)) || !handOut(entry)) return undefined;
-  return { sources: own, isEntryLast: true, bindingOf, isHandedOut: (declaration) => handedOut.has(declaration) };
+  return {
+    sources: own,
+    // (#9902) A program can get the namespace of its own entry.
+    isEntryLast: !spread.has(entry),
+    bindingOf,
+    isHandedOut: (declaration) => handedOut.has(declaration),
+    handsOutVariable: (source) => [...handedOut].some((each) => each.getSourceFile() === source && isVariable(each)),
+  };
 }
+
+const isVariable = (declaration: ts.Declaration): boolean =>
+  api.isVariableDeclaration(declaration) || api.isBindingElement(declaration);
 
 const holdsImportCall = (node: ts.Node): boolean =>
   isImportCall(node) || api.forEachChild(node, holdsImportCall) === true;

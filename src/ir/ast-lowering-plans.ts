@@ -956,8 +956,8 @@ export interface IrFromAstResolver
   scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
   /** (#7372 2a) What the evaluation of a block function of global code writes (`annexb-block-function-values.ts`). */
   scriptBlockFunctionVar?(declaration: ts.FunctionDeclaration): annexB.ScriptVarTarget | undefined;
-  /** (#8955) The global that holds a tagged template's object (`template-homes.ts`). */
-  templateHome?(site: ts.TaggedTemplateExpression): IrGlobalRef | undefined;
+  /** The global that holds the value of a tagged template or a class (`site-homes.ts`). */
+  siteHome?(site: ts.TaggedTemplateExpression | ts.ClassDeclaration): IrGlobalRef | undefined;
   /**
    * #3791, #7106 lever R — the host-free `.test` / `.exec` bridge, over the
    * in-module carrier helpers' canonical receiver-first externref ABI.
@@ -1020,8 +1020,6 @@ export interface IrFromAstResolver
   preparedBooleanCall?(call: ts.CallExpression): boolean;
   /** (#7697, #8400) Exact source-bound `parseInt` / `parseFloat` / `escape` / `unescape` call: ToString, then it. */
   preparedStringFunctionCall?(call: ts.CallExpression): RealmStringFunctionName | undefined;
-  /** Exact current ambient Object.create(null) source call; symbolic provider only. */
-  preparedObjectCreateCall?(call: ts.CallExpression): "null" | undefined;
   /** Source-owned ordinary descriptor read; actual allocation provenance is revalidated downstream. */
   preparedOrdinaryPropertyRead?(
     expression: ts.PropertyAccessExpression,
@@ -1065,6 +1063,7 @@ export interface IrFromAstResolver
   readonly sealedSites?: SealedSites; // (#8948) `classes/sealed-instances.ts`, where the program has sealed constructors
   readonly sealedBodiesOf?: SealedProgram["bodiesOf"];
   readonly temporaryConstructions?: ReadonlySet<ts.Node>; // (#9568) `SealedFacts` in `classes/sealed-facts.ts`
+  readonly becomesText?: (fn: ts.Node) => boolean; // (#9902) `ProgramObjectFacts` in `classes/sealed-program.ts`
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt

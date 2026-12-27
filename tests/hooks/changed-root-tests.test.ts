@@ -28,6 +28,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pinsFor } from "../../scripts/lib/prepared-agreement-pins.mjs";
 
 const REPO_ROOT = resolve(__dirname, "..", "..");
 const SELECTOR = join(REPO_ROOT, "scripts", "hooks", "changed-root-tests.sh");
@@ -490,6 +491,15 @@ exit "\${PNPM_RC:-0}"
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("CHANGED_ROOT_TESTS_JOBS must be a positive integer");
     expect(readFileSync(calls, "utf8")).toBe("");
+  });
+
+  it("(#9959) selects only the public smoke test on API-only changes", () => {
+    const smoke = "tests/public-ir-smoke.test.ts";
+    for (const path of ["src/index.ts", "src/ir-option/options.ts", "src/value-bridge-handles.ts", "src/cli.ts"])
+      expect(pinsFor([path]), path).toEqual([smoke]);
+    expect(pinsFor(["src/runtime/value-bridge.ts", "src/ir-option/default-path.ts"])).toEqual([smoke]);
+    expect(pinsFor(["src/ir/lower.ts"])).not.toContain(smoke);
+    expect(pinsFor(["src/ir-option-other/options.ts"])).toEqual([]);
   });
 
   it("(#7707) the real pin manifest names existing root test files within the per-shard budget", () => {

@@ -12,6 +12,7 @@ import {
   expectedNumber,
   type NumberProgram,
   numberProgramSource,
+  seen,
 } from "./helpers/number-programs.js";
 
 vi.mock("../src/checker/program-type-checker.js", async (original) => {
@@ -47,21 +48,21 @@ function withoutInference(checker: ts.TypeChecker): ts.TypeChecker {
   };
 }
 
-/** `body` ends with `out`, a list of what it saw. The program answers a hash of its text. */
-const seen = (module: string, body: string): NumberProgram => [
-  module,
-  `const out = []; ${body}
-   const text = out.join(); let hash = text.length;
-   for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
-   return hash;`,
-];
-
 const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
   "numbers through calls": [`function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }`, `return fib(15);`],
   "a variable that starts as undefined": seen(
     `var last; for (var i = 0; i < 3; i = i + 1) { var held; if (i === 0) held = 5; else last = held; }
      function get() { return last; }`,
     `out.push(typeof get(), get(), i);`,
+  ),
+  "elements that are texts, taken from an array until it has none": seen(
+    `const a = ["a", "b"], b = ["c"];`,
+    `for (let i = 0; i < 3; i++) { const x = a.pop(); out.push(typeof x, x === undefined ? "none" : x + 1); }
+     for (let i = 0; i < 2; i++) { const x = b.shift(); out.push(typeof x, String(x)); }`,
+  ),
+  "a loop over texts, one of which is undefined": seen(
+    `const a = ["a", undefined, "b"];`,
+    `for (const x of a) out.push(typeof x, x === undefined ? "none" : x + 1);`,
   ),
   "a result that only the flow knows": seen(
     `const yes = true, two = yes + 1; function get() { return two; } function sum(a, b) { let z = yes + 1; z = a + b; return z; }`,

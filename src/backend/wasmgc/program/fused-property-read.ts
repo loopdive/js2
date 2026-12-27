@@ -2,8 +2,13 @@
 
 import { liveDataKeys } from "./live-data-keys.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
-import { normalizedOwnRead, type OwnDataReadSites, profileOwnDataReads } from "./inline-own-data-read.js";
-import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import {
+  guardsOrdinaryBase,
+  normalizedOwnRead,
+  type OwnDataReadSites,
+  profileOwnDataReads,
+} from "./inline-own-data-read.js";
+import { isLocalAccess, walkInstructionDag, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -13,7 +18,7 @@ import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { fusePropertyConsumers } from "./fused-property-numbers.js";
 import { type GlobalVariableSlots, readVariablesFromCells } from "./global-variable-cells.js";
 import type { NativeNumberSlots } from "./number-projection.js";
-import { passReceiverArguments } from "./receiver-arguments.js";
+import { inlineReceiverPredicates, passReceiverArguments } from "./receiver-arguments.js";
 import { combineBoundStores } from "./bound-store-regions.js";
 import { passReceiverWrittenValues } from "./receiver-written-values.js";
 import { specializeTypedContextCalls } from "./typed-context-calls.js";
@@ -38,6 +43,7 @@ import { specializeArrayReads } from "./array-reads.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { localGet as local } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { codeRows, contains, LOCAL_READS, mayContain, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
 
 interface ReadSlots {
   readonly globalVariables?: GlobalVariableSlots;
@@ -147,21 +153,7 @@ function preparePropertyReads<
   )
     return withoutSites();
 
-  // The hinted read exits its block before looking at properties unless its input is ordinary.
-  const [, , , realmMiss, base, stash, test, invert, objectMiss] = fast.body;
-  if (
-    realmMiss?.op !== "br_if" ||
-    realmMiss.depth !== 0 ||
-    base?.op !== "local.get" ||
-    base.index !== 0 ||
-    stash?.op !== "local.tee" ||
-    test?.op !== "object.is" ||
-    test.type !== objectTest.type ||
-    invert?.op !== "i32.eqz" ||
-    objectMiss?.op !== "br_if" ||
-    objectMiss.depth !== 0
-  )
-    return withoutSites();
+  if (!guardsOrdinaryBase(fast, objectTest.type)) return withoutSites();
 
   let fastUsesReceiver = false;
   walkInstructionDag<NeutralInstr>([fast], (op) => {
@@ -176,16 +168,17 @@ function preparePropertyReads<
   const isGlobal = (op: NeutralInstr | undefined): op is Extract<PlainInstr, { op: "global.get" }> =>
     op?.op === "global.get" && !closed.globals[op.index]?.mutable;
   const owners = training && new Set<number>();
+  const guards = seek([], closed, { calls: [slots.guard] });
   const functions = closed.functions.map((fn, functionIndex) => {
+    if (!contains(fn.body, guards)) return fn;
     const reads = new Map<number, number>();
-    let containsGuard = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "local.get") reads.set(op.index, (reads.get(op.index) ?? 0) + 1);
-      if (isCall(op, slots.guard)) containsGuard = true;
-    });
-    if (!containsGuard) return fn;
+    for (const row of rowsOf(fn.body, LOCAL_READS)) {
+      const index = codeRows().operand[row]!;
+      reads.set(index, (reads.get(index) ?? 0) + 1);
+    }
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
+      if (!mayContain(ops, guards)) return ops;
       const existing = memo.get(ops);
       if (existing) return existing;
       const result: NeutralInstr[] = [];
@@ -236,7 +229,7 @@ function preparePropertyReads<
       }
       return result;
     };
-    return { ...fn, body: rewrite(fn.body) };
+    return withBody(fn, rewrite(fn.body));
   });
   const layout =
     slots.receiverLayout && objectTest.type === slots.receiverLayout.object
@@ -448,6 +441,7 @@ export function fusePropertyReads<
           moved.pairTransfers,
         )
       : undefined;
+  const folded = moved && inlineReceiverPredicates(complete, moved.direct);
   const fieldPredicates =
     moved && layout && receivers && identity !== undefined
       ? specializeGuardedFieldPredicates(
@@ -462,11 +456,11 @@ export function fusePropertyReads<
         )
       : undefined;
   recoverFields?.(fieldPredicates ?? []);
-  // Training fingerprints the same module as plain emission. Move the
-  // original sites off adapters, then cover each actual copy independently.
+  // Training fingerprints the same module as plain emission. Cover each
+  // actual copy independently. An original that only calls its copy has no sites.
   if (owners && moved) {
-    for (const [original, body] of moved.entries) if (owners.delete(original)) owners.add(body);
-    for (const [wrapper, body] of moved.inlined) if (owners.has(body)) owners.add(wrapper);
+    for (const [original, body] of moved.entries) if (owners.has(original)) owners.add(body);
+    for (const [wrapper, body] of folded ?? []) if (owners.has(body)) owners.add(wrapper);
     if (written) for (const [original, body] of written) if (owners.delete(original)) owners.add(body);
     if (readPairs) for (const [original, body] of readPairs) if (owners.delete(original)) owners.add(body);
     if (fieldPredicates)

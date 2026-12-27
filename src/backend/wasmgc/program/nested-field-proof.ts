@@ -12,9 +12,10 @@ import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { isTailCall, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isTailCall, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { holding, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -23,6 +24,12 @@ import { objectSubclasses } from "./receiver-field-storage.js";
 import { projectionRewriter } from "./closed-projection.js";
 import type { NestedReceiverPlan } from "./nested-receiver-fields.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+const STORES = seek(["record.set"]);
+
+const STORES_AND_EXITS = seek(["record.set", "return", "return_call", "return_call_indirect", "function.tail_call"]);
+
+const writesRecords = holding("record.set");
 
 const nil: NeutralInstr = { op: "object.is_null" };
 const equal: NeutralInstr = { op: "object.same" };
@@ -239,14 +246,15 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
   for (const { desc } of mod.exports) if (desc.kind === "func") exposed.add(physicalFunctionIndex(mod, desc.index));
   const publish = new Set<NeutralInstr>();
   const refillWrites = new Set<NeutralInstr>();
-  walkInstructionDag(mod.functions[refill]!.body, (op) => {
-    if (op.op !== "record.set" || op.type !== view) return;
+  for (const row of rowsOf(mod.functions[refill]!.body, STORES)) {
+    const { op } = siteAt(row);
+    if (op.op !== "record.set" || op.type !== view) continue;
     if (op.field === plan.marker) publish.add(op);
     refillWrites.add(op);
-  });
+  }
   if (publish.size !== 1) return mod;
   const rewrite = (exported: boolean) =>
-    projectionRewriter((ops, child) => {
+    projectionRewriter(exported ? STORES_AND_EXITS : STORES, (ops, child) => {
       const out: NeutralInstr[] = [];
       for (const op of ops) {
         if (op.op === "record.set") {
@@ -283,13 +291,14 @@ export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>
     publicBody = rewrite(true);
   for (const [j, fn] of mod.functions.entries()) {
     const exported = !!fn.exported || exposed.has(j);
+    if (!exported && !writesRecords(fn.body)) continue;
     const body = (exported ? publicBody : internal)(fn.body);
     if (j === refill) {
       // The refill is JS-free. Clear the complete group before writing any sibling.
       const first = body[0];
       if (first?.op !== "block") return mod;
       functions[j] = { ...fn, body: [{ ...first, body: [...clear, ...first.body] }, ...body.slice(1)] };
-    } else functions[j] = { ...fn, body: exported ? [...clear, ...body, ...clear] : body };
+    } else functions[j] = withBody(fn, exported ? [...clear, ...body, ...clear] : body);
   }
   return { ...mod, functions, types: definitions };
 }

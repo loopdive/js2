@@ -164,7 +164,7 @@ import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
   canMakeWrapper,
   holdsFamily,
-  mayReplaceSymbolMethod,
+  reachesSymbol,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
   reachesIteratorSetters,
@@ -544,7 +544,8 @@ const spelledValueRungs = (program: LegalizationProgram): BuiltinRung[] =>
  * descriptor, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds
  * the Function family.
  */
-export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
+export function heldBuiltinRungs(program: LegalizationProgram): readonly BuiltinRung[] {
+  if (program.sourceBuiltins) return program.sourceBuiltins().rungs;
   const { objects } = program;
   // An algorithm that converts objects is refused in a program that names `Symbol` without holding the realm's: such a
   // program has no rung for it, whose refusal in the realm's built-in caller no function would own.
@@ -553,9 +554,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
       .map((name) => identityRung(objectPrototypeMethodId(name), OBJECT_PROTOTYPE_ALGORITHMS[name], { name })),
-    ...(objects.methodValues.has(PROTO_KEY)
-      ? [identityRung(PROTO_GETTER_ID, protoGetter, {}), identityRung(PROTO_SETTER_ID, protoSetter, {})]
+    ...(objects.methodValues.has(PROTO_KEY) || objects.readsListedNames
+      ? [identityRung(PROTO_GETTER_ID, protoGetter, {})]
       : []),
+    ...(objects.methodValues.has(PROTO_KEY) ? [identityRung(PROTO_SETTER_ID, protoSetter, {})] : []),
     ...(holdsFamily(program, "wrapper")
       ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
           identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {
@@ -689,7 +691,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "regexp")
       ? [
-          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
+          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => reachesSymbol(objects, name)).map(({ name, id }) =>
             identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
           ),
           identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
@@ -835,15 +837,18 @@ const callForwarding = (b: ObjectStaticBuilders, instr: Call, vector: IrValueId)
   };
 };
 
-/** Methods whose algorithm is short, or needs what only the site knows: a call of them stays at the site. */
+/**
+ * Methods whose algorithm is short, or needs what only the site knows: a call of them stays at the site, however often the
+ * program calls them. Those that look an entry up are longer, and share from more calls on (`objects/shared-names.ts`).
+ */
 const SITE_METHODS: ReadonlySet<string> = new Set([
   ...["apply", "bind", "call"],
   ...["charAt", "charCodeAt", "get", "includes", "indexOf", "isArray", "push", "test"],
 ]);
 
-/** (#9600) Whether the calls of a method `name` share a function: a built-in has it, and the program uses it often. */
+/** (#9600) Whether the calls of a method `name` share a function: a built-in has it, and the program calls it repeatedly. */
 const sharesMethod = (program: LegalizationProgram, name: string): boolean =>
-  program.sharedNames?.has(name) === true &&
+  program.sharedNames?.methods.has(name) === true &&
   program.objects.functions &&
   !SITE_METHODS.has(name) &&
   heldBuiltinRungs(program).some((rung) => rung.name === name);
@@ -861,7 +866,7 @@ export function sharedMethodCall(
 
 /**
  * The legalized dispatcher call, where its callee may be a built-in the realm holds: (#9600) the call of the function
- * that the program's sites of a name used often share, or the site's rungs (the module
+ * that the program's calls of the method share, or the site's rungs (the module
  * doc), each answering where the callee is it (`builtinMethodChain`), else the call as it was (or, without a
  * dispatcher, the run-time abort of a function value and the TypeError of any other); `undefined` for any other call.
  */

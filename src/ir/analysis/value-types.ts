@@ -2,6 +2,9 @@
 
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { ByValue } from "./by-value.js";
+import { readingOf } from "../packed/reading.js";
+import { rememberedByFunction } from "./function-answers.js";
 
 /** Visits every instruction of `fn`, those of nested buffers included, in program order. */
 export function forEachInstr(fn: IrFunction, visit: (instr: IrInstr) => void): void {
@@ -12,17 +15,19 @@ export function forEachInstr(fn: IrFunction, visit: (instr: IrInstr) => void): v
  * The type each SSA value of `fn` is defined with: parameters, async-plan
  * values, block arguments and instruction results, nested buffers included.
  */
-export function irValueTypes(fn: IrFunction): ReadonlyMap<IrValueId, IrType> {
-  const types = new Map<IrValueId, IrType>();
+export const irValueTypes = rememberedByFunction((fn): ReadonlyMap<IrValueId, IrType> => {
+  const packed = readingOf(fn);
+  const types = new ByValue<IrType>(packed.valueRange);
   for (const param of fn.params) types.set(param.value, param.type);
   for (const value of fn.asyncPlan?.values ?? []) types.set(value.value, value.type);
   for (const { blockArgs, blockArgTypes } of fn.blocks)
     blockArgs.forEach((value, index) => types.set(value, blockArgTypes[index]!));
-  forEachInstr(fn, ({ result, resultType }) => {
+  packed.forEachInstruction((instr) => {
+    const { result, resultType } = packed.sources[instr]!;
     if (result !== null && resultType) types.set(result, resultType);
   });
   return types;
-}
+});
 
 /** The `f64` that `value` is the box of, if it is one. */
 export function numberInBox(

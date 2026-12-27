@@ -32,14 +32,17 @@ function typeName(value: unknown): string {
   return typeof value === "object" ? Object.prototype.toString.call(value).slice(8, -1) : typeof value;
 }
 
-/** Gives a result, or what a promise resolves to, the typed array type its export declares. */
+/**
+ * Gives a result, or what a promise resolves to, the typed array type its export declares, where the engine has it: Node
+ * 22 lacks `Float16Array`.
+ */
 function asTypedArray(value: unknown, name: string): unknown {
   if (value instanceof Promise) return value.then((settled) => asTypedArray(settled, name));
-  return Array.isArray(value) ? (globalThis as Exports)[name].from(value) : value;
+  return Array.isArray(value) ? ((globalThis as Exports)[name]?.from(value) ?? value) : value;
 }
 
-/** Without trailing `undefined`s, which ask for the same as leaving the arguments out. */
-function passedCount(args: readonly unknown[]): number {
+/** Only the typed scalar ABI encodes an optional trailing `undefined` as omission. */
+function scalarCount(args: readonly unknown[]): number {
   let count = args.length;
   while (count > 0 && args[count - 1] === undefined) count--;
   return count;
@@ -56,6 +59,11 @@ export function settleAfterCall(exports: Exports): void {
 
 class ValueBridge {
   private pending: PendingPromise[] = [];
+
+  private pollQueued = false;
+
+  // One past the largest live watch handle in modules with a numbered value table.
+  private retained = 0;
 
   private depth = 0;
 
@@ -102,7 +110,6 @@ class ValueBridge {
   }
 
   private callWithValues(wrapper: Function, hasRest: boolean, args: readonly unknown[]): unknown {
-    const count = passedCount(args);
     const seen = new Map<object, Handle>();
     const params: Handle[] = [];
     const slots = wrapper.length - 1;
@@ -110,7 +117,8 @@ class ValueBridge {
     for (let index = 0; index < slots; index++) {
       params.push(this.toModule(index < restAt ? args[index] : args.slice(index), seen));
     }
-    const handle = this.run(wrapper, count, ...params);
+    // The values in padded slots cannot distinguish a missing argument from an explicit undefined.
+    const handle = this.run(wrapper, args.length, ...params);
     const threw = this.invoke("take_threw") === 1;
     const value = this.toHost(handle, new Map());
     this.checkpoint();
@@ -133,7 +141,7 @@ class ValueBridge {
 
   /** The typed form: only strings need carrying, every other argument crosses as it is. */
   callScalar(wrapper: Function, types: string, args: readonly unknown[]): unknown {
-    const count = passedCount(args);
+    const count = scalarCount(args);
     const params = Array.from(types.slice(0, -1), (type, index) => {
       const omitted = index >= count && type === type.toUpperCase();
       if (type.toLowerCase() !== "s") return omitted ? 0 : args[index];
@@ -176,11 +184,22 @@ class ValueBridge {
     };
     if (Array.isArray(value)) {
       const array = remember(this.invoke("array"));
-      for (let index = 0; index < value.length; index++) this.invoke("push", array, this.toModule(value[index], seen));
+      // Copy own indexed values once, not named properties, descriptors or the source prototype.
+      // An older module only knows how to append values. A new one can skip a whole gap per call.
+      const gap = this.helper("array_gap");
+      const length = value.length;
+      let next = 0;
+      for (let index = 0; index < length; index++) {
+        if (gap && !Object.hasOwn(value, index)) continue;
+        if (next !== index) gap!(array, index);
+        this.invoke("push", array, this.toModule(value[index], seen));
+        next = index + 1;
+      }
+      if (next !== length) gap!(array, length);
       return array;
     }
     if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
-      const name = TYPED_ARRAY_NAMES.find((candidate) => value instanceof globalThis[candidate])!;
+      const name = TYPED_ARRAY_NAMES.find((candidate) => value instanceof (globalThis as Exports)[candidate])!;
       const elements = value as unknown as ArrayLike<number | bigint>;
       const array = remember(this.build(`new_${name}`, value, elements.length));
       for (let index = 0; index < elements.length; index++) {
@@ -252,8 +271,18 @@ class ValueBridge {
       return value;
     };
     switch (kind) {
-      case K.array:
-        return this.elements(this.invoke("list", handle), seen, remember([]));
+      case K.array: {
+        const array = remember<unknown[]>([]);
+        const at = this.helper("array_at");
+        if (!at) return this.elements(this.invoke("list", handle), seen, array);
+        const length = this.invoke("count", handle);
+        for (let index = 0; index < length; index++) {
+          const child = at(handle, index);
+          if (child !== -1) array[index] = this.toHost(child, seen);
+        }
+        array.length = length;
+        return array;
+      }
       case K.bytes:
         return remember(this.typedArray(handle, seen));
       case K.map: {
@@ -316,34 +345,52 @@ class ValueBridge {
   private promise(handle: Handle): Promise<unknown> {
     const state = this.invoke("watch", handle);
     return new Promise((resolve, reject) => {
-      this.pending.push({ state, resolve, reject });
+      this.keep({ state, resolve, reject });
     });
+  }
+
+  private keep(entry: PendingPromise): void {
+    this.pending.push(entry);
+    if (typeof entry.state === "number") this.retained = Math.max(this.retained, entry.state + 1);
   }
 
   /** A module that names its values by number forgets them after a call, up to the last one a promise waits for. */
   private release(): void {
     const release = this.exports[VALUES_END];
     if (!release) return;
-    const kept = this.pending.map(({ state }) => (state as number) + 1);
-    release(Math.max(0, ...kept));
+    release(this.retained);
   }
 
   /** Runs the promise jobs that a call left and looks at the promises JavaScript waits for; shows what was printed. */
   checkpoint(): void {
-    scheduleNativeMicrotaskCheckpoint(this.exports);
+    scheduleNativeMicrotaskCheckpoint(this.exports, this.afterDrain);
     const jobs = this.exports[RUN_JOBS];
     if (jobs) this.run(jobs);
     printConsoleOutput(this.exports);
-    if (this.pending.length > 0) queueMicrotask(() => this.withValues(() => this.settle()));
+    if (!this.pending.length || this.pollQueued) return;
+    this.pollQueued = true;
+    queueMicrotask(() => {
+      this.pollQueued = false;
+      this.withValues(() => this.settle());
+    });
   }
+
+  // A native drain after the observation point can settle more watches.
+  // Empty drains must not each rescan the same open promises.
+  private readonly afterDrain = (): void => {
+    if (!this.pollQueued && this.pending.length) this.withValues(() => this.settle());
+  };
 
   private settle(): void {
     const waiting = this.pending;
     this.pending = [];
+    this.retained = 0;
+    let unresolved = 0;
     for (const entry of waiting) {
       const done = this.invoke("watch_done", entry.state) as number;
       if (done === 0) {
-        this.pending.push(entry);
+        this.keep(entry);
+        unresolved++;
         continue;
       }
       try {
@@ -354,7 +401,7 @@ class ValueBridge {
       }
     }
     // A settled promise can hold another one, which nothing has looked at yet.
-    if (this.pending.some((entry) => !waiting.includes(entry))) this.checkpoint();
+    if (this.pending.length > unresolved) this.checkpoint();
   }
 }
 

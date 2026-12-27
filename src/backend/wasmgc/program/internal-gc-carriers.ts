@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { forgetCode, seek } from "../../../wasm/physical/code-columns.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -16,7 +17,7 @@ import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
 import { outlineFailureArms, outlineRelationalMissArms, outlineTypeErrorThrows } from "./cold-branches.js";
 import { literalEqualities } from "./literal-string-equality.js";
-import { retypeCode, retypeDefinition } from "./retype-module.js";
+import { retypeCode, retypeDefinition, TYPED_BLOCKS } from "./retype-module.js";
 import { keepsTypeIdentities } from "./type-identities.js";
 import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
@@ -37,14 +38,23 @@ type ClosedProjection = JavaScriptReadModule & {
   realmCopies?: RealmCopySlots;
 };
 
-/**
- * The passes over a whole program, before its backend decides how objects are stored. (#8731) It is the one switch
- * of proper tail calls: the WASI target does not come here, until its engines are tested with them.
- */
+/** The passes over a whole program, before its backend decides how objects are stored; proper tail calls (#8731) come last. */
 export function finalizeInternalGcProgram<M extends ClosedProjection>(
   program: M,
   profiling?: PropertyReadTrainingRequest<M>,
   compactRecordParentCache = false,
+): M {
+  try {
+    return runPasses(program, profiling, compactRecordParentCache);
+  } finally {
+    forgetCode();
+  }
+}
+
+function runPasses<M extends ClosedProjection>(
+  program: M,
+  profiling: PropertyReadTrainingRequest<M> | undefined,
+  compactRecordParentCache: boolean,
 ): M {
   const mod = copyRealms(program);
   const closed = internalGcCarriers(mod);
@@ -83,7 +93,7 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
         registeredI31Difference(mod.types),
       ),
     compactRecordParentCache,
-    targetProfile,
+    targetProfile?.size ? targetProfile : undefined,
     preparedGuardedCallHeat(mod.types),
     populate,
   );
@@ -102,7 +112,7 @@ function booleanTests(mod: ClosedProjection) {
   const calls = directCallMatcher(mod);
   const check = physicalFunctionIndex(mod, demand.check);
   const box = physicalFunctionIndex(mod, demand.box);
-  return (op: NeutralInstr, out: NeutralInstr[]): boolean => {
+  const fuse = (op: NeutralInstr, out: NeutralInstr[]): boolean => {
     const boxed = out.at(-1);
     if (!boxed || !calls(op, check) || !calls(boxed, box)) return false;
     out.pop();
@@ -110,6 +120,7 @@ function booleanTests(mod: ClosedProjection) {
       out.push(atPosition<NeutralInstr>({ op: "i32.eqz" }, position));
     return true;
   };
+  return { check, fuse };
 }
 
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
@@ -130,13 +141,16 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
   };
   const types = mod.types.map((type) => retypeDefinition(type, value));
   if (!eligible) return mod;
-  const fuseBooleanTest = booleanTests(mod);
+  const tests = booleanTests(mod);
   const literals = literalEqualities(mod, flat);
-  const code = retypeCode(mod, value, (op, out) => {
+  const replaced = seek([...TYPED_BLOCKS, "value.from_object", "value.to_object", "value.null"], mod, {
+    calls: [tests?.check, literals?.strict],
+  });
+  const code = retypeCode(mod, value, replaced, (op, out) => {
     if (op.op === "value.from_object" || op.op === "value.to_object") conversions++;
     // eqref is a subtype of anyref and has the same null value.
     else if (op.op === "value.null") out.push({ op: "object.null", type: COMPARABLE_OBJECT });
-    else if (!fuseBooleanTest?.(op, out) && !literals?.fuse(op, out)) out.push(op);
+    else if (!tests?.fuse(op, out) && !literals?.fuse(op, out)) out.push(op);
   });
   if (!eligible || !conversions || !keepsTypeIdentities(mod, types, publicTypes)) return mod;
   if (literals) {

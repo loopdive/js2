@@ -296,6 +296,8 @@ export interface CompileResult {
   regExpModule?: Uint8Array;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
+  /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
+  linear?: CompileResult;
   /** WAT text representation (debug) */
   wat: string;
   /** TypeScript declaration file for exports and imports */
@@ -510,8 +512,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
   environment?: "wasi";
   /**
-   * (#9529) The host of an IR command answers the calls of `navigator.gpu`, as a native program does that was built with
-   * wgpu-native. Without it `navigator.gpu` is something the program asks for and the host does not have.
+   * (#9529) The host of an IR command answers the calls of `navigator.gpu`, as wgpu-native does for a native program.
+   * (#9883) A Python program finds `torch.accelerator`, and asks its embedder for `webgpu-kernels` if it uses that.
    */
   webgpu?: boolean;
   /** Emit WAT debug output (default: true) */
@@ -552,6 +554,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
+  /**
+   * (#9824) Compile for linear memory as well: {@link CompileResult.linear}. The two share all work up to the target's
+   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript. Only on the
+   * IR path, with target "standalone".
+   */
+  besideLinear?: boolean;
   /**
    * (#8980) Which compiler to use. `false` is the legacy one, anything else the IR path (#9177). What a program needs and
    * the IR path lacks, such as WIT or the page's `document`, is an error that names it. With `true` only an
@@ -933,6 +941,11 @@ export interface CompileOptions extends PreparedProfileOptions {
   abi?: "default" | "c";
   /** Enable hardened mode: reject eval, Function constructor, with, __proto__ at compile time */
   hardened?: boolean;
+  /**
+   * (#9870) Report the type errors of TypeScript files, as `tsc` does; one that the compiler grades as an error stops the
+   * compile. Without it a type is a hint, and a wrong one behaves as in JavaScript. The legacy compiler always checks.
+   */
+  checkTypes?: boolean;
   /** Skip semantic diagnostics for faster compilation (checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
   /**
@@ -966,6 +979,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    * one, whose vectors may be wider; `js2 --native` chooses it. Neither changes a result.
    */
   laneWidth?: LaneWidth;
+  /**
+   * (#9566) On the IR path with target `linear`: let several threads run the iterations of long loops that are independent
+   * (default: false). They help once the host has lent them, with `startHelpers` from `@loopdive/js2/threads`; without
+   * them the program runs alone. The module then has a shared memory, which its engine has to support. No result changes.
+   */
+  threads?: boolean;
   /**
    * Experimental: route a narrow set of functions through the middle-end IR
    * (see `src/ir/`). Defaults to **on** since #1131 (the driver passes
@@ -1148,9 +1167,9 @@ export interface CompileOptions extends PreparedProfileOptions {
    *                       #2698 slice; here `deno` routes through the same
    *                       node-emulation/no-DOM ambient surface as `node`.)
    *
-   * `undefined` (unset) preserves today's behaviour exactly: the DOM ambient
-   * surface is loaded and `emulateNode` is driven solely by its own option /
-   * `node:`-import auto-detection. Type-level only; does not change emitted wasm.
+   * `undefined` (unset): the DOM ambient surface is loaded and `emulateNode` is
+   * driven solely by its own option / `node:`-import auto-detection. Type-level
+   * only, but `"node"` on the IR path brings Node's `Buffer` and `process` (#9816).
    *
    * Precedence vs the backend `target` (e.g. `--target wasi`): the host surface
    * and the backend are independent. When this is unset, a `wasi`/`standalone`
@@ -1296,7 +1315,9 @@ async function onChosenPath(
 ): Promise<CompileResult> {
   if (!usesIrPath(options)) return withImportObject(refusedOnDirectPath(program.files) ?? (await direct()));
   const { compileOnIrPath } = await import("./ir-option/compile.js"); // The direct path needs nothing of it.
-  return withImportObject(await compileOnIrPath(program, options ?? {}));
+  const result = await compileOnIrPath(program, options ?? {});
+  if (result.linear) withImportObject(result.linear);
+  return withImportObject(result);
 }
 
 /**

@@ -979,7 +979,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     types: Object.freeze(types),
     globals: Object.freeze(globals),
     ...population,
-    arrayCheckedKeys: k.arrays?.dense.checkedKeys,
+    denseArrays: k.arrays?.dense,
     generators: k.generators,
     proxies: k.proxies,
     kernel: k.kernel,
@@ -1296,6 +1296,7 @@ export function requireCompletedNativeRuntimeSlots(
   return Object.freeze({
     ...(k && {
       builtinSingletons: {
+        ownData: { get: intrinsicIndex("js.object.get"), object: k.layouts.object.typeIndex },
         ...(storage &&
           ((literal !== undefined && define !== undefined) || batchElement !== undefined) && {
             literals: {
@@ -1377,7 +1378,14 @@ export function requireCompletedNativeRuntimeSlots(
           stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
-          ...(k.arrays && { arrays: arrayReadSlots(tx, k.arrays, k.kernel.objects) }),
+          copyOwn: intrinsicIndex("js.object.try-copy-own"),
+          ...(k.arrays && {
+            arrays: {
+              ...arrayReadSlots(tx, k.arrays, k.kernel.objects),
+              dense: k.arrays.dense.types,
+              tail: intrinsicIndex("js.object.try-array-tail-read"),
+            },
+          }),
           ...(sourceCallProbe !== undefined &&
             sourceInitFunction !== undefined &&
             callKey?.op === "global.get" && {

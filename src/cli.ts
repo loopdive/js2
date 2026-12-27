@@ -79,6 +79,8 @@ Options:
                       linear  the linear-memory backend.
                     The JS host mode (web, node, deno, gc) left main with #8057
                     and lives on branch js-host-mode; naming it is an error.
+  --beside-linear   Write the program for linear memory too (<name>.linear.wasm),
+                    in one compile with --target standalone (#9824). IR path only.
   --standalone      Shorthand for --target standalone (pure WasmGC, no JS host,
                     no WASI). Forces nativeStrings: true and refuses to emit
                     wasm:js-string or env JS-host imports.
@@ -101,6 +103,10 @@ Options:
                     built-ins before the program runs, so that no code can
                     change what all code shares (#9262). Always compiles on the
                     IR path.
+  --omit-function-source
+                    Leave the source text of functions out, which makes the
+                    module smaller. A function converted to a string is then
+                    "function () { [native code] }" (#9894). IR path only.
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
@@ -121,6 +127,10 @@ Options:
                     Give a native program navigator.gpu for calculations on the
                     graphics processor. <dir> is an unpacked release of
                     wgpu-native, which the program needs beside it or there.
+  --threads         With --target linear: let several threads run the iterations
+                    of long loops that are independent (#9566). They help once
+                    startHelpers from @loopdive/js2/threads has started them.
+                    The module then has a shared memory.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -194,11 +204,13 @@ Options:
                     With --ir it also keeps the optimized functions of this
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
-                    The exception is --ir with -O0: a program that prints
-                    objects and needs no clock, timer or WASI is linked to
-                    the compiled console library that ships with js2. The
-                    build takes about half the time and the file has about
-                    2 MB. Not with --emit-wat.
+                    The exception is --ir with -O0 or --prefer quick-build:
+                    a program that prints objects or uses timers, web
+                    classes such as URL and Response or Node's modules, but
+                    no Temporal, Intl or WASI, is linked to a compiled
+                    library that ships with js2. The build takes less than
+                    half the time and the file has 2 to 5 MB, or 17 MB with
+                    Node's modules. Not with --emit-wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -218,6 +230,8 @@ Options:
                     'production' sets process.env.NODE_ENV="production" and
                     typeof process / typeof window to "undefined".
                     'development' sets process.env.NODE_ENV="development".
+  --check-types     Report the type errors of TypeScript files, as tsc does.
+                    Without it a wrong type behaves as in JavaScript.
   --skip-semantic-diagnostics
                     Skip TypeScript SEMANTIC checking (syntax errors still
                     fail). Intended for compiling plain JavaScript packages,
@@ -279,8 +293,11 @@ let utf8Storage = false;
 let ir: boolean | undefined;
 let guardKeys = false;
 let freezeBuiltIns = false;
+let omitFunctionSource = false;
 let jsStringBuiltins = false;
 let hideTime = false;
+let besideLinear = false;
+let threads = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
 let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
@@ -309,6 +326,7 @@ const defines: Record<string, string> = {};
 // `js2wasm <plain-js-package>` died at the diagnostic gate below on noise that
 // never reaches codegen.
 let skipSemanticDiagnostics = false;
+let checkTypes = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i]!;
@@ -343,6 +361,8 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     prefer = value;
+  } else if (arg === "--check-types") {
+    checkTypes = true;
   } else if (arg === "--skip-semantic-diagnostics") {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
@@ -394,10 +414,16 @@ for (let i = 0; i < args.length; i++) {
     guardKeys = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
+  } else if (arg === "--omit-function-source") {
+    omitFunctionSource = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
     hideTime = true;
+  } else if (arg === "--beside-linear") {
+    besideLinear = true;
+  } else if (arg === "--threads") {
+    threads = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -590,7 +616,13 @@ if (native && programPath === absInput) {
   process.exit(1);
 }
 
-const irOnly = jsStringBuiltins ? "--js-string-builtins" : hideTime ? "--hide-time" : undefined;
+const irOnly = jsStringBuiltins
+  ? "--js-string-builtins"
+  : hideTime
+    ? "--hide-time"
+    : besideLinear
+      ? "--beside-linear"
+      : undefined;
 if (irOnly && ir === false) {
   console.error(`${irOnly} works on the IR path only, without --no-ir`);
   process.exit(1);
@@ -616,8 +648,11 @@ const compileOptions = {
   ...(ir === undefined ? {} : { ir }),
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
+  ...(omitFunctionSource ? { omitFunctionSource } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
+  ...(besideLinear ? { besideLinear } : {}),
+  ...(threads ? { threads } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
@@ -626,6 +661,7 @@ const compileOptions = {
   ...(packageCacheDir ? { packageCacheDir } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
   ...(emitPerformanceReport ? {} : { performanceReport: false }),
+  ...(checkTypes ? { checkTypes } : {}),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
   ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),
@@ -635,7 +671,8 @@ const compileOptions = {
 if (ir && packageCacheDir) {
   useFunctionStore(openFunctionStore(packageCacheDir));
   // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
-  if (optimize === false && target !== "linear" && !compileOptions.emitWat && !explainMode) {
+  const isDevelopmentBuild = optimize === false || prefer === "quick-build";
+  if (isDevelopmentBuild && target !== "linear" && !compileOptions.emitWat && !explainMode) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
     useLibraryStore(openLibraryStore(packageCacheDir));
   }
@@ -660,6 +697,9 @@ async function print(text: string): Promise<void> {
   await new Promise<void>((done) => process.stdout.write(text, () => done()));
 }
 
+/** The program for linear memory, if one was asked for. */
+const { linear } = result;
+
 const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   const severity = e.severity === "warning" ? "warning" : "error";
   // #1929 — prefer the diagnostic's own source file when present (multi-file
@@ -668,8 +708,9 @@ const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   console.error(`${where}:${e.line}:${e.column} - ${severity}: ${e.message}`);
 };
 
-if (!result.success) {
-  for (const e of result.errors) printDiagnostic(e);
+for (const { success, errors } of linear ? [result, linear] : [result]) {
+  if (success) continue;
+  for (const e of errors) printDiagnostic(e);
   process.exit(1);
 }
 
@@ -812,6 +853,15 @@ if (emitWasm) {
   emittedWasmPath = wasmPath;
 }
 
+if (linear) {
+  const wasmPath = resolve(dir, `${name}.linear.wasm`);
+  writeFileSync(wasmPath, linear.binary);
+  console.log(`${wasmPath}  (${linear.binary.byteLength} bytes)`);
+  const helperPath = resolve(dir, `${name}.linear.imports.js`);
+  writeFileSync(helperPath, linear.importsHelper);
+  console.log(`${helperPath}  (${linear.importsHelper.length} chars)`);
+}
+
 if (result.wat) {
   const watPath = resolve(dir, `${name}.wat`);
   writeFileSync(watPath, result.wat);
@@ -859,6 +909,8 @@ if (toProvide.length > 0) {
   console.log(
     `Pass the bytes of ${name}.regexp.wasm as options.regExpModule to instantiateBytes in ${name}.imports.js.`,
   );
+} else if (!quiet && threads) {
+  console.log("\nTo run it with more threads: startHelpers from @loopdive/js2/threads, in Node or a web page");
 } else if (!quiet && emittedWasmPath) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }
