@@ -1,0 +1,21 @@
+0 False False -1 <0>
+None False True -1 <None>
+1 True False 1 <1>
+None False True -1 <None>
+2 False False 2 <2>
+nothing a b c of 3.0 nothing of 8.0
+9 None [None, 1] True
+None None
+0 even
+1 None
+2
+1
+0
+7 odd
+6 None
+None 0 None 0
+[1, 1, 2] [9, 5, 4] [] [1, 1, 2, 3, 4, 5, 9] []
+[1] [9] [] [4]
+[9, 5, 4] [1, 1, 2] [1]
+[0, 1, 2] [4, 3] [0, 1] []
+['a', 'b'] ['ccc', 'bb'] [(1, 'b'), (2, 'a')]

@@ -60,7 +60,7 @@ import { runHarness as runJsdomUpstreamSuite } from "../tests/dogfood/jsdom-upst
 import { runHarness as runPrettier } from "../tests/dogfood/prettier-harness.mjs";
 import { runHarness as runPrettierUpstreamSuite } from "../tests/dogfood/prettier-upstream-suite.mjs";
 import { runHarness as runReact } from "../tests/dogfood/react-harness.mjs";
-import { runReactDomSuite, runReactSuite } from "../tests/dogfood/react-jest-suite.mjs";
+import { reactSuiteTests, runReactDomSuite, runReactSuite } from "../tests/dogfood/react-jest-suite.mjs";
 import { runHarness as runLitUpstreamSuite } from "../tests/dogfood/lit-upstream-suite.mjs";
 import { runHarness as runHonoUpstreamSuite } from "../tests/dogfood/hono-upstream-suite.mjs";
 import { runHarness as runLodashUpstreamSuite } from "../tests/dogfood/lodash-upstream-suite.mjs";
@@ -970,23 +970,6 @@ function annotateUnavailableInfra(tests) {
   if (!tests || typeof tests !== "object") return tests;
   const unavailableInfra = Number.isFinite(tests.unavailableInfra) ? tests.unavailableInfra : 0;
   return { ...tests, unavailableInfra };
-}
-
-/**
- * What a card says about the tests of react or react-dom. Only those count (`total`) that pass in Node with the same
- * setup; `harnessIncompatible` are the others.
- */
-function reactSuiteTests({ extraction, results }, sourceIssue) {
-  return {
-    kind: "upstream-suite",
-    passed: results.passed,
-    total: results.scored,
-    executed: results.scored,
-    upstreamTestsSeen: extraction.testsRegistered,
-    harnessIncompatible: extraction.nativeFailed,
-    unavailableInfra: extraction.nativeFailed,
-    sourceIssue,
-  };
 }
 
 function githubRawSource(source, filePath) {
