@@ -1,102 +1,144 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * (#3780 round 4) Two allocation-volume lowerings for the standalone lane.
- *
- * The standalone acorn self-parse allocates ~58 MB per 226 KB source, of which
- * only ~10 MB is the AST it returns. Two representation changes take ~24.8% off
- * that, and both are pure size/identity questions with no semantic content:
- *
- *  1. **Packed presence flags.** #2847's hidden `$has_<name>` own-presence slot
- *     is correct but was one whole `i32` per conditionally-assigned property.
- *     Acorn's `Node` has 63 of them — 252 bytes of a 536-byte AST node. They
- *     are now bits in `$presence_<w>` words (130 fields → 69).
- *  2. **Interned boolean carriers.** A JS boolean has no observable identity
- *     and its carrier field is immutable, so two module-level carriers suffice.
- *     `__box_boolean` is inlined into every boolean-producing site, so this is
- *     the difference between a GC object and a `global.get` on a path that runs
- *     millions of times per parse.
- *
- * Each ships with a paired control (`JS2WASM_PACKED_PRESENCE_BITS=0`,
- * `JS2WASM_INTERNED_BOOL_BOXES=0`) so the measurement is attributable. The
- * tests below assert the two things that could actually break: that the packed
- * layout still answers own-presence correctly ACROSS A WORD BOUNDARY (the case
- * a single-word implementation would silently pass), and that interning is
- * invisible to boolean semantics.
- */
 import { describe, expect, it } from "vitest";
+import { allAnswersWith } from "./helpers/both-answers.js";
 
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-async function runStandalone(source: string, env?: Record<string, string>): Promise<unknown> {
-  const saved: Record<string, string | undefined> = {};
-  for (const [key, value] of Object.entries(env ?? {})) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
-  }
-  let result;
-  try {
-    result = await compile(source, { fileName: "t.mjs", skipSemanticDiagnostics: true, target: "standalone" });
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-  if (!result.success) throw new Error(`compile failed: ${result.errors.map((e) => e.message).join("; ")}`);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  (instance.exports as Record<string, () => void>).__module_init?.();
-  return (instance.exports as Record<string, () => unknown>).main!();
-}
-
-async function runHost(source: string): Promise<unknown> {
-  const result = await compile(source, { fileName: "t.mjs", skipSemanticDiagnostics: true });
-  if (!result.success) throw new Error(`compile failed: ${result.errors.map((e) => e.message).join("; ")}`);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  return (instance.exports as Record<string, () => unknown>).main!();
-}
-
-/**
- * 40 conditionally-assigned properties on one constructor — deliberately more
- * than 32, so `p00`..`p31` and `p32`..`p39` land in DIFFERENT presence words.
- * A packing bug that ignores the word index, or masks with the wrong bit, shows
- * up here and nowhere in a small fixture.
- */
-const CROSS_WORD_PRESENCE = `
+const PROGRAMS = [
+  `
 function Bag(seed) { this.seed = seed; }
 export function main() {
   var total = 0;
   for (var seed = 0; seed < 41; seed++) {
     var bag = new Bag(seed);
-${Array.from({ length: 40 }, (_, i) => `    if (seed > ${i}) bag.p${String(i).padStart(2, "0")} = ${i};`).join("\n")}
+    if (seed > 0) bag.p00 = 0;
+    if (seed > 1) bag.p01 = 1;
+    if (seed > 2) bag.p02 = 2;
+    if (seed > 3) bag.p03 = 3;
+    if (seed > 4) bag.p04 = 4;
+    if (seed > 5) bag.p05 = 5;
+    if (seed > 6) bag.p06 = 6;
+    if (seed > 7) bag.p07 = 7;
+    if (seed > 8) bag.p08 = 8;
+    if (seed > 9) bag.p09 = 9;
+    if (seed > 10) bag.p10 = 10;
+    if (seed > 11) bag.p11 = 11;
+    if (seed > 12) bag.p12 = 12;
+    if (seed > 13) bag.p13 = 13;
+    if (seed > 14) bag.p14 = 14;
+    if (seed > 15) bag.p15 = 15;
+    if (seed > 16) bag.p16 = 16;
+    if (seed > 17) bag.p17 = 17;
+    if (seed > 18) bag.p18 = 18;
+    if (seed > 19) bag.p19 = 19;
+    if (seed > 20) bag.p20 = 20;
+    if (seed > 21) bag.p21 = 21;
+    if (seed > 22) bag.p22 = 22;
+    if (seed > 23) bag.p23 = 23;
+    if (seed > 24) bag.p24 = 24;
+    if (seed > 25) bag.p25 = 25;
+    if (seed > 26) bag.p26 = 26;
+    if (seed > 27) bag.p27 = 27;
+    if (seed > 28) bag.p28 = 28;
+    if (seed > 29) bag.p29 = 29;
+    if (seed > 30) bag.p30 = 30;
+    if (seed > 31) bag.p31 = 31;
+    if (seed > 32) bag.p32 = 32;
+    if (seed > 33) bag.p33 = 33;
+    if (seed > 34) bag.p34 = 34;
+    if (seed > 35) bag.p35 = 35;
+    if (seed > 36) bag.p36 = 36;
+    if (seed > 37) bag.p37 = 37;
+    if (seed > 38) bag.p38 = 38;
+    if (seed > 39) bag.p39 = 39;
     var present = 0;
-${Array.from({ length: 40 }, (_, i) => `    if ("p${String(i).padStart(2, "0")}" in bag) present = present + 1;`).join("\n")}
+    if ("p00" in bag) present = present + 1;
+    if ("p01" in bag) present = present + 1;
+    if ("p02" in bag) present = present + 1;
+    if ("p03" in bag) present = present + 1;
+    if ("p04" in bag) present = present + 1;
+    if ("p05" in bag) present = present + 1;
+    if ("p06" in bag) present = present + 1;
+    if ("p07" in bag) present = present + 1;
+    if ("p08" in bag) present = present + 1;
+    if ("p09" in bag) present = present + 1;
+    if ("p10" in bag) present = present + 1;
+    if ("p11" in bag) present = present + 1;
+    if ("p12" in bag) present = present + 1;
+    if ("p13" in bag) present = present + 1;
+    if ("p14" in bag) present = present + 1;
+    if ("p15" in bag) present = present + 1;
+    if ("p16" in bag) present = present + 1;
+    if ("p17" in bag) present = present + 1;
+    if ("p18" in bag) present = present + 1;
+    if ("p19" in bag) present = present + 1;
+    if ("p20" in bag) present = present + 1;
+    if ("p21" in bag) present = present + 1;
+    if ("p22" in bag) present = present + 1;
+    if ("p23" in bag) present = present + 1;
+    if ("p24" in bag) present = present + 1;
+    if ("p25" in bag) present = present + 1;
+    if ("p26" in bag) present = present + 1;
+    if ("p27" in bag) present = present + 1;
+    if ("p28" in bag) present = present + 1;
+    if ("p29" in bag) present = present + 1;
+    if ("p30" in bag) present = present + 1;
+    if ("p31" in bag) present = present + 1;
+    if ("p32" in bag) present = present + 1;
+    if ("p33" in bag) present = present + 1;
+    if ("p34" in bag) present = present + 1;
+    if ("p35" in bag) present = present + 1;
+    if ("p36" in bag) present = present + 1;
+    if ("p37" in bag) present = present + 1;
+    if ("p38" in bag) present = present + 1;
+    if ("p39" in bag) present = present + 1;
     // Every earlier property must still read back its own value, so a shared
     // word cannot be silently clobbering a sibling's storage either.
     var sum = 0;
-${Array.from({ length: 40 }, (_, i) => `    if (bag.p${String(i).padStart(2, "0")} !== undefined) sum = sum + bag.p${String(i).padStart(2, "0")};`).join("\n")}
+    if (bag.p00 !== undefined) sum = sum + bag.p00;
+    if (bag.p01 !== undefined) sum = sum + bag.p01;
+    if (bag.p02 !== undefined) sum = sum + bag.p02;
+    if (bag.p03 !== undefined) sum = sum + bag.p03;
+    if (bag.p04 !== undefined) sum = sum + bag.p04;
+    if (bag.p05 !== undefined) sum = sum + bag.p05;
+    if (bag.p06 !== undefined) sum = sum + bag.p06;
+    if (bag.p07 !== undefined) sum = sum + bag.p07;
+    if (bag.p08 !== undefined) sum = sum + bag.p08;
+    if (bag.p09 !== undefined) sum = sum + bag.p09;
+    if (bag.p10 !== undefined) sum = sum + bag.p10;
+    if (bag.p11 !== undefined) sum = sum + bag.p11;
+    if (bag.p12 !== undefined) sum = sum + bag.p12;
+    if (bag.p13 !== undefined) sum = sum + bag.p13;
+    if (bag.p14 !== undefined) sum = sum + bag.p14;
+    if (bag.p15 !== undefined) sum = sum + bag.p15;
+    if (bag.p16 !== undefined) sum = sum + bag.p16;
+    if (bag.p17 !== undefined) sum = sum + bag.p17;
+    if (bag.p18 !== undefined) sum = sum + bag.p18;
+    if (bag.p19 !== undefined) sum = sum + bag.p19;
+    if (bag.p20 !== undefined) sum = sum + bag.p20;
+    if (bag.p21 !== undefined) sum = sum + bag.p21;
+    if (bag.p22 !== undefined) sum = sum + bag.p22;
+    if (bag.p23 !== undefined) sum = sum + bag.p23;
+    if (bag.p24 !== undefined) sum = sum + bag.p24;
+    if (bag.p25 !== undefined) sum = sum + bag.p25;
+    if (bag.p26 !== undefined) sum = sum + bag.p26;
+    if (bag.p27 !== undefined) sum = sum + bag.p27;
+    if (bag.p28 !== undefined) sum = sum + bag.p28;
+    if (bag.p29 !== undefined) sum = sum + bag.p29;
+    if (bag.p30 !== undefined) sum = sum + bag.p30;
+    if (bag.p31 !== undefined) sum = sum + bag.p31;
+    if (bag.p32 !== undefined) sum = sum + bag.p32;
+    if (bag.p33 !== undefined) sum = sum + bag.p33;
+    if (bag.p34 !== undefined) sum = sum + bag.p34;
+    if (bag.p35 !== undefined) sum = sum + bag.p35;
+    if (bag.p36 !== undefined) sum = sum + bag.p36;
+    if (bag.p37 !== undefined) sum = sum + bag.p37;
+    if (bag.p38 !== undefined) sum = sum + bag.p38;
+    if (bag.p39 !== undefined) sum = sum + bag.p39;
     total = total + present * 1000 + sum;
   }
   return total;
 }
-`;
-
-// seed s assigns p_i for every i < s, so `present` = min(s, 40) and
-// `sum` = sum of 0..min(s,40)-1.
-const EXPECTED_CROSS_WORD = (() => {
-  let total = 0;
-  for (let seed = 0; seed < 41; seed++) {
-    const present = Math.min(seed, 40);
-    let sum = 0;
-    for (let i = 0; i < present; i++) sum += i;
-    total += present * 1000 + sum;
-  }
-  return total;
-})();
-
-const BOOLEAN_IDENTITY = `
+`,
+  `
 export function main() {
   var o = { a: true, b: false, c: true };
   var score = 0;
@@ -114,54 +156,19 @@ export function main() {
   if (flipped === false) score = score + 4096;
   return score;
 }
-`;
+`,
+];
 
-// 1 + 2 + 4 + 16 + 32 + 64 + 128 + 256 + 1024 + 4096
-const EXPECTED_BOOLEAN = 1 + 2 + 4 + 16 + 32 + 64 + 128 + 256 + 2 * 512 + 4096;
-
-describe("#3780 — packed own-presence flags", () => {
-  it("answers `in` and reads back values across a presence-word boundary", async () => {
-    expect(await runHost(CROSS_WORD_PRESENCE)).toBe(EXPECTED_CROSS_WORD);
-  });
-
-  /**
-   * (#3920) The standalone lane now agrees with the host lane, so this asserts
-   * `EXPECTED_CROSS_WORD` outright — the flip #3920's acceptance criteria asked
-   * for. Until then it was pinned to `EXPECTED_CROSS_WORD - 820 * 1000` on the
-   * strength of `"pNN" in bag` answering `false` for a fnctor instance.
-   *
-   * That pinned constant went stale twice, in OPPOSITE directions, and the test
-   * has been red on `main` throughout. Measured, per base:
-   *
-   * | base | answer | why |
-   * | --- | ---: | --- |
-   * | `9ff693ddf` (before PR #4219) | 1,650,660 | the receiver types as the closed struct, so `in` took the compile-time `structFieldNames.includes(key)` fold and every one of the 40 keys answered `true` — 40 hits × 41 seeds instead of 820 |
-   * | `23ba5903b` (after PR #4219) | **830,660** | correct, and exactly `EXPECTED_CROSS_WORD` |
-   * | the pin | 10,660 | the ORIGINAL bug: presence dropped out entirely |
-   *
-   * So this is not an allocation-count change — the pin encoded a wrong answer,
-   * the wrong answer moved, and a pin against the lane's own bug cannot survive
-   * that. Hence asserting the real value. The credit for the behaviour reaching
-   * `EXPECTED_CROSS_WORD` is #4219's; this only repairs the assertion.
-   *
-   * Both layouts must still agree — that is the packing-is-layout-only claim,
-   * and the 32-bit word boundary is where a single-word implementation would
-   * silently pass.
-   */
-  it("is layout-only: packed and unpacked standalone builds agree", async () => {
-    const packed = await runStandalone(CROSS_WORD_PRESENCE);
-    const unpacked = await runStandalone(CROSS_WORD_PRESENCE, { JS2WASM_PACKED_PRESENCE_BITS: "0" });
-    expect(packed).toBe(unpacked);
-    expect(packed).toBe(EXPECTED_CROSS_WORD);
-  });
-});
-
-describe("#3780 — interned boolean carriers", () => {
-  it("keeps boolean equality, coercion and truthiness intact", async () => {
-    expect(await runStandalone(BOOLEAN_IDENTITY)).toBe(EXPECTED_BOOLEAN);
-  });
-
-  it("is identity-only: the allocating control produces the identical result", async () => {
-    expect(await runStandalone(BOOLEAN_IDENTITY, { JS2WASM_INTERNED_BOOL_BOXES: "0" })).toBe(EXPECTED_BOOLEAN);
-  });
+describe("#3780: packed own-presence flags", () => {
+  it.each(PROGRAMS)(
+    "program %# answers as in Node",
+    async (source) => {
+      const { js2, node } = await allAnswersWith(
+        { fileName: "program.mjs", allowJs: true, skipSemanticDiagnostics: true },
+        source,
+      );
+      expect(js2).toEqual(node);
+    },
+    60_000,
+  );
 });

@@ -356,12 +356,3 @@ export function buildStringFlattenNonFlatDefinition(
     body,
   };
 }
-
-/** The direct backend uses the original single-function definition. */
-export function buildStringFlattenDefinition(
-  layout: NativeStringLayout,
-  resources: StringFlattenResources,
-): NeutralFunction {
-  const nonFlat = buildStringFlattenNonFlatDefinition(layout, resources);
-  return { locals: nonFlat.locals, body: flattenEntryBody(layout, nonFlat.body) };
-}

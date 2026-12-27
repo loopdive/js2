@@ -18,12 +18,12 @@ describe("Async iteration equivalence", () => {
         }
         return total;
       }
-      export function main(): number {
-        return sumArray([1, 2, 3, 4, 5]) as any as number;
+      export async function main(): Promise<number> {
+        return await sumArray([1, 2, 3, 4, 5]);
       }
     `;
     const wasm = await compileToWasm(src);
-    expect(wasm.main()).toBe(15);
+    expect(await wasm.main()).toBe(15);
   });
 
   it("for await...of counts elements", async () => {
@@ -35,12 +35,12 @@ describe("Async iteration equivalence", () => {
         }
         return count;
       }
-      export function main(): number {
-        return countItems([10, 20, 30, 40]) as any as number;
+      export async function main(): Promise<number> {
+        return await countItems([10, 20, 30, 40]);
       }
     `;
     const wasm = await compileToWasm(src);
-    expect(wasm.main()).toBe(4);
+    expect(await wasm.main()).toBe(4);
   });
 
   it("for await...of accumulates products", async () => {
@@ -52,12 +52,12 @@ describe("Async iteration equivalence", () => {
         }
         return result;
       }
-      export function main(): number {
-        return product([2, 3, 5]) as any as number;
+      export async function main(): Promise<number> {
+        return await product([2, 3, 5]);
       }
     `;
     const wasm = await compileToWasm(src);
-    expect(wasm.main()).toBe(30);
+    expect(await wasm.main()).toBe(30);
   });
 
   it("for await...of with conditional accumulation", async () => {
@@ -69,12 +69,12 @@ describe("Async iteration equivalence", () => {
         }
         return total;
       }
-      export function main(): number {
-        return sumPositive([1, -2, 3, -4, 5]) as any as number;
+      export async function main(): Promise<number> {
+        return await sumPositive([1, -2, 3, -4, 5]);
       }
     `;
     const wasm = await compileToWasm(src);
-    expect(wasm.main()).toBe(9);
+    expect(await wasm.main()).toBe(9);
   });
 
   it("for await...of with break", async () => {
@@ -87,12 +87,12 @@ describe("Async iteration equivalence", () => {
         }
         return total;
       }
-      export function main(): number {
-        return sumUntilNeg([1, 2, 3, -1, 4, 5]) as any as number;
+      export async function main(): Promise<number> {
+        return await sumUntilNeg([1, 2, 3, -1, 4, 5]);
       }
     `;
     const wasm = await compileToWasm(src);
-    expect(wasm.main()).toBe(6);
+    expect(await wasm.main()).toBe(6);
   });
 
   it("for await...of over string characters", async () => {
@@ -104,12 +104,12 @@ describe("Async iteration equivalence", () => {
         }
         return n;
       }
-      export function main(): number {
-        return countChars("hello") as any as number;
+      export async function main(): Promise<number> {
+        return await countChars("hello");
       }
     `;
     const wasm = await compileToWasm(src);
-    expect(wasm.main()).toBe(5);
+    expect(await wasm.main()).toBe(5);
   });
 
   it("nested for await...of loops", async () => {
@@ -123,12 +123,12 @@ describe("Async iteration equivalence", () => {
         }
         return total;
       }
-      export function main(): number {
-        return nestedSum([1, 2], [3, 4]) as any as number;
+      export async function main(): Promise<number> {
+        return await nestedSum([1, 2], [3, 4]);
       }
     `;
     const wasm = await compileToWasm(src);
     // (1*3 + 1*4) + (2*3 + 2*4) = 7 + 14 = 21
-    expect(wasm.main()).toBe(21);
+    expect(await wasm.main()).toBe(21);
   });
 });

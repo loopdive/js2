@@ -6,8 +6,8 @@
 // being measured now (otherwise P1 merges on a free first timeout and every
 // later group, whose base is P1's measurement, is parked).
 //
-// One module so the IR queue gate (test262-edition-scope.ts) and the legacy
-// completed-edition check (test262-edition-ratchet.ts) judge rows alike.
+// One module so the queue gate and the protected lane (test262-edition-scope.ts)
+// and the edition ratchet (test262-edition-ratchet.ts) judge rows alike.
 
 /** A watched row is measured alone, under this ceiling (section 3 of #7537): 22 s for the slowest Temporal files (#8908). */
 export const RECHECK_COMPILE_TIMEOUT_MS = 60_000;
@@ -20,11 +20,10 @@ export const RECHECK_COMPILE_TIMEOUT_MS = 60_000;
 export const RECHECK_MAX_ROWS = 50;
 
 /**
- * The `sourceSha` of a baseline built from the completed rule alone: there was
- * no earlier measurement, so every row of a completed edition counts as passing
- * but its exceptions.
+ * The `sourceSha` of a baseline built from the ever-green rule alone: there was
+ * no earlier measurement, so every test that ever passed counts as passing.
  */
-export const COMPLETED_RULE_SHA = "completed-rule";
+export const EVER_GREEN_RULE_SHA = "ever-green-rule";
 
 /** A passing row that now stops at compile_timeout: listed, never gated on first sight. */
 export function isListedTimeout(was, now) {

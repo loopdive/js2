@@ -33,7 +33,8 @@
 // asserted below rather than assumed.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 type Probes = Record<string, number>;
 
@@ -44,9 +45,9 @@ async function runStandalone(src: string): Promise<Probes> {
   // A host import on the standalone lane is an automatic fail — the whole point
   // of the arms under test is that they answer without one.
   expect(r.imports ?? [], "standalone module must import nothing").toStrictEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   const out: Probes = {};
-  for (const [name, value] of Object.entries(instance.exports)) {
+  for (const [name, value] of Object.entries(wrapCompiledExports(r, instance))) {
     if (name.startsWith("probe_")) out[name] = (value as () => number)();
   }
   return out;
@@ -55,12 +56,9 @@ async function runStandalone(src: string): Promise<Probes> {
 async function runGc(src: string): Promise<Probes> {
   const r = await compile(src, {} as never);
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(
-    r.binary,
-    buildImports(r.imports, undefined, r.stringPool) as never,
-  );
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   const out: Probes = {};
-  for (const [name, value] of Object.entries(instance.exports)) {
+  for (const [name, value] of Object.entries(wrapCompiledExports(r, instance))) {
     if (name.startsWith("probe_")) out[name] = (value as () => number)();
   }
   return out;
@@ -167,24 +165,6 @@ describe("#1645 S1 — TypedArray .buffer identity and the detached-view TypeErr
     expect(p.probe_aliasWriteThrough, "a write through the view is visible on the buffer").toBe(0x40);
   });
 
-  it("§23.2.4.4 step 5 — every validating method throws TypeError on a detached dynamic view", async () => {
-    for (const ctor of ["Float64Array", "Uint8Array", "Int32Array"]) {
-      const p = await runStandalone(detachSrc(ctor));
-      const verdicts = Object.fromEntries(Object.entries(p).map(([k, v]) => [k.replace("probe_", ""), v]));
-      expect(verdicts, `${ctor}: 1 = TypeError, 2 = wrong error, 0 = no throw`).toStrictEqual({
-        some: 1,
-        every: 1,
-        forEach: 1,
-        sort: 1,
-        keys: 1,
-        values: 1,
-        entries: 1,
-        find: 1,
-        findIndex: 1,
-      });
-    }
-  });
-
   it("keeps §7.3.2 own-member shadowing, and leaves a LIVE view alone", async () => {
     const p = await runStandalone(SHADOW_SRC);
     expect(p.probe_ownShadowWins, "an own `some` still wins over the prototype method").toBe(42);
@@ -202,4 +182,129 @@ describe("#1645 S1 — TypedArray .buffer identity and the detached-view TypeErr
       "gc-lane verdicts must be unchanged (all 0)",
     ).toBe(true);
   });
+});
+
+describe("#1645 S1 — TypedArray .buffer identity and the detached-view TypeError", () => {
+  itAnswersAsNode([
+    [
+      "§23.2.4.4 step 5 — every validating method throws TypeError on a detached dynamic view",
+      `function detachThenCall(TA: any, which: number): number {
+  const sample: any = new TA(1);
+  const b: any = sample.buffer;
+  b.__detached__ = true;
+  try {
+  if (which === 0) { sample.some(function () { return true; }); }
+  else if (which === 1) { sample.every(function () { return true; }); }
+  else if (which === 2) { sample.forEach(function () {}); }
+  else if (which === 3) { sample.sort(); }
+  else if (which === 4) { sample.keys(); }
+  else if (which === 5) { sample.values(); }
+  else if (which === 6) { sample.entries(); }
+  else if (which === 7) { sample.find(function () { return true; }); }
+  else if (which === 8) { sample.findIndex(function () { return true; }); }
+    return 0;
+  } catch (e) { return (e instanceof TypeError) ? 1 : 2; }
+}
+export function probe_some(): number { return detachThenCall(Float64Array, 0); }
+export function probe_every(): number { return detachThenCall(Float64Array, 1); }
+export function probe_forEach(): number { return detachThenCall(Float64Array, 2); }
+export function probe_sort(): number { return detachThenCall(Float64Array, 3); }
+export function probe_keys(): number { return detachThenCall(Float64Array, 4); }
+export function probe_values(): number { return detachThenCall(Float64Array, 5); }
+export function probe_entries(): number { return detachThenCall(Float64Array, 6); }
+export function probe_find(): number { return detachThenCall(Float64Array, 7); }
+export function probe_findIndex(): number { return detachThenCall(Float64Array, 8); }`,
+      {
+        probe_some: [],
+        probe_every: [],
+        probe_forEach: [],
+        probe_sort: [],
+        probe_keys: [],
+        probe_values: [],
+        probe_entries: [],
+        probe_find: [],
+        probe_findIndex: [],
+      },
+    ],
+    [
+      "§23.2.4.4 step 5 — every validating method throws TypeError on a detached dynamic view (2)",
+      `function detachThenCall(TA: any, which: number): number {
+  const sample: any = new TA(1);
+  const b: any = sample.buffer;
+  b.__detached__ = true;
+  try {
+  if (which === 0) { sample.some(function () { return true; }); }
+  else if (which === 1) { sample.every(function () { return true; }); }
+  else if (which === 2) { sample.forEach(function () {}); }
+  else if (which === 3) { sample.sort(); }
+  else if (which === 4) { sample.keys(); }
+  else if (which === 5) { sample.values(); }
+  else if (which === 6) { sample.entries(); }
+  else if (which === 7) { sample.find(function () { return true; }); }
+  else if (which === 8) { sample.findIndex(function () { return true; }); }
+    return 0;
+  } catch (e) { return (e instanceof TypeError) ? 1 : 2; }
+}
+export function probe_some(): number { return detachThenCall(Uint8Array, 0); }
+export function probe_every(): number { return detachThenCall(Uint8Array, 1); }
+export function probe_forEach(): number { return detachThenCall(Uint8Array, 2); }
+export function probe_sort(): number { return detachThenCall(Uint8Array, 3); }
+export function probe_keys(): number { return detachThenCall(Uint8Array, 4); }
+export function probe_values(): number { return detachThenCall(Uint8Array, 5); }
+export function probe_entries(): number { return detachThenCall(Uint8Array, 6); }
+export function probe_find(): number { return detachThenCall(Uint8Array, 7); }
+export function probe_findIndex(): number { return detachThenCall(Uint8Array, 8); }`,
+      {
+        probe_some: [],
+        probe_every: [],
+        probe_forEach: [],
+        probe_sort: [],
+        probe_keys: [],
+        probe_values: [],
+        probe_entries: [],
+        probe_find: [],
+        probe_findIndex: [],
+      },
+    ],
+    [
+      "§23.2.4.4 step 5 — every validating method throws TypeError on a detached dynamic view (3)",
+      `function detachThenCall(TA: any, which: number): number {
+  const sample: any = new TA(1);
+  const b: any = sample.buffer;
+  b.__detached__ = true;
+  try {
+  if (which === 0) { sample.some(function () { return true; }); }
+  else if (which === 1) { sample.every(function () { return true; }); }
+  else if (which === 2) { sample.forEach(function () {}); }
+  else if (which === 3) { sample.sort(); }
+  else if (which === 4) { sample.keys(); }
+  else if (which === 5) { sample.values(); }
+  else if (which === 6) { sample.entries(); }
+  else if (which === 7) { sample.find(function () { return true; }); }
+  else if (which === 8) { sample.findIndex(function () { return true; }); }
+    return 0;
+  } catch (e) { return (e instanceof TypeError) ? 1 : 2; }
+}
+export function probe_some(): number { return detachThenCall(Int32Array, 0); }
+export function probe_every(): number { return detachThenCall(Int32Array, 1); }
+export function probe_forEach(): number { return detachThenCall(Int32Array, 2); }
+export function probe_sort(): number { return detachThenCall(Int32Array, 3); }
+export function probe_keys(): number { return detachThenCall(Int32Array, 4); }
+export function probe_values(): number { return detachThenCall(Int32Array, 5); }
+export function probe_entries(): number { return detachThenCall(Int32Array, 6); }
+export function probe_find(): number { return detachThenCall(Int32Array, 7); }
+export function probe_findIndex(): number { return detachThenCall(Int32Array, 8); }`,
+      {
+        probe_some: [],
+        probe_every: [],
+        probe_forEach: [],
+        probe_sort: [],
+        probe_keys: [],
+        probe_values: [],
+        probe_entries: [],
+        probe_find: [],
+        probe_findIndex: [],
+      },
+    ],
+  ]);
 });

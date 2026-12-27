@@ -35,12 +35,7 @@ const work = mkdtempSync(join(tmpdir(), "wasi-0-3-"));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 async function compiled(source: string): Promise<Uint8Array> {
-  const result = await compile(source, {
-    fileName: "test.ts",
-    target: "wasi",
-    ir: false,
-    skipSemanticDiagnostics: true,
-  });
+  const result = await compile(source, { fileName: "test.ts", target: "wasi", skipSemanticDiagnostics: true });
   expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
   return result.binary!;
 }
@@ -79,7 +74,9 @@ describe("the component", () => {
   it("asks its host only for the WASI 0.3 interfaces its calls need", async () => {
     const wit: string = await componentWit(await toPreview3Component(await compiled(`console.log("hello");`)));
     const imports = [...wit.matchAll(/^ {2}import (.*);$/gm)].map(([, name]) => name);
-    expect(imports).toEqual(["types", "stdout", "stderr"].map((name) => `wasi:cli/${name}@0.3.0`));
+    // Beside the output: the clocks and the exit of the loop that waits for timers.
+    const interfaces = ["cli/types", "cli/stdout", "cli/stderr", "clocks/monotonic-clock", "clocks/system-clock"];
+    expect(imports).toEqual([...interfaces, "cli/exit"].map((name) => `wasi:${name}@0.3.0`));
     expect(wit).toContain("export wasi:cli/run@0.3.0;");
   });
 

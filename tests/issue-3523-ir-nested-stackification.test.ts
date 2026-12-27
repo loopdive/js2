@@ -1,17 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
-import {
-  asBlockId,
-  asValueId,
-  irVal,
-  type IrFunction,
-  type IrInstr,
-  type IrLowerResolver,
-  type IrType,
-} from "../src/ir/index.js";
+import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr, type IrType } from "../src/ir/nodes.js";
+import { type IrLowerResolver } from "../src/ir/lower.js";
 import { lowerIrFunctionToWasm } from "../src/ir/lower.js";
 import type { Instr } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

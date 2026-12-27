@@ -1,51 +1,23 @@
 import { frontendPhaseMatches, unitsMatchBinary } from "./test262-prepared-request.mjs";
 
-/** Compiler route identity is separate from backend, providers and IR_FIRST. */
-export const IR_COMPILER_PATH_BLOCKER = "ir-only-compiler-api-unavailable";
-export const IR_COMPILER_PATH_REASON =
-  "IR-only Test262 compilation is unavailable: public compile/compileMulti still use direct generators. " +
-  "The internal prepared pipeline has no adopted public complete-program route; IR_FIRST and per-unit IR telemetry are not IR-only execution.";
-
-export function parseTest262CompilerPath(raw) {
-  if (raw === undefined || raw === "" || raw === "legacy") return "legacy";
-  if (raw === "ir") return raw;
-  throw new Error(`Invalid compiler path: ${raw}; expected legacy or ir`);
-}
-
+/**
+ * The compiler a test262 run or report names. There is one, `ir`; reports made before #8896 may name the removed one,
+ * and only `summarizeTest262CompilerPaths` still reads those.
+ */
 export function requireTest262CompilerPath(raw) {
-  return parseTest262CompilerPath(raw);
+  if (raw === undefined || raw === "" || raw === "ir") return "ir";
+  if (raw === "legacy") throw new Error("The old AST-to-Wasm compiler is gone (#8896); the only compiler path is ir");
+  throw new Error(`Invalid compiler path: ${raw}; expected ir`);
 }
 
-export function test262CompilerPathStatus(raw) {
-  const compilerPath = parseTest262CompilerPath(raw);
-  return {
-    schema: "test262-compiler-path-status-v1",
-    compilerPath,
-    compilerPathVerified: false,
-    executionCompilerPath: "unknown",
-    state: "requested",
-  };
-}
-
-export function test262RequestedCompilerPathMetadata(raw, target) {
-  const compilerPath = requireTest262CompilerPath(raw);
-  return {
-    compilerPath,
-    ...(compilerPath === "ir" ? { requestedCompilerPath: "ir" } : {}),
-    compilerPathVerified: false,
-    executionCompilerPath: "unknown",
-    // This describes configuration, never proves which executable units ran.
-    // Actual target-profile.ts maps only linear to Linear; WASI stays WasmGC.
-    configuredCompilerPath:
-      compilerPath === "ir"
-        ? "ir"
-        : target === "linear"
-          ? "legacy"
-          : target === undefined || ["wasi", "standalone"].includes(target)
-            ? "hybrid"
-            : "unknown",
-  };
-}
+/** What a row says before the worker has proven which compiler made it. */
+export const TEST262_REQUESTED_COMPILER = Object.freeze({
+  compilerPath: "ir",
+  requestedCompilerPath: "ir",
+  compilerPathVerified: false,
+  executionCompilerPath: "unknown",
+  configuredCompilerPath: "ir",
+});
 
 /** Serialized reports describe producer observations; this function cannot issue runtime ownership. */
 export function summarizeTest262CompilerPaths(records, requested) {
@@ -147,8 +119,4 @@ export function summarizeTest262CompilerPaths(records, requested) {
     verifiedFrontendCases,
     unverifiedExecutionCases,
   };
-}
-
-export function test262CacheDirectoryName(raw) {
-  return parseTest262CompilerPath(raw) === "ir" ? ".test262-cache-ir" : ".test262-cache";
 }

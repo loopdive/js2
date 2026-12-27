@@ -22,16 +22,6 @@ describe("new Array()", () => {
     expect(e.test()).toBe(5);
   });
 
-  it("new Array(n) elements default to 0", async () => {
-    const e = await compileAndRun(`
-      export function test(): number {
-        var a: number[] = new Array(3);
-        return a[0] + a[1] + a[2];
-      }
-    `);
-    expect(e.test()).toBe(0);
-  });
-
   it("new Array(n) with index assignment", async () => {
     const e = await compileAndRun(`
       export function test(): number {

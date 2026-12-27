@@ -6,8 +6,6 @@
 // reference type asks for the detached finalization, which widens a copy, so the completed emission the
 // receipts check is never altered. Hosts and WASI keep their contract.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -86,18 +84,6 @@ const base = {
 } as const;
 const options = (target: "standalone" | "gc" | "wasi", fileName: string): Test262CompileOptions =>
   ({ ...base, target, fileName, ...(fileName.endsWith(".js") ? { allowJs: true } : {}) }) as Test262CompileOptions;
-
-function forbidDirectGenerators(): void {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
-}
 afterEach(() => {
   vi.restoreAllMocks();
   census.providers = census.slots = census.receipts = census.setup = census.plan = census.target = undefined;
@@ -107,7 +93,6 @@ afterEach(() => {
 const messages = (result: { errors: readonly { message: string }[] }) => result.errors.map((error) => error.message);
 
 async function present(source: string, fileName: string) {
-  forbidDirectGenerators();
   const result = await compile(source, options("standalone", fileName));
   expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();

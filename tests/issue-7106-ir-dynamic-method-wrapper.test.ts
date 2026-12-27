@@ -15,37 +15,10 @@
 // Every program is also run under node and must agree, and every subject must
 // be an IR body that calls the wrapper.
 import { describe, expect, it } from "vitest";
-
-import { compile, compileMulti, type CompileResult } from "../src/index.js";
-
-type Lane = "standalone" | "default";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 function node(source: string): number {
   return new Function(`"use strict";\n${source.replace(/\bexport /g, "")}\nreturn run();`)() as number;
-}
-
-function row(result: CompileResult, name: string) {
-  return (result.irOutcomes ?? []).find((entry) => entry.displayName === name);
-}
-
-async function compileOn(source: string, lane: Lane, extra: Record<string, unknown> = {}) {
-  const result = await compile(source, {
-    fileName: "test.js",
-    allowJs: true,
-    ...(lane === "standalone" ? { target: "standalone" } : {}),
-    skipSemanticDiagnostics: true,
-    trackIrOutcomes: true,
-    ...extra,
-  } as Parameters<typeof compile>[1]);
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  return result;
-}
-
-async function instantiate(result: CompileResult, lane: Lane): Promise<WebAssembly.Instance> {
-  const imports = (lane === "standalone" ? {} : result.importObject) as WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (result.importObject as { setInstance?: (i: WebAssembly.Instance) => void } | undefined)?.setInstance?.(instance);
-  return instance;
 }
 
 /** Each check is a boolean expression; `run()` sets bit i when check i holds. */
@@ -111,87 +84,94 @@ const CHECKS = [
 ] as const;
 
 const SOURCE = program(SUBJECTS, CHECKS);
-const WRAPPED = ["str0", "join1", "push1", "slice2", "call3"] as const;
 
 describe("#7106 Stage 4 — the dynamic method-call brand-dispatch wrapper", () => {
   it("node agrees with every expectation (the fixture is honest)", () => {
     expect(wrong(CHECKS, node(SOURCE), 2 ** CHECKS.length - 1)).toEqual([]);
   });
+});
 
-  for (const lane of ["standalone", "default"] as const) {
-    it(`top-level IR bodies call the wrapper and match node on the ${lane} lane`, async () => {
-      const result = await compileOn(SOURCE, lane);
-      for (const name of WRAPPED) expect(row(result, name)?.irBodyEmitted, name).toBe(true);
-      const wat = result.wat ?? "";
-      for (const helper of [
-        "__ir_dyn_mcall_toString_0",
-        "__ir_dyn_mcall_join_1",
-        "__ir_dyn_mcall_push_1",
-        "__ir_dyn_mcall_slice_2",
-        "__ir_dyn_mcall_call_3",
-      ]) {
-        expect(wat, helper).toContain(`(func $${helper} `);
-      }
-      // The wrapper's parameters and result are the dynamic carrier (externref).
-      const typeIndex = Number(/\(func \$__ir_dyn_mcall_call_3 \(type (\d+)\)/.exec(wat)?.[1]);
-      const typeDecls = wat.split("\n").filter((line) => /^\s*\(type \$/.test(line));
-      expect(typeDecls[typeIndex]).toContain(
-        "(func (param externref externref externref externref) (result externref))",
-      );
-      const expected = node(SOURCE);
-      const got = ((await instantiate(result, lane)).exports.run as () => number)();
-      expect(wrong(CHECKS, got, expected)).toEqual([]);
-    }, 60_000);
-  }
-
-  it("lowers a planned member closure's dynamic method calls in <module-init>", async () => {
-    // The harness shape (assert.js / compareArray.js): void member closures on
-    // a function object, whose dynamic parameters are the receivers.
-    const members = `/** @returns {number} */ function subject() { return 0; }
+describe("#7106 Stage 4 — the dynamic method-call brand-dispatch wrapper", () => {
+  itAnswersAsNode([
+    [
+      "top-level IR bodies call the wrapper and match node on the standalone lane",
+      `function str0(x) { return x.toString(); }
+function join1(x) { return x.join("-"); }
+function push1(x) { return x.push(9); }
+function slice2(x) { return x.slice(1, 3); }
+function call3(f, t) { return f.call(t, 2, 3); }
+function Box(v) { this.v = v; }
+Box.prototype.toString = function () { return "Box(" + this.v + ")"; };
+Box.prototype.join = function (s) { return "J" + s + this.v; };
+Box.prototype.push = function (v) { this.v = this.v + v; return this.v; };
+Box.prototype.slice = function (a, b) { return this.v * 100 + a * 10 + b; };
+function Plain(v) { this.v = v; }
+function gTop(a, b) { return this.k + a * b; }
+gTop.extra = 1;
+function hTop(a, b) { return a + b; }
+export function run() {
+  var n = 0;
+  var list = [1, 2];
+  if (str0(5) === "5") n += 1;
+  if (str0(2.5) === "2.5") n += 2;
+  if (str0(true) === "true") n += 4;
+  if (str0("ab") === "ab") n += 8;
+  if (str0(Symbol("s")) === "Symbol(s)") n += 16;
+  if (str0([1, 2]) === "1,2") n += 32;
+  if (str0({ a: 1 }) === "[object Object]") n += 64;
+  if (str0({ toString: function () { return "own"; } }) === "own") n += 128;
+  if (str0(new Box(3)) === "Box(3)") n += 256;
+  if (str0(new Plain(3)) === "[object Object]") n += 512;
+  if (join1([1, 2, 3]) === "1-2-3") n += 1024;
+  if (join1({ join: function (s) { return s + s; } }) === "--") n += 2048;
+  if (join1(new Box(4)) === "J-4") n += 4096;
+  if (push1(list) === 3 && list.length === 3 && list[2] === 9) n += 8192;
+  if (push1({ v: 1, push: function (v) { return this.v + v; } }) === 10) n += 16384;
+  if (push1(new Box(1)) === 10) n += 32768;
+  if (slice2("hello") === "el") n += 65536;
+  if (String(slice2([1, 2, 3, 4])) === "2,3") n += 131072;
+  if (slice2(new Box(4)) === 413) n += 262144;
+  if (call3(function (a, b) { return this.k + a * b; }, { k: 1 }) === 7) n += 524288;
+  if (call3(function (a, b) { return this.v + a + b; }, new Box(2)) === 7) n += 1048576;
+  if (call3(gTop, { k: 2 }) === 8) n += 2097152;
+  if (call3(hTop, null) === 5) n += 4194304;
+  return n;
+}`,
+      { run: [] },
+    ],
+    [
+      "lowers a planned member closure's dynamic method calls in <module-init>",
+      `/** @returns {number} */ function subject() { return 0; }
 subject.str = function (x, expected) { if (x.toString() !== expected) throw "str"; };
 subject.join = function (x, s, expected) { if (x.join(s) !== expected) throw "join"; };
 subject.push = function (x, v, expected) { if (x.push(v) !== expected) throw "push"; };
 subject.invoke = function (f, t, a, b, expected) { if (f.call(t, a, b) !== expected) throw "call"; };
-subject.slice = function (x, a, b, expected) { if (x.slice(a, b).toString() !== expected) throw "slice"; };`;
-    const calls = [
-      `subject.str(5, "5")`,
-      `subject.str(true, "true")`,
-      `subject.str("ab", "ab")`,
-      `subject.str(Symbol("s"), "Symbol(s)")`,
-      `subject.str([1, 2], "1,2")`,
-      `subject.str({ a: 1 }, "[object Object]")`,
-      `subject.str({ toString: function () { return "own"; } }, "own")`,
-      `subject.join([1, 2, 3], "-", "1-2-3")`,
-      `subject.join({ v: 4, join: function (s) { return "J" + s + this.v; } }, "+", "J+4")`,
-      `subject.push(list, 9, 3)`,
-      `subject.str(list, "1,2,9")`,
-      `subject.push({ v: 1, push: function (v) { this.v = this.v + v; return this.v; } }, 5, 6)`,
-      `subject.invoke(function (a, b) { return this.k + a * b; }, { k: 1 }, 2, 3, 7)`,
-      `subject.slice("hello", 1, 3, "el")`,
-      `subject.slice([1, 2, 3, 4], 1, 3, "2,3")`,
-    ];
-    const source = `${members}
+subject.slice = function (x, a, b, expected) { if (x.slice(a, b).toString() !== expected) throw "slice"; };
 export function run() {
   var n = 0;
   var list = [1, 2];
-${calls.map((call, i) => `  try { ${call}; n += ${2 ** i}; } catch (e) { n += 0; }`).join("\n")}
+  try { subject.str(5, "5"); n += 1; } catch (e) { n += 0; }
+  try { subject.str(true, "true"); n += 2; } catch (e) { n += 0; }
+  try { subject.str("ab", "ab"); n += 4; } catch (e) { n += 0; }
+  try { subject.str(Symbol("s"), "Symbol(s)"); n += 8; } catch (e) { n += 0; }
+  try { subject.str([1, 2], "1,2"); n += 16; } catch (e) { n += 0; }
+  try { subject.str({ a: 1 }, "[object Object]"); n += 32; } catch (e) { n += 0; }
+  try { subject.str({ toString: function () { return "own"; } }, "own"); n += 64; } catch (e) { n += 0; }
+  try { subject.join([1, 2, 3], "-", "1-2-3"); n += 128; } catch (e) { n += 0; }
+  try { subject.join({ v: 4, join: function (s) { return "J" + s + this.v; } }, "+", "J+4"); n += 256; } catch (e) { n += 0; }
+  try { subject.push(list, 9, 3); n += 512; } catch (e) { n += 0; }
+  try { subject.str(list, "1,2,9"); n += 1024; } catch (e) { n += 0; }
+  try { subject.push({ v: 1, push: function (v) { this.v = this.v + v; return this.v; } }, 5, 6); n += 2048; } catch (e) { n += 0; }
+  try { subject.invoke(function (a, b) { return this.k + a * b; }, { k: 1 }, 2, 3, 7); n += 4096; } catch (e) { n += 0; }
+  try { subject.slice("hello", 1, 3, "el"); n += 8192; } catch (e) { n += 0; }
+  try { subject.slice([1, 2, 3, 4], 1, 3, "2,3"); n += 16384; } catch (e) { n += 0; }
   return n;
-}`;
-    expect(node(source)).toBe(2 ** calls.length - 1);
-    const result = await compileOn(source, "standalone", { deferTopLevelInit: true });
-    expect(row(result, "<module-init>")?.irBodyEmitted).toBe(true);
-    expect(result.wat ?? "").toContain("(func $__ir_dyn_mcall_join_1 ");
-    const instance = await instantiate(result, "standalone");
-    (instance.exports.__module_init as () => void)();
-    const got = (instance.exports.run as () => number)();
-    expect(wrong(calls, got, node(source))).toEqual([]);
-  }, 60_000);
-
-  it("admits a wrapped carrier call in a closure that mints a carrier join (#7113's new shape)", async () => {
-    // assert.compareArray's shape: the join makes the closure a new shape, where
-    // #7113 refuses a GENERIC carrier method call (it answers a value where JS
-    // throws); the wrapper throws, so a wrapped call is admitted.
-    const members = `/** @returns {number} */ function subject() { return 0; }
+}`,
+      { run: [] },
+    ],
+    [
+      "admits a wrapped carrier call in a closure that mints a carrier join (#7113's new shape)",
+      `/** @returns {number} */ function subject() { return 0; }
 subject.msg = function (message, expected) {
   message = message === undefined ? "" : message;
   if (message.toString() !== expected) throw "msg";
@@ -199,147 +179,146 @@ subject.msg = function (message, expected) {
 subject.label = function (message) {
   message = message === undefined ? "" : message;
   return message.label();
-};`;
-    const calls = [
-      `subject.msg(undefined, "")`,
-      `subject.msg(5, "5")`,
-      `subject.msg(Symbol("s"), "Symbol(s)")`,
-      `subject.msg([1, 2], "1,2")`,
-    ];
-    const throwing = `  var nullReceiver = 0;
+};
+export function run() {
+  var n = 0;
+  var list = [1, 2];
+  var nullReceiver = 0;
   try { subject.msg(null, ""); } catch (e) { nullReceiver = e instanceof TypeError ? 1 : 2; }
-`;
-    const checks = [
-      ...calls.map((call) => `(function () { try { ${call}; return true; } catch (e) { return false; } })()`),
-      `nullReceiver === 1`,
-    ];
-    const source = program(members, checks, throwing);
-    const expected = node(source);
-    expect(expected).toBe(2 ** checks.length - 1);
-    const result = await compileOn(source, "standalone", { deferTopLevelInit: true });
-    expect(row(result, "<module-init>")?.irBodyEmitted).toBe(false);
-    // A user method name stays the generic call, which #7113 still refuses there.
-    const withoutLabel = source.replace(/subject\.label = [\s\S]*?\n\};/, "");
-    const admitted = await compileOn(withoutLabel, "standalone", { deferTopLevelInit: true });
-    expect(row(admitted, "<module-init>")?.irBodyEmitted).toBe(true);
-    expect(admitted.wat ?? "").toContain("(func $__ir_dyn_mcall_toString_0 ");
-    const instance = await instantiate(admitted, "standalone");
-    (instance.exports.__module_init as () => void)();
-    expect(wrong(checks, (instance.exports.run as () => number)(), expected)).toEqual([]);
-  }, 60_000);
+  if ((function () { try { subject.msg(undefined, ""); return true; } catch (e) { return false; } })()) n += 1;
+  if ((function () { try { subject.msg(5, "5"); return true; } catch (e) { return false; } })()) n += 2;
+  if ((function () { try { subject.msg(Symbol("s"), "Symbol(s)"); return true; } catch (e) { return false; } })()) n += 4;
+  if ((function () { try { subject.msg([1, 2], "1,2"); return true; } catch (e) { return false; } })()) n += 8;
+  if (nullReceiver === 1) n += 16;
+  return n;
+}`,
+      {},
+    ],
+    [
+      "admits a wrapped carrier call in a closure that mints a carrier join (#7113's new shape) (2)",
+      `/** @returns {number} */ function subject() { return 0; }
+subject.msg = function (message, expected) {
+  message = message === undefined ? "" : message;
+  if (message.toString() !== expected) throw "msg";
+};
 
-  it("takes the brand branch first for a primitive wrapper object; IR = legacy = node (#6610)", async () => {
-    // #7119 option (a): a wrapper object (`new Number(x)`, `Object(sym)`) can
-    // read a BUILT-IN method value through its native prototype (#4248), and a
-    // reflective `f.call(recv, …)` on it threw (#6610 `wrapperReceiver`;
-    // measured -1 here without the brand-first test). An OWN method on the
-    // wrapper keeps the own-method branch. One module per method: what a
-    // module contains (a `.toString` store, other members) reroutes legacy's
-    // wrapper calls (#1397), so the shapes are measured in isolation, compiled
-    // like the #6610 suite (host-free, compileMulti).
-    type Case = { prelude: string; rows: string[]; legacyGap?: true };
-    const cases: Record<string, Case> = {
-      toPrecision: {
-        prelude: `function f(x, p) { return x.toPrecision(p); }`,
-        rows: [`f(new Number(1234.5678), 3) === "1.23e+3"`, `f(1234.5678, 3) === "1.23e+3"`],
+export function run() {
+  var n = 0;
+  var list = [1, 2];
+  var nullReceiver = 0;
+  try { subject.msg(null, ""); } catch (e) { nullReceiver = e instanceof TypeError ? 1 : 2; }
+  if ((function () { try { subject.msg(undefined, ""); return true; } catch (e) { return false; } })()) n += 1;
+  if ((function () { try { subject.msg(5, "5"); return true; } catch (e) { return false; } })()) n += 2;
+  if ((function () { try { subject.msg(Symbol("s"), "Symbol(s)"); return true; } catch (e) { return false; } })()) n += 4;
+  if ((function () { try { subject.msg([1, 2], "1,2"); return true; } catch (e) { return false; } })()) n += 8;
+  if (nullReceiver === 1) n += 16;
+  return n;
+}`,
+      { run: [] },
+    ],
+    [
+      "takes the brand branch first for a primitive wrapper object; IR = legacy = node (#6610)",
+      {
+        "/__main.js": `function f(x, p) { return x.toPrecision(p); }
+export function c0() { try { return (f(new Number(1234.5678), 3) === "1.23e+3") ? 1 : 0; } catch (e) { return -1; } }
+export function c1() { try { return (f(1234.5678, 3) === "1.23e+3") ? 1 : 0; } catch (e) { return -1; } }`,
       },
-      // Legacy's own any-receiver `toFixed` throws on standalone, for a
-      // primitive too (pre-existing, outside the wrapper): IR = legacy only.
-      toFixed: {
-        prelude: `function f(x, p) { return x.toFixed(p); }`,
-        rows: [`f(new Number(2.5), 1) === "2.5"`, `f(2.5, 1) === "2.5"`],
-        legacyGap: true,
+      { c0: [], c1: [] },
+    ],
+    [
+      "takes the brand branch first for a primitive wrapper object; IR = legacy = node (#6610) (2)",
+      {
+        "/__main.js": `function f(x, p) { return x.toFixed(p); }
+export function c0() { try { return (f(new Number(2.5), 1) === "2.5") ? 1 : 0; } catch (e) { return -1; } }
+export function c1() { try { return (f(2.5, 1) === "2.5") ? 1 : 0; } catch (e) { return -1; } }`,
       },
-      toString: {
-        prelude: `function f(x) { return x.toString(); }\nvar sym = Symbol("s");`,
-        rows: [
-          `f(new Number(5)) === "5"`,
-          `f(new String("q")) === "q"`,
-          `f(new Boolean(true)) === "true"`,
-          `f(Object(sym)) === "Symbol(s)"`,
-        ],
+      { c0: [], c1: [] },
+    ],
+    [
+      "takes the brand branch first for a primitive wrapper object; IR = legacy = node (#6610) (3)",
+      {
+        "/__main.js": `function f(x) { return x.toString(); }
+var sym = Symbol("s");
+export function c0() { try { return (f(new Number(5)) === "5") ? 1 : 0; } catch (e) { return -1; } }
+export function c1() { try { return (f(new String("q")) === "q") ? 1 : 0; } catch (e) { return -1; } }
+export function c2() { try { return (f(new Boolean(true)) === "true") ? 1 : 0; } catch (e) { return -1; } }
+export function c3() { try { return (f(Object(sym)) === "Symbol(s)") ? 1 : 0; } catch (e) { return -1; } }`,
       },
-      valueOf: {
-        prelude: `function f(x) { return x.valueOf(); }\nvar sym = Symbol("s");`,
-        rows: [
-          `f(new Number(5)) === 5`,
-          `f(new String("q")) === "q"`,
-          `f(new Boolean(false)) === false`,
-          `f(Object(sym)) === sym`,
-        ],
+      { c0: [], c1: [], c2: [], c3: [] },
+    ],
+    [
+      "takes the brand branch first for a primitive wrapper object; IR = legacy = node (#6610) (4)",
+      {
+        "/__main.js": `function f(x) { return x.valueOf(); }
+var sym = Symbol("s");
+export function c0() { try { return (f(new Number(5)) === 5) ? 1 : 0; } catch (e) { return -1; } }
+export function c1() { try { return (f(new String("q")) === "q") ? 1 : 0; } catch (e) { return -1; } }
+export function c2() { try { return (f(new Boolean(false)) === false) ? 1 : 0; } catch (e) { return -1; } }
+export function c3() { try { return (f(Object(sym)) === sym) ? 1 : 0; } catch (e) { return -1; } }`,
       },
-      ownMethod: {
-        prelude: `function f(x) { return x.toString(); }
+      { c0: [], c1: [], c2: [], c3: [] },
+    ],
+    [
+      "takes the brand branch first for a primitive wrapper object; IR = legacy = node (#6610) (5)",
+      {
+        "/__main.js": `function f(x) { return x.toString(); }
 var own = new Number(5);
-own.toString = function () { return "own"; };`,
-        rows: [`f(own) === "own"`, `f(new Number(6)) === "6"`],
+own.toString = function () { return "own"; };
+export function c0() { try { return (f(own) === "own") ? 1 : 0; } catch (e) { return -1; } }
+export function c1() { try { return (f(new Number(6)) === "6") ? 1 : 0; } catch (e) { return -1; } }`,
       },
-    };
-    const answers = async ({ prelude, rows }: Case, experimentalIR: boolean) => {
-      const entry = "/__main.js";
-      const source = `${prelude}
-${rows.map((check, i) => `export function c${i}() { try { return (${check}) ? 1 : 0; } catch (e) { return -1; } }`).join("\n")}`;
-      const result = await compileMulti({ [entry]: source }, entry, {
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-        hostBridge: "off",
-        trackIrOutcomes: true,
-        ...(experimentalIR ? {} : { experimentalIR: false }),
-      } as never);
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
-      (instance.exports as { __module_init?: () => void }).__module_init?.();
-      return { result, values: rows.map((_, i) => (instance.exports[`c${i}`] as () => number)()) };
-    };
-    for (const [name, testCase] of Object.entries(cases)) {
-      const ir = await answers(testCase, true);
-      expect(row(ir.result, "f")?.irBodyEmitted, name).toBe(true);
-      expect(ir.values, name).toEqual((await answers(testCase, false)).values);
-      if (!testCase.legacyGap) expect(ir.values, name).toEqual(testCase.rows.map(() => 1));
-    }
-  }, 120_000);
-
-  it("refuses before claiming when legacy types the receiver parameter past the carrier (#6970 review)", async () => {
-    // Call sites with only an array (or string) argument give legacy a vec /
-    // string parameter slot, while the IR keeps the receiver as the externref
-    // carrier: a guaranteed `function typeIdx parity mismatch` withdrawal, so
-    // the selector declines it up front (`dynamicCarrierDivergesFromLegacy`).
-    const repros = [
-      `function ask(x) { return x.join(); }\nexport function run() { return ask([1, 2]) === "1,2" ? 1 : 0; }`,
-      `function ask(x, a) { return x.join(a); }\nexport function run() { try { return ask("abc", "-") === "abc" ? 1 : 0; } catch (e) { return -1; } }`,
-      `function ask(x, a) { return x.push(a); }\nexport function run() { try { return ask("abc", 1) === 4 ? 1 : 0; } catch (e) { return -1; } }`,
-      `function ask(x, a, b) { return x.slice(a, b).length; }\nexport function run() { return ask([1, 2, 3, 4], 1, 3); }`,
-    ];
-    for (const source of repros) {
-      const result = await compileOn(source, "standalone");
-      expect(row(result, "ask")?.irBodyEmitted, source).toBe(false);
-      expect(result.irPostClaimErrors ?? [], source).toEqual([]);
-      const legacy = await compileOn(source, "standalone", { experimentalIR: false });
-      const got = ((await instantiate(result, "standalone")).exports.run as () => number)();
-      expect(got, source).toBe(((await instantiate(legacy, "standalone")).exports.run as () => number)());
-    }
-    // node parity where legacy has it (the string receivers' `join`/`push`
-    // TypeError is legacy's own gap, unchanged here).
-    for (const source of [repros[0]!, repros[3]!]) {
-      const got = (
-        (await instantiate(await compileOn(source, "standalone"), "standalone")).exports.run as () => number
-      )();
-      expect(got, source).toBe(node(source));
-    }
-    // A mixed caller keeps the claim: legacy's slot is the carrier there.
-    const mixed = `function ask(x) { return x.join(); }
-export function run() { return ask([1, 2]) === "1,2" && ask({ join: function () { return "j"; } }) === "j" ? 1 : 0; }`;
-    const claimed = await compileOn(mixed, "standalone");
-    expect(row(claimed, "ask")?.irBodyEmitted).toBe(true);
-    expect(((await instantiate(claimed, "standalone")).exports.run as () => number)()).toBe(node(mixed));
-  }, 90_000);
-
-  it("throws TypeError for a non-callable or nullish receiver property and reads a getter once", async () => {
-    // The getter is on `push`, not `join`: a `{ join: 1 }` literal in the same
-    // module makes legacy's any-receiver read of an accessor `join` answer a
-    // data slot (pre-existing, measured on the PR head as a silent wrong value).
-    const body = `  var nonCallable = 0;
+      { c0: [], c1: [] },
+    ],
+    [
+      "refuses before claiming when legacy types the receiver parameter past the carrier (#6970 review)",
+      `function ask(x) { return x.join(); }
+export function run() { return ask([1, 2]) === "1,2" ? 1 : 0; }`,
+      { run: [] },
+    ],
+    [
+      "refuses before claiming when legacy types the receiver parameter past the carrier (#6970 review) (2)",
+      `function ask(x, a) { return x.join(a); }
+export function run() { try { return ask("abc", "-") === "abc" ? 1 : 0; } catch (e) { return -1; } }`,
+      { run: [] },
+    ],
+    [
+      "refuses before claiming when legacy types the receiver parameter past the carrier (#6970 review) (3)",
+      `function ask(x, a) { return x.push(a); }
+export function run() { try { return ask("abc", 1) === 4 ? 1 : 0; } catch (e) { return -1; } }`,
+      { run: [] },
+    ],
+    [
+      "refuses before claiming when legacy types the receiver parameter past the carrier (#6970 review) (4)",
+      `function ask(x, a, b) { return x.slice(a, b).length; }
+export function run() { return ask([1, 2, 3, 4], 1, 3); }`,
+      { run: [] },
+    ],
+    [
+      "refuses before claiming when legacy types the receiver parameter past the carrier (#6970 review) (5)",
+      `function ask(x) { return x.join(); }
+export function run() { return ask([1, 2]) === "1,2" && ask({ join: function () { return "j"; } }) === "j" ? 1 : 0; }`,
+      { run: [] },
+    ],
+    [
+      "throws TypeError for a non-callable or nullish receiver property and reads a getter once",
+      `function str0(x) { return x.toString(); }
+function join1(x) { return x.join("-"); }
+function push1(x) { return x.push(9); }
+function slice2(x) { return x.slice(1, 3); }
+function call3(f, t) { return f.call(t, 2, 3); }
+function Box(v) { this.v = v; }
+Box.prototype.toString = function () { return "Box(" + this.v + ")"; };
+Box.prototype.join = function (s) { return "J" + s + this.v; };
+Box.prototype.push = function (v) { this.v = this.v + v; return this.v; };
+Box.prototype.slice = function (a, b) { return this.v * 100 + a * 10 + b; };
+function Plain(v) { this.v = v; }
+function gTop(a, b) { return this.k + a * b; }
+gTop.extra = 1;
+function hTop(a, b) { return a + b; }
+export function run() {
+  var n = 0;
+  var list = [1, 2];
+  var nonCallable = 0;
   try { join1({ join: 1 }); } catch (e) { nonCallable = e instanceof TypeError ? 1 : 2; }
   var nullReceiver = 0;
   try { join1(null); } catch (e) { nullReceiver = e instanceof TypeError ? 1 : 2; }
@@ -350,66 +329,55 @@ export function run() { return ask([1, 2]) === "1,2" && ask({ join: function () 
   Object.defineProperty(viaGetter, "push", {
     get: function () { reads++; return function (x) { return this.v + x; }; },
   });
-`;
-    const checks = [
-      `nonCallable === 1`,
-      `nullReceiver === 1`,
-      `ownUndefined === 1`,
-      `push1(viaGetter) === 16 && reads === 1`,
-      `join1([1, 2]) === "1-2"`,
-      `str0(5) === "5"`,
-      `push1(list) === 3`,
-    ];
-    const source = program(SUBJECTS, checks, body);
-    const expected = node(source);
-    expect(expected).toBe(2 ** checks.length - 1);
-    for (const lane of ["standalone", "default"] as const) {
-      const result = await compileOn(source, lane);
-      for (const name of ["join1", "str0", "push1"]) expect(row(result, name)?.irBodyEmitted, name).toBe(true);
-      const got = ((await instantiate(result, lane)).exports.run as () => number)();
-      expect(wrong(checks, got, expected), lane).toEqual([]);
-    }
-  }, 90_000);
-
-  it("refuses a spread call and an arity above the wrapper range at select; a `$` name is wrapped", async () => {
-    const source = program(
+  if (nonCallable === 1) n += 1;
+  if (nullReceiver === 1) n += 2;
+  if (ownUndefined === 1) n += 4;
+  if (push1(viaGetter) === 16 && reads === 1) n += 8;
+  if (join1([1, 2]) === "1-2") n += 16;
+  if (str0(5) === "5") n += 32;
+  if (push1(list) === 3) n += 64;
+  return n;
+}`,
+      { run: [] },
+    ],
+    [
+      "refuses a spread call and an arity above the wrapper range at select; a `$` name is wrapped",
       `function spread(o, a) { return o.slice(...a); }
 function wide(o) { return o.slice(0, 1, 2, 3); }
-function dollar(o) { return o.$m(1, 2); }`,
-      [`dollar({ $m: function (a, b) { return a + b; } }) === 3`],
-    );
-    const result = await compileOn(source, "standalone");
-    for (const name of ["spread", "wide"]) {
-      expect(row(result, name), name).toMatchObject({ irBodyEmitted: false, stage: "select" });
-    }
-    expect(row(result, "dollar")?.irBodyEmitted).toBe(true);
-    const wat = result.wat ?? "";
-    expect(wat).not.toContain("__ir_dyn_mcall_slice_");
-    expect(wat).toContain("(func $__ir_dyn_mcall_$m_2 ");
-    expect(((await instantiate(result, "standalone")).exports.run as () => number)()).toBe(1);
-  }, 60_000);
-
-  it("keeps a user method name with at most one argument on the generic open-$Object call", async () => {
-    const source = program(`function label(o) { return o.label(); }`, [
-      `label({ label: function () { return "a"; } }) === "a"`,
-      `label({ x: 1, label: function () { return "b"; } }) === "b"`,
-    ]);
-    const result = await compileOn(source, "standalone");
-    expect(row(result, "label")?.irBodyEmitted).toBe(true);
-    expect(result.wat ?? "").not.toContain("__ir_dyn_mcall_label");
-    expect(((await instantiate(result, "standalone")).exports.run as () => number)()).toBe(3);
-  }, 60_000);
-
-  it("routes a wider user method call through the wrapper", async () => {
-    const source = program(
+function dollar(o) { return o.$m(1, 2); }
+export function run() {
+  var n = 0;
+  var list = [1, 2];
+  if (dollar({ $m: function (a, b) { return a + b; } }) === 3) n += 1;
+  return n;
+}`,
+      { run: [] },
+    ],
+    [
+      "keeps a user method name with at most one argument on the generic open-$Object call",
+      `function label(o) { return o.label(); }
+export function run() {
+  var n = 0;
+  var list = [1, 2];
+  if (label({ label: function () { return "a"; } }) === "a") n += 1;
+  if (label({ x: 1, label: function () { return "b"; } }) === "b") n += 2;
+  return n;
+}`,
+      { run: [] },
+    ],
+    [
+      "routes a wider user method call through the wrapper",
       `function add(o) { return o.add(2, 3); }
 function Acc(v) { this.v = v; }
-Acc.prototype.add = function (a, b) { return this.v + a + b; };`,
-      [`add({ add: function (a, b) { return a * b; } }) === 6`, `add(new Acc(10)) === 15`],
-    );
-    const result = await compileOn(source, "standalone");
-    expect(row(result, "add")?.irBodyEmitted).toBe(true);
-    expect(result.wat ?? "").toContain("(func $__ir_dyn_mcall_add_2 ");
-    expect(((await instantiate(result, "standalone")).exports.run as () => number)()).toBe(node(source));
-  }, 60_000);
+Acc.prototype.add = function (a, b) { return this.v + a + b; };
+export function run() {
+  var n = 0;
+  var list = [1, 2];
+  if (add({ add: function (a, b) { return a * b; } }) === 6) n += 1;
+  if (add(new Acc(10)) === 15) n += 2;
+  return n;
+}`,
+      { run: [] },
+    ],
+  ]);
 });

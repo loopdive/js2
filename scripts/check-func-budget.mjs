@@ -43,7 +43,7 @@
 //
 // The committed baseline scripts/func-budget-baseline.json is the whole-tree
 // snapshot for the `--all` audit + the no-git fallback ONLY; PRs must NOT commit
-// changes to it (post-merge promote-baseline reseeds it, same as loc-budget).
+// changes to it (baseline-summary-sync.yml reseeds it, same as loc-budget).
 //
 // MEASUREMENT (the one new piece): a "function unit" is any TS AST node with a
 // body — FunctionDeclaration, FunctionExpression, ArrowFunction (block body
@@ -259,7 +259,7 @@ function failWith({ regrown, newGiants }) {
       `YAML frontmatter of this PR's own issue file (any plan/issues/*.md the PR adds\n` +
       `or modifies), e.g.\n\n` +
       `  func-budget-allow:\n` +
-      `    - src/codegen/expressions/calls.ts::compileReceiverMethodCall\n\n` +
+      `    - src/ir/from-ast.ts::lowerCall\n\n` +
       `Do NOT commit changes to scripts/func-budget-baseline.json in a PR — the\n` +
       `baseline is refreshed post-merge on main only (#3131/#3400).\n`,
   );
@@ -362,7 +362,7 @@ function gateScoped(base, how, mode) {
 /**
  * Legacy whole-tree gate against the committed baseline — used by `--all` and
  * when no git base is resolvable. The baseline is kept fresh by the post-merge
- * writers (promote-baseline / baseline-summary-sync).
+ * writer (baseline-summary-sync).
  */
 function gateLegacy(measured, mode, auditAll) {
   const baseline = loadBaseline();

@@ -2,28 +2,14 @@
 // repeat in the next measurement is charged to the PRs where the timeout first
 // appeared (owner decision 2026-11-27). Covers the shared helper and its use by
 // the per-test comparison of scripts/test262-edition-scope.ts, plus the
-// re-check plumbing (`candidates`, `override`) and the completed-edition scope.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+// re-check plumbing (`candidates`, `override`).
+import { describe, expect, it } from "vitest";
 
 import { classifyRow, nextWatch, readWatch } from "../scripts/lib/test262-timeout-watch.mjs";
-import {
-  LEGACY_ARTIFACT,
-  type ScopeMeta,
-  baselineCandidates,
-  buildReport,
-  editionScope,
-  overrideRows,
-  readCompletedYears,
-  recheckCandidates,
-  scopePaths,
-} from "../scripts/test262-edition-scope.ts";
+import { type ScopeMeta, buildReport, overrideRows, recheckCandidates } from "../scripts/test262-edition-scope.ts";
 
 const A = "test/built-ins/Object/create/15.2.3.5-1-1.js";
 const B = "test/built-ins/Array/prototype/forEach/15.4.4.18-4-1.js";
-const ES2015 = "test/built-ins/Map/constructor.js";
 const paths = new Set([A, B]);
 const statuses = (o: Record<string, string>) => new Map(Object.entries(o));
 const meta = (sourceSha: string): ScopeMeta => ({
@@ -31,7 +17,6 @@ const meta = (sourceSha: string): ScopeMeta => ({
   edition: "ES5",
   sourceSha,
   test262Sha: "t262",
-  evalEngine: "quickjs",
 });
 
 describe("#7537 classifyRow", () => {
@@ -200,48 +185,5 @@ describe("#7537 re-check plumbing", () => {
     });
     expect(report.diff?.regressions).toEqual([]);
     expect(report.diff?.flakes).toEqual([A]);
-  });
-});
-
-describe("#7537 the legacy lane's completed-edition scope", () => {
-  let root: string;
-  beforeAll(() => {
-    root = mkdtempSync(join(tmpdir(), "issue-7537-"));
-    const files = { [A]: "es5id: 15.2.3.5-1-1", [B]: "es5id: 15.4.4.18-4-1", [ES2015]: "es6id: 23.1.1.1" };
-    for (const [rel, yaml] of Object.entries(files)) {
-      mkdirSync(dirname(join(root, rel)), { recursive: true });
-      writeFileSync(join(root, rel), `/*---\n${yaml}\n---*/\nassert(true);\n`);
-    }
-  });
-  afterAll(() => rmSync(root, { recursive: true, force: true }));
-
-  it("reads the completed editions from the ratchet baseline (ES5 today) and lists only their files", () => {
-    const committed = readCompletedYears();
-    expect(committed).toContain(5);
-    const baseline = join(root, "ratchet.json");
-    writeFileSync(
-      baseline,
-      JSON.stringify({ editions: { "5": { completed: true, ratcheted: true }, "2015": { ratcheted: true } } }),
-    );
-    expect(readCompletedYears(baseline)).toEqual([5]);
-    expect(scopePaths(root, editionScope("ES5", [5]))).toEqual([B, A].sort());
-  });
-
-  it("refuses a baseline with no completed edition", () => {
-    const baseline = join(root, "none.json");
-    writeFileSync(baseline, JSON.stringify({ editions: { "5": { ratcheted: true } } }));
-    expect(() => readCompletedYears(baseline)).toThrow();
-  });
-
-  it("the legacy artifact is looked up on its own, never as an IR measurement", () => {
-    const art = (name: string, sha: string) => ({ id: 1, name, runId: 1, sha, createdAt: "2026-11-27T00:00:00Z" });
-    const lineage = ["c1", "c0"];
-    const artifacts = [art("test262-ir-standalone-edition-measurement", "c1"), art(LEGACY_ARTIFACT, "c0")];
-    expect(baselineCandidates(lineage, artifacts, [LEGACY_ARTIFACT]).map((c) => c.artifact.sha)).toEqual(["c0"]);
-  });
-
-  it("the committed current-edition config carries the legacy lane's shard count", () => {
-    const config = JSON.parse(readFileSync("scripts/test262-current-edition.json", "utf-8"));
-    expect(Number.isInteger(config.completedChunks) && config.completedChunks > 0).toBe(true);
   });
 });

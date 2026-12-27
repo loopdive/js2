@@ -11,7 +11,7 @@
 // (the #1589A field-name-registry discipline).
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 async function compileAndRun(source: string): Promise<unknown> {
   const r = await compile(source, { fileName: "test.ts" });
@@ -20,9 +20,9 @@ async function compileAndRun(source: string): Promise<unknown> {
     // (#7014) setInstance: raw setExports(instance.exports) lost data-struct authority in 708ebbd56d (#5337).
     setInstance?: (e: WebAssembly.Instance) => void;
   };
-  const { instance } = await WebAssembly.instantiate(r.binary!, imports);
+  const { instance } = await WebAssembly.instantiate(r.binary!, r.importObject);
   imports.setInstance?.(instance);
-  return (instance.exports as { test: () => unknown }).test();
+  return (wrapCompiledExports(r, instance) as { test: () => unknown }).test();
 }
 
 describe("#3200 slice 1: array-like generic loop index MOP over fnctor proto chains", () => {
@@ -111,9 +111,9 @@ async function compileAndRunLoose(source: string): Promise<unknown> {
   const imports = buildImports(r.imports, undefined, r.stringPool) as unknown as WebAssembly.Imports & {
     setInstance?: (e: WebAssembly.Instance) => void;
   };
-  const { instance } = await WebAssembly.instantiate(r.binary!, imports);
+  const { instance } = await WebAssembly.instantiate(r.binary!, r.importObject);
   imports.setInstance?.(instance);
-  return (instance.exports as { test: () => unknown }).test();
+  return (wrapCompiledExports(r, instance) as { test: () => unknown }).test();
 }
 
 describe("#3200 flatMap slice: non-callable mapper → TypeError (§23.1.3.11 step 3)", () => {

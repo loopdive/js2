@@ -24,7 +24,8 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compileProject, instantiateLinkedProject } from "../src/index.js";
+import { compileProject } from "../src/index.js";
+import { instantiateProject } from "./helpers/instantiate-project.js";
 
 const PROVIDER = `
 const slots = new WeakMap();
@@ -99,14 +100,10 @@ describe("#2917 — linked standalone ToPrimitive of a provider class instance",
       skipSemanticDiagnostics: true,
       target: "standalone",
       hostBridge: "off",
-      packageCacheDir: join(root, "providers"),
     });
     expect(result.success).toBe(true);
-    // Load-bearing: a `bundled` plan is the single-module lane, which never had
-    // the defect.
-    expect(result.linkPlan?.mode).toBe("separate");
 
-    const { instance } = await instantiateLinkedProject(result);
+    const { instance } = await instantiateProject(result);
     const exports = instance.exports as unknown as Record<string, () => number>;
     const observed = Object.fromEntries(NAMES.map((name) => [name, exports[name]!()]));
     expect(observed).toEqual(Object.fromEntries(NAMES.map((name) => [name, 1])));
