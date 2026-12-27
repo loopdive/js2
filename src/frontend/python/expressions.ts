@@ -11,7 +11,7 @@ import type {
   ExpressionOf,
   Parameter,
 } from "./syntax.js";
-import { type Token, tokenize, unescaped } from "./tokens.js";
+import { behind, type Token, tokenize, unescaped } from "./tokens.js";
 
 /** The loosest first. `**` binds tighter than a sign on its left and is read by itself. */
 const ARITHMETIC: readonly ReadonlySet<string>[] = ["|", "^", "&", "<< >>", "+ -", "* / // % @"].map(
@@ -328,8 +328,9 @@ export class ExpressionParser {
     const { position } = token;
     switch (token.kind) {
       case "int":
+        return { kind: "int", value: token.value, text: token.text.replaceAll("_", ""), position };
       case "float":
-        return { kind: token.kind, value: token.value, position };
+        return { kind: "float", value: token.value, position };
       case "str":
       case "format":
         return this.text(token);
@@ -438,7 +439,7 @@ function partsOf(token: Extract<Token, { kind: "str" | "format" }>): Expression[
   const { position } = token;
   return token.kind === "str"
     ? [{ kind: "str", value: token.value, position }]
-    : formatParts(token.source, token.raw, position);
+    : formatParts(token.source, token.raw, token.inside);
 }
 
 /** The texts and values of an f-string or of a format inside of one; `valueIn`: what the text between braces stands for. */
@@ -446,11 +447,12 @@ export function formatParts(
   source: string,
   raw: boolean,
   position: PythonPosition,
-  valueIn: (field: string) => Expression = (field) => parsed(field, position),
+  valueIn: (field: string, position: PythonPosition) => Expression = parsed,
 ): Expression[] {
   const parts: Expression[] = [];
   const text = (value: string): unknown =>
     value && parts.push({ kind: "str", value: raw ? value : unescaped(value, position), position });
+  const positionOf = (at: number): PythonPosition => behind(position, source.slice(0, at));
   let start = 0;
   for (let at = 0; at < source.length; at++) {
     const char = source[at]!;
@@ -470,14 +472,14 @@ export function formatParts(
     const [, shown, code] = /^((.*[^=!<>])=\s*)$/s.exec(source.slice(at + 1, value)) ?? [];
     if (shown) text(shown);
     const conversion = colon > value ? source.slice(value + 1, colon) : shown && !spec ? "r" : undefined;
-    const inside = valueIn(code ?? source.slice(at + 1, value));
+    const inside = valueIn(code ?? source.slice(at + 1, value), positionOf(at + 1));
     parts.push(
       conversion || spec
         ? {
             kind: "formatted",
             value: inside,
             conversion,
-            spec: { kind: "format", parts: formatParts(spec, raw, position, valueIn), position },
+            spec: { kind: "format", parts: formatParts(spec, raw, positionOf(colon + 1), valueIn), position },
             position,
           }
         : inside,
@@ -505,7 +507,11 @@ function endOf(source: string, from: number, position: PythonPosition, ends: str
   return refuse("f-string: expecting '}'", { position });
 }
 
-/** The value between the braces of an f-string, at the position of the string. */
+/** The value between the braces of an f-string, whose text starts at `position`. */
 function parsed(source: string, position: PythonPosition): Expression {
-  return new ExpressionParser(tokenize(source.trim()).map((token) => ({ ...token, position }))).whole();
+  const start = behind(position, /^\s*/.exec(source)![0]);
+  const moved = ({ line, column }: PythonPosition): PythonPosition =>
+    line > 1 ? { line: start.line + line - 1, column } : { line: start.line, column: start.column + column - 1 };
+  const tokens = tokenize(source.trim()).map((token) => ({ ...token, position: moved(token.position) }));
+  return new ExpressionParser(tokens).whole();
 }

@@ -8,11 +8,7 @@
 // with no floor at all (the landing-page `loop.ts` benchmark's catastrophic
 // wasm-vs-js ratio). Replaced with IEEE-754 bit decomposition (sign/exponent/
 // significand shifting), matching how native JS engines implement it in C++
-// — avoids f64.floor entirely. Two independent call sites needed the fix:
-// `emitToInt32` (src/codegen/binary-ops.ts, the legacy AST-direct path) and
-// `emitJsToInt32`'s fast branch (src/ir/lower.ts, WasmGC/linear only — the
-// Porffor backend keeps the old portable algorithm, see that function's
-// comment for why). This file exercises both entry points.
+// — avoids f64.floor entirely (`emitWasmInt32Coercion`).
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { compileAndRunBuildImports as compileAndRun } from "./helpers/compile.js";

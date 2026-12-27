@@ -3,6 +3,7 @@
 import type { PythonValue } from "./body.js";
 import type { BodyOwner, ModuleVariable } from "./module.js";
 import { assignedNames } from "./names.js";
+import type { Node } from "./syntax.js";
 import type { ValueType } from "./types.js";
 
 export type Place = { readonly type: ValueType } & (
@@ -16,6 +17,8 @@ interface Variable {
   readonly assignments: number;
   /** One for each type of its values, of which only a function without types has several. */
   readonly places: readonly Place[];
+  /** What no other variable of the function is known under. */
+  readonly key: string;
 }
 
 /** Those of the module's own code are the module's; it has none by itself, except in a comprehension. */
@@ -29,8 +32,8 @@ export class LocalVariables {
     this.globals = new Set(names.globals);
     for (const name of [...parameters.map((parameter) => parameter.name), ...names.locals])
       if (!this.globals.has(name)) {
-        const { assignments, places } = this.variables.get(name) ?? { assignments: 0, places: [] };
-        this.variables.set(name, { assignments: assignments + 1, places });
+        const variable = this.variables.get(name) ?? { assignments: 0, places: [], key: name };
+        this.variables.set(name, { ...variable, assignments: variable.assignments + 1 });
       }
   }
 
@@ -51,6 +54,11 @@ export class LocalVariables {
     return this.variables.get(name)?.assignments === 1;
   }
 
+  /** `name`, or another text for a variable of a part of the function that hides one. */
+  keyOf(name: string): string {
+    return this.variables.get(name)!.key;
+  }
+
   placesOf(name: string): readonly Place[] {
     return this.variables.get(name)?.places ?? [];
   }
@@ -60,10 +68,11 @@ export class LocalVariables {
     this.variables.set(name, { ...variable, places: [...variable.places, place] });
   }
 
-  /** Have new variables `names`, assigned once, until the function that this answers is called. */
-  hide(names: ReadonlySet<string>): () => void {
+  /** Have new variables `names`, assigned once, for the code at `position` until the function that this answers is called. */
+  hide(names: ReadonlySet<string>, { position: { line, column } }: Node): () => void {
     const outside = [...names].map((name) => [name, this.variables.get(name)] as const);
-    for (const name of names) this.variables.set(name, { assignments: 1, places: [] });
+    for (const name of names)
+      this.variables.set(name, { assignments: 1, places: [], key: `${name}@${line}:${column}` });
     return () => {
       for (const [name, variable] of outside)
         if (variable) this.variables.set(name, variable);

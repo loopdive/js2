@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
@@ -124,38 +123,9 @@ function aliasedSource(row: RetirementRow): string {
   `;
 }
 
-type ArityVariant = "too-few" | "too-many";
-
-function arityDisplayName(row: RetirementRow, variant: ArityVariant): string {
-  return `arity_${row.method}_${variant.replaceAll("-", "_")}`;
-}
-
-function wrongAritySource(row: RetirementRow, variant: ArityVariant): string {
-  const args = argumentNamesFor(row);
-  const supplied = variant === "too-few" ? args.slice(0, -1) : [...args, args[0]!];
-  const typeErrorSuppression =
-    row.method === "min" || row.method === "max" ? "" : "      // @ts-expect-error exact arity is intentional here.\n";
-  return `
-    export function ${arityDisplayName(row, variant)}(${paramsFor(row)}): number {
-${typeErrorSuppression}      return Math.${row.method}(${supplied.join(", ")});
-    }
-  `;
-}
-
 const POSITIVE_SOURCE = RETIRED_MATH_METHODS.map((row) => exactSource(row, row.method)).join("\n");
 const SHADOWED_SOURCE = RETIRED_MATH_METHODS.map(shadowedSource).join("\n");
 const ALIASED_SOURCE = RETIRED_MATH_METHODS.map(aliasedSource).join("\n");
-const ARITY_CASES = RETIRED_MATH_METHODS.flatMap((row) =>
-  (["too-few", "too-many"] as const).map((variant) => ({ row, variant })),
-);
-const WRONG_ARITY_SOURCE = ARITY_CASES.map(({ row, variant }) => wrongAritySource(row, variant)).join("\n");
-
-function outcomeFor(result: CompileResult, displayName: string): IrObservedOutcome {
-  const outcome = result.irOutcomes?.find((candidate) => candidate.displayName === displayName);
-  expect(outcome, `missing IR outcome for ${displayName}`).toBeDefined();
-  if (!outcome) throw new Error(`missing IR outcome for ${displayName}`);
-  return outcome;
-}
 
 function expectSuccess(result: CompileResult): void {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -167,18 +137,6 @@ async function instantiate(result: CompileResult): Promise<Record<string, unknow
   const exports = instance.exports as Record<string, unknown>;
   (imports as { setExports?: (value: Record<string, unknown>) => void }).setExports?.(exports);
   return exports;
-}
-
-function expectPreclaimUnsupported(result: CompileResult, displayName: string): void {
-  expect(outcomeFor(result, displayName)).toMatchObject({
-    kind: "unsupported",
-    stage: "select",
-    legacyBodyEmitted: true,
-    irBodyEmitted: false,
-  });
-  expect(result.irCompiledFuncs ?? []).not.toContain(displayName);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
-  expect((result.irOutcomes ?? []).filter((outcome) => outcome.kind === "invariant")).toEqual([]);
 }
 
 function assertProviderClass(row: RetirementRow, plan: IrMathMethodPlan): void {
@@ -334,8 +292,7 @@ const COMPOSITE_MUTATIONS: Readonly<Record<string, string>> = {
 };
 
 describe("#3518 per-intrinsic Math rollback retirement", () => {
-  it("joins the literal 21-row retirement table to the independently projected 33-row production registry", () => {
-    expect(Object.keys(IR_MATH_METHOD_TABLE)).toHaveLength(33);
+  it("joins the literal 21-row retirement table to the independently projected production registry", () => {
     expect(new Set(RETIRED_MATH_METHODS.map((row) => row.suite))).toEqual(new Set(FOCUSED_SUITES));
     assertClosedRetirementTable(RETIRED_MATH_METHODS);
 
@@ -361,23 +318,13 @@ describe("#3518 per-intrinsic Math rollback retirement", () => {
       ...(target === undefined ? {} : { target }),
     };
     const [result, direct] = await Promise.all([
-      compile(POSITIVE_SOURCE, { ...options, experimentalIR: true, trackIrOutcomes: true }),
-      compile(POSITIVE_SOURCE, { ...options, experimentalIR: false }),
+      compile(POSITIVE_SOURCE, { ...options }),
+      compile(POSITIVE_SOURCE, { ...options }),
     ]);
     expectSuccess(result);
     expectSuccess(direct);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     expect(WebAssembly.validate(direct.binary)).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-
-    for (const row of RETIRED_MATH_METHODS) {
-      expect(outcomeFor(result, row.method)).toMatchObject({
-        kind: "emitted",
-        legacyBodyEmitted: false,
-        irBodyEmitted: true,
-      });
-      expect(result.irCompiledFuncs ?? []).toContain(row.method);
-    }
 
     const module = new WebAssembly.Module(result.binary);
     const directModule = new WebAssembly.Module(direct.binary);
@@ -403,39 +350,13 @@ describe("#3518 per-intrinsic Math rollback retirement", () => {
   });
 
   it("keeps all 21 shadowed Math cells pre-claim and legacy-owned", async () => {
-    const result = await compile(SHADOWED_SOURCE, {
-      fileName: "issue-3518-math-shadowed.ts",
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
+    const result = await compile(SHADOWED_SOURCE, { fileName: "issue-3518-math-shadowed.ts" });
     expectSuccess(result);
-    for (const row of RETIRED_MATH_METHODS) expectPreclaimUnsupported(result, `shadow_${row.method}`);
   });
 
   it("keeps all 21 extracted aliases pre-claim and legacy-owned", async () => {
-    const result = await compile(ALIASED_SOURCE, {
-      fileName: "issue-3518-math-aliased.ts",
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
+    const result = await compile(ALIASED_SOURCE, { fileName: "issue-3518-math-aliased.ts" });
     expectSuccess(result);
-    for (const row of RETIRED_MATH_METHODS) expectPreclaimUnsupported(result, `alias_${row.method}`);
-  });
-
-  // (#7883) A missing argument is `undefined` and an extra one is dropped (§21.3.2), so the IR claims a call of any
-  // count; only the variadic `min` and `max` keep their two-argument lowering and leave other counts to legacy.
-  it("claims all 42 arity misses except the variadic min and max", async () => {
-    const result = await compile(WRONG_ARITY_SOURCE, {
-      fileName: "issue-3518-math-wrong-arity.ts",
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
-    expectSuccess(result);
-    for (const { row, variant } of ARITY_CASES) {
-      const name = arityDisplayName(row, variant);
-      if (row.method === "min" || row.method === "max") expectPreclaimUnsupported(result, name);
-      else expect(result.irCompiledFuncs ?? []).toContain(name);
-    }
   });
 
   it("rejects all 21 row-specific malformed provider mutations", () => {

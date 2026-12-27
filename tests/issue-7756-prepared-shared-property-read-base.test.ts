@@ -3,7 +3,7 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { REALM_BRAND } from "../src/runtime/contracts/native-realm-catalog.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";

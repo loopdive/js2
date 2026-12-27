@@ -4,36 +4,10 @@
 // element as "[object Object]" instead of through Array.prototype.toString (a
 // recursive join with ",", "" for an array already being joined — the cycle
 // guard). Each row is diffed against native JS on the
-// standalone and wasi lanes. #7153 — wasi printed "[object Object]" for every
+// standalone lane. #7153 — wasi printed "[object Object]" for every
 // nested element: its `__to_primitive` vec arm never reserved the driver.
-import { describe, expect, it } from "vitest";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
-
-// Standalone returns a native string struct, so every row returns a numeric
-// digest of the string and both lanes compare numbers.
-const ENC = `function enc(s: string): number { let h = s.length; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 1000003; return h; }\n`;
-
-// Rows the wasi lane cannot run here: `flat()` is a wasi compile error (#2717),
-// and a module that can throw imports WASI, which this harness does not provide.
-const NOT_ON_WASI = new Set([
-  "flat().join",
-  "throwing element leaves no stale cycle frame",
-  `exception from JSON.parse("{") inside a nested join`,
-  `exception from decodeURIComponent("%") inside a nested join`,
-]);
-
-async function expectSameOnAllLanes(name: string, body: string): Promise<void> {
-  const src = `${ENC}function value(): string { ${body} }\nexport function test(): number { return enc(value()); }`;
-  const expected = evaluateAsJs(src).test!();
-  const targets = NOT_ON_WASI.has(name) ? (["standalone"] as const) : (["standalone", "wasi"] as const);
-  for (const target of targets) {
-    const lane = target;
-    const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
-    expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
-    const instance = await instantiateWithRuntime(result);
-    expect((instance.exports.test as () => unknown)(), lane).toBe(expected);
-  }
-}
+import { describe } from "vitest";
+import { rowsAgreeWithNode } from "../helpers/rows-in-one-module.js";
 
 describe("#7147 native join stringifies nested arrays via Array.prototype.toString", () => {
   const rows: [string, string][] = [
@@ -91,5 +65,5 @@ describe("#7147 native join stringifies nested arrays via Array.prototype.toStri
     ["string sub-arrays", `return [["a", "b"], ["c"]].join(";");`],
     ["JSON.stringify unaffected", `return JSON.stringify([1, [2, ["x"]]]);`],
   ];
-  for (const [name, body] of rows) it(name, () => expectSameOnAllLanes(name, body));
+  rowsAgreeWithNode(rows);
 });

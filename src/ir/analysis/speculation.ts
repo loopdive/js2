@@ -7,9 +7,12 @@ import { PURE_MATH_INTRINSIC_IDS } from "../core/intrinsic-vocabulary.js";
 import { machineOperator } from "../core/machine-operators.js";
 import type { IrInstr, IrInstrBinary, IrValueId } from "../core/nodes.js";
 
-const MATH: ReadonlySet<string> = new Set(PURE_MATH_INTRINSIC_IDS);
+const TOTAL: ReadonlySet<string> = new Set([...PURE_MATH_INTRINSIC_IDS, "js.extern.is_undefined"]);
 
-type Definitions = ReadonlyMap<IrValueId, IrInstr>;
+/** What gives a value. */
+export interface Definitions {
+  get(value: IrValueId): IrInstr | undefined;
+}
 
 /** Whether `instr` gives a result for all operands. A kind or an intrinsic that is not listed may fail. */
 export function neverFails(instr: IrInstr, definitions: Definitions): boolean {
@@ -17,13 +20,14 @@ export function neverFails(instr: IrInstr, definitions: Definitions): boolean {
     case "const":
     case "select":
     case "slot.read":
+    case "class.instanceof":
       return true;
     case "unary":
       return instr.op !== "i64.trunc_f64_s";
     case "binary":
       return !mayTrap(instr.op) || dividesByConstant(instr, definitions);
     case "intrinsic":
-      return MATH.has(instr.id);
+      return TOTAL.has(instr.id);
     case "global.get":
       // One that holds an instance is read as a non-null reference.
       return instr.resultType?.kind !== "class";

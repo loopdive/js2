@@ -65,7 +65,7 @@ for rows in ${JSON.stringify(factors)}:
     const draws =
       "print(torch.empty(5).normal_(1, 2).tolist())\nprint(torch.empty(19).normal_(1, 2).tolist())\nprint(torch.empty(3).uniform_(-1, 1).tolist())";
     const { output } = await runPython(compiled(`import torch\ntorch.manual_seed(7)\n${draws}`));
-    // PyTorch 2.9.1 on x86.
+    // PyTorch 2.15 on x86.
     expectClose(
       output,
       `[0.7064098119735718, 2.572282552719116, 2.8936431407928467, -1.2286880016326904, 4.381580352783203]

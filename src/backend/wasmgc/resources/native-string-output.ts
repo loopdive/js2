@@ -300,13 +300,6 @@ export function reserveNativeStringOutputResources(
   });
   return pack;
 }
-export function requireNativeStringOutputReservations(
-  tx: PhysicalModuleReservations,
-  pack: NativeStringOutputReservations,
-): NativeStringOutputReservations {
-  ownerFor(tx, pack);
-  return pack;
-}
 export function nativeStringOutputReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeStringOutputReservations,

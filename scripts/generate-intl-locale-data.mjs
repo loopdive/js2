@@ -591,11 +591,12 @@ function extractRegions(inputs) {
   };
 }
 
-function extractRightToLeftScripts(inputs) {
+/** The scripts that run from left to right and from right to left; CLDR leaves a few open (`UNKNOWN`). */
+function extractScriptDirections(inputs) {
   const { scriptMetadata } = inputs.get("scriptMetadata.json");
-  return sortedEntries(assertRecord(scriptMetadata, "scriptMetadata.json.scriptMetadata"))
-    .filter(([, { rtl }]) => rtl === "YES")
-    .map(([script]) => script);
+  const scripts = sortedEntries(assertRecord(scriptMetadata, "scriptMetadata.json.scriptMetadata"));
+  const having = (isRightToLeft) => scripts.filter(([, { rtl }]) => rtl === isRightToLeft).map(([script]) => script);
+  return { ltr: having("NO"), rtl: having("YES") };
 }
 
 function extractMetadata(record, allowedFields, label, allowNestedValues = false) {
@@ -774,7 +775,7 @@ function buildLocaleData(inputs) {
     likelySubtags,
     localeAliases,
     regions: extractRegions(inputs),
-    rightToLeftScripts: extractRightToLeftScripts(inputs),
+    scriptDirections: extractScriptDirections(inputs),
     schemaVersion: 1,
     source: sourceMetadata(),
     transformedExtension,

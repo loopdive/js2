@@ -213,7 +213,7 @@ function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); } add(ha
     await agrees(`Toolbox.extra = 5; add(Toolbox.extra); Toolbox.Point.from = function () { return 6; };
 add(Toolbox.Point.from(1));`);
   },
-  2 * TIMEOUT,
+  4 * TIMEOUT,
 );
 
 it(

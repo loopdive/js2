@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { compileMulti, wrapExports } from "../src/index.js";
 
 const SOURCES = {
@@ -259,7 +258,6 @@ async function compileCarrier(target: "standalone"): Promise<CarrierExports> {
     target,
     platform: "node",
     skipSemanticDiagnostics: true,
-    experimentalIR: false,
   });
 
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -272,7 +270,7 @@ async function compileCarrier(target: "standalone"): Promise<CarrierExports> {
 
 describe("#1058 TypeScript union result carrier", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps production-shaped union and intersection results on the host TypeNode carrier", async () => {
+  it("keeps production-shaped union and intersection results on the host TypeNode carrier", async () => {
     const exports = await compileCarrier("standalone");
 
     expect(exports.directUnionFingerprint()).toBe(19_198_991);

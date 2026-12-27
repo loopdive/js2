@@ -1,10 +1,11 @@
 ---
 id: 8896
 title: "Remove the ordinary pipeline: the direct AST-to-Wasm codegen goes once the Prepared IR path is the default"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-24
-updated: 2026-12-25
+updated: 2026-12-26
+completed: 2026-12-26
 priority: high
 horizon: xl
 feasibility: hard
@@ -63,6 +64,65 @@ option for it; only the test262, script and benchmark entries reach it. #8980 (`
   4. the linked Temporal and test262 harness providers, `compileToObject`, `compileToWat` and `createIncrementalCompiler`,
      which only the legacy compiler has.
 - Step 3, the archive branch, is made when these are done, right before the deletion.
+
+## State (2026-12-26): removed
+
+The project lead lifted the condition that nothing may be lost ("Retire the old compiler regardless"). Steps 3, 5 and 6
+are one change:
+
+- `src/codegen`, `src/legacy`, `src/codegen-linear` and what only they used are gone, about 705,000 lines, with their
+  options, scripts, workflows and baselines. An option that only the older compiler had is an error that says so.
+- Branch `direct-codegen` keeps the last version.
+- Tests that compared the two compilers or read the older one's output are gone. Those that check behaviour compare
+  with Node.js. What the IR path still gets wrong is `it.fails` with a comment `#8896 gap:`.
+- Faults of the IR path found and repaired on the way. `tests/issue-8896-lost-programs.test.ts` and
+  `tests/issue-8896-closure-call-apply.test.ts` hold them:
+  - number types (`type i32 = number`) in `compile()`; a timer in a program without an export; `new Function` without
+    parentheses; `{ length: a }` as a pattern; `.call` and `.apply` on constant functions; sums of untyped products;
+  - `eval` of several statements and indirect `eval` in modules; `total + (await f())`; a file imported only for its
+    effects; `console.log(1n)`; a script's own function named like a global one; `Math.random` and
+    `process.stdin.read(size)` on WASI; a crash of the compiler on a namespace object; a missing leaf in a nested pattern.
+- `scripts/harness-compile-budget.json`, `forEachChildCalls` 231,951 → 250,533: the gate measured the older compiler until now
+  and measures the only one from here on. The program and its harness are the same.
+
+What CI checked for the older compiler and no longer checks:
+
+| Gate or test | Why it went | What covers it now |
+|---|---|---|
+| IR layering, `src/codegen` directory budget, IR fallbacks, IR-only readiness, cutover corpus, IR adoption table | they measured the way from one compiler to the other | nothing left to measure; `check:ir-layering` stays |
+| stack-balance fixups, silent fallbacks, AnyValue box sites, speculative rollback, standalone arms | they counted patterns in `src/codegen` | the IR's verifier; the oracle and coercion ratchets count `src/ir`, `src/backend` and `src/frontend` (oracle also `src/ir-option`, `src/compiler`, `src/shared`) |
+| coercion ratchet, 17 names → 5 | the other 12 are functions of `src/codegen` | the five that the runtime still has |
+| host-import allowlist | the module imports only what `docs/cli.md` names | `tests/issue-9142-ir-option-refusals.test.ts`, the import checks of the test262 runner |
+| guard suite: 2961, 3551, 3565, 3754, 4780 | they tested host imports, demotion to the older compiler and its devirtualization | `check:speed` times the programs that 4780 protected |
+| pinned files: 14 of 18 | selection, preclaim and bridge of the older compiler, or run by the Prepared-agreement pins | four stay |
+| tests of the test262 regression excusal (3004, 3303) | the older compiler's lane that used the excusal is gone | they run when they are changed |
+| test262 lanes "legacy", "standalone-linked", their providers and `scripts/diff-test262.ts` as a gate, with its limit for new uncatchable traps | they ran the older compiler | the queue gates every test of ES5 through ES2015; the daily run has the high-water floor and the edition ratchet |
+| "Name the commits since the last green full run" | belonged to the legacy lane | the daily run names the edition that lost |
+
+The test timeout outside test262 is 120 instead of 35 seconds: a program that prints an object compiles the console
+library, 10 to 20 seconds alone and more than a minute beside other tests.
+
+Left for later:
+
+- the static planner for calls of closures (`source-closure-invocation*.ts`, `source-closure-callbacks.ts`, about 650
+  lines) has no user but its tests, and `src/checker/dts-entrypoint-seeds.ts` only some; the same holds for the async and
+  delay projections that only tests set, and for the `runtime-eval` namespace of `src/runtime.ts`;
+- `compile()` builds the unit inventory twice;
+- comments in about 80 files of `src/` still name files of the deleted folders as the place an algorithm comes from;
+- tests that run twice, for `undefined` and for `"standalone"`: both have been the same target since #8089.
+
+### The equivalence gate after the removal (2026-12-26)
+
+All 274 files of `tests/equivalence/` ran on the merged state (444969f3c2 plus the sorted files): 4,145 tests, none fails.
+`scripts/equivalence-baseline.json` is edited by hand, because `--update` never lowers a number:
+
+- `passingFloor` 4230 → 4145. Tests that compared with the old compiler, or repeated a program on the JS host lane or on
+  WASI, went with it. A program that the IR path answers wrongly stays as `it.fails` with a `#8896 gap:` note.
+- `fileCount` 273 → 274.
+- `knownFailures` 22 → 0: nine pass now, and thirteen no longer exist under their old names (most expected the
+  old compiler's answer, such as `NaN` for a property of `null`, where the tests now expect Node's).
+
+`scripts/equivalence-times.json` holds the times of the new compiler, two files at a time on four cores.
 
 ## Order
 

@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 import { restoreHostBuiltins } from "./test262-restore-builtins.js";
 import { runTest262File } from "./test262-runner.js";
 
@@ -406,7 +407,7 @@ describe("#5316 r4 §10.5 descriptor-model Proxy invariants", () => {
         `${probe.name}: compile failed:\n${result.errors?.map((e) => `L${e.line}: ${e.message}`).join("\n") ?? ""}`,
       ).toBe(true);
       if (!result.success) return;
-      const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
+      const { instance } = await instantiateOnWasi(result.binary as BufferSource);
       expect((instance.exports as { test: () => number }).test()).toBe(probe.expect);
     });
   }

@@ -47,10 +47,10 @@ describe("#2019 static property ++/--", () => {
     ).toBe(2);
   });
 
-  it("++ on an inherited static field writes the ancestor's global", async () => {
+  it("++ on an inherited static field makes one of the subclass", async () => {
     expect(
       await evalNum(
-        `class A { static c = 0; } class B extends A {} export function test(): number { B.c++; return A.c; }`,
+        `class A { static c = 0; } class B extends A {} export function test(): number { B.c++; return A.c * 10 + B.c; }`,
       ),
     ).toBe(1);
   });

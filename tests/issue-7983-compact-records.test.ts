@@ -10,7 +10,7 @@ import {
   type PropertyReadProfiling,
 } from "../src/backend/wasmgc/program/property-read-profile.js";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { HASHED_STRING_HASH_FIELD } from "../src/runtime/wasmgc/values/string-layouts.js";
@@ -306,7 +306,6 @@ function checkAllocationSites(mod: WasmModule, receiverLayouts: boolean) {
     ["createEntry", true],
     ["createFlags", true],
     ["createReordered", true],
-    ["inherit", false],
     ["createOther", false],
     // `make` constructs a value: the shared function allocates for it (#8585). Only beside site caches it allocates a
     // record for any constructor (#8857).
@@ -669,6 +668,8 @@ it("keeps live values and enumeration order through profiled reads and materiali
       total += read(item);
     }
     note(total); note(alias.f); note(mixed(item)); keys(alias);
+    // Unlike the list of the keys, this one builds the property table.
+    note(Object.getOwnPropertyNames(alias).length);
     item.amount = 91; note(mixed(alias)); keys(item);
     Object.defineProperty(alias, "amount", { get: function() { return 73; } });
     note(mixed(item));

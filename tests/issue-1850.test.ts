@@ -9,29 +9,17 @@
 //     clear dominance-violation error;
 //   - single-block functions (the common Phase-1 shape) are unaffected.
 import { describe, expect, it } from "vitest";
-import { formatIrPathFallbackDiagnostic } from "../src/codegen/index.js";
-import { BytecodeEmitter, BytecodeTypeConverter } from "../src/experimental/bytecode/bytecode-emitter.js";
-import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
-import {
-  asBlockId,
-  asValueId,
-  irVal,
-  lowerIrFunctionBody,
-  wasmValueTypeConverter,
-  verifyIrFunction,
-  verifyIrBackendLegality,
-  type IrBlock,
-  type IrFunction,
-  type IrInstr,
-  type IrLowerResolver,
-  type IrType,
-} from "../src/ir/index.js";
+import { asBlockId, asValueId, irFnctor, irVal, type IrBlock, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../src/ir/lower.js";
+import type { IrFnctorShape } from "../src/ir/fnctor-abi.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
+import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("issue-1850");
 
 const I32 = irVal({ kind: "i32" });
-const STRING: IrType = { kind: "string" };
 
 function constI32(id: number, value: number): IrInstr {
   return { kind: "const", value: { kind: "i32", value }, result: asValueId(id), resultType: I32 };
@@ -208,26 +196,22 @@ describe("#1850 — per-backend IR legality and hard verifier fallback", () => {
     expect(verifyIrBackendLegality(fn, "wasmgc")).toEqual([]);
   });
 
-  it("rejects string IR before lowering through the bytecode backend", () => {
-    const v1 = asValueId(1);
+  it("rejects a value without a layout before lowering", () => {
     const fn: IrFunction = {
-      ...irIdentities.next("bytecodeString"),
-      params: [],
-      resultTypes: [STRING],
-      blocks: [
-        block(0, [{ kind: "string.const", value: "x", result: v1, resultType: STRING }], {
-          kind: "return",
-          values: [v1],
-        }),
-      ],
+      ...irIdentities.next("unresolvedFnctor"),
+      params: [{ name: "input", value: asValueId(1), type: irFnctor({} as IrFnctorShape) }],
+      resultTypes: [],
+      blocks: [block(0, [], { kind: "return", values: [] })],
       exported: false,
       valueCount: 2,
     };
 
-    const errors = verifyIrBackendLegality(fn, "bytecode");
-    expect(errors.some((e) => /instr string\.const/.test(e.message))).toBe(true);
+    const refusal = /wasmgc backend does not support nominal fnctor types/;
+    expect(verifyIrBackendLegality(fn, "wasmgc").some((e) => refusal.test(e.message))).toBe(true);
+    const resolver = minimalResolver();
     try {
-      lowerIrFunctionBody(fn, minimalResolver(), new BytecodeEmitter(), new BytecodeTypeConverter());
+      const converter = wasmValueTypeConverter("wasmgc", resolver, fn.name);
+      lowerIrFunctionBody(fn, resolver, new NeutralEmitter(resolver), converter);
       throw new Error("expected backend legality producer to throw");
     } catch (error) {
       expect(error).toMatchObject({
@@ -236,29 +220,8 @@ describe("#1850 — per-backend IR legality and hard verifier fallback", () => {
         code: "backend-legality-failure",
         stage: "backend-legality",
       });
-      expect(error).toHaveProperty("message", expect.stringMatching(/bytecode backend legality failed.*string\.const/));
+      expect(error).toHaveProperty("message", expect.stringMatching(refusal));
     }
-  });
-
-  it("#2954: accepts a core-op (const) whole-function lowering through the linear boundary", () => {
-    // #2954 opened the core-op families (const/binary/…/control-flow/call) on the
-    // linear boundary — a numeric const function now lowers cleanly (byte-identical
-    // to WasmGc). Cf. the divergent-family rejection test below.
-    const v1 = asValueId(1);
-    const fn: IrFunction = {
-      ...irIdentities.next("linearConst"),
-      params: [],
-      resultTypes: [I32],
-      blocks: [block(0, [constI32(1, 1)], { kind: "return", values: [v1] })],
-      exported: false,
-      valueCount: 2,
-    };
-
-    expect(verifyIrBackendLegality(fn, "linear")).toEqual([]);
-    const resolver = minimalResolver();
-    expect(() =>
-      lowerIrFunctionBody(fn, resolver, new LinearEmitter(), wasmValueTypeConverter("linear", resolver, fn.name)),
-    ).not.toThrow();
   });
 
   it("#2956 L2: accepts object.new after the linear-memory aggregate lowering lands", () => {
@@ -282,35 +245,5 @@ describe("#1850 — per-backend IR legality and hard verifier fallback", () => {
     };
 
     expect(verifyIrBackendLegality(fn, "linear")).toEqual([]);
-  });
-
-  it("promotes typed verifier invariants while leaving Unsupported builds as warnings", () => {
-    const verifyDiag = formatIrPathFallbackDiagnostic({
-      func: "claimed",
-      message: "post-hygiene verify: duplicate SSA def",
-      kind: "verify",
-      outcome: {
-        kind: "invariant",
-        code: "verifier-failure",
-        stage: "verify",
-        detail: "post-hygiene verify: duplicate SSA def",
-      },
-    });
-    expect(verifyDiag.severity).toBe("error");
-    expect(verifyDiag.message).toMatch(/^Codegen error: IR path failed for claimed:/);
-
-    const buildDiag = formatIrPathFallbackDiagnostic({
-      func: "claimed",
-      message: "ir/from-ast: feature not in slice",
-      kind: "build",
-      outcome: {
-        kind: "unsupported",
-        code: "late-preparation-unsupported",
-        stage: "build",
-        detail: "ir/from-ast: feature not in slice",
-      },
-    });
-    expect(buildDiag.severity).toBe("warning");
-    expect(buildDiag.message).toMatch(/^IR path failed for claimed:/);
   });
 });

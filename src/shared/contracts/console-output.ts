@@ -23,3 +23,9 @@ export const CONSOLE_OBJECT = Object.freeze({
 export const IR_CONSOLE_SINK_APPEND_FN = "__ir_console_sink_append";
 export const IR_CONSOLE_STDERR_APPEND_FN = "__ir_console_stderr_append";
 export const IR_CONSOLE_FORMAT_VALUE_FN = "__ir_console_format_value";
+
+/** The directives node's `util.format` replaces; any other `%` prints as it is. */
+export const FORMAT_DIRECTIVES: readonly string[] = ["%s", "%d", "%i", "%f", "%j", "%o", "%O", "%c", "%%"];
+
+export const holdsFormatDirective = (text: string): boolean =>
+  FORMAT_DIRECTIVES.some((directive) => text.includes(directive));

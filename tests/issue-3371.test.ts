@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile, compileMulti } from "../src/index.js";
@@ -18,8 +19,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports).toEqual([]);
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports.run as () => number)();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance).run as () => number)();
 }
 
 describe("#3371 standalone Reflect.construct", () => {
@@ -63,8 +64,8 @@ describe("#3371 standalone Reflect.construct", () => {
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(result.imports).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.run as () => number)()).toBe(1);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(1);
   });
 
   it("keeps unsupported argsList shapes fail-loud under #3371", async () => {
