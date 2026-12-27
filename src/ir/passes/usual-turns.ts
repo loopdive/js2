@@ -2,7 +2,8 @@
 /**
  * (#9479) Puts a copy of a loop in front of it that only makes turns of the usual kind:
  *
- *     if (c, i and j are int32) {
+ *     copy: {
+ *       if (c, i or j is no int32) break copy; if (!condition) break copy; what is the same in each turn;
  *       turns: for (;;) { if (!condition) break turns; if (!(i in a)) break turns; …; b[j] = …; c, i, j = the next ones }
  *     }
  *     the loop as it was
@@ -18,6 +19,7 @@ import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import { hasRareArm, usualArm, usualTurnsIn, type UsualTurns } from "../analysis/usual-turns.js";
 import {
   flatMapArray,
+  forEachInstrDeep,
   mapNestedBuffers,
   mapArray,
   type IrFunction,
@@ -39,10 +41,10 @@ export function separateUsualTurns(fn: IrFunction): IrFunction {
   const labels = new LabelRanges(fn);
   const budget = new CopyBudget();
   const withCopy = (loop: IrLoop): readonly IrInstr[] | undefined => {
-    const turns = budget.allows(loop) ? turnsOf(loop) : undefined;
-    if (!turns) return undefined;
-    budget.spend(loop);
-    return [...new TurnCopy(turns, loop, added, slots, labels.next()).instrs(), loop];
+    const turns = turnsOf(loop);
+    if (!turns || !budget.allows(turns.size)) return undefined;
+    budget.spend(turns.size);
+    return [new TurnCopy(turns, loop, added, slots, labels.next()).block(), loop];
   };
   const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     flatMapArray(buffer, (instr) => (isIrLoop(instr) && withCopy(instr)) || mapNestedBuffers(instr, rewrite));
@@ -58,6 +60,14 @@ class TurnCopy extends LoopCopy {
   private readonly ownSlots = new Map<number, number>();
   /** What the turn has written to a slot up to this point. */
   private readonly held = new Map<number, IrValueId>();
+  /** While the copy makes a branch, the slots that hold what its arms write. */
+  private readonly armSlots = new Map<number, number>();
+  /** What stands in front of the first turn. */
+  private readonly inFront: IrInstr[] = [];
+  /** Where a test in an arm goes that fails: past the copy, while it asks the condition in front of the first turn. */
+  private wayOut = this.labels.skip;
+  /** What the turn does behind its last test. */
+  private readonly behindTests: IrInstr[] = [];
 
   constructor(
     private readonly turns: UsualTurns,
@@ -69,43 +79,52 @@ class TurnCopy extends LoopCopy {
     super(labels, () => added.next());
   }
 
-  /** The tests in front of the copy, and the copy behind them. */
-  instrs(): IrInstr[] {
-    const { added, loop, turns } = this;
+  /** The copy behind the tests in front of it. Behind one that fails nothing has changed, so nothing is written back. */
+  block(): IrInstr {
+    const { added, inFront, labels, loop, turns } = this;
     const { site } = loop;
-    const out: IrInstr[] = [];
-    const begins: IrInstr[] = [];
     const ends: IrInstr[] = [];
-    const tests: IrValueId[] = [];
     for (const [slotIndex, type] of turns.kept) {
-      const ownSlot = this.slots.length;
-      this.slots.push({ ...this.slots[slotIndex]!, index: ownSlot, name: `${this.slots[slotIndex]!.name}#turn` });
+      const ownSlot = this.newSlot(slotIndex, "turn");
       this.ownSlots.set(slotIndex, ownSlot);
-      const [value, last] = [added.next(), added.next()];
-      out.push({ ...readSlot(slotIndex, value, type), site });
-      const own = turns.integers.has(slotIndex) ? this.testedInteger(value, tests, out) : value;
-      begins.push({ ...writeSlot(ownSlot, own), site });
+      const [first, last] = [added.next(), added.next()];
+      inFront.push({ ...readSlot(slotIndex, first, type), site });
+      const integer = this.firstInteger(slotIndex, first, inFront);
+      if (integer !== undefined) this.leaveUnless(this.haveSameBits(integer, first, inFront), true, loop, inFront);
+      inFront.push({ ...writeSlot(ownSlot, integer ?? first), site });
       ends.push({ ...readSlot(ownSlot, last, type), site }, { ...writeSlot(slotIndex, last), site });
     }
-    const cond = tests.reduce((lhs, rhs) => added.word({ kind: "binary", op: "i32.and", lhs, rhs }, loop, out));
     const always: IrInstr[] = [];
     const condValue = added.constantWord(1, loop, always);
     const body = this.turn();
     const copy: IrInstr = { kind: "while.loop", cond: always, condValue, body, ...NOTHING, site };
-    const block = { ...labeledBlock(this.labels.exit, [copy]), site };
-    out.push({ ...statementIf(cond, [...begins, block, ...ends]), site });
-    return out;
+    const untilExit = { ...labeledBlock(labels.exit, [copy]), site };
+    return { ...labeledBlock(labels.skip, [...inFront, untilExit, ...ends]), site };
   }
 
-  /** `number` as the int32 that it is where the test holds, bit by bit: `-0` is none. */
-  private testedInteger(number: IrValueId, tests: IrValueId[], out: IrInstr[]): IrValueId {
+  private newSlot(like: number, use: "turn" | "arm"): number {
+    const slot = this.slots[like]!;
+    return this.slots.push({ ...slot, index: this.slots.length, name: `${slot.name}#${use}` }) - 1;
+  }
+
+  /** The integer that the first turn begins with, if `number` in the slot is one. */
+  private firstInteger(slotIndex: number, number: IrValueId, out: IrInstr[]): IrValueId | undefined {
+    const { added, loop, turns } = this;
+    if (turns.carries.has(slotIndex)) return this.integerOf(number, loop, out);
+    if (!turns.keys.has(slotIndex)) return undefined;
+    // `number << 1 >> 1` leaves room for the step to the next element.
+    const one = added.constantNumber(1, loop, out);
+    const twice = added.number({ kind: "binary", op: "js.shl", lhs: number, rhs: one }, loop, out);
+    return added.number({ kind: "binary", op: "js.shr_s", lhs: twice, rhs: one }, loop, out);
+  }
+
+  /** `-0` has other ones than 0. */
+  private haveSameBits(lhs: IrValueId, rhs: IrValueId, out: IrInstr[]): IrValueId {
     const { added, loop } = this;
-    const integer = this.integerOf(number, loop, out);
-    const [lhs, rhs] = [integer, number].map((rand) =>
+    const [left, right] = [lhs, rhs].map((rand) =>
       added.wide({ kind: "unary", op: "i64.reinterpret_f64", rand }, loop, out),
     );
-    tests.push(added.word({ kind: "binary", op: "i64.eq", lhs: lhs!, rhs: rhs! }, loop, out));
-    return integer;
+    return added.word({ kind: "binary", op: "i64.eq", lhs: left!, rhs: right! }, loop, out);
   }
 
   private integerOf(number: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
@@ -116,9 +135,13 @@ class TurnCopy extends LoopCopy {
   /** One turn: its slots are written at the end, where no test can fail any more. */
   private turn(): IrInstr[] {
     const out: IrInstr[] = [];
-    this.copy(this.loop.cond, out);
-    this.leaveUnless(this.valueOf(this.loop.condValue), true, this.loop, out);
+    this.askCondition(this.inFront);
+    this.wayOut = this.labels.exit;
+    this.held.clear();
+    this.behindTests.length = 0;
+    this.askCondition(out);
     this.copy(this.turns.body, out);
+    out.push(...this.behindTests);
     for (const [slot, slotIndex] of this.ownSlots) {
       const value = this.held.get(slot);
       if (value !== undefined) out.push({ ...writeSlot(slotIndex, value), site: this.loop.site });
@@ -126,22 +149,64 @@ class TurnCopy extends LoopCopy {
     return out;
   }
 
+  private askCondition(out: IrInstr[]): void {
+    this.copy(this.loop.cond, out);
+    this.leaveUnless(this.valueOf(this.loop.condValue), true, this.loop, out);
+  }
+
   private copy(buffer: readonly IrInstr[], out: IrInstr[]): void {
     for (const instr of buffer) {
-      if (hasRareArm(instr)) this.copyUsualArm(instr, out);
-      else if (instr.kind === "slot.write") this.held.set(instr.slotIndex, this.valueOf(instr.value));
-      else out.push(...this.copied(instr));
+      if (hasRareArm(instr)) {
+        this.copyUsualArm(instr, out, () => this.copy(usualArm(instr).instrs, out), this.placeOf(instr, out));
+      } else if (instr.kind === "slot.write") this.held.set(instr.slotIndex, this.valueOf(instr.value));
+      else this.copyWithArms(instr, this.placeOf(instr, out));
     }
   }
 
-  /** What is inside of another instruction only reads. */
+  /** What an arm writes to a slot is held for the rest of the turn too, so it goes through a slot of its own. */
+  private copyWithArms(instr: IrInstr, out: IrInstr[]): void {
+    const { site } = instr;
+    for (const [slot, type] of this.turns.inArms) {
+      if (!writesSlot(instr, slot)) continue;
+      const armSlot = this.newSlot(slot, "arm");
+      const before = this.held.get(slot) ?? this.added.next();
+      if (!this.held.has(slot)) out.push({ ...readSlot(this.ownSlots.get(slot) ?? slot, before, type), site });
+      out.push({ ...writeSlot(armSlot, before), site });
+      this.armSlots.set(slot, armSlot);
+    }
+    out.push(...this.copied(instr));
+    for (const [slot, armSlot] of this.armSlots) {
+      const after = this.added.next();
+      out.push({ ...readSlot(armSlot, after, this.turns.inArms.get(slot)!), site });
+      this.held.set(slot, after);
+    }
+    this.armSlots.clear();
+  }
+
+  /** Where the copy makes `instr`, which is otherwise at the end of `out`. */
+  private placeOf(instr: IrInstr, out: IrInstr[]): IrInstr[] {
+    if (this.turns.steady.has(instr)) return this.inFront;
+    return this.turns.behindTests.has(instr) ? this.behindTests : out;
+  }
+
   protected copied(instr: IrInstr): IrInstr[] {
-    return instr.kind === "slot.read" ? this.slotRead(instr) : [this.renamed(instr)];
+    if (hasRareArm(instr)) {
+      const out: IrInstr[] = [];
+      this.copyUsualArm(instr, out, () => out.push(...usualArm(instr).instrs.flatMap((part) => this.copied(part))));
+      return out;
+    }
+    if (instr.kind === "slot.read") return this.slotRead(instr);
+    if (instr.kind !== "slot.write") return [this.renamed(instr)];
+    // Without a slot for it nothing reads what the arm writes.
+    const slotIndex = this.armSlots.get(instr.slotIndex);
+    return slotIndex === undefined ? [] : [{ ...writeSlot(slotIndex, this.valueOf(instr.value)), site: instr.site }];
   }
 
   /** A slot that the turn has not written is read where the loop reads it, because each test in front says more about it. */
   private slotRead(read: IrInstrSlotRead): IrInstr[] {
     const { slotIndex, result } = read;
+    const armSlot = this.armSlots.get(slotIndex);
+    if (armSlot !== undefined) return [{ ...read, slotIndex: armSlot, result: this.define(read) }];
     const held = this.held.get(slotIndex);
     if (held === undefined)
       return [{ ...read, slotIndex: this.ownSlots.get(slotIndex) ?? slotIndex, result: this.define(read) }];
@@ -149,10 +214,10 @@ class TurnCopy extends LoopCopy {
     return [];
   }
 
-  private copyUsualArm(branch: IrInstrIf | IrInstrIfStmt, out: IrInstr[]): void {
-    const { holds, instrs, value } = usualArm(branch);
-    this.leaveUnless(this.valueOf(branch.cond), holds, branch, out);
-    this.copy(instrs, out);
+  private copyUsualArm(branch: IrInstrIf | IrInstrIfStmt, out: IrInstr[], copyArm: () => void, test = out): void {
+    const { holds, value } = usualArm(branch);
+    this.leaveUnless(this.valueOf(branch.cond), holds, branch, test);
+    copyArm();
     if (value === undefined) return;
     const answer = this.valueOf(value);
     this.values.set(branch.result!, this.turns.testsAnswer(branch) ? this.wordOrLeave(answer, branch, out) : answer);
@@ -167,7 +232,13 @@ class TurnCopy extends LoopCopy {
   }
 
   private leaveUnless(cond: IrValueId, holds: boolean, { site }: IrInstr, out: IrInstr[]): void {
-    const exit = [{ ...leave(this.labels.exit), site }];
+    const exit = [{ ...leave(out === this.inFront ? this.labels.skip : this.wayOut), site }];
     out.push({ ...(holds ? statementIf(cond, [], exit) : statementIf(cond, exit)), site });
   }
+}
+
+function writesSlot(root: IrInstr, slot: number): boolean {
+  let writes = false;
+  forEachInstrDeep(root, (instr) => (writes ||= instr.kind === "slot.write" && instr.slotIndex === slot));
+  return writes;
 }

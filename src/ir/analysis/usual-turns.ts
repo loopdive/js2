@@ -8,10 +8,12 @@
  * converts its sum to an int32, which the next turn waits for. The turns of a copy that begins with integers, and that is
  * left at the first element that is none, have ranges, and `narrowIntegers` computes them without an f64.
  */
+import type { RareArm } from "../../wasm/model/instructions.js";
 import { isBranch } from "../core/node-questions.js";
 import {
   directUses,
   forEachInstrDeep,
+  nestedBuffers,
   type IrFunction,
   type IrInstr,
   type IrInstrIf,
@@ -20,9 +22,12 @@ import {
 } from "../core/nodes.js";
 import { isWordOperator } from "../core/number-operators.js";
 import { asVal, type IrType } from "../core/types.js";
-import { effectsOf, writesMemory, type IrEffects } from "./effects.js";
+import { effectsOf, type IrEffects } from "./effects.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
+import { steadyStepsOf } from "./steady-steps.js";
+import { isNumberBox } from "./number-homes.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
+import { joinMemory, memoryOverlaps, NO_MEMORY, touchesMemory } from "./memory-kinds.js";
 import { hidesSlotUses, isIrLoop, type IrLoop } from "./slot-ssa.js";
 import { definitionsOf } from "./value-ranges.js";
 import { irValueTypes, forEachInstr } from "./value-types.js";
@@ -33,22 +38,47 @@ type IrBranch = IrInstrIf | IrInstrIfStmt;
 export interface UsualTurns {
   /** The instructions of a turn behind the condition of the loop. */
   readonly body: readonly IrInstr[];
+  /** The number of instructions of a turn. */
+  readonly size: number;
   /** The slots that a turn writes and that something reads after it, by the type that they are read with. */
   readonly kept: ReadonlyMap<number, IrType>;
-  /** Those of `kept` that have to begin with an int32. */
-  readonly integers: ReadonlySet<number>;
+  /** The slots that an arm of a branch writes, and that something reads, by the type that they are read with. */
+  readonly inArms: ReadonlyMap<number, IrType>;
+  /** Those of `kept` that have to begin with an int32, for the sum of which only the low 32 bits count. */
+  readonly carries: ReadonlySet<number>;
+  /** Those of `kept` that have to begin with an integer of 31 bits, as they lead to the index of an element. */
+  readonly keys: ReadonlySet<number>;
+  /** What a turn does behind its last test: its stores, and what reads after them what they have written. */
+  readonly behindTests: ReadonlySet<IrInstr>;
+  /** What answers the same in each turn. */
+  readonly steady: ReadonlySet<IrInstr>;
   /** The copy asks, behind the usual arm of `branch`, whether its answer is an int32: only the low bits of it count. */
   readonly testsAnswer: (branch: IrBranch) => boolean;
 }
 
 /** The arm of `branch` that it usually takes. */
 export function usualArm(branch: IrBranch) {
-  const holds = branch.rare !== "then";
+  const holds = rareArmOf(branch) !== "then";
   const value = branch.kind === "if" ? (holds ? branch.thenValue : branch.elseValue) : undefined;
   return { holds, instrs: holds ? branch.then : branch.else, value };
 }
 
-export const hasRareArm = (instr: IrInstr): instr is IrBranch => isBranch(instr) && instr.rare !== undefined;
+const throws = (arm: readonly IrInstr[]): boolean => arm.at(-1)?.kind === "throw";
+
+const rareArmOf = (branch: IrBranch): RareArm | undefined =>
+  branch.rare ?? (throws(branch.then) ? "then" : throws(branch.else) ? "else" : undefined);
+
+export const hasRareArm = (instr: IrInstr): instr is IrBranch => isBranch(instr) && rareArmOf(instr) !== undefined;
+
+/** The instructions of `buffer` and of its usual arms, each arm in front of its branch. */
+export const usualSteps = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
+  buffer.flatMap((instr) => (hasRareArm(instr) ? [...usualSteps(usualArm(instr).instrs), instr] : instr));
+
+/** Those and all that is inside of the other branches, but for rare arms. */
+export const usualParts = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
+  usualSteps(buffer).flatMap((step) =>
+    hasRareArm(step) ? step : [step, ...nestedBuffers(step).flatMap((inner) => usualParts(inner))],
+  );
 
 const bodyOf = (loop: IrLoop): readonly IrInstr[] =>
   loop.kind === "for.loop" ? [...loop.body, ...loop.update] : loop.body;
@@ -76,8 +106,14 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
     usersOf(uses, read).some((user) => isArithmetic(user) && endsInWord(user.result!));
   const testsAnswer = (branch: IrBranch): boolean =>
     branch.kind === "if" && asVal(branch.resultType!)?.kind === "f64" && endsInWord(branch.result!);
-  const isKey = (read: IrValueId): boolean =>
-    usersOf(uses, read).some((user) => user.kind === "unary" && user.op === "i32.trunc_sat_f64_s");
+  /** A value says which element of a vector is asked for, or how to get to the next one. */
+  const isKey: (value: IrValueId) => boolean = leastFixpointOfQuestions()((value: IrValueId) =>
+    usersOf(uses, value).some((user) => {
+      if (user.kind === "slot.write") return uses.slots.get(user.slotIndex)!.reads.some(isKey);
+      if (user.kind === "vec.get" || user.kind === "vec.set") return user.index === value;
+      return (user.kind === "unary" || isArithmetic(user)) && isKey(user.result!);
+    }),
+  );
 
   /** Each turn adds to what the slot holds, so nothing in the turn bounds it. */
   const growsIn = (slot: number): boolean => {
@@ -95,8 +131,10 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
   return (loop) => {
     if ((loop.kind === "while.loop" && loop.postCond) || loop.params?.length) return undefined;
     const body = bodyOf(loop);
-    if (!hasUsualTurn(loop) || !canStartOver(loop.cond, body, testsAnswer, effects)) return undefined;
-    const { written, entering, reads } = slotsOfTurn([...loop.cond, ...body]);
+    const behindTests = hasUsualTurn(loop) ? workBehindTests(loop, body, testsAnswer, effects) : undefined;
+    if (!behindTests) return undefined;
+    const turn = [...loop.cond, ...body];
+    const { written, inArms, entering, reads } = slotsOfTurn(turn);
     const kept = new Map<number, IrType>();
     for (const slot of written) {
       const [read] = entering.get(slot) ?? uses.slots.get(slot)!.reads.filter((each) => !reads.has(each));
@@ -105,10 +143,27 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
     if ([...kept.keys()].some((slot) => fn.slots![slot]!.stringBuilder)) return undefined;
     const isNumber = (slot: number): boolean => uses.slots.get(slot)!.writes !== undefined;
     const numbers = [...kept.keys()].filter((slot) => isNumber(slot) && entering.has(slot));
-    const carries = numbers.filter((slot) => entering.get(slot)!.some(isCarry) && !growsIn(slot));
-    if (carries.length === 0) return undefined;
-    const keys = numbers.filter((slot) => entering.get(slot)!.some(isKey));
-    return { body, kept, integers: new Set([...carries, ...keys]), testsAnswer };
+    const carries = new Set(numbers.filter((slot) => entering.get(slot)!.some(isCarry) && !growsIn(slot)));
+    const leading = [...kept.keys()].filter((slot) => entering.get(slot)?.some(isKey));
+    if (carries.size === 0 && leading.length === 0) return undefined;
+    const keys = new Set(leading.filter((slot) => isNumber(slot) && !carries.has(slot)));
+    const parts = usualParts(turn);
+    const steady = steadyStepsOf(usualSteps(turn), parts, written, effects);
+    const readTypes = [...inArms].flatMap((slot): [number, IrType][] => {
+      const [read] = uses.slots.get(slot)!.reads;
+      return read === undefined ? [] : [[slot, types.get(read)!]];
+    });
+    return {
+      body,
+      size: parts.length,
+      kept,
+      inArms: new Map(readTypes),
+      behindTests,
+      steady,
+      carries,
+      keys,
+      testsAnswer,
+    };
   };
 }
 
@@ -140,42 +195,76 @@ function wordEnds(uses: FunctionUses): (number: IrValueId) => boolean {
 }
 
 /**
- * Whether a turn of its usual arms can be given up at each test, as if it had not begun: up to the last test it only
- * reads and writes slots. The tests are those in front of a usual arm, those of its answer behind it, and the condition of
- * the loop.
+ * What a turn of the usual arms does behind its last test, so that it can be given up at each test as if it had not begun:
+ * its stores, and what needs them. Nothing where a test needs a store of the same turn, or where a turn does more than read
+ * and store. The tests are those in front of a usual arm, those of its answer behind it, and the condition of the loop.
  */
-function canStartOver(
-  cond: readonly IrInstr[],
+function workBehindTests(
+  loop: IrLoop,
   body: readonly IrInstr[],
   testsAnswer: UsualTurns["testsAnswer"],
   effects: Map<IrInstr, IrEffects>,
-): boolean {
-  let hasStored = false;
-  const canLeave = (): boolean => !hasStored;
+): ReadonlySet<IrInstr> | undefined {
+  const behind = new Set<IrInstr>();
+  const values = new Set<IrValueId>();
+  const slots = new Set<number>();
+  let stored = NO_MEMORY;
+  const needsStore = (instr: IrInstr, { reads, writes, readSlots, writeSlots }: IrEffects): boolean =>
+    touchesMemory(writes) ||
+    memoryOverlaps(reads, stored) ||
+    [...readSlots, ...writeSlots].some((slot) => slots.has(slot)) ||
+    someInstr(instr, (part) => directUses(part).some((value) => values.has(value)));
+  /** The arms may hold tests themselves, as long as nothing is stored in them or in front of them. */
+  const visitArms = (branch: IrBranch): boolean =>
+    behind.size === 0 && visit(branch.then) && visit(branch.else) && behind.size === 0;
   const visit = (buffer: readonly IrInstr[]): boolean =>
     buffer.every((instr) => {
-      if (hasRareArm(instr)) return canLeave() && visit(usualArm(instr).instrs) && (canLeave() || !testsAnswer(instr));
-      if (instr.kind === "slot.write") return true;
+      if (hasRareArm(instr)) {
+        const { instrs, value } = usualArm(instr);
+        if (values.has(instr.cond) || !visit(instrs)) return false;
+        if (value === undefined || !values.has(value)) return true;
+        values.add(instr.result!);
+        return !testsAnswer(instr);
+      }
+      if (isBranch(instr) && someInstr(instr, hasRareArm)) return visitArms(instr);
+      if (instr.kind === "slot.write") {
+        if (values.has(instr.value)) slots.add(instr.slotIndex);
+        else slots.delete(instr.slotIndex);
+        return true;
+      }
       const own = effectsOf(instr, effects);
-      if (own.control || own.throws || own.creates || own.allSlots || own.writeSlots.size > 0) return false;
-      let allocates = false;
-      forEachInstrDeep(instr, ({ alloc }) => (allocates ||= alloc !== undefined));
-      hasStored ||= writesMemory(own);
-      return !allocates && own.writes !== "any";
+      if (own.control || own.throws || own.allSlots || own.writes === "any") return false;
+      if (someInstr(instr, isIrLoop)) return false;
+      // Nobody can tell a boxed number from another one of the same number, and most are for a rare arm alone.
+      if (!isNumberBox(instr) && (own.creates || someInstr(instr, ({ alloc }) => alloc !== undefined))) return false;
+      if (!needsStore(instr, own)) return true;
+      behind.add(instr);
+      if (instr.result !== null) values.add(instr.result);
+      for (const slot of own.writeSlots) slots.add(slot);
+      stored = joinMemory(stored, own.writes);
+      return true;
     });
-  return visit(cond) && canLeave() && visit(body);
+  return visit(loop.cond) && !values.has(loop.condValue) && visit(body) ? behind : undefined;
+}
+
+/** Whether `holds` for the instruction or one inside of it. */
+function someInstr(root: IrInstr, holds: (instr: IrInstr) => boolean): boolean {
+  let found = false;
+  forEachInstrDeep(root, (instr) => (found ||= holds(instr)));
+  return found;
 }
 
 /** The slots that a turn writes, and the reads that see what they held before it. */
 function slotsOfTurn(turn: readonly IrInstr[]) {
   const written = new Set<number>();
+  const inArms = new Set<number>();
   const entering = new Map<number, IrValueId[]>();
   const reads = new Set<IrValueId>();
   /** Written on every way to here. */
   const settled = new Set<number>();
   for (const instr of turn) {
     forEachInstrDeep(instr, (nested) => {
-      if (nested.kind === "slot.write") written.add(nested.slotIndex);
+      if (nested.kind === "slot.write") (nested === instr ? written : inArms).add(nested.slotIndex);
       if (nested.kind !== "slot.read") return;
       reads.add(nested.result!);
       if (settled.has(nested.slotIndex)) return;
@@ -185,5 +274,6 @@ function slotsOfTurn(turn: readonly IrInstr[]) {
     });
     if (instr.kind === "slot.write") settled.add(instr.slotIndex);
   }
-  return { written, entering, reads };
+  for (const slot of inArms) written.add(slot);
+  return { written, inArms, entering, reads };
 }
