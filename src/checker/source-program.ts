@@ -25,8 +25,11 @@ export interface OwnProgram extends SourceProgram {
   readonly moduleOf: (specifier: ts.Expression) => ts.SourceFile | undefined;
 }
 
+/** What js2's own checker needs of a program. */
+export type NamedFiles = Pick<OwnProgram, "getCompilerOptions" | "getSourceFiles" | "moduleOf">;
+
 /** The errors in the syntax of `file`, which its parse keeps and `ts` does not declare. */
-const syntaxErrors = (file: ts.SourceFile): readonly ts.Diagnostic[] => {
+export const syntaxErrors = (file: ts.SourceFile): readonly ts.Diagnostic[] => {
   const { parseDiagnostics } = file as unknown as { readonly parseDiagnostics: readonly ts.Diagnostic[] };
   return isJavaScriptSyntax(file) ? [...typeScriptOnlySyntax(file), ...parseDiagnostics] : parseDiagnostics;
 };

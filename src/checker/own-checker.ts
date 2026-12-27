@@ -23,7 +23,7 @@ import {
   present,
   awaitedType,
 } from "./own-types.js";
-import type { OwnProgram } from "./source-program.js";
+import type { NamedFiles } from "./source-program.js";
 import { isDeclared, newSymbol, symbolOf } from "./symbols.js";
 import { valueTypes } from "./value-types.js";
 
@@ -74,7 +74,7 @@ export interface OpenMembers {
 
 /** The answers about names, and (#9554) about types where `findTypes` finds them. */
 export function ownChecker(
-  program: OwnProgram,
+  program: NamedFiles,
   entry: ts.SourceFile,
   findTypes?: FindTypes,
 ): ts.TypeChecker & OpenMembers {

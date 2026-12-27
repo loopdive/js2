@@ -7,7 +7,7 @@ import { privateMember, writtenMembers } from "./written-members.js";
 import { libraryMembers } from "./library-members.js";
 import { moduleSymbols } from "./module-symbols.js";
 import { isDeclared, newSymbol, symbolOf } from "./symbols.js";
-import type { OwnProgram } from "./source-program.js";
+import type { NamedFiles } from "./source-program.js";
 
 const { SymbolFlags } = ts;
 const { bindSourceFile } = ts as unknown as {
@@ -28,7 +28,7 @@ const isExtended = ({ parent }: ts.ExpressionWithTypeArguments): boolean =>
 /** The member `key` of the value of `receiver`, where only the program's flow can tell. */
 export type FindMember = (node: ts.AccessExpression, receiver: ts.Expression, key: string) => ts.Symbol | undefined;
 
-export function ownSymbols(program: OwnProgram, findMember: FindMember) {
+export function ownSymbols(program: NamedFiles, findMember: FindMember) {
   for (const file of program.getSourceFiles()) bindSourceFile(file, program.getCompilerOptions());
   const names = boundNames(program);
   const { merged, named } = names;

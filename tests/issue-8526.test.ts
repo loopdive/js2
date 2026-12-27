@@ -123,6 +123,5 @@ it("comes before every question src asks TypeScript's checker", () => {
   expect(callers("getSemanticDiagnostics")).toEqual([
     join("checker", "index.ts"),
     join("checker", "source-program.ts"),
-    join("shared", "typescript-syntax.ts"),
   ]);
 });
