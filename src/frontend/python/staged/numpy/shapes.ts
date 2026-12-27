@@ -98,10 +98,12 @@ def _strides_for(shape, strides, wanted, itemsize):
     """How \`wanted\` steps through the same elements; None if no strides do."""
     if _staged.product(shape) is 0:
         return _strides_of(wanted, itemsize)
-    shape, strides = [size for size in shape if size is not 1], [stride for size, stride in zip(shape, strides) if size is not 1]
+    # Tuples, so that the evaluation knows how many dimensions there are: a list can become one of the run.
+    strides = tuple([stride for size, stride in zip(shape, strides) if size is not 1])
+    shape, wanted = tuple([size for size in shape if size is not 1]), tuple(wanted)
     if len(shape) == 0:
         return _strides_of(wanted, itemsize)
-    found = []
+    found = ()
     place = len(wanted) - 1
     end = len(shape)
     for axis in range(len(shape) - 1, -1, -1):
@@ -110,13 +112,13 @@ def _strides_for(shape, strides, wanted, itemsize):
         # The elements of these dimensions lie at equal distances, and dimensions of the same size can share them.
         size, covered = _staged.product(shape[axis:end]), 1
         while place >= 0 and (covered is not size or wanted[place] is 1):
-            found.append(_staged.product((strides[end - 1], covered)))
+            found = (_staged.product((strides[end - 1], covered)), *found)
             covered = _staged.product((covered, wanted[place]))
             place -= 1
         if covered is not size:
             return _strides_of(wanted, itemsize) if axis is 0 and end is len(shape) and strides[-1] is itemsize else None
         end = axis
-    return [0] * (place + 1) + list(reversed(found))
+    return (0,) * (place + 1) + found
 
 
 def _four(values, missing=0):

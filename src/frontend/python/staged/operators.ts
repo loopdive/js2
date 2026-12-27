@@ -6,7 +6,9 @@ import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { keyName } from "./dicts.js";
+import { hasKey } from "./items.js";
 import { knownLength } from "./iteration.js";
+import { comparedLater, elementOf, isSequence, itemsOf, knownItems } from "./lists.js";
 import { calculated, compared } from "./scalars.js";
 import {
   bool,
@@ -92,13 +94,16 @@ export function operated(run: Evaluator, operator: ArithmeticOperator, left: Val
     return { kind: "annotation", name: "Union", union: [left, right] };
   if (operator === "+" && left.kind === "tuple" && right.kind === "tuple")
     return { ...left, items: [...left.items, ...right.items] };
-  if (operator === "+" && left.kind === "list" && right.kind === "list")
-    return new ListObject([...left.items, ...right.items]);
+  if (operator === "+" && left.kind === "list" && right.kind === "list") {
+    const sum = run.callMethod(left, "copy", [], at);
+    run.callMethod(sum, "extend", [right], at);
+    return sum;
+  }
   if (operator === "*") {
-    const [items, times] = left.kind === "tuple" || left.kind === "list" ? [left, right] : [right, left];
-    if ((items.kind === "tuple" || items.kind === "list") && (times.kind === "int" || times.kind === "bool")) {
-      const all = Array.from({ length: Math.max(0, Number(times.value)) }, () => items.items).flat();
-      return items.kind === "tuple" ? tuple(all) : new ListObject(all);
+    const [sequence, times] = isSequence(left) ? [left, right] : [right, left];
+    if (isSequence(sequence) && (times.kind === "int" || times.kind === "bool")) {
+      const items = Array.from({ length: Math.max(0, Number(times.value)) }, () => itemsOf(sequence, at)).flat();
+      return sequence.kind === "tuple" ? tuple(items) : new ListObject(items);
     }
   }
   if (operator === "%" && typeName(left) === "str") return run.callMethod(left, "%", [right], at);
@@ -123,8 +128,10 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
     run.special(right, reflected, [left], at);
   if (special) return special;
   if (operator !== "==" && operator !== "!=") {
-    if ((left.kind === "tuple" || left.kind === "list") && right.kind === left.kind)
-      return itemsCompared(run, operator, left.items, right.items, at);
+    if (isSequence(left) && isSequence(right) && right.kind === left.kind) {
+      const [one, two] = [knownItems(left), knownItems(right)];
+      return one && two ? itemsCompared(run, operator, one, two, at) : comparedLater(run, operator, left, right, at);
+    }
     return refuse(`'${operator}' between ${typeName(left)} and ${typeName(right)} is not supported`, at);
   }
   return negatedIf(run, isNegated, equal(run, left, right, at));
@@ -176,8 +183,11 @@ const BY_IDENTITY: ReadonlySet<Value["kind"]> = new Set<Value["kind"]>([
 
 /** `==` for values whose class says nothing about it. */
 function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
-  if ((left.kind === "tuple" || left.kind === "list") && right.kind === left.kind)
-    return left.items.length === right.items.length ? allEqual(run, left.items, right.items, at) : bool(false);
+  if (isSequence(left) && isSequence(right) && right.kind === left.kind) {
+    const [one, two] = [knownItems(left), knownItems(right)];
+    if (!one || !two) return comparedLater(run, "==", left, right, at);
+    return one.length === two.length ? allEqual(run, one, two, at) : bool(false);
+  }
   if ((left.kind === "dict" || left.kind === "set") && right.kind === left.kind) {
     const { cells } = right;
     if (left.cells.size !== cells.size || ![...left.cells.keys()].every((key) => cells.has(key))) return bool(false);
@@ -205,10 +215,17 @@ export function negation(run: Evaluator, value: Scalar): Scalar {
 }
 
 function contains(run: Evaluator, container: Value, value: Value, at: Node): Scalar {
+  if ((container.kind === "dict" || container.kind === "set") && value.kind === "dynamic")
+    return hasKey(run, container, value, at);
   if (container.kind === "dict" || container.kind === "set") return bool(container.cells.has(keyName(value, at)));
   if (container.kind === "str" && value.kind === "str") return bool(container.value.includes(value.value));
   const own = run.special(container, "__contains__", [value], at);
   if (own) return truth(run, own, at);
+  if (isSequence(container) && isScalar(value) && elementOf(container) === typeName(value)) {
+    const items = knownItems(container);
+    if (!items || [value, ...items].some(({ kind }) => kind === "dynamic"))
+      return comparedLater(run, "in", value, container, at);
+  }
   if (!["tuple", "list", "view", "range"].includes(container.kind))
     return refuse(`'in' a ${typeName(container)} is not supported`, at);
   return bool(run.iterate(container, at).some((item) => isKnownTrue(run, comparison(run, "==", item, value, at), at)));
@@ -216,7 +233,6 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
 
 /** The truth of `value`, of the type `bool`. */
 export function truth(run: Evaluator, value: Value, at: Node): Scalar {
-  if (value.kind === "dynamic" && !isScalar(value)) return truth(run, lengthOf(run, value, at), at);
   if (isScalar(value) && typeName(value) === "bool") return value;
   if (isConstant(value)) return bool(Boolean(value.value));
   if (isNumber(value)) return compared(run.residual, "!=", value, int(0))!;
@@ -226,7 +242,7 @@ export function truth(run: Evaluator, value: Value, at: Node): Scalar {
     const own = run.special(value, "__bool__", [], at) ?? run.special(value, "__len__", [], at);
     return own ? truth(run, own, at) : bool(true);
   }
-  return "items" in value || ["dict", "set", "view", "range"].includes(value.kind)
+  return ["tuple", "list", "dict", "set", "view", "range"].includes(value.kind)
     ? truth(run, lengthOf(run, value, at), at)
     : bool(true);
 }
@@ -236,8 +252,13 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "str":
       return int([...value.value].length);
     case "tuple":
-    case "list":
       return int(value.items.length);
+    case "list": {
+      const { content } = value;
+      if (content.kind === "tuple") return int(content.items.length);
+      // It can be another one the next time.
+      return run.residual.hold("int", run.residual.call("len", [run.residual.of(content)]));
+    }
     case "dict":
     case "set":
       return int(value.cells.size);
