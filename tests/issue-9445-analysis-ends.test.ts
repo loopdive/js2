@@ -33,4 +33,13 @@ describe("#9445", () => {
     expect(known(2)).toBeUndefined();
     expect(known(100)).toBeDefined();
   });
+
+  it.each([
+    ["new DataView(buffer)", "getInt8"],
+    ["new ArrayBuffer(8)", "slice"],
+  ])("(#9849) calls each method once where hundreds of `%s` get into one variable", (made, method) => {
+    const times = 300;
+    const text = `const buffer = new ArrayBuffer(8); let made; ${`made = ${made}; made.${method}(0); `.repeat(times)}`;
+    expect(knownTypesWhile(() => true, ...analyzed(text), { isScript: true, mostCalls: 10 * times })).toBeDefined();
+  });
 });

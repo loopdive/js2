@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8537) Loops over the places of a vector: i32 indices that need no check, since the loop itself bounds them. */
 import type { IrFunctionBuilder } from "../builder.js";
-import { type IrLabelId, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { IN_BOUNDS, type IrLabelId, irVal, type IrType, type IrValueId } from "../nodes.js";
 
 export const I32: IrType = irVal({ kind: "i32" });
 
@@ -32,18 +32,29 @@ export function placeLoop(
   const loopLabel = b.freshLoopLabel();
   let condValue!: IrValueId;
   const cond = b.collectBodyInstrs(() => {
-    condValue = b.emitBinary("i32.lt_s", b.emitSlotRead(slot), end, I32);
+    condValue = isBefore(b, slot, end);
   });
   b.emitForLoop({
     cond,
     condValue,
     body: b.collectBodyInstrs(() => body(b.emitSlotRead(slot), loopLabel)),
-    update: b.collectBodyInstrs(() =>
-      b.emitSlotWrite(slot, b.emitBinary("i32.add", b.emitSlotRead(slot), i32(b, 1), I32)),
-    ),
+    update: b.collectBodyInstrs(() => advance(b, slot)),
     loopLabel,
   });
   return slot;
+}
+
+/**
+ * (#9562) The parts of a loop over the numbers of `vector`. It asks for the length before each step, as the iterator of
+ * an array does.
+ */
+export function numbersInTurn(b: IrFunctionBuilder, vector: IrValueId) {
+  const place = declarePlace(b, "__forof_i", i32(b, 0));
+  return {
+    cond: () => isBefore(b, place, b.emitVecLenI32(vector)),
+    element: () => b.emitVecGet(vector, b.emitSlotRead(place), irVal({ kind: "f64" }), IN_BOUNDS),
+    update: () => advance(b, place),
+  };
 }
 
 /** An i32 slot that holds `start`. */
@@ -52,3 +63,9 @@ export function declarePlace(b: IrFunctionBuilder, name: string, start: IrValueI
   b.emitSlotWrite(slot, start);
   return slot;
 }
+
+const isBefore = (b: IrFunctionBuilder, place: number, end: IrValueId): IrValueId =>
+  b.emitBinary("i32.lt_s", b.emitSlotRead(place), end, I32);
+
+const advance = (b: IrFunctionBuilder, place: number): void =>
+  b.emitSlotWrite(place, b.emitBinary("i32.add", b.emitSlotRead(place), i32(b, 1), I32));
