@@ -53,10 +53,10 @@ function page(query = "", hash = "") {
 }
 
 describe("website conformance data selection", () => {
-  it("opens on WasmGC and offers linear memory", () => {
+  it("opens on WasmGC and offers linear memory and native programs", () => {
     for (const query of ["", "?backend=", "?backend=wasmgc", "?backend=unknown", "?edition=ES2015"])
       assert.equal(page(query).state.read().backend, "wasmgc", query);
-    assert.equal(page("?backend=linear").state.read().backend, "linear");
+    for (const backend of ["linear", "native"]) assert.equal(page(`?backend=${backend}`).state.read().backend, backend);
   });
 
   it("has no view of the older compiler path or the JS host (#9212)", () => {
@@ -108,11 +108,11 @@ describe("website conformance data selection", () => {
     view.state.renderBackendSwitch({ replaceChildren: (...nodes) => (links = nodes) }, "#goals");
     assert.deepEqual(
       links.map((link) => link.children[0]),
-      ["WasmGC", "Linear memory"],
+      ["WasmGC", "Linear memory", "Native"],
     );
     assert.deepEqual(
       links.map((link) => link.attributes["aria-current"]),
-      [undefined, "true"],
+      [undefined, "true", undefined],
     );
     assert.equal(links[0].href, "/project/#goals");
     view.state.write({ edition: "ES2015" });
@@ -154,6 +154,7 @@ describe("website conformance data selection", () => {
       const href = `./benchmarks/results/${file}`;
       assert.equal(page("").state.dataUrl(href), `${results}/${wasmgc}`);
       assert.equal(page("?backend=linear").state.dataUrl(href), `${results}/${linear}`);
+      assert.equal(page("?backend=native").state.dataUrl(href), `${results}/${linear.replace("linear", "native")}`);
       // The trend graph asks for a lane by name, whatever the page shows.
       assert.equal(page("").state.dataUrl(href, "linear"), `${results}/${linear}`);
       assert.equal(page("").state.dataUrl(href, "direct"), href);
