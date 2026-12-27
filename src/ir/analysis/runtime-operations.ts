@@ -73,6 +73,8 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.is-symbol": ASKS_KIND,
   "js.object.is-bigint": ASKS_KIND,
   "js.object.same-value": CONSTANT,
+  // The name a built-in function was made with, not its property `name`.
+  "js.object.built-in-name": CONSTANT,
   // Strings never change, and one that is still being filled (`string-buffer-put`) is not read before it is done.
   "js.object.string-char-code-at": CONSTANT,
   "js.object.string-is-flat": CONSTANT,
