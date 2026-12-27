@@ -129,7 +129,7 @@ const NO_PROVEN_USES: ProvenVectorUses = {
  * The result carries the element families supported so far: `number` (f64,
  * or i32 when narrowed) and `string` (the backend string carrier, #7124). Allocation and layout stay outside this pass;
  * `from-ast` still creates the ordinary `vec.new_fixed` allocation through the
- * shared allocation registry and LinearMemoryPlan.
+ * shared allocation registry.
  */
 export class EmptyArrayElementInference {
   private readonly resultByLiteral = new WeakMap<ts.ArrayLiteralExpression, EmptyArrayInferenceResult>();

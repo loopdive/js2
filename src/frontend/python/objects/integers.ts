@@ -46,6 +46,9 @@ const OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "/" | "**" | "@">,
   ">>": "js2_shift_right",
 };
 
+/** Each further one needs more code. */
+const MAX_LONG_EXPONENT = 1024;
+
 export const isInteger = ({ type }: PythonValue): boolean => type === INTEGER;
 export const isNumber = (value: PythonValue): boolean => isInteger(value) || isNumeric(value.type);
 
@@ -83,8 +86,8 @@ function split(
 
 /** Let CPython calculate. */
 function long(body: PythonBody, operator: keyof typeof OPERATIONS, left: PythonValue, right: PythonValue): IrValueId {
-  const id = body.objects!.call(body, OPERATIONS[operator], left.id, right.id);
-  body.objects!.requireSuccess(body);
+  const id = body.runtime!.call(body, OPERATIONS[operator], left.id, right.id);
+  body.runtime!.requireSuccess(body);
   return id;
 }
 
@@ -101,7 +104,7 @@ export function calculatedExactly(
     case "@":
       return undefined;
     case "**":
-      return power(body, left, constantExponent(right), at);
+      return power(body, left, constantExponent(right, MAX_LONG_EXPONENT), at);
     case "/":
       return split(
         body,
@@ -182,11 +185,32 @@ function power(
 ): PythonValue | undefined {
   if (exponent === undefined) return undefined;
   if (!exponent) return intConstant(body, 1);
-  return body.ownership.borrowed([base], () => {
-    let result = base;
-    for (let factor = 1; factor < exponent; factor++) result = calculatedExactly(body, "*", [result, base], at)!;
-    return result;
-  });
+  const times = (left: PythonValue, right: PythonValue): PythonValue =>
+    calculatedExactly(body, "*", [left, right], at)!;
+  const raised = (exponent: number): PythonValue => {
+    if (exponent === 1) return base;
+    const half = raised(exponent >> 1);
+    const square = body.ownership.borrowed([half], () => times(half, half));
+    return exponent & 1 ? times(square, base) : square;
+  };
+  return body.ownership.borrowed([base], () => raised(exponent));
+}
+
+/** What `integerConstant` takes at a time. */
+const LIMB = 2n ** 48n;
+
+/** The integer `value`, which no number holds. */
+export function integerConstant(body: PythonBody, value: bigint): PythonValue {
+  const make = (start: PythonBody): IrValueId => {
+    const calculate = (operator: "+" | "*", left: PythonValue, right: bigint): PythonValue =>
+      checked(start, operator, left, intConstant(start, Number(right)));
+    const made = (rest: bigint): PythonValue =>
+      rest < LIMB
+        ? intConstant(start, Number(rest))
+        : calculate("+", calculate("*", made(rest / LIMB), LIMB), rest % LIMB);
+    return start.ownership.claim(made(value));
+  };
+  return body.runtime!.constant(body, `int ${value}`, make, INTEGER);
 }
 
 /** The comparison of two numbers, one of which can be a long integer. */
@@ -252,12 +276,26 @@ export const floatOfInteger = (body: PythonBody, value: PythonValue, at: Express
         "float",
         (short) => short!.id,
         () => {
-          const id = body.objects!.call(body, "PyLong_AsDouble", boxed(body, value, at).id);
-          body.objects!.requireSuccess(body);
+          const id = body.runtime!.call(body, "PyLong_AsDouble", boxed(body, value, at).id);
+          body.runtime!.requireSuccess(body);
           return id;
         },
       )
     : value;
+
+/** The hash of `value`, for a short one what `hash` says. */
+export const hashOfInteger = (
+  body: PythonBody,
+  value: PythonValue,
+  hash: (short: PythonValue) => PythonValue,
+): PythonValue =>
+  split(
+    body,
+    [value],
+    "int",
+    (short) => hash(short!).id,
+    () => long(body, "%", value, intConstant(body, 2 ** 31 - 1)),
+  );
 
 /** `value` as an `int` if it is an integer. A long one raises an exception with the message of `failure`. */
 export function shortInteger(body: PythonBody, value: PythonValue, failure = "_integer_too_long"): PythonValue {

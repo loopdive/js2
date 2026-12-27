@@ -15,7 +15,7 @@
  *     if (a is dense) { copy, with `a[i]` as f64; done = 1 }  if (done) { other variables = the copy's } else { the loop }
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { CopyBudget, LabelRanges, LoopCopy } from "../analysis/loop-copies.js";
+import { CopyBudget, LabelRanges, LoopCopy, sizeOf } from "../analysis/loop-copies.js";
 import { dynamicOperationOf, numberLoopOf, type NumberLoop, type NumberLoopFacts } from "../analysis/number-loops.js";
 import { isIrLoop, slotSsaOf, type IrLoop } from "../analysis/slot-ssa.js";
 import type { SteadyArrays, SteadySource } from "../analysis/steady-array-reads.js";
@@ -51,7 +51,8 @@ export function guardNumberLoops(fn: IrFunction, allocations: AllocSiteRegistry)
   const planner = (takesElements: boolean): PlanOf => {
     const plans = new Map<IrLoop, NumberLoop | undefined>();
     return (loop) => {
-      if (!plans.has(loop)) plans.set(loop, budget.allows(loop) ? numberLoopOf(loop, facts, takesElements) : undefined);
+      if (!plans.has(loop))
+        plans.set(loop, budget.allows(sizeOf(loop)) ? numberLoopOf(loop, facts, takesElements) : undefined);
       return plans.get(loop);
     };
   };
@@ -64,9 +65,12 @@ export function guardNumberLoops(fn: IrFunction, allocations: AllocSiteRegistry)
       // A handler would read the variables that the copy keeps to itself.
       if (instr.kind === "try") return instr;
       const plan = isIrLoop(instr) ? planOf(instr) : undefined;
-      if (!plan || !budget.allows(plan.loop) || loopsIn(instr).some((inner) => gainOf(planOf(inner)) > gainOf(plan)))
+      if (
+        !plan ||
+        loopsIn(instr).some((inner) => gainOf(planOf(inner)) > gainOf(plan)) ||
+        !budget.take(sizeOf(plan.loop))
+      )
         return mapNestedBuffers(instr, (nested) => rewrite(nested, planOf));
-      budget.spend(plan.loop);
       if (!plan.arrays) return copies.guarded(plan);
       // Where an element is no Number, the variables may still be.
       return copies.startingOver(plan, plan.arrays, () => rewrite([plan.loop], withoutElements));
