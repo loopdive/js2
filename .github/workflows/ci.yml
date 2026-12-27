@@ -363,12 +363,6 @@ jobs:
         # modules, type-only edges excluded). Not a ratchet and without a grant.
         run: pnpm run check:prepared-closure
 
-      - name: Experimental-folder isolation gate (#8180)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # Nothing under src/ outside src/experimental/ imports it, type-only
-        # imports included: side backends kept there are not product code.
-        run: pnpm run check:experimental-isolation
-
       - name: Import-cycle ratchet (#6797)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
         # CHANGE-SCOPED like check:loc-budget: fails when the largest SCC of the

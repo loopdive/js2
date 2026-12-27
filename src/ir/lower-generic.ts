@@ -187,9 +187,8 @@ function slotTypes(
 /**
  * #1584 (a0-tail): the real lowering, generic over the emitter sink `S`. With
  * `S = Instr[]` (WasmGC, the default) the emitted stream is byte-identical to
- * the pre-#1584 monolith. With `S = BytecodeSink` the SAME drive shape produces
- * a flat opcode stream — the bytecode arm is then produced by the REAL
- * `lower.ts`, not a hand-lowerer (the (a0) acceptance criterion).
+ * the pre-#1584 monolith. Every emitter of today writes `Instr[]`; the bytecode
+ * emitter that did not was removed with #10186.
  *
  * Op families that structurally embed nested `Instr[]` sub-buffers into a raw
  * WasmGC `Instr` (loop / try / await — see `requireInstrSink` below) are still
@@ -223,11 +222,11 @@ export function lowerIrFunctionBody<S, Slot>(
 
   // #1584 (a0-tail): guard for op families that build nested instruction arrays and EMBED them into one
   // instruction (`{op:"loop", body: loopBody}`, `{op:"try", body: tryBody}`, the `await` `if` arms). A sink
-  // that is no array, such as `BytecodeSink`, cannot hold them and is refused here. See plan/issues/1584 §2a.
+  // that is no array cannot hold them and is refused here. See plan/issues/1584 §2a.
   const requireInstrSink = (out: S): LoweredInstr[] => {
     if (!Array.isArray(out)) {
       throw new Error(
-        `ir/lower: '${func.name}' uses an op family (loop/try/await) not yet migrated behind the trait — out of the bytecode subset. See plan/issues/1584 §2a.`,
+        `ir/lower: '${func.name}' uses an op family (loop/try/await) not yet migrated behind the trait. See plan/issues/1584 §2a.`,
       );
     }
     return out;
@@ -277,7 +276,7 @@ export function lowerIrFunctionBody<S, Slot>(
   // former still drives the existing index-based emitters, while the latter
   // is what TypeConverter must see when assembling backend-neutral metadata.
   // Reconstructing an IrType from a ValType would erase facts such as unsigned
-  // i32/i64, making a materialized Porffor local disagree with the same value
+  // i32/i64, making a materialized local disagree with the same value
   // when carried as a parameter or result.
   type InternalLocalDef = LocalDef & { readonly logicalType: IrType };
   const locals: InternalLocalDef[] = [];
@@ -307,10 +306,8 @@ export function lowerIrFunctionBody<S, Slot>(
   }
   const slotWasmIdx = (slotIndex: number): number => slotBase + slotIndex;
 
-  // Slice 11 (#1169n) — scratch locals of the word operations, one of each per function, allocated on first use: the right
-  // operand of `Math.imul`, and the truncated value that `emitJsToInt32` reads twice.
+  // The right operand of `Math.imul` waits in a local while the left one goes through ToInt32, made at its first use.
   let mathImulRhsIdx: number | null = null;
-  let jsBitwiseTmpIdx: number | null = null;
   let mathMinMaxScratch: WasmMathMinMaxScratch | null = null;
   let dateSnapshotScratch: { timestamp: number; packed: number; year: number } | null = null;
   const ensureDateSnapshotScratch = (): { timestamp: number; packed: number; year: number } => {
@@ -370,17 +367,7 @@ export function lowerIrFunctionBody<S, Slot>(
     vecElementScratch.set(key, idx);
     return idx;
   };
-  const ensureJsBitwiseTmp = (): number => {
-    if (jsBitwiseTmpIdx === null) {
-      jsBitwiseTmpIdx = func.params.length + locals.length;
-      const type: ValType = { kind: "f64" };
-      locals.push({ name: "$js_bitwise_tmp", type, logicalType: { kind: "val", val: type } });
-    }
-    return jsBitwiseTmpIdx;
-  };
-  // (#3739) Lazily-allocated i64 scratch pool for `emitJsToInt32`'s fast
-  // path (WasmGC/linear only — see that function). Kept
-  // separate from `jsBitwiseTmpIdx` (f64) since the fast path doesn't use it.
+  // (#3739) The i64 locals of ToInt32, made on first use.
   let jsBitwiseI64Scratch: WasmInt32CoercionScratch | null = null;
   const ensureJsBitwiseI64Scratch = (): WasmInt32CoercionScratch => {
     if (jsBitwiseI64Scratch === null) {
@@ -553,8 +540,8 @@ export function lowerIrFunctionBody<S, Slot>(
    * #1303 — Defensive coercion for bitwise op operands.
    *
    * Bitwise ops (`&`, `|`, `^`, `<<`, `>>`, `>>>`) require f64 on the
-   * stack — their lowering chain `emitJsToInt32` starts with `f64.trunc`
-   * which traps validation if the operand is not f64. The IR generator's
+   * stack — their lowering chain reinterprets the bits of an f64, which
+   * does not validate for another operand. The IR generator's
    * `requireF64` guard in `from-ast.ts` is supposed to prevent any
    * non-f64-val IR `binary` instruction from reaching the lowerer, but
    * on lodash `partial.js`'s `mergeData` the lowered operand still
@@ -596,10 +583,8 @@ export function lowerIrFunctionBody<S, Slot>(
     emitter.pushRaw(out, { op: "call", funcIdx });
   };
   const emitValue = (v: IrValueId, out: S): void => {
-    // #1584 (a0-tail): local.get/tee ARE trait primitives (Phase-1, realized by
-    // both NeutralEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
-    // OP.LOAD/TEE). Route them through the typed methods, NOT pushRaw, so the
-    // bytecode arm works and the WasmGC arm stays byte-identical.
+    // #1584 (a0-tail): local.get/tee ARE trait primitives. Route them through the
+    // typed methods, NOT pushRaw.
     const pi = paramIdx.get(v);
     if (pi !== undefined) {
       emitter.emitLocalGet(pi, out);
@@ -949,7 +934,6 @@ export function lowerIrFunctionBody<S, Slot>(
     storeValues,
     ctrlStack,
     dynamicScratch,
-    ensureJsBitwiseTmp,
     ensureMathImulRhs,
     ensureJsBitwiseI64Scratch,
     ensureMathMinMaxScratch,
@@ -1042,7 +1026,7 @@ export function lowerIrFunctionBody<S, Slot>(
   //
   // #1584 (a0-tail): this trailing-op fix-up inspects the last emitted `Instr`
   // (`.op === "return"`), which is a WasmGC-shaped peek. It applies only when
-  // S = Instr[] (`Array.isArray`). On a non-`Instr[]` sink (bytecode), an
+  // S = Instr[] (`Array.isArray`). On a non-`Instr[]` sink, an
   // in-subset function's entry block ends in a `return` terminator, so no
   // trailing `unreachable` is needed; a function that didn't would surface the
   // missing terminal downstream, not here.

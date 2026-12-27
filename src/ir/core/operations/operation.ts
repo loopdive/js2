@@ -63,7 +63,7 @@ export type MemoryRule<BufferName extends string = string> =
   | { readonly buffer: BufferName };
 type MemoryOf<K extends IrInstrKind> = MemoryRule<FieldOf<K, IrNumberBuffer>>;
 
-export type IrPartialBackend = "linear" | "bytecode" | "porffor";
+export type IrPartialBackend = "linear";
 
 export type Operation<K extends IrInstrKind = IrInstrKind> = {
   /** In evaluation order. */

@@ -26,12 +26,9 @@ package.json's `exports`: `nodeModulesExportsSourceTs.ts` of its compiler tests 
 
 ## Implementation Plan
 
-- `src/ir/dynamic/string-lane.ts`: `mayBePrimitive` is true for `any` and `unknown`, too.
-- `src/ir/program/for-in-object.ts` (new, `dynamicForInObject` moves here): where the program holds no String object, a string is
-  walked as an ordinary object with its index keys. Making a String object for each untyped for-in costs 28 KB.
-- Removed: `walksString`, which held a String object for each for-in over a typed string, and `objectOrEmpty` (one user left).
+- #10181 landed on main the same day with the same repair, for Symbol and BigInt values as well. This change keeps only its
+  test, and `objectOrEmpty`, which has one user left, goes.
 
 ## Acceptance criteria
 
 - `tests/issue-10079-for-in-untyped-primitive.test.ts` agrees with Node, the tests of #9343 and #9741 still pass.
-- A small program with an untyped for-in grows by less than 1 KB.

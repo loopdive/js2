@@ -413,6 +413,10 @@ const derives = (node: ts.ClassLikeDeclaration): boolean =>
 const spreadsArguments = (node: ts.Node): boolean =>
   (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpreadArgument(node);
 
+/** (#9343) Whether `node` is a for-in over a value that may be a string, whose String object it walks (`dynamicForInObject`). */
+const walksString = (node: ts.Node, mayBeString: ProgramLane["iteratesAsString"]): boolean =>
+  ts.isForInStatement(node) && mayBeString?.(node.expression) === true;
+
 const PLAIN_KEY_METHODS: readonly string[] = ["toExponential", "normalize"];
 
 /**
@@ -493,7 +497,7 @@ export interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
-  /** (#9010) Whether an iterated value, the one a pattern takes apart, or (#9345) a method's receiver may be a string: by its type, or for want of one. */
+  /** (#9010) Whether an iterated value, the one a pattern takes apart, (#9345) a method's receiver or (#10181) what a for-in walks may be a string: by its type, or for want of one. */
   readonly iteratesAsString?: (node: ts.Expression | ts.ArrayBindingPattern) => boolean;
   /**
    * (#8537) Tells the functions whose body takes the place of their call: the program creates no value for them.
@@ -820,6 +824,7 @@ export function programObjects(
   let [storesAccessor, namesArrayIterationKind] = [false, false];
   const iterableCollections = new Set<string>(COLLECTION_ITERATOR_KINDS.filter(readsGlobal));
   const globalConstructors = constructorsReadByName(sourceFiles, readsGlobal);
+  let weakCollections = globalConstructors.some(isWeakCollection);
   const newTargets = newTargetSurvey(globalConstructors);
   const functionPrototypes = functionPrototypeSurvey(globalConstructors);
   let iterates = globalConstructors.some(iteratesArgument);
@@ -847,10 +852,11 @@ export function programObjects(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
     );
-    callsStringMethods ||= namesStringMethod(node, lane.declaresMember);
+    callsStringMethods ||= namesStringMethod(node, lane.declaresMember) || walksString(node, lane.iteratesAsString);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) addFamilies(realmFamilies, ctor.family, read?.member);
+    weakCollections ||= isWeakCollection(ctor);
     if (read !== undefined) methods.noteComputed(read, node);
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     newTargets.note(node, ctor, use === "value");
@@ -1031,6 +1037,7 @@ export function programObjects(
       argumentsObjects,
       argumentLists,
       listsOwnKeys,
+      weakCollections,
       readsListedNames: computedRead && identifiers.has(OWN_KEY_LISTS["js.object.own-names"].method),
       iteratorKey,
       delegatesYield,
@@ -1330,6 +1337,10 @@ function reserveGlobalNames(
     wrappers.add(wrapper);
     if (VALUE_CONSTRUCTORS.some(({ name }) => name === wrapper)) methodValues.add(wrapper);
   }
+}
+
+function isWeakCollection(ctor: RealmConstructor | undefined): boolean {
+  return ctor?.name === "WeakMap" || ctor?.name === "WeakSet";
 }
 
 /** The families a read of a constructor's `member` reaches: its `constructor` is %Function% (`Error.constructor`). */
