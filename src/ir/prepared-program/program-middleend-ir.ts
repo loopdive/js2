@@ -9,6 +9,7 @@ import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
+import { deadCode } from "../passes/dead-code.js";
 import { describeCalls } from "../passes/describe-calls.js";
 import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
@@ -106,11 +107,15 @@ export function optimizePreparedIrProgramIr(
     },
     { allocations, counters, finished: new Set() },
   );
-  // New lists: the caller froze its own ones, but not yet what they hold.
+  // New lists: the caller froze its own ones, but not yet what they hold. Lowering makes a value where it is used, so one
+  // that only a dead value uses would be lost with its effects.
   if (!optimizes)
     return finishOptimization(
       { ...input, derivedUnits: [...input.derivedUnits] },
-      withCheckedUnions({ ...input.ir, functions: input.ir.functions.map(validate) }),
+      withCheckedUnions({
+        ...input.ir,
+        functions: input.ir.functions.map((fn) => validate(deadCode(fn, allocations))),
+      }),
       allocations,
       controls,
     );
