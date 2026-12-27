@@ -153,7 +153,7 @@ function stepsOf(code: PackedCode): readonly number[] {
   return steps;
 }
 
-/** Whether `LiveCode` took the function's code, because nothing calls it once the start is done. */
+/** Whether the function's code was taken because nothing calls it, such as once the start is done (`LiveCode`). */
 export const isDropped = ({ body }: Pick<WasmFunction<{ readonly op: string }>, "body">): boolean =>
   body.length === 1 && body[0]!.op === "unreachable";
 

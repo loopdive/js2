@@ -282,7 +282,7 @@ export function withHostServices<M extends Module>(program: M, hidesTime: boolea
     const time = stillTime(hosts.indexOf(CLOCK), module);
     startBehind(module, time.begin());
     time.connectExports();
-  } else if (hosts.includes(MONOTONIC_CLOCK)) startClock(module, hosts.indexOf(MONOTONIC_CLOCK));
+  } else if (hosts.includes(MONOTONIC_CLOCK)) startBehind(module, readClock(module, hosts.indexOf(MONOTONIC_CLOCK)));
   return module;
 }
 
@@ -299,6 +299,12 @@ export const slotImports = (slots: number): readonly Pick<Import, "module" | "na
 export const DATE_SLOTS = 1;
 export const TIME_SLOTS = 3;
 
+/** The services `program` asks of those hosts alone, in the functions at `called`. */
+const askedOfLibraryHosts = (program: Module, called: (position: number) => boolean): AskedService[] =>
+  askedOf(program, [...RUNNING_TIME, ...OTHER_SERVICES]).filter(
+    ({ at, hosts }) => called(at) && hosts.every((host) => LIBRARY_HOSTS.includes(host)),
+  );
+
 /**
  * The finished `library`, whose functions call those at `called`, behind its {@link HOST_SLOTS}, and how many of these it
  * asks. Its instructions are used up.
@@ -308,34 +314,51 @@ export function withHostSlots<M extends Module>(
   called: ReadonlySet<number>,
 ): { readonly module: M; readonly slots: number } {
   const module = openModule(library);
-  const isServed = ({ at, hosts }: AskedService): boolean =>
-    called.has(at) && hosts.every((host) => LIBRARY_HOSTS.includes(host));
-  const asked = askedOf(library, [...RUNNING_TIME, ...OTHER_SERVICES]).filter(isServed);
+  const asked = askedOfLibraryHosts(library, (position) => called.has(position));
   serve(module, asked, LIBRARY_HOSTS);
   fillSlots(module, 0);
   const slots = Math.max(0, ...asked.flatMap(({ hosts }) => hosts.map((host) => LIBRARY_HOSTS.indexOf(host) + 1)));
   return { module, slots };
 }
 
-/** `program`, which is on a library with slots, with its first `count` hosts. Its instructions are used up. */
-export function onHostSlots<M extends Module>(program: M, count: number): M {
-  const module = openModule(program);
-  importHosts(module, LIBRARY_HOSTS);
+/** Gives the open `module`, which imports all of these hosts, the first `count` alone. */
+function keepHosts(module: Module, count: number, startsClock: boolean): void {
   fillSlots(module, count);
   const now = LIBRARY_HOSTS.indexOf(MONOTONIC_CLOCK);
-  if (count > now) startClock(module, now);
+  if (count > now) startBehind(module, startsClock ? readClock(module, now) : []);
+}
+
+/**
+ * `program`, which is on a library with slots, with its first `count` hosts. Its instructions are used up. `startsClock`:
+ * unless another part of the same program does.
+ */
+export function onHostSlots<M extends Module>(program: M, count: number, startsClock: boolean): M {
+  const module = openModule(program);
+  importHosts(module, LIBRARY_HOSTS);
+  keepHosts(module, count, startsClock);
   return module;
 }
 
-/** The start reads the time that the agent's begins with. */
-const startClock = (module: Module, now: number): void =>
-  startBehind(module, [
-    { op: "call", funcIdx: now },
-    { op: "global.set", index: originOf(module) },
-  ]);
+/** (#10172) The same for a program that has the functions of its library in itself. */
+export function withLibraryHosts<M extends Module>(program: M, count: number): M {
+  const module = openModule(program);
+  serve(
+    module,
+    askedOfLibraryHosts(program, () => true),
+    LIBRARY_HOSTS,
+  );
+  keepHosts(module, count, true);
+  return module;
+}
+
+/** Reads the time that the agent's begins with. */
+const readClock = (module: Module, now: number): Instr[] => [
+  { op: "call", funcIdx: now },
+  { op: "global.set", index: originOf(module) },
+];
 
 /** The module's start reads the clock first. The host hears last of the timers that a start in the compiler left. */
-function startBehind(module: Module, readClock: Instr[]): void {
+function startBehind(module: Module, first: Instr[]): void {
   const start = module.startFuncIdx;
   const defersStart = module.exports.some(({ name }) => name === START_UP);
   const runJobs = module.exports.find(({ name }) => name === RUN_JOBS)?.desc;
@@ -346,7 +369,7 @@ function startBehind(module: Module, readClock: Instr[]): void {
     module,
     "__start_clock",
     { params: [], results: [] },
-    bodyOnly(...readClock, ...call(start), ...(defersStart ? [] : call(runJobs?.index))),
+    bodyOnly(...first, ...call(start), ...(defersStart ? [] : call(runJobs?.index))),
   );
 }
 

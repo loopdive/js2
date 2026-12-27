@@ -5,7 +5,7 @@
 
 import { WasmEncoder } from "./encoder.js";
 import { SECTION } from "./opcodes.js";
-import { joinVectors, MODULE_HEADER_LENGTH, readSections, readU32, type WasmSection } from "./wasm-sections.js";
+import { joinVectors, MODULE_HEADER, readSections, readU32, type WasmSection } from "./wasm-sections.js";
 
 /** The order of the sections in a module, which is not the order of their ids. */
 const SECTION_ORDER = [
@@ -91,7 +91,7 @@ export function appendModule(library: Uint8Array, rest: Uint8Array, use: Library
   const foreign = held.find(({ id }) => !LIBRARY_SECTIONS.has(id));
   if (foreign) throw new Error(`a library with a section ${foreign.id} cannot carry a program`);
   const enc = new WasmEncoder();
-  enc.bytes(library.subarray(0, MODULE_HEADER_LENGTH));
+  enc.bytes(MODULE_HEADER);
   for (const id of SECTION_ORDER) {
     const first = held.find((section) => section.id === id)?.content;
     const contents = added.filter((section) => section.id === id).map(({ content }) => content);

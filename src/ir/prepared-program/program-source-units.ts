@@ -35,7 +35,7 @@ import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
-import { ownSources } from "../realm-library/program-parts.js";
+import { endsProgramStartup, ownSources } from "../realm-library/program-parts.js";
 import { liftSharedFunctions } from "../objects/shared-functions.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -404,7 +404,7 @@ function lowerUnitOnce(
     ...(sealed && sealedResolver(sealed, codeStrictness, dynamicContracts.resolver)),
     temporaryConstructions: lowering.temporaryConstructions,
     becomesText: lowering.becomesText,
-    endsStartup: () => source === startupSourcesOf(lowering).at(-1),
+    endsStartup: () => source === startupSourcesOf(lowering).at(-1) && endsProgramStartup(source),
     // A source that awaits is a module, also without an import or export: a Script that does is refused.
     errorEndsStartup: () =>
       (ts.isExternalModule(source) || suspendsAtAwait(source)) && startupSourcesOf(lowering).includes(source),

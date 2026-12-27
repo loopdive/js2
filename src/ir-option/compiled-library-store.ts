@@ -24,15 +24,15 @@ function inMemory(): LibraryStore {
   return { read: (text) => kept.get(text), write: (text, compiled) => void kept.set(text, compiled) };
 }
 
-/** One store for all compiles of this process; without one, no program is put on a compiled library. */
+/** One store for all compiles of this process; without one, only who asks for a compiled library gets it. */
 export function useLibraryStore(next: LibraryStore | undefined): void {
   store = next;
 }
 
-/** From here on each library is kept, at least in memory. */
-export function ensureLibraryStore(): void {
-  store ??= inMemory();
-}
+let memory: LibraryStore | undefined;
+
+/** The store for a caller who asks for a library: without one that was set, one in memory. */
+export const libraryStore = (): LibraryStore => store ?? (memory ??= inMemory());
 
 /** (#9862) `library` as Binaryen makes it with `options`, once: every program that imports it gets the same file. */
 export async function optimizedLibrary(
@@ -40,10 +40,11 @@ export async function optimizedLibrary(
   options: OptimizeOptions,
 ): Promise<{ readonly library: LibraryModule; readonly warning?: string }> {
   const question = `${name} ${JSON.stringify(options)}`;
-  const known = store?.read(question);
+  const store = libraryStore();
+  const known = store.read(question);
   if (known) return { library: { name, binary: known } };
   const result = await optimizeBinaryAsync(binary, options);
-  if (result.optimized) store?.write(question, result.binary);
+  if (result.optimized) store.write(question, result.binary);
   return { library: { name, binary: result.binary }, warning: result.warning };
 }
 
@@ -58,11 +59,18 @@ function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined 
 }
 
 /** What a library is compiled from. */
-export type LibrarySource = Pick<LibraryImageSource, "text" | "holds">;
+export interface LibrarySource extends Pick<LibraryImageSource, "text" | "holds"> {
+  /** Its programs can be for linear memory too. */
+  readonly besideLinear?: boolean;
+}
 
 /** A library for programs that may ask their host for the time (#9595). */
-export const compileForStore = ({ text, holds }: LibrarySource): Promise<Uint8Array> =>
-  compileRealmLibrary(text, { hostServices: true, realmLibraries: heldLibraries(holds) });
+export const compileForStore = ({ text, holds, besideLinear }: LibrarySource): Promise<Uint8Array> =>
+  compileRealmLibrary(text, { hostServices: true, besideLinear, realmLibraries: heldLibraries(holds) });
+
+/** (#10172) What a store is asked for a library. With what linear memory takes, the file is another one. */
+export const libraryQuestion = ({ text, besideLinear }: Omit<LibrarySource, "holds">): string =>
+  besideLinear ? `linear memory\n${text}` : text;
 
 /** (#10012) A library for WASI commands. */
 export const compileForCommands = ({ text, holds }: LibrarySource): Promise<Uint8Array> =>
@@ -71,20 +79,20 @@ export const compileForCommands = ({ text, holds }: LibrarySource): Promise<Uint
 export const hasLibraryStore = (): boolean => store !== undefined;
 
 /** The library that the store has for `question`. */
-export const storedLibrary = (question: string): CompiledLibrary | undefined => decoded(store?.read(question));
+export const storedLibrary = (question: string): CompiledLibrary | undefined => decoded(libraryStore().read(question));
 
 /**
- * The library of `source`, compiled now unless the store has it; undefined without a store. A test brings its
+ * The library of `source`, compiled now unless the store has it. A test brings its
  * own `compile`, because the whole runtime needs more memory than a test worker has.
  */
 export async function compiledLibrary(
   source: LibrarySource,
   compile: (source: LibrarySource) => Promise<Uint8Array> = compileForStore,
-): Promise<CompiledLibrary | undefined> {
-  if (!store) return undefined;
-  const known = storedLibrary(source.text);
+): Promise<CompiledLibrary> {
+  const question = libraryQuestion(source);
+  const known = storedLibrary(question);
   if (known) return known;
   const compiled = await compile(source);
-  store.write(source.text, compiled);
+  libraryStore().write(question, compiled);
   return decodeLibrary(compiled);
 }
