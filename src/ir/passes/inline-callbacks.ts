@@ -112,8 +112,8 @@ function copySites(
     false,
     units,
     {
-      direct: (original, call) => {
-        const creation = selected.get(original)?.creation;
+      direct: (call) => {
+        const creation = selected.get(call)?.creation;
         if (!creation) return;
         return {
           ...call,

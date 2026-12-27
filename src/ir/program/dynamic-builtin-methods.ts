@@ -10,7 +10,7 @@
  * then answers ToString of that primitive. A call tests them in turn ({@link builtinMethodChain}), so an override of
  * any of them is a source function the dispatcher calls.
  */
-import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
+import { BRANDS_BELOW_PROXY, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { ToPrimitiveVariant } from "./to-primitive-variants.js";
@@ -40,6 +40,7 @@ import {
   MEMBER_ACCESS_ARM,
   holdsFamily,
   isOrdinaryObject,
+  madeObjectKinds,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -197,12 +198,36 @@ export const whereBranded =
       type,
     );
 
+/** The builders of a brand test, which asks the program whether an ordinary object may be of the proxy kind. */
+export type BrandBuilders = ChainBuilders & Pick<ObjectStaticBuilders, "program">;
+
+/**
+ * {@link branded} of a `value` of the proxy kind: an object made ordinary, whose prototypes end at a proxy, keeps its slots;
+ * a proxy has none.
+ */
+export const brandedRecord = (
+  b: BrandBuilders,
+  value: IrValueId,
+  brand: RealmBrand,
+  then: Arm,
+  otherwise: Arm,
+): Arm => {
+  if (!madeObjectKinds(b.program).includes("proxy")) return otherwise;
+  return (r) => {
+    const own = b.fresh();
+    return [
+      realmCall("js.object.is-ordinary-carrier", [value], own),
+      b.branch(own, branded(b, value, brand, then, otherwise), otherwise, r, CARRIER),
+    ];
+  };
+};
+
 /**
  * `whole` where `value` (of `kinds`) is an object carrying `brand`, else the TypeError `message`: RequireInternalSlot
  * (§10.1.15), into `result`.
  */
 export function requireBrand(
-  b: ChainBuilders,
+  b: BrandBuilders,
   instr: IrInstr,
   value: IrValueId,
   kinds: readonly CarrierKind[],
@@ -216,7 +241,11 @@ export function requireBrand(
     instr,
     value,
     result,
-    (kind, r) => (isOrdinaryObject(kind) ? branded(b, value, brand, whole, mismatch)(r) : mismatch(r)),
+    (kind, r) => {
+      if (isOrdinaryObject(kind)) return branded(b, value, brand, whole, mismatch)(r);
+      const mayBrand = kind === "proxy" && BRANDS_BELOW_PROXY.includes(brand);
+      return (mayBrand ? brandedRecord(b, value, brand, whole, mismatch) : mismatch)(r);
+    },
     kinds,
     CARRIER,
   );
@@ -227,7 +256,7 @@ export function requireBrand(
  * TypeError: RequireInternalSlot, and (#8070) ValidateTypedArray's first step (its bounds: `requireInBounds`).
  */
 export function requireReceiverBrand(
-  b: ChainBuilders,
+  b: BrandBuilders,
   { instr, receiver, detached }: Pick<BuiltinCall, "receiver" | "detached"> & { readonly instr: IrInstr },
   brand: RealmBrand,
   prototype: string,
