@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type CompileOptions, compile } from "../src/index.js";
-import { NativeBuildError } from "../src/native/build-executable.js";
+import { NativeBuildError } from "../src/native/clang.js";
 import { runWasiCommand } from "./helpers/wasi-command.js";
 import { assemble, nativeProgram } from "./native-helpers.js";
 

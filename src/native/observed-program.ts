@@ -10,7 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
-import { findClang, LINK, runClang } from "./build-executable.js";
+import { LINK, runClang } from "./build-executable.js";
+import { findClang } from "./clang.js";
 import { moduleToLlvm } from "./module-to-llvm.js";
 import { calledByMain, OBSERVED_MAIN_C } from "./observed-program-c.js";
 import { RUNTIME_C } from "./runtime-c.js";

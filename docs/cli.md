@@ -216,6 +216,22 @@ The choice never changes what the program computes. With the `compile()` API it 
 js2wasm add.ts --prefer compact
 ```
 
+### `--optimizer llvm`
+
+With `--target linear`: LLVM optimizes the finished module, then `wasm-opt` does. The program is often
+faster and larger, and the build takes longer. Memory, exports and imports stay the same.
+
+It needs `clang` 18 or newer that can make WebAssembly (Debian and Ubuntu: `apt install clang`, macOS:
+`brew install llvm`; Apple's own clang cannot). The variable `CC` names another one. Without such a clang the
+build fails, as it does with `-O0`, `--prefer quick-build`, a source map or another target: LLVM is never left
+out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. `--cache-dir`
+keeps no finished program, because it does not know which clang made it. With the `compile()` API it is
+`{ target: "linear", optimizer: "llvm" }`, which also turns `optimize` on.
+
+```bash
+js2wasm app.js --target linear --optimizer llvm
+```
+
 ## Target flags
 
 ### `--target <t>`

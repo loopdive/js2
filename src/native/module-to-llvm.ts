@@ -11,18 +11,14 @@ import {
   NativeUnsupportedError,
   type ValueType,
 } from "./decode-module.js";
-import {
-  functionReference,
-  functionToLlvm,
-  LLVM_TYPES,
-  type ModuleNames,
-  parameters,
-  resultType,
-} from "./function-to-llvm.js";
-import { number, zero } from "./llvm-constants.js";
+import { functionReference, functionToLlvm, type ModuleNames } from "./function-to-llvm.js";
+import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
+import type { Machine } from "./machine.js";
+import { nativeMachine } from "./native-machine.js";
 import { CodeReader } from "./code-reader.js";
 import { walk } from "./immediates.js";
 import { BRANCH_WEIGHTS, libraryFor, RARELY, trap } from "./llvm-library.js";
+import { parameters, resultType } from "./signature-text.js";
 import { throwingFunctions } from "./throwing-functions.js";
 import { hostModule } from "../shared/contracts/system-calls.js";
 import { WASI_FUNCTIONS } from "./wasi-c.js";
@@ -39,7 +35,7 @@ export interface NativeEntries {
 
 export function moduleToLlvm(bytes: Uint8Array, entries: NativeEntries = { names: ["_start"] }): string {
   const module = decodeModule(bytes);
-  const names = moduleNames(module);
+  const names = moduleNames(module, nativeMachine);
   const functions = [
     ...systemCalls(module, names),
     ...module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn)),
@@ -73,7 +69,11 @@ export function moduleToLlvm(bytes: Uint8Array, entries: NativeEntries = { names
   ].join("\n")}\n`;
 }
 
-function moduleNames(module: NativeModule): ModuleNames {
+/** `machine` builds the machine from the module and from the ids of its signatures. */
+export function moduleNames(
+  module: NativeModule,
+  machine: (module: NativeModule, signatureId: (type: number) => number) => Machine,
+): ModuleNames {
   const ids = new Map<string, number>();
   const signatures = module.types.map(({ key }) => {
     if (!ids.has(key)) ids.set(key, ids.size + 1);
@@ -84,7 +84,8 @@ function moduleNames(module: NativeModule): ModuleNames {
   const changing = changingTailCalls(module, signatures);
   const names: ModuleNames = {
     module,
-    convention: (type) => (changing.has(signatures[type]!) ? "tailcc" : "fastcc"),
+    machine: machine(module, (type) => signatures[type]!),
+    convention: (type) => (changing.has(signatures[type]!) ? names.machine.tailConvention : "fastcc"),
     functionName: (index) => {
       const name = (module.names.get(index) ?? "").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 60);
       return `@fn${index}${name && `_${name}`}`;
