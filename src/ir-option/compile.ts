@@ -54,8 +54,9 @@ import {
 } from "./options.js";
 import { declaredFlow, foundTypes } from "../ir/functions/found-types.js";
 import { requestedOptimization } from "../optimize.js";
-import { optimizedLibrary } from "./compiled-library-store.js";
-import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
+import { NODE_COMMAND_LIBRARY } from "../compiler/node-image.js";
+import { optimizedLibrary, storedLibrary } from "./compiled-library-store.js";
+import { compileOnStoredImage, onCommandLibrary, type OnImage } from "./on-stored-image.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
 import { openWholeFileFunction } from "./whole-file-function.js";
@@ -335,6 +336,22 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
   );
 }
 
+/**
+ * Whether an image has what the options ask: it holds neither frozen built-ins, guarded keys nor a time that stands
+ * still, has no text and one module for RegExp, and leaves a program neither the host's strings, a source map, WebGPU nor
+ * linear memory.
+ */
+const fitsStoredImage = (options: CompileOptions): boolean =>
+  !options.freezeBuiltIns &&
+  !options.guardKeys &&
+  !options.hideTime &&
+  !options.jsStringBuiltins &&
+  !options.emitWat &&
+  !options.sourceMap &&
+  !options.webgpu &&
+  options.regExpLink !== "separate" &&
+  options.target !== "linear";
+
 interface DefinedProgram {
   readonly files: Record<string, string>;
   /** The place in the user's text, whose file has the name the user gave it. */
@@ -417,9 +434,14 @@ async function withOptimizedLibrary(result: CompileResult, options: CompileOptio
 
 /**
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
- * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
+ * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached. `mayBeOnLibrary`:
+ * whether a command can take Node's modules from the compiled library.
  */
-export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+export async function compileOnIrPath(
+  given: IrPathProgram,
+  options: CompileOptions,
+  mayBeOnLibrary = true,
+): Promise<CompileResult> {
   rejectRemovedOptions(options);
   const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
   const { files, locate: undefine } = definedProgram(provided.files, options.define);
@@ -447,11 +469,16 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
   }
   const isCommand = isWasiCommand(options);
+  const fitsImage = !usesSes && !python.image && fitsStoredImage(options);
+  // A command has no library beside it.
+  const isLinkedInside = options.libraryLink === undefined || options.libraryLink === "static";
+  const mayTakeLibrary = isCommand && fitsImage && isLinkedInside && mayBeOnLibrary;
   const nodeLacks: Lack[] = [];
   const program = await withNodeModules(python.program, {
     unsupported: (what, at) => nodeLacks.push({ what, at }),
     isForNode: options.platform === "node",
     provided: isCommand ? providedModule : undefined,
+    compiledLibrary: mayTakeLibrary ? () => storedLibrary(NODE_COMMAND_LIBRARY) : undefined,
   });
   if (nodeLacks.length) return failResult(lackRows(nodeLacks));
   const duplicate = duplicateSource(program.files);
@@ -562,20 +589,19 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library or kernels beside
-  // it, no text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
-  const { freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap, libraryLink } = options;
-  const isOther =
-    [library, python.image, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
-    options.regExpLink === "separate";
-  const usesHost = isCommand || page !== undefined || options.target === "linear";
-  const { result, warnings: libraryWarnings } = await compileOnStoredImage(
-    ast,
-    isOther || usesHost,
-    libraryLink,
-    compileWith,
-  );
-  const isWhole = libraryLink === "dynamic" && result.success && !result.libraryModule;
+  const fitsNone = !fitsImage || isCommand || page !== undefined;
+  const command = program.onCompiledLibrary && (await compileWith(onCommandLibrary(program.onCompiledLibrary)));
+  if (command?.success === false) {
+    // The modules it has now are the whole ones. Without the library it gets only what it uses of them.
+    const compiled = await compileOnIrPath(given, options, false);
+    if (!compiled.success) return compiled;
+    const warning = undefine(entryRow(program.entry, command.errors[0]!.message, "warning"));
+    return { ...compiled, errors: [...compiled.errors, warning] };
+  }
+  const { result, warnings: libraryWarnings } = command
+    ? { result: command, warnings: [] }
+    : await compileOnStoredImage(ast, fitsNone, options.libraryLink, compileWith);
+  const isWhole = options.libraryLink === "dynamic" && result.success && !result.libraryModule;
   const wholeWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);

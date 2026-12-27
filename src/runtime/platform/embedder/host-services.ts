@@ -35,6 +35,7 @@ import {
   contractPosition,
   defineFunction,
   ensureGlobal,
+  fillSlots,
   type HostFunction,
   importHostFunctions,
   openModule,
@@ -297,18 +298,6 @@ export const slotImports = (slots: number): readonly Pick<Import, "module" | "na
 /** The slots of a program that asks for the date alone, and of one that asks for any time or waits. */
 export const DATE_SLOTS = 1;
 export const TIME_SLOTS = 3;
-
-/** Turns the imports of the open `module` from the one at `first` into functions of its own, which keep their indices. */
-function fillSlots(module: Module, first: number): void {
-  const slots = module.imports.splice(first).map(({ name, desc }): WasmFunction => {
-    if (desc.kind !== "func") throw new Error("host services: a slot is a function");
-    // Nobody asks: so no answer looks like one.
-    const body = signatureAt(module, desc.typeIdx).results.map((): Instr => ({ op: "f64.const", value: NaN }));
-    return { name, typeIdx: desc.typeIdx, locals: [], body, exported: false };
-  });
-  module.functions.unshift(...slots);
-  module.funcOrdinalToPosition = module.funcOrdinalToPosition.map((position) => position + slots.length);
-}
 
 /**
  * The finished `library`, whose functions call those at `called`, behind its {@link HOST_SLOTS}, and how many of these it

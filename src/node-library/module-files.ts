@@ -3,6 +3,7 @@
  * Joins Node's modules to a program that imports them: one file with Node's library for all of them, so that they share
  * what they load, and a file for each module that exports its members.
  */
+import type { CompiledLibrary } from "../compiler/program-library.js";
 import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 import {
   normalizeMultiFileName,
@@ -75,6 +76,8 @@ export interface ProgramFiles {
   readonly resolutions?: ProjectModuleResolutions;
   /** (#9899) The globals of Node that the program finds on the global object. */
   readonly onGlobalObject?: readonly string[];
+  /** (#10012) Of a command that takes all its modules of Node from a compiled library, which it still has to fit on. */
+  readonly onCompiledLibrary?: { readonly library: CompiledLibrary; readonly setsUpProcess: boolean };
 }
 
 /** The members that `statement` takes by name; a namespace takes those that are read of it. */
@@ -225,7 +228,14 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
       ofGlobalObject: ofGlobalObject ?? known?.ofGlobalObject,
     });
   };
-  for (const { file, place, id, ...taking } of notProvided(imports, options.provided)) {
+  const beyond = notProvided(imports, options.provided);
+  const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
+  // `mock.timers` of `node:test` puts a clock in place of `Date`, and on a compiled library that global stays the realm's.
+  const mayReplaceDate = imports.some(({ id }) => id === "test") && words.has("mock") && words.has("timers");
+  // A script of `vm` has a realm of its own, and a compiled library's cannot be made twice.
+  const fitsLibrary = !mayReplaceDate && !imports.some(({ id, typeOnly }) => importsVm(id) && !typeOnly);
+  const compiled = fitsLibrary && beyond.some(({ typeOnly }) => !typeOnly) ? options.compiledLibrary?.() : undefined;
+  for (const { file, place, id, ...taking } of compiled ? imports : beyond) {
     take(id, taking);
     if (typeof place === "string") {
       append(file, place, moduleFile(id));
@@ -236,7 +246,6 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     resolutions[file] = { ...resolutions[file], [withoutScheme(place.text)]: moduleFile(id) };
   }
   if (taken.size === 0) return program;
-  const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
   const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
   // A self-contained module supplies its own exports and needs no Node loader.
   const standalone = (id: string, text: string) => {
@@ -245,7 +254,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     taken.delete(id);
   };
   const http = uses.get(HTTP);
-  if (http && isLeanEnough(http, uses.keys(), program.files)) {
+  if (http && !compiled && isLeanEnough(http, uses.keys(), program.files)) {
     const hasNodesBuffer = uses.has("buffer") || readsBuffers(program.files);
     if (hasNodesBuffer)
       take("buffer", { members: new Set(["Buffer"]), names: ["Buffer"], whole: false, typeOnly: false });
@@ -262,6 +271,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     standalone("vm", vm);
   }
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
+  let onCompiledLibrary: ProgramFiles["onCompiledLibrary"];
   if (uses.size > 0) {
     const ofProcess = uses.get(PROCESS);
     if (ofProcess !== undefined && ofProcess !== "all" && (ofProcess.has("stdout") || ofProcess.has("stderr")))
@@ -274,8 +284,9 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
       for (const file of Object.keys(program.files))
         if (/\bset(Immediate|Interval|Timeout)\b/.test(program.files[file]!)) append(file, "import", LIBRARY_FILE);
     const setUp = ownProcess?.setUp(library, "load") ?? "";
+    if (compiled) onCompiledLibrary = { library: compiled, setsUpProcess: setUp !== "" };
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;
   }
   const onGlobalObject = GLOBALS.filter(({ id }) => taken.get(id)?.ofGlobalObject).map(({ name }) => name);
-  return { files, resolutions, onGlobalObject };
+  return { files, resolutions, onGlobalObject, onCompiledLibrary };
 }
