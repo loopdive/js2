@@ -43,7 +43,8 @@
         "src/shared/contracts/method-candidates.ts",
         "src/shared/contracts/provided-global-name.ts",
         "src/shared/contracts/descriptor-word.ts",
-        "src/shared/contracts/function-constructor-kind.ts"
+        "src/shared/contracts/function-constructor-kind.ts",
+        "src/shared/contracts/word-memory.ts"
       ],
       "minModules": 12
     },
@@ -169,12 +170,14 @@
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/function-answers.ts",
         "src/ir/analysis/by-value.ts",
+        "src/ir/packed/buffer-writer.ts",
         "src/ir/packed/edits.ts",
         "src/ir/packed/fixed-parts.ts",
         "src/ir/packed/growing-words.ts",
         "src/ir/packed/packed-function.ts",
         "src/ir/packed/read-function.ts",
         "src/ir/packed/reading.ts",
+        "src/ir/packed/unpack-function.ts",
         "src/ir/packed/value-numbers.ts",
         "src/ir/analysis/function-contents.ts",
         "src/ir/analysis/number-homes.ts",
@@ -211,6 +214,7 @@
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
         "src/ir/analysis/search-loops.ts",
+        "src/ir/analysis/bulk-loops.ts",
         "src/ir/analysis/zero-signs.ts",
         "src/ir/analysis/number-choices.ts",
         "src/ir/analysis/number-places.ts",
@@ -229,6 +233,7 @@
         "src/ir/analysis/loop-constants.ts",
         "src/ir/analysis/loop-forms.ts",
         "src/ir/analysis/loop-passes.ts",
+        "src/ir/analysis/loop-reads.ts",
         "src/ir/analysis/integer-polynomial.ts",
         "src/ir/analysis/number-functions.ts",
         "src/ir/analysis/divisible-loop.ts",
@@ -10332,6 +10337,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/ascii-cursor-checks.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-own-protocol.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

@@ -73,7 +73,7 @@ type Builders = ChainBuilders &
   Pick<ObjectStaticBuilders, "slot"> & {
     readonly program: LegalizationProgram;
     readonly objects: readonly CarrierKind[];
-    readonly nonConstructors: readonly string[];
+    readonly nonConstructors: () => readonly string[];
     readonly proxies: ProxyArms | undefined;
   };
 /** (#7979) The builders, for the realm's other algorithms that run `new`'s steps (`ObjectStaticBuilders`). */
@@ -441,7 +441,10 @@ const throwingConstructors = (
   callee: IrValueId,
   answer: Arm,
 ): (() => BuiltinMethodTest)[] =>
-  b.nonConstructors.filter(isCatalogConstructor).map((id) => () => identityTest(b, instr, id, callee, answer));
+  b
+    .nonConstructors()
+    .filter(isCatalogConstructor)
+    .map((id) => () => identityTest(b, instr, id, callee, answer));
 
 /** The bound-function test of `value` with `bound`'s answer over its record, where the program can bind one. */
 const boundTests = (b: Builders, value: IrValueId, bound: (record: IrValueId) => Arm): (() => BuiltinMethodTest)[] =>

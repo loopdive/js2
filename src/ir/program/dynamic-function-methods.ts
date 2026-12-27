@@ -7,7 +7,7 @@
  * `apply`'s, a bound function's) has a run-time length and goes through the dispatcher over an argument vector
  * (`js.closure.apply-arguments`). `apply`'s list is CreateListFromArrayLike (§7.3.19): the runtime's
  * loop (`js.closure.argument-list`) asks the caller for each element ({@link listElementTest}), because Get and the
- * key's string are the program's.
+ * key's string are the program's; it reads a dense array itself.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";

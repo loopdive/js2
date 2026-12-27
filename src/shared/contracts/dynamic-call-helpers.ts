@@ -16,3 +16,6 @@ export const IR_DYN_CALL_ARGUMENT_FN = "__ir_dyn_call_argument";
 export const IR_DYN_METHOD_CALL_0_FN = "__ir_dyn_method_call_0";
 export const IR_DYN_METHOD_CALL_1_FN = "__ir_dyn_method_call_1";
 export const IR_DYN_STRING_REPLACE_FN = "__ir_dyn_string_replace";
+
+/** TypeError text shared by a bare dynamic source call and the invocation dispatcher. */
+export const NOT_A_FUNCTION = "called value is not a function";

@@ -23,6 +23,8 @@ import {
   buildForInKeysDefinition,
   type PartialOwnKeyReceiver,
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { buildPlainOwnAssign } from "../../../runtime/wasmgc/values/plain-own-assign.js";
+import { buildPlainOwnCopy } from "../../../runtime/wasmgc/values/plain-own-copy.js";
 import { buildPlainOwnValues } from "../../../runtime/wasmgc/values/plain-own-values.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { scopeScanGuardParameters } from "../../../shared/contracts/scope-scan-guard.js";
@@ -462,12 +464,25 @@ const builtInListRow = (
   },
 });
 
+/** (#9968, #10006) The values or the entries of a plain object at once (`plain-own-values.ts`). */
+const ownPropertyListRow = (listed: "values" | "entries"): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) => {
+    if (!arrays) throw new Error("native realm arrays: a list of values requires the realm's arrays");
+    const operands = nativeBuiltinFunctionOperands(tx, kernel);
+    return buildPlainOwnValues({ ...operands, createArray: arrays.create.handle, dense: arrays.dense.types }, listed);
+  },
+});
+
 export const KEY_LIST_ROWS: Record<
   | "js.object.own-names"
   | "js.object.own-enumerable-names"
   | "js.object.own-symbols"
   | "js.object.own-keys"
   | "js.object.try-own-values"
+  | "js.object.try-own-entries"
+  | "js.object.try-copy-own"
+  | "js.object.try-assign-own"
   | "js.object.built-ins"
   | "js.object.built-in-keys"
   | "js.object.for-in-keys"
@@ -479,16 +494,15 @@ export const KEY_LIST_ROWS: Record<
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
   "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
-  "js.object.try-own-values": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, arrays }, tx) => {
-      if (!arrays) throw new Error("native realm arrays: a list of values requires the realm's arrays");
-      return buildPlainOwnValues({
-        ...nativeBuiltinFunctionOperands(tx, kernel),
-        createArray: arrays.create.handle,
-        dense: arrays.dense.types,
-      });
-    },
+  "js.object.try-own-values": ownPropertyListRow("values"),
+  "js.object.try-own-entries": ownPropertyListRow("entries"),
+  "js.object.try-copy-own": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => buildPlainOwnCopy(nativeBuiltinFunctionOperands(tx, kernel)),
+  },
+  "js.object.try-assign-own": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => buildPlainOwnAssign(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.built-ins": builtInListRow([], buildBuiltInsDefinition),
   "js.object.built-in-keys": builtInListRow([EXTERNREF], buildBuiltInKeysDefinition),

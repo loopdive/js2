@@ -71,9 +71,9 @@ function ofFile(result, file) {
     name.startsWith(`${file} > `) && !name.includes(GATED) ? [index] : [],
   );
   const pick = (run) => {
-    if (!run?.names) return run;
+    if (!run) return run;
     const [names, statuses, errors] = [run.names, run.statuses, run.errors].map((all) =>
-      own.map((index) => all[index]),
+      own.map((index) => (index < run.count ? all?.[index] : undefined)),
     );
     return { ...run, count: own.length, names, statuses, errors };
   };
@@ -82,6 +82,76 @@ function ofFile(result, file) {
 
 const passes = ({ statuses }) => statuses.filter(Boolean).length;
 const passedNames = ({ result: { native } }) => native.names.filter((_name, index) => native.statuses[index]);
+
+/** Keep a short diagnostic for each affected file. The complete error stays in compile.details once per program. */
+function compileFailure(compile) {
+  if (!compile || compile.timeoutStage === "execution" || (compile.success && compile.validates)) return null;
+  const message = String(
+    compile.errors?.[0]?.message || compile.validationError || "Program failed to compile or validate",
+  ).trim();
+  return (message.match(/^FATAL ERROR:.*$/m)?.[0] ?? message.split("\n", 1)[0]).slice(0, 300);
+}
+
+/** Native admissions define the score. Only a matching Wasm outcome proves execution, including a failed assertion. */
+export function summarizeReactPrograms({ programs, runs = [], alone = [], ...options }) {
+  const files = [...runs];
+  const failures = new Map();
+  let executed = 0;
+  for (const program of programs) {
+    const { compile } = program.result;
+    const failure = compileFailure(compile);
+    // A worker that supplied no validated binary cannot establish a test verdict.
+    const result = compile?.success && compile.validates ? program.result : { ...program.result, wasm: null };
+    for (const file of program.files) {
+      const run = ofFile(result, file);
+      files.push(run);
+      const { native, wasm } = run.result;
+      if (failure) failures.set(file, failure);
+      else if (wasm && !wasm.fatal) {
+        for (let i = 0; i < native.count; i++) {
+          if (
+            native.statuses[i] === true &&
+            native.names[i] === wasm.names[i] &&
+            typeof wasm.statuses[i] === "boolean"
+          ) {
+            executed++;
+          }
+        }
+      }
+    }
+  }
+
+  const report = summarizeUpstreamRuns({ ...options, runs: files, programs });
+  report.results.executed = executed;
+  for (const test of report.results.tests) {
+    if (test.status !== "failed" || !failures.has(test.file)) continue;
+    test.status = "compile-failed";
+    if (failures.get(test.file)) {
+      test.compiledError = failures.get(test.file);
+      failures.set(test.file, null);
+    }
+  }
+  const together = new Set(files.flatMap(passedNames));
+  report.extraction.failedTogether = alone.filter((name) => !together.has(name));
+  return report;
+}
+
+/**
+ * What a card says about the tests of react or react-dom. Only those count (`total`) that pass in Node with the same
+ * setup; `harnessIncompatible` are the others.
+ */
+export function reactSuiteTests({ extraction, results }, sourceIssue) {
+  return {
+    kind: "upstream-suite",
+    passed: results.passed,
+    total: results.scored,
+    executed: results.executed ?? results.scored,
+    upstreamTestsSeen: extraction.testsRegistered,
+    harnessIncompatible: extraction.nativeFailed,
+    unavailableInfra: extraction.nativeFailed,
+    sourceIssue,
+  };
+}
 
 /**
  * @param {"react" | "react-dom"} name
@@ -133,8 +203,7 @@ async function runReactJestSuite(name, { quiet = false, only = "" } = {}) {
         ),
       { timeoutMs: 2 * COMPILE_LIMIT_MS },
     );
-    programs.push(program);
-    runs.push(...files.map((file) => ofFile(program.result, file)));
+    programs.push({ ...program, files });
     const { native, wasm } = program.result;
     log(
       `[dogfood] ${label} (${files.length} files): ${passes(native)}/${native.count} native; ` +
@@ -142,9 +211,16 @@ async function runReactJestSuite(name, { quiet = false, only = "" } = {}) {
     );
   }
 
-  const report = summarizeUpstreamRuns({ name: `${name}@${pin.tag}`, pin, testFiles, selectedFiles, runs, programs });
-  const together = new Set(runs.flatMap(passedNames));
-  Object.assign(report.extraction, { gated, missing, failedTogether: alone.filter((name) => !together.has(name)) });
+  const report = summarizeReactPrograms({
+    name: `${name}@${pin.tag}`,
+    pin,
+    testFiles,
+    selectedFiles,
+    runs,
+    programs,
+    alone,
+  });
+  Object.assign(report.extraction, { gated, missing });
   const reportPath = join(HERE, "report", `${name}-upstream-suite.json`);
   writeUpstreamReport(reportPath, report);
   log(`[dogfood] ${report.summary.headline}`);

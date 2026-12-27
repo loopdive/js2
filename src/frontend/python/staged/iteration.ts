@@ -2,7 +2,6 @@
 /** What a `for` loop, an unpacking or a function such as `zip` takes its values from. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { keysOf } from "./dicts.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import {
@@ -49,9 +48,9 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
     }
     case "set":
       requireOrder(value, at);
-      return overEntries(run, value, () => keysOf(value), at);
+      return overEntries(run, value, () => value.inOrder(), at);
     case "dict":
-      return overEntries(run, value, () => keysOf(value), at);
+      return overEntries(run, value, () => value.inOrder(), at);
     case "view":
       return overEntries(run, value.of, () => value.read(), at);
     case "range": {
@@ -83,13 +82,13 @@ export const knownLength = ({ start, stop, step }: Range): number | undefined =>
 
 /** Python's order of a set follows from its hashes, which for texts are others in each run. */
 function requireOrder(set: DictObject, at: Node): void {
-  if (set.cells.size > 1 && keysOf(set).some(({ kind }) => kind !== "str"))
+  if (set.cells.size > 1 && set.inOrder().some(({ kind }) => kind !== "str"))
     refuse("the order of this set is not supported: use sorted()", at);
 }
 
 /** The values of `value` for a use that does not depend on their order. */
 export const membersOf = (run: Evaluator, value: Value, at: Node): readonly Value[] =>
-  value.kind === "set" ? keysOf(value) : run.iterate(value, at);
+  value.kind === "set" ? value.inOrder() : run.iterate(value, at);
 
 function overEntries(run: Evaluator, { kind, cells }: DictObject, read: () => readonly Value[], at: Node) {
   const { size } = cells;
