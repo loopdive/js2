@@ -18,7 +18,8 @@
 // dispatch gates, the object-literal host-path decision, the `.call`/`.apply`
 // arm), because a change there can regress host mode with no standalone row
 // noticing.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
 // (#3613) The ONE wasm-exception renderer — the same module `test262-runner.ts`
 // and `test262-worker.mjs` use. Without it a standalone failure reports the
 // opaque "[object WebAssembly.Exception]" instead of the assertion text: the
@@ -27,6 +28,8 @@ import { renderHarnessThrownText } from "../scripts/lib/wasm-exn-render.mjs";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
+afterEach(yieldToRpc);
+
 type Lane = "standalone" | "host";
 
 async function runLane(body: string, lane: Lane): Promise<string | null> {
@@ -34,16 +37,7 @@ async function runLane(body: string, lane: Lane): Promise<string | null> {
     allowJs: true,
     fileName: "issue-5269.js",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
     deferTopLevelInit: true,
-    // `hostBridge: "always"` on BOTH lanes, exactly as `test262-runner.ts`
-    // compiles them (#4035). Standalone defaults to `hostBridge: "off"`, which
-    // drops the `__exn_render_*` exports (#2962) — and without those a native
-    // throw arrives here as an unreadable WasmGC struct, so every standalone
-    // failure would report the opaque "non-stringifiable payload" label instead
-    // of the assertion text. It adds EXPORTS, not imports, so the zero-`env`
-    // assertion above still means what it says.
-    hostBridge: "always" as const,
     ...(lane === "standalone" ? { target: "standalone" as const } : {}),
   } as Parameters<typeof compile>[1]);
   expect(result.success, JSON.stringify(result.errors?.slice(0, 3))).toBe(true);
@@ -461,14 +455,12 @@ describe("#5269 Step E-2 — SuppressedError constructs without a JS host", () =
      if (e.suppressed !== b) { throw new Error("suppressed slot"); }`,
   );
 
-  // Step 6, InstallErrorCause — keyed on HasProperty, not truthiness.
+  // The constructor takes no options: a fourth argument leaves no `cause`.
   standaloneOnly(
-    "E-2 options.cause is installed when present",
+    "E-2 a fourth argument is ignored",
     `var a = new Error("i");
      var e = new SuppressedError(a, a, "m", { cause: 42 });
-     ${check("e.cause", "42")}
-     var f = new SuppressedError(a, a, "m");
-     ${check("f.cause === undefined", "true")}`,
+     ${check('"cause" in e', "false")}`,
   );
 
   // The harness shape that made this a compile_error: a `typeof` guard plus a
@@ -584,9 +576,7 @@ describe("#5269 F2 — the host binary must not gain the open-object path", () =
         allowJs: true,
         fileName: "issue-5269-f2-shape.js",
         skipSemanticDiagnostics: true,
-        inferModuleStrictArguments: false,
         deferTopLevelInit: true,
-        hostBridge: "always" as const,
       } as Parameters<typeof compile>[1],
     );
     expect(result.success, JSON.stringify(result.errors?.slice(0, 3))).toBe(true);
@@ -631,9 +621,7 @@ describe("#5269 F3 — never answer where the base compiler refused", () => {
         allowJs: true,
         fileName: "issue-5269-r21.js",
         skipSemanticDiagnostics: true,
-        inferModuleStrictArguments: false,
         deferTopLevelInit: true,
-        hostBridge: "always" as const,
         target: "standalone" as const,
       } as Parameters<typeof compile>[1]);
       if (!result.success) return; // refusal — what base did
@@ -654,9 +642,7 @@ describe("#5269 F3 — never answer where the base compiler refused", () => {
       allowJs: true,
       fileName: "issue-5269-f3-nested.js",
       skipSemanticDiagnostics: true,
-      inferModuleStrictArguments: false,
       deferTopLevelInit: true,
-      hostBridge: "always" as const,
       target: "standalone" as const,
     } as Parameters<typeof compile>[1]);
     // A refusal is the accepted outcome (#1599), and is what base produced.

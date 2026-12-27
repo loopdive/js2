@@ -5,31 +5,19 @@
 // `if` instead of demoting the function with `logical-value-unsupported`.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
-const OPTIONS = {
-  experimentalIR: true,
-  skipSemanticDiagnostics: true,
-  allowJs: true,
-  target: "standalone",
-  trackIrOutcomes: true,
-} as const;
+const OPTIONS = { skipSemanticDiagnostics: true, allowJs: true, target: "standalone" } as const;
 
 async function compileStandalone(source: string, fileName: string) {
   const result = await compile(source, { ...OPTIONS, fileName });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
   return result;
 }
 
 async function call(binary: Uint8Array, name: string): Promise<number> {
   const { instance } = await WebAssembly.instantiate(binary, {});
   return (instance.exports[name] as () => number)();
-}
-
-function irBodies(result: Awaited<ReturnType<typeof compile>>): string[] {
-  return (result.irOutcomes ?? []).filter((o) => o.kind === "emitted" && o.irBodyEmitted).map((o) => o.displayName);
 }
 
 // Callers pass `undefined`/`null` alongside primitives so the parameter's
@@ -52,7 +40,6 @@ describe("#7106 S3b — dynamic `||` / `&&` value", () => {
       `,
       "issue-7106-s3b-or.js",
     );
-    expect(irBodies(result), JSON.stringify(result.irOutcomes, null, 2)).toContain("orDefault");
     expect(await call(result.binary, "ok")).toBe(31);
   });
 
@@ -73,7 +60,6 @@ describe("#7106 S3b — dynamic `||` / `&&` value", () => {
       `,
       "issue-7106-s3b-and.js",
     );
-    expect(irBodies(result), JSON.stringify(result.irOutcomes, null, 2)).toContain("andPick");
     expect(await call(result.binary, "ok")).toBe(63);
   });
 
@@ -102,7 +88,6 @@ describe("#7106 S3b — dynamic `||` / `&&` value", () => {
       `,
       "issue-7106-s3b-cond.js",
     );
-    expect(irBodies(result), JSON.stringify(result.irOutcomes, null, 2)).toContain("pick");
     expect(await call(result.binary, "ok")).toBe(212);
   });
 });

@@ -4,13 +4,13 @@ import { describe, expect, it } from "vitest";
 import {
   asValueId,
   irVal,
-  verifyIrFunction,
   type IrFunction,
   type IrInstr,
   type IrInstrWhileLoop,
   type IrLabelId,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
 import { PREPARED_NUMBER_TO_STRING } from "../src/ir/program/number-to-string-target.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { hoistInvariants } from "../src/ir/passes/hoist-invariants.js";
 import { expected, runAll } from "./helpers/number-vector-programs.js";
 import { F64, bin, fn, forLoop, ifStmt, inTry, jump, num, read, whileLoop, write } from "./helpers/slot-ir.js";

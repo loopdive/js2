@@ -8,7 +8,6 @@ import {
   ANY_OBJECT,
   COMPARABLE_OBJECT,
   type LoweredInstr,
-  type NeutralInstr,
   type ObjectOperation,
 } from "../model/neutral-instructions.js";
 import { keptList, nests, rewriteChildren } from "../model/instruction-walk.js";
@@ -99,9 +98,6 @@ export const encodableProgram = <M extends PhysicalModuleStorage<LoweredInstr>>(
 
 /** An encodable program in GC instructions alone, for what reads or renumbers those. A scan in it throws. */
 export const gcProgram = <M extends PhysicalModuleStorage<LoweredInstr>>(program: M) => withBodies(program, inGcForm);
-
-/** GC instructions that GC code hands into a neutral body. They pass `neutralToGc` as they are. */
-export const gcFragment = (code: readonly Instr[]): NeutralInstr[] => code as NeutralInstr[];
 
 const isWrittenBack = (read: LoweredInstr | undefined, write: LoweredInstr | undefined): boolean =>
   read?.op === "local.get" && write?.op === "local.set" && read.index === write.index;

@@ -12,7 +12,7 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { compileProject } from "../src/index.js";
-import { buildCompiledImports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
 const ENTRY = fileURLToPath(new URL("./fixtures/issue-6846/entry.js", import.meta.url));
 const EFFECT = fileURLToPath(new URL("./fixtures/issue-6846/effect.js", import.meta.url));
@@ -21,11 +21,10 @@ async function compileEntry(entry = ENTRY): Promise<WebAssembly.Exports> {
   const result = await compileProject(entry, { allowJs: true, skipSemanticDiagnostics: true, target: "standalone" });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const imports = buildCompiledImports(result, {}) as Record<string, unknown> & WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   (imports.setInstance as ((i: WebAssembly.Instance) => void) | undefined)?.(instance);
-  (imports.__setInstance as ((i: WebAssembly.Instance) => void) | undefined)?.(instance);
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return instance.exports;
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
+  return wrapCompiledExports(result, instance);
 }
 
 type AsyncExport = () => Promise<unknown>;

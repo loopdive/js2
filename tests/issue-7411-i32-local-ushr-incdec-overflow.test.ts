@@ -8,9 +8,9 @@ import { buildImports } from "../src/runtime.js";
 
 type Target = "gc" | "standalone";
 
-async function runMain(body: string, target: Target, experimentalIR?: false): Promise<number> {
+async function runMain(body: string, target: Target): Promise<number> {
   const source = `export function main(): number { ${body} }`;
-  const result = await compile(source, { fileName: "test.ts", target, experimentalIR });
+  const result = await compile(source, { fileName: "test.ts", target });
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join(" | "));
   const built = buildImports(result.imports, {}, result.stringPool);
   const imports = target === "standalone" ? {} : { env: built.env, string_constants: built.string_constants };
@@ -31,12 +31,10 @@ const CASES: readonly (readonly [string, number])[] = [
 ];
 
 describe.each(["standalone"] as const)("#7411 — i32 locals keep JavaScript's number range (%s)", (target) => {
-  for (const experimentalIR of [undefined, false] as const) {
-    const pipeline = experimentalIR === false ? "legacy" : "default";
-    for (const [body, expected] of CASES) {
-      it(`${pipeline}: ${body}`, async () => {
-        expect(await runMain(body, target, experimentalIR)).toBe(expected);
-      });
-    }
+  const pipeline = "default";
+  for (const [body, expected] of CASES) {
+    it(`${pipeline}: ${body}`, async () => {
+      expect(await runMain(body, target)).toBe(expected);
+    });
   }
 });

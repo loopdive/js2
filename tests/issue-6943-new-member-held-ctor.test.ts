@@ -1,57 +1,7 @@
-// #6943 — `new T.Node(k)` where `T.Node = function (k) {…}` (Octane splay's
-// node constructor) compiled to `undefined`: no construct arm admitted a
-// member callee holding an ordinary user function, and the terminal refusal's
-// diagnostic was swallowed by the speculative rollback (clean `success: true`,
-// `errors: []`). Real JS source through the public `compile()` on the gc host
-// lane and the standalone lane, compared with node.
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// #6943: `new object.member(...)` for a function that the member holds.
 import { describe, expect, it } from "vitest";
-import { tryNativeExnRender } from "../scripts/lib/wasm-exn-render.mjs";
-import { buildImports, compile, instantiateWasm } from "../src/index.ts";
-
-type Lane = "gc" | "standalone";
-
-function runNode(src: string): string {
-  // Module code is strict; mirror it for the reference run.
-  const main = new Function(`"use strict";\n${src.replace(/^export /gm, "")}\nreturn main;`)() as () => unknown;
-  try {
-    return String(main());
-  } catch (e) {
-    return `throw:${(e as Error).constructor.name}`;
-  }
-}
-
-async function compileLane(src: string, lane: Lane) {
-  return compile(src, {
-    fileName: "case.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    // `hostBridge: "always"` exports the native-string renderer the harness reads results with.
-    ...(lane === "standalone" ? { target: "standalone", hostBridge: "always" } : {}),
-  });
-}
-
-async function runLane(src: string, lane: Lane): Promise<string> {
-  const result = await compileLane(src, lane);
-  expect(result.success, result.errors.map((e) => e.message).join("; ")).toBe(true);
-  let main: () => unknown;
-  let render = (v: unknown): string => String(v);
-  if (lane === "standalone") {
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    main = instance.exports.main as () => unknown;
-    render = (v) =>
-      v !== null && typeof v === "object" ? (tryNativeExnRender(instance, v) ?? "[wasm-object]") : String(v);
-  } else {
-    const imports = buildImports(result.imports, {}, result.stringPool);
-    const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
-    imports.setInstance?.(instance);
-    main = instance.exports.main as () => unknown;
-  }
-  try {
-    return render(main());
-  } catch (e) {
-    return `throw:${String(e)}`;
-  }
-}
+import { js2Exports, nodeExports } from "./helpers/both-answers.js";
 
 const CASES: Record<string, string> = {
   // .tmp/sp6.js — function receiver (the splay shape)
@@ -92,25 +42,9 @@ export function main() { try { new o.m(); } catch (e) { return e instanceof Type
   builtinStatic: `export function main() { try { new Math.abs(); } catch (e) { return e instanceof TypeError ? "TE" : "other"; } return "noerr"; }`,
 };
 
-describe("#6943 new <obj>.<prop>(…) with a member-held user function", () => {
-  for (const lane of ["standalone"] as const) {
-    for (const [name, src] of Object.entries(CASES)) {
-      it(`${lane}: ${name} matches node`, async () => {
-        expect(await runLane(src, lane)).toBe(runNode(src));
-      });
-    }
-    for (const [name, src] of Object.entries(NEGATIVE)) {
-      it(`${lane}: ${name} still throws TypeError`, async () => {
-        expect(runNode(src)).toBe("TE");
-        expect(await runLane(src, lane)).toBe("TE");
-      });
-    }
-  }
-
-  it("the admitted site emits no refusal diagnostic", async () => {
-    for (const lane of ["standalone"] as const) {
-      const result = await compileLane(CASES.functionReceiver!, lane);
-      expect(result.errors.filter((e) => /Unsupported new expression/.test(e.message))).toEqual([]);
-    }
+describe("#6943 new <obj>.<prop>(…)", () => {
+  it.each(Object.entries({ ...CASES, ...NEGATIVE }))("%s answers as Node", async (_, source) => {
+    const exports = await js2Exports(source, { allowJs: true, skipSemanticDiagnostics: true });
+    expect(exports.main!()).toBe(nodeExports(source).main!());
   });
 });

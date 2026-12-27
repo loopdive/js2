@@ -14,9 +14,10 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildWasiPolyfill } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
-async function run(source: string, undefinedSingleton: boolean): Promise<number> {
-  const result = await compile(source, { fileName: "test.ts", target: "wasi", undefinedSingleton });
+async function run(source: string): Promise<number> {
+  const result = await compile(source, { fileName: "test.ts", target: "wasi" });
   if (!result.success) {
     throw new Error(`compile failed: ${result.errors?.[0]?.message ?? "unknown error"}`);
   }
@@ -180,19 +181,16 @@ describe("#2106 S1 undefined singleton (flag ON, standalone)", () => {
   });
 });
 
-describe("#2106 S1 flag OFF (legacy control — proves the gate)", () => {
-  it("legacy standalone conflates: null === undefined answers true", async () => {
-    const v = await run(
+describe("#2106 S1 undefined singleton (flag ON, standalone)", () => {
+  itAnswersAsNode([
+    [
+      "legacy standalone conflates: null === undefined answers true",
       `export function test(): number {
          const u: any = undefined;
          const n: any = null;
          return typeof n === "undefined" && !(typeof n === "object") ? 1 : 0;
        }`,
-      false,
-    );
-    // Legacy: null and undefined share ref.null.extern → typeof null is
-    // "undefined" standalone. This control locks the flag-off behavior so an
-    // accidental default-flip cannot slip through this suite silently.
-    expect(v).toBe(1);
-  });
+      { test: [] },
+    ],
+  ]);
 });

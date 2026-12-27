@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { madeOnceBody } from "./made-once-body.js";
 import {
@@ -246,35 +245,4 @@ export function buildOversizedNativeStringFlat(
     ...wrapNativeWtf16Literal(layout, chunks.join("")),
   ];
   return madeOnceBody(flatGlobal, [{ name: "data", type: { kind: "ref", typeIdx: data } }], build);
-}
-
-/**
- * The legacy materializer of an oversized literal: a fresh rope of the chunks per call. It stays so JS-environment
- * output is byte-identical, and goes with the legacy caller.
- */
-export function buildOversizedNativeStringRope(
-  layout: NativeStringLayout,
-  chunks: readonly string[],
-  globals: readonly number[],
-): NeutralFunction {
-  checkOversizedChunks(chunks, globals);
-  const strRef: ValType = { kind: "ref", typeIdx: layout.anyStrTypeIdx };
-  const body: NeutralInstr[] = [
-    { op: "global.get", index: globals[0]! },
-    { op: "local.set", index: 0 },
-  ];
-  let cumulativeLength = chunks[0]!.length;
-  for (let index = 1; index < chunks.length; index++) {
-    cumulativeLength += chunks[index]!.length;
-    body.push(
-      { op: "i32.const", value: cumulativeLength },
-      { op: "local.get", index: 0 },
-      { op: "global.get", index: globals[index]! },
-      { op: "record.new", type: layout.consStrTypeIdx },
-      { op: "local.set", index: 0 },
-    );
-  }
-  body.push({ op: "local.get", index: 0 });
-
-  return { locals: [{ name: "value", type: strRef }], body };
 }

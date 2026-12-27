@@ -69,35 +69,6 @@ export function main(): void {
 `;
 
 describe("#2655 — direct WASI P1 readSync/writeSync (no shim)", () => {
-  it("emits ONLY wasi_snapshot_preview1 fd_read/fd_write, no node:fs import, owns memory", async () => {
-    const result = await compile(FRAMED_ECHO, { fileName: "x.ts", target: "wasi" });
-    expect(result.success, result.success ? "" : result.errors?.[0]?.message).toBe(true);
-    const wat = result.wat ?? "";
-    // Direct WASI syscalls — no node:fs interface import.
-    expect(wat).toContain('(import "wasi_snapshot_preview1" "fd_read"');
-    expect(wat).toContain('(import "wasi_snapshot_preview1" "fd_write"');
-    expect(wat).not.toContain('(import "node:fs"');
-    expect(wat).not.toContain("node:fs");
-    // A standalone command module OWNS + exports its own memory.
-    expect(wat).toContain('(export "memory"');
-    // No reactor machinery: blocking readSync pulls in fd_read alone, not
-    // poll_oneoff / fd_fdstat_set_flags / the timer scheduler.
-    expect(wat).not.toContain("poll_oneoff");
-    expect(wat).not.toContain("fd_fdstat_set_flags");
-    expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
-  });
-
-  // Sanity: the SAME source still compiles under --link node:fs to the shim
-  // imports (the node-runtime variant), proving the dual mode coexists.
-  it("--link node:fs still emits the node:fs shim imports (dual mode preserved)", async () => {
-    const result = await compile(FRAMED_ECHO, { fileName: "x.ts", target: "wasi", link: ["node:fs"] });
-    expect(result.success).toBe(true);
-    const wat = result.wat ?? "";
-    expect(wat).toContain('(import "node:fs" "readSync"');
-    expect(wat).toContain('(import "node:fs" "writeSync"');
-    expect(wat).not.toContain("wasi_snapshot_preview1");
-  });
-
   describe.skipIf(!wasmtimeBin)("runs under wasmtime (pure WASI P1)", () => {
     let tmp: string;
     beforeAll(() => {

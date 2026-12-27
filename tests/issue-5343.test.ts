@@ -30,15 +30,15 @@
 import { describe, expect, it } from "vitest";
 
 import { compile, compileMulti, compileToWat, type CompileResult } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 async function runSingle(source: string, fileName: string): Promise<Record<string, (...args: number[]) => number>> {
   const result: CompileResult = await compile(source, { fileName, skipSemanticDiagnostics: true, allowJs: true });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const built = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   built.setInstance?.(instance);
-  return instance.exports as unknown as Record<string, (...args: number[]) => number>;
+  return wrapCompiledExports(result, instance) as unknown as Record<string, (...args: number[]) => number>;
 }
 
 async function runMulti(
@@ -51,9 +51,9 @@ async function runMulti(
   });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const built = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   built.setInstance?.(instance);
-  return instance.exports as unknown as Record<string, (...args: number[]) => number>;
+  return wrapCompiledExports(result, instance) as unknown as Record<string, (...args: number[]) => number>;
 }
 
 describe("#5343 — call-tail-dispatch: typed-but-unmatched call-of-call must not answer undefined", () => {

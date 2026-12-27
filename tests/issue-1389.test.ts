@@ -1,77 +1,24 @@
-import { describe, it, expect } from "vitest";
-import { compile } from "./src/index.js";
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// #1389 — in a script `var` and `function` may share a name; a name that `let`, `class` or a block's function declares
+// may not be declared by `var` too.
+import { describe, expect, it } from "vitest";
+import { compile } from "../src/index.js";
+import { printedLines } from "./helpers/both-answers.js";
 
-describe("#1389 — false CE: var + function-decl same name at top-level", () => {
-  it("var + function-decl at SourceFile scope compiles (script-level: var-scoped)", async () => {
-    const src = `
-      var smoosh;
-      function smoosh() {}
-      export function test(): number {
-        return typeof smoosh === "function" ? 1 : 0;
-      }
-    `;
-    const result = await compile(src, { skipSemanticDiagnostics: true });
-    expect(result.success).toBe(true);
+describe("#1389 one name declared twice", () => {
+  it("a script's var and function share a name", async () => {
+    expect(
+      await printedLines(`var a; function a() {} function b() {} var b; console.log(typeof a, typeof b);`),
+    ).toEqual(["function function"]);
   });
 
-  it("function-decl + var at SourceFile scope (other order) also compiles", async () => {
-    const src = `
-      function smoosh() {}
-      var smoosh;
-      export function test(): number {
-        return 1;
-      }
-    `;
-    const result = await compile(src, { skipSemanticDiagnostics: true });
-    expect(result.success).toBe(true);
-  });
-
-  it("let + var at SourceFile scope STILL errors (let is genuinely lexical)", async () => {
-    const src = `
-      let smoosh;
-      var smoosh;
-      export function test(): number { return 1; }
-    `;
-    const result = await compile(src, { skipSemanticDiagnostics: true });
-    expect(result.success).toBe(false);
-  });
-
-  it("class + var at SourceFile scope STILL errors (class is lexical)", async () => {
-    const src = `
-      class Smoosh {}
-      var Smoosh;
-      export function test(): number { return 1; }
-    `;
-    const result = await compile(src, { skipSemanticDiagnostics: true });
-    expect(result.success).toBe(false);
-  });
-
-  it("function + var inside a Block STILL errors (block-scoped function is lexical)", async () => {
-    // Block-scoped function declaration (ES §B.3.2) — lexically scoped.
-    const src = `
-      export function test(): number {
-        {
-          function x() {}
-          var x = 2;
-        }
-        return 1;
-      }
-    `;
-    const result = await compile(src, { skipSemanticDiagnostics: true });
-    expect(result.success).toBe(false);
-  });
-
-  it("let + var inside a Block STILL errors", async () => {
-    const src = `
-      export function test(): number {
-        {
-          let x = 1;
-          var x = 2;
-        }
-        return 1;
-      }
-    `;
-    const result = await compile(src, { skipSemanticDiagnostics: true });
-    expect(result.success).toBe(false);
+  it.each([
+    "let x; var x;",
+    "class X {} var X;",
+    "function f() { { function x() {} var x = 2; } }",
+    "function f() { { let x = 1; var x = 2; } }",
+  ])("refuses %s", async (source) => {
+    const { success, errors } = await compile(source, { fileName: "script.js", skipSemanticDiagnostics: true });
+    expect(success, errors.map(({ message }) => message).join("\n")).toBe(false);
   });
 });

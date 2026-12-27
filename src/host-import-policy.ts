@@ -105,15 +105,6 @@ const ECMASCRIPT_EXTERN_CLASSES = new Set([
   "BigUint64Array",
 ]);
 
-/**
- * (#6979) Would a host extern-class import of `className` be a retired
- * host-semantic import? ECMAScript builtins are owned by the native regime.
- * Codegen uses this to stop registering imports the publication gate would reject.
- */
-export function isRetiredEcmaScriptExternClass(className: string): boolean {
-  return ECMASCRIPT_EXTERN_CLASSES.has(className);
-}
-
 function classifyBuiltin(name: string): HostImportPolicy {
   if (VALUE_ADAPTER_BUILTINS.has(name)) {
     return policy("value-adapter", "js-value-bridge", 4399, true, "JS/Wasm value marshaling or exception transfer");
@@ -155,19 +146,6 @@ function classifyBuiltin(name: string): HostImportPolicy {
 function retired(reason: string): HostImportPolicy {
   return policy("unknown", "retired-host-semantics", 6979, false, reason);
 }
-
-/**
- * (#6979, #5385) Named regime gaps: host imports that are still the ONLY
- * implementation of a construct on the native regime; each would be a #5385
- * regime slice to close (the ceiling script left with the JS host mode, #8110). None is left: `shared-array-buffer`
- * closed with #7011's native provider, `temporal-strings` with #7012's
- * in-module helpers, and `eager-generator-buffer` (the `__gen_*` /
- * `__create_generator` eager host buffer, #680) with #7010, which made a
- * generator shape the native lowering declines a compile error
- * (`generator-no-host-free-lowering`) instead of a `__gen_*` fallback. Those
- * names now classify `unknown` (retired) like every other host-semantic import.
- */
-export const REGIME_GAP_FAMILIES: Readonly<Record<string, string>> = {};
 
 /**
  * #6707: `env.__exn` is the one `WebAssembly.Tag` the JS embedder hands to

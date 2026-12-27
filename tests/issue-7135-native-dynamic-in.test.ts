@@ -1,25 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { parameterHasDynamicExternrefAbi } from "../src/codegen/declarations/ir-dynamic-parameter-abi.js";
-import type { CodegenContext } from "../src/codegen/context/types.js";
-import type { ValType } from "../src/ir/types.js";
-import { ts } from "../src/ts-api.js";
-import { jsDocParamIsExternrefCandidate } from "../src/legacy/ir-bridge/selection/select.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
-async function build(source: string, experimentalIR: boolean, target: "standalone" | "wasi") {
+async function build(source: string, target: "standalone" | "wasi") {
   const result = await compile(source, {
     target,
     fileName: "native-in.ts",
     skipSemanticDiagnostics: true,
-    trackIrOutcomes: true,
-    experimentalIR,
   });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return { result, run: instance.exports.run as () => number };
+  const { instance } =
+    target === "wasi"
+      ? await instantiateOnWasi(result.binary as BufferSource)
+      : await WebAssembly.instantiate(result.binary);
+  return instance.exports.run as () => number;
 }
 
 describe("#7135 native dynamic in", () => {
@@ -33,23 +29,14 @@ describe("#7135 native dynamic in", () => {
       ["Proxy has trap", "new Proxy({}, { has() { return true; } })", '"name"', 1],
       ["callable receiver", "(function () {})", '"absent"', 0],
     ] as const) {
-      it(`${name}: native IR emits a body and agrees with legacy and JavaScript (${target})`, async () => {
+      it(`${name} (${target})`, async () => {
         const source = `
         function makeInherited(): any { const proto: any = Object.create(null); proto.name = 3; return Object.create(proto); }
         export function has(o: any): boolean { return ${key} in o; }
         export function run(): number { return (has(${receiver}) ? 1 : 0) + 0; }
       `;
-        for (const ir of [false, true]) {
-          const { result, run } = await build(source, ir, target);
-          expect(run()).toBe(expected);
-          if (ir) {
-            expect(
-              result.irOutcomes?.find((o) => o.displayName === "has"),
-              JSON.stringify(result.irOutcomes),
-            ).toMatchObject({ irBodyEmitted: true });
-            expect(result.irPostClaimErrors ?? []).toEqual([]);
-          }
-        }
+        const run = await build(source, target);
+        expect(run()).toBe(expected);
       });
     }
 
@@ -63,16 +50,8 @@ describe("#7135 native dynamic in", () => {
           export function has(o: any, k: ${type}): boolean { return (${key}) in o; }
           export function run(): number { return has({ "${property}": 3 }, ${argument}) ? 1 : 0; }
         `;
-        for (const ir of [false, true]) {
-          const { result, run } = await build(source, ir, target);
-          expect(run()).toBe(1);
-          if (ir)
-            expect(
-              result.irOutcomes?.find((o) => o.displayName === "has"),
-              JSON.stringify(result.irOutcomes),
-            ).toMatchObject({ irBodyEmitted: true });
-          expect(result.irPostClaimErrors ?? []).toEqual([]);
-        }
+        const run = await build(source, target);
+        expect(run()).toBe(1);
       });
     }
 
@@ -81,11 +60,8 @@ describe("#7135 native dynamic in", () => {
       export function has(o: any, key: any): boolean { return key in o; }
       export function run(): number { return (has({ name: 3 }, "name") ? 1 : 0) + 0; }
     `;
-      for (const ir of [false, true]) {
-        const { result, run } = await build(source, ir, target);
-        expect(run()).toBe(1);
-        if (ir) expect(result.irOutcomes?.find((o) => o.displayName === "has")).toMatchObject({ irBodyEmitted: true });
-      }
+      const run = await build(source, target);
+      expect(run()).toBe(1);
     });
 
     it(`preserves a dynamic symbol key (${target})`, async () => {
@@ -96,15 +72,8 @@ describe("#7135 native dynamic in", () => {
           return (has({ [k]: 3 }, k) ? 1 : 0) + 0;
         }
       `;
-      for (const ir of [false, true]) {
-        const { result, run } = await build(source, ir, target);
-        expect(run()).toBe(1);
-        if (ir)
-          expect(
-            result.irOutcomes?.find((o) => o.displayName === "has"),
-            JSON.stringify(result.irOutcomes),
-          ).toMatchObject({ irBodyEmitted: true });
-      }
+      const run = await build(source, target);
+      expect(run()).toBe(1);
     });
 
     for (const primitive of ["null", "undefined", "1", "true", '"abc"'] as const) {
@@ -116,10 +85,8 @@ describe("#7135 native dynamic in", () => {
           catch (e) { return e instanceof TypeError ? 1 : 2; }
         }
       `;
-        const { result, run } = await build(source, true, target);
+        const run = await build(source, target);
         expect(run()).toBe(1);
-        expect(result.irOutcomes?.find((o) => o.displayName === "has")).toMatchObject({ irBodyEmitted: true });
-        expect(result.irPostClaimErrors ?? []).toEqual([]);
       });
     }
 
@@ -131,11 +98,8 @@ describe("#7135 native dynamic in", () => {
       export function has(o: any): boolean { return key() in receiver(o); }
       export function run(): number { return has({ name: 3 }) ? order : -1; }
     `;
-      for (const ir of [false, true]) {
-        const { result, run } = await build(source, ir, target);
-        expect(run()).toBe(12);
-        if (ir) expect(result.irOutcomes?.find((o) => o.displayName === "has")).toMatchObject({ irBodyEmitted: true });
-      }
+      const run = await build(source, target);
+      expect(run()).toBe(12);
     });
     for (const valid of [true, false]) {
       it(`coerces an object key once, after validating the receiver (${target}, valid=${valid})`, async () => {
@@ -152,70 +116,23 @@ describe("#7135 native dynamic in", () => {
           catch (e) { return e instanceof TypeError ? order : -2; }
         }
       `;
-        const { result, run } = await build(source, true, target);
+        const run = await build(source, target);
         expect(run()).toBe(valid ? 123 : 12);
-        expect(
-          result.irOutcomes?.find((o) => o.displayName === "has"),
-          JSON.stringify(result.irOutcomes),
-        ).toMatchObject({ irBodyEmitted: true });
-        expect(result.irPostClaimErrors ?? []).toEqual([]);
       });
     }
   }
 });
 
-describe("#7135 dynamic parameter physical ABI proof", () => {
-  it("preserves the injected JSDoc projection and rejects missing source evidence", () => {
-    const source = ts.createSourceFile(
-      "abi.js",
-      "/** @param {object} p */ function f(p) { return true; }",
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.JS,
-    );
-    const parameter = (source.statements[0] as ts.FunctionDeclaration).parameters[0]!;
-    const ctx = {
-      fast: false,
-      targetProfile: { environment: "none" },
-      numImportFuncs: 0,
-      funcMap: new Map([["f", 0]]),
-      mod: {
-        functions: [{ typeIdx: 0 }],
-        types: [{ kind: "func", params: [{ kind: "externref" }], results: [] }],
-        funcOrdinalToPosition: [],
-      },
-    } as unknown as CodegenContext;
-    expect(parameter.type).toBeUndefined();
-    expect(parameterHasDynamicExternrefAbi(ctx, parameter, jsDocParamIsExternrefCandidate)).toBe(true);
-    expect(parameterHasDynamicExternrefAbi(ctx, parameter, () => false)).toBe(false);
-  });
-
-  const source = ts.createSourceFile(
-    "abi.ts",
-    "function f(p: any): boolean { return true; }",
-    ts.ScriptTarget.Latest,
-    true,
-  );
-  const parameter = (source.statements[0] as ts.FunctionDeclaration).parameters[0]!;
-  for (const [name, fast, slot, registered, expected] of [
-    ["externref", false, { kind: "externref" }, true, true],
-    ["fast carrier", true, { kind: "externref" }, true, false],
-    ["missing registration", false, { kind: "externref" }, false, false],
-    ["refined struct", false, { kind: "ref_null", typeIdx: 1 }, true, false],
-    ["numeric slot", false, { kind: "f64" }, true, false],
-  ] as const) {
-    it(name, () => {
-      const ctx = {
-        fast,
-        numImportFuncs: 0,
-        funcMap: new Map(registered ? [["f", 0]] : []),
-        mod: {
-          functions: [{ typeIdx: 0 }],
-          types: [{ kind: "func", params: [slot as ValType], results: [] }],
-          funcOrdinalToPosition: [],
-        },
-      } as unknown as CodegenContext;
-      expect(parameterHasDynamicExternrefAbi(ctx, parameter, () => false)).toBe(expected);
-    });
-  }
-});
+// The program names none of these members elsewhere, so the realm leaves them out.
+itAnswersAsNode([
+  [
+    "built-in members under computed keys, beside a bound function and an error",
+    `const bound: any = ((x: number) => x).bind(null);
+     const keys = "flat,nope,length,call,toFixed,__proto__,captureStackTrace".split(",");
+     const present = (o: any) => keys.map((key) => Number(key in o)).join("");
+     export const ofArray = () => present([]);
+     export const ofObject = () => present({ nope: bound(1) });
+     export const ofError = () => present(new RangeError("x"));`,
+    { ofArray: [], ofObject: [], ofError: [] },
+  ],
+]);

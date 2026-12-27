@@ -7,6 +7,7 @@ import {
   type IrInstrBinary,
   type IrInstrBufferValue,
   type IrInstrCall,
+  type IrInstrClassInstanceOf,
   type IrInstrConst,
   type IrInstrIf,
   type IrInstrIntrinsic,
@@ -17,7 +18,6 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { irVal, type IrType } from "../core/types.js";
-import type { PackedFunction } from "../packed/packed-function.js";
 
 export const I32 = irVal({ kind: "i32" });
 export const I64 = irVal({ kind: "i64" });
@@ -29,6 +29,7 @@ export type Computation =
   | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
   | Pick<IrInstrBufferValue, "kind" | "buffer">
   | Pick<IrInstrCall, "kind" | "target" | "args">
+  | Pick<IrInstrClassInstanceOf, "kind" | "value" | "targetShape">
   | Pick<IrInstrConst, "kind" | "value">
   | Pick<IrInstrIf, "kind" | "cond" | "then" | "thenValue" | "else" | "elseValue">
   | Pick<IrInstrSelect, "kind" | "condition" | "whenTrue" | "whenFalse">
@@ -99,16 +100,5 @@ export class NewValues {
     const result = this.next();
     out.push({ ...computation, result, resultType, site } as IrInstr);
     return result;
-  }
-}
-
-/** The same for a function that is changed in place, which counts its values itself. */
-export class PackedNewValues extends NewValues {
-  constructor(private readonly packed: PackedFunction) {
-    super(packed.valueCount);
-  }
-
-  override next(): IrValueId {
-    return asValueId(this.packed.newValue());
   }
 }

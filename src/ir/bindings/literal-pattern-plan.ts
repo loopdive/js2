@@ -181,16 +181,6 @@ function declaresName(name: ts.Identifier): boolean {
   );
 }
 
-/** Every expression the plan lowers: the evaluations, the defaults it runs, and those of its nested plans. */
-export function literalPlanExpressions(plan: PatternPlan): ts.Expression[] {
-  return [
-    ...plan.evaluations,
-    ...plan.steps.flatMap((step) =>
-      step.kind === "default" ? [step.initializer] : step.kind === "nested" ? literalPlanExpressions(step.plan) : [],
-    ),
-  ];
-}
-
 function planOver(
   pattern: ts.BindingPattern,
   source: ts.Expression,

@@ -5,8 +5,8 @@
 // every lib global for an absent one. Now only a name nothing declares — neither the program nor the standard
 // library — is absent; a standard global's `typeof` refuses by name (the abort body inside a function), the values
 // `undefined` / `NaN` / `Infinity` and a program's own binding of a standard name give node's answer.
-import { describe, expect, it } from "vitest";
-import { agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 describe("#7354 T — typeof of a standard global", () => {
   it("answers typeof of a constructor nothing else names, at top level and in a function", async () => {
@@ -71,10 +71,7 @@ describe("#7354 T — typeof of a standard global", () => {
     );
   });
 
-  // The checker merges a script's `function parseInt` with the lib's; the read of it as a value refuses, as before.
-  it("refuses typeof of a script function that shares a standard name", async () => {
-    expect(await refusal("function parseInt() { return 2; }\nvar t = typeof parseInt;\n")).toContain(
-      'identifier "parseInt" is not in scope in <module-init>',
-    );
+  it("answers a script's own function of a standard name as node does", async () => {
+    await agreesWithNode("function parseInt() { return 2; }\nvar f = parseInt;\nvar out = typeof parseInt + f();");
   });
 });

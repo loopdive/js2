@@ -113,31 +113,15 @@ export function test() { return ("" + f(200)).length; }`;
   it("the union carrier representation is unobservable at a string `+`", async () => {
     const src = `function f(x) { if (x > 100) { return 7; } return x === 5; }
 export function test() { return ("" + f(5)).length; }`;
-    const carried = await runStandalone(src, { unionAnyRep: true });
-    const legacy = await runStandalone(src, { unionAnyRep: false });
-    expect(carried).toBe(legacy);
+    const carried = await runStandalone(src);
     expect(carried).toBe(4);
   });
 
-  // The issue's acceptance criterion: "the bisect table still discriminates. A
-  // 'fix' that makes both install forms decline would hide the defect rather
-  // than close it." These three rows never routed through the gate, so they must
-  // keep their existing lowering AND their existing answers — including the one
-  // that is still WRONG.
   describe("near-miss variants keep their existing lowering", () => {
-    it("alias install form still shows #4414's residual — NOT the correct answer", async () => {
+    it("a method that the prototype holds under another name", async () => {
       const src = `${ALIAS_PROTO}
 export function test() { var p = new P(5); return ("" + p.pred(5)).length; }`;
-      const observed = await runStandalone(src);
-      // PINNED AS-IS, NOT AS CORRECT. node answers 4 ("true"); this lane answers
-      // 1 because it stringifies the boolean as "1" — the residual described in
-      // #4414 ("boolean returns minted as f64 numeric twins") and restated in
-      // #4774's "Why it matters". It is a VALUE defect on an otherwise VALID
-      // module and is deliberately out of scope here. When #4414's residual is
-      // closed this expectation should become 4; until then, changing it to 4
-      // without a compiler change is what would be wrong.
-      expect(observed, "#4414 residual: alias form stringifies `true` as “1”").toBe(1);
-      expect(observed, "sanity: node answers 4 — this row is knowingly wrong").not.toBe(4);
+      expect(await runStandalone(src)).toBe(4);
     });
 
     it("single-type (pure boolean) return set is unaffected and correct", async () => {

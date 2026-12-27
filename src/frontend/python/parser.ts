@@ -29,7 +29,7 @@ class StatementParser extends ExpressionParser {
     if: (at) => this.conditional(at),
     while: (at) => ({
       kind: "while",
-      condition: this.expression(),
+      condition: this.named(),
       body: this.loopBody(),
       ...at,
     }),
@@ -56,12 +56,8 @@ class StatementParser extends ExpressionParser {
       return this.simple({ kind: "raise", error, ...(cause && { cause }), ...at });
     },
     try: (at) => this.guarded(at),
-    global: (at) => {
-      const names = [this.name()];
-      while (this.accept(",")) names.push(this.name());
-      return this.simple({ kind: "global", names, ...at });
-    },
-    import: (at) => this.simple(this.importedModule(at)),
+    global: (at) => this.outerNames("global", at),
+    nonlocal: (at) => this.outerNames("nonlocal", at),
     assert: (at) => {
       const condition = this.expression();
       return this.simple({
@@ -84,7 +80,7 @@ class StatementParser extends ExpressionParser {
 
   program(): readonly Statement[] {
     const statements: Statement[] = [];
-    while (!this.atA("end")) statements.push(this.statement());
+    while (!this.atA("end")) this.appendStatement(statements);
     const start = isDocstring(statements[0]) ? 1 : 0;
     const late = statements.find(({ kind }, index) => kind === "future" && index !== start);
     if (late) refuse("this import has to be the first statement of the file", late);
@@ -98,6 +94,12 @@ class StatementParser extends ExpressionParser {
     if (!read) return this.simple(this.assignment());
     this.take();
     return read({ position: token.position });
+  }
+
+  private outerNames(kind: "global" | "nonlocal", at: Node): Statement {
+    const names = [this.name()];
+    while (this.accept(",")) names.push(this.name());
+    return this.simple({ kind, names, ...at });
   }
 
   private decorated(): Statement {
@@ -116,23 +118,31 @@ class StatementParser extends ExpressionParser {
     return { kind: "with", items, body: this.statements(), ...at };
   }
 
-  private importedModule(at: Node): Statement {
-    const module = this.moduleName();
-    if (this.at(",")) refuse("an import of several modules in one statement is not supported", at);
-    return { kind: "import", module, ...(this.accept("as") && { local: this.name() }), ...at };
+  /** Each clause of an import loads a module and binds its name before the next clause runs. */
+  private appendStatement(items: Statement[], className?: string): void {
+    let { position } = this.token;
+    if (this.accept("import")) {
+      for (;;) {
+        const module = this.dottedName();
+        items.push({ kind: "import", module, ...(this.accept("as") && { local: this.name() }), position });
+        if (!this.accept(",")) break;
+        position = this.token.position;
+      }
+      this.simple(undefined);
+    } else if (className && this.accept("def")) items.push(this.definition({ position }, className));
+    else items.push(this.statement());
   }
 
-  private moduleName(): string {
-    let dots = "";
-    while (this.at(".") || this.at("...")) dots += this.take().text;
-    if (dots && this.at("import")) return dots;
+  private dottedName(): string {
     const names = [this.name()];
     while (this.accept(".")) names.push(this.name());
-    return dots + names.join(".");
+    return names.join(".");
   }
 
   private importedNames(at: Node): Statement {
-    const module = this.moduleName();
+    let dots = "";
+    while (this.at(".") || this.at("...")) dots += this.take().text;
+    const module = dots && this.at("import") ? dots : dots + this.dottedName();
     this.expect("import");
     if (this.accept("*")) return { kind: "from", module, names: [{ name: "*", local: "*", ...at }], ...at };
     const imported = () => {
@@ -171,8 +181,14 @@ class StatementParser extends ExpressionParser {
     if (this.accept("=")) {
       const values = [this.values()];
       while (this.accept("=")) values.push(this.values());
-      const value = values.pop()!;
-      return { kind: "assign", target, annotation, value, position, ...(values.length && { also: values }) };
+      return {
+        kind: "assign",
+        target,
+        annotation,
+        value: values.pop()!,
+        position,
+        ...(values.length && { also: values }),
+      };
     }
     if (annotation) return { kind: "declaration", target, annotation, position };
     if (token.kind !== "operator" || !AUGMENTED.test(token.text)) return evaluated(target);
@@ -187,26 +203,22 @@ class StatementParser extends ExpressionParser {
     };
   }
 
-  /** The block behind a colon; `item` reads one of its statements. */
-  private block<T>(item: () => T): readonly T[] {
+  /** A suite after a colon. Direct definitions in a class are methods. */
+  private statements(className?: string): readonly Statement[] {
     this.expect(":");
-    const items: T[] = [];
+    const items: Statement[] = [];
     if (!this.atA("newline")) {
       // The statements on the line of the colon, which can go on behind a line break.
-      do items.push(item());
+      do this.appendStatement(items, className);
       while (this.last.kind !== "newline");
       return items;
     }
     this.take();
     const start = this.take();
     if (start.kind !== "indent") refuse("expected an indented block", start);
-    while (!this.atA("dedent")) items.push(item());
+    while (!this.atA("dedent")) this.appendStatement(items, className);
     this.take();
     return items;
-  }
-
-  private statements(): readonly Statement[] {
-    return this.block(() => this.statement());
   }
 
   private loopBody(): readonly Statement[] {
@@ -216,7 +228,7 @@ class StatementParser extends ExpressionParser {
   }
 
   private conditional(at: Node): Statement {
-    const condition = this.expression();
+    const condition = this.named();
     const then = this.statements();
     const { position } = this.token;
     const otherwise = this.accept("elif")
@@ -272,29 +284,37 @@ class StatementParser extends ExpressionParser {
     };
   }
 
-  /** A method's first parameter, which has no annotation. */
+  /** A method's first parameter, which mostly has no annotation. */
   private instance(className: string): Parameter {
     const { position } = this.token;
     const name = this.name();
     const type: Annotation = { kind: "name", name: className, position };
+    if (this.accept(":")) return { name, annotation: this.annotation(), standard: undefined, position };
     if (!this.at(",") && !this.at(")")) refuse(`the parameter '${name}' stands for the instance alone`, { position });
     return { name, annotation: { kind: "quoted", type, position }, standard: undefined, position };
   }
 
   private classDefinition(at: Node): ClassDefinition {
     const name = this.name();
-    const bases = this.accept("(") ? this.listUntil(")", () => this.expression()) : [];
-    const body = this.block(() => {
-      const { position } = this.token;
-      return this.accept("def") ? this.definition({ position }, name) : this.statement();
-    });
+    let metaclass: Expression | undefined;
+    const bases = !this.accept("(")
+      ? []
+      : this.listUntil(")", () => {
+          const base = this.expression();
+          if (!this.accept("=")) return [base];
+          if (base.kind !== "name" || base.name !== "metaclass")
+            refuse("only the keyword 'metaclass' is supported here", base);
+          metaclass = this.expression();
+          return [];
+        }).flat();
+    const body = this.statements(name);
     const fields = body.flatMap((statement): Declaration[] =>
       statement.kind === "declaration" && statement.target.kind === "name"
         ? [{ name: statement.target.name, annotation: statement.annotation, position: statement.position }]
         : [],
     );
     const methods = body.filter((statement): statement is FunctionDefinition => statement.kind === "function");
-    return { kind: "class", name, bases, fields, methods, body, ...at };
+    return { kind: "class", name, bases, ...(metaclass && { metaclass }), fields, methods, body, ...at };
   }
 
   protected override annotation(): Annotation {

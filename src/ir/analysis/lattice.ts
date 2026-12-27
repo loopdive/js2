@@ -46,11 +46,6 @@ export function joinOwnership(a: Ownership, b: Ownership): Ownership {
   return OWNERSHIP_BY_RANK[Math.max(OWNERSHIP_RANK[a], OWNERSHIP_RANK[b])]!;
 }
 
-/** True iff `a` is at least as precise as `b` (`a ⊑ b`). */
-export function ownershipLeq(a: Ownership, b: Ownership): boolean {
-  return OWNERSHIP_RANK[a] <= OWNERSHIP_RANK[b];
-}
-
 /**
  * Access operation — how a reference is used. The access lattice is the
  * powerset of these tags ordered by ⊆; join is set union, bottom is `{}`, top
