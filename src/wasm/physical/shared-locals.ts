@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { LocalDef, ValType } from "../model/instructions.js";
 import { opNumber } from "./operation-numbers.js";
-import type { PackedCode, PackedFunction, PackedStorage } from "./packed-code.js";
+import { type PackedCode, type PackedFunction, type PackedStorage, withOwnLists } from "./packed-code.js";
 import { indexPhysicalTypes } from "./type-layout.js";
 
 const READ = opNumber("local.get");
@@ -28,8 +28,6 @@ interface Lifetime {
 interface Lifetimes {
   readonly sharable: readonly Lifetime[];
   readonly unsharable: ReadonlySet<number>;
-  /** All lists of the body. */
-  readonly lists: ReadonlySet<number>;
 }
 
 /**
@@ -94,7 +92,7 @@ function localLifetimes(code: PackedCode, body: number, parameters: number): Lif
     }
   }
   visit(body, undefined, false);
-  return { sharable: [...lifetimes.values()], unsharable, lists };
+  return { sharable: [...lifetimes.values()], unsharable };
 }
 
 const slotKind = (type: ValType): string => ("typeIdx" in type ? `${type.kind}:${type.typeIdx}` : type.kind);
@@ -136,28 +134,17 @@ function slotsFor(before: readonly LocalDef[], parameters: number, { sharable, u
 export function shareLocals<M extends PackedStorage>(module: M): M {
   const { code } = module;
   const types = indexPhysicalTypes(module.types).entries;
-  /** Per list, how many functions have it. */
-  const owners = new Uint32Array(code.lists);
-  const changes = module.functions.map((fn): (Slots & { readonly lists: ReadonlySet<number> }) | undefined => {
+  const functions = withOwnLists(code, module.functions).map((fn): PackedFunction => {
     const definition = types[fn.typeIdx]?.definition;
     const signature = definition?.kind === "sub" ? definition.type : definition;
-    if (signature?.kind !== "func") return undefined;
-    const lifetimes = localLifetimes(code, fn.list, signature.params.length);
-    const { lists } = lifetimes;
-    for (const list of lists) owners[list]!++;
-    const { locals, slots } = slotsFor(fn.locals, signature.params.length, lifetimes);
-    return locals.length < fn.locals.length ? { locals, slots, lists } : undefined;
-  });
-  const functions = module.functions.map((fn, index): PackedFunction => {
-    const change = changes[index];
-    if (!change) return fn;
-    const { locals, slots, lists } = change;
-    const isShared = [...lists].some((list) => owners[list]! > 1);
-    const list = isShared ? code.copyOf(fn.list) : fn.list;
-    code.walk(list, (row) => {
+    if (signature?.kind !== "func") return fn;
+    const parameters = signature.params.length;
+    const { locals, slots } = slotsFor(fn.locals, parameters, localLifetimes(code, fn.list, parameters));
+    if (locals.length === fn.locals.length) return fn;
+    code.walk(fn.list, (row) => {
       if (isLocalAccess(code.op[row]!)) code.first[row] = slots.get(code.first[row]!) ?? code.first[row]!;
     });
-    return { ...fn, locals, list };
+    return { ...fn, locals };
   });
   return { ...module, functions };
 }

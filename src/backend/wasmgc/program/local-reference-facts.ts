@@ -7,7 +7,7 @@
  * function changes only lists of its own.
  */
 import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
-import type { PackedCode, PackedFunction, PackedStorage } from "../../../wasm/physical/packed-code.js";
+import { type PackedFunction, type PackedStorage, withOwnLists } from "../../../wasm/physical/packed-code.js";
 import { functionFacts } from "./function-references.js";
 import { referenceAnalysis } from "./reference-analysis.js";
 import {
@@ -23,19 +23,10 @@ import {
 } from "./reference-proofs.js";
 import { referenceScanner } from "./reference-walk.js";
 
-/** The functions with lists that no other function has: what holds in one does not hold in another. */
-function withOwnLists(code: PackedCode, functions: readonly PackedFunction[]): PackedFunction[] {
-  const taken = new Set<number>();
-  return functions.map((fn) => {
-    const lists = code.innerFirst(fn.list);
-    for (const list of lists) if (taken.has(list)) return { ...fn, list: code.copyOf(fn.list) };
-    for (const list of lists) taken.add(list);
-    return fn;
-  });
-}
-
+/** Drops the tests in `mod`, whose code this changes, that what is known about references answers. */
 export function carryLocalReferenceFacts<M extends PackedStorage>(mod: M): M {
   if (mod.imports.length) return mod;
+  // What holds in one function does not hold in another.
   const functions = withOwnLists(mod.code, mod.functions);
   const analysis = referenceAnalysis({ ...mod, functions });
   const { signatures, graph, entries, results, exitFloors, pending, strengthen, strengthenArgument } = analysis;
