@@ -7,7 +7,7 @@
  */
 import type { FoundType, FoundTypes } from "../shared/found-types.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
-import { skipOuterExpressions } from "../shared/binding-writes.js";
+import { isPlainAssignmentTarget, skipOuterExpressions } from "../shared/binding-writes.js";
 import { aliasedSymbol } from "../shared/aliased-symbol.js";
 import { knownClosureOf } from "../shared/known-closures.js";
 import { ts } from "../ts-api.js";
@@ -59,13 +59,16 @@ export function flowChecker(program: SourceProgram, entry: ts.SourceFile, findTy
     return type === "undefined" ? checker.getVoidType() : typed(type); // (#9788) An export without a result is a function.
   };
   /** The function that `call` calls by its name, also an imported one. */
-  const calleeOf = (call: ts.Expression | ts.CallLikeExpression): ts.Declaration | undefined => {
-    if (!ts.isCallExpression(call)) return undefined;
-    const callee = skipOuterExpressions(call.expression);
-    const symbol = ts.isIdentifier(callee) ? checker.getSymbolAtLocation(callee) : undefined;
+  const calleeOf = (call: ts.Expression | ts.CallLikeExpression): ts.Declaration | undefined =>
+    ts.isCallExpression(call) ? declarationOf(skipOuterExpressions(call.expression)) : undefined;
+  const declarationOf = (name: ts.Expression): ts.Declaration | undefined => {
+    const symbol = ts.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
     return symbol && aliasedSymbol(checker, symbol)?.valueDeclaration;
   };
   const ofExpression = (node: ts.Expression): ts.Type => {
+    // (#10147) The left side of `a = v` has no value. As in TypeScript, its type says what the variable takes.
+    const target = isPlainAssignmentTarget(node) ? declarationOf(node) : undefined;
+    if (target && isBinding(target) && isInJavaScriptFile(target)) return ofBinding(target);
     // Whatever the function answers, a call hands it over in the form that all of its calls share.
     const form = knownClosureOf(node);
     if (form) return form.result === "number" ? typeOf.number : any;
