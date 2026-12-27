@@ -1,60 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
-import { assertedStructFactoryExpression } from "../src/codegen/generic-struct-factory.js";
 import { compile, compileMulti } from "../src/index.js";
-import { ts } from "../src/ts-api.js";
-
-function typedSource(source: string): { checker: ts.TypeChecker; sourceFile: ts.SourceFile } {
-  const fileName = "/asserted-fresh-wrapper.ts";
-  const options: ts.CompilerOptions = { noLib: true, noResolve: true, target: ts.ScriptTarget.ES2022 };
-  const sourceFile = ts.createSourceFile(fileName, source, options.target!, true, ts.ScriptKind.TS);
-  const host = ts.createCompilerHost(options, true);
-  host.fileExists = (name) => name === fileName;
-  host.readFile = (name) => (name === fileName ? source : undefined);
-  host.getSourceFile = (name) => (name === fileName ? sourceFile : undefined);
-  host.writeFile = () => {};
-  const program = ts.createProgram([fileName], options, host);
-  return { checker: program.getTypeChecker(), sourceFile };
-}
 
 describe("#1058 property-access-chain factory carrier", () => {
-  it("declines a fresh wrapper that exposes its source as a method receiver", () => {
-    const { checker, sourceFile } = typedSource(`
-      interface Base { value: number; leak(): void }
-      interface Derived extends Base { extra: number }
-      let escaped: Base;
-      function createBase(): Base {
-        const node: Base = {
-          value: 1,
-          leak() { escaped = this; },
-        };
-        node.leak();
-        return node;
-      }
-      const result = createBase() as Derived;
-    `);
-    let assertion: ts.AsExpression | undefined;
-    const visit = (node: ts.Node): void => {
-      if (ts.isAsExpression(node)) assertion = node;
-      ts.forEachChild(node, visit);
-    };
-    visit(sourceFile);
-    expect(assertion).toBeDefined();
-    const context = {
-      checker,
-      callableSourceFiles: [sourceFile],
-      oracle: {
-        valueDeclarationOf(node: ts.Node) {
-          const symbol = checker.getSymbolAtLocation(node);
-          return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
-        },
-      },
-    } as unknown as Parameters<typeof assertedStructFactoryExpression>[0];
-    expect(assertedStructFactoryExpression(context, assertion!)).toBeNull();
-  });
-
   it("extends a fresh base property-access node without null-narrowing it", async () => {
     const result = await compile(
       `
@@ -268,7 +217,7 @@ describe("#1058 property-access-chain factory carrier", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps TypeScript's property-access chain on its shared syntax-node carrier", async () => {
+  it("keeps TypeScript's property-access chain on its shared syntax-node carrier", async () => {
     const result = await compileMulti(
       {
         "./src/compiler/types.ts": `

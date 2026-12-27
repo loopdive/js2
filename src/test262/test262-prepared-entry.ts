@@ -18,7 +18,6 @@ import {
   withLibrarySources,
 } from "../compiler/realm-library-supply.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
-import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
@@ -157,17 +156,10 @@ function ownData(value: object, key: PropertyKey): PropertyDescriptor {
   if (!descriptor || !Object.hasOwn(descriptor, "value")) invalidRequest(`own DATA field required: ${String(key)}`);
   return descriptor;
 }
-/** This check runs before any options merge, spread, getter or legacy delegate. */
-function selected(options: Test262CompileOptions | undefined): boolean {
-  if (options === undefined) return false;
+/** This check runs before any options merge, spread or getter. */
+function requireRequest(options: Test262CompileOptions): void {
   if (options === null || typeof options !== "object") invalidRequest("options must be an object");
-  const descriptor = Object.getOwnPropertyDescriptor(options, "wholeProgram");
-  if (!descriptor) {
-    if (Reflect.has(options, "wholeProgram")) invalidRequest("inherited wholeProgram request");
-    return false;
-  }
-  if (!Object.hasOwn(descriptor, "value")) invalidRequest("wholeProgram accessor");
-  const request: unknown = descriptor.value;
+  const request: unknown = ownData(options, "wholeProgram").value;
   if (request === null || typeof request !== "object") invalidRequest("malformed wholeProgram request");
   if (Object.getPrototypeOf(request) !== Object.prototype && Object.getPrototypeOf(request) !== null)
     invalidRequest("request must be a plain DATA record");
@@ -176,28 +168,23 @@ function selected(options: Test262CompileOptions | undefined): boolean {
     invalidRequest("closed request fields required");
   if (ownData(request, "kind").value !== "prepared-program-required" || ownData(request, "version").value !== 1)
     invalidRequest("unsupported wholeProgram request");
-  return true;
 }
-/** Selected options are DATA-only; the omitted route retains the public API. */
-function strictOptions(defaults?: Test262CompileOptions, options?: Test262CompileOptions): Test262CompileOptions {
+/** Options are DATA-only. */
+function strictOptions(options: Test262CompileOptions): Test262CompileOptions {
+  requireRequest(options);
+  if (Object.getPrototypeOf(options) !== Object.prototype && Object.getPrototypeOf(options) !== null)
+    invalidRequest("options require a plain DATA record");
   const copy: Record<string, unknown> = Object.create(null);
-  for (const input of [defaults, options]) {
-    if (input === undefined) continue;
-    const wasSelected = selected(input);
-    if (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)
-      invalidRequest("selected options require a plain DATA record");
-    for (const key of Reflect.ownKeys(input)) {
-      const descriptor = ownData(input, key);
-      if (key === "wholeProgram") continue;
-      if (typeof key !== "string") invalidRequest("symbol option");
-      Object.defineProperty(copy, key, {
-        value: descriptor.value,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-    }
-    if (selected(input) !== wasSelected) invalidRequest("request changed during option capture");
+  for (const key of Reflect.ownKeys(options)) {
+    const descriptor = ownData(options, key);
+    if (key === "wholeProgram") continue;
+    if (typeof key !== "string") invalidRequest("symbol option");
+    Object.defineProperty(copy, key, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
   // These are explicit strict-wrapper defaults, never a waiver for true.
   if (copy.sourceMap === undefined) copy.sourceMap = false;
@@ -679,6 +666,8 @@ function present(
       },
       options.projectResolutions,
     );
+    // (#9178) The proof of the types takes the parts of a program as they are before its libraries are marked.
+    if (analysis.libraries.length > 0) void ast.checker;
     markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
     if (readable && !holdsEvals) keepSourcePlaces(ast.entryFile, source, readable);
@@ -1039,7 +1028,6 @@ function presentAnalyzed(
     // included; a graph exempts allowJs input from it.
     multiAst: singleSource ? null : ast,
     errors,
-    codegenOptions: { link: options.link ?? [], sourceMap: options.sourceMap === true },
     sourcesContent: new Map(ast.sourceFiles.map((source) => [source.fileName, source.text])),
     diagnosticAnchor: ast.entryFile,
     runEarlyErrorsOnAllowJs: singleSource || options.enforceJsEarlyErrors === true,
@@ -1135,7 +1123,7 @@ function presentAnalyzed(
           }
         : {}),
       ...(reported &&
-        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: result.binary })),
+        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: library ? undefined : result.binary })),
       ...(throws && {
         unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
       }),
@@ -1158,13 +1146,12 @@ function presentAnalyzed(
  */
 export async function compile(
   source: string,
-  options?: Test262CompileOptions,
+  options: Test262CompileOptions,
   elide: DeadCodeElision = elideDeadCode,
   unlowerableBodies?: UnlowerableBodies,
   pipeline: Pipeline = runPreparedIrPipelinePresentation,
 ): Promise<CompileResult> {
-  if (!selected(options)) return legacy.compile(source, options);
-  const captured = strictOptions(undefined, options);
+  const captured = strictOptions(options);
   if (captured.fileName !== undefined && typeof captured.fileName !== "string")
     invalidRequest("fileName must be a string");
   const file = captured.fileName ?? "input.ts";
@@ -1174,46 +1161,8 @@ export async function compile(
 export async function compileMulti(
   files: Record<string, string>,
   entryFile: string,
-  options?: Test262CompileOptions,
+  options: Test262CompileOptions,
   located?: LocatePlace,
 ): Promise<CompileResult> {
-  if (!selected(options)) return legacy.compileMulti(files, entryFile, options);
-  return present(files, entryFile, strictOptions(undefined, options), false, undefined, undefined, undefined, located);
-}
-/** Strict calls reanalyze the complete graph; no stale per-unit preparation is reused. */
-export function createIncrementalCompiler(defaultOptions?: Test262CompileOptions): {
-  compile(source: string, options?: Test262CompileOptions): Promise<CompileResult>;
-  compileMulti(
-    files: Record<string, string>,
-    entryFile: string,
-    options?: Test262CompileOptions,
-  ): Promise<CompileResult>;
-  dispose(): void;
-} {
-  const strictDefault = selected(defaultOptions);
-  const strictDefaults = strictDefault ? strictOptions(undefined, defaultOptions) : undefined;
-  let delegate = strictDefault ? undefined : legacy.createIncrementalCompiler(defaultOptions);
-  let disposed = false;
-  const legacyCompiler = () => (delegate ??= legacy.createIncrementalCompiler(defaultOptions));
-  return {
-    async compile(source, options) {
-      if (disposed) throw new Error("test262 prepared compiler is disposed");
-      const strict = strictDefault || selected(options);
-      if (!strict) return legacyCompiler().compile(source, options);
-      const captured = strictOptions(strictDefault ? strictDefaults : defaultOptions, options);
-      if (captured.fileName !== undefined && typeof captured.fileName !== "string")
-        invalidRequest("fileName must be a string");
-      return present({ [captured.fileName ?? "input.ts"]: source }, captured.fileName ?? "input.ts", captured, true);
-    },
-    async compileMulti(files, entryFile, options) {
-      if (disposed) throw new Error("test262 prepared compiler is disposed");
-      const strict = strictDefault || selected(options);
-      if (!strict) return legacyCompiler().compileMulti(files, entryFile, options);
-      return present(files, entryFile, strictOptions(strictDefault ? strictDefaults : defaultOptions, options));
-    },
-    dispose() {
-      disposed = true;
-      delegate?.dispose();
-    },
-  };
+  return present(files, entryFile, strictOptions(options), false, undefined, undefined, undefined, located);
 }

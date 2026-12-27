@@ -2,7 +2,7 @@
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
 import { prepareSealedProgram, programObjectFacts } from "../classes/sealed-program.js";
-import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
+import { ownSources, sourcesOfLibraries, tries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { classDefinitionParts, definitionParts, isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
@@ -482,15 +482,6 @@ function buildPreparedSourceMapCatalog(
   return { sourceMap, identity };
 }
 
-/** Catalog only: this does not authorize a requested-map source preparation. */
-export function capturePreparedSourceMapInput(
-  sourceFiles: readonly ts.SourceFile[],
-  inventory: IrUnitInventory,
-  request: IrSourceMapCaptureRequest,
-): IrPreparedSourceMap {
-  return buildPreparedSourceMapCatalog(sourceFiles, inventory, request).sourceMap;
-}
-
 type SourceMapNodeSnapshot = {
   readonly file: ts.SourceFile;
   readonly source: IrSourceMapSource;
@@ -691,15 +682,6 @@ function sourceMapVerifyLexicalOwners(identity: ReturnType<typeof buildIrPlannin
     if (actual !== unit.lexicalOwnerId)
       sourceMapCaptureInvalid("declaration lexical owner differs from authentic scanner chain");
   }
-}
-
-/** Request-local actual AST membership; foreign nodes and stale snapshots are invariant failures. */
-export function createPreparedSourceMapProjector(
-  sourceFiles: readonly ts.SourceFile[],
-  inventory: IrUnitInventory,
-  request: IrSourceMapCaptureRequest,
-): IrPreparedSourceMapProjector {
-  return createSourceMapProjector(inventory, buildPreparedSourceMapCatalog(sourceFiles, inventory, request));
 }
 
 /** Private real-preparation join; no caller-provided loose startup ranges. */
@@ -1396,7 +1378,7 @@ function prepareInitializedSources(
       ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
       propertyReadBase: readBaseUnit && { unitId: readBaseUnit.id, name: "__property_read_base" },
-      realmCode: realmCodeOf(identity, input.entrySource),
+      realmCode: realmCodeOf(identity, input.entrySource, sourceFiles),
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
@@ -1511,7 +1493,7 @@ function prepareInitializedSources(
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
-    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
+    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
     const closureCallableParameters = new Set(
       [...closureInvocations.values()].flatMap((plan) => plan.callbacks.map((row) => row.parameter.type)),
     );
@@ -1603,8 +1585,8 @@ function prepareInitializedSources(
       );
     const sourceMap =
       sourceMapProjector && finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
-    const complete = withStackOverflow(dropUnreadSourceTexts(functions), own, entryOwner, derivedUnits, allocations);
-    const dynamic = legalizeDynamicGlobals(complete, globals, storingUnit(units));
+    const complete = withStackOverflow(functions, tries(own) && entryOwner, derivedUnits, allocations);
+    const dynamic = legalizeDynamicGlobals(dropUnreadSourceTexts(complete), globals, storingUnit(units));
     const prepared: IrProgramSourcePreparation = {
       kind: "prepared",
       ...(sourceMap === undefined ? {} : { sourceMap }),

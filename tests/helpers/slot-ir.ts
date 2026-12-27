@@ -8,7 +8,7 @@ import {
   type IrFunction,
   type IrInstr,
   type IrLabelId,
-} from "../../src/ir/index.js";
+} from "../../src/ir/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "./ir-identities.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("slot-ir");

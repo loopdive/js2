@@ -33,7 +33,7 @@ import {
   CLOSURE_ARITY_FIELD_IDX,
   CLOSURE_BAG_FIELD_IDX,
   CLOSURE_CAPTURE_FIELD_BASE,
-} from "../src/codegen/closures/funcref-wrapper-types.js";
+} from "../src/runtime/wasmgc/values/closure-layouts.js";
 
 async function runStandalone(src: string): Promise<unknown> {
   const r = await compile(src, {
@@ -270,7 +270,7 @@ describe("#4241 — carrier-intrinsic $bag slot", () => {
       }
       export async function test(): Promise<number> { return await delay(1, 2); }
     `;
-    const r = await compile(source, { fileName: "issue-4241-ir.ts", trackIrOutcomes: true });
+    const r = await compile(source, { fileName: "issue-4241-ir.ts" });
     const messages = (r.errors ?? []).map((d) => d.message).join("\n");
     expect(messages).not.toMatch(/non-canonical physical wrapper root/);
     expect(messages).not.toMatch(/mismatched captured subtype/);

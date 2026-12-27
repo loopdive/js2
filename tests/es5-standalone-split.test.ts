@@ -15,6 +15,7 @@
  * its NaN / 2^32-1 / absent forms, and the step-4-before-step-5 ordering of
  * limit-ToNumber vs separator-ToString.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -36,8 +37,8 @@ async function runStandalone(body: string): Promise<unknown> {
   });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(result.imports.map((i) => `${i.module}::${i.name}`)).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { f: () => unknown }).f();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { f: () => unknown }).f();
 }
 
 /** The transferred-method preamble every reflective case shares. */

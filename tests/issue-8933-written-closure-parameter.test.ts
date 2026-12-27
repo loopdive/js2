@@ -4,7 +4,6 @@
 // as a top-level function's does, or through a cell where a function inside shares it.
 import { expect, it } from "vitest";
 import { stripTypes } from "../src/benchmarks/prepared-compile.js";
-import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
@@ -52,6 +51,19 @@ export function shadowedAndWritten(v: number): number {
   return f(v);
 }
 `;
+/** (#9018) The type says string, but the parameter takes a value of any type, so it has a slot for one. */
+const TEXT = `
+function append(x: string): string { x += "a"; return x; }
+export function topLevel(v: number): number { return append("b").length + v; }
+export function nestedDeclaration(v: number): number {
+  function g(x: string): string { x += v; return x; }
+  return g("bc").length + v;
+}
+export function arrow(v: number): number {
+  const g = (x: string): string => { x += "abc"; return x; };
+  return g("bc").length + g("").length + v;
+}
+`;
 type Program = Readonly<Record<string, (v: number) => number>>;
 const answers = (program: Program, names: readonly string[]) =>
   Object.fromEntries(names.map((name) => [name, [0, 1, 4].map((v) => program[name]!(v))]));
@@ -61,6 +73,8 @@ it.each([
   ["linear", SOURCE],
   ["wasmgc", SHADOWED],
   ["linear", SHADOWED],
+  ["wasmgc", TEXT],
+  ["linear", TEXT],
 ] as const)(
   "answers as node does on %s: %#",
   async (backend, source) => {
@@ -80,16 +94,3 @@ it.each([
   },
   240_000,
 );
-
-it("refuses a written text parameter by name, as a top-level function's", async () => {
-  const written = `(x: string): string { x += "a"; return x; }`;
-  for (const source of [
-    `export function text(v: number): number { function g${written} return g("b").length; }`,
-    `function g${written} export function text(v: number): number { return g("b").length; }`,
-  ]) {
-    const result = await compileAfterRpc(source, { ...preparedOptions(), fileName: "test.ts" });
-    expect(requiredPreparedAbortBodies(result)?.map(({ detail }) => detail)).toEqual([
-      expect.stringContaining('mutable parameter "x" has no slot representation'),
-    ]);
-  }
-}, 240_000);

@@ -22,8 +22,6 @@ const options = {
   inferModuleStrictArguments: false,
   scriptGoal: true,
   deferTopLevelInit: true,
-  hostBridge: "always",
-  trackIrOutcomes: true,
 } as const;
 
 /** Compiles and runs the program; it throws a Wasm exception when its own check fails. */

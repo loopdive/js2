@@ -11,7 +11,6 @@ import type {
 import type { ProgramAbiInventory } from "./abi-inventory.js";
 import { irSourceGlobalBindingKey } from "../core/binding-key-primitives.js";
 
-export type ProgramAbiSlotPolicy = "required" | "alias" | "none";
 /** The three independent index spaces owned by ModuleAssembler. */
 export type ProgramAbiSlotSpace = "function" | "global" | "type";
 export interface ProgramAbiCallableSignature {

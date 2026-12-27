@@ -19,6 +19,7 @@ import {
   evaluatedCommonJs,
   jsonLoader,
   loadedCommonJs,
+  PROCESS_IMPORT,
   type RequireUses,
   requiredSpecifiers,
 } from "../cjs-module-loader.js";
@@ -46,6 +47,8 @@ const CYCLE = "cjs:cycle";
 const createdRequireOf = (specifier: string): string => `cjs:require:${specifier}`;
 
 const isJson = (filePath: string): boolean => filePath.endsWith(".json");
+
+const isPackageFile = (filePath: string): boolean => /[\\/]node_modules[\\/]/.test(filePath);
 
 function readText(filePath: string): string | undefined {
   try {
@@ -112,7 +115,14 @@ class CjsLoaderGraph {
     const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
     for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
       if (!isCommonJs || isJson(filePath)) continue;
-      const links = { linked, entryIsEsModule };
+      // Only a sole eager CommonJS file (possibly imported by an ES entry)
+      // can inspect an inherited property before another user file runs.
+      const freshModule =
+        inOrder.has(filePath) &&
+        this.visited.size === (filePath === entry ? 1 : 2) &&
+        (filePath === entry || (entryIsEsModule && this.visited.get(entry)!.loads[0]?.target === filePath)) &&
+        this.visited.get(filePath)!.loads.length === 0;
+      const links = { linked, entryIsEsModule, freshModule };
       const text = inOrder.has(filePath)
         ? evaluatedCommonJs(source, links)
         : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
@@ -186,8 +196,11 @@ class CjsLoaderGraph {
     else this.linkImports(filePath, file);
     this.open.delete(filePath);
     this.imports.set(filePath, file.imports);
-    const { createdRequire } = file;
-    this.files.set(filePath, createdRequire ? this.linkCreated(createdRequire, filePath, file) : file.source.text);
+    const { createdRequire, source } = file;
+    const text = createdRequire ? this.linkCreated(createdRequire, filePath, file) : source.text;
+    // A program's own ES modules import `process` themselves; `build` writes the CommonJS files.
+    const readsProcess = !file.isCommonJs && isPackageFile(filePath) && wrapperNames(source).readsProcess;
+    this.files.set(filePath, readsProcess ? `${text}\n${PROCESS_IMPORT}` : text);
     return file;
   }
 

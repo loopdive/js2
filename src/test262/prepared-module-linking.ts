@@ -28,8 +28,8 @@ export interface ModuleLinking {
 }
 
 export function moduleLinking(ast: MultiTypedAST, options: CompileOptions): ModuleLinking {
-  const moduleExports = createModuleExports(ast.checker, ast.sourceFiles);
-  const requests = moduleRequests(ast.checker);
+  const moduleExports = createModuleExports(ast.names, ast.sourceFiles);
+  const requests = moduleRequests(ast.names);
   const unlinkedPlace = (node: ts.Node): UnlinkedPlace | undefined => {
     const detail = unlinkedName(moduleExports, node);
     return detail === undefined ? ts.forEachChild(node, unlinkedPlace) : { node, detail };

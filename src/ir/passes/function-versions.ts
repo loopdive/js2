@@ -22,7 +22,7 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { copiedBlocks } from "./copy-function.js";
-import { F64, intrinsicOf, NewValues } from "./new-values.js";
+import { F64, intrinsicOf, NewValues, type InstrSink } from "./new-values.js";
 import { CARRIER } from "./number-parts.js";
 import { rewriteBlocks } from "./rewriting.js";
 
@@ -168,7 +168,7 @@ export function emitGuessedCall(
   call: IrInstrCall,
   isNumeric: boolean,
   fresh: NewValues,
-  out: IrInstr[],
+  out: InstrSink,
 ): void {
   const args = call.args.map((value, position) => {
     const kind = version.guesses.get(position);
@@ -177,7 +177,8 @@ export function emitGuessedCall(
   const direct = { ...call, target: refTo(version, version.guessed.id, "guessed"), args };
   if (call.result === null || !isNumeric) return void out.push(direct);
   const number = fresh.next();
-  out.push({ ...direct, result: number, resultType: F64 }, intrinsicOf("js.number.box", number, call.result, call));
+  out.push({ ...direct, result: number, resultType: F64 });
+  out.push(intrinsicOf("js.number.box", number, call.result, call));
 }
 
 /** `fn`, which returns numbers in general values, with the numbers themselves as its results. */

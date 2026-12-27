@@ -5,47 +5,11 @@
 // which keys name an element: the §10.4.2 index domain (for a number and for a
 // string key), the bounds on growing and indexing a backing vec array, and the
 // value of a key known before runtime.
+import { isArrayIndexNumber } from "./contracts/array-index.js";
 import { ts } from "../ts-api.js";
 import { skipTransparentExpressions } from "./transparent-expressions.js";
 
-/** 2^32 − 1 — the exclusive upper bound on array indices, itself not one (§10.4.2). */
-export const MAX_ARRAY_INDEX_EXCLUSIVE = 4294967295;
-
-/**
- * Largest index whose element legacy's store path grows a backing vec array to
- * hold. Above it legacy's store moves only `length` (a sparse tail, see
- * `codegen/vec-sparse-index.ts`); `a.length = n` and `defineProperty(a,
- * "length")` grow the backing array only up to it as well.
- */
-export const SPARSE_INDEX_CEILING = 16777216;
-
-/**
- * 2^31 − 1 — the largest array index an i32 carries as a non-negative value.
- * Legacy's high-index route (`codegen/vec-sparse-index.ts`,
- * `codegen/array-nonindex-key.ts`) and its `in` carrier handle the indices
- * above it apart.
- */
-export const MAX_I32_INDEX = 0x7fffffff;
-
-/**
- * `true` when `n`'s property key (`ToString(n)`) is an array index.
- *
- * `-0` counts: `ToString(-0)` is `"0"`, and `0` is an index. `Number.isInteger`
- * accepts `-0` and `-0 >= 0` holds, so the plain arithmetic is already right.
- */
-export function isArrayIndexNumber(n: number): boolean {
-  return Number.isInteger(n) && n >= 0 && n < MAX_ARRAY_INDEX_EXCLUSIVE;
-}
-
-/**
- * The array index a STRING property key names, else `undefined`: §10.4.2's
- * `ToString(ToUint32(k)) === k` and not 2^32 − 1. `"00"`, `"-0"`, `"1.0"`,
- * `" 1"`, `""` and `"4294967295"` name none.
- */
-export function arrayIndexOfKey(key: string): number | undefined {
-  const n = Number(key);
-  return isArrayIndexNumber(n) && String(n) === key ? n : undefined;
-}
+export { arrayIndexOfKey, isArrayIndexNumber, MAX_ARRAY_INDEX_EXCLUSIVE } from "./contracts/array-index.js";
 
 /** The value of an element key known before runtime: a record, because the value may be `undefined`. */
 export interface ElementKeyValue {

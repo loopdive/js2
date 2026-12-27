@@ -43,7 +43,7 @@ describe("#7106 eval splice keeps a void closure call", () => {
     writeFileSync(file, probeSource(evalStatement));
     const result = await runTest262File(file, "issue-7106-eval-void-call", 30_000, "standalone");
     // The probe always throws; the message carries what ran before the throw.
-    expect(result.error ?? result.reason ?? "").toContain("log=g ");
+    expect(result.error ?? result.reason ?? "").toMatch(/log=g$/);
   });
 
   it("returns undefined from the spliced void call and runs it once", async () => {

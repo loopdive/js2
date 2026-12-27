@@ -7,6 +7,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { meet } from "./known.js";
 import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
+import { derived } from "./derived.js";
 import { refuse } from "./diagnostics.js";
 import { constantOf, decided } from "./generic.js";
 import { guarded } from "./handlers.js";
@@ -17,6 +18,10 @@ import { forEach, whileLoop } from "./loops.js";
 import { lowerAs, lowerCall, lowerCondition, lowerExpression, operated } from "./lower-expression.js";
 import { assignedNames } from "./names.js";
 import { factsWhere } from "./narrowing.js";
+import { boxed } from "./objects/conversions.js";
+import { callWithObjects } from "./objects/expressions.js";
+import { typedOr } from "./objects/fallback.js";
+import { arithmetic, deleteItem } from "./objects/operations.js";
 import { nothingOf } from "./optionals.js";
 import { isDictValue, removeItem } from "./dictionaries.js";
 import { raise } from "./raising.js";
@@ -29,8 +34,8 @@ import type {
   Statement,
   StatementOf,
 } from "./syntax.js";
-import { isForeignField, isPattern, store, targetOf, targetType } from "./targets.js";
-import { isList } from "./types.js";
+import { isForeignField, isPattern, objectTargetOf, store, type Target, targetOf, targetType } from "./targets.js";
+import { isList, OBJECT } from "./types.js";
 import { deleteFrom, extend } from "./list-methods.js";
 import { isListValue } from "./lists.js";
 import { changesSet, isSetValue } from "./sets.js";
@@ -56,11 +61,12 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   delete: (body, { targets }) => {
     for (const target of targets) {
       if (target.kind !== "index") return refuse(ONLY_ELEMENTS, target);
-      const object = lowerExpression(body, target.object);
-      if (hasAny(object)) runAny(body, "_delete_item", [object, lowerExpression(body, target.index)], target);
-      else if (isListValue(object)) deleteFrom(body, object, target.index);
-      else if (!isDictValue(object)) refuse(ONLY_ELEMENTS, target);
-      else removeItem(body, object, lowerAs(body, target.index, object.type.keyType, "the key"), target);
+      typedOr(
+        body,
+        target,
+        () => remove(body, target),
+        () => deleteItem(body, body.value(target.object, OBJECT), body.value(target.index, OBJECT)),
+      );
     }
   },
   declaration: unsupported("a declaration without a value"),
@@ -96,11 +102,20 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   pass: () => {},
   future: () => {},
   expression: (body, { value }) => {
-    if (value.kind === "call") lowerCall(body, value);
-    else lowerExpression(body, value);
+    if (value.kind !== "call") lowerExpression(body, value);
+    else
+      typedOr(
+        body,
+        value,
+        () => lowerCall(body, value),
+        () => callWithObjects(body, value),
+      );
   },
   assign: (body, { target, annotation, value, also }, nested) => {
-    if (also) refuse("an assignment to several targets is not supported", target);
+    if (also) {
+      assignToAll(body, [target, ...also], value, !nested);
+      return;
+    }
     if (isPattern(target)) {
       assignEach(body, target, value, !nested);
       return;
@@ -110,34 +125,21 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
       body.define(target.name, constant);
       return;
     }
+    if (annotation && target.kind === "name") body.declareType(target.name);
     const lowered = annotation
       ? lowerAs(body, value, body.typeNamed(annotation), "the value", isForeignField(body, target))
       : valueFor(body, target, value);
-    targetOf(body, target, !nested).write(lowered);
+    store(body, target, lowered, !nested);
     // In a function Python does not evaluate it.
     if (annotation && !body.owner) requireBound(body, annotation);
   },
-  augmented: (body, { target, operator, value }) => {
-    const written = targetOf(body, target, false);
-    const old = written.read();
-    if (isListValue(old)) {
-      if (operator !== "+") refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
-      extend(body, old, value);
-      written.write(old);
-      return;
-    }
-    if (isSetValue(old)) {
-      const more = lowerExpression(body, value);
-      written.write(changesSet(body, operator, old, more, target) ? old : operated(body, operator, old, more, target));
-      return;
-    }
-    const inPlace = hasAny(old) ? IN_PLACE[operator] : undefined;
-    if (inPlace) {
-      written.write(askAny(body, inPlace, [old, lowerExpression(body, value)], target));
-      return;
-    }
-    written.write(operated(body, operator, old, lowerExpression(body, value), target));
-  },
+  augmented: (body, statement) =>
+    typedOr(
+      body,
+      statement,
+      () => augment(body, statement),
+      () => augmentObject(body, statement, objectTargetOf(body, statement.target)),
+    ),
   if: (body, statement, nested) => {
     const { condition, then, otherwise } = statement;
     const known = decided(body, condition);
@@ -177,7 +179,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     const { suspension } = body;
     if (!suspension?.isIn(statements)) {
       forEach(body, iterable, (value) => {
-        store(body, target, value, true);
+        body.ownership.within(() => store(body, target, value, true), value);
         lowerStatements(body, statements, true);
       });
       return;
@@ -209,12 +211,13 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
       else inferred.addNothing(nothing, at);
       builder.emitEarlyReturn(null);
     } else if (returns !== "None") {
-      const value = at.value ?? { kind: "none", position: at.position };
-      builder.emitEarlyReturn(lowerAs(body, value, returns, "the returned value").id);
+      const value = at.value ?? derived(at, ({ position }): Expression => ({ kind: "none", position }));
+      body.returnValue(lowerAs(body, value, returns, "the returned value"), (id) => builder.emitEarlyReturn(id));
     } else if (at.value && at.value.kind !== "none")
       refuse(`${owner.name}() has to declare the type of what it returns: def f() -> int`, at);
     else {
       body.initialization?.share(body.bound, at);
+      body.ownership.releaseAll();
       builder.emitEarlyReturn(null);
     }
     body.bound = undefined;
@@ -239,25 +242,83 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
 };
 
-/** `a, b = value`: all values first, then the targets from left to right. */
-function assignEach(
+/** `first = second = value` */
+function assignToAll(body: PythonBody, targets: readonly Expression[], value: Expression, once: boolean): void {
+  if (!body.objects) refuse("an assignment to several targets is not supported", targets[0]!);
+  const given = valueFor(body, targets[0]!, value);
+  for (const each of targets) body.ownership.lend(given, () => store(body, each, given, once));
+}
+
+/** `del object[index]` */
+function remove(body: PythonBody, target: ExpressionOf<"index">): void {
+  const object = lowerExpression(body, target.object);
+  if (hasAny(object)) runAny(body, "_delete_item", [object, lowerExpression(body, target.index)], target);
+  else if (isListValue(object)) deleteFrom(body, object, target.index);
+  else if (!isDictValue(object)) refuse(ONLY_ELEMENTS, target);
+  else removeItem(body, object, lowerAs(body, target.index, object.type.keyType, "the key"), target);
+}
+
+/** `target operator= value` */
+function augment(body: PythonBody, statement: StatementOf<"augmented">): void {
+  const { target, operator, value } = statement;
+  const written = targetOf(body, target, false);
+  const old = written.read();
+  if (old.type === OBJECT) {
+    augmentObject(body, statement, written, old);
+    return;
+  }
+  if (isListValue(old)) {
+    if (operator !== "+") refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
+    extend(body, old, value);
+    written.write(old);
+    return;
+  }
+  if (isSetValue(old)) {
+    const more = lowerExpression(body, value);
+    written.write(changesSet(body, operator, old, more, target) ? old : operated(body, operator, old, more, target));
+    return;
+  }
+  const inPlace = hasAny(old) ? IN_PLACE[operator] : undefined;
+  if (inPlace) {
+    written.write(askAny(body, inPlace, [old, lowerExpression(body, value)], target));
+    return;
+  }
+  written.write(operated(body, operator, old, lowerExpression(body, value), target));
+}
+
+/** The same by CPython, whose objects can change in place. */
+function augmentObject(
   body: PythonBody,
-  { elements, position }: ExpressionOf<"tuple" | "list">,
-  value: Expression,
-  once: boolean,
+  { target, operator, value }: StatementOf<"augmented">,
+  written: Target,
+  old = written.read(),
 ): void {
+  const left = body.ownership.kept(boxed(body, { ...old, source: target }, target));
+  written.write(arithmetic(body, operator, left, body.value(value, OBJECT), target, true));
+}
+
+/** `a, b = value`: all values first, then the targets from left to right. */
+function assignEach(body: PythonBody, target: ExpressionOf<"tuple" | "list">, value: Expression, once: boolean): void {
+  const { elements } = target;
   // Two literals of the same length need no tuple between them.
   if (value.kind === "tuple" && value.elements.length === elements.length) {
-    const values = value.elements.map((each, index) => valueFor(body, elements[index]!, each));
+    const values = value.elements.map((each, index) => body.ownership.kept(valueFor(body, elements[index]!, each)));
     elements.forEach((each, index) => store(body, each, values[index]!, once));
-  } else store(body, { kind: "tuple", elements, position }, lowerExpression(body, value), once);
+  } else store(body, target, lowerExpression(body, value), once);
 }
 
 /** The value of `value`, which is assigned to `target`. */
 function valueFor(body: PythonBody, target: Expression, value: Expression): PythonValue {
   const known = targetType(body, target);
-  if (target.kind === "name" && body.canChangeType(target.name)) return lowerExpression(body, value, known);
-  return known ? lowerAs(body, value, known, "the value", isForeignField(body, target)) : lowerExpression(body, value);
+  if (target.kind === "name" && (body.canChangeType(target.name) || (body.objects && body.isInferred(target.name))))
+    return lowerExpression(body, value, known);
+  if (!known) return lowerExpression(body, value);
+  return typedOr(
+    body,
+    target,
+    () => lowerAs(body, value, known, "the value", isForeignField(body, target)),
+    () => body.value(value, OBJECT),
+  );
 }
 
 const isEmptyList = (value: Expression): boolean => value.kind === "list" && !value.elements.length;
@@ -292,14 +353,14 @@ function conditionOf(
   statement: StatementOf<"if" | "while">,
   inside: readonly Statement[],
 ): IrValueId {
-  const lower = (): IrValueId => lowerCondition(body, statement.condition);
+  const lower = (): IrValueId => body.ownership.within(() => lowerCondition(body, statement.condition));
   return body.suspension?.isIn([statement]) ? body.suspension.condition(inside, lower) : lower();
 }
 
 /** Translate `statements` up to the first that control does not get to. */
 export function lowerStatements(body: PythonBody, statements: readonly Statement[], nested: boolean): void {
   const lower = (statement: Statement): void =>
-    (LOWER[statement.kind] as Lower<Statement["kind"]>)(body, statement, nested);
+    body.ownership.within(() => (LOWER[statement.kind] as Lower<Statement["kind"]>)(body, statement, nested));
   if (body.suspension?.isIn(statements)) body.suspension.lower(statements, lower);
   else for (const statement of statements) if (body.bound) lower(statement);
 }

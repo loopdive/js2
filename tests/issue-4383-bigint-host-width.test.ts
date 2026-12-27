@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
 import { compileToWasm } from "./equivalence/helpers.js";
+import { js2Exports } from "./helpers/both-answers.js";
 
 const WIDE = 170141183460469231731687303715884105851n; // 2^127 + 123
 
-describe("#4383 JS-host BigInt arbitrary-width carrier", () => {
-  it("keeps local, captured, and global ++/-- in the BigInt lane", async () => {
+describe("#4383 BigInt of any width", () => {
+  it("counts wide BigInts in locals, captures and globals", async () => {
     const exports = await compileToWasm(`
       let moduleValue: bigint = ${WIDE}n;
 
@@ -40,7 +39,7 @@ describe("#4383 JS-host BigInt arbitrary-width carrier", () => {
     expect(exports.globalPostfix!()).toBe(WIDE + 1n);
   });
 
-  it("keeps bigint interface fields as externrefs", async () => {
+  it("keeps wide BigInts in interface fields", async () => {
     const exports = await compileToWasm(`
       interface Box { value: bigint; }
       const box: Box = { value: ${WIDE}n };
@@ -117,7 +116,7 @@ describe("#4383 JS-host BigInt arbitrary-width carrier", () => {
     expect(exports.counts!()).toBe(22);
   });
 
-  it("keeps Object(wideBigInt).valueOf() exact in JS-host mode", async () => {
+  it("keeps Object(wideBigInt).valueOf() exact", async () => {
     const exports = await compileToWasm(`
       export function objectValueOf(): bigint {
         return Object(${WIDE}n).valueOf();
@@ -126,20 +125,6 @@ describe("#4383 JS-host BigInt arbitrary-width carrier", () => {
 
     expect(exports.objectValueOf!()).toBe(WIDE);
   });
-
-  it.each(["standalone", "wasi"] as const)(
-    "keeps %s Object(BigInt) boxing on the native i64 helper",
-    async (target) => {
-      const result = await compile(`export function test(): bigint { return Object(123n).valueOf(); }`, {
-        target,
-        emitWat: true,
-        optimize: 0,
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(result.imports.some((entry) => entry.name === "__new_BigInt")).toBe(false);
-      expect(result.wat).toContain("(func $__new_BigInt (param i64) (result externref)");
-    },
-  );
 
   it("preserves a wide BigInt through any-return and module initialization", async () => {
     const exports = await compileToWasm(`
@@ -152,22 +137,11 @@ describe("#4383 JS-host BigInt arbitrary-width carrier", () => {
     expect(exports.throughAny!()).toBe(WIDE);
   });
 
-  it("does not feed native fast-mode strings to the host BigInt constructor", async () => {
-    const result = await compile(
-      `
-        const value: any = ${WIDE}n;
-        export function test(): bigint { return value; }
-      `,
-      { fast: true },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(WebAssembly.validate(result.binary)).toBe(true);
-    const built = buildImports(result.imports, {}, result.stringPool);
-    const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
-    built.setInstance?.(instance);
-    const test = instance.exports.test;
-    expect(test).toBeTypeOf("function");
-    expect((test as () => unknown)()).toBe(WIDE);
+  it("keeps the width with the option `fast`", async () => {
+    const exports = await js2Exports(`const value: any = ${WIDE}n; export function test(): bigint { return value; }`, {
+      fast: true,
+    });
+    expect(exports.test!()).toBe(WIDE);
   });
 
   it("passes wide literals through conditional, logical, and nullish branches", async () => {
@@ -190,7 +164,7 @@ describe("#4383 JS-host BigInt arbitrary-width carrier", () => {
     expect(exports.nullishWide!()).toBe(WIDE);
   });
 
-  it("keeps wide BigInts in host mixed-operand dispatch", async () => {
+  it("keeps wide BigInts beside an operand of type any", async () => {
     const exports = await compileToWasm(`
       const one: any = 1n;
       export function addAny(): bigint { return ${WIDE}n + one; }
@@ -210,7 +184,6 @@ describe("#4383 JS-host BigInt arbitrary-width carrier", () => {
 
     expect(exports.bigintCtor!()).toBe(WIDE);
     expect(exports.stringCtor!()).toBe(String(WIDE));
-    // Boolean-valued Wasm exports use the established i32 ABI (1 = true).
     expect(exports.booleanCtor!()).toBe(1);
   });
 });

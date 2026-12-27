@@ -31,7 +31,8 @@ export type ValueType =
   | UnionType
   | DictType
   | SetType
-  | ViewType;
+  | ViewType
+  | ObjectType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 
@@ -41,7 +42,8 @@ export const irTypeOf = (type: ValueType): IrType => (typeof type === "string" ?
 export const keyOf = (type: ValueType): string => (typeof type === "string" ? type : type.key);
 
 /** What a variable of the module holds: a number, or a reference in the one form for all types. */
-export const sharedStorage = (type: ValueType): IrType => (isNumeric(type) ? irTypeOf(type) : EXTERNREF);
+export const sharedStorage = (type: ValueType): IrType =>
+  isNumeric(type) || type === OBJECT ? irTypeOf(type) : EXTERNREF;
 
 /** What a list holds: a bool as a number, since lists have no `i32`. */
 export const elementStorage = (type: ValueType): IrType => (type === "bool" ? F64 : sharedStorage(type));
@@ -72,6 +74,22 @@ export abstract class ReferenceType {
   abstract readonly key: string;
   abstract toString(): string;
 }
+
+/** The address of one of CPython's objects (`objects/`): a value whose type is not known. */
+class ObjectType extends ReferenceType {
+  readonly irType = I32;
+  readonly key = "object";
+
+  override get canBeKey(): boolean {
+    return true;
+  }
+
+  override toString(): string {
+    return this.key;
+  }
+}
+
+export const OBJECT = new ObjectType();
 
 export class ListType extends ReferenceType {
   readonly irType: IrType;

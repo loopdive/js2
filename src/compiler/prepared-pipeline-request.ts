@@ -67,7 +67,6 @@ export function preparedPresentationRequest(
       entryAst,
       diagnosticAnchor: input.diagnosticAnchor,
       sourcesContent: input.sourcesContent,
-      codegenOptions: Object.freeze({ link: input.codegenOptions.link }),
     },
   };
 }
@@ -79,6 +78,7 @@ export function preparedPipelineArtifacts(
   return {
     binary: result.binary,
     ...(result.regExpModule && { regExpModule: result.regExpModule }),
+    ...(result.libraryModule && { libraryModule: result.libraryModule }),
     wat: result.wat,
     dts: result.dts,
     importsHelper: result.importsHelper,
@@ -93,7 +93,6 @@ export function preparedPipelineArtifacts(
     hostImportSummary: result.hostImportSummary,
     capabilityRequirements: result.capabilityRequirements,
     capabilityProviderDiagnostics: result.capabilityProviderDiagnostics,
-    cHeader: result.cHeader,
     wit: result.wit,
     hasMain: result.hasMain,
     hasTopLevelStatements: result.hasTopLevelStatements,

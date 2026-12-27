@@ -126,6 +126,8 @@ import {
   conditionalJoinFamily,
   throwOperandAdmissible,
   classifyPrimitiveProof,
+  JS_BITWISE_BINOPS,
+  jsBitwiseBinop,
   STRING_PROOF_FLAGS,
   type AdditiveLane,
   type AdditiveProof,
@@ -152,6 +154,7 @@ import {
   tryLowerRealmStaticCall,
 } from "./realm/realm-static-call.js";
 import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee } from "./realm/math-method-table.js";
+import { isOwnMathKey } from "./realm/unreached-math.js";
 import { mathParameters, realmAnswersMathCall } from "../shared/contracts/math-methods.js";
 import { callTemplateTag, lowerPreparedTemplate } from "./arrays/prepared-tagged-template.js";
 import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
@@ -239,8 +242,6 @@ import {
   isCanonI32Lowerable,
   isWrapI32Term,
   type IsPromotedI32,
-  JS_BITWISE_BINOPS,
-  jsBitwiseBinop,
   peelExpr,
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
@@ -523,6 +524,7 @@ import {
   lowerBigIntCarryingPrefix,
   lowerBigIntCarryingUpdate,
   numberRepresentation,
+  operatorAnswersNumber,
   refuseBigIntToNumber,
 } from "./dynamic/bigint-operators.js";
 import {
@@ -575,7 +577,7 @@ import {
   type ShortCircuitHost,
   type ShortCircuitOperator,
 } from "./control-flow/logical-select.js";
-import { isChainExpression, lowerOptionalChain, type OptionalChainHost } from "./control-flow/optional-chain.js";
+import * as optionalChain from "./control-flow/optional-chain.js";
 import type { CarrierReference, ReferenceFormHost } from "./lowering/reference-forms.js";
 import * as privateElements from "./classes/private-elements.js";
 import { isRepeatedVarBinding } from "./functions/function-local-var.js";
@@ -6718,7 +6720,7 @@ function lowerDirectCall(
  * boundary callable binding. The lowered `closure.call` emits canonical-root
  * self, args, root self again, field-0 funcref extraction, and call_ref.
  * Boundary callables unpack externref through a root cast on each self use;
- * `collectIrUses`'s double count forces the source SSA value into a local.
+ * the double count in `analysis/value-places.ts` forces the source SSA value into a local.
  */
 function isUnshadowedGlobalExpression(expr: ts.Expression, name: string, cx: LowerCtx): boolean {
   let candidate = expr;
@@ -7855,7 +7857,8 @@ function staticPredicateHost(cx: LowerCtx): IrStaticPredicateHost {
 
 /**
  * (#7883) `Math.<m>(…)` or `Math["<m>"](…)` off the ambient `Math`: its intrinsic, or the realm's on the Prepared lane.
- * `undefined` for another callee, a spread argument (#8532: a call through the value), or a `pow` the realm declines.
+ * `undefined` for another callee, a spread argument (#8532: a call through the value), an inherited method (#8896:
+ * `Math.hasOwnProperty`), or a `pow` the realm declines.
  */
 function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
   const callee = mathCallee(expr.expression);
@@ -7866,7 +7869,7 @@ function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId 
   const host = functionObjectLoweringHost(cx);
   if (host.createsFunctionObjects()) {
     const value = lowerRealmMathCall(expr, host);
-    if (value === undefined && !realmAnswersMathCall(callee.method))
+    if (value === undefined && isOwnMathKey(callee.method) && !realmAnswersMathCall(callee.method))
       demoteToLegacy("method-call-unsupported", unlisted);
     return value;
   }
@@ -8433,8 +8436,8 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     const r = lowerStringMethodCall(methodName, recv, expr.expression.expression, expr.arguments, cx);
     if (r !== null) return r;
     // Method not in slice 13c table — fall through to the recvType.kind !== "class"
-    // check below, which throws the clean "not in slice 4" error and routes this
-    // function back to the legacy compiler path. Do NOT throw here — a premature
+    // check below, which throws the clean "not in slice 4" error and refuses this
+    // function. Do NOT throw here — a premature
     // throw here gets caught at the wrong layer and corrupts the claim state.
   }
 
@@ -12618,11 +12621,9 @@ function mixedPrimitiveConditionalProofIsGone(): boolean {
  *
  * A selector-claimed shape whose proof vanished before lowering is a
  * selector⇄builder desync, not a capability gap — the STRICT_IR_POSTCLAIM_CODES
- * doctrine (src/codegen/index.ts) says such a post-claim failure must be a
- * typed invariant, never a silent demote to legacy. Returning null here (as the
- * first cut did) let a claimed function fall back to the legacy compiler with
- * no diagnostic, hiding exactly the drift this route's other guards exist to
- * catch. A conditional whose claim does NOT hold is an ordinary non-#5092
+ * doctrine says such a post-claim failure must be a
+ * typed invariant. Returning null here (as the first cut did) gave no diagnostic,
+ * hiding exactly the drift this route's other guards exist to catch. A conditional whose claim does NOT hold is an ordinary non-#5092
  * expression and returns null for its caller's normal path.
  */
 function requireMixedPrimitiveConditionalProof(
@@ -13083,6 +13084,7 @@ function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof
   // (#8941) `(a < b) as any`: the value is the expression's own, and the selector judges it by that.
   const uncast = skipOuterExpressions(node);
   if (uncast !== node) return proveAdditiveOperand(uncast, cx);
+  if (operatorAnswersNumber(cx, node)) return "number";
   // #4177 — the checker says `any` for an unannotated param or a call of an unannotated function, where SELECTION may
   // have claimed this one off the fixpoint's lattice facts. The proof has to consume the SAME facts (soundness: there).
   return latticeAdditiveFact(node, cx) ?? "unprovable";
@@ -13094,9 +13096,8 @@ function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof
  * discharged by a proof on the TS *type*, never the Wasm kind: number /
  * boolean / symbol all collapse to f64 / i32 (the Row-7 trap). The pair must
  * satisfy the shared `+` rule ({@link additiveOperandsProvable}, #7066);
- * anything else demotes to the SAFE legacy dynamic `+` (`emitAnyAdd`), or
- * (#7354 L0b) on the Prepared lane takes the carrier's `+` itself. No checker
- * → no proofs, and the kind-based dispatch stands (#2780).
+ * anything else takes the carrier's `+` (#7354 L0b). No checker → no proofs,
+ * and the kind-based dispatch stands (#2780).
  */
 function provenAdditiveOperands(expr: ts.BinaryExpression, cx: LowerCtx): AdditivePlan {
   const lProof = additiveOperandProof(expr.left, cx);
@@ -13107,9 +13108,8 @@ function provenAdditiveOperands(expr: ts.BinaryExpression, cx: LowerCtx): Additi
     throw new IrUnsupportedError(
       "operand-coercion-unsupported",
       "build",
-      `ir/from-ast: '+' operands not provably both-number or string-concatenable (${lProof}/${rProof}) — ` +
-        `the unboxed numeric-add / string-concat fast path is unsound here; demote to the SAFE dynamic '+' ` +
-        `(emitAnyAdd) in ${cx.funcName}`,
+      `ir/from-ast: '+' operands not provably both-number or string-concatenable (${lProof}/${rProof}) ` +
+        `in ${cx.funcName}`,
     );
   }
   return { proofs: [lProof, rProof], carrier: false };
@@ -14132,14 +14132,14 @@ function lowerSkippableBody(cx: LowerCtx, lower: (branch: LowerCtx) => void): Ir
 
 /** (#8587) An optional chain on the Prepared lane, the call of a parenthesized one, or `undefined` for any other expression. */
 function lowerPreparedOptionalChain(expr: ts.Expression, cx: LowerCtx, deletes?: string): IrValueId | undefined {
-  if (!isChainExpression(expr) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return undefined;
-  const host = (branch: LowerCtx): OptionalChainHost => ({
+  if (!optionalChain.isChainExpression(expr) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return undefined;
+  const host = (branch: LowerCtx): optionalChain.OptionalChainHost => ({
     ...functionObjectLoweringHost(branch),
     scope: branch.scope,
     lowerSkippableBody: (lower) => lowerSkippableBody(branch, (inner) => lower(host(inner))),
     superReference: (callee) => superReference(callee, boundReferenceHost(branch)),
   });
-  return lowerOptionalChain(expr, host(cx), deletes);
+  return optionalChain.lowerOptionalChain(expr, host(cx), deletes);
 }
 
 /**
@@ -14244,7 +14244,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const onDynamicLane = functionObjects.onPreparedDynamicLane(cx.resolver);
   if (
     ts.isElementAccessExpression(other) &&
-    !(onDynamicLane && cx.builder.isLastDynamicMemberRead(v)) &&
+    !(onDynamicLane && optionalChain.readsMember(other, v, cx.builder)) &&
     cx.builder.numberContent(v) === undefined &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
