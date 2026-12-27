@@ -2,30 +2,13 @@
 //
 // (#9943) A function that nothing runs has no code in the module, also in a bundle of CommonJS modules.
 import { afterEach, describe, expect, it } from "vitest";
+import { BUNDLER } from "./helpers/bundler-helpers.js";
 import { comparedWithNode } from "./helpers/functions-that-run.js";
 import { BACKENDS, compiled, keepsText, runs } from "./helpers/whole-program.js";
 
 const SLOW = 120_000;
 const both = <T>(programs: Record<string, T>) =>
   BACKENDS.flatMap((backend) => Object.entries(programs).map(([name, code]) => [backend, name, code] as const));
-
-/** Esbuild's wrapper, and the copy that an import of such a module gets. */
-const BUNDLER = `
-var { defineProperty: define, getOwnPropertyDescriptor: describe, getOwnPropertyNames: names } = Object;
-var hasOwn = Object.prototype.hasOwnProperty;
-var commonJS = (cb, mod) => function require() {
-  return mod || (0, cb[names(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
-};
-var copy = (to, from, except, desc) => {
-  if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of names(from))
-      if (!hasOwn.call(to, key) && key !== except)
-        define(to, key, { get: () => from[key], enumerable: !(desc = describe(from, key)) || desc.enumerable });
-  }
-  return to;
-};
-var toESM = (mod) => copy(define(Object.create(Object.getPrototypeOf(mod)), "default", { value: mod, enumerable: true }), mod);
-`;
 
 /** Nothing runs the function that holds "unused", and the program still sees its object. */
 const DROPS: Record<string, string> = {
@@ -120,6 +103,16 @@ const RUNS: Record<string, readonly string[]> = {
     `new Set([1]).union({size:1,has(){return true},keys(){ran();return [][Symbol.iterator]()}})`,
     `[1].values().map(()=>{ran()}).next()`,
     `Iterator.from({next(){ran();return {done:true}}}).next()`,
+    `function* h(){yield 1};var h1=h();h1.next=()=>{ran();return {done:true}};for(const x of h1);`,
+    `function* h(){yield 1};var h1=h();h1.return=()=>{ran();return {}};for(const x of h1)break;`,
+    `function* h(){yield 1};var h1=h();Object.defineProperty(h1,"next",{get(){ran();return ()=>({done:true})}});[...h1]`,
+    `function* h(){yield 1};var h1=h();h1.next=()=>{ran();return {done:true}};var [q1]=h1`,
+    `function* h(){yield 1};var h1=h();h1.next=()=>{ran();return {done:true}};Array.from(h1)`,
+    `function* h(){yield 1};var h1=h();h1.next=()=>{ran();return {done:true}};new Set(h1)`,
+    `function* h(){yield 1};var h1=h();h1.next=()=>{ran();return {done:true}};function* g(){yield* h1};[...g()]`,
+    `async function* h(){yield 1};var h1=h();h1.next=async()=>{ran();return {done:true}};(async()=>{for await(const x of h1);})()`,
+    `var h1=[1].values();h1.next=()=>{ran();return {done:true}};Math.max(...h1)`,
+    `var h1=[1].values();h1.next=()=>{ran();return {done:true}};h1.map((x)=>x).next()`,
   ],
   "callbacks of built-ins": [
     `JSON.stringify({a:1},(k,v)=>{ran();return v})`,

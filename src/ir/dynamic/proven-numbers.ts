@@ -7,6 +7,7 @@
 import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { handedOnOperands } from "../analysis/carrier-expression.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 
@@ -15,6 +16,13 @@ export type InitializedLocal = ts.VariableDeclaration & {
   readonly name: ts.Identifier;
   readonly initializer: ts.Expression;
 };
+
+/** A `let` or `const` with an initializer: unlike a `var`, it holds no `undefined` before that. */
+export const isInitializedLexical = (variable: ts.VariableDeclaration): variable is InitializedLocal =>
+  ts.isIdentifier(variable.name) &&
+  variable.initializer !== undefined &&
+  ts.isVariableDeclarationList(variable.parent) &&
+  isLetOrConstDeclarationList(variable.parent);
 
 export interface NumberSources {
   readonly oracle: TypeOracle;

@@ -735,6 +735,15 @@ export function isNumberCompoundAssignOperator(op: ts.SyntaxKind): boolean {
   return numberCompoundBinaryOperator(op) !== undefined;
 }
 
+/** `v++`, `--v`. */
+export function isUpdate(node: ts.Node): node is ts.PrefixUnaryExpression | ts.PostfixUnaryExpression {
+  return (
+    ts.isPostfixUnaryExpression(node) ||
+    (ts.isPrefixUnaryExpression(node) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken))
+  );
+}
+
 /** The binary operator a member compound applies: `op=`'s own, and `+` / `-` for `++` / `--` (a step of 1). */
 export function compoundStepOperator(token: ts.SyntaxKind): NumberBinaryOperator {
   return (

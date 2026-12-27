@@ -22,7 +22,7 @@ import { boxed } from "./objects/conversions.js";
 import { callWithObjects } from "./objects/expressions.js";
 import { typedOr } from "./objects/fallback.js";
 import { arithmetic, deleteItem } from "./objects/operations.js";
-import { nothingOf } from "./optionals.js";
+import { nothingOf, withoutNothing } from "./optionals.js";
 import { isDict, isDictValue, removeItem } from "./dictionaries.js";
 import { raise } from "./raising.js";
 import type {
@@ -34,13 +34,23 @@ import type {
   Statement,
   StatementOf,
 } from "./syntax.js";
-import { isForeignField, isPattern, objectTargetOf, store, type Target, targetOf, targetType } from "./targets.js";
+import { expectedFor, hasOpenPlaces } from "./places.js";
+import {
+  isForeignField,
+  isPattern,
+  objectTargetOf,
+  isOpenField,
+  store,
+  type Target,
+  targetOf,
+  targetType,
+} from "./targets.js";
 import { INTEGER, isList, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
 import { resultTypes, UNFINISHED } from "./versions.js";
 import { deleteFrom, extend } from "./list-methods.js";
 import { isListValue } from "./lists.js";
-import { changesSet, isSetValue } from "./sets.js";
+import { changesSet, isSet, isSetValue } from "./sets.js";
 
 /** The functions of `any-code.ts` for the operators that change a list in place. */
 const IN_PLACE: Readonly<Partial<Record<ArithmeticOperator, string>>> = { "+": "_add_to", "*": "_multiply_by" };
@@ -173,17 +183,26 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
         body.learn(factsWhere(body, condition, true));
         lowerStatements(body, statements, true);
       },
+      loopElse(body, statement),
     );
   },
   for: (body, statement) => {
     const { target, iterable, body: statements } = statement;
     body.forget(assignedNames([statement]).locals);
     const { suspension } = body;
-    if (!suspension?.isIn(statements)) {
-      forEach(body, iterable, (value) => {
-        body.ownership.within(() => store(body, target, value, true), body.ownership.take([value]));
-        lowerStatements(body, statements, true);
-      });
+    if (!suspension?.isIn([statement])) {
+      forEach(
+        body,
+        iterable,
+        (value) => {
+          body.ownership.within(
+            () => store(body, target, value, !statement.otherwise.length),
+            body.ownership.take([value]),
+          );
+          lowerStatements(body, statements, true);
+        },
+        loopElse(body, statement),
+      );
       return;
     }
     // The iterator has to be there still when the code comes back.
@@ -196,6 +215,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
         suspension.unlessReturning(() => store(body, target, current(body, iterator()), false));
         lowerStatements(body, statements, true);
       },
+      loopElse(body, statement),
     );
   },
   return: (body, at) => {
@@ -237,15 +257,19 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   break: (body, at) => {
     const innermost = body.loops.at(-1) ?? refuse("'break' outside loop", at);
     innermost.breaks.push(body.bound);
-    body.builder.emitBrLabel(innermost.label, "break");
+    body.builder.emitBrLabel(innermost.breakLabel, "break");
     body.bound = undefined;
   },
   continue: (body, at) => {
     const innermost = body.loops.at(-1) ?? refuse("'continue' not properly in loop", at);
-    body.builder.emitBrLabel(innermost.label, "continue");
+    body.builder.emitBrLabel(innermost.continueLabel, "continue");
     body.bound = undefined;
   },
 };
+
+function loopElse(body: PythonBody, { otherwise }: StatementOf<"for" | "while">): (() => void) | undefined {
+  return otherwise.length ? () => lowerStatements(body, otherwise, true) : undefined;
+}
 
 function returnedValue(body: PythonBody, value: Expression, type: ValueType): PythonValue {
   const { versionOf, definition, name } = body.owner!;
@@ -297,7 +321,9 @@ function augment(body: PythonBody, statement: StatementOf<"augmented">): void {
     written.write(askAny(body, inPlace, [old, lowerExpression(body, value)], target));
     return;
   }
-  written.write(operated(body, operator, old, lowerExpression(body, value), target));
+  const inside = withoutNothing(old.type);
+  if (isList(inside) || isSet(inside)) refuse(`'${operator}=' on a ${old.type} is not supported`, target);
+  written.write(operated(body, operator, old, lowerExpression(body, value), target, `${operator}=`));
 }
 
 /** The same by CPython, whose objects can change in place. */
@@ -324,14 +350,20 @@ function assignEach(body: PythonBody, target: ExpressionOf<"tuple" | "list">, va
 /** The value of `value`, which is assigned to `target`. */
 function valueFor(body: PythonBody, target: Expression, value: Expression): PythonValue {
   const known = targetType(body, target);
-  if (target.kind === "name" && (body.canChangeType(target.name) || (body.objects && body.isInferred(target.name))))
-    return lowerExpression(body, value, known);
+  if (target.kind === "name") {
+    const isInferred = body.objects && body.isInferred(target.name);
+    if (!known && body.objects && hasOpenPlaces(body.module))
+      return lowerExpression(body, value, expectedFor(body, value, known));
+    if (body.canChangeType(target.name) || isInferred) return lowerExpression(body, value, known);
+  }
+  if (isOpenField(body, target)) return lowerExpression(body, value, expectedFor(body, value, known));
   if (!known) return lowerExpression(body, value);
   return typedOr(
     body,
     target,
     () => {
-      const container = target.kind === "index" && targetType(body, target.object);
+      const held = target.kind === "index" ? targetType(body, target.object) : undefined;
+      const container = held && withoutNothing(held);
       if (!container || isAny(container)) return lowerAs(body, value, known, "the value", isForeignField(body, target));
       return body.objects && isInferredList(body, target as ExpressionOf<"index">)
         ? lowerExpression(body, value, known)
@@ -431,7 +463,7 @@ function blocksOf(statement: Statement): readonly (readonly Statement[])[] {
       return [statement.then, statement.otherwise];
     case "while":
     case "for":
-      return [statement.body];
+      return [statement.body, statement.otherwise];
     case "try":
       return [statement.body, ...statement.handlers.map(({ body }) => body), statement.otherwise, statement.last];
     default:

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What TypeScript says of a JavaScript text only once a program holds it, of which a parse alone reports nothing. */
+import { typeScriptOnlySyntax } from "./typescript-only-syntax.js";
 import { createProgram } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 
@@ -33,10 +34,7 @@ const isSilentlyRead = (node: ts.Node): boolean =>
 
 /** TypeScript's own syntax, such as a type annotation or an `enum`, which its parser accepts in JavaScript too. */
 export const usesTypeScriptSyntax = (file: ts.SourceFile): boolean =>
-  isSilentlyRead(file) ||
-  programOf(file)
-    .getSyntacticDiagnostics(file)
-    .some(({ code }) => code >= 8000 && code < 9000);
+  isSilentlyRead(file) || typeScriptOnlySyntax(file).some(({ code }) => code >= 8000 && code < 9000);
 
 /** Beside the parse errors no error of the text is known to TypeScript, those included that it leaves to its checker. */
 export const checkerAccepts = (file: ts.SourceFile): boolean =>

@@ -10,9 +10,10 @@ import { anyNode } from "../../../shared/identifier-positions.js";
 import { type BuildPreference, buildLimits } from "../../../shared/contracts/build-preference.js";
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
+import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
 import { GivenUp } from "./given-up.js";
-import { type KnownTypes, knownTypesWhile, MOST_CALLS } from "./known-types.js";
+import { type KnownTypes, knownTypesInTime, knownTypesWhile, MOST_CALLS } from "./known-types.js";
 import { programModules } from "./program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "./sealed-layouts.js";
 
@@ -76,7 +77,9 @@ function lastRun(
   const last = runs.get(entry);
   if (last?.isScript === isScript && last.guardsKeys === guardsKeys && isSameList(last.parts, parts)) return last.found;
   const modules = programModules({ sources, entry, isScript }, checker, exports);
-  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, mostCalls: MOST_CALLS };
+  const hasLibrary = sourceFiles.length > sources.length;
+  const known = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, hasLibrary };
+  const assumptions = { ...known, mostCalls: MOST_CALLS };
   const arePossible = whileLayoutsArePossible();
   let hasLayouts = true;
   const goesOn = (...state: Parameters<typeof arePossible>): boolean => {
@@ -90,18 +93,25 @@ function lastRun(
   return found;
 }
 
+export interface ReportedTypes {
+  /** Undefined where the analysis takes too long, for a compile as well. */
+  readonly types: KnownTypes | undefined;
+  readonly work: AnalysisWork;
+}
+
 /** (#9864) The types for a report, which wants them also where neither a layout nor a shorter program comes of them. */
-export const reportedTypes = (
+export function reportedTypes(
   { sourceFiles, entry, isScript, guardsKeys = false }: WholeProgram,
   checker: ts.TypeChecker,
   exports: ModuleExports,
-): KnownTypes | undefined =>
-  lastRun(
-    { sources: ownSources(sourceFiles), sourceFiles, entry, isScript, guardsKeys },
-    checker,
-    exports,
-    new GivenUp(),
-  )?.types;
+): ReportedTypes | undefined {
+  const modules = programModules({ sources: ownSources(sourceFiles), entry, isScript }, checker, exports);
+  if (!modules) return undefined;
+  const work = new AnalysisWork();
+  const suppliedGlobals = libraryGlobals(sourceFiles);
+  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, work };
+  return { types: knownTypesInTime(entry, checker, assumptions), work };
+}
 
 const isSameList = (one: readonly unknown[], other: readonly unknown[]): boolean =>
   one.length === other.length && one.every((item, index) => item === other[index]);

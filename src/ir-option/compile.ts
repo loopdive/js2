@@ -7,6 +7,7 @@
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
+import { misplacedDecorators, olderDecoratorErrors } from "../checker/older-decorators.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
@@ -37,14 +38,22 @@ import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
+import { packageOfFile } from "../resolve/module-specifiers.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
-import { areMetInNode, type CommandLibraries, programNeeds } from "./program-needs.js";
-import { forwardedOptions, OLDER_COMPILER, type Lack, refusedOptions, unsupported } from "./options.js";
+import { exportTypes } from "./export-types.js";
+import { type CommandLibraries, isMetInNode, programNeeds } from "./program-needs.js";
+import {
+  forwardedOptions,
+  OLDER_COMPILER,
+  type Lack,
+  refusedOptions,
+  unsupported,
+  unsupportedInPackage,
+} from "./options.js";
 import { requestedOptimization } from "../optimize.js";
 import { optimizedLibrary } from "./compiled-library-store.js";
 import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
-import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
 import { openWholeFileFunction } from "./whole-file-function.js";
@@ -101,10 +110,22 @@ function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions):
   if (options.besideLinear && target !== "standalone" && target !== "wasi")
     reasons.push(`'besideLinear' with target "${target}"`);
   if (options.besideNative && target !== "wasi") reasons.push(`'besideNative' with target "${target}"`);
+  if (options.optimizer) reasons.push(...optimizerLacks(options, target));
   if (options.webgpu && !isWasiCommand(options) && !isPythonFile(entry)) {
     reasons.push("'webgpu' for anything but a WASI command or a Python program");
   }
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
+}
+
+/** Whoever asks for LLVM gets it for the whole program or is told why not, never a program without it. */
+function optimizerLacks(options: CompileOptions, target: string): string[] {
+  const { optimizer, sourceMap } = options;
+  return [
+    ...(optimizer === "llvm" ? [] : [`the optimizer '${optimizer}', only 'llvm'`]),
+    ...(target === "linear" ? [] : [`'optimizer' with target "${target}", only with target "linear"`]),
+    ...(requestedOptimization(options) ? [] : ["'optimizer' in a build without optimizers"]),
+    ...(sourceMap ? ["'optimizer' with a source map"] : []),
+  ];
 }
 
 /**
@@ -180,33 +201,16 @@ function sourceErrors(
 /** A WASI host shares numbers only with a command, as the direct path's commands do. */
 const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
 
-/**
- * Errors that say nothing about the type of a value: an unknown name or module, a value used where it may be missing,
- * a case that cannot match, a type used as a value.
- */
-const NO_WRONG_TYPE = new Set([2304, 2307, 2531, 2532, 2533, 2571, 2580, 2678, 2693, 18046, 18047, 18048, 18049]);
-const isNoWrongType = ({ code }: ts.Diagnostic): boolean => NO_WRONG_TYPE.has(code) || (code >= 7000 && code < 8000);
-
-/** (#9870) Whether TypeScript finds a value of another type than a source declares: then a declared result is a guess. */
-const wrongTypes = ({ diagnostics }: MultiTypedAST): boolean =>
-  diagnostics.some(
-    (found) =>
-      found.category === ts.DiagnosticCategory.Error &&
-      found.file !== undefined &&
-      isTypeScriptSource(found.file) &&
-      !isNoWrongType(found),
-  );
-
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
 function programExports(ast: MultiTypedAST, options: CompileOptions): BridgedExport[] {
-  const { entryFile, checker, sourceFiles } = ast;
-  const targets = callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName)).map((target, index) => ({
-    ...target,
-    localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
-  }));
-  if (!hasBridge(options)) return targets.filter(takesOnlyNumbers);
-  const mayAnswerOther = wrongTypes(ast) ? () => true : otherResults(checker, sourceFiles);
-  return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
+  const { entryFile, checker } = ast;
+  const isJavaScript = !isTypeScriptName(entryFile.fileName);
+  const targets = callableExports(entryFile, checker, isJavaScript, undefined, exportTypes(ast)).map(
+    (target, index) => ({ ...target, localName: `${VALUE_BRIDGE_PREFIX}e${index}` }),
+  );
+  if (hasBridge(options)) return targets;
+  // Nothing carries another value to JavaScript there, nor says that a number is missing.
+  return targets.filter(takesOnlyNumbers).map((target) => ({ ...target, mayAnswerOther: false, mayBeAbsent: false }));
 }
 
 const declarationOf = (symbol: ts.Symbol, { entryFile }: MultiTypedAST): ts.Node =>
@@ -457,9 +461,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     undefined,
     {
       allowJs: true,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
+      skipSemanticDiagnostics: options.skipSemanticDiagnostics || (options.checkTypes ? "of-javascript" : true),
       platform: options.platform,
       emulateNode: options.emulateNode,
+      experimentalDecorators: options.experimentalDecorators,
     },
     program.resolutions,
   );
@@ -469,9 +474,15 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   };
   const refusal = sourceErrors(ast, program, options, libraries);
   if (refusal) return failResult(refusal.map(undefine));
-  const stores = planFixedWidthTypes(ast.checker, ast.sourceFiles.filter(isTypeScriptSource));
-  if (stores.refusals.length > 0)
-    return failResult(stores.refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));
+  const typed = ast.sourceFiles.filter(isTypeScriptSource);
+  const stores = planFixedWidthTypes(ast.checker, typed);
+  const olderDecorators = options.experimentalDecorators === true;
+  const refusals = [
+    ...stores.refusals,
+    ...(olderDecorators ? misplacedDecorators(typed) : olderDecoratorErrors(ast.checker, typed)),
+  ];
+  if (refusals.length > 0)
+    return failResult(refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));
 
   const targets = programExports(ast, options);
   const callsMain = isCommand && startsWithMain(ast);
@@ -486,11 +497,20 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
   const joined = { page: page?.globals, library: provides };
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
+  const packageOf = ({ at }: Lack): string | undefined => at && packageOfFile(at.getSourceFile().fileName);
+  const own = lacks.filter((lack) => packageOf(lack) === undefined);
   // It reads a global of Node and has no answer for the case that there is none. A page would lose what it has.
-  if (!isCommand && !page && options.platform === undefined && areMetInNode(lacks))
+  if (!isCommand && !page && options.platform === undefined && lacks.some(isMetInNode) && own.every(isMetInNode))
     return compileOnIrPath(given, { ...options, platform: "node" });
-  if (lacks.length > 0) return failResult(lackRows(lacks));
-  const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, program.resolutions);
+  if (own.length > 0) return failResult(lackRows(own));
+  const packageWarnings = lacks.map((lack) => ({
+    at: lack.at!,
+    message: unsupportedInPackage(lack.what, packageOf(lack)!),
+  }));
+  const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, {
+    resolutions: program.resolutions,
+    olderDecorators,
+  });
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
   if (webgpu) joinWebgpu(javaScript, webgpu);
@@ -568,7 +588,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         .map(locate)
         .filter((row) => !judgesLostTypes(row)),
       ...unsupportedWarnings(result, program.entry),
-      ...[...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
+      ...[...packageWarnings, ...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
         ...entryRow(program.entry, message, "warning"),
         ...placeOf(at),
       })),

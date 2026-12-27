@@ -7,11 +7,11 @@
  * elements, and the rest are negative, fractional, -0, NaN or infinite), -1. Every other object or key is ordinary,
  * -2.
  *
- * The realm has no Number::toString, so the test is a scan of the key against the shapes Number::toString writes
+ * The test is a scan of the key against the shapes Number::toString writes
  * (§6.1.6.1.20): an optional `-`, then `Infinity`, `NaN`, or the decimal digits without a redundant zero, in the
  * exponent form exactly where the magnitude needs it (at least 1e21 or below 1e-6). With at most 15 significant
- * digits a key of that shape is the shortest round trip of its value, so the scan is exact; a longer one may not be,
- * and is the named abort.
+ * digits a key of that shape is the shortest round trip of its value, and with more than 17 it is none. Between them
+ * the key is compared with ToString(ToNumber(key)), or in a program without Number::toString it is the named abort.
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -36,15 +36,20 @@ export interface TypedArrayKeyOperands extends RealmBufferOperands {
     readonly nativeStrDataTypeIdx: number;
     readonly flatten: FuncHandle;
   };
-  /** The named abort of a numeric key of more significant digits than the scan decides. */
-  readonly undecidedKey: FuncHandle;
+  /** What decides a numeric key of more significant digits than the scan does. */
+  readonly longKey: LongKeyTest;
 }
+
+/** ToNumber, ToString and the equality of strings; or, without a ToString in the program, the named abort. */
+export type LongKeyTest =
+  | { readonly toNumber: FuncHandle; readonly toString: FuncHandle; readonly equals: FuncHandle }
+  | { readonly abort: FuncHandle };
 
 /** The answers: an element past the TypedArray's, and an ordinary key. */
 const PAST = -1;
 const ORDINARY = -2;
 /** Number::toString's exponent form starts at 1e21 and below 1e-6; past 1e300 the value may round to Infinity. */
-const [DECIMAL_DIGITS, LEADING_ZEROS, EXPONENT_LIMIT, EXACT_DIGITS] = [21, 5, 300, 15];
+const [DECIMAL_DIGITS, LEADING_ZEROS, EXPONENT_LIMIT, EXACT_DIGITS, MOST_DIGITS] = [21, 5, 300, 15, 17];
 const [MINUS, DOT, ZERO, NINE, E, PLUS] = ["-", ".", "0", "9", "e", "+"].map((c) => c.charCodeAt(0)) as number[];
 
 /** The scan's locals, after the parameters `(object, key)`. */
@@ -150,10 +155,27 @@ const digitRun = (d: TypedArrayKeyOperands, digits?: number, zeros?: number): Ne
     ...peek(d),
   ]);
 
-const undecided = (d: TypedArrayKeyOperands): NeutralInstr[] => [
-  { op: "call", funcIdx: d.undecidedKey },
-  { op: "unreachable" },
+const keyString = (d: TypedArrayKeyOperands): NeutralInstr[] => [
+  get(1),
+  { op: "value.to_object" },
+  { op: "object.as", type: d.strings.anyStrTypeIdx },
 ];
+
+/** The answer for a numeric key that the scan does not decide. */
+const longKeyAnswer = (d: TypedArrayKeyOperands): NeutralInstr[] => {
+  const { longKey } = d;
+  if ("abort" in longKey) return [{ op: "call", funcIdx: longKey.abort }, { op: "unreachable" }];
+  return [
+    ...ordinaryUnless([
+      get(1),
+      { op: "call", funcIdx: longKey.toNumber },
+      { op: "call", funcIdx: longKey.toString },
+      ...keyString(d),
+      { op: "call", funcIdx: longKey.equals },
+    ]),
+    ...answer(PAST),
+  ];
+};
 
 /** A realm TypedArray and a String key that is no array index, flattened into the scan's locals; else the answer. */
 const flattenedKey = (d: TypedArrayKeyOperands): NeutralInstr[] => [
@@ -164,9 +186,7 @@ const flattenedKey = (d: TypedArrayKeyOperands): NeutralInstr[] => [
   { op: "i64.ge_s" },
   ifEmpty([get(1), { op: "call", funcIdx: d.arrayIndex }, { op: "f64.convert_i64_s" }, { op: "return" }]),
   ...ordinaryUnless([get(1), { op: "value.to_object" }, { op: "object.is", type: d.strings.anyStrTypeIdx }]),
-  get(1),
-  { op: "value.to_object" },
-  { op: "object.as", type: d.strings.anyStrTypeIdx },
+  ...keyString(d),
   { op: "call", funcIdx: d.strings.flatten },
   set(L.flat),
   get(L.flat),
@@ -251,7 +271,7 @@ const exponentForm = (d: TypedArrayKeyOperands): NeutralInstr[] => [
     get(L.exponent),
     i32(EXPONENT_LIMIT),
     { op: "i32.gt_u" },
-    ifEmpty(undecided(d)),
+    ifEmpty(longKeyAnswer(d)),
     ...advance,
     ...peek(d),
   ]),
@@ -293,10 +313,11 @@ export function buildTypedArrayKeyDefinition(d: TypedArrayKeyOperands): { locals
       ...is(E),
       { op: "if", blockType: { kind: "empty" }, then: exponentForm(d), else: decimalForm },
       ...ordinaryUnless([get(L.at), get(L.length), { op: "i32.eq" }]),
+      ...ordinaryUnless([get(L.significant), i32(MOST_DIGITS), { op: "i32.le_u" }]),
       get(L.significant),
       i32(EXACT_DIGITS),
       { op: "i32.gt_u" },
-      ifEmpty(undecided(d)),
+      ifEmpty(longKeyAnswer(d)),
       ...answer(PAST),
     ],
   };

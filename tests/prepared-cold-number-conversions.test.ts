@@ -13,6 +13,7 @@ import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -89,7 +90,7 @@ it("shares the cold conversion of a saved field without replaying Get or caching
     expect(WebAssembly.Module.imports(plain)).toEqual([]);
     (new WebAssembly.Instance(plain).exports.__module_init as () => void)();
 
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     const { exports } = new WebAssembly.Instance(instrument(captured));
     (exports.__module_init as () => void)();

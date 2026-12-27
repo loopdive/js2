@@ -144,6 +144,10 @@ export function yieldsEitherOperand(e: ts.Expression): e is ts.BinaryExpression 
   return ts.isBinaryExpression(e) && EITHER_OPERAND.has(e.operatorToken.kind);
 }
 
+/** Of these operators, whether the value is the left operand where that is `undefined`: `||` and `??` yield the right. */
+export const yieldsUndefinedLeft = ({ operatorToken: { kind } }: ts.BinaryExpression): boolean =>
+  kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken;
+
 const EITHER_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.BarBarToken,
   ts.SyntaxKind.AmpersandAmpersandToken,

@@ -161,8 +161,7 @@ describe("stdlib: String.fromCharCode", () => {
 });
 
 describe("stdlib: String.at", () => {
-  // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("positive index", async () => {
+  it("positive index", async () => {
     const e = await compileAndRun(`
       export function test(): string {
         const s: string = "hello";
@@ -172,8 +171,7 @@ describe("stdlib: String.at", () => {
     expect(e.test()).toBe("e");
   });
 
-  // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("negative index", async () => {
+  it("negative index", async () => {
     const e = await compileAndRun(`
       export function test(): string {
         const s: string = "hello";
@@ -185,8 +183,7 @@ describe("stdlib: String.at", () => {
 });
 
 describe("stdlib: Array.at", () => {
-  // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("positive index", async () => {
+  it("positive index", async () => {
     const e = await compileAndRun(`
       export function test(): number {
         const arr: number[] = [10, 20, 30];
@@ -196,8 +193,7 @@ describe("stdlib: Array.at", () => {
     expect(e.test()).toBe(20);
   });
 
-  // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("negative index", async () => {
+  it("negative index", async () => {
     const e = await compileAndRun(`
       export function test(): number {
         const arr: number[] = [10, 20, 30];
@@ -207,8 +203,7 @@ describe("stdlib: Array.at", () => {
     expect(e.test()).toBe(30);
   });
 
-  // gap #8076: pre-existing failure on main 2ef14b46 (Node 22 and 24), not caused by the target flip
-  it.fails("negative index -2", async () => {
+  it("negative index -2", async () => {
     const e = await compileAndRun(`
       export function test(): number {
         const arr: number[] = [10, 20, 30];

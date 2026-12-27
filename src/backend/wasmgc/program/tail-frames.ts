@@ -11,6 +11,7 @@
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
+import { rememberedByCode } from "../../../wasm/model/code-answers.js";
 import { replaceTailCalls, type TailCall as TailCallOf } from "../../../wasm/model/tail-calls.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { sameValTypes } from "../../../wasm/physical/function-types.js";
@@ -104,9 +105,9 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
   return tailForms.size > 0 ? cleanEntries(complete, slots!) : complete;
 }
 
-function returnsProperly(body: NeutralInstr[]): boolean {
-  return rowsOf(body, RETURNS).some((row) => {
+const returnsProperly = rememberedByCode((body: NeutralInstr[]): boolean =>
+  rowsOf(body, RETURNS).some((row) => {
     const { op } = siteAt(row);
-    return op.op === "return" && op.properTail;
-  });
-}
+    return op.op === "return" && op.properTail === true;
+  }),
+);

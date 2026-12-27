@@ -29,7 +29,7 @@ import {
 } from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
 import { lowerRealmIntrinsicRead } from "./realm/realm-intrinsics.js";
-import { counterPlansOf, i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
+import { i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
 import { emitScannerLookahead, readScannerLookahead } from "./strings/scanner-lookahead-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
 import {
@@ -252,7 +252,7 @@ import {
   peelExpr,
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
-import { readsAtInteger, type CheckedBounds } from "./analysis/loop-counter.js";
+import { readsAtInteger } from "./analysis/loop-counter.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { loweringTrace } from "./lowering/lowering-trace.js";
 import {
@@ -514,7 +514,6 @@ import {
 } from "./numeric/i32-pure-bitwise.js";
 // #4177 — fixpoint-fact consumption for the `+` operand proof.
 import { collectLatticeParamFacts, latticeAdditiveFact } from "./numeric/lattice-param-facts.js";
-import { lowerCheckedCounterLoop, type CounterPlan } from "./control-flow/checked-counter-loop.js";
 import { tryEmitUnrolledReduction } from "./control-flow/reduction-unroll.js";
 import { collectPotentialStringEncodingWrites } from "./strings/string-encoding-writes.js";
 import {
@@ -1273,7 +1272,6 @@ export function lowerFunctionAstToIr(
     dynamicStringLocals,
     i32PureNames,
     i32Slots,
-    planCounters: isAsync || isGenerator ? undefined : counterPlansOf(fn, options, mutatedLets, dynamicStringLocals),
     ownedStringAppendSymbols,
     emptyArrayInference: inferEmptyArrayElementTypes(fn, oracle, plannedExactInt32Proof(i32Slots)),
     // (#2972) statically-known literal string lengths — proven-in-bounds
@@ -10367,7 +10365,7 @@ function installCanonicalCharReadProof(stmt: ts.ForStatement, cx: LowerCtx): Cha
   if (!plan) return null;
   const oracle = cx.oracle;
   if (!oracle) return null;
-  const shape = detectCanonicalCharReadLoopShape(stmt, (x) => oracle.typeFactOf(x).kind === "string", cx.checkedBounds);
+  const shape = detectCanonicalCharReadLoopShape(stmt, (x) => oracle.typeFactOf(x).kind === "string");
   if (!shape) return null;
 
   if (!plan.hoist) {
@@ -10587,8 +10585,6 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   if (disposal.opensResources(stmt, cx))
     return void disposal.disposing(stmt, cx, (inner) => lowerForStatement(stmt, inner, bodyOverride));
   if (!bodyOverride && lowerPreparedCountedStringAppend(stmt, cx)) return;
-  const copies = lowerCheckedCounterLoop(stmt, cx, lowerExpr, (loop, c) => lowerForStatement(loop, c, bodyOverride));
-  if (copies) return void joinScopeStringEncodingFacts(cx.scope, copies);
   // #2952 slice 3 — adopt a labeled statement's pre-allocated id when set
   // (consumed here; cleared so init/body contexts don't leak it inward).
   const loopLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();

@@ -3,7 +3,7 @@
 import { Blob, contentOf, File } from "./blob.js";
 import { utf8Bytes } from "../encoding/utf8.js";
 import { utf8Text } from "./utf8-text.js";
-import { concatenate, argumentCount, defineClass, text } from "./values.js";
+import { concatenate, argumentCount, globalClass, text } from "./values.js";
 
 type FormValue = string | File;
 
@@ -94,7 +94,7 @@ class FormData {
   }
 }
 
-defineClass(FormData, true);
+Object.defineProperty(globalThis, "FormData", globalClass(FormData, true));
 
 const quoted = (name: string): string => name.replace(/\n/g, "%0A").replace(/\r/g, "%0D").replace(/"/g, "%22");
 

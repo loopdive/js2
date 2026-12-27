@@ -4,8 +4,10 @@
 // and an imported name means a declaration in another of them.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
-import { isImportCall } from "../../modules/dynamic-imports.js";
+import { isImportCall, namedModules } from "../../modules/dynamic-imports.js";
+import { type ImportCall, importPhase } from "../../../shared/import-calls.js";
 import { type ImportBinding, isResolvedBinding, type ModuleExports } from "../../modules/module-export-resolution.js";
+import { aliasedSymbol } from "../../../shared/aliased-symbol.js";
 import { moduleRequests, namesValue } from "../../../shared/module-requests.js";
 
 export interface ProgramModules {
@@ -23,6 +25,8 @@ export interface ProgramModules {
   readonly sloppy?: ReadonlySet<ts.SourceFile>;
   /** Whether that is so of a variable of the module. */
   handsOutVariable(source: ts.SourceFile): boolean;
+  /** (#10036) Whether the `import()` names a module that the program does not hold, so that its promise is rejected. */
+  loadsNothing(call: ImportCall): boolean;
 }
 
 /** Whether statements of the file import others. */
@@ -32,12 +36,16 @@ const importsFiles = ({ statements }: ts.SourceFile): boolean =>
   );
 
 /** `source` counts as the whole program. One that imports others may be in a cycle with them. */
-export const onlyModule = (source: ts.SourceFile): ProgramModules => ({
+export const onlyModule = (
+  source: ts.SourceFile,
+  loadsNothing: ProgramModules["loadsNothing"] = () => false,
+): ProgramModules => ({
   sources: new Set([source]),
   isEntryLast: !importsFiles(source),
   bindingOf: () => undefined,
   isHandedOut: () => false,
   handsOutVariable: () => false,
+  loadsNothing,
 });
 
 export interface ProgramOrder {
@@ -54,9 +62,13 @@ function moduleLinks(checker: ts.TypeChecker, exports: ModuleExports) {
     const resolution = exports.importBinding(binding);
     return resolution !== undefined && isResolvedBinding(resolution) ? resolution : undefined;
   };
+  /** (#9910) An `enum` is no reason to give up: what its members hold counts as unknown, unless the caller proves it. */
+  const isEnum = (symbol: ts.Symbol | undefined): boolean =>
+    symbol !== undefined && ((aliasedSymbol(checker, symbol)?.flags ?? 0) & api.SymbolFlags.Enum) !== 0;
   const handOutOne = (module: ts.SourceFile, exported: string): boolean => {
     const declaration = exports.resolve(module, exported);
-    if (!isResolvedBinding(declaration)) return false;
+    if (!isResolvedBinding(declaration))
+      return isEnum(checker.tryGetMemberInModuleExports(exported, checker.getSymbolAtLocation(module)!));
     const name = api.getNameOfDeclaration(declaration);
     // The one with the body of a function that has overloads is among those of the symbol.
     const others = name && checker.getSymbolAtLocation(name)?.declarations;
@@ -75,7 +87,7 @@ function moduleLinks(checker: ts.TypeChecker, exports: ModuleExports) {
     handsOutVariable: (source: ts.SourceFile) =>
       [...handedOut].some((each) => each.getSourceFile() === source && isVariable(each)),
   };
-  return { links, handOut };
+  return { links, handOut, isEnum };
 }
 
 /**
@@ -105,6 +117,7 @@ export function auditedModules(
     isUnordered: true,
     sloppy,
     ...links,
+    loadsNothing: () => false,
   };
 }
 
@@ -114,19 +127,34 @@ export function programModules(
   checker: ts.TypeChecker,
   exports: ModuleExports,
 ): ProgramModules | undefined {
-  if (sources.some(holdsImportCall)) return undefined;
-  if (sources.length === 1 && !importsFiles(entry)) return onlyModule(entry);
+  const loadsNothing = (call: ImportCall): boolean => {
+    const [specifier] = call.arguments;
+    return (
+      importPhase(call) === "evaluation" &&
+      specifier !== undefined &&
+      api.isStringLiteralLike(specifier) &&
+      // A library that comes with the compiler is none of the `sources`.
+      exports.moduleOf(specifier) === undefined &&
+      namedModules(checker, call.getSourceFile(), [call], sources, exports.moduleOf).size === 0
+    );
+  };
+  const loadsModule = (node: ts.Node): boolean =>
+    (isImportCall(node) && !loadsNothing(node)) || api.forEachChild(node, loadsModule) === true;
+  if (sources.some(loadsModule)) return undefined;
+  if (sources.length === 1 && !importsFiles(entry)) return onlyModule(entry, loadsNothing);
   const isInOrder = (source: ts.SourceFile): boolean =>
     api.isExternalModule(source) && !exports.mayRunBeforeItsImports(source);
   if (isScript || !sources.every(isInOrder)) return undefined;
 
   const own = new Set(sources);
   const requestsModule = moduleRequests(checker);
-  const { links, handOut } = moduleLinks(checker, exports);
+  const { links, handOut, isEnum } = moduleLinks(checker, exports);
   /** The modules whose namespace object code can get. */
   const spread = new Set<ts.SourceFile>();
-  const isKnown = (binding: ImportBinding): boolean =>
-    links.bindingOf(binding) !== undefined || !namesValue(checker, checker.getSymbolAtLocation(binding.name!));
+  const isKnown = (binding: ImportBinding): boolean => {
+    const symbol = checker.getSymbolAtLocation(binding.name!);
+    return links.bindingOf(binding) !== undefined || isEnum(symbol) || !namesValue(checker, symbol);
+  };
   /** Marks what the statement gets from another module without naming it; false where something it gets is not known. */
   const followRequest = (statement: ts.Statement): boolean => {
     if (api.isImportEqualsDeclaration(statement)) return false;
@@ -149,11 +177,9 @@ export function programModules(
     // (#9902) A program can get the namespace of its own entry.
     isEntryLast: !spread.has(entry),
     ...links,
+    loadsNothing,
   };
 }
 
 const isVariable = (declaration: ts.Declaration): boolean =>
   api.isVariableDeclaration(declaration) || api.isBindingElement(declaration);
-
-const holdsImportCall = (node: ts.Node): boolean =>
-  isImportCall(node) || api.forEachChild(node, holdsImportCall) === true;

@@ -18,21 +18,37 @@ const ANSWERS = `(tags) => tags.map((tag) => {
 
 /** Tags and their answers, which are those of node 25 but for the collations and numbering systems of a keyword. */
 const CASES: readonly (readonly [tag: string, answer: string])[] = [
-  ["en", "gregory emoji,eor h12 latn ltr 7:6,7"],
-  ["en-GB", "gregory emoji,eor h23 latn ltr 1:6,7"],
-  ["fr-CA", "gregory emoji,eor h23 latn ltr 7:6,7"],
+  ["en", "gregory eor h12 latn ltr 7:6,7"],
+  ["en-GB", "gregory eor h23 latn ltr 1:6,7"],
+  ["fr-CA", "gregory eor h23 latn ltr 7:6,7"],
   ["he", "gregory,hebrew,islamic,islamic-civil,islamic-tbla emoji,eor h23 latn rtl 7:5,6"],
-  ["uz-Arab", "persian,gregory,islamic,islamic-civil,islamic-tbla emoji,eor h23 latn rtl 6:4,5"],
+  ["uz-Arab", "persian,gregory,islamic,islamic-civil,islamic-tbla emoji,eor h23 arabext rtl 6:4,5"],
   // The region of the keyword `rg` counts before that of the tag, and that of `sd` behind it.
-  ["fa-JP-u-rg-afzzzz-sd-inka", "persian,gregory,islamic,islamic-civil,islamic-tbla emoji,eor h23 latn rtl 6:4,5"],
-  ["fa-JP-u-sd-inka", "gregory,japanese emoji,eor h23 latn rtl 7:6,7"],
-  ["fa-u-sd-inka", "gregory,indian emoji,eor h12 latn rtl 7:7"],
+  ["fa-JP-u-rg-afzzzz-sd-inka", "persian,gregory,islamic,islamic-civil,islamic-tbla emoji,eor h23 arabext rtl 6:4,5"],
+  ["fa-JP-u-sd-inka", "gregory,japanese emoji,eor h23 arabext rtl 7:6,7"],
+  ["fa-u-sd-inka", "gregory,indian emoji,eor h12 arabext rtl 7:7"],
+  // (#10096) The collations are those of the library's Collator, the numbering systems those of CLDR for the longest part
+  // of the tag that it knows.
+  ["zh-TW", "gregory,roc,chinese eor,stroke h12 latn,hanidec ltr 7:6,7"],
+  ["ar-SA", "gregory,islamic-umalqura,islamic,islamic-rgsa compat,eor h12 arab rtl 7:5,6"],
+  ["ar-AE", "gregory,islamic-umalqura,islamic,islamic-civil,islamic-tbla compat,eor h12 latn,arab rtl 1:6,7"],
+  // A region that implies another script than the language alone.
+  ["pa-PK", "gregory,islamic,islamic-civil,islamic-tbla emoji,eor h12 arabext rtl 7:6,7"],
+  ["uz-AF", "persian,gregory,islamic,islamic-civil,islamic-tbla emoji,eor h23 arabext rtl 6:4,5"],
+  ["sd-IN", "gregory,indian emoji,eor h12 latn ltr 7:7"],
+  ["ar-Arab-BH", "gregory,islamic-umalqura,islamic,islamic-civil,islamic-tbla compat,eor h12 arab rtl 6:5,6"],
   // A keyword gives the answer itself.
   ["th-u-ca-gregory-co-phonebk-fw-tue-hc-h11-nu-thai", "gregory phonebk h11 thai ltr 2:6,7"],
 ];
 
 const answersOf = (program: string, tags: readonly string[]): string[] =>
   runInNewContext(`${program}\n(${ANSWERS})`)(tags);
+/** Whether node's own data covers the tag's language in its script: it lists no numbering systems of others. */
+const nodeKnows = (tag: string): boolean => {
+  const asked = new Intl.Locale(tag).maximize();
+  const served = new Intl.Locale(new Intl.DateTimeFormat(tag).resolvedOptions().locale).maximize();
+  return tag.startsWith("und-") || (asked.language === served.language && asked.script === served.script);
+};
 const LIBRARY = linkedIntlLibrary(["Locale"]);
 const isCldr48 = process.versions.cldr?.startsWith("48.") ?? false;
 
@@ -53,7 +69,7 @@ describe("Intl.Locale", () => {
   });
 
   it.runIf(isCldr48)(
-    "has the calendars, hours, weeks and directions of node for every locale and region of CLDR",
+    "has the calendars, hours, weeks and directions of node for every locale and region it knows",
     () => {
       const { availableLocales, regions } = JSON.parse(
         readFileSync(new URL("../assets/intl/generated/locale-data.json", import.meta.url), "utf8"),
@@ -61,12 +77,16 @@ describe("Intl.Locale", () => {
       const all = [
         ...availableLocales,
         ...Object.keys(regions.firstDay).flatMap((region) => [`en-${region}`, `und-${region}`]),
-      ];
-      // The library has the collator and the numbers of English alone (#9333).
-      const comparable = (answer: string) => answer.split(" ").filter((_, index) => index !== 2 && index !== 4);
+      ].filter(nodeKnows);
+      // The library has a part of the collations, and node names the usual numbering system alone.
+      const comparable = (answer: string) =>
+        answer
+          .split(" ")
+          .map((part, index) => (index === 4 ? part.split(",")[0] : part))
+          .filter((_, index) => index !== 2);
       const node = answersOf("", all);
       const own = answersOf(LIBRARY, all);
-      expect(all.length).toBeGreaterThan(1000);
+      expect(all.length).toBeGreaterThan(900);
       // Node takes the twelve hours of the United States for the whole world, CLDR 24.
       expect(all.filter((_, index) => comparable(own[index]!).join() !== comparable(node[index]!).join())).toEqual([
         "und-001",

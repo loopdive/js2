@@ -310,12 +310,12 @@ class Emitter {
       case "bol":
         // operand a = multiline flag: when 1, `^` also matches right after a
         // line terminator, not only at position 0.
-        this.emit(ReOp.BOL, this.multiline ? 1 : 0);
+        this.emit(ReOp.BOL, this.multiline && !node.ofInput ? 1 : 0);
         return;
       case "eol":
         // operand a = multiline flag: when 1, `$` also matches right before a
         // line terminator, not only at the end of input.
-        this.emit(ReOp.EOL, this.multiline ? 1 : 0);
+        this.emit(ReOp.EOL, this.multiline && !node.ofInput ? 1 : 0);
         return;
       case "wordBoundary":
         // operand a = negated (`\B`). #1912.

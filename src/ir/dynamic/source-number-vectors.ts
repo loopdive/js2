@@ -33,7 +33,7 @@ import {
 import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
-import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
+import { isEqualityOperator, isNumberCompoundAssignOperator, isUpdate } from "../analysis/operand-admissibility.js";
 import {
   type EmptyArrayElementInference,
   inferArrayElementTypes,
@@ -54,7 +54,7 @@ import { inPlaceCall } from "../functions/in-place-callback.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { missingNumbers } from "./missing-numbers.js";
 import { normalCompletion } from "./normal-completion.js";
-import { isUpdate, type NumberConsumption, numberConsumers } from "./number-consumers.js";
+import { type NumberConsumption, numberConsumers } from "./number-consumers.js";
 import { vectorElements } from "./number-vector-elements.js";
 import type { VectorGroup } from "./vector-uses.js";
 import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
@@ -78,7 +78,10 @@ export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsAr
   readonly isDynamic: (expression: ts.Expression) => boolean | undefined;
   /** (#8886) The arrays that are memory of numbers. */
   readonly buffers: SourceNumberBuffers;
-  /** (#8993) Both operands are numbers that are NaN only where an element is missing, and may be: then they are equal. */
+  /**
+   * (#8993) Both operands are numbers that may stand for missing elements: then they are equal if both are NaN. They
+   * are numbers only because {@link areComparable} said that neither is NaN for another reason.
+   */
   readonly equatesMissing: (operation: ts.BinaryExpression) => boolean;
   /**
    * `node` reads a number out of such an array: an element, its `length`, what a method answers, (#8537) a parameter
@@ -196,7 +199,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     otherWrites,
     calls,
     findsElement: (read) => (groupOf(read.expression) === undefined ? buffers.hasElement(read) : findsElement(read)),
-    mayHoldNonFinite: (array) => buffers.mayHoldNonFinite(array),
+    mayReadNonFinite: ({ expression }) => buffers.mayHoldNonFinite(expression),
   });
   const { parametersOf, sharedWith } = sharedVectors(places, groupOf, (group) => owners.get(group)!);
   const elements = vectorElements({
@@ -407,7 +410,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     buffers,
     equatesMissing: (operation) =>
       isEqualityOperator(operation.operatorToken.kind) &&
-      [operation.left, operation.right].every((side) => isNumber(side) && mayBeMissing(side) && !mayBeNaN(side)) &&
+      [operation.left, operation.right].every((side) => isNumber(side) && mayBeMissing(side)) &&
       !buffers.tellsMissingApart(operation),
     readsNumber,
     mayReadNumber: reads(

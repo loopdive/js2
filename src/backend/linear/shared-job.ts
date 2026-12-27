@@ -6,7 +6,7 @@
 
 import { HELPERS_PRESENT, HELPERS_WANTED, LOOP_NUMBER } from "../../shared/contracts/loop-helpers-abi.js";
 import type { AtomicOp, Instr, ValType } from "../../wasm/model/instructions.js";
-import { call, get, I32, i32, I64, i64, loop, op, set, tee, when } from "./emit.js";
+import { call, get, I32, i32, I64, i64, LEAVE, loop, op, set, tee, when } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import { type FieldLayout, load, store } from "./record-layout.js";
 
@@ -191,10 +191,10 @@ export function runWithHelpers(sink: ModuleSink, share: PassesFunction, id: numb
       call(takePasses(sink)),
       tee(taken),
       op("i64.eqz"),
-      { op: "br_if", depth: 1 },
+      LEAVE,
       ...runTaken(taken, (some) => [...some, ...others, call(share.index), op("drop")]),
     ]),
-    loop([...atomic("i32.atomic.load", DONE), ...growth, op("i32.eq"), { op: "br_if", depth: 1 }]),
+    loop([...atomic("i32.atomic.load", DONE), ...growth, op("i32.eq"), LEAVE]),
     i32(1),
   ];
 }
@@ -232,7 +232,7 @@ export function helpOnce(take: number, passes: readonly PassesFunction[]): Instr
       ...isOneTooMany,
       when([...leaves, when([i32(0), op("return")])]),
       ...[get(looks), i32(1), op("i32.add"), tee(looks), i32(LOOKS), op("i32.eq")],
-      { op: "br_if", depth: 1 },
+      LEAVE,
     ]),
     ...add(ASLEEP, [i32(1)]),
     ...[...atomic("memory.atomic.wait32", LOOP_NUMBER, [get(number)], [i64(-1n)]), op("drop")],

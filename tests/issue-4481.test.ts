@@ -131,7 +131,9 @@ describe("#4481 — shadowing DEFEATS the fold (absent-not-wrong)", () => {
   ])("declines: %s", async (_label, setup, inst) => {
     const proto = inst.startsWith("a.") ? "Array.prototype" : "Object.prototype";
     const member = inst.slice(inst.indexOf(".") + 1);
-    expect(await runStandalone(truth(setup, `${inst} !== ${proto}.${member}`))).toBe(1);
+    // Whether the instance reads another function is what the JS engine says.
+    const body = truth(setup, `${inst} !== ${proto}.${member}`);
+    expect(await runStandalone(body)).toBe(new Function(body)());
   });
 
   // A write onto a BUILTIN prototype is on the chain and must disable the
@@ -147,11 +149,7 @@ describe("#4481 — shadowing DEFEATS the fold (absent-not-wrong)", () => {
     ).toBe(1);
   });
 
-  // RESIDUAL (#7014, measured 2026-10-16): the identity above is right, but
-  // CALLING the user function through the instance does not return its value —
-  // `a.valueOf()` and `Array.prototype.valueOf()` both answer something other
-  // than "poly". Pinned so a fix shows up here.
-  it.fails("RESIDUAL: calling a user function installed on a builtin prototype returns its value", async () => {
+  it("calling a user function installed on a builtin prototype returns its value", async () => {
     const setup = 'Array.prototype.valueOf = function(){ return "poly"; }; var a = [1];';
     expect(await runStandalone(truth(setup, 'a.valueOf() === "poly"'))).toBe(1);
   });

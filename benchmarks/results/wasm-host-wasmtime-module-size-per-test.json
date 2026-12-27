@@ -2,7 +2,14 @@
   {
     "name": "AOT compiled",
     "path": "fib",
-    "value": 112,
+    "value": 91,
+    "label": "0.1 kB",
+    "jsUs": 98
+  },
+  {
+    "name": "Linear memory",
+    "path": "fib",
+    "value": 91,
     "label": "0.1 kB",
     "jsUs": 98
   },
@@ -16,15 +23,22 @@
   {
     "name": "Engine",
     "path": "fib",
-    "value": 14792116,
+    "value": 14792100,
     "label": "14.8 MB",
     "jsUs": 98
   },
   {
     "name": "AOT compiled",
     "path": "fib-recursive",
-    "value": 120,
-    "label": "0.1 kB",
+    "value": 724,
+    "label": "0.7 kB",
+    "jsUs": 86
+  },
+  {
+    "name": "Linear memory",
+    "path": "fib-recursive",
+    "value": 801,
+    "label": "0.8 kB",
     "jsUs": 86
   },
   {
@@ -37,15 +51,22 @@
   {
     "name": "Engine",
     "path": "fib-recursive",
-    "value": 14794798,
+    "value": 14794831,
     "label": "14.8 MB",
     "jsUs": 86
   },
   {
     "name": "AOT compiled",
     "path": "array-sum",
-    "value": 438,
+    "value": 413,
     "label": "0.4 kB",
+    "jsUs": 143
+  },
+  {
+    "name": "Linear memory",
+    "path": "array-sum",
+    "value": 468,
+    "label": "0.5 kB",
     "jsUs": 143
   },
   {
@@ -58,15 +79,22 @@
   {
     "name": "Engine",
     "path": "array-sum",
-    "value": 14794016,
+    "value": 14793946,
     "label": "14.8 MB",
     "jsUs": 143
   },
   {
     "name": "AOT compiled",
     "path": "string-hash",
-    "value": 561,
-    "label": "0.6 kB",
+    "value": 2439,
+    "label": "2.4 kB",
+    "jsUs": 238
+  },
+  {
+    "name": "Linear memory",
+    "path": "string-hash",
+    "value": 13621,
+    "label": "13.6 kB",
     "jsUs": 238
   },
   {
@@ -79,7 +107,7 @@
   {
     "name": "Engine",
     "path": "string-hash",
-    "value": 14797547,
+    "value": 14797568,
     "label": "14.8 MB",
     "jsUs": 238
   }

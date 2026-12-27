@@ -106,7 +106,6 @@ const REPLACED: Record<string, string> = {
 
 /** Scripts that change a built-in object which only `eval` or a value names. */
 const UNSEEN: ReadonlySet<string> = new Set([
-  "evalMutator",
   "computedMutator",
   "protoConstructorStatic",
   "literalConstructorStatic",

@@ -18,23 +18,24 @@
  * Each arm keeps a block around it, for the branches that end the arm.
  */
 import { oneBlockDeeper } from "../model/branch-targets.js";
-import type { BlockType, Instr } from "../model/instructions.js";
+import type { BlockType } from "../model/instructions.js";
+import type { Conditional, LoweredInstr } from "../model/neutral-instructions.js";
 
 const REFERENCE: BlockType = { kind: "val", type: { kind: "eqref" } };
-const PRESENT: Instr[] = [{ op: "i32.const", value: 0 }, { op: "ref.i31" }];
-const ABSENT: Instr[] = [{ op: "ref.null.eq" }];
+const PRESENT: LoweredInstr[] = [{ op: "i32.const", value: 0 }, { op: "ref.i31" }];
+const ABSENT: LoweredInstr[] = [{ op: "ref.null.eq" }];
 
 /** What a block holds instead of `condition` and an `if` that gives the block's result. */
 export function rareArmApart(
-  condition: readonly Instr[],
-  { blockType, then, else: otherwise = [], rare }: Extract<Instr, { op: "if" }>,
-): Instr[] {
+  condition: readonly LoweredInstr[],
+  { blockType, then, else: otherwise = [], rare }: Conditional<LoweredInstr>,
+): LoweredInstr[] {
   const isElse = rare === "else";
   const [frequent, seldom] = isElse ? [then, otherwise] : [otherwise, then];
   const [whenTrue, whenFalse] = isElse ? [PRESENT, ABSENT] : [ABSENT, PRESENT];
-  const reference: Instr = { op: "if", blockType: REFERENCE, then: whenTrue, else: whenFalse };
-  const leave: Instr = { op: "br_on_non_null", depth: 0 };
-  const block = (body: Instr[], type = blockType): Instr => ({ op: "block", blockType: type, body });
+  const reference: LoweredInstr = { op: "if", blockType: REFERENCE, then: whenTrue, else: whenFalse };
+  const leave: LoweredInstr = { op: "br_on_non_null", depth: 0 };
+  const block = (body: LoweredInstr[], type = blockType): LoweredInstr => ({ op: "block", blockType: type, body });
   const rarely = [block(oneBlockDeeper(seldom, 1)), { op: "br", depth: 1 } as const];
   const body = [...oneBlockDeeper(condition), reference, leave, ...rarely];
   return [block(body, REFERENCE), { op: "drop" }, ...(frequent.length === 0 ? [] : [block(frequent)])];

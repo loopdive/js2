@@ -65,19 +65,30 @@ const spellsObject = (value: ts.Expression): boolean =>
   ts.isNewExpression(value) ||
   memberName(value) === "prototype";
 
-/**
- * A function, (#9722) the host's function that emulates `undefined`, or a call or `new` of
- * `Function`, `Function.prototype`, or the prototype of another value.
- */
-function spellsFunction(value: ts.Expression): boolean {
-  if (memberName(value) === UNDEFINED_EMULATION) return true;
-  if (ts.isFunctionExpression(value) || ts.isArrowFunction(value) || ts.isClassExpression(value)) return true;
+/** What spells the value: a function, or `Object.getPrototypeOf` of another value, which may be one. */
+type Origin = "function" | "copy";
+
+/** (#9722) The host's function that emulates `undefined` is a function too, as is what `Function` makes. */
+function originOf(value: ts.Expression): Origin | undefined {
+  if (memberName(value) === UNDEFINED_EMULATION) return "function";
+  if (ts.isFunctionExpression(value) || ts.isArrowFunction(value) || ts.isClassExpression(value)) return "function";
   const isFunction = (object: ts.Expression) => ts.isIdentifier(object) && object.text === "Function";
   if (ts.isCallExpression(value) || ts.isNewExpression(value)) {
     const callee = skipOuterExpressions(value.expression);
-    return isFunction(callee) || memberName(callee) === "getPrototypeOf";
+    if (isFunction(callee)) return "function";
+    return memberName(callee) === "getPrototypeOf" ? "copy" : undefined;
   }
-  return memberName(value) === "prototype" && isFunction((value as ts.PropertyAccessExpression).expression);
+  const isPrototype =
+    memberName(value) === "prototype" && isFunction((value as ts.PropertyAccessExpression).expression);
+  return isPrototype ? "function" : undefined;
+}
+
+/** The same of the value that a declaration gives its name. */
+function declaredOrigin(node: ts.Node): Origin | undefined {
+  if (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) return "function";
+  return ts.isVariableDeclaration(node) && node.initializer
+    ? originOf(skipOuterExpressions(node.initializer))
+    : undefined;
 }
 
 /** Whether `node` reads `Object.create` as a value, to call it by a name of the program. */
@@ -94,7 +105,7 @@ const isFunctionConstructor = ({ family }: RealmConstructor): boolean => family 
  * for `Object.create`, takes what a `Reflect.construct` of the program gives it as the newTarget's `prototype`.
  */
 export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
-  const functionNames = new Set<string>();
+  const declared = { function: new Set<string>(), copy: new Set<string>() };
   const objectNames = new Set<string>();
   // The names are the whole program's: a parameter's may be any value.
   const parameterNames = new Set<string>();
@@ -106,13 +117,12 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
   const isNamed = (value: ts.Expression, names: ReadonlySet<string>) => ts.isIdentifier(value) && names.has(value.text);
   // A function links another without the proxy carrier, so a change counts only of what is known to be no function.
   const changesObject = (target: ts.Expression) =>
-    spellsObject(target) || (isNamed(target, objectNames) && !isNamed(target, functionNames));
-  const givesFunction = ({ target, value }: GivenPrototype): boolean =>
-    target
-      ? changesObject(target) &&
-        (spellsFunction(value) || isNamed(value, functionNames)) &&
-        ![target, value].some((operand) => isNamed(operand, parameterNames))
-      : spellsFunction(value) || isNamed(value, functionNames);
+    spellsObject(target) ||
+    (isNamed(target, objectNames) && !isNamed(target, declared.function) && !isNamed(target, declared.copy));
+  const gives = (origin: Origin, { target, value }: GivenPrototype): boolean =>
+    (originOf(value) === origin || isNamed(value, declared[origin])) &&
+    (!target || (changesObject(target) && ![target, value].some((operand) => isNamed(operand, parameterNames))));
+  const mayGive = (origin: Origin): boolean => given.some((each) => gives(origin, each));
   return {
     /** `objectStatic` is the static of `Object` that `node` calls, `builtin` the realm constructor it reads as a value. */
     note(node: ts.Node, objectStatic: string | undefined, builtin: RealmConstructor | undefined): void {
@@ -130,13 +140,9 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
       const value = objectStatic === "create" ? (node as ts.CallExpression).arguments[0] : (ofInstances ?? ofLiteral);
       const change = value ? { value } : changedPrototype(node);
       if (change) given.push({ ...change, value: skipOuterExpressions(change.value) });
-      const isFunction =
-        ts.isFunctionDeclaration(node) ||
-        ts.isClassDeclaration(node) ||
-        (ts.isVariableDeclaration(node) &&
-          !!node.initializer &&
-          spellsFunction(skipOuterExpressions(node.initializer)));
-      if (isFunction && node.name && ts.isIdentifier(node.name)) functionNames.add(node.name.text);
+      const origin = declaredOrigin(node);
+      const name = origin && ts.getNameOfDeclaration(node as ts.Declaration);
+      if (name && ts.isIdentifier(name)) declared[origin].add(name.text);
       if (ts.isParameter(node) && ts.isIdentifier(node.name)) parameterNames.add(node.name.text);
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer)
         if (spellsObject(skipOuterExpressions(node.initializer))) objectNames.add(node.name.text);
@@ -145,11 +151,12 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
     /**
      * Bundlers call both statics by names of their own: `__create(__getProtoOf(module))`. (#9567) What
      * `Reflect.construct(F, [], Function)` makes has `Function.prototype`, which is a function, as its prototype.
+     * (#9999) `mayInherit` says for a copy whether an object may have such a prototype at all.
      */
-    mayLinkFunction: (): boolean =>
-      (createIsValue && readsPrototypes) ||
+    mayLinkFunction: (mayInherit: () => boolean = () => true): boolean =>
+      mayGive("function") ||
       ((functionIsValue || libraryCreates) && reflectsNewTarget) ||
-      given.some(givesFunction),
+      ((mayGive("copy") || (createIsValue && readsPrototypes)) && mayInherit()),
     /**
      * (#9722) Whether the prototype of an object that a literal or a class makes may be a function or a proxy: only where
      * the source gives a literal one, or a class can have a parent whose `prototype` it replaced.

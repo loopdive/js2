@@ -168,8 +168,8 @@ export function staticFixtureSpecifiers(source) {
   return [...new Set(specifiers)];
 }
 
-/** An `import(` up to its specifier, (#9323) in any phase. */
-const IMPORT_CALL = String.raw`\bimport(?:\s*\.\s*(?:defer|source))?\s*\(\s*`;
+/** An `import(` up to its specifier, (#9323) in any phase, or (#10175) a ShadowRealm's `importValue(`. */
+const IMPORT_CALL = String.raw`(?:\bimport(?:\s*\.\s*(?:defer|source))?|\.\s*importValue)\s*\(\s*`;
 
 /**
  * Return literal dynamic-import fixture specifiers. They are recorded

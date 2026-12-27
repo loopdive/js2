@@ -79,6 +79,7 @@ export class Flow {
       case "for":
         this.assign(statement.target, this.rules.elementOf(this.typeOf(statement.iterable)));
         this.statements(statement.body);
+        this.statements(statement.otherwise);
         return;
       case "return":
         if (this.owner && !this.owner.definition.isGenerator) this.returned(this.owner, statement.value);
