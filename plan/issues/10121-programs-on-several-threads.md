@@ -1,9 +1,10 @@
 ---
 id: 10121
 title: "Programs on several threads: Worker and shared memory"
-status: in-progress
+status: done
 created: 2026-12-27
 updated: 2026-12-27
+completed: 2026-12-27
 priority: high
 feasibility: hard
 task_type: feature
@@ -28,4 +29,9 @@ and a SharedArrayBuffer is shared by name only (#8365): its bytes are an array o
 
 A module with WasmGC types and a separate shared memory runs in Node 25.9 on three threads: `memory.atomic.wait32` puts
 them to sleep and a notify with count 1 wakes exactly one of them. The same module form works for linear memory, where
-the shared memory is a second one. Native has not been tried.
+the shared memory is a second one. Native starts a process for each thread.
+
+## Result (2026-12-27)
+
+All three children landed in one pull request. Tests: `tests/issue-10122-shared-programs.test.ts`,
+`tests/issue-10123-worker.test.ts`, `tests/issue-10124-agents-on-worker.test.ts`.

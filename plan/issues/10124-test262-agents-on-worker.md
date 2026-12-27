@@ -1,9 +1,10 @@
 ---
 id: 10124
 title: "test262's agents on js2's own Worker"
-status: in-progress
+status: done
 created: 2026-12-27
 updated: 2026-12-27
+completed: 2026-12-27
 priority: high
 feasibility: hard
 task_type: feature
