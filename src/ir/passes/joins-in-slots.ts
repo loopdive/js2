@@ -6,7 +6,7 @@ import { endsInLabeledExit, forEachBodyInstruction, isPlainCarrier, suspendsFunc
 import type { IrFunction, IrInstrIf, IrSlotDef, IrValueId } from "../core/nodes.js";
 import { choiceInSlot, writeSlot } from "../core/statements.js";
 import { appendTo, changeFunction, changeInstruction, rewriteInstructions } from "../packed/edits.js";
-import { onPacked } from "../packed/reading.js";
+import { onPacked, readingOf } from "../packed/reading.js";
 
 /**
  * V8 compiles a function with thousands of locals and branches in time and memory that grow with their product. A
@@ -24,9 +24,10 @@ export function joinsInSlots(fn: IrFunction): IrFunction {
   const candidates = handingOn(fn);
   if (candidates.size === 0) return fn;
   const { fn: tried, slotOf } = inSlots(fn, candidates);
-  const boxes = numberBoxes(tried);
-  const joins = numberJoins(tried, boxes);
-  const split = numberSlots(tried, (value) => boxes.has(value) || joins.has(value));
+  const packed = readingOf(tried);
+  const boxes = numberBoxes(packed);
+  const joins = numberJoins(packed, boxes);
+  const split = numberSlots(packed, (value) => boxes.has(value) || joins.has(value));
   const chosen = new Set([...candidates].filter((value) => split.has(slotOf.get(value)!)));
   if (chosen.size === candidates.size) return tried;
   return chosen.size === 0 ? fn : inSlots(fn, chosen).fn;
@@ -37,7 +38,8 @@ function handingOn(fn: IrFunction): Set<IrValueId> {
   const types = irValueTypes(fn);
   const read = new Set<IrValueId>();
   /** The values that `split-numbers.ts` may keep in parts. */
-  const apart = new Set(numberJoins(fn, numberBoxes(fn)).keys());
+  const packed = readingOf(fn);
+  const apart = new Set<number>(numberJoins(packed, numberBoxes(packed)).keys());
   const joins: IrInstrIf[] = [];
   forEachBodyInstruction(fn, (instr) => {
     if (isNumberReader(instr)) read.add(instr.args[0]!);
