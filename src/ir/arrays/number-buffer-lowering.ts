@@ -262,20 +262,18 @@ function elementOf(access: ts.ElementAccessExpression, found: NumberBufferAccess
   const { builder } = host;
   const memoryFor = reachMemory(access.expression, found.memory, host);
   const key = host.lowerKey(access);
-  return (stored?: IrValueId) => {
-    const name = () => (isDynamic(key.key, builder) ? key.key : boxed(builder, toF64(key.key, builder)));
+  const dynamic = (value: IrValueId) => (isDynamic(value, builder) ? value : boxed(builder, toF64(value, builder)));
+  const element = (stored?: IrValueId) => {
     const elements = memoryFor((array) => {
-      if (stored === undefined) builder.emitDynMemberGet(array, name());
-      else
-        builder.emitDynMemberSet(
-          array,
-          name(),
-          isDynamic(stored, builder) ? stored : boxed(builder, toF64(stored, builder)),
-          false,
-        );
+      if (stored === undefined) builder.emitDynMemberGet(array, dynamic(key.key));
+      else builder.emitDynMemberSet(array, dynamic(key.key), dynamic(stored), false);
     });
     return elementAt(elements, key, found, builder);
   };
+  if (found.memory.struct) return element;
+  // No null and no undefined: the tests of the key stand before the value that a store evaluates.
+  const known = element();
+  return () => known;
 }
 
 function elementAt(
@@ -306,7 +304,9 @@ function elementAt(
     load,
     readMissing,
     readValue: (): IrValueId => {
-      if (found.property) return whenInRange(() => boxed(builder, load()), readValue, irDynamic());
+      // An integer costs less as the dynamic value than as a number that may be missing.
+      if (found.property || holdsIntegers(memory))
+        return whenInRange(() => boxed(builder, load()), readValue, irDynamic());
       const number = () => builder.emitQuietNumber(load());
       return fromContent(
         builder,
