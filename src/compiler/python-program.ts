@@ -9,7 +9,7 @@ import type { FindModule, SourceFile } from "../frontend/python/staged/program.j
 import type { Accelerator } from "../frontend/python/staged/support.js";
 import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";
-import { joinFunctions, withCode } from "../runtime/platform/compiled-functions.js";
+import { joinFunctions, withCode } from "../link/compiled-functions.js";
 import { connectHosts, openModule } from "../runtime/platform/host-functions.js";
 export { outcomeOf, type PythonOutcome, type PythonRun, runPython } from "../runtime/python-run.js";
 import { compileSourceProgram, type SourceBackend } from "./source-program.js";

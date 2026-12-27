@@ -2,16 +2,16 @@
 /**
  * Compiles PyTorch's own kernels in C++ (`scripts/pytorch-kernels/`) for the CPU, for programs with `torch`.
  *
- *   pnpm run build:pytorch-kernels <PyTorch's source> [clang's version]
+ *   pnpm run build:pytorch-kernels <PyTorch's source> <XNNPACK's source> [clang's version]
  *
- * It needs clang with WASI's C and C++ libraries. On Ubuntu 26.04: `apt-get source --download-only pytorch`, the
- * `.orig.tar.xz` of that, and the packages clang-20 lld-20 wasi-libc libc++-20-dev-wasm32 libc++abi-20-dev-wasm32
+ * It needs clang with WASI's C and C++ libraries. On Ubuntu 26.04: `apt-get source --download-only pytorch xnnpack`,
+ * the `.orig.tar.xz` of both, and the packages clang-20 lld-20 wasi-libc libc++-20-dev-wasm32 libc++abi-20-dev-wasm32
  * libclang-rt-20-dev-wasm32. PyTorch makes some of its headers with Python 3, `pyyaml` and `typing_extensions`.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { format, resolveConfig } from "prettier";
@@ -42,8 +42,9 @@ const OUTPUT = fileURLToPath(
   new URL("../src/frontend/python/staged/torch/generated/pytorch-kernels.ts", import.meta.url),
 );
 
-const [source, version = "20"] = process.argv.slice(2);
-if (!source) throw new Error("usage: build-pytorch-kernels.mts <PyTorch's source> [clang's version]");
+const [source, xnnpack, version = "20"] = process.argv.slice(2);
+if (!source || !xnnpack)
+  throw new Error("usage: build-pytorch-kernels.mts <PyTorch's source> <XNNPACK's source> [clang's version]");
 const run = (command: string, args: readonly string[], env = {}): string =>
   execFileSync(command, args, {
     encoding: "utf8",
@@ -58,6 +59,8 @@ function makeHeaders(directory: string): void {
   run("python3", [...generator, "--install_dir", join(directory, "ATen")], { PYTHONPATH: source });
   const config = readFileSync(at("aten/src/ATen/Config.h.in"), "utf8");
   writeFileSync(join(directory, "ATen/Config.h"), config.replace(/@\w+@/g, "0"));
+  // XNNPACK's headers only name its type.
+  writeFileSync(join(directory, "pthreadpool.h"), "typedef struct pthreadpool* pthreadpool_t;\n");
   const macros = "torch/headeronly/macros";
   mkdirSync(join(directory, macros), { recursive: true });
   const cmake = readFileSync(at(macros, "cmake_macros.h.in"), "utf8");
@@ -67,19 +70,23 @@ function makeHeaders(directory: string): void {
 /** All sources and what they use of the libraries, in one relocatable object. */
 function compile(directory: string): ParsedObject {
   const target = "--target=wasm32-wasi";
-  const clang = `clang++-${version}`;
-  const flags = [
-    ...["-std=c++20", "-O2", "-msimd128", "-fignore-exceptions", "-ffunction-sections", "-fdata-sections", "-w"],
-    ...["CPU_CAPABILITY=DEFAULT", "CPU_CAPABILITY_DEFAULT", "AT_PER_OPERATOR_HEADERS"].map((name) => `-D${name}`),
-    ...["SIGNAL", "MMAN", "PROCESS_CLOCKS"].map((name) => `-D_WASI_EMULATED_${name}`),
-    ...[directory, join(source!, "aten/src"), source!].map((path) => `-I${path}`),
-    ...["-include", join(SOURCES, "for-wasm.h")],
-  ];
+  const clang = `clang-${version}`;
+  const forAll = [target, "-O2", "-msimd128", "-ffunction-sections", "-fdata-sections", "-w"];
+  const included = (...paths: readonly string[]) => [directory, ...paths].map((path) => `-I${path}`);
+  const flags: Readonly<Record<string, readonly string[]>> = {
+    ".c": ["-DNDEBUG", ...included(join(xnnpack!, "src"), join(xnnpack!, "include"))],
+    ".cpp": [
+      ...["-std=c++20", "-fignore-exceptions", "-include", join(SOURCES, "for-wasm.h")],
+      ...["CPU_CAPABILITY=DEFAULT", "CPU_CAPABILITY_DEFAULT", "AT_PER_OPERATOR_HEADERS"].map((name) => `-D${name}`),
+      ...["SIGNAL", "MMAN", "PROCESS_CLOCKS"].map((name) => `-D_WASI_EMULATED_${name}`),
+      ...included(join(source!, "aten/src"), source!),
+    ],
+  };
   const objects = readdirSync(SOURCES)
-    .filter((name) => name.endsWith(".cpp"))
+    .filter((name) => extname(name) in flags)
     .map((name) => {
       const object = join(directory, `${name}.o`);
-      run(clang, [target, ...flags, "-c", join(SOURCES, name), "-o", object]);
+      run(clang, [...forAll, ...flags[extname(name)]!, "-c", join(SOURCES, name), "-o", object]);
       return object;
     });
   const whole = join(directory, "kernels.o");
@@ -175,8 +182,8 @@ try {
   for (const name of FUNCTIONS) reached.function(name);
   const release = readFileSync(join(source, "version.txt"), "utf8").trim().replace(/a0$/, "");
   const text = `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// Compiled from unchanged files of PyTorch ${release} (BSD licence), with functions of WASI's C library (MIT licence) and of
-// LLVM's compiler-rt (Apache-2.0 WITH LLVM-exception), see THIRD_PARTY_NOTICES.md.
+// Compiled from unchanged files of PyTorch ${release} and XNNPACK (BSD licences), with functions of WASI's C library (MIT licence),
+// see THIRD_PARTY_NOTICES.md.
 // Written by scripts/build-pytorch-kernels.mts. Do not edit.
 import type { CompiledFunctions } from "../../../../../shared/contracts/compiled-functions.js";
 

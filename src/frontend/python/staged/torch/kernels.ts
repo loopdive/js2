@@ -63,22 +63,30 @@ void kernel_lower_triangle(float *at, int rows, int columns) {
     for (int column = row + 1; column < columns; column++) at[row * columns + column] = 0;
 }
 
-/* PyTorch's own kernels, which clang has compiled (generated/pytorch-kernels.ts). */
-void __pytorch_multiply(float *to, const float *a, const float *b, int rows, int inner, int columns, int by_rows);
+/*
+ * PyTorch's own kernels, which clang has compiled (generated/pytorch-kernels.ts). With by_rows, the rows of b are the
+ * columns of the usual matrix product.
+ */
+void __pytorch_multiply(float *to, const float *a, const float *b, int rows, int inner, int columns, int by_rows, float *block);
 void __pytorch_softmax(float *to, const float *x, int rows, int n);
 void __pytorch_gelu(float *to, const float *x, int count);
 void __pytorch_gelu_tanh(float *to, const float *x, int count);
 void __pytorch_layer_norm(float *to, const float *x, const float *scale, const float *offset, int rows, int n, float epsilon);
 
+static void multiply(float *to, const float *a, const float *b, int rows, int inner, int columns, int by_rows) {
+  char *start = kernel_mark();
+  __pytorch_multiply(to, a, b, rows, inner, columns, by_rows, kernel_allocate(8 * (inner + 1)));
+  kernel_reset(start);
+}
 void kernel_matmul(float *to, const float *a, const float *b, int rows, int inner, int columns) {
-  __pytorch_multiply(to, a, b, rows, inner, columns, 0);
+  multiply(to, a, b, rows, inner, columns, 0);
 }
 void kernel_matmul_batch(float *to, const float *a, const float *b, int count, int rows, int inner, int columns) {
   for (int i = 0; i < count; i++)
     kernel_matmul(to + i * rows * columns, a + i * rows * inner, b + i * inner * columns, rows, inner, columns);
 }
 void kernel_linear(float *to, const float *x, const float *weight, const float *bias, int rows, int inner, int columns) {
-  __pytorch_multiply(to, x, weight, rows, inner, columns, 1);
+  multiply(to, x, weight, rows, inner, columns, 1);
   if (bias)
     for (int row = 0; row < rows; row++)
       for (int column = 0; column < columns; column++) to[row * columns + column] += bias[column];
@@ -131,15 +139,14 @@ void kernel_attention(float *to, const float *queries, const float *keys, const 
                       int columns, int size, int width, int causal) {
   float scale = 1 / sqrtf(size);
   char *start = kernel_mark();
-  float *weights = kernel_allocate(columns);
+  float *weights = kernel_allocate(rows * columns);
   for (int head = 0; head < batch; head++) {
-    for (int row = 0; row < rows; row++) {
-      int seen = causal && row + 1 < columns ? row + 1 : columns;
-      __pytorch_multiply(weights, queries + row * size, keys, 1, size, seen, 1);
-      for (int i = 0; i < seen; i++) weights[i] *= scale;
-      kernel_softmax(weights, weights, 1, seen);
-      kernel_matmul(to + row * width, weights, values, 1, seen, width);
-    }
+    multiply(weights, queries, keys, rows, size, columns, 1);
+    for (int row = 0; row < rows; row++)
+      for (int i = 0; i < columns; i++)
+        weights[row * columns + i] = causal && i > row ? -INFINITY : weights[row * columns + i] * scale;
+    kernel_softmax(weights, weights, rows, columns);
+    kernel_matmul(to, weights, values, rows, columns, width);
     to += rows * width;
     queries += rows * size;
     keys += columns * size;

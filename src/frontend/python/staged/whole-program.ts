@@ -2,7 +2,7 @@
 /** An evaluated Python program with the kernels it calls, as one typed IR program. */
 import { PYTORCH } from "../../../shared/contracts/compiled-functions.js";
 import type { HostStub } from "../../../shared/contracts/host-stub.js";
-import { type PlacedFunctions, placeFunctions, segmentsOf } from "../../../runtime/platform/compiled-functions.js";
+import { type PlacedFunctions, placeFunctions, segmentsOf } from "../../../link/compiled-functions.js";
 import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import { createIrSourceId } from "../../../shared/contracts/identity-values.js";
 import type { DataSegment } from "../../addressed-module.js";

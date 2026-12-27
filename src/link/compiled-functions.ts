@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Puts functions that were compiled beforehand into a program: those that it calls, with what they call and their data. */
-import { WasmEncoder } from "../../emit/encoder.js";
-import { defineFunction, ensureGlobal, position, signatureAt } from "./host-functions.js";
-import type { CompiledFunctions, CompiledNumber } from "../../shared/contracts/compiled-functions.js";
-import type { HostStub } from "../../shared/contracts/host-stub.js";
-import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
-import { ByteReader } from "../../link/byte-reader.js";
+import { WasmEncoder } from "../emit/encoder.js";
+import { defineFunction, ensureGlobal, position, signatureAt } from "../runtime/platform/host-functions.js";
+import type { CompiledFunctions, CompiledNumber } from "../shared/contracts/compiled-functions.js";
+import type { HostStub } from "../shared/contracts/host-stub.js";
+import type { PhysicalModuleStorage } from "../wasm/physical/module-reservations.js";
+import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
+import { ByteReader } from "./byte-reader.js";
 
 export interface PlacedFunctions {
   readonly from: CompiledFunctions;
