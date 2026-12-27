@@ -10,7 +10,11 @@ import type { IteratorType } from "./iterators.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
 import { isOwnCode, TYPING } from "./library.js";
-import { assignedNames } from "./names.js";
+import { assignedNames, returnsValue } from "./names.js";
+import { MODULE } from "./objects/knowledge.js";
+import { isObjectType } from "./objects/names.js";
+import type { ObjectRuntime } from "./objects/runtime.js";
+import { holdsObjects } from "./type-parts.js";
 import { type ArgumentType, type Constant, type GenericFunction, argumentKey, isConstant } from "./generic.js";
 import type {
   Annotation,
@@ -30,7 +34,7 @@ import type { SetName, SetType, SetTypes } from "./sets.js";
 import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireExceptionClass, requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
-import { isScalar, keyOf, listOf, type ResultType, type ValueType } from "./types.js";
+import { isScalar, keyOf, listOf, OBJECT, type ResultType, type ValueType } from "./types.js";
 
 /** What a function is before it has a place in the program. */
 export interface FunctionSignature {
@@ -97,6 +101,8 @@ export interface ModuleStorage {
   constructorRef(type: InstanceType): IrFuncRef;
   variableRef(module: PythonModule, name: string, type: ValueType): IrGlobalRef;
   classId(): IrClassId;
+  /** What the program needs of CPython; undefined where it has to do without. */
+  readonly objects: ObjectRuntime | undefined;
   /** Translate the body of `callee` now, if that has not begun yet. */
   lower(callee: PythonFunction): void;
 }
@@ -116,6 +122,8 @@ export class PythonModule {
   readonly defersAnnotations: boolean;
   /** The variables that its own code assigns, now or later. */
   readonly assigned: ReadonlySet<string>;
+  /** The variables whose type the program declares. */
+  readonly declared = new Set<string>();
   private readonly definitions = new Map<string, Definition>();
   private readonly functions = new Map<string, PythonFunction>();
   private readonly classes = new Map<string, InstanceType>();
@@ -159,6 +167,21 @@ export class PythonModule {
   private changed: ReadonlySet<string> | undefined;
   /** Whether `Any` is the type of `typing` here. */
   knowsAny: boolean;
+
+  /** The library's own code gets a function for each combination of types, and none of them has objects. */
+  get objects(): ObjectRuntime | undefined {
+    return this.origin === "library" ? undefined : this.storage.objects;
+  }
+
+  /** Whether the variable has to hold objects, as far as that is known. */
+  holdsObject(name: string): boolean {
+    return this.objects?.knowledge.variablesOf(MODULE).has(name) ?? false;
+  }
+
+  /** Make the variable one that holds objects, for the next translation. */
+  holdObject(name: string): boolean {
+    return this.objects!.knowledge.addVariable(MODULE, name);
+  }
 
   get isPrelude(): boolean {
     return this.origin === "prelude";
@@ -300,7 +323,8 @@ export class PythonModule {
   private define(definition: Definition, name = definition.name): void {
     if (this.isOwnFunction(name)) refuse(`'${name}' is defined twice`, definition);
     this.definitions.set(name, definition);
-    if (definition.kind === "function") requireTypedFunction(definition);
+    if (definition.kind === "function")
+      requireTypedFunction(definition, this.objects !== undefined && !definition.isGenerator);
     else requireTypedClass(definition);
     if (definition.kind === "class")
       for (const method of definition.methods) this.define(method, methodName(name, method.name));
@@ -324,7 +348,9 @@ export class PythonModule {
     const key = element ? `${name}[${keyOf(element)}]` : name;
     let found = this.functions.get(key);
     if (!found) {
-      const parameters = definition.parameters.map((each) => this.typeOf(typeOfParameter(each), element));
+      const parameters = definition.parameters.map((each) =>
+        each.annotation || !this.objects ? this.typeOf(typeOfParameter(each), element) : OBJECT,
+      );
       const returns = this.declaredResult(name, definition, element);
       const [first] = parameters;
       const receiver = name !== definition.name && first && isInstance(first) ? first : undefined;
@@ -336,7 +362,8 @@ export class PythonModule {
   /** What the function `name` returns, by its annotation. */
   private declaredResult(name: string, definition: FunctionDefinition, element?: ValueType): ResultType {
     if (definition.isGenerator) return this.iteratorOf(name, definition);
-    return definition.returns ? this.resultOf(definition.returns, element) : "None";
+    if (definition.returns) return this.resultOf(definition.returns, element);
+    return this.objects && returnsValue(definition.body) ? OBJECT : "None";
   }
 
   /** What the generator `name` returns, by its annotation. */
@@ -344,7 +371,9 @@ export class PythonModule {
     const annotation = returns?.kind === "quoted" ? returns.type : returns;
     if (annotation?.kind !== "iterator")
       return refuse(`${name}() has to declare the type of what it gives: def f() -> Iterator[int]`, at);
-    return this.storage.iteratorType(this, name, this.typeOf(annotation.element));
+    const element = this.typeOf(annotation.element);
+    if (element === OBJECT) refuse("a generator of objects is not supported yet", at);
+    return this.storage.iteratorType(this, name, element);
   }
 
   class(name: string): InstanceType | undefined {
@@ -383,8 +412,13 @@ export class PythonModule {
     if (initializer) this.storage.lower(initializer);
   }
 
-  /** `element`: what `T` stands for. */
+  /** `element`: what `T` stands for. What can hold an object is an object itself. */
   typeOf(annotation: Annotation, element?: ValueType): ValueType {
+    const type = this.written(annotation, element);
+    return holdsObjects(type) ? OBJECT : type;
+  }
+
+  private written(annotation: Annotation, element?: ValueType): ValueType {
     switch (annotation.kind) {
       case "other":
         return refuse(annotation.detail, annotation);
@@ -425,15 +459,17 @@ export class PythonModule {
         const type = this.class(name);
         if (type) return type;
         if (name === "Any" && this.knowsAny) return this.any;
-        return isScalar(name) && !this.givesMeaning(name)
-          ? name
-          : refuse(`the type '${name}' is not supported`, annotation);
+        if (!this.givesMeaning(name)) {
+          if (isScalar(name)) return name;
+          if (this.objects && isObjectType(name)) return OBJECT;
+        }
+        return refuse(`the type '${name}' is not supported`, annotation);
       }
     }
   }
 
-  get any(): OptionalType {
-    return this.storage.any;
+  get any(): ValueType {
+    return this.objects?.knowledge.isAnyObject ? OBJECT : this.storage.any;
   }
 
   setOf(name: SetName, element: ValueType, at: Node): SetType {
