@@ -96,6 +96,7 @@ import {
   realmEntryOf,
 } from "./native-realm-families.js";
 import {
+  OWN_VALUE_ELEMENTS,
   arrayReadSlots,
   fillNativeIndexKeys,
   fillNativeRealmArrays,
@@ -223,6 +224,7 @@ import {
   nativeSourceObjectReservationInventory,
   nativeSourceObjectTypes,
   nativeSourceObjectGlobals,
+  nativeSourceObjectHelper,
   requireCompletedNativeSourceObjects,
   type NativeSourceObjectFeature,
 } from "../resources/native-source-objects.js";
@@ -1242,6 +1244,7 @@ export function requireCompletedNativeRuntimeSlots(
       : undefined;
   const initFunctions = intrinsicIndices(functionInitializers);
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
+  const ownElements = k && nativeSourceObjectHelper(tx, k.sourceObjects, OWN_VALUE_ELEMENTS);
   const records =
     create !== undefined && set !== undefined && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
       ? {
@@ -1260,6 +1263,7 @@ export function requireCompletedNativeRuntimeSlots(
           copyFour: intrinsicIndex("js.object.try-copy-four-own-data"),
           replace: intrinsicIndex("js.object.try-replace-data-pair"),
           fieldRead: intrinsicIndex("js.object.try-element-field-read"),
+          ownElements: ownElements && tx.physicalIndex(ownElements),
           set,
           define: element,
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
