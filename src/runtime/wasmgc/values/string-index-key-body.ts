@@ -16,8 +16,7 @@ import type { NativeStringLayout } from "./string-layouts.js";
 /** How many whole numbers from 0 keep their text once it was asked for: counters and small keys repeat. */
 export const KEPT_INDEX_TEXT_COUNT = 1024;
 /** The globals with those texts: as answers of ToString, and as property keys, which remember their hash. */
-export const KEPT_INDEX_TEXTS = "__index_texts";
-export const KEPT_INDEX_KEYS = "__array_index_keys";
+export const KEPT_INDEX_TEXTS = { answers: "__index_texts", keys: "__array_index_keys" } as const;
 
 /** `global` holds an array of nullable texts, which starts out empty. */
 interface IndexTextCache {

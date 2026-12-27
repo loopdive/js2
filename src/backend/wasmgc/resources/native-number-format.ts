@@ -139,7 +139,7 @@ function recipes(input: NativeNumberFormatResourceInput) {
       key: texts.global,
       role: ["number-format", "index-texts"],
       space: "global",
-      name: KEPT_INDEX_TEXTS,
+      name: KEPT_INDEX_TEXTS.answers,
       valueType: { kind: "ref", typeKey: texts.type },
       mutable: false,
     },
