@@ -4,11 +4,15 @@
 // table slots. For that code to be the same in every program, these numbers are given out as if the library were alone,
 // and what a program adds between them goes to a room that is left for it.
 
+import type { KeptLibrary } from "./kept-library.js";
+
 /** How many entries of each kind are the library's. They come first in the program. */
 export interface LibraryPart {
   readonly types: number;
   readonly functions: number;
   readonly globals: number;
+  /** Where its finished functions wait for the next program. */
+  readonly kept?: KeptLibrary;
 }
 
 export const NO_LIBRARY: LibraryPart = { types: 0, functions: 0, globals: 0 };

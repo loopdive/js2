@@ -45,6 +45,15 @@ export class AllocatingCode {
     return atEnd && this.has(code) ? atEnd : undefined;
   }
 
+  /** Whether anything allocates, and what the code of the functions at `indices` asks about each of them, by its place among them. */
+  answers(indices: readonly number[]): readonly unknown[] {
+    const sets = [this.#functions, this.#tidy, this.#recursive];
+    return [
+      this.#functions.isEmpty,
+      ...sets.map((set) => indices.flatMap((index, place) => (set.has(index) ? [place] : []))),
+    ];
+  }
+
   /**
    * A number or a boolean is no object here. What an argument keeps is not given back before the argument, and a loop
    * that makes the argument allocates anyway: the calls of the graph leave it out.

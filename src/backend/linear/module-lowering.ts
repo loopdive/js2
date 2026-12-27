@@ -25,11 +25,13 @@ import { DeclaredTypes } from "./declared-types.js";
 import { handOutPasses, helperModule } from "./divided-loops.js";
 import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
 import { FreeRecords } from "./free-records.js";
-import { readGlobal } from "./emit.js";
+import { I32, i32, readGlobal } from "./emit.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
+import { FunctionPlaces } from "./function-places.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import { HostRegions } from "./host-regions.js";
+import type { KeptFunction, LibrarySource } from "./kept-library.js";
 import { keepsObjects } from "./kept-objects.js";
 import { type LibraryPart, NO_LIBRARY } from "./library-part.js";
 import { LiveHeap } from "./live-heap.js";
@@ -140,11 +142,16 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
   readonly #helpers = new Map<string, number>();
+  readonly #variables = new Map<string, number>();
   readonly #library: LibraryPart;
   /** The program's own globals, until the library's part of the module is complete. */
   readonly #ownGlobals: GlobalDef[] = [];
-  /** What the backend added to the library's part, which lies in front of the program's own entries. */
-  #behindLibrary = { functions: 0, globals: 0 };
+  readonly #places: FunctionPlaces;
+  /** The functions of the program itself. */
+  readonly #rest: readonly number[];
+  /** How many globals of the backend lie between those of the library and those of the program. */
+  #globalsBehindLibrary = 0;
+  readonly #exportedFunctions: ReadonlySet<number>;
   /** Writes the helpers that library code asks for: their code may name entries of the program, which have no place yet. */
   #waiting: (() => void)[] | undefined;
 
@@ -167,6 +174,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#collector = new Collector(this, this.types, this.layouts, this.#allocator, roots, this.#image, this.#caches);
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches, this.#collector);
     const calls = new CallGraph(program);
+    this.#places = new FunctionPlaces(library.functions, program.functions.length, calls);
     const keeps = nested || keepsObjects(program, this.types, calls);
     const recursive = recursiveFunctions(program, calls);
     this.allocating = new AllocatingCode(
@@ -187,44 +195,31 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       !closed ? "fixed" : keeps ? { nested } : "nothing",
     );
     this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator, free);
+    this.#rest = [...program.functions.keys()].filter((index) => !this.#places.isOfLibrary(index));
     this.scans = new SequenceScans(this, this.layouts);
+    this.#exportedFunctions = new Set(
+      program.exports.flatMap(({ desc }) => (desc.kind === "func" ? [physicalFunctionIndex(program, desc.index)] : [])),
+    );
   }
 
   lower(): Partial<PhysicalModuleStorage> {
-    const exported = new Set(
-      this.#program.exports.flatMap(({ desc }) =>
-        desc.kind === "func" ? [physicalFunctionIndex(this.#program, desc.index)] : [],
-      ),
-    );
-    const lowerAt = (fn: WasmFunction<NeutralInstr>, index: number): WasmFunction => {
-      const signature = this.types.signature(fn.typeIdx);
-      const { locals, body } = lowerFunction(this, {
-        signature,
-        locals: fn.locals,
-        body: fn.body,
-        exported: exported.has(index),
-        memoryAtEnd: this.allocating.atEnd(index, fn.body),
-      });
-      const { exported: isExported, runsLoopPasses } = fn;
-      return { ...this.#function(fn.name, signature, locals, body), exported: isExported, runsLoopPasses };
-    };
-    const lowered = this.#program.functions.slice(0, this.#library.functions).map((fn, index) => lowerAt(fn, index));
+    const lowered = this.#lowerLibrary();
+    const helpers = this.#added.length;
+    this.#places.placeRest(this.#rest, helpers);
     this.#completeLibraryPart();
-    lowered.push(...this.#added.slice(0, this.#behindLibrary.functions));
-    for (let index = this.#library.functions; index < this.#program.functions.length; index++)
-      lowered.push(lowerAt(this.#program.functions[index]!, index));
+    lowered.push(...this.#added.slice(0, helpers), ...this.#rest.map((index) => this.#lowerFunction(index)));
     if (this.#program.memories.length && this.#allocator.used)
       throw new Error("linear backend: a program that addresses memory itself cannot make objects");
     const { startFuncIdx } = this.#program;
     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
-    const functions = () => [...lowered, ...this.#added.slice(this.#behindLibrary.functions)];
+    const functions = () => [...lowered, ...this.#added.slice(helpers)];
     const all = () => ({ types: this.#output.types, functions: functions() });
     const shares = handOutPasses(lowered, all, this);
     const memory: MemoryDef = { min: pagesOf(this.#image.end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
     if (shares.length) exports.push({ name: HELPERS_MEMORY, desc: { kind: "memory", index: 0 } });
     return {
       ...this.#output,
-      ...this.functions.resources((index) => this.#position(index)),
+      ...this.functions.resources(this.#places),
       functions: functions(),
       ...(startFuncIdx !== undefined && { startFuncIdx: this.callee(startFuncIdx).index }),
       ...(shares.length && { loopHelpers: helperModule(all(), shares, this, memory) }),
@@ -234,6 +229,70 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       dataSegments: this.#image.segments(),
       funcOrdinalToPosition: [],
     };
+  }
+
+  #lowerFunction(index: number): WasmFunction {
+    const fn = this.#program.functions[index]!;
+    const signature = this.types.signature(fn.typeIdx);
+    const { locals, body } = lowerFunction(this, {
+      signature,
+      locals: fn.locals,
+      body: fn.body,
+      exported: this.#exportedFunctions.has(index),
+      memoryAtEnd: this.allocating.atEnd(index, fn.body),
+    });
+    const { exported, runsLoopPasses } = fn;
+    return { ...this.#function(fn.name, signature, locals, body), exported, runsLoopPasses };
+  }
+
+  /** The library's functions, from the last program where they fit. */
+  #lowerLibrary(): WasmFunction[] {
+    const { ofLibrary, added } = this.#places;
+    const { kept } = this.#library;
+    if (!kept) return ofLibrary.map((index) => this.#lowerFunction(index));
+    const source: LibrarySource = {
+      functions: ofLibrary.map((index) => this.#program.functions[index]!),
+      placeOf: added,
+      answers: this.#answers(ofLibrary),
+    };
+    const before = kept.for(source, this.tests, this.loopFields);
+    if (before) return ofLibrary.map((index, place) => this.#take(before[place]) ?? this.#lowerFunction(index));
+    const lowered = ofLibrary.map((index) => this.#lowerKept(index));
+    kept.keep(
+      source,
+      this.tests,
+      this.loopFields,
+      lowered.map((fn) => (fn.isShared ? undefined : fn)),
+    );
+    return lowered.map((fn) => fn.lowered);
+  }
+  #take(fn: KeptFunction | undefined): WasmFunction | undefined {
+    fn?.types.forEach((type) => this.signature(type));
+    if (fn) this.#output.globals.push(...fn.globals);
+    return fn?.lowered;
+  }
+  /** `isShared`: it was the first to ask for something that all code shares and that each program writes itself. */
+  #lowerKept(index: number): KeptFunction & { readonly isShared: boolean } {
+    const { types, globals } = this.#output;
+    const before = { types: types.length, globals: globals.length, shared: this.#added.length + this.#variables.size };
+    const lowered = this.#lowerFunction(index);
+    return {
+      lowered,
+      types: types.slice(before.types) as FuncTypeDef[],
+      globals: globals.slice(before.globals),
+      isShared: this.#added.length + this.#variables.size > before.shared,
+    };
+  }
+  /** What the whole program decides about the code of the functions at `indices`, except what is asked now and then. */
+  #answers(indices: readonly number[]): string {
+    const { types, functions, globals } = this.#library;
+    const answers = [
+      // A name can hold a number of the program. The backend's own tell what the global is for.
+      ...[this.#output.types, this.#output.globals.map((global, index) => (index < globals ? global.init : global))],
+      ...[this.heap.reusedObject, this.types.answers(types), this.functions.answers, this.allocating.answers(indices)],
+      ...[indices.filter((index) => this.#exportedFunctions.has(index)), indices.length - functions],
+    ];
+    return JSON.stringify(answers, (_, value: unknown) => (typeof value === "bigint" ? `${value}n` : value));
   }
 
   /** The regions of the started program have ended: their globals are not among these and begin anew. */
@@ -268,7 +327,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     if (index === undefined) {
       const fn = this.#function(name, { kind: "func", params, results }, locals, this.#waiting ? [] : body());
       this.#waiting?.push(() => (fn.body = body()));
-      index = (this.#waiting ? this.#library.functions : this.#program.functions.length) + this.#added.push(fn) - 1;
+      index = (this.#waiting ? this.#places.ofLibrary : this.#program.functions).length + this.#added.push(fn) - 1;
       this.#helpers.set(name, index);
     }
     return index;
@@ -279,13 +338,18 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     if (!waiting) return;
     this.#waiting = undefined;
     const { globals } = this.#output;
-    this.#behindLibrary = { functions: this.#added.length, globals: globals.length - this.#library.globals };
+    this.#globalsBehindLibrary = globals.length - this.#library.globals;
     globals.push(...this.#ownGlobals);
     for (const write of waiting) write();
   }
-  /** Where the function at `index` of the program is in the module. */
-  #position(index: number): number {
-    return index < this.#library.functions ? index : index + this.#behindLibrary.functions;
+  variable(name: string, init: number, mutable = true): number {
+    let index = this.#variables.get(name);
+    if (index === undefined)
+      this.#variables.set(name, (index = this.addGlobal({ name, type: I32, mutable, init: [i32(init)] })));
+    return index;
+  }
+  hasVariable(name: string): boolean {
+    return this.#variables.has(name);
   }
   addGlobal(global: PhysicalModuleStorage["globals"][number]): number {
     return this.#output.globals.push(global) - 1;
@@ -301,7 +365,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
 
   callee(handle: number): { index: number; signature: FuncTypeDef } {
     const index = physicalFunctionIndex(this.#program, handle);
-    return { index: this.#position(index), signature: this.types.signature(this.#program.functions[index]!.typeIdx) };
+    return { index: this.#places.of(index), signature: this.types.signature(this.#program.functions[index]!.typeIdx) };
   }
   payload(tag: number): readonly ValType[] {
     return this.types.signature(this.#program.tags[tag]!.typeIdx).params;
@@ -319,7 +383,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       const ofLibrary = position < this.#library.globals;
       const definition = { name, type: this.types.carrier(type), mutable, init: [value] };
       (ofLibrary ? this.#output.globals : this.#ownGlobals).push(definition);
-      const place = (): number => (ofLibrary ? position : position + this.#behindLibrary.globals);
+      const place = (): number => (ofLibrary ? position : position + this.#globalsBehindLibrary);
       return {
         type,
         mutable,

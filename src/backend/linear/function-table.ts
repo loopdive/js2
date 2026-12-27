@@ -11,6 +11,7 @@ import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservati
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { i32 } from "./emit.js";
+import type { FunctionPlaces } from "./function-places.js";
 import { type LibraryPart, ROOM, roomFor } from "./library-part.js";
 
 /** The table of a program on a library grows in such steps, so that a check against its size stays the same too. */
@@ -33,6 +34,7 @@ export class FunctionTable {
   readonly #intervals = new Map<number, { readonly first: number; readonly count: number }>();
   readonly #slots: ReadonlyMap<number, number>;
   readonly #size: number;
+  readonly #ofLibrary: FunctionUses;
 
   /** What the `library` part uses keeps its slots in every program: the functions of the program go to a room behind. */
   constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, library: LibraryPart) {
@@ -43,6 +45,7 @@ export class FunctionTable {
       functions: functions.slice(0, library.functions),
       globals: globals.slice(0, library.globals),
     });
+    this.#ofLibrary = shared;
     const { values } = this.#usesIn({
       functions: functions.slice(library.functions),
       globals: globals.slice(library.globals),
@@ -111,23 +114,26 @@ export class FunctionTable {
     return this.#intervals.get(this.#types.range(type).first) ?? { first: 0, count: 0 };
   }
 
-  /** The table and its content; `positionOf` tells where a function is in the module. Without a function value there is still slot 0: a call through null needs it. */
-  resources(
-    positionOf: (index: number) => number,
-  ): Pick<PhysicalModuleStorage, "tables" | "elements" | "declaredFuncRefs"> {
+  /** The slots that the code of the library names. */
+  get answers(): readonly unknown[] {
+    const { values, numbers } = this.#ofLibrary;
+    return [[...values].map((index) => this.#slots.get(index)), [...numbers].map((id) => this.#intervals.get(id))];
+  }
+  /** The table and its content. Without a function value there is still slot 0: a call through null needs it. */
+  resources(places: FunctionPlaces): Pick<PhysicalModuleStorage, "tables" | "elements" | "declaredFuncRefs"> {
     return {
       tables: [{ elementType: "funcref", min: this.#size }],
-      elements: this.#segments(positionOf),
+      elements: this.#segments(places),
       // Only `ref.func` needs a declaration.
       declaredFuncRefs: [],
     };
   }
-  #segments(positionOf: (index: number) => number): PhysicalModuleStorage["elements"] {
+  #segments(places: FunctionPlaces): PhysicalModuleStorage["elements"] {
     const segments: { tableIdx: number; offset: Instr[]; funcIndices: number[] }[] = [];
     this.#functions.forEach((index, slot) => {
       if (index === undefined) return;
       if (this.#functions[slot - 1] === undefined) segments.push({ tableIdx: 0, offset: [i32(slot)], funcIndices: [] });
-      segments.at(-1)!.funcIndices.push(positionOf(index));
+      segments.at(-1)!.funcIndices.push(places.of(index));
     });
     return segments;
   }

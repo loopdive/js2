@@ -19,6 +19,11 @@ interface Field {
 export interface FieldOfLocal extends Field {
   readonly local: number;
 }
+interface Writers {
+  readonly field: Field;
+  readonly functions: FunctionSet;
+}
+export type WriterAnswers = readonly { readonly field: Field; readonly isWritten: boolean }[];
 export const keyOfField = ({ local, type, field }: FieldOfLocal): string => `${local}:${type}:${field}`;
 
 export class LoopFields {
@@ -26,7 +31,7 @@ export class LoopFields {
   readonly #calls: CallGraph;
   /** What each function writes itself. */
   readonly #written: readonly (readonly Field[])[];
-  readonly #writers = new Map<string, FunctionSet>();
+  readonly #writers = new Map<string, Writers>();
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, calls: CallGraph) {
     this.#types = types;
@@ -66,9 +71,23 @@ export class LoopFields {
     let writers = this.#writers.get(key);
     if (!writers) {
       const direct = this.#written.flatMap((fields, index) => (this.#hasWriteTo(fields, read) ? [index] : []));
-      this.#writers.set(key, (writers = this.#calls.reaching(direct)));
+      this.#writers.set(key, (writers = { field: read, functions: this.#calls.reaching(direct) }));
     }
-    return writers;
+    return writers.functions;
+  }
+  /** The fields that were asked for so far, and whether anything writes them. */
+  get answers(): WriterAnswers {
+    return [...this.#writers.values()].map(({ field, functions }) => ({ field, isWritten: !functions.isEmpty }));
+  }
+  /**
+   * Whether the answers for a library are the same here. A function of the library reaches one of the program only by
+   * calling a function value, and that counts as a call of every function: so it matters whether there is a writer, not
+   * which one.
+   */
+  agrees(answers: WriterAnswers): boolean {
+    return answers.every(
+      ({ field, isWritten }) => this.#written.some((fields) => this.#hasWriteTo(fields, field)) === isWritten,
+    );
   }
   /** An object of one type is seen as another only if one of the two is a subtype of the other. */
   #hasWriteTo(fields: readonly Field[], { type, field }: Field): boolean {

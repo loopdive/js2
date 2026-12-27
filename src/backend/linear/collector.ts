@@ -94,6 +94,7 @@ const START = {
   shift: (): number => 0,
 } as const;
 type HeapVariable = keyof typeof START;
+const PREFIX = "__heap_";
 
 export class Collector {
   readonly #sink: ModuleSink;
@@ -104,8 +105,6 @@ export class Collector {
   readonly #blocks: TypeSwitch;
   readonly #static: Pick<StaticImage, "start" | "end">;
   readonly #caches: WeakRecords;
-  /** Those that the program needs: none where nothing collects. */
-  readonly #variables = new Map<HeapVariable, number>();
 
   constructor(
     sink: ModuleSink,
@@ -127,13 +126,11 @@ export class Collector {
   }
 
   #variable(name: HeapVariable): number {
-    let index = this.#variables.get(name);
-    if (index === undefined) {
-      const init = [i32(START[name](this.#static.end))];
-      index = this.#sink.addGlobal({ name: `__heap_${name}`, type: I32, mutable: name !== "base", init });
-      this.#variables.set(name, index);
-    }
-    return index;
+    return this.#sink.variable(PREFIX + name, START[name](this.#static.end), name !== "base");
+  }
+  /** Where nothing collects, the program needs none. */
+  #has(name: HeapVariable): boolean {
+    return this.#sink.hasVariable(PREFIX + name);
   }
   #read(name: HeapVariable): Instr {
     return readGlobal(this.#variable(name));
@@ -144,7 +141,8 @@ export class Collector {
 
   /** The globals that change when the static data ends at `staticEnd` instead, and what they start with then. */
   startingAt(staticEnd: number): (readonly [global: number, value: number])[] {
-    return [...this.#variables].map(([name, index]) => [index, START[name](staticEnd)]);
+    const names = (Object.keys(START) as HeapVariable[]).filter((name) => this.#has(name));
+    return names.map((name) => [this.#variable(name), START[name](staticEnd)]);
   }
 
   /** `[] -> [address]`: behind it a loop has the heap collected. */
@@ -166,7 +164,7 @@ export class Collector {
         ),
       ),
     ];
-    return [...(busy ? collect(busy) : []), ...(this.#variables.has("loopLimit") ? [this.lowerLoopLimit()] : [])];
+    return [...(busy ? collect(busy) : []), ...(this.#has("loopLimit") ? [this.lowerLoopLimit()] : [])];
   }
   /**
    * `[] -> []`, after memory was given back: a limit from a time when the heap was large may be so high that there is no

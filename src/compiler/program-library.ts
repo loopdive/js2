@@ -130,10 +130,11 @@ export function startBehindLibrary(library: CompiledLibrary): ModuleStart {
 }
 
 /** The same for the linear backend, which counts the types of a group one by one. */
-export const libraryPart = ({ prefix }: CompiledLibrary): LibraryPart => ({
+export const libraryPart = ({ prefix, bodies }: CompiledLibrary): LibraryPart => ({
   types: indexPhysicalTypes(prefix.types).entries.length,
   functions: countOf(prefix, "function"),
   globals: countOf(prefix, "global"),
+  kept: bodies?.kept,
 });
 
 /** The module of a program on `library`: the library's entries, and after them the program's. */

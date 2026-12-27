@@ -162,6 +162,10 @@ export class DeclaredTypes {
     return role === "number" || role === "boolean" ? role : undefined;
   }
 
+  /** What the code of a library with so many types asks about them where the rest of the program decides. */
+  answers(count: number): readonly unknown[] {
+    return [this.encoding === PRIVATE_ENCODING, Array.from({ length: count }, (_, type) => this.range(type))];
+  }
   /** The numbers of `type` and its subtypes; `type` itself has the first. */
   range(type: number): Interval {
     return this.#ranges[this.#canonical[type]!]!;

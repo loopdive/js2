@@ -67,6 +67,11 @@ export class CallGraph {
     return { functions, any };
   }
 
+  /** The functions whose code names the one at `index` in a call. */
+  callersOf(index: number): readonly number[] {
+    return this.#callers[index]!;
+  }
+
   /** The `targets` and every function whose calls may lead to one of them. None of `except` is one, nor leads to one. */
   reaching(targets: readonly number[], except: ReadonlySet<number> = new Set()): FunctionSet {
     const reaching = new FunctionSet(this.#callers.length);

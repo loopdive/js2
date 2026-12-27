@@ -76,6 +76,7 @@ const MAX_PATIENCE = 1 << 28;
 /** So many regions are searched for the one a write matters to, then one that is too far inside counts. */
 const SEARCHED = 8;
 
+const PREFIX = "__region_";
 type Variable = "innermost" | "start" | "newestInGlobal";
 
 export class MemoryRegions {
@@ -86,7 +87,6 @@ export class MemoryRegions {
   readonly #collector: Collector;
   readonly #free: FreeRecords;
   readonly #caches: WeakRecords;
-  readonly #variables = new Map<Variable, number>();
 
   constructor(
     sink: ModuleSink,
@@ -107,12 +107,7 @@ export class MemoryRegions {
   }
 
   #variable(name: Variable): number {
-    let index = this.#variables.get(name);
-    if (index === undefined) {
-      index = this.#sink.addGlobal({ name: `__region_${name}`, type: I32, mutable: true, init: [i32(0)] });
-      this.#variables.set(name, index);
-    }
-    return index;
+    return this.#sink.variable(PREFIX + name, 0);
   }
   #read(variable: Variable): Instr {
     return readGlobal(this.#variable(variable));
@@ -157,7 +152,9 @@ export class MemoryRegions {
   }
   /** `[] -> []`: the same where what they hold goes: no write matters to one any more, and no block is free. */
   forget(): Instr[] {
-    const noRegion = this.#variables.has("innermost") ? [...this.abandon(), i32(0), this.#write("start")] : [];
+    const noRegion = this.#sink.hasVariable(`${PREFIX}innermost`)
+      ? [...this.abandon(), i32(0), this.#write("start")]
+      : [];
     return [...noRegion, ...this.#free.clear()];
   }
   /** `[] -> []`: a region begins, in the block the local `region` names. */
