@@ -440,11 +440,12 @@ export function sourceFailsToParse(
   source: ts.SourceFile,
   ast: Pick<MultiTypedAST, "syntacticDiagnostics">,
   options: CompileOptions,
+  isFunctionBody = false,
 ): boolean {
   return (
     ast.syntacticDiagnostics.some(
       (d) => d.category === 1 && d.file === source && !TOLERATED_SYNTAX_CODES.has(d.code),
-    ) || sourceEarlyErrors(source, options).some((error) => error.severity !== "warning")
+    ) || sourceEarlyErrors(source, options, isFunctionBody).some((error) => error.severity !== "warning")
   );
 }
 
@@ -453,10 +454,9 @@ function isHardTypeScriptDiagnostic(diag: ts.Diagnostic, checker?: ts.TypeChecke
   if (checker && isBindingPatternFalsePositive(diag, checker)) return false;
   if (checker && isJsDefaultInferredParamFalsePositive(diag, checker)) return false;
   if (checker && isGuardedNullablePrimitiveDiagnostic(diag, checker)) return false;
-  if (isProxyHandlerTrapDiagnostic(diag)) return false;
-  if (isInOperatorOperandDiagnostic(diag)) return false;
-  if (isArraySearchElementDiagnostic(diag)) return false;
-  return true;
+  return ![isProxyHandlerTrapDiagnostic, isInOperatorOperandDiagnostic, isArraySearchElementDiagnostic].some((is) =>
+    is(diag),
+  );
 }
 
 /**

@@ -19,6 +19,7 @@ import {
   requiredPreparedUnsupportedCode,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
+import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
@@ -37,7 +38,7 @@ import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
-import { type CommandLibraries, programNeeds } from "./program-needs.js";
+import { areMetInNode, type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, OLDER_COMPILER, type Lack, refusedOptions, unsupported } from "./options.js";
 import { requestedOptimization } from "../optimize.js";
 import { optimizedLibrary } from "./compiled-library-store.js";
@@ -147,9 +148,9 @@ const judgesLostTypes = ({ code, file }: CompileError): boolean =>
 const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
 
 /**
- * (#9363) The errors of a program that is no JavaScript, or undefined. The gates: the syntax of each TypeScript source
- * and of a lone JavaScript text, and with `checkTypes` (#9870) TypeScript's types. JavaScript in a graph of files is
- * tolerated: a CommonJS file there may return at its top level.
+ * (#9363) The errors of a program that is no JavaScript, or undefined. The gates: the syntax of each source, and with
+ * `checkTypes` (#9870) TypeScript's types. (#9929) CommonJS, which may be any JavaScript file of a graph that is no
+ * Module, may return at its top level.
  */
 function sourceErrors(
   ast: MultiTypedAST,
@@ -157,18 +158,24 @@ function sourceErrors(
   options: CompileOptions,
   libraries: CommandLibraries,
 ): CompileError[] | undefined {
-  const judged = (source: ts.SourceFile): boolean =>
-    isTypeScriptSource(source) || (isLoneText(program) && source === ast.entryFile);
+  const isLone = isLoneText(program);
+  // TypeScript takes every `.cjs` file for a Module.
+  const isCommonJs = (source: ts.SourceFile): boolean =>
+    !isLone && isInJavaScriptFile(source) && (source.fileName.endsWith(".cjs") || !ts.isExternalModule(source));
   const fails = (source: ts.SourceFile): boolean =>
     options.checkTypes && isTypeScriptSource(source)
       ? sourceFailsCompileGates(source, ast, options)
-      : sourceFailsToParse(source, ast, options);
-  const sources = ast.sourceFiles.filter(judged);
-  if (!sources.some(fails)) return undefined;
-  const early = sources.flatMap((source) =>
-    sourceEarlyErrors(source, options).map((error) => ({ ...error, file: source.fileName })),
-  );
-  return [...checkerErrors(ast, judged, options, libraries), ...early];
+      : sourceFailsToParse(source, ast, options, isCommonJs(source));
+  const judged = (source: ts.SourceFile): boolean => isTypeScriptSource(source) || isInJavaScriptFile(source);
+  const failed = new Set(ast.sourceFiles.filter((source) => judged(source) && fails(source)));
+  if (failed.size === 0) return undefined;
+  const reported = (source: ts.SourceFile): boolean => failed.has(source) || isTypeScriptSource(source);
+  const early = ast.sourceFiles
+    .filter(reported)
+    .flatMap((source) =>
+      sourceEarlyErrors(source, options, isCommonJs(source)).map((error) => ({ ...error, file: source.fileName })),
+    );
+  return [...checkerErrors(ast, reported, options, libraries), ...early];
 }
 
 /** A WASI host shares numbers only with a command, as the direct path's commands do. */
@@ -459,6 +466,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
   const joined = { page: page?.globals, library: provides };
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
+  // It reads a global of Node and has no answer for the case that there is none. A page would lose what it has.
+  if (!isCommand && !page && options.platform === undefined && areMetInNode(lacks))
+    return compileOnIrPath(given, { ...options, platform: "node" });
   if (lacks.length > 0) return failResult(lackRows(lacks));
   const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, program.resolutions);
   const { system, webgpu } = libraries;
