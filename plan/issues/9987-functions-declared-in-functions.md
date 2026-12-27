@@ -84,7 +84,8 @@ Best of six runs, 3,000,000 calls, WasmGC, Node 25.9 on a cloud machine with fou
 | `x * k + m`, `const k; let m` | 72 ms | 22 ms | 2.4 ms | 8.6 ms |
 | `s = s + x`, `let s` | 55 ms | 41 ms | 3.7 ms | 17 ms |
 
-- The cases of #8378 pass, on main three fail. 19 of the 22 functions of the new test have the right answer on main too:
+- The cases of #8378 pass, on main three fail. A fourth case fails since #9857, for a good reason, and is
+  adapted: what a call does is known now, so a variable of any type needs no slot across it either. 19 of the 22 functions of the new test have the right answer on main too:
   they are there for what the change could break. The two faults of #9554 and the size of the module fail there.
 - About 700 programs answer as in Node: 100 written ones and 60 random programs of 12 functions each before the review,
   300 written and 210 random ones by the reviewer, most of them on both backends.

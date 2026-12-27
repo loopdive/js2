@@ -88,7 +88,8 @@ const ROWS: readonly (readonly [
     ".js",
     "",
     `function f() { const b = ((x) => x * 2).bind(null, 4); let r = 0; r += b(); return r; } if (f() !== 8) throw 1;`,
-    ["eqref"],
+    // Of any type, and no slot either: what the call does is known (#9857).
+    [],
   ],
 ];
 
