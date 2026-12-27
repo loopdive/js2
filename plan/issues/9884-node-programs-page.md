@@ -58,3 +58,10 @@ Node 25.9.0, median of 5 processes, 2026-12-26, a cloud machine with 4 cores, No
 - Compiling takes 2 to 5 minutes, so the page has stored builds. #9294 leaves commands of WASI out.
 
 `tests/issue-9340.test.ts` was red on main: five pages declared `dark` instead of `light dark`. They are corrected here.
+
+## In the playground
+
+The three programs are examples there too (`?example=node/server.js`), with what they get as files of their own.
+`website/playground/node-programs.ts` loads them from this page and runs its modules in its worker, so there is one copy of each. A
+changed program is refused with the reason: compiling it in a tab takes minutes and gigabytes. Once commands of WASI can stand on the
+stored library of Node (#9294 leaves them out), the example can be compiled like any other and that file goes.

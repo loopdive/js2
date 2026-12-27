@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Compiles large programs outside the test worker, which has less memory and does not answer vitest meanwhile. */
 import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { deserialize } from "node:v8";
 import type { CompileOptions, CompileResult } from "../../src/index.js";
 
@@ -8,7 +9,7 @@ import type { CompileOptions, CompileResult } from "../../src/index.js";
 function outputOf(helper: string, input: string, ...args: string[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, JS2WASM_DEFAULT_PATH: undefined, JS2WASM_VALIDATE_PREPARED: "0" };
-    const file = new URL(helper, import.meta.url).pathname;
+    const file = fileURLToPath(new URL(helper, import.meta.url));
     const command = ["--max-old-space-size=4096", "--import", "tsx", file, ...args];
     const options = { env, encoding: "buffer", maxBuffer: 2 ** 28 } as const;
     const child = execFile(process.execPath, command, options, (error, stdout) =>

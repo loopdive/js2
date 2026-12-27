@@ -32,6 +32,7 @@ import type { ModuleResolver } from "../resolve.js";
 import { importedCommonJsName } from "../shared/contracts/typed-module.js";
 import { ts } from "../ts-api.js";
 import { leadingCode } from "./cjs-leading-code.js";
+import { isLeftOut } from "./browser-files.js";
 import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph } from "./keyed-project-graph.js";
 import { directExportNames, importSpecifier, parseModule } from "./module-specifiers.js";
@@ -192,11 +193,26 @@ class CjsLoaderGraph {
     return file;
   }
 
+  /** The file that `find` has for `specifier`, or the one that a package names in its place for a page. */
+  private resolve(specifier: string, filePath: string, find: (specifier: string) => string | null): string | null {
+    const { browserFiles } = this.resolver;
+    return browserFiles ? browserFiles.resolve(specifier, filePath, find) : find(specifier);
+  }
+
+  private resolveRequire(specifier: string, filePath: string): string | null {
+    return this.resolve(specifier, filePath, (from) => this.resolver.resolveRequire(from, filePath));
+  }
+
   private linkImports(filePath: string, { source, imports, loads, requires }: LoadedFile): void {
     for (const specifier of importedSpecifiers(source)) {
-      const target = requires.has(specifier)
-        ? this.resolver.resolveRequireInModule(specifier, filePath)
-        : this.resolver.resolve(specifier, filePath, "esm-import");
+      // As with require, leave Node builtins for joinNodeModules before disk lookup can find a namesake.
+      // A web project resolves its packages and browser replacements first.
+      if (!this.resolver.browserFiles && shippedModule(specifier, this.hasSystem) !== undefined) continue;
+      const target = this.resolve(specifier, filePath, (from) =>
+        requires.has(specifier)
+          ? this.resolver.resolveRequireInModule(from, filePath)
+          : this.resolver.resolve(from, filePath, "esm-import"),
+      );
       const module = target === null ? undefined : this.importTarget(target);
       if (module === undefined) continue;
       imports.set(specifier, module);
@@ -220,7 +236,7 @@ class CjsLoaderGraph {
   private requiredModules(uses: RequireUses, filePath: string): ReadonlyMap<string, string | null> {
     const modules = new Map<string, string | null>();
     for (const specifier of requiredSpecifiers(uses)) {
-      const target = this.resolver.resolveRequire(specifier, filePath);
+      const target = this.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target)) modules.set(specifier, target);
       else if (shippedModule(specifier, this.hasSystem) !== undefined) modules.set(specifier, null);
     }
@@ -271,7 +287,7 @@ class CjsLoaderGraph {
   }
 
   private read(filePath: string): ts.SourceFile | undefined {
-    const text = readText(filePath);
+    const text = isLeftOut(filePath) ? "" : readText(filePath);
     if (text === undefined || isPythonFile(filePath)) return undefined;
     if (isJson(filePath)) return parseModule(filePath, jsonLoader(text));
     return parseModule(filePath, this.resolver.foldEnvironment(text, this.otherNames));
@@ -293,7 +309,7 @@ class CjsLoaderGraph {
     const { names, reexports } = cjsExportNames(file.source);
     const all = new Set(names);
     for (const specifier of reexports) {
-      const target = this.resolver.resolveRequire(specifier, filePath);
+      const target = this.resolveRequire(specifier, filePath);
       if (target !== null) for (const name of this.exportNames(target, seen)) all.add(name);
     }
     return all;

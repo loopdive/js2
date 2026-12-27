@@ -132,6 +132,8 @@ export interface RunTestOptions {
   metaPath?: string;
   label?: string;
   target?: "linear" | "wasi" | "standalone";
+  /** (#9904) Run the program for linear memory as a native program. */
+  asNative?: boolean;
   // (#2119) false ⇒ do not infer module-strictness (→ keep mapped
   // arguments) despite the synthetic `export function test()` wrapper.
   inferModuleStrictArguments?: boolean;
@@ -442,19 +444,33 @@ export class CompilerPool {
   }
 
   /**
-   * (#9668) `runTest` for "standalone" and for "linear". The first job lowers its program for both, so the second only
-   * runs it. Each has its own time limit and result.
+   * (#9668) `runTest` for "standalone" and for "linear", and (#9904) where `asNative`, for the latter as a native
+   * program. The first job lowers its program for both targets, so the others only run it. Each has its own time limit
+   * and result.
    */
-  runTestBesideLinear(source: string, opts: Omit<RunTestOptions, "target">, timeoutMs: number) {
-    const [standalone, linear] = (["standalone", "linear"] as const).map((target) =>
-      this.createJob(this.testMessage(source, { ...opts, target }), timeoutMs, opts.label),
-    ) as [ReturnType<typeof this.createJob>, ReturnType<typeof this.createJob>];
+  runTestBesideLinear(
+    source: string,
+    opts: Omit<RunTestOptions, "target" | "asNative">,
+    timeoutMs: number,
+    asNative: boolean,
+  ) {
+    const jobFor = (target: "standalone" | "linear", more?: Pick<RunTestOptions, "asNative">) =>
+      this.createJob(this.testMessage(source, { ...opts, ...more, target }), timeoutMs, opts.label);
+    const standalone = jobFor("standalone");
+    const linear = jobFor("linear");
+    const native = asNative ? jobFor("linear", { asNative }) : undefined;
     standalone.job.next = linear.job;
+    linear.job.next = native?.job;
     standalone.job.msg.besideLinear = true;
-    linear.job.msg.compiledWith = standalone.job.id;
+    linear.job.msg.keepsProgram = asNative;
+    for (const other of [linear, native]) if (other) other.job.msg.compiledWith = standalone.job.id;
     this.queue.push(standalone.job);
     this.dispatch();
-    return { standalone: standalone.result as Promise<TestResult>, linear: linear.result as Promise<TestResult> };
+    return {
+      standalone: standalone.result as Promise<TestResult>,
+      linear: linear.result as Promise<TestResult>,
+      native: native?.result as Promise<TestResult> | undefined,
+    };
   }
 
   private testMessage(source: string, opts: RunTestOptions): Record<string, any> {
@@ -480,6 +496,7 @@ export class CompilerPool {
       wasmPath: opts.wasmPath,
       metaPath: opts.metaPath,
       target: forwarded.target ?? opts.target,
+      asNative: opts.asNative,
       wholeProgram: forwarded.wholeProgram,
       backend: forwarded.backend,
       inferModuleStrictArguments: opts.inferModuleStrictArguments,

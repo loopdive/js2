@@ -2,6 +2,7 @@
 /** Which expressions of a file are a module, and which members an expression takes of one. */
 import { isAssignmentOperator } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
+import { globalMember, globalObjectNames } from "./global-object.js";
 import { loaderName, type ModuleStatement, namedMembers, specifierOf, wholeNames } from "./module-statements.js";
 
 /** The module that the global `process` is. */
@@ -108,12 +109,14 @@ export const isExported = (node: ts.Declaration): boolean =>
 export class ModuleNames {
   private variables = new Map([[PROCESS, PROCESS]]);
   private loaders = new Map<string, string>();
+  private readonly globalObject: ReadonlySet<string>;
 
   constructor(
     source: ts.SourceFile,
     private readonly id: string,
     private readonly requireName: string,
   ) {
+    this.globalObject = globalObjectNames(source);
     const held = new Map<string, Set<string | undefined>>();
     const answered = new Map<string, Set<string | undefined>>();
     for (const statement of source.statements.filter(ts.isImportDeclaration)) {
@@ -141,6 +144,8 @@ export class ModuleNames {
         if (node.initializer) hold(node.name, node.initializer);
         if (ts.isIdentifier(node.name) && isExported(node)) addMeaning(held, node.name.text, undefined);
       }
+      if (this.isGlobalProcess(node) && ts.isBindingElement(node) && ts.isIdentifier(node.name))
+        addMeaning(held, node.name.text, PROCESS);
       if (ts.isFunctionDeclaration(node)) functions.push(node);
       ts.forEachChild(node, visit);
     };
@@ -163,12 +168,25 @@ export class ModuleNames {
     if (hasFallback(node)) return this.moduleOf(node.left);
     if (ts.isIdentifier(node) && isMemberName(node)) return undefined;
     if (isModuleExports(node)) return this.id;
+    if (this.isGlobalProcess(node)) return PROCESS;
     if (ts.isIdentifier(node)) return this.variables.get(node.text) ?? (node.text === PROCESS ? PROCESS : undefined);
     if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return undefined;
     const [argument] = node.arguments;
     if (node.expression.text === this.requireName)
       return argument && ts.isStringLiteralLike(argument) ? argument.text : undefined;
     return this.loaders.get(node.expression.text);
+  }
+
+  /** (#9899) Whether `node` is `globalThis.process`, or the element of `const { process } = globalThis`. */
+  private isGlobalProcess(node: ts.Node): boolean {
+    return globalMember(node, this.globalObject) === PROCESS;
+  }
+
+  /** The members of the global `process` that the element `node` of a pattern takes, undefined where it is another's. */
+  takenOfProcess(node: ts.BindingElement): ReadonlySet<string> | "all" | undefined {
+    if (!this.isGlobalProcess(node)) return undefined;
+    if (!ts.isIdentifier(node.name)) return takenMembers(node.name);
+    return this.variables.get(node.name.text) === PROCESS ? NONE : "all";
   }
 
   /** The module that `node`, the name of a function, answers where it is not called: `module.exports = { lazyUtil }`. */
@@ -196,6 +214,7 @@ export class ModuleNames {
     if (ts.isParenthesizedExpression(parent) || (hasFallback(parent) && parent.left === node)) return NONE;
     if (ts.isPropertyAccessExpression(parent) && parent.expression === node) return membersNamed([parent.name.text]);
     if (ts.isExpressionStatement(parent)) return NONE;
+    if (ts.isBindingElement(parent) && parent.name === node) return NONE;
     if (ts.isCallExpression(parent) && parent.arguments[0] === node && ts.isExpressionStatement(parent.parent))
       return CHANGES.test(parent.expression.getText()) ? NONE : "all";
     if (ts.isVariableDeclaration(parent)) {

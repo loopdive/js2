@@ -128,6 +128,8 @@ export function programModules(
   const own = new Set(sources);
   const requestsModule = moduleRequests(checker);
   const { links, handOut, isEnum } = moduleLinks(checker, exports);
+  /** The modules whose namespace object code can get. */
+  const spread = new Set<ts.SourceFile>();
   const isKnown = (binding: ImportBinding): boolean => {
     const symbol = checker.getSymbolAtLocation(binding.name!);
     return links.bindingOf(binding) !== undefined || isEnum(symbol) || !namesValue(checker, symbol);
@@ -144,12 +146,15 @@ export function programModules(
     const { importClause } = statement;
     const names = importClause?.namedBindings;
     if (importClause?.name && !isKnown(importClause)) return false;
-    return !names || (api.isNamespaceImport(names) ? handOut(module) : names.elements.every(isKnown));
+    if (!names || !api.isNamespaceImport(names)) return !names || names.elements.every(isKnown);
+    spread.add(module);
+    return handOut(module);
   };
   if (!sources.every(({ statements }) => statements.every(followRequest)) || !handOut(entry)) return undefined;
   return {
     sources: own,
-    isEntryLast: true,
+    // (#9902) A program can get the namespace of its own entry.
+    isEntryLast: !spread.has(entry),
     ...links,
   };
 }

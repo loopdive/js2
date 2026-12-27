@@ -156,7 +156,7 @@ import {
 import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } from "./runtime/host-to-primitive.js";
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
-import { hostError, readThrownValue } from "./runtime/thrown-value.js";
+import { hostError, readThrownValue, trapReason } from "./runtime/thrown-value.js";
 import { embedderHostImport } from "./runtime/embedder-hosts.js";
 import { splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
@@ -2411,7 +2411,7 @@ export function moduleExceptionToHost(error: unknown, exports: Record<string, Fu
   const translated = _nativeErrorToHost(payload, exports);
   if (translated !== _MISS) return translated;
   const isOwnValue = payload !== error && (_isWasmStruct(payload) || typeof payload === "bigint");
-  return (isOwnValue ? readThrownValue(payload, exports) : undefined) ?? payload;
+  return (isOwnValue ? readThrownValue(payload, exports) : trapReason(payload, exports)) ?? payload;
 }
 
 function _isNativeOpenObject(value: any, exports: Record<string, Function> | undefined): boolean {
