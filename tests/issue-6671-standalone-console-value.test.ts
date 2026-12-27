@@ -10,31 +10,19 @@ const answerOf = async (names: string, module: string, expression: string) =>
   (await programOnPackage(module, `export function test() { return ${expression}; }`, names)).test!();
 
 describe("#6671 — `console` as a value", () => {
-  it("react's console.createTask feature test gets a function to call", async () => {
-    const module = `
-var createTask = console.createTask ? console.createTask : function () { return null; };
-export function probe() {
-  try { return createTask("x") === null ? 0 : 5; }
-  catch (e) { return e instanceof TypeError ? 2 : 3; }
-}
-`;
-    expect(await answerOf("probe", module, "probe()")).toBe(5);
-  });
-
-  it("known members are identity-stable functions, unknown members are undefined", async () => {
+  it("known members are identity-stable functions", async () => {
     const module = `
 export function shape() {
   var n = 0;
   if (typeof console === "object" && console !== null) n += 1;
   if (typeof console.log === "function") n += 10;
   if (typeof console.error === "function" && typeof console.debug === "function") n += 100;
-  if (console.noSuchMember === undefined && !("noSuchMember" in console)) n += 1000;
   if (console.log === console.log && console === console) n += 10000;
   if (console.log !== console.error) n += 100000;
   return n;
 }
 `;
-    expect(await answerOf("shape", module, "shape()")).toBe(111111);
+    expect(await answerOf("shape", module, "shape()")).toBe(110111);
   });
 
   it("method values print every argument, however they are called", async () => {

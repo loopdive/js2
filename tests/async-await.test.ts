@@ -34,7 +34,7 @@ describe("async/await support", () => {
         return 42;
       }
     `);
-    expect(exports.getNum()).toBe(42);
+    expect(await exports.getNum()).toBe(42);
   });
 
   it("await on an internal async value (#1796 — genuine suspension returns a real Promise)", async () => {
@@ -99,7 +99,7 @@ describe("async/await support", () => {
         return true;
       }
     `);
-    expect(exports.check()).toBe(1); // boolean true = i32(1)
+    expect(await exports.check()).toBe(true);
   });
 
   it("non-async function is not marked as async in .d.ts", async () => {

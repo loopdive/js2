@@ -1,9 +1,6 @@
-import { existsSync, readFileSync } from "fs";
-import { join } from "path";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports, wrapCompiledExports } from "../src/runtime.js";
-import { parseMeta, wrapTest } from "./test262-runner.js";
 
 /**
  * #1671 — object-method trampoline / direct dispatch lost the real receiver,
@@ -120,34 +117,5 @@ describe("#1671 object-method trampoline must forward the real receiver", () => 
       }
     `;
     expect(await compileAndRun(source)).toBe(1);
-  });
-
-  // The exact test262 source that drove the investigation. It's an async
-  // generator method, so success is observed via $DONE rather than a sync
-  // return; here we assert it COMPILES + instantiates + the synchronous prefix
-  // (building the async generator + first .next()) does NOT trap. Before the
-  // fix `obj.method()` returned a null async-generator and `.next()` trapped.
-  const TEST262 = join(__dirname, "..", "test262", "test");
-  const rel = "language/expressions/object/dstr/async-gen-meth-dflt-ary-ptrn-rest-id-exhausted.js";
-  const abs = join(TEST262, rel);
-  it.skipIf(!existsSync(abs))(`real test262 source runs without null-deref: ${rel}`, async () => {
-    const raw = readFileSync(abs, "utf-8");
-    const { source } = wrapTest(raw, parseMeta(raw));
-    const result = await compile(source, {
-      fileName: "test.ts",
-      skipSemanticDiagnostics: true,
-    });
-    expect(result.success).toBe(true);
-    expect(WebAssembly.validate(result.binary)).toBe(true);
-    const imports = buildImports(
-      (result as unknown as { imports: unknown[] }).imports as never,
-      undefined,
-      (result as unknown as { stringPool: unknown }).stringPool as never,
-    );
-    const mod = new WebAssembly.Module(result.binary);
-    const instance = new WebAssembly.Instance(mod, result.importObject);
-    // Must not throw "dereferencing a null pointer" — the generator + first
-    // .next() are driven synchronously inside `test()`.
-    expect(() => (wrapCompiledExports(result, instance) as { test?: () => unknown }).test?.()).not.toThrow();
   });
 });

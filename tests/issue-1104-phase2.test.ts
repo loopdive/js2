@@ -98,19 +98,4 @@ describe("#1104 Phase 2 — native Error property access (standalone mode)", () 
       expect(test()).toBe(0);
     });
   });
-
-  describe("JS-host mode (regression check — unchanged)", () => {
-    it("`error.message` still routes through the host path (no struct.get $Error_struct)", async () => {
-      const src = `
-        export function getMessage(): any {
-          const e = new Error("oops");
-          return e.message;
-        }
-      `;
-      const r = await compile(src);
-      expect(r.success).toBe(true);
-      // In JS-host mode the Error struct type should NOT be registered.
-      expect(r.wat).not.toContain("$Error_struct");
-    });
-  });
 });

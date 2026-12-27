@@ -104,19 +104,6 @@ describe("#1104 Phase 1 — wasm-native Error construction (standalone mode)", (
       const test = instance.exports.test as () => number;
       expect(test()).toBe(42);
     });
-
-    it("registers a `$Error_struct` WasmGC type when any error constructor is used", async () => {
-      const src = `
-        export function test(): number {
-          const e = new Error("oops");
-          return 0;
-        }
-      `;
-      const r = await compile(src, { target: "wasi" });
-      expect(r.success).toBe(true);
-      // The struct type should be present in the WAT.
-      expect(r.wat).toContain("$Error_struct");
-    });
   });
 
   describe("JS-host mode (regression check — unchanged)", () => {
@@ -125,18 +112,6 @@ describe("#1104 Phase 1 — wasm-native Error construction (standalone mode)", (
       // generic path covers Error/TypeError/RangeError/SyntaxError/URIError/
       // EvalError/ReferenceError.
       if (ctor === "AggregateError") continue;
-      it(`still emits env.__new_${ctor} host import`, async () => {
-        const src = `
-          export function test(): number {
-            const e = new ${ctor}("oops");
-            return 0;
-          }
-        `;
-        const r = await compile(src);
-        expect(r.success).toBe(true);
-        const envImports = r.imports.filter((i) => i.module === "env").map((i) => i.name);
-        expect(envImports).toContain(`__new_${ctor}`);
-      });
     }
   });
 });

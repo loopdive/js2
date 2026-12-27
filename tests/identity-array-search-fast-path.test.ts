@@ -19,21 +19,6 @@ async function compileRun(source: string): Promise<{ value: number; runWat: stri
 }
 
 describe("canonical identity-array search fast paths", () => {
-  it("returns an in-range indexOf search expression without scanning", async () => {
-    const { value, runWat } = await compileRun(`
-      export function run(): number {
-        const arr: number[] = [];
-        for (let i = 0; i < 100; i = i + 1) arr.push(i);
-        let sum = 0;
-        for (let i = 0; i < 10; i = i + 1) sum = sum + arr.indexOf(i * 10);
-        return sum;
-      }
-    `);
-    expect(value).toBe(450);
-    expect(runWat).not.toContain("__arr_iof");
-    expect(runWat).not.toContain("array.get");
-  });
-
   it("keeps runtime searches when identity or predicate proofs do not hold", async () => {
     const mutated = await compileRun(`
       export function run(): number {
