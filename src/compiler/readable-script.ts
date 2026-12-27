@@ -29,7 +29,8 @@ export function readableScript(source: string): ReadableScript {
 export function keepSourcePlaces(file: ts.SourceFile, source: string, script: ReadableScript): void {
   if (file.text === source) return;
   const { labelled, positionMap } = script;
-  if (file.text !== labelled) markMasked(file, labelled);
+  // Another realm's code may stand behind the script (`withRealmCode`).
+  if (script.source !== labelled) markMasked(file, labelled + file.text.slice(labelled.length));
   const supplied = ts.createSourceFile(file.fileName, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
   file.getLineAndCharacterOfPosition = (position) =>
     supplied.getLineAndCharacterOfPosition(positionMap.toInputOffset(position));
