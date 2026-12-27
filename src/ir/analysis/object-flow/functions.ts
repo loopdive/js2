@@ -3,7 +3,7 @@
 // (#8869) The functions and classes of a file as objects, and what reaches each of them over all its calls.
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
-import { privateMethods } from "../../../shared/class-syntax.js";
+import { findConstructorImplementation, privateMethods } from "../../../shared/class-syntax.js";
 import { suspends } from "../loop-counter.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
@@ -36,7 +36,7 @@ import {
 } from "./objects.js";
 import { Walk } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
-import type { Context } from "./contexts.js";
+import type { CallContext, Context } from "./contexts.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 import { isStoredAsPrototype } from "./start-up.js";
 
@@ -81,6 +81,8 @@ interface Made {
 export class Functions {
   readonly #activations = new Map<object, Activation>();
   readonly #constructed = new Set<AbstractObject>();
+  /** The function that `new` was called on, for each object that the file makes. */
+  readonly #makers = new Map<AbstractObject, AbstractObject>();
   readonly #callers = new Map<ts.Node, Set<ts.Node>>();
   /** The classes whose parents are making an object: `P = class extends P {}` joins a class with its own parent. */
   readonly #inParents = new Set<ts.ClassLikeDeclaration>();
@@ -129,6 +131,11 @@ export class Functions {
 
   isReached(fn: ts.Node): boolean {
     return this.#activations.get(this.flow.contexts.run(fn))?.isReached === true;
+  }
+
+  /** The same for `fn` in any context. */
+  isEverReached(fn: ts.Node): boolean {
+    return this.flow.contexts.each(fn, () => this.isReached(fn)).some(Boolean);
   }
 
   /** (#9173) The code that calls `fn`, itself or as a built-in does with a callback. */
@@ -205,7 +212,7 @@ export class Functions {
     const start: Start = { parameters, body };
     const create = (at: ts.Node): AbstractObject => this.#create(at, around, fn, { name, maker: object, start });
     const object: AbstractObject = this.flow.objectAt(fn, "function", {
-      ...this.#functionShape,
+      ...this.flow.builtIns.functionShape,
       prototype: this.flow.builtIns.prototype(kind),
       code: isConstructor ? { call, construct: call, create, start } : { call },
     });
@@ -216,10 +223,7 @@ export class Functions {
   }
 
   classObject(node: ts.ClassLikeDeclaration, name: string, parent: Known | undefined): AbstractObject {
-    const ctor = node.members.find(
-      (member): member is ts.ConstructorDeclaration =>
-        api.isConstructorDeclaration(member) && member.body !== undefined,
-    );
+    const ctor = findConstructorImplementation(node);
     const { contexts } = this.flow;
     const around = contexts.at(node);
     const construct = (self: Known, args: Arguments, at: ts.Node): Known => {
@@ -238,7 +242,7 @@ export class Functions {
       body: ctor?.body,
       parents: parent && (() => startsOf(object.prototypes)),
     };
-    const shape = this.#functionShape;
+    const shape = this.flow.builtIns.functionShape;
     const object: AbstractObject = this.flow.objectAt(node, "function", {
       ...shape,
       prototype: parent ? objectPart(parent) : shape.prototype,
@@ -264,7 +268,7 @@ export class Functions {
     if (prototypes.open) this.flow.outside.call(self, args);
     this.#inParents.delete(node);
     const { result, self: made } = this.activation(node);
-    result.add(only(...objectsOf(join(...results))));
+    result.add(objectPart(join(...results)));
     // It gets the fields of the class.
     made.add(result);
     this.flow.takenApart.add(result);
@@ -273,14 +277,6 @@ export class Functions {
 
   prototypeOf(node: ts.ClassLikeDeclaration): AbstractObject {
     return this.flow.madeAt(node, "prototype")!;
-  }
-
-  get #functionShape(): Shape {
-    return {
-      name: "Function",
-      prototype: this.flow.builtIns.prototype("Function"),
-      inherent: (name) => (name === "name" ? STRING : name === "length" ? NUMBER : undefined),
-    };
   }
 
   #generatorPrototype(fn: FunctionNode, isAsync: boolean): AbstractObject {
@@ -298,6 +294,11 @@ export class Functions {
     const prototype = this.#plainPrototype(node, above);
     object.startWithValue("prototype", only(prototype));
     prototype.startWithValue("constructor", only(object));
+  }
+
+  /** What `new.target` is where `self` is what is made. */
+  targetOf(self: Known): Known {
+    return only(...objectsOf(self).flatMap((made) => this.#makers.get(made) ?? []));
   }
 
   /** Whether the file makes objects with the function. */
@@ -325,6 +326,7 @@ export class Functions {
     const isObject = [...given.types].every((type) => typeof type !== "string");
     const prototype = isObject ? given : join(objectPart(given), this.flow.builtIns.prototype("Object"));
     const instance = objectOf({ name, prototype });
+    this.#makers.set(instance, maker);
     const callable: NewObject = {
       functions: (callee) =>
         this.#declarationsIn(
@@ -366,7 +368,7 @@ export class Functions {
   }
 
   /** The call of the context runs its function, and once. */
-  readonly isRunOnce = ({ fn, call }: Context): boolean => this.isOnlyCallee(call, fn);
+  readonly isRunOnce = ({ fn, call }: CallContext): boolean => this.isOnlyCallee(call, fn);
 
   /** `at` is a call of `fn` that calls nothing else, or a `fn.call(…)`. */
   isOnlyCallee(at: ts.Node, fn: ts.Node | string): boolean {

@@ -2,10 +2,14 @@
 //
 // #9853 — a function as columns of numbers comes back as itself, or with exactly what a pass changed.
 import { describe, expect, it } from "vitest";
+import { ByValue } from "../src/ir/analysis/by-value.js";
 import { asBlockId, asValueId, irVal, type IrBlock, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { dropInstruction, join, keepBlocks, renameOperands } from "../src/ir/packed/edits.js";
 import { FixedParts } from "../src/ir/packed/fixed-parts.js";
-import { NONE, PackedFunction } from "../src/ir/packed/packed-function.js";
+import { NONE, type PackedFunction } from "../src/ir/packed/packed-function.js";
+import { readFunction } from "../src/ir/packed/read-function.js";
+import { readingOf } from "../src/ir/packed/reading.js";
+import { unpackFunction } from "../src/ir/packed/unpack-function.js";
 import { ValueNumbers } from "../src/ir/packed/value-numbers.js";
 import { cleanUp } from "../src/ir/passes/clean-up.js";
 import { createGvnCounters, reuseValues } from "../src/ir/passes/gvn-core.js";
@@ -61,7 +65,7 @@ const goesTo = (target: number): IrBlock["terminator"] => ({
   kind: "br",
   branch: { target: asBlockId(target), args: [] },
 });
-const pack = (fn: IrFunction) => new PackedFunction(fn, new FixedParts());
+const pack = (fn: IrFunction) => readFunction(fn, new FixedParts());
 
 const nested = () =>
   functionOf({
@@ -74,9 +78,29 @@ const nested = () =>
   });
 
 describe("a packed function", () => {
+  it("reserves the rows for nested instructions and their operands on the first read", () => {
+    const fn = nested();
+    const packed = pack(fn);
+    expect([packed.instrCount, packed.operandCount, packed.firstCount]).toEqual([7, 15, 4]);
+    expect(packed.part).toHaveLength(packed.instrCount);
+    expect(packed.operands).toHaveLength(packed.operandCount);
+    expect(packed.firsts).toHaveLength(packed.firstCount);
+    expect(unpackFunction(packed)).toBe(fn);
+  });
+
+  it("counts empty arms and block terminators separately", () => {
+    const empty: IrInstr = { kind: "if.stmt", cond: v(2), then: [], else: [], result: null, resultType: null };
+    const fn = functionOf({ instrs: [empty], terminator: goesTo(1) }, { instrs: [], terminator: returns(0) });
+    const packed = pack(fn);
+    expect(packed.part).toHaveLength(1);
+    expect([...packed.operands]).toEqual([2, 0]);
+    expect([...packed.firsts]).toEqual([NONE, NONE]);
+    expect(unpackFunction(packed)).toBe(fn);
+  });
+
   it("comes back as itself when nothing changed", () => {
     const fn = nested();
-    expect(pack(fn).unpacked()).toBe(fn);
+    expect(unpackFunction(pack(fn))).toBe(fn);
   });
 
   it("gives new objects only to what changed and to what holds it", () => {
@@ -84,11 +108,11 @@ describe("a packed function", () => {
     const packed = pack(fn);
     const [first, outer, last] = fn.blocks[0]!.instrs as [IrInstr, IrInstr & { kind: "if" }, IrInstr];
     const inner = outer.then[0] as IrInstr & { kind: "if" };
-    packed.forEach(packed.blocks[0]!.first, (instr) => {
-      if (packed.sourceOf(instr) !== inner.then[0]) return;
-      expect(renameOperands(packed, packed.uses.at[instr]!, packed.useCount.at[instr]!, new Map([[3, 1]]))).toBe(true);
+    packed.forEach(packed.blockFirst[0]!, (instr) => {
+      if (packed.sources[instr] !== inner.then[0]) return;
+      expect(renameOperands(packed, packed.uses[instr]!, packed.useCount[instr]!, new Map([[3, 1]]))).toBe(true);
     });
-    const after = packed.unpacked().blocks[0]!.instrs;
+    const after = unpackFunction(packed).blocks[0]!.instrs;
     expect(after[1]).toEqual({ ...outer, then: [{ ...inner, then: [times(7, 1, 1)] }] });
     expect([after[0], after[2]]).toEqual([first, last]);
     expect(after[0]).toBe(first);
@@ -103,31 +127,31 @@ describe("a packed function", () => {
       { instrs: [], terminator: returns(0) },
     );
     const packed = pack(fn);
-    keepBlocks(packed, (block) => block.source !== fn.blocks[1]);
-    expect(packed.unpacked().blocks).toEqual([
+    keepBlocks(packed, (block) => block !== 1);
+    expect(unpackFunction(packed).blocks).toEqual([
       { ...fn.blocks[0], terminator: goesTo(1) },
       { ...fn.blocks[2], id: asBlockId(1) },
     ]);
-    expect(() => keepBlocks(packed, (block) => block.source !== fn.blocks[2])).toThrow("missing block 1");
+    expect(() => keepBlocks(packed, (block) => block !== 1)).toThrow("missing block 1");
   });
 
   it("links one buffer behind another", () => {
     const packed = pack(functionOf({ instrs: [number(3, 1), number(4, 2)], terminator: returns(3) }));
-    const first = packed.blocks[0]!.first;
-    const second = packed.next.at[first]!;
-    packed.next.at[first] = NONE;
+    const first = packed.blockFirst[0]!;
+    const second = packed.next[first]!;
+    packed.next[first] = NONE;
     expect(join(packed, NONE, second)).toBe(second);
     expect(join(packed, first, second)).toBe(first);
-    expect(packed.unpacked()).toBe(packed.fn);
+    expect(unpackFunction(packed)).toBe(packed.fn);
   });
 
   it("marks a dropped instruction and all inside of it", () => {
     const packed = pack(nested());
-    const outer = packed.next.at[packed.blocks[0]!.first]!;
+    const outer = packed.next[packed.blockFirst[0]!]!;
     const inside: number[] = [];
     packed.forEachInside(outer, (instr) => inside.push(instr));
     dropInstruction(packed, outer, undefined);
-    expect(inside.map((instr) => packed.part.at[instr])).toEqual(new Array(5).fill(NONE));
+    expect(inside.map((instr) => packed.part[instr])).toEqual(new Array(5).fill(NONE));
   });
 });
 
@@ -175,23 +199,68 @@ describe("numbered lists", () => {
   });
 });
 
-describe("numbers shared by the functions of a program", () => {
+describe("the readings of the functions of a program", () => {
+  const functions = [
+    nested(),
+    functionOf({ instrs: [number(3, 2), number(4, 2), times(5, 3, 0), times(6, 4, 0)], terminator: returns(6) }),
+    functionOf({ instrs: [times(3, 0, 1), choice(6, 2, [times(4, 0, 1)], [number(5, 1)])], terminator: returns(6) }),
+    functionOf(
+      { instrs: [number(3, 2)], terminator: goesTo(2) },
+      { instrs: [number(4, 1)], terminator: returns(4) },
+      { instrs: [times(5, 3, 3)], terminator: returns(5) },
+    ),
+  ];
+  const clean = (fn: IrFunction) =>
+    cleanUp(fn, { reuseValues: (packed) => reuseValues(packed, {}, createGvnCounters()) });
+
   it("change no function, whatever was read before it", () => {
-    const functions = [
-      nested(),
-      functionOf({ instrs: [number(3, 2), number(4, 2), times(5, 3, 0), times(6, 4, 0)], terminator: returns(6) }),
-      functionOf({ instrs: [times(3, 0, 1), choice(6, 2, [times(4, 0, 1)], [number(5, 1)])], terminator: returns(6) }),
-    ];
-    const clean = (order: readonly IrFunction[], parts?: FixedParts) => {
-      const reuse = (packed: PackedFunction) => reuseValues(packed, {}, createGvnCounters());
-      const results = new Map(order.map((fn) => [fn, cleanUp(fn, { parts, reuseValues: reuse })]));
-      return functions.map((fn) => results.get(fn));
-    };
-    const alone = clean(functions);
-    const parts = new FixedParts();
-    expect(clean(functions, parts)).toEqual(alone);
-    expect(clean([...functions].reverse(), parts)).toEqual(alone);
-    expect(clean([...functions].reverse(), new FixedParts())).toEqual(alone);
+    const alone = functions.map(clean);
+    // Copies, which nothing is remembered of.
+    const again = structuredClone(functions).reverse().map(clean).reverse();
+    expect(again).toEqual(alone);
     expect(alone[1]).not.toBe(functions[1]);
+  });
+
+  it("say of a cleaned function what a new reading says", () => {
+    const told = (packed: PackedFunction) =>
+      packed.blockSources.map((source, block) => {
+        const words: unknown[] = [source, packed.terminators[block], ...packed.targetsOf(block)];
+        packed.forEachUse(packed.blockUses[block]!, packed.blockUseCount[block]!, (value) => words.push(value));
+        packed.forEach(packed.blockFirst[block]!, (instr) => {
+          words.push(packed.sources[instr], packed.part[instr], packed.result[instr]);
+          words.push(packed.useCount[instr], packed.bufferCount[instr]);
+          packed.forEachOperand(instr, (value) => words.push(value));
+        });
+        return words;
+      });
+    for (const fn of functions.map(clean)) {
+      const reading = readingOf(fn);
+      expect(reading.fn).toBe(fn);
+      const anew = readFunction(fn, reading.parts);
+      expect(told(reading)).toEqual(told(anew));
+      expect(reading.valueRange).toBeGreaterThanOrEqual(anew.valueRange);
+    }
+  });
+});
+
+describe("a map by value", () => {
+  it("keeps the order in which values were set first", () => {
+    const map = new ByValue<string>(4).set(v(3), "a").set(v(1), "b").set(v(3), "c").set(v(9), "d");
+    const entries = [
+      [3, "c"],
+      [1, "b"],
+      [9, "d"],
+    ];
+    expect([...map]).toEqual(entries);
+    expect([map.size, map.has(v(0)), map.get(v(9)), [...map.keys()], [...map.values()]]).toEqual([
+      3,
+      false,
+      "d",
+      [3, 1, 9],
+      ["c", "b", "d"],
+    ]);
+    const visited: unknown[] = [];
+    map.forEach((entry, value) => visited.push([value, entry]));
+    expect(visited).toEqual(entries);
   });
 });

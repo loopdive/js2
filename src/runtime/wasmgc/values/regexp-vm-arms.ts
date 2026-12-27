@@ -23,6 +23,7 @@ import {
   get,
   if_,
   inc,
+  le,
   lt,
   mul,
   ne,
@@ -117,10 +118,14 @@ const C1 = 29; // i32 backref left-hand unit (#1912)
 export const INB = 30; // i32 direction-aware in-bounds flag (#1911)
 export const BUDGET = 31; // i32 length-scaled step budget (#3549)
 
-// Only Prepared keeps the most recent alternative in registers. A negative
+// Prepared keeps the newest run of alternatives in locals. A negative
 // PC means the stack owns every outstanding alternative (PC zero is valid).
 export const PENDING_PC = 32;
 export const PENDING_SP = 33;
+export const PENDING_FIRST = 34;
+export const REPEAT_COST = 35;
+export const EXIT_UNIT = 36;
+export const EXIT_PC = 37;
 
 /** The declared locals, in index order from `PC`: the same frame as the indices above. */
 export function runLocals(operands: Operands): LocalDef[] {
@@ -155,6 +160,10 @@ export function runLocals(operands: Operands): LocalDef[] {
       : ([
           { name: "pendingPc", type: { kind: "i32" } },
           { name: "pendingSp", type: { kind: "i32" } },
+          { name: "pendingFirst", type: { kind: "i32" } },
+          { name: "repeatCost", type: { kind: "i32" } },
+          { name: "exitUnit", type: { kind: "i32" } },
+          { name: "exitPc", type: { kind: "i32" } },
         ] satisfies LocalDef[])),
   ];
 }
@@ -241,7 +250,7 @@ export function restoreCaps(operands: Operands, slots: NeutralInstr[] | "saved" 
   return slots === "saved" ? copy : if_(needsSnapshot(slots), copy);
 }
 
-export function foldCh(): NeutralInstr[] {
+function foldCh(): NeutralInstr[] {
   // stack: ch ; produce fold(ch)
   // fold = (ch>=0x41 && ch<=0x5a) ? ch+0x20 : ch
   return [
@@ -262,39 +271,39 @@ export function foldCh(): NeutralInstr[] {
   ];
 }
 
-/** The ordinary arms and a choice with a consuming first step test the same current unit. */
-function acceptsAny(dotAll: NeutralInstr[]): NeutralInstr[] {
-  return and(get(INB), or(ne(dotAll, c(0)), eqz(isLineTerm(CH))));
+// A single code unit uses the same predicate on its own and immediately
+// after a split. The class helper must never see the end sentinel.
+const charMatches = (a: NeutralInstr[]) => and(get(INB), eq(get(CH), a));
+const anyMatches = (a: NeutralInstr[]) => and(get(INB), or(ne(a, c(0)), eqz(isLineTerm(CH))));
+function classMatches(operands: Operands, offset: NeutralInstr[], negated: NeutralInstr[]) {
+  const search = call(operands.classMatchFuncIdx, get(CTAB), offset, get(CH), negated);
+  if (operands.deferBacktrackFrames === false) return andThen(get(INB), search);
+  // A single interval needs no search. Keep the end sentinel outside
+  // even a negated range, as for the ordinary class helper.
+  const word = (i: number): NeutralInstr[] => [
+    ...get(CTAB),
+    ...add(offset, c(i)),
+    { op: "sequence.get", type: operands.i32ArrayTypeIdx },
+  ];
+  const inside = and(ge(get(CH), word(1)), le(get(CH), word(2)));
+  return andThen(get(INB), sel(I32, eq(word(0), c(1)), eq(inside, eqz(negated)), search));
 }
+const consumeUnit = (matches: NeutralInstr[]) => if_(matches, advance1(), set(FAILED, c(1)));
 
-function acceptsClass(operands: Operands, index: NeutralInstr[], negated: NeutralInstr[]): NeutralInstr[] {
-  return andThen(get(INB), call(operands.classMatchFuncIdx, get(CTAB), index, get(CH), negated));
-}
+export const charArm = () => consumeUnit(charMatches(get(A)));
+export const foldedCharArm = () => consumeUnit(and(get(INB), eq([...get(CH), ...foldCh()], get(A))));
+export const anyArm = () => consumeUnit(anyMatches(get(A)));
+export const classArm = (operands: Operands) => consumeUnit(classMatches(operands, get(A), get(B)));
 
-export function acceptsChar(wanted: NeutralInstr[]): NeutralInstr[] {
-  return and(get(INB), eq(get(CH), wanted));
-}
-
-function consume(test: NeutralInstr[]): NeutralInstr[] {
-  return if_(test, advance1(), set(FAILED, c(1)));
-}
-
-export function anyArm(): NeutralInstr[] {
-  return consume(acceptsAny(get(A)));
-}
-
-export function classArm(operands: Operands): NeutralInstr[] {
-  return consume(acceptsClass(operands, get(A), get(B)));
-}
-
-/** PC now names the first arm. A holds its opcode and B still holds the other target. */
-export function acceptsChoiceUnit(operands: Operands): NeutralInstr[] {
-  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset);
+/** OP is the first opcode of the preferred path. A and B still hold
+ * the split targets, so read that opcode's operands relative to A. */
+export function choiceUnitMatches(operands: Operands): NeutralInstr[] {
+  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, A);
   return sel(
     I32,
-    eq(get(A), c(ReOp.CHAR)),
-    acceptsChar(word(1)),
-    sel(I32, eq(get(A), c(ReOp.ANY)), acceptsAny(word(1)), acceptsClass(operands, word(1), word(2))),
+    eq(get(OP), c(ReOp.CLASS)),
+    classMatches(operands, word(1), word(2)),
+    sel(I32, eq(get(OP), c(ReOp.CHAR)), charMatches(word(1)), anyMatches(word(1))),
   );
 }
 
@@ -470,18 +479,8 @@ export function cpClassArm(operands: Operands): NeutralInstr[] {
   ];
 }
 
-export function advance1(): NeutralInstr[] {
-  // sp += dir (#1911 — backwards in lookbehind sub-programs); pc++
-  return [
-    { op: "local.get", index: SP },
-    { op: "local.get", index: DIR },
-    { op: "i32.add" },
-    { op: "local.set", index: SP },
-    { op: "local.get", index: PC },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "local.set", index: PC },
-  ];
+function advance1(): NeutralInstr[] {
+  return [...set(SP, add(get(SP), get(DIR))), ...inc(PC)];
 }
 
 function isLineTerm(local: number): NeutralInstr[] {
@@ -505,7 +504,7 @@ function isLineTerm(local: number): NeutralInstr[] {
   ];
 }
 
-/** Materialise an alternative before its register pair or its captures are overwritten. */
+/** Materialise the pending positions before overwriting their locals or captures. */
 export function saveAlternative(operands: Operands, target: number, position: number): NeutralInstr[] {
   return [...growStackIfFull(operands), ...pushFrame(operands, target, position)];
 }
@@ -1047,35 +1046,17 @@ export function lookaroundArm(operands: Operands): NeutralInstr[] {
 // Grow STACK if TOP == CAP_USED: double capacity, array.copy old -> new.
 function growStackIfFull(operands: Operands): NeutralInstr[] {
   const { frameArrayTypeIdx: frameArrIdx } = operands;
-  return [
-    { op: "local.get", index: TOP },
-    { op: "local.get", index: CAP_USED },
-    { op: "i32.ge_s" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        // newCap = CAP_USED * 2
-        { op: "local.get", index: CAP_USED },
-        { op: "i32.const", value: 2 },
-        { op: "i32.mul" },
-        { op: "local.set", index: CAP_USED },
-        // NEWSTACK = array.new_default(newCap)
-        { op: "local.get", index: CAP_USED },
-        { op: "sequence.new_default", type: frameArrIdx },
-        { op: "local.set", index: NEWSTACK },
-        // copy old (TOP frames) into new
-        { op: "local.get", index: NEWSTACK },
-        { op: "i32.const", value: 0 },
-        { op: "local.get", index: STACK },
-        { op: "i32.const", value: 0 },
-        { op: "local.get", index: TOP },
-        { op: "sequence.copy", to: frameArrIdx, from: frameArrIdx },
-        { op: "local.get", index: NEWSTACK },
-        { op: "local.set", index: STACK },
-      ],
-    },
-  ];
+  return if_(ge(get(TOP), get(CAP_USED)), [
+    ...set(CAP_USED, mul(get(CAP_USED), c(2))),
+    ...set(NEWSTACK, get(CAP_USED), [{ op: "sequence.new_default", type: frameArrIdx }]),
+    ...get(NEWSTACK),
+    ...c(0),
+    ...get(STACK),
+    ...c(0),
+    ...get(TOP),
+    { op: "sequence.copy", to: frameArrIdx, from: frameArrIdx },
+    ...set(STACK, get(NEWSTACK)),
+  ]);
 }
 
 // Frames are private to a slot. Popping or pooling a stack leaves the slot's
@@ -1087,6 +1068,7 @@ function pushFrame(operands: Operands, target: number, position: number): Neutra
     ...get(target),
     ...get(position),
     ...(lazy ? [{ op: "global.get" as const, index: capsDummyGlobalIdx }] : get(SNAP)),
+    ...(lazy ? get(PENDING_FIRST) : []),
     { op: "record.new", type },
     { op: "local.set", index: FRAME },
     ...get(STACK),
@@ -1106,7 +1088,7 @@ function pushFrame(operands: Operands, target: number, position: number): Neutra
     [
       ...storeFrame(type, 0, get(target)),
       ...storeFrame(type, 1, get(position)),
-      ...(lazy ? [] : storeFrame(type, 2, get(SNAP))),
+      ...(lazy ? storeFrame(type, 3, get(PENDING_FIRST)) : storeFrame(type, 2, get(SNAP))),
     ],
   );
   return [...(lazy ? [] : snapshotCaps(operands)), ...(reuseFrames ? update : allocate), ...inc(TOP)];

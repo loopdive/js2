@@ -2,8 +2,17 @@ import { ALL_STRATEGIES, isMeasured, type BenchmarkResult, type Strategy } from 
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-/** (#8054) The Wasm lanes, all compiled on the Prepared path. */
-const WASM_STRATEGIES: Strategy[] = ["gc-native", "linear-memory"];
+/** (#8054) The compiled lanes, all on the Prepared path, and their columns. */
+const COMPILED: Partial<Record<Strategy, string>> = {
+  "gc-native": "GC-native",
+  "linear-memory": "Linear",
+  native: "Native",
+};
+const COMPILED_STRATEGIES = Object.keys(COMPILED) as Strategy[];
+const COMPILED_TITLES = Object.values(COMPILED);
+
+/** The two lines that open a table. */
+const tableHead = (...titles: string[]) => [`| ${titles.join(" | ")} |`, `|${titles.map(() => "---").join("|")}|`];
 
 interface GroupedRow {
   name: string;
@@ -165,8 +174,7 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
 
   // Summary table
   lines.push("## Summary\n");
-  lines.push("| Benchmark | JS | GC-native | Linear | Winner |");
-  lines.push("|-----------|-----|-----------|--------|--------|");
+  lines.push(...tableHead("Benchmark", "JS", ...COMPILED_TITLES, "Winner"));
   for (const row of rows) {
     const cols = ALL_STRATEGIES.map((s) => {
       const r = row.results.get(s);
@@ -200,8 +208,7 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
   const withOps = rows.filter((row) => Array.from(row.results.values()).some((r) => isMeasured(r) && r.opsPerCall));
   if (withOps.length > 0) {
     lines.push("\n## Cost per operation (ns)\n");
-    lines.push("| Benchmark | ops/call | JS | GC-native | Linear |");
-    lines.push("|-----------|----------|-----|-----------|--------|");
+    lines.push(...tableHead("Benchmark", "ops/call", "JS", ...COMPILED_TITLES));
     for (const row of withOps) {
       const ops = Array.from(row.results.values()).find((r) => isMeasured(r) && r.opsPerCall)?.opsPerCall;
       const cols = ALL_STRATEGIES.map((s) => {
@@ -215,22 +222,19 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
 
   // Speedup vs JS
   lines.push("\n## Speedup vs JS baseline\n");
-  lines.push("| Benchmark | GC-native | Linear |");
-  lines.push("|-----------|-----------|--------|");
+  lines.push(...tableHead("Benchmark", ...COMPILED_TITLES));
   for (const row of rows) {
-    const gc = speedup(row, "js", "gc-native");
-    const lm = speedup(row, "js", "linear-memory");
-    lines.push(`| ${row.name} | ${gc} | ${lm} |`);
+    const speedups = COMPILED_STRATEGIES.map((strategy) => speedup(row, "js", strategy));
+    lines.push(`| ${row.name} | ${speedups.join(" | ")} |`);
   }
 
   // Binary sizes
   const hasSizes = rows.some((r) => Array.from(r.results.values()).some((v) => v.binarySize));
   if (hasSizes) {
     lines.push("\n## Binary sizes\n");
-    lines.push("| Benchmark | GC-native | Linear |");
-    lines.push("|-----------|-----------|--------|");
+    lines.push(...tableHead("Benchmark", ...COMPILED_TITLES));
     for (const row of rows) {
-      const cols = WASM_STRATEGIES.map((s) => {
+      const cols = COMPILED_STRATEGIES.map((s) => {
         const r = measured(row, s);
         return r?.binarySize ? fmtSize(r.binarySize) : "—";
       });
@@ -241,10 +245,11 @@ export function generateMarkdown(results: BenchmarkResult[]): string {
   // Compile times. (#8054) The Prepared compile and wasm-opt are separate columns; before the switch one figure
   // covered both, so the "compile" column alone is not comparable with older reports.
   lines.push("\n## Compile times\n");
-  lines.push("| Benchmark | GC-native compile | GC-native wasm-opt | Linear compile | Linear wasm-opt |");
-  lines.push("|-----------|-------------------|--------------------|----------------|-----------------|");
+  lines.push(
+    ...tableHead("Benchmark", ...COMPILED_TITLES.flatMap((title) => [`${title} compile`, `${title} wasm-opt`])),
+  );
   for (const row of rows) {
-    const cols = WASM_STRATEGIES.flatMap((s) => {
+    const cols = COMPILED_STRATEGIES.flatMap((s) => {
       const r = measured(row, s);
       return [r?.compileMs, r?.optimizeMs].map((ms) => (ms ? fmtMs(ms) : "—"));
     });

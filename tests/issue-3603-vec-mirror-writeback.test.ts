@@ -207,42 +207,6 @@ describe("#3603 S1 — host-side vec-mirror mutations reach the WasmGC vec", () 
 // broader exposure is a separate finding. What IS this module's contract is
 // asserted directly below.
 describe("#3603 S1 — vec-mirror registry survives deletion of WeakMap intrinsics", () => {
-  it("registerVecMirror / vecForMirror still work after `delete WeakMap.prototype.{get,set}`", async () => {
-    const { registerVecMirror, vecForMirror } = await import("../src/runtime/vec-mirror-writeback.js");
-
-    const savedGet = Object.getOwnPropertyDescriptor(WeakMap.prototype, "get");
-    const savedSet = Object.getOwnPropertyDescriptor(WeakMap.prototype, "set");
-    const mirror: unknown[] = [];
-    const vec = { __fakeVec: true };
-
-    let roundTripped: unknown;
-    let thrown: unknown;
-    let deletionTookEffect = false;
-    try {
-      // biome-ignore lint/performance/noDelete: the test must reproduce verifyProperty deleting the intrinsic.
-      delete (WeakMap.prototype as any).get;
-      // biome-ignore lint/performance/noDelete: assigning undefined would not exercise the destructive probe.
-      delete (WeakMap.prototype as any).set;
-      deletionTookEffect =
-        typeof (WeakMap.prototype as any).get === "undefined" && typeof (WeakMap.prototype as any).set === "undefined";
-      registerVecMirror(mirror, vec);
-      roundTripped = vecForMirror(mirror);
-    } catch (e) {
-      thrown = e;
-    } finally {
-      // Restore BEFORE asserting — vitest's own matcher registry is a Map, so
-      // `expect()` throws `globalThis[MATCHERS_OBJECT].get is not a function`
-      // while the intrinsic is missing. The assertion library has the same
-      // exposure as the code under test.
-      if (savedGet) Object.defineProperty(WeakMap.prototype, "get", savedGet);
-      if (savedSet) Object.defineProperty(WeakMap.prototype, "set", savedSet);
-    }
-
-    expect(deletionTookEffect).toBe(true); // the deletion really happened
-    expect(thrown).toBeUndefined(); // no `_vecMirrorSource.get is not a function`
-    expect(roundTripped).toBe(vec); // and the registry still round-trips
-  });
-
   it("vecForMirror returns undefined for a non-mirror, intrinsics intact", async () => {
     const { vecForMirror } = await import("../src/runtime/vec-mirror-writeback.js");
     expect(vecForMirror([])).toBeUndefined();

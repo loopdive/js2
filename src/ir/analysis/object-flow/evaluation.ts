@@ -32,14 +32,16 @@ import {
   open,
   ownObjects,
   STRING,
+  type Type,
   UNDEFINED,
 } from "./known.js";
-import { type AbstractObject, ANY, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
+import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
 import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { keysOfType, spelledKeys } from "./keys.js";
+import { givesPrototypeKey, keysOfType, spelledKeys } from "./keys.js";
+import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Audit } from "./audit.js";
@@ -82,8 +84,6 @@ export class Evaluation {
   readonly #walks = new Map<ts.Statement, Walk>();
   /** What the checker answers for a name does not change from round to round. */
   readonly #symbols = new Map<ts.Identifier, ts.Symbol | undefined>();
-  /** The keys a `for … in` steps through, one at a time. */
-  readonly constants = new Map<ts.Symbol, string>();
   place: Place = {};
 
   constructor(
@@ -112,10 +112,10 @@ export class Evaluation {
   readonly valueOf = (node: ts.Expression): Known => this.#valueAt(skipOuterExpressions(node));
 
   /** The same in the current context alone, where the code belongs to it. */
-  valueHere(outer: ts.Expression): Known {
+  readonly valueHere = (outer: ts.Expression): Known => {
     const node = skipOuterExpressions(outer);
     return this.#values.get(this.flow.contexts.copy(node, node)) ?? NONE;
-  }
+  };
 
   #valueAt(key: object): Cell {
     if (!this.#values.has(key)) this.#values.set(key, this.flow.cell());
@@ -197,18 +197,23 @@ export class Evaluation {
     const node = spelled && skipOuterExpressions(spelled);
     if (node && api.isNumericLiteral(node)) return [node.text];
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
-    const constant = symbol && this.constants.get(symbol);
+    const constant = symbol && this.flow.contexts.keyOf(symbol, node!);
     if (constant !== undefined) return [constant];
     const texts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
     if (texts.length > 0) return texts;
-    return unknown ? [ANY] : [...new Set([...types].flatMap(keysOfType))];
+    // (#9943) `modules[names(modules)[0]]`, as esbuild calls a CommonJS module.
+    const names = !unknown && node ? nameInList(node, this) : undefined;
+    const ofType = (type: Type): readonly Key[] => (names && type === "string" ? [...names] : keysOfType(type));
+    return unknown ? [ANY] : [...new Set([...types].flatMap(ofType))];
   }
 
   nameKeys(name: ts.PropertyName): readonly Key[] {
-    // `["__proto__"]` is a property like any other.
-    if (api.isComputedPropertyName(name))
-      return this.keysOf(name.expression).map((key) => (key === "__proto__" ? ANY : key));
-    return [api.isBigIntLiteral(name) ? ANY : name.text];
+    if (api.isBigIntLiteral(name)) return [ANY];
+    const keys = api.isComputedPropertyName(name) ? this.keysOf(name.expression) : [name.text];
+    // Only `{ __proto__: x }` and a pattern mean the prototype.
+    const isOwn =
+      api.isComputedPropertyName(name) || !(api.isPropertyAssignment(name.parent) || isBinding(name.parent));
+    return isOwn ? keys.map((key) => this.flow.ownKey(key)) : keys;
   }
 
   expression(outer: ts.Expression): Known {
@@ -222,7 +227,7 @@ export class Evaluation {
 
   #record(node: ts.Expression, given: Known): Known {
     const value = this.refine(node, given);
-    for (const key of new Set([node, this.flow.contexts.copy(node, node)])) this.#valueAt(key).add(value);
+    for (const key of this.flow.contexts.copies(node, node)) this.#valueAt(key).add(value);
     return value;
   }
 
@@ -267,14 +272,17 @@ export class Evaluation {
     if (api.isDeleteExpression(node)) return this.#delete(node);
     if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
-    if (api.isStringLiteralLike(node)) return STRING;
+    if (api.isStringLiteralLike(node)) {
+      if (givesPrototypeKey(node)) this.flow.usePrototypeKey();
+      return STRING;
+    }
     if (api.isRegularExpressionLiteral(node))
       return this.flow.construct(this.flow.builtIns.global("RegExp")!, { listed: [] }, node);
     if (api.isMetaProperty(node)) {
       const isTarget = node.keywordToken === api.SyntaxKind.NewKeyword;
       return join(
         open("new.target or import.meta", node),
-        isTarget ? this.flow.read(this.self(node), "constructor", node) : NONE,
+        isTarget ? this.flow.functions.targetOf(this.self(node)) : NONE,
       );
     }
     switch (node.kind) {
@@ -299,6 +307,7 @@ export class Evaluation {
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
     const parts = this.flow.builtIns.array(node.template, STRING, UNDEFINED);
     this.flow.define(parts, "raw", parts);
+    if (api.isStringLiteralLike(node.template)) this.expression(node.template);
     const spans = api.isTemplateExpression(node.template) ? node.template.templateSpans : [];
     const listed = [parts, ...spans.map(({ expression }) => this.expression(expression))];
     return this.#invoke(node.tag, { listed }, node);
@@ -307,8 +316,14 @@ export class Evaluation {
   #yield(node: ts.YieldExpression): Known {
     const value = node.expression ? this.expression(node.expression) : UNDEFINED;
     const sent = join(this.place.fn?.sent ?? NONE, UNDEFINED);
-    this.place.fn?.yielded.add(node.asteriskToken ? this.flow.iterate(value, node, { delegate: { sent } }) : value);
-    return node.asteriskToken ? open("result of the generator behind yield*", node) : sent;
+    if (!node.asteriskToken) {
+      this.place.fn?.yielded.add(value);
+      return sent;
+    }
+    // The value of the last step is the result, and no step tells whether it is the last.
+    const given = this.flow.iterate(value, node, { delegate: { sent } });
+    this.place.fn?.yielded.add(given);
+    return join(given, UNDEFINED);
   }
 
   self(node: ts.Node): Known {
@@ -448,12 +463,15 @@ export class Evaluation {
       own.self.add(this.flow.functions.constructParent(inClass, own.self, args, node));
       return own.self;
     }
-    if (isImportExpression(node)) return this.#import(node);
+    if (isImportExpression(node)) return this.#import(node, args);
     const result = this.#invoke(node.expression, args, node);
     return api.isOptionalChain(node) ? join(result, UNDEFINED) : result;
   }
 
-  #import(node: ImportCall): Known {
+  #import(node: ImportCall, args: Arguments): Known {
+    this.flow.conversions.add(argument(args, 0));
+    // The options, whose properties it reads.
+    this.flow.outside.handOut(argument(args, 1));
     const { audit, builtIns } = this.flow;
     if (!audit) return open("imported module", node);
     if (importPhase(node) === "evaluate") return open("imported module", node, From.host);

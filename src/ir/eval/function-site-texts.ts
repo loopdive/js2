@@ -22,7 +22,7 @@ import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import type { FunctionKeyword } from "./function-kinds.js";
 import { leavesOwnScope, storesNone, type StoresProperty } from "./function-text-scope.js";
 import { calleeIsUnshadowedGlobal } from "./literal-eval-site.js";
-import { reachedTexts } from "./reached-texts.js";
+import { reachedTexts, slicedScriptBodies } from "./reached-texts.js";
 import { suspendsCaller } from "./text-at-call.js";
 
 export type FunctionSite = ts.CallExpression | ts.NewExpression;
@@ -101,8 +101,10 @@ export function declarationOfTexts(
   if (!pieces) return undefined;
   const sourceFile = parsedPieces(pieces, keyword);
   if (sloppyScriptCertainlyThrows(sourceFile)) return "error";
-  if (!holdsFunctionText(sourceFile, "anonymous", pieces.parameters, keyword) || hasScriptOnlyEarlyError(sourceFile))
-    return undefined;
+  const isOne = holdsFunctionText(sourceFile, "anonymous", pieces.parameters, keyword);
+  // Parameters and a body that parse by themselves make one function (`fitsFunctionSourceText`).
+  if (!isOne && sloppyScriptCertainlyParses(sourceFile)) return "error";
+  if (!isOne || hasScriptOnlyEarlyError(sourceFile)) return undefined;
   const declaration = literalFunctionDeclaration(sourceFile);
   // TypeScript's parse leaves this error (§15.5.1, §15.8.1) to its checker.
   return declaration.parameters.some(suspendsCaller) ? "error" : declaration;
@@ -267,10 +269,12 @@ export function functionSiteTexts(
   index: number,
   allowStringBindings: boolean,
   storesProperty: StoresProperty,
+  inferCandidates = true,
 ): readonly FunctionSiteText[] {
   const literal = literalFunctionPieces(site, allowStringBindings);
-  const mayBeKnown = !literal && allowStringBindings && calleeIsUnshadowedGlobal(site, "Function");
-  const candidates = mayBeKnown ? reachedTexts(site).texts : [];
+  const mayBeKnown = !literal && inferCandidates && calleeIsUnshadowedGlobal(site, "Function");
+  const reached = mayBeKnown && allowStringBindings ? reachedTexts(site).texts : [];
+  const candidates = mayBeKnown && !reached.length ? slicedScriptBodies(site) : reached;
   const texts: FunctionSiteText[] = [];
   const add = (made: LiteralFunctionPieces | undefined, pieces?: readonly string[]) => {
     const text = made && validFunctionText(made, `${DYNAMIC_FUNCTION_PREFIX}${index + texts.length}`, storesProperty);
@@ -281,14 +285,25 @@ export function functionSiteTexts(
   return texts;
 }
 
-/** The texts of the literal `Function` sites of `files`, in source order, numbered from `index` on. */
+/** Number literal scripts first. That keeps their names stable if the compiler drops the candidates and retries. */
 export function functionTextsOf(files: readonly ts.SourceFile[], index: number): readonly FunctionSiteText[] {
   const texts: FunctionSiteText[] = [];
+  const dynamic: FunctionSite[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) || ts.isNewExpression(node))
-      texts.push(...functionSiteTexts(node, index + texts.length, false, storesNone));
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      const found = functionSiteTexts(node, index + texts.length, false, storesNone, false);
+      texts.push(...found);
+      if (
+        !found.length &&
+        node.arguments?.length === 1 &&
+        ts.isCallExpression(node.arguments[0]!) &&
+        calleeIsUnshadowedGlobal(node, "Function")
+      )
+        dynamic.push(node);
+    }
     ts.forEachChild(node, visit);
   };
-  for (const file of files) if (/\bFunction\s*\(/.test(file.text)) visit(file);
+  for (const file of files) if (/\bFunction\b/.test(file.text)) visit(file);
+  for (const site of dynamic) texts.push(...functionSiteTexts(site, index + texts.length, false, storesNone));
   return texts;
 }

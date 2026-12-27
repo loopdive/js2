@@ -12,8 +12,9 @@ function body(instrs: IrInstr[], asyncPlan?: object): IrFunction {
     name: "probe",
     unitId: "probe",
     params: [],
-    blocks: [{ instrs, terminator: { kind: "return", values: [] } }],
+    blocks: [{ blockArgs: [], instrs, terminator: { kind: "return", values: [] } }],
     asyncPlan,
+    valueCount: 4,
   } as unknown as IrFunction;
 }
 
@@ -31,6 +32,7 @@ describe("#9797 value definitions", () => {
       else: [number(2)],
       elseValue: 2,
       result: 3,
+      resultType: null,
     } as unknown as IrInstr;
     const fn = body([number(0), choice]);
     const before = definitionsOf(fn);
@@ -56,8 +58,8 @@ describe("#9797 value definitions", () => {
       name: "shared",
       binding: { kind: "source", bindingId: "ir-binding:v1:global:shared" },
     };
-    const store = { kind: "global.set", target, value: 0, result: null } as unknown as IrInstr;
-    const load = { kind: "global.get", target, result: 1 } as unknown as IrInstr;
+    const store = { kind: "global.set", target, value: 0, result: null, resultType: null } as unknown as IrInstr;
+    const load = { kind: "global.get", target, result: 1, resultType: null } as unknown as IrInstr;
     const writer = body([number(0), store]);
     const reader = {
       ...body([number(0)], { states: [{ id: 0, body: [load], terminator: { kind: "resolve", value: 1 } }] }),
@@ -71,10 +73,15 @@ describe("#9797 value definitions", () => {
   });
 
   it("traces a divisor back through a slot after a rewrite", () => {
-    const store = { kind: "slot.write", slotIndex: 0, value: 0, result: null } as unknown as IrInstr;
-    const load = { kind: "slot.read", slotIndex: 0, result: 1 } as unknown as IrInstr;
+    const store = { kind: "slot.write", slotIndex: 0, value: 0, result: null, resultType: null } as unknown as IrInstr;
+    const load = { kind: "slot.read", slotIndex: 0, result: 1, resultType: null } as unknown as IrInstr;
     const operation = (op: string) =>
-      body([number(0), store, load, { kind: "binary", op, lhs: 0, rhs: 1, result: 2 } as unknown as IrInstr]);
+      body([
+        number(0),
+        store,
+        load,
+        { kind: "binary", op, lhs: 0, rhs: 1, result: 2, resultType: null } as unknown as IrInstr,
+      ]);
     const first = operation("f64.mul");
     const zeros = new ProgramZeros([first], new Map(), new Set());
     expect(zeros.of(first)(asValueId(0))).toBe(true);

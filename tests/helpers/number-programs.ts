@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8886, #8951) Programs about arrays of numbers: each runs compiled and in the JS engine. */
 import { createContext, runInContext } from "node:vm";
+import { expect } from "vitest";
 import { compileMulti } from "../../src/test262/test262-prepared-entry.js";
 import { laneOptions } from "./backend-parity.js";
 import type { Backend } from "./neutral-programs.js";
 import { yieldToRpc } from "./prepared-compile-after-rpc.js";
+
+export type { Backend };
 
 /** Compiles `source` on the Prepared path and runs it, as test262 does where its exceptions have a kind. */
 export async function buildNumberProgram(source: string, backend: Backend, exceptionKindExport = false) {
@@ -19,13 +22,17 @@ export async function buildNumberProgram(source: string, backend: Backend, excep
   if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
   (exports.__module_init as (() => void) | undefined)?.();
+  const run = exports.run as () => number;
   // Only a realm that makes a typed array or an array has its methods.
   return {
-    value: (exports.run as () => number)(),
+    run,
+    value: run(),
     bytes: result.binary.length,
     realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => Buffer.from(result.binary).includes(name)),
     // A store into an object.
     storesMembers: Buffer.from(result.binary).includes("__member_set"),
+    // (#10062) The quick test whether an array is iterated by its indices.
+    testsIteration: Buffer.from(result.binary).includes("iterates-by-indices"),
   };
 }
 
@@ -46,3 +53,9 @@ export const seen = (module: string, body: string): NumberProgram => [
    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
    return hash;`,
 ];
+
+/** `program` answers the same number compiled as in the JS engine. */
+export async function expectSameNumber(program: NumberProgram, backend: Backend): Promise<void> {
+  const source = numberProgramSource(program);
+  expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
+}

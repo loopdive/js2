@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { forEachInstrDeep, type IrInstr, type IrInstrIf } from "../src/ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
-import { irVal, verifyIrFunction } from "../src/ir/index.js";
+import { irVal } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import { splitNumbers } from "../src/ir/passes/split-numbers.js";
 import { laneOptions } from "./helpers/backend-parity.js";
@@ -136,12 +137,14 @@ describe("#9058 the code of a site", () => {
   const copy = `function copy(o, i) { o[i] = o[i + 1]; }\n`;
 
   it(
-    "asks for the element first in a program with TypedArrays, and only there",
+    "asks for the element first where a TypedArray is one of several values, and only there",
     async () => {
       const element = (calls: string[]) =>
         calls.filter((name) => /typed-array-(read|write)-number$/.test(name)).map((name) => name.split("-").at(-2));
-      expect(element(await callsOf(`${copy}copy(new Uint8Array(2), 0); var out = "";`))).toEqual(["read", "write"]);
-      expect(element(await callsOf(`${copy}copy([1, 2], 0); var out = "";`))).toEqual([]);
+      const mixed = `${copy}copy(new Uint8Array(2), 0); copy([1, 2], 0); var out = "";`;
+      expect(element(await callsOf(mixed))).toEqual(["read", "write"]);
+      for (const only of ["[1, 2]", "new Uint8Array(2)"])
+        expect(element(await callsOf(`${copy}copy(${only}, 0); var out = "";`))).toEqual([]);
     },
     SLOW,
   );

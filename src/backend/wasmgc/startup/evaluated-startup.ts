@@ -3,22 +3,19 @@
 // (#9059) A program's top-level code, run while compiling: the WasmGC counterpart of `linear/evaluated-startup.ts`. The
 // emitted module only makes the objects that are left.
 
-import { withBody } from "../../../wasm/model/instruction-walk.js";
+import { rewriteInstructions, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import { withoutFinishedSetups } from "../../../wasm/physical/finished-setups.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { rewriteBodies, roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
+import { roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { ConstantObjects } from "./constant-objects.js";
 import { creationOrder } from "./creation-order.js";
 import { ObjectLoader } from "./object-loader.js";
 import { isPacked, stateReader, withStateReaders } from "./object-readers.js";
 import { objectTypes, type ObjectTypes } from "./object-types.js";
-import { readStartedHeap, type StartedHeap } from "./started-heap.js";
-
-/** What one value of an object takes in the module, about. */
-const VALUE_BYTES = 3;
+import { readStartedHeap, type StartedHeap, VALUE_BYTES } from "./started-heap.js";
 
 /** `module` with its start already done, or `module` itself when it has none or it must stay at run time. */
 export function evaluateStartup<M extends PhysicalModuleStorage>(module: M, start: StartModule): M {
@@ -33,7 +30,7 @@ export function evaluateStartup<M extends PhysicalModuleStorage>(module: M, star
   const started = start(withStateReaders(withStepLimit(module), types));
   if (!started) return module;
   const alreadyThere = module.globals.reduce((total, { init }) => total + init.length, 0);
-  const room = alreadyThere + roomIn(started.size) / VALUE_BYTES;
+  const room = alreadyThere * VALUE_BYTES + roomIn(started.size);
   const reader = stateReader(started.exports, types);
   const goesOn = withoutFinishedSetups(module, reader.global);
   const heap = readStartedHeap(reader, types, goesOn, room);
@@ -70,7 +67,7 @@ function withObjects<M extends PhysicalModuleStorage>(module: M, heap: StartedHe
       ? [{ index: positions.get(index)!, type: module.globals[index]!.type, object: value.object }]
       : [],
   );
-  if (!order.others.length && !order.late.length) return evaluated;
+  if (!order.others.length && !order.late.length && !constants.unfilled.size) return evaluated;
   const {
     module: added,
     segments,
@@ -103,17 +100,10 @@ function isUsedTwice({ globals, objects }: StartedHeap, shared: ReadonlySet<numb
 
 /** Rewrites code for a module that has its globals at `positions`. A list that two bodies share stays one. */
 function withGlobalsAt(positions: ReadonlyMap<number, number>): (body: Instr[]) => Instr[] {
-  const lists = new Map<Instr[], Instr[]>();
-  const move = (body: Instr[]): Instr[] => {
-    const known = lists.get(body);
-    if (known) return known;
-    const moved = body.map((instr) =>
-      instr.op === "global.get" || instr.op === "global.set"
-        ? { ...instr, index: positions.get(instr.index)! }
-        : rewriteBodies(instr, move),
-    );
-    lists.set(body, moved);
-    return moved;
-  };
-  return move;
+  return rewriteInstructions((body, at) => {
+    const instr = body[at]!;
+    return instr.op === "global.get" || instr.op === "global.set"
+      ? [{ ...instr, index: positions.get(instr.index)! }]
+      : undefined;
+  });
 }

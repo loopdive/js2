@@ -1,5 +1,9 @@
 # Target architecture: the layered compiler & the backend contract
 
+> **History.** Written while js2 still had its first compiler, which wrote Wasm straight from the syntax tree
+> (`src/codegen/`, `src/codegen-linear/`). That compiler was removed in December 2026 (#8896). For the structure of today
+> see [`codegen-axes.md`](codegen-axes.md).
+
 > The **end-state module architecture** this compiler is migrating toward,
 > ratified 2026-07-04 (architect, Fable). Umbrella issues: **#3029** (clean
 > architecture / backend extensibility) and **#3030** (stable serializable IR

@@ -20,6 +20,7 @@ import { whereModuleBinding } from "./module-namespace-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { answerAtProxy, carrierLink } from "./proxy-link-bodies.js";
+import { abortOnProxy } from "./proxy-realm-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   beforeEffectiveWrite,
@@ -166,6 +167,7 @@ export function buildFunctionPrototypeLinkDefinition(objectTypeIdx: TypeHandle):
  * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]]. So does (#9020) the chain of
  * a function (`fromFunction`), `js.object.function-inherits`. (#9723) `js.object.closes-cycle` (`endsAtProxy`) is
  * §10.1.2.1 step 8: it follows the link of a proxy carrier and ends at a proxy, where the others abort.
+ * (#9757) Theirs is the run-time abort, where a TypedArray's chain goes on at a proxy: the realm cannot call its trap.
  */
 export function buildSourceObjectInheritsDefinition(
   d: BuiltinFunctionPrototypeOperands,
@@ -213,6 +215,7 @@ export function buildSourceObjectInheritsDefinition(
           { op: "local.get", index: 1 },
           { op: "call", funcIdx: d.sameValue },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
+          ...(d.proxyLink && !endsAtProxy ? abortOnProxy(d.proxyLink, cursor) : []),
           { op: "br", depth: 0 },
         ],
       },
@@ -608,6 +611,18 @@ export function buildPrimitiveSetDefinition(d: SourceObjectSetOperands): SourceO
 }
 
 /**
+ * Keeps the status of the kernel's HasProperty on the stack, `local` as scratch: the run-time abort where the kernel has
+ * no answer, as at a proxy.
+ */
+export const stopUnlessKnown = (local: number): NeutralInstr[] => [
+  { op: "local.tee", index: local },
+  { op: "i32.const", value: status.needsImplicitPrototype },
+  { op: "i32.gt_u" },
+  { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+  { op: "local.get", index: local },
+];
+
+/**
  * Read the kernel's HasProperty status. An incomplete root answers `false`, so the caller can supply a fallback; an
  * unavailable receiver traps.
  */
@@ -618,11 +633,7 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.has },
-      { op: "local.tee", index: 2 },
-      { op: "i32.const", value: status.needsImplicitPrototype },
-      { op: "i32.gt_u" },
-      { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-      { op: "local.get", index: 2 },
+      ...stopUnlessKnown(2),
       { op: "i32.const", value: status.present },
       { op: "i32.eq" },
     ],

@@ -9,8 +9,6 @@ import type { ImportedNames, Statement } from "../frontend/python/syntax.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
-import type { CompileResult } from "../index.js";
-import { failResult } from "./output.js";
 import { isPythonFile, type ProgramFiles } from "./python-files.js";
 
 /** A Python file that cannot be compiled. */
@@ -26,7 +24,8 @@ type PythonProgram = ProgramFiles & { readonly entry: string };
 interface WithPythonModules<Program> {
   readonly program: Program;
   readonly failures: readonly PythonFailure[];
-  readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
+  /** `nameOf`: the name that a file of `program` has once its types are erased. */
+  readonly joinSources?: (nameOf: (file: string) => string) => IrWholeProgramPreparationInput["joinSources"];
   /** What a program that is Python only in part needs for the kernels it calls. */
   readonly image?: KernelImage;
   /** (#9886) What the evaluation left of a program that calls the kernels of a library. No module stands for it. */
@@ -126,9 +125,9 @@ function withFacades<Program extends PythonProgram>(
   const entry = facadeName(program.entry);
   return {
     program: { ...program, entry, files, ...(resolutions && { resolutions: facadeResolutions(resolutions) }) },
-    joinSources: (sources) =>
+    joinSources: (nameOf) => (sources) =>
       [...modules].reduce(
-        (joined, [file, module]) => module.join(joined, normalizeMultiFileName(facadeName(file)).replace(/ts$/, "js")),
+        (joined, [file, module]) => module.join(joined, normalizeMultiFileName(nameOf(facadeName(file)))),
         sources,
       ),
   };
@@ -153,10 +152,3 @@ const facadeResolutions = (resolutions: ProjectModuleResolutions): ProjectModule
       Object.fromEntries(Object.entries(edges).map(([specifier, target]) => [specifier, facadeName(target)])),
     ]),
   );
-
-/** The direct path's answer for a program with a Python file. */
-export function refusedOnDirectPath(files: ProgramFiles["files"]): CompileResult | undefined {
-  const file = Object.keys(files).find(isPythonFile);
-  const message = "Only the IR path compiles Python files: leave out 'ir: false' (--no-ir)";
-  return file === undefined ? undefined : failResult([{ message, file, line: 1, column: 1, severity: "error" }]);
-}

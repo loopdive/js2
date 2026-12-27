@@ -2,15 +2,34 @@
 /** What a finished module needs for the kernels of Python's libraries: their memory and the functions of the host. */
 import type { KernelImage } from "../frontend/python/staged/kernels.js";
 import { pagesOf } from "../backend/linear/memory-image.js";
+import { emitBinary } from "../emit/binary.js";
+import { STACK_POINTER, STACK_SIZE } from "../frontend/addressed-module.js";
 import type { WasmModule } from "../ir/types.js";
+import { joinFunctions, withCode } from "../link/compiled-functions.js";
 import { connectHosts, defineFunction, openModule, START_UP } from "../runtime/platform/host-functions.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "../shared/contracts/webgpu-kernels-abi.js";
 
 const CLOCKS = [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK];
 
+export interface CompletedModule {
+  readonly module: WasmModule;
+  /** Its binary, where functions that were compiled beforehand are in the module as empty ones. */
+  readonly emit?: () => { readonly binary: Uint8Array };
+}
+
 /** `program` with the image. */
-export function withKernelImage(program: WasmModule, { hosts, segments, memorySize }: KernelImage): WasmModule {
+export function withKernelImage(program: WasmModule, image: KernelImage): CompletedModule {
+  const { compiled, compiledStubs } = image;
+  const module = withMemoryAndHosts(program, image);
+  if (compiledStubs.length === 0) return { module };
+  const codes = joinFunctions(module, compiled, compiledStubs, { pointer: STACK_POINTER, size: STACK_SIZE });
+  return { module, emit: () => ({ binary: withCode(emitBinary(module), codes) }) };
+}
+
+export const binaryOf = ({ module, emit }: CompletedModule): Uint8Array => emit?.().binary ?? emitBinary(module);
+
+function withMemoryAndHosts(program: WasmModule, { hosts, segments, memorySize }: KernelImage): WasmModule {
   const module = openModule(program);
   module.memories = module.memories.map(() => ({ min: pagesOf(memorySize) }));
   module.dataSegments = [...module.dataSegments, ...segments];

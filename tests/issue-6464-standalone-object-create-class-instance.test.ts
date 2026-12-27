@@ -26,6 +26,7 @@
 // FAILS on the base tree (`dynGetter` answered `-1`, `dynSelfIsSelf` answered
 // `false`). The second is the byte-neutrality guard: a module with no dynamic
 // `Object.create` and the `gc` lane must be untouched.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile, compileMulti } from "../src/index.js";
@@ -114,13 +115,9 @@ async function instantiateStandalone(source: string): Promise<Record<string, () 
     ...STANDALONE,
   } as never);
   expect(result.success, result.errors.map((item) => item.message).join("\n")).toBe(true);
-  const imports = (result.importObject ?? {}) as WebAssembly.Imports & {
-    __setInstance?: (i: WebAssembly.Instance) => void;
-  };
-  const { instance } = await WebAssembly.instantiate(result.binary as unknown as BufferSource, imports);
-  imports.__setInstance?.(instance);
-  (instance.exports as { __module_init?: () => void }).__module_init?.();
-  return instance.exports as unknown as Record<string, () => unknown>;
+  const { instance } = await WebAssembly.instantiate(result.binary as unknown as BufferSource, result.importObject);
+  (wrapCompiledExports(result, instance) as { __module_init?: () => void }).__module_init?.();
+  return wrapCompiledExports(result, instance) as unknown as Record<string, () => unknown>;
 }
 
 describe("#6464 Object.create(<value>.prototype) on the standalone lane", () => {

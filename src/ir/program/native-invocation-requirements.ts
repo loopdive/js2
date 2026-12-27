@@ -16,7 +16,7 @@ import { WHOLE_RUNTIME_ARITIES, type NativeSourceClosureRequirements } from "./n
 import {
   occurrenceAt,
   isProjected,
-  occurrenceRows,
+  occurrencesOfKind,
   indexNativeStringValueOwners,
   type NativeStringValueOwner,
 } from "./native-string-value-demands.js";
@@ -37,10 +37,8 @@ import {
   reconcileNativeGetterInvocationRequirements,
   type NativeGetterInvocationUse,
 } from "./native-getter-invocation-requirements.js";
-import { NATIVE_INTRINSIC_SELECTORS } from "../../runtime/contracts/native-realm-catalog.js";
-import { PROGRAM_ACCESSOR_HALVES } from "../../runtime/contracts/program-accessors.js";
 import { REGEXP_LEGACY_SETTABLE } from "../../runtime/contracts/realm-regexp-legacy.js";
-import { definesAccessors } from "../runtime/ordinary-object-callables.js";
+import { bringsProgramAccessor } from "./program-accessors.js";
 import {
   BUILTIN_CALLER_CALLABLES,
   builtinCallerCallableSignature,
@@ -268,16 +266,6 @@ function undefinedScalarArguments(
   });
 }
 
-/** Whether the read `call` of a realm function names an accessor's that runs in the program. */
-const namesProgramAccessor = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, IrInstr>): boolean => {
-  const selector = definitions.get(call.args.at(-1)!);
-  return (
-    selector?.kind === "const" &&
-    selector.value.kind === "i32" &&
-    Object.hasOwn(PROGRAM_ACCESSOR_HALVES, NATIVE_INTRINSIC_SELECTORS[selector.value.value]!)
-  );
-};
-
 function calculate(
   source: NativeSourceClosureRequirements,
   objectAccess?: NativeObjectAccessRequirements,
@@ -320,15 +308,12 @@ function calculate(
             (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
           )))
     );
-  for (const { occurrence, bufferIndex, instruction } of occurrenceRows(demands)) {
+  for (const { occurrence, bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"])) {
     const buffer = demands.buffers[bufferIndex]!;
-    if (buffer.view !== "projection" || instruction.kind !== "call") continue;
-    const call: IrInstrCall = instruction,
-      binding = call.target.binding;
+    if (buffer.view !== "projection") continue;
+    const { binding } = call.target;
     if (binding.kind !== "intrinsic") continue;
-    realmAccessors ||=
-      definesAccessors(binding.symbol) ||
-      (binding.symbol === "js.object.intrinsic" && namesProgramAccessor(call, definitionsOf(buffer.ownerUnitId)));
+    realmAccessors ||= bringsProgramAccessor(call, (value) => definitionsOf(buffer.ownerUnitId).get(value));
     const kind = closureInvocationKind(binding.symbol);
     if (!kind) continue;
     const arity = closureMethodArity(binding.symbol);
@@ -506,13 +491,12 @@ export function planNativeInvocationRequirements(
   return invocationPacks.issue(pack);
 }
 
+const PROOF_KINDS = ["call", "intrinsic", "coerce.to_externref"] as const;
 function needsObjectResultProof(source: NativeSourceClosureRequirements): boolean {
-  const index = indexNativeStringValueOwners(source.demands);
   for (const owner of source.demands.owners) {
     const types = preparedValueTypes(owner.projectedFunction);
-    for (const occurrence of index.occurrences.get(owner.unitId)!) {
+    for (const { occurrence, instruction } of occurrencesOfKind(source.demands, PROOF_KINDS, owner.unitId)) {
       if (!isProjected(source.demands, occurrence)) continue;
-      const { instruction } = occurrenceAt(source.demands, occurrence)!;
       if (
         instruction.kind === "call" &&
         instruction.target.binding.kind === "intrinsic" &&

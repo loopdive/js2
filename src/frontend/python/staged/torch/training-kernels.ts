@@ -3,6 +3,9 @@
 
 /** What `map` calculates, by the numbers that tensors.ts and operations.ts give it. */
 export const TRAINING_KERNELS = String.raw`
+float __pytorch_erff(float x);
+void __pytorch_random_integers(int *to, int count, int from, unsigned range);
+
 /* For each element of a tensor of the size a to d the sum of e * f * g * h others. */
 void kernel_sum(float *to, const float *from, SHAPE, STEPS(from), int e, int f, int g, int h, int e_step, int f_step, int g_step, int h_step) {
   EACH {
@@ -29,7 +32,7 @@ void kernel_map(int kind, float *to, const float *x, int count, double extra) {
       case 8: to[i] = fabs(v); break;
       /* The derivatives of gelu, gelu_tanh and relu. */
       case 16:
-        to[i] = 0.5 * (1 + error_function(v * 0.70710678118654752440)) + v * 0.39894228040143267794 * exp(-0.5 * v * v);
+        to[i] = 0.5 * (1 + __pytorch_erff(v * 0.70710678118654752440)) + v * 0.39894228040143267794 * exp(-0.5 * v * v);
         break;
       case 17:
         inner = tanh(0.79788456080286535588 * (v + 0.044715 * v * v * v));
@@ -100,6 +103,6 @@ void kernel_adam(float *at, const float *gradient, float *means, float *squares,
 }
 
 void kernel_random_integers(int *to, int count, int from, int range) {
-  for (int i = 0; i < count; i++) to[i] = from + (int)(random_bits() % (unsigned)range);
+  __pytorch_random_integers(to, count, from, range);
 }
 `;

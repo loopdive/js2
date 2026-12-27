@@ -6,8 +6,6 @@
 // value read from such a home stays dynamic through what passes it on (a local, a returned value, a call, another
 // var), whatever the checker infers; a typed position it would reach refuses by name.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import type { IrFunction, IrGlobalRef, IrInstr } from "../src/ir/core/nodes.js";
 import { legalizeDynamicGlobals } from "../src/ir/program/dynamic-value-legalization.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
@@ -44,15 +42,6 @@ const messages = (result: { errors: readonly { message: string }[] }) => result.
  * compile, and a read before the initializer is what the dynamic home is for.
  */
 async function run(source: string, fileName = "test.js"): Promise<"returned" | "threw"> {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   await yieldToRpc();
   const result = await compile(source, options(fileName));
   expect(
@@ -380,12 +369,15 @@ describe("#7354 H — the dynamic home of a script var", () => {
     expect((exports.main as () => number)()).toBe(1);
   });
 
-  // A repeated var with the brief's `var b = a` is not a JavaScript-level refusal: the checker types `b` as number
-  // and reports the later `undefined` store, which the strict entry refuses as a front-end error.
-  it("refuses the front-end type error of an undefined store into a number-typed var", async () => {
-    expect(await refusal("var a = 1; var b = a; b = undefined;")).toContain(
-      "Type 'undefined' is not assignable to type 'number'.",
-    );
+  // JavaScript has no type error here. The same source in a TypeScript file is checked before lowering.
+  const storeUndefined = "var a = 1; var b = a; b = undefined;";
+
+  it("observes undefined after a JavaScript store into an initially numeric var", async () => {
+    expect(await run(storeUndefined + " if (b !== undefined) throw 1;")).toBe("returned");
+  });
+
+  it("refuses the front-end type error of an undefined store into a number-typed TypeScript var", async () => {
+    expect(await refusal(storeUndefined, "entry.ts")).toContain("Type 'undefined' is not assignable to type 'number'.");
   });
 });
 
@@ -417,6 +409,24 @@ describe("#7354 H — legalizeDynamicGlobals", () => {
     const out = legalizeDynamicGlobals(functions, globals, storedBy);
     expect(out.functions).toBe(functions);
     expect(out.globals).toBe(globals);
+  });
+
+  it("resolves each dynamic owner once and leaves evaluation-only globals without a store", () => {
+    const functions = [fn("init", []), fn("other", [])];
+    const globals = [
+      global("a", { kind: "dynamic" }, "init"),
+      global("n", f64, "init"),
+      global("b", { kind: "dynamic" }, "other"),
+    ];
+    const calls: typeof globals = [];
+    const result = legalizeDynamicGlobals(functions, globals, (entry) => {
+      calls.push(entry);
+      return entry === globals[2] ? undefined : storedBy(entry);
+    });
+    expect(calls).toEqual([globals[0], globals[2]]);
+    expect(result.functions[0]!.blocks[0]!.instrs.map((instr) => instr.kind)).toEqual(["intrinsic", "global.set"]);
+    expect(result.functions[1]).toBe(functions[1]);
+    expect(result.globals[2]!.binding.type).toEqual({ kind: "val", val: { kind: "externref" } });
   });
 
   it("stores undefined into each dynamic global first, in its owner only, and types it as the carrier", () => {

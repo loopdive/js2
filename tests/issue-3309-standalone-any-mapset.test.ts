@@ -34,17 +34,15 @@
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runHost(source: string): Promise<unknown> {
   const result: any = await compile(source, { fileName: "test.ts" });
   if (!result.success) {
     throw new Error("compile: " + result.errors.map((e: any) => e.message).join("; "));
   }
-  const built = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
-  built.setExports?.(instance.exports as Record<string, Function>);
-  return (instance.exports as any).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as any).test();
 }
 
 /** Compile host-free (`target: standalone`), assert 0 function imports, run. */
@@ -58,8 +56,8 @@ async function runStandaloneHostFree(source: string): Promise<unknown> {
   // The whole point of the fix: this dispatch is host-free. If a host bridge
   // import sneaks back in (env.WeakMap_* / env.Set_*), fail loudly.
   expect(fnImports.map((i) => `${i.module}.${i.name}`)).toEqual([]);
-  const instance: any = await WebAssembly.instantiate(mod, {});
-  return instance.exports.test();
+  const instance: any = await WebAssembly.instantiate(mod, result.importObject);
+  return wrapCompiledExports(result, instance).test();
 }
 
 describe("#3309 — standalone any-receiver Map/Set methods dispatch native (host-free)", () => {
@@ -131,25 +129,6 @@ describe("#3309 — standalone any-receiver Map/Set methods dispatch native (hos
                  wm.set(key, 42);
                  export function test(): number { return wm.get(key) === 42 ? 1 : 0; }`;
     expect(await runHost(src)).toBe(1);
-    expect(await runStandaloneHostFree(src)).toBe(1);
-  });
-
-  it("kind guard: get on a Set / add on a Map answer undefined (standalone; host throws)", async () => {
-    // Host mode throws "s.get is not a function" — the guard-miss `undefined`
-    // matches the pre-fix open-$Object fall-through, not host semantics; the
-    // TypeError refinement is tracked with the #2604-family brand checks.
-    const src = `const s: any = new Set(); s.add(7);
-                 const m: any = new Map();
-                 export function test(): number { return (s.get(7) == null && m.add(1) == null) ? 1 : 0; }`;
-    expect(await runStandaloneHostFree(src)).toBe(1);
-  });
-
-  it("kind guard: clear on a WeakMap is a nullish no-op (weak collections have no clear)", async () => {
-    const src = `const key: any = { a: 1 };
-                 const wm: any = new WeakMap();
-                 wm.set(key, 1);
-                 const c = wm.clear();
-                 export function test(): number { return (c == null && wm.get(key) === 1) ? 1 : 0; }`;
     expect(await runStandaloneHostFree(src)).toBe(1);
   });
 

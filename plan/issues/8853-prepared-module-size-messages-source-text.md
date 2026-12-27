@@ -4,7 +4,7 @@ title: "Half of the compiled Acorn module is error messages and function source 
 status: ready
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-26
 priority: medium
 horizon: m
 complexity: M
@@ -23,8 +23,8 @@ loc-budget-allow:
 
 # #8853 — the text a Prepared module carries
 
-The project lead started slices 1 and 2 on 2026-12-23. Both are done, see [slice 1](#result-slice-1) and
-[slice 2](#result-slice-2). Slices 3 and 4 are not started.
+Slices 1 to 3 are done, see [slice 1](#result-slice-1), [slice 2](#result-slice-2) and [slice 3](#result-slice-3).
+Slice 4 is not started.
 
 ## Problem
 
@@ -172,3 +172,45 @@ What changed:
 
 Review by an agent with fresh context, 2026-12-23: no wrong answer found. Fixed: the pass did not look into async states
 (no program reached that), it had a copy of the walk in `retarget-calls.ts`, and the tests covered one backend.
+
+## Plan, slice 3
+
+Measured 2026-12-26 on main 611d14cef: Acorn's self-parse as an esbuild bundle (`format: "iife"`), WasmGC, optimized, has
+3,297,711 bytes, of which 2.6 MB are texts. The bundle's source is in it several times: as the text of the function
+around everything, and again for every function in it.
+
+- **Where.** `src/backend/wasmgc/texts/`, a pass over the finished WasmGC module, after the startup that runs while
+  compiling. The passes that know a string by its global are done then, so none of them changes. What the startup read is
+  among its objects already, and the texts that only it needed are gone.
+- **Which** (`literal-texts.ts`). Strings of more than 64 units that code only keeps as a source text, and of more than
+  256 units where code reads them, because reading a stored text takes a call. Nothing, if that saves under 512 units.
+- **Storage** (`text-store.ts`). One passive data segment. Every code unit is written as UTF-8 writes a character of that
+  number: ASCII takes one byte, half of a surrogate pair is possible, and a text can begin and end at any unit. A text that
+  is part of another one is a place in it, found by its pieces of 32 units and not by a search through everything.
+- **Use** (`text-reader.ts`). The global holds a small object with the place. The string is made on first use and kept
+  there.
+- **Source texts.** A function object keeps the small object, and the string is made when the field `[[SourceText]]` is
+  read. So `toString` answers the exact text, and a program that never asks never makes it.
+- **Reuse.** `ModuleAdditions` (before: `LoaderModule` of the startup) takes what a pass adds, now with parameters.
+- **Not covered:** a library compiled for other programs and a program on top of one, a relocatable object, and a separate
+  RegExp module. They are joined with a second module and keep their strings as before. Linear memory has its own form.
+- **Quality.** No knowledge of texts in other passes; one encoder, one decoder, one kind of stored text.
+
+## Result, slice 3
+
+Measured 2026-12-26 on main b531bc09c and this branch, Node 25.9, Wasmtime 52, 4 cores, both builds with `-O3`.
+
+| Bundle of Acorn's self-parse | Base | Slice 3 |
+| --- | ---: | ---: |
+| Module, with function names | 3,344,652 | 1,662,091 |
+| gzip -9 | 478,733 | 401,973 |
+| `new WebAssembly.Instance`, median of 9 in V8 | 28.6 ms | 2.6 ms |
+| `new WebAssembly.Module`, median of 9 in V8 | 26.9 ms | 2.3 ms |
+| Parse, a round in V8 / Wasmtime | 110 / 249 ms | 108 / 249 ms |
+
+A program that started while compiling is as large as before where its start read the texts: they are among its objects,
+with two bytes a character (left for a later slice). A loop that reads a constant of 100 characters is as fast as before.
+
+A reviewer with fresh context found four faults in the first version, all fixed: the pass ran before the startup, which
+then gave up on programs with more than about 36,000 characters and wrote texts twice; loops read constants 3.5 times
+slower; and the search for repeated texts took quadratic time.

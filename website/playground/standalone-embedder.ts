@@ -44,6 +44,13 @@ export interface StandaloneInstance {
   stop(): void;
 }
 
+/** What the program's `main()` answers, as a line of output. */
+export async function mainAnswer({ exports }: StandaloneInstance): Promise<string | undefined> {
+  const answer = await (exports.main as () => unknown)();
+  if (answer === undefined) return undefined;
+  return `→ ${typeof answer === "object" ? JSON.stringify(answer) : String(answer)}`;
+}
+
 /** Whether the program was compiled for a graphics processor and uses it. */
 export const usesDevice = ({ capabilityRequirements = [] }: CompileResult): boolean =>
   capabilityRequirements.some(({ id }) => id === EMBEDDER_WEBGPU_KERNELS.capabilityId);

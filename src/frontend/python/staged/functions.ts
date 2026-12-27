@@ -42,12 +42,14 @@ export function bindArguments(
     );
   const [unknown] = keywords.keys();
   if (unknown !== undefined) raise("TypeError", `${name}() got an unexpected keyword argument '${unknown}'`, at);
-  if (next < args.values.length)
+  if (next < args.values.length) {
+    const optional = parameters.filter(({ standard, only }) => standard && only !== "keyword").length;
     raise(
       "TypeError",
-      `${name}() takes ${accepted(next, parameters.filter(({ standard, only }) => standard && only !== "keyword").length)} but ${args.values.length} ${args.values.length === 1 ? "was" : "were"} given`,
+      `${name}() takes ${accepted(next, optional)} but ${args.values.length} ${args.values.length === 1 ? "was" : "were"} given`,
       at,
     );
+  }
   for (const [kind, names] of [["positional", missing] as const, ["keyword-only", missingNamed] as const])
     if (names.length)
       raise(

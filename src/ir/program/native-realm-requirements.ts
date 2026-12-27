@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
-import { occurrenceRows } from "./native-string-value-demands.js";
+import { occurrencesOfKind } from "./native-string-value-demands.js";
 import {
   type PrimitiveObjectConstructor,
   primitiveObjectSelector,
@@ -231,12 +231,10 @@ function convertsNumbers(access: NativeObjectAccessRequirements): boolean {
   // rather than owners × occurrences.
   const calls = new Map<string, NumberCallRow[]>();
   const callKey = (unitId: IrUnitId, view: string) => JSON.stringify([unitId, view]);
-  for (const row of occurrenceRows(demands)) {
-    const call = row.instruction;
-    if (call.kind !== "call") continue;
+  for (const { bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"])) {
     const declaration = irNumberConversionCallableDeclaration(call.target);
     if (!declaration) continue;
-    const region = demands.buffers[row.bufferIndex]!;
+    const region = demands.buffers[bufferIndex]!;
     const key = callKey(region.ownerUnitId, region.view);
     const entry = { call, declaration };
     const rows = calls.get(key);
@@ -413,6 +411,8 @@ const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp",
 const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.create-arguments",
   "js.object.create-array",
+  "js.object.try-own-values",
+  "js.object.try-own-entries",
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.built-ins",
   "js.object.built-in-keys",
@@ -1048,6 +1048,12 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
     (fromConstructor || read.has(symbol)) && held.has(owner) ? [value] : [],
   );
 }
+/** The queries of every own key of an object, (#9741) `Object.isFrozen` too. */
+const ALL_KEY_QUERIES: ReadonlySet<string> = new Set([
+  "js.object.own-keys",
+  "js.object.own-names",
+  "js.object.test-integrity",
+]);
 /**
  * (#8547) The rows of `held` that a query of all own keys can reach, each of which the realm then holds complete
  * (`completeRow`): of a built-in the source names, that row; of any other value (`Reflect.ownKeys(x)`), every held row
@@ -1056,7 +1062,7 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
  * (#8752) %Symbol.prototype% is complete where the program makes Symbol objects: their conversion finds its @@toPrimitive.
  */
 function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly string[] {
-  const queries = uses.filter(({ feature }) => feature === "js.object.own-keys" || feature === "js.object.own-names");
+  const queries = uses.filter(({ feature }) => ALL_KEY_QUERIES.has(feature));
   const named = new Set(
     queries.flatMap(({ receiverIntrinsicSelector: selector }) =>
       selector === undefined ? [] : [NATIVE_INTRINSIC_SELECTORS[selector]!],

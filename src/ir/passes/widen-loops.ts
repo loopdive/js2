@@ -31,10 +31,11 @@ const F64_LANES: Lanes = {
 
 export function widenLoops(fn: IrFunction): IrFunction {
   let types: ReadonlyMap<IrValueId, IrType> | undefined;
-  return groupIterations(fn, (loop, facts, fresh) => {
-    const found = sideBySideLoop(loop, F64_LANES, facts, (types ??= irValueTypes(fn)));
-    return found && widen(loop, found, F64_LANES, fresh);
-  });
+  return groupIterations(
+    fn,
+    (loop, facts) => sideBySideLoop(loop, F64_LANES, facts, (types ??= irValueTypes(fn))),
+    (loop, found, fresh) => widen(loop, found, F64_LANES, fresh),
+  );
 }
 
 /** The loop over full groups. */
@@ -75,5 +76,10 @@ function widen(
     lanes.set(instr.result, result);
     return [...splats, { ...next, result, resultType: V128 }];
   };
-  return groupLoop(loop, new IterationCopy(counter, count - 1, fresh), () => loop.body.flatMap(widened));
+  const last = new IterationCopy(counter, count - 1, fresh);
+  return groupLoop(loop, last, () => {
+    // `sideBySideLoop` lets the body read from the test only what is the same in all iterations.
+    for (const [value, copy] of last.values) first.values.set(value, copy);
+    return loop.body.flatMap(widened);
+  });
 }

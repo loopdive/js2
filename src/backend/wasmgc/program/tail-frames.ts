@@ -10,7 +10,6 @@
  */
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { replaceTailCalls, type TailCall as TailCallOf } from "../../../wasm/model/tail-calls.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -20,6 +19,9 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import { cleanEntries } from "./clean-entries.js";
 import { freeName } from "./function-names.js";
 import { invocationExpression } from "./invocation-scope.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+const RETURNS = seek(["return"]);
 
 type TailCall = TailCallOf<NeutralInstr>;
 type Module = PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots };
@@ -61,8 +63,6 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
   };
   const replacement = (fn: WasmFunction<NeutralInstr>, call: TailCall): NeutralInstr | undefined => {
     const own = results(fn.typeIdx);
-    // An open module keeps its extern carrier, which Wasmtime 47 lost across `return_call` (codegen/ir-tail-call.ts).
-    if (own.some((type) => type.kind === "externref")) return undefined;
     const fits = (typeIdx: number) => sameValTypes(results(typeIdx), own);
     if (call.op === "function.call") return fits(call.type) ? { op: "function.tail_call", type: call.type } : undefined;
     const callee = physicalFunctionIndex(mod, call.funcIdx);
@@ -105,9 +105,8 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
 }
 
 function returnsProperly(body: NeutralInstr[]): boolean {
-  let proper = false;
-  walkInstructionDag(body, (op) => {
-    if (op.op === "return" && op.properTail) proper = true;
+  return rowsOf(body, RETURNS).some((row) => {
+    const { op } = siteAt(row);
+    return op.op === "return" && op.properTail;
   });
-  return proper;
 }

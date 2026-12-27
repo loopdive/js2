@@ -21,6 +21,11 @@ export const WELL_KNOWN_SYMBOL_IDS = Object.freeze({
 
 export type WellKnownSymbolName = keyof typeof WELL_KNOWN_SYMBOL_IDS;
 
+/** The names of all well-known symbols. */
+export const WELL_KNOWN_SYMBOLS: ReadonlySet<WellKnownSymbolName> = new Set(
+  Object.keys(WELL_KNOWN_SYMBOL_IDS) as WellKnownSymbolName[],
+);
+
 /** The well-known symbol `name` spells (as the member of `Symbol`: `iterator`), if it is one. */
 export const wellKnownSymbolNamed = (name: string): WellKnownSymbolName | undefined =>
   Object.hasOwn(WELL_KNOWN_SYMBOL_IDS, name) ? (name as WellKnownSymbolName) : undefined;
@@ -38,15 +43,4 @@ export function wellKnownSymbolName(id: number): WellKnownSymbolName | undefined
   return (Object.keys(WELL_KNOWN_SYMBOL_IDS) as WellKnownSymbolName[]).find(
     (name) => WELL_KNOWN_SYMBOL_IDS[name] === id,
   );
-}
-
-/**
- * Well-known-symbol id of a `@@` member key, or undefined for an ordinary string member. Both spellings occur:
- * `@@<id>` (the glue CSVs) and `@@<name>` (`resolveComputedKeyExpression`'s, e.g. `@@iterator`).
- */
-export function symbolMemberKeyId(member: string): number | undefined {
-  if (!member.startsWith("@@")) return undefined;
-  const tail = member.slice(2);
-  const id = /^\d+$/.test(tail) ? Number(tail) : wellKnownSymbolId(tail);
-  return id !== undefined && Number.isInteger(id) ? id : undefined;
 }

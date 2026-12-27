@@ -27,7 +27,7 @@ export type PreparedPipelineInput = PipelineInput &
   Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "joinSources"> & {
     /** (#8894) The modules an `import()` of a single-source program may load. */
     readonly importableModules?: readonly ts.SourceFile[];
-    /** (#9668) Lower the program for linear memory too. A program on a compiled library has one backend only. */
+    /** (#9668) Lower the program for linear memory too, or (#9840) make a library that such programs can be on. */
     readonly besideLinear?: boolean;
   };
 
@@ -67,7 +67,6 @@ export function preparedPresentationRequest(
       entryAst,
       diagnosticAnchor: input.diagnosticAnchor,
       sourcesContent: input.sourcesContent,
-      codegenOptions: Object.freeze({ link: input.codegenOptions.link }),
       completeModule: input.completeModule,
     },
   };
@@ -80,6 +79,7 @@ export function preparedPipelineArtifacts(
   return {
     binary: result.binary,
     ...(result.regExpModule && { regExpModule: result.regExpModule }),
+    ...(result.libraryModule && { libraryModule: result.libraryModule }),
     wat: result.wat,
     dts: result.dts,
     importsHelper: result.importsHelper,
@@ -94,7 +94,6 @@ export function preparedPipelineArtifacts(
     hostImportSummary: result.hostImportSummary,
     capabilityRequirements: result.capabilityRequirements,
     capabilityProviderDiagnostics: result.capabilityProviderDiagnostics,
-    cHeader: result.cHeader,
     wit: result.wit,
     hasMain: result.hasMain,
     hasTopLevelStatements: result.hasTopLevelStatements,

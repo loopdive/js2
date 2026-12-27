@@ -13,7 +13,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { argumentCountOf, ownAllocation, passedArgument, type Allocation } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { crossesRealms, holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
 /** The function of the texts, at the end of the Script. */
@@ -21,8 +21,15 @@ export const REALM_CODE = "__js2wasm_realm_code";
 /** Its parameters after the built-in's id: the count of the call's arguments, and those, `undefined` past the last. */
 export const REALM_CODE_COUNT = "count";
 export const REALM_CODE_ARGUMENTS = ["a", "b", "c"] as const;
+export const REALM_CODE_PARAMETERS = ["kind", REALM_CODE_COUNT, ...REALM_CODE_ARGUMENTS] as const;
 /** The private entry that it calls for arguments that are none of its texts', a stop. */
 export const UNKNOWN_REALM_CODE = "__js2wasm_unknown_realm_code";
+/** That call in the function's code. */
+export const REALM_CODE_STOP = `${UNKNOWN_REALM_CODE}()`;
+/** The private entry that throws the SyntaxError of a text that is no program, of the realm it runs in. */
+export const INVALID_REALM_CODE = "__js2wasm_invalid_realm_code";
+/** The private entry that answers the [[Prototype]] of a function, which a function made in another realm has not. */
+export const FUNCTION_PARENT = "__js2wasm_function_parent";
 
 const FUNCTION_ID = realmConstructorId("Function")!.id;
 

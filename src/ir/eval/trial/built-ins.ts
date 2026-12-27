@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The built-in functions of a trial run: those that programs put texts together with. */
+import { TYPED_ARRAY_NAMES } from "../../../shared/contracts/value-bridge-abi.js";
+import { CREATE_REALM_ENTRY } from "../../program/host-realm-entry.js";
 import { MAX_ROUNDS, MAX_TEXT } from "./limits.js";
 import { computed } from "./operators.js";
 import {
@@ -9,6 +11,7 @@ import {
   List,
   Obj,
   type Primitive,
+  Regex,
   truth,
   type Unknown,
   UNKNOWN,
@@ -26,14 +29,26 @@ export interface Caller {
   readonly joining: Set<List>;
 }
 
-/** The globals whose functions are known, and those that make functions of texts. */
+/** The globals whose functions or names are known, those that make functions of texts, and the one that makes a realm. */
 const GLOBALS: ReadonlySet<string> = new Set(
-  "eval Function String Number Boolean Object Array JSON Math Reflect Symbol parseInt parseFloat escape unescape encodeURIComponent decodeURIComponent".split(
-    " ",
-  ),
+  "eval Function String Number Boolean Object Array JSON Math Reflect Symbol parseInt parseFloat escape unescape encodeURIComponent decodeURIComponent"
+    .split(" ")
+    .concat(TYPED_ARRAY_NAMES, CREATE_REALM_ENTRY),
 );
 
 export const builtInGlobal = (name: string): Value => (GLOBALS.has(name) ? new BuiltIn(name) : UNKNOWN);
+
+/** The global object of another realm that the test host makes, and what stands before the names of its members. */
+export const OTHER_REALM = "%realm%";
+
+/** The globals of {@link GLOBALS} that are no functions, and so have no name. */
+const NAMESPACES: ReadonlySet<string> = new Set(["JSON", "Math", "Reflect"]);
+
+/** The name of the function that `path` leads to; unknown where that may be no function. */
+export const builtInName = (path: string): Value => {
+  const name = path.slice(path.lastIndexOf(".") + 1);
+  return GLOBALS.has(name) && !NAMESPACES.has(name) ? name : UNKNOWN;
+};
 
 /** Methods of strings that only read primitives. */
 const STRING_METHODS: ReadonlySet<string> = new Set(
@@ -119,7 +134,7 @@ export function callMethod(receiver: Value, name: string, args: readonly Value[]
     caller.step(receiver.elements.length);
     return LIST_METHODS[name]!(receiver, args, caller);
   }
-  if (receiver instanceof Fn && name === "toString") return caller.text(receiver);
+  if ((receiver instanceof Fn || receiver instanceof Regex) && name === "toString") return caller.text(receiver);
   if (receiver instanceof Obj && name === "hasOwnProperty" && typeof args[0] === "string")
     return receiver.members.has(args[0]);
   if (receiver === null || receiver === undefined || !isPrimitive(receiver)) return UNKNOWN;
@@ -165,12 +180,14 @@ const PURE: Readonly<Record<string, Pure>> = {
 
 type Reader = (args: readonly Value[], caller: Caller) => Value;
 
-const membersOf = (value: Value, of: (key: string, value: Value) => Value): Value => {
+/** What `of` makes of each member of `value` that a loop over its keys sees. */
+export const membersOf = (value: Value, of: (key: string, value: Value) => Value): List | Unknown => {
   if (value instanceof List) return new List(value.elements.map((element, index) => of(String(index), element)));
-  return value instanceof Obj ? new List([...value.members].map(([key, member]) => of(key, member))) : UNKNOWN;
+  return value instanceof Obj ? new List(value.named().map(([key, member]) => of(key, member))) : UNKNOWN;
 };
 
 const READERS: Readonly<Record<string, Reader>> = {
+  [CREATE_REALM_ENTRY]: () => new BuiltIn(OTHER_REALM),
   String: (args, caller) => (args.length === 0 ? "" : caller.text(args[0])),
   Object: ([value]) => (value === undefined || value === null ? new Obj() : value),
   Array: (args) => {
@@ -180,17 +197,20 @@ const READERS: Readonly<Record<string, Reader>> = {
   },
   "Array.from": ([list, map], caller) => {
     const length = list instanceof Obj && list.members.get("length");
-    const elements =
-      Number.isInteger(length) && Number(length) >= 0 && Number(length) <= MAX_ROUNDS
-        ? new List(Array(Number(length)).fill(undefined))
-        : iterated(list);
-    if (elements === UNKNOWN) return UNKNOWN;
+    const whole = wholeList(list, caller);
+    const hasLength = Number.isInteger(length) && Number(length) >= 0 && Number(length) <= MAX_ROUNDS;
+    if (whole === UNKNOWN && !hasLength) return UNKNOWN;
+    const elements = whole === UNKNOWN ? new List(Array(Number(length)).fill(undefined)) : whole;
     return map === undefined ? elements : new List(each(elements, [map], caller));
   },
   "Array.isArray": ([value]) => (value === UNKNOWN ? UNKNOWN : value instanceof List),
   "Array.of": (args) => new List([...args]),
-  "JSON.stringify": (args) =>
-    args.length === 1 && isPrimitive(args[0]) ? computed(() => JSON.stringify(args[0])) : UNKNOWN,
+  "JSON.stringify": ([value, ...rest]) => {
+    const isKnown = value instanceof List ? value.elements.every(isPrimitive) : isPrimitive(value);
+    return isKnown && rest.length === 0
+      ? computed(() => JSON.stringify(value instanceof List ? value.elements : value))
+      : UNKNOWN;
+  },
   "Object.assign": ([target, ...sources]) => {
     if (target instanceof Obj)
       for (const source of sources)
@@ -206,12 +226,42 @@ const READERS: Readonly<Record<string, Reader>> = {
   "Object.values": ([value]) => membersOf(value, (_, member) => member),
   "Reflect.apply": ([callee, receiver, args], caller) =>
     args instanceof List ? caller.call(callee, args.elements, receiver) : UNKNOWN,
+  // The object that a function of the program makes is not known.
+  "Reflect.construct": ([callee, args], caller) => {
+    const made = args instanceof List ? caller.call(callee, args.elements) : UNKNOWN;
+    return callee instanceof BuiltIn ? made : UNKNOWN;
+  },
 };
 
-/** The values that a loop over `value` takes. */
-export function iterated(value: Value): List | Unknown {
+/** The values that a loop over `value` takes; those of an iterator are made when they are asked for. */
+export function iterated(value: Value, caller: Caller): Iterable<Value> | Unknown {
+  if (value instanceof List) return [...value.elements];
+  if (typeof value === "string") return value;
+  const make = value instanceof Obj ? value.members.get(Symbol.iterator) : undefined;
+  const iterator = make instanceof Fn ? caller.call(make, [], value) : undefined;
+  const next = iterator instanceof Obj ? iterator.members.get("next") : undefined;
+  return next instanceof Fn ? handedOut(() => caller.call(next, [], iterator)) : UNKNOWN;
+}
+
+/** What `next` hands out until it says that it is done, or what it says is not known. */
+function* handedOut(next: () => Value): Generator<Value> {
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const result = next();
+    const members = result instanceof Obj ? result.members : undefined;
+    const isDone = members && truth(members.get("done"));
+    if (!isDone) yield isDone === undefined ? UNKNOWN : members?.get("value");
+    if (isDone !== false) return;
+  }
+  yield UNKNOWN;
+}
+
+/** All that `value` hands out; unknown where an iterator does not say that it is done. */
+export function wholeList(value: Value, caller: Caller): List | Unknown {
   if (value instanceof List) return value;
-  return typeof value === "string" ? new List([...value]) : UNKNOWN;
+  const values = iterated(value, caller);
+  if (values === UNKNOWN) return UNKNOWN;
+  const elements = [...values];
+  return elements.at(-1) === UNKNOWN ? UNKNOWN : new List(elements);
 }
 
 export function callBuiltIn(path: string, args: readonly Value[], caller: Caller): Value {

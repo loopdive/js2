@@ -41,6 +41,8 @@ export interface SubTypeDef {
   type: StructTypeDef | ArrayTypeDef | FuncTypeDef;
 }
 export interface FieldDef {
+  /** An immutable pending function argument that can carry the stored source text until it reaches the function bag. */
+  keepsSourceText?: true;
   name: string;
   type: ValType;
   mutable: boolean;
@@ -100,6 +102,14 @@ export interface CopyingConcatSlots {
   readonly concat: FuncHandle;
   readonly locals: LocalDef[];
   readonly body: NeutralInstr[];
+}
+
+/** (#8853) What a pass over the texts of a finished Prepared program has to know about its functions. */
+export interface ProgramTextSlots {
+  /** The functions that make the texts too long for a constant. */
+  readonly oversized: readonly { readonly make: FuncHandle; readonly text: string }[];
+  /** The function whose last argument is the source text that a new function object keeps. */
+  readonly keepSourceText?: FuncHandle;
 }
 
 /** Physical slots owned by Prepared native invocation. Scoped adapters save and restore
@@ -189,6 +199,10 @@ export interface WasmFunction<I = Instr> {
   locals: LocalDef[];
   body: I[];
   exported: boolean;
+  /** The locals and the body in their final encoding, in place of the other two. */
+  code?: Uint8Array;
+  /** (#10017) Lowered from source: a function of the program, or one that the runtime has in JavaScript. */
+  ofProgram?: true;
   /** (#9566) It runs the passes of a loop from its first parameter to its second. Several threads may each run some. */
   runsLoopPasses?: true;
 }

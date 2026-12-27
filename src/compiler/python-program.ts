@@ -6,12 +6,14 @@
 import { buildCapabilityRequirements } from "../capability-registry.js";
 import { emitBinary } from "../emit/binary.js";
 import { emitWat } from "../emit/wat.js";
+import type { ObjectLibrary } from "../frontend/python/objects/library.js";
 import {
   type FindModule,
   type ResidualProgram,
   residualProgram,
   type SourceFile,
 } from "../frontend/python/staged/program.js";
+import type { KernelOptions } from "../frontend/python/staged/kernels.js";
 import { evaluatedProgram } from "../frontend/python/staged/whole-program.js";
 import { pythonProgram } from "../frontend/python/program.js";
 import type { Accelerator } from "../frontend/python/staged/support.js";
@@ -19,9 +21,10 @@ import { buildHostImportInventory } from "../host-import-policy.js";
 import type { CompileOptions, CompileResult } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
 import { THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
-import { resolveCompileTargetProfile } from "../target-profile.js";
+import { requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { buildImportManifest } from "./import-manifest.js";
-import { startByItself, withKernelImage } from "./kernel-image.js";
+import { joinLibrary } from "./joined-library.js";
+import { binaryOf, type CompletedModule, startByItself, withKernelImage } from "./kernel-image.js";
 import { failResult } from "./output.js";
 export { outcomeOf, type PythonOutcome, type PythonRun, runPython } from "../runtime/python-run.js";
 import { compileSourceProgram, type SourceBackend } from "./source-program.js";
@@ -29,24 +32,40 @@ import { compileSourceProgram, type SourceBackend } from "./source-program.js";
 export interface PythonCompileOptions {
   readonly backend: SourceBackend;
   readonly fileName?: string;
+  /** CPython's objects, for values whose types the program does not say (`third_party/cpython/objects.wasm`). */
+  readonly objects?: ObjectLibrary;
 }
 
 /** Throws a `PythonCompileError` for a program the frontend refuses; any other error is a fault of the compiler. */
-export function compilePython(source: string, { backend, fileName = "main.py" }: PythonCompileOptions): Uint8Array {
-  const input = pythonProgram(source, fileName);
-  return emitBinary(compileSourceProgram(input, fileName, backend));
+export function compilePython(
+  source: string,
+  { backend, fileName = "main.py", objects: library }: PythonCompileOptions,
+): Uint8Array {
+  if (library && backend !== "wasmgc") throw new Error("CPython's objects are only supported with the backend wasmgc");
+  const { input, objects } = pythonProgram(source, fileName, library);
+  if (!objects) return emitBinary(compileSourceProgram(input, fileName, backend));
+  const program = compileSourceProgram(input, fileName, backend, 0);
+  return emitBinary(
+    joinLibrary(program, objects.library.library, objects.stubs, objects.library.selection(objects.names)),
+  );
 }
 
-/**
- * The program is evaluated: what does not depend on its input runs now, and it can use `torch`. With an `accelerator`
- * it finds one at `torch.accelerator`, and if it uses that, it runs on a host with one only.
- */
-export function compileEvaluatedPython(main: SourceFile, find: FindModule, accelerator?: Accelerator): Uint8Array {
-  return emitBinary(moduleWithKernels(main.name, residualProgram(main, find, accelerator)));
+export interface EvaluationOptions extends KernelOptions {
+  /** The program finds it at `torch.accelerator`, and if it uses that, it runs on a host with one only. */
+  readonly accelerator?: Accelerator;
 }
 
-function moduleWithKernels(fileName: string, residual: ResidualProgram): WasmModule {
-  const { input, ...image } = evaluatedProgram(fileName, residual);
+/** The program is evaluated: what does not depend on its input runs now, and it can use `torch`. */
+export function compileEvaluatedPython(
+  main: SourceFile,
+  find: FindModule,
+  { accelerator, ...options }: EvaluationOptions = {},
+): Uint8Array {
+  return binaryOf(moduleWithKernels(main.name, residualProgram(main, find, accelerator), options));
+}
+
+function moduleWithKernels(fileName: string, residual: ResidualProgram, options?: KernelOptions): CompletedModule {
+  const { input, ...image } = evaluatedProgram(fileName, residual, options);
   return withKernelImage(compileSourceProgram(input, fileName, "wasmgc"), image);
 }
 
@@ -57,7 +76,13 @@ export function compileWithKernels(
   options: CompileOptions,
 ): CompileResult {
   const { deferTopLevelInit, emitWat: wantsWat = true } = options;
-  const module = moduleWithKernels(fileName, residual);
+  const target = requestedCompileTarget(options);
+  if (target !== "standalone") {
+    const message = `The arrays and clocks of Python's libraries compile for WasmGC only, not for target "${target}"`;
+    return failResult([{ message, file: fileName, line: 1, column: 1, severity: "error" }]);
+  }
+  const program = moduleWithKernels(fileName, residual);
+  const { module } = program;
   const requests = hostRequests(module);
   if (!deferTopLevelInit) startByItself(module);
   // With it the host knows an exception of the program, whose text is in the output.
@@ -67,7 +92,7 @@ export function compileWithKernels(
     ...requests,
     targetProfile: resolveCompileTargetProfile(options),
     success: true,
-    binary: emitBinary(module),
+    binary: binaryOf(program),
     wat: wantsWat ? emitWat(module) : "",
     hasTopLevelStatements: true,
   };

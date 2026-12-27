@@ -1,49 +1,39 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// A Proxy, and the variable that holds its target, are two objects over the same properties, however the program names
+// `Proxy` and hands over the target.
+import { expect, it } from "vitest";
+import { allAnswers } from "./helpers/both-answers.js";
 
-import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
-
-async function moduleTargetGlobal(source: string): Promise<string | undefined> {
-  const result = await compile(source, { fileName: "proxy-target-cache.ts" });
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  return result.wat.split("\n").find((line) => /\(global \$__mod_target\s/.test(line));
-}
-
-describe("Proxy target binding census", () => {
-  it("normalizes escaped Proxy identifiers before taking the no-Proxy fast path", async () => {
-    const global = await moduleTargetGlobal(
-      String.raw`var target = { value: 1 }; var proxy = new P\u0072oxy(target, {}); export function test() { return proxy.value; }`,
-    );
-    expect(global).toMatch(/externref/);
-  });
-
-  it("unwraps transparent target expressions before indexing declaration identity", async () => {
-    const global = await moduleTargetGlobal(
-      `var target = { value: 1 }; var record = Proxy.revocable((target as unknown as { value: number }), {}); export function test() { return record.proxy.value; }`,
-    );
-    expect(global).toMatch(/externref/);
-  });
-
-  it("finds a captured module target inside a nested executable", async () => {
-    const global = await moduleTargetGlobal(
-      `var target = { value: 1 }; function wrap() { return new Proxy(target, {}); } export function test() { return wrap().value; }`,
-    );
-    expect(global).toMatch(/externref/);
-  });
-
-  it("does not confuse a nested binding that shadows the Proxy target", async () => {
-    const exports = await compileAndInstantiate(`
-      export function test(): number {
-        const target = { value: 1 };
-        const proxy = new Proxy(target, { get() { return 10; } });
-        function readInner(): number {
-          const target = { value: 2 };
-          return target.value;
-        }
-        return proxy.value + readInner();
+it.each([
+  [
+    "Proxy written with an escape",
+    String.raw`var target: any = { value: 1 }; var proxy = new P\u0072oxy(target, {});
+      export function test() { target.value = 2; proxy.value += 5; return target.value; }`,
+  ],
+  [
+    "a target behind a type assertion",
+    `var target = { value: 1 }; var record = Proxy.revocable((target as unknown as { value: number }), {});
+      export function test() { target.value = 2; record.proxy.value += 5; return target.value; }`,
+  ],
+  [
+    "a proxy made in a function",
+    `var target = { value: 1 }; function wrap() { return new Proxy(target, {}); }
+      export function test() { target.value = 2; wrap().value += 5; return target.value; }`,
+  ],
+  [
+    "a variable in an inner function named like the target",
+    `export function test(): number {
+      const target = { value: 1 };
+      const proxy = new Proxy(target, { get() { return 10; } });
+      function readInner(): number {
+        const target = { value: 2 };
+        return target.value;
       }
-    `);
-    expect((exports as { test: () => number }).test()).toBe(12);
-  });
+      return proxy.value + readInner();
+    }`,
+  ],
+])("%s", async (_, source) => {
+  const { js2, node } = await allAnswers(source);
+  expect(js2).toEqual(node);
 });

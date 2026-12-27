@@ -2,11 +2,7 @@
 
 import type { IrSourceId, IrUnitId } from "./ir-identity.js";
 import type { IrSourceKind, IrUnitKind } from "./ir-unit-inventory.js";
-import type {
-  IrCountedStringAppendSiteId,
-  IrCountedStringAppendSiteIdentity,
-  IrCountedStringAppendSiteClaim,
-} from "./ir-counted-string-identity.js";
+import type { IrCountedStringAppendSiteId, IrCountedStringAppendSiteIdentity } from "./ir-counted-string-identity.js";
 
 const SITE_PREFIX = "ir-counted-string-append-site:v1";
 const SITE_PATTERN = /^ir-counted-string-append-site:v1:([^:]+):([^:]+):([0-9]{16}):([0-9]{16})$/;
@@ -181,23 +177,5 @@ export function irCountedStringAppendSiteIdIsCurrent(
     );
   } catch {
     return false;
-  }
-}
-
-/**
- * Fail closed before constructing an expected-by-site index. Every claim must
- * be canonical, current for its exact source/owner/span, and unique.
- */
-export function assertUniqueCurrentIrCountedStringAppendSites(claims: readonly IrCountedStringAppendSiteClaim[]): void {
-  const seen = new Set<IrCountedStringAppendSiteId>();
-  for (const claim of claims) {
-    const siteId = claim.siteId;
-    if (!irCountedStringAppendSiteIdIsCurrent(siteId, claim)) {
-      throw new TypeError("counted-string append site is malformed or detached from its exact source/owner/span");
-    }
-    if (seen.has(siteId)) {
-      throw new TypeError(`duplicate counted-string append site ${siteId}`);
-    }
-    seen.add(siteId);
   }
 }

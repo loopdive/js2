@@ -11,6 +11,7 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { commandProcess, usesProcess } from "./command-process.js";
+import { readsOfGlobalObject } from "./global-object.js";
 import { readsGlobal } from "./global-reads.js";
 import { MEMBERS } from "./generated/node-files.js";
 import { HTTP, isLeanEnough, leanHttpFiles, leanHttpModule, readsBuffers } from "./lean-http.js";
@@ -27,8 +28,9 @@ import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
 import { suffices } from "./provided-modules.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
-import { LIBRARY_FILE, moduleFile } from "../shared/contracts/node-library-files.js";
-import { hasNodeGlobals, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
+import { vmModule } from "./vm-module.js";
+import { LIBRARY_FILE, moduleFile, VM_FILE } from "../shared/contracts/node-library-files.js";
+import { hasNodeGlobals, importsVm, type NodeImportOptions, shippedModule } from "./shipped-modules.js";
 
 /** What a file takes of a module. */
 interface Taking {
@@ -38,11 +40,13 @@ interface Taking {
   readonly names: readonly string[];
   /** Whether it takes a namespace and uses it as a value. */
   readonly whole: boolean;
+  /** (#9899) Whether it reads the module, or the member that is a global, as a property of the global object. */
+  readonly ofGlobalObject?: true;
   /** Whether it is erased, as `import type` is, so that nothing of the module runs for it. */
   readonly typeOnly: boolean;
 }
 
-interface NodeImport extends Taking {
+export interface NodeImport extends Taking {
   readonly source: ts.SourceFile;
   /** The name in the import; for a file that reads the module, or a member of it, as a global the import to add. */
   readonly place: ts.StringLiteral | string;
@@ -61,6 +65,7 @@ interface TakenModule {
   /** Whether a namespace of it is used as a value. */
   readonly whole: boolean;
   readonly typeOnly: boolean;
+  readonly ofGlobalObject?: true;
 }
 
 /** The files of a program and which of them each import with a specifier of its own means. */
@@ -68,6 +73,8 @@ export interface ProgramFiles {
   readonly files: Readonly<Record<string, string>>;
   /** Of a program whose imports were resolved on disk. In any other, a file `path.ts` answers `import "path"`. */
   readonly resolutions?: ProjectModuleResolutions;
+  /** (#9899) The globals of Node that the program finds on the global object. */
+  readonly onGlobalObject?: readonly string[];
 }
 
 /** The members that `statement` takes by name; a namespace takes those that are read of it. */
@@ -99,7 +106,7 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, options
     if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
-    const id = shippedModule(specifier.text, options.provided !== undefined);
+    const id = importsVm(specifier.text) ? "vm" : shippedModule(specifier.text, options.provided !== undefined);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
     const members = uses.get(specifier.text)!;
@@ -116,12 +123,20 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, options
     ];
   });
   if (!hasNodeGlobals(options)) return imports;
+  const ofGlobalObject = readsOfGlobalObject(
+    source,
+    GLOBALS.map((global) => global.name),
+  );
   const globals = GLOBALS.flatMap(({ id, name: global, member, statement }): NodeImport[] => {
-    if (!files[name]!.includes(global) || !readsGlobal(source, global)) return [];
+    const isRead = files[name]!.includes(global) && readsGlobal(source, global);
+    if (!isRead && !ofGlobalObject.has(global)) return [];
     const members = member ? new Set([member]) : (uses ?? moduleUsesOf(name, files[name]!)).get(id);
-    return members
-      ? [{ source, place: statement, id, members, names: member ? [member] : [], whole: false, typeOnly: false }]
-      : [];
+    if (members === undefined) return [];
+    const taking = { source, id, members, whole: false, typeOnly: false };
+    return [
+      ...(isRead ? [{ ...taking, place: statement, names: member ? [member] : [] }] : []),
+      ...(ofGlobalObject.has(global) ? [{ ...taking, place: "import", names: [], ofGlobalObject: true as const }] : []),
+    ];
   });
   return [...imports, ...globals];
 }
@@ -132,16 +147,23 @@ function notProvided<Import extends NodeImport>(
   provided: NodeImportOptions["provided"],
 ): readonly Import[] {
   if (provided === undefined) return imports;
-  const beyond = imports.filter(({ id, members, source }) => {
+  const beyond = imports.filter(({ id, members, source, ofGlobalObject }) => {
     const own = provided(id);
-    return own === undefined || !suffices(own, members, source);
+    return own === undefined || ofGlobalObject || !suffices(own, members, source);
   });
   const ids = new Set(beyond.map(({ id }) => id));
   if ([...ids].some(usesProcess)) ids.add(PROCESS);
   return imports.filter(({ id }) => ids.has(id));
 }
 
-function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string {
+/** Makes the global that the module `id` has a property of the global object, as in Node, where no loop over it finds it. */
+function definedGlobal(id: string): string {
+  const { name, member } = GLOBALS.find((global) => global.id === id)!;
+  const value = member ? `nodeModule.${member}` : "nodeModule";
+  return `Object.defineProperty(globalThis, ${JSON.stringify(name)}, { value: ${value}, writable: true, configurable: true });`;
+}
+
+function moduleText(id: string, { names, whole, typeOnly, ofGlobalObject }: TakenModule): string {
   const members = MEMBERS[id]!.flatMap((name): [string, string][] => {
     if (names.has(name)) return [[name, `nodeModule.${name}`]];
     return whole ? [[name, `memberOf("${name}")`]] : [];
@@ -152,6 +174,7 @@ function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string
     MODULE_TYPES[id] ?? "/** @typedef {any} Module */",
     `const nodeModule = /** @type {Module} */ (${typeOnly ? "{}" : `load(${JSON.stringify(id)})`});`,
     "export default nodeModule;",
+    ...(ofGlobalObject ? [definedGlobal(id)] : []),
     ...(names.has(LOADER_EXPORT) ? [`export const ${LOADER_EXPORT} = () => nodeModule;`] : []),
     // A namespace reads every member, also one that the program names nowhere and whose module it therefore lacks.
     ...(whole ? ["const memberOf = (name) => { try { return nodeModule[name]; } catch { return undefined; } };"] : []),
@@ -192,13 +215,14 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   const imports = Object.keys(program.files).flatMap((file) =>
     nodeImports(file, program, options).map((taking) => ({ file, ...taking })),
   );
-  const take = (id: string, { members, names, whole, typeOnly }: Taking): void => {
+  const take = (id: string, { members, names, whole, typeOnly, ofGlobalObject }: Taking): void => {
     if (!typeOnly) addUse(uses, id, members);
     const known = taken.get(id);
     taken.set(id, {
       names: new Set([...(known?.names ?? []), ...names]),
       whole: whole || known?.whole === true,
       typeOnly: typeOnly && known?.typeOnly !== false,
+      ofGlobalObject: ofGlobalObject ?? known?.ofGlobalObject,
     });
   };
   for (const { file, place, id, ...taking } of notProvided(imports, options.provided)) {
@@ -214,15 +238,28 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   if (taken.size === 0) return program;
   const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
   const library = isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY;
+  // A self-contained module supplies its own exports and needs no Node loader.
+  const standalone = (id: string, text: string) => {
+    files[moduleFile(id)] = text;
+    uses.delete(id);
+    taken.delete(id);
+  };
   const http = uses.get(HTTP);
   if (http && isLeanEnough(http, uses.keys(), program.files)) {
-    uses.delete(HTTP);
     const hasNodesBuffer = uses.has("buffer") || readsBuffers(program.files);
     if (hasNodesBuffer)
       take("buffer", { members: new Set(["Buffer"]), names: ["Buffer"], whole: false, typeOnly: false });
     Object.assign(files, leanHttpFiles(library, hasNodesBuffer));
-    files[moduleFile(HTTP)] = leanHttpModule(new Set([...http, ...taken.get(HTTP)!.names]));
-    taken.delete(HTTP);
+    standalone(HTTP, leanHttpModule(new Set([...http, ...taken.get(HTTP)!.names])));
+  }
+  if (taken.has("vm")) {
+    const vm = taken.get("vm")!.typeOnly ? "export {};" : vmModule(imports, VM_FILE);
+    if (typeof vm !== "string") {
+      if (!options.unsupported) throw new Error(vm.what);
+      options.unsupported(vm.what, vm.at);
+      return program;
+    }
+    standalone("vm", vm);
   }
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
   if (uses.size > 0) {
@@ -239,5 +276,6 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     const setUp = ownProcess?.setUp(library, "load") ?? "";
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;
   }
-  return { files, resolutions };
+  const onGlobalObject = GLOBALS.filter(({ id }) => taken.get(id)?.ofGlobalObject).map(({ name }) => name);
+  return { files, resolutions, onGlobalObject };
 }

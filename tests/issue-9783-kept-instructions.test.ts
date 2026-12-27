@@ -2,9 +2,10 @@
 import { describe, expect, it } from "vitest";
 import { projectionRewriter } from "../src/backend/wasmgc/program/closed-projection.js";
 import { rewriteReceiverBody } from "../src/backend/wasmgc/program/receiver-arguments.js";
-import { retypeCode } from "../src/backend/wasmgc/program/retype-module.js";
+import { retypeCode, TYPED_BLOCKS } from "../src/backend/wasmgc/program/retype-module.js";
 import { keptList, replaceChildren, rewriteChildren, withBody } from "../src/wasm/model/instruction-walk.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
+import { seek } from "../src/wasm/physical/code-columns.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 
 const block = (body: NeutralInstr[], type?: ValType): NeutralInstr => ({
@@ -59,7 +60,7 @@ describe("#9783 a pass keeps the code it does not change", () => {
     const stays: NeutralInstr[] = [{ op: "nop" }];
     const changes: NeutralInstr[] = [{ op: "drop" }];
     const root = [block(stays), block(changes), block(stays), block(changes)];
-    const rewrite = projectionRewriter((ops, child) =>
+    const rewrite = projectionRewriter(seek(["drop"]), (ops, child) =>
       ops.map((op) => (op.op === "drop" ? { op: "return" } : rewriteChildren(op, child))),
     );
     const bodies = rewrite(root).map((op) => (op as { body: NeutralInstr[] }).body);
@@ -90,6 +91,7 @@ describe("#9783 a pass keeps the code it does not change", () => {
     const retyped = retypeCode(
       { functions, globals: [], elements: [] },
       (type) => (type.kind === "f64" ? { kind: "f32" } : type),
+      seek(TYPED_BLOCKS),
       (op, out) => out.push(op),
     ).functions;
     expect(retyped[0]).toBe(functions[0]);

@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
 import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string, fileName: string) {
-  const result = await compile(source, { testRuntime: true, fileName, skipSemanticDiagnostics: true });
+  const result = await compile(source, { fileName, skipSemanticDiagnostics: true });
   expect(result.success).toBe(true);
   const instance = await instantiateWithRuntime(result);
   return instance.exports as Record<string, any> as Record<string, (...args: unknown[]) => unknown>;

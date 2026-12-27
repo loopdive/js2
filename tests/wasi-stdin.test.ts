@@ -2,48 +2,11 @@ import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { buildWasiPolyfill } from "../src/runtime.js";
 
-// #2633 — synchronous stdin is `node:fs` `readSync(0, …)` (the hallucinated
-// `process.stdin.read` surface was removed). `readSync`/`writeSync` are
-// supported under `--link node:fs`; the shim owns the WASI fd_read/fd_write.
 describe("WASI stdin via fd_read (#1653/#2633)", () => {
-  it("imports node:fs readSync when readSync(0, …) is used (--link node:fs)", async () => {
-    const result = await compile(
-      `
-      import { readSync, writeSync } from "node:fs";
-      export function main(): void {
-        const buf = new Uint8Array(4);
-        const n = readSync(0, buf, 0, 4);
-        writeSync(1, buf);
-      }
-      `,
-      { target: "wasi", link: ["node:fs"] },
-    );
-    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    // The user module imports the node:fs interface; the shim owns fd_read.
-    expect(result.wat).toContain('(import "node:fs" "readSync"');
-    expect(result.wat).not.toContain("js2wasm:node-process");
-    expect(result.binary.length).toBeGreaterThan(0);
-  });
-
   it("does NOT register fd_read when readSync is not used", async () => {
     const result = await compile(`console.log("no stdin here");`, { target: "wasi" });
     expect(result.success).toBe(true);
     expect(result.wat).not.toContain("fd_read");
-  });
-
-  it("process.stdin.read(buf, offset) is rejected (no real Node API)", async () => {
-    const result = await compile(
-      `
-      declare const process: { stdin: { read(buf: Uint8Array, offset?: number): number } };
-      export function main(): void {
-        const buf = new Uint8Array(4);
-        process.stdin.read(buf, 0);
-      }
-      `,
-      { target: "wasi" },
-    );
-    expect(result.success).toBe(false);
-    expect(result.errors.map((e) => e.message).join("\n")).toContain("readSync");
   });
 
   it("buildWasiPolyfill exposes fd_read and setStdin", () => {

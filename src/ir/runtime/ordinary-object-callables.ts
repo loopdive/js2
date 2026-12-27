@@ -88,6 +88,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
+  // (#10025) Whether the elements of one dense array went behind the last element of another at once.
+  "js.object.try-append-range": declaration(
+    "js.object.try-append-range",
+    [EXTERNAL, FLAGS, EXTERNAL, FLAGS, FLAGS],
+    [BOOLEAN],
+  ),
   // (#9074) The elements of a dense array, null for any other value, its length, -1 for any other, and the Number at a
   // place of such elements, NaN where there is none.
   "js.object.dense-elements": declaration("js.object.dense-elements", [EXTERNAL], [EXTERNAL]),
@@ -458,6 +464,15 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.own-enumerable-names": declaration("js.object.own-enumerable-names", [EXTERNAL], [EXTERNAL]),
   "js.object.own-symbols": declaration("js.object.own-symbols", [EXTERNAL], [EXTERNAL]),
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
+  // (#9968) A fresh realm array of a plain object's own values, null where reading them could run code.
+  "js.object.try-own-values": declaration("js.object.try-own-values", [EXTERNAL], [EXTERNAL]),
+  // (#10006) The same of its entries, each a new array of key and value.
+  "js.object.try-own-entries": declaration("js.object.try-own-entries", [EXTERNAL], [EXTERNAL]),
+  // (#10000) Copies a plain object's own properties onto the object of a literal or a rest element, but those whose
+  // keys the argument vector or null after it holds; false where that could run code.
+  "js.object.try-copy-own": declaration("js.object.try-copy-own", [EXTERNAL, EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#10006) One source of `Object.assign` and its target; false where that could run code.
+  "js.object.try-assign-own": declaration("js.object.try-assign-own", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
   "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#9545) Makes a string what `RegExp.input` answers until the next match.
@@ -609,6 +624,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.has-source-text": declaration("js.object.has-source-text", [EXTERNAL], [BOOLEAN]),
   "js.object.source-text": declaration("js.object.source-text", [EXTERNAL], [EXTERNAL]),
+  "js.object.built-in-name": declaration("js.object.built-in-name", [EXTERNAL], [EXTERNAL]),
   "js.object.init-ascii-method": declaration(
     "js.object.init-ascii-method",
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
@@ -755,6 +771,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#9141) The stack of running joins: whether an object's join starts (it was not running), and the end of the last.
   "js.object.join-enter": declaration("js.object.join-enter", [EXTERNAL], [BOOLEAN]),
   "js.object.join-leave": declaration("js.object.join-leave", [], []),
+  // (#10062) Whether iterating the value is a walk over the indices of an array. No says nothing.
+  "js.object.iterates-by-indices": declaration("js.object.iterates-by-indices", [EXTERNAL], [BOOLEAN]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });

@@ -4,7 +4,7 @@
 // own, and what the compiler has to know about it is in a custom section of that module.
 
 import { appendModule } from "../emit/append-module.js";
-import { emitBinary } from "../emit/binary.js";
+import { emitBinary, type ModuleStart } from "../emit/binary.js";
 import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { WasmModule } from "../ir/types.js";
 import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
@@ -16,6 +16,7 @@ import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { HOST_SLOTS, onHostSlots, withHostSlots } from "../runtime/platform/embedder/host-services.js";
 import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
+import { LibraryBodies } from "./library-bodies.js";
 import { widenNonDefaultableTypes } from "./output.js";
 
 export interface CompiledLibrary {
@@ -23,6 +24,8 @@ export interface CompiledLibrary {
   /** The library's own module, without the custom section. */
   readonly module: Uint8Array;
   readonly links: LibraryLinks;
+  /** What programs for linear memory take instead of the module. Without it, the library is for WasmGC only. */
+  readonly bodies?: LibraryBodies;
   /**
    * How many of its slots its functions ask (`withHostSlots`). Without it, the library has none, and is for programs that
    * ask no host.
@@ -38,18 +41,32 @@ export interface CompiledLibrary {
 
 const SECTION_NAME = "js2.library";
 /** Changes with the meaning of the section. */
-const FORMAT = 4;
+const FORMAT = 5;
 
-/** `asksHost`: its programs may ask their host for the time, which they cannot on any other library. */
+interface LibraryUses {
+  /** Its programs may ask their host for the time, which they cannot on any other library. */
+  readonly asksHost: boolean;
+  /** Its programs can be for linear memory too. They ask no host. */
+  readonly besideLinear: boolean;
+}
+
 export function presentLibrary(
   { prefix, module }: Extract<IrLibraryDriverResult, { kind: "library" }>,
-  asksHost: boolean,
+  { asksHost, besideLinear }: LibraryUses,
 ): CompiledLibrary {
+  if (asksHost && besideLinear) throw new Error("a library for linear memory cannot ask its host for the time");
   const output = releaseOwnedFunctions(module);
   widenNonDefaultableTypes(output);
-  const finished = gcProgram(shareLocals(neutralProgram(output)));
+  const program = shareLocals(neutralProgram(output));
+  const finished = gcProgram(program);
   const links = linksOf(prefix, finished);
-  if (!asksHost) return { prefix, module: emitBinary(finished), links };
+  if (!asksHost)
+    return {
+      prefix,
+      module: emitBinary(finished),
+      links,
+      bodies: besideLinear ? LibraryBodies.of(program) : undefined,
+    };
   const { module: slotted, slots } = withHostSlots(finished, new Set(links.functions.flat()));
   return { prefix: withEntriesOf(slotted, prefix), module: emitBinary(slotted), links, slots };
 }
@@ -95,12 +112,27 @@ export function putOnLibrary(program: WasmModule, library: CompiledLibrary, asks
   return { module, library, reached };
 }
 
+/** How many of its functions stand for the host's. */
+const slotFunctions = ({ slots }: CompiledLibrary): number => (slots === undefined ? 0 : HOST_SLOTS);
+
+/** Where the entries of a program begin that is on `library`, its functions counted with its imports. */
+export function startBehindLibrary(library: CompiledLibrary): ModuleStart {
+  const { prefix } = library;
+  return {
+    types: prefix.types.length,
+    functions: slotFunctions(library) + countOf(prefix, "function"),
+    tags: countOf(prefix, "tag"),
+    globals: countOf(prefix, "global"),
+    declaredFuncRefs: prefix.declaredFuncRefs.length,
+  };
+}
+
 /** The module of a program on `library`: the library's entries, and after them the program's. */
 export function emitOnLibrary({ module: program, library, reached }: ProgramOnLibrary): Uint8Array {
-  const { prefix, module, slots } = library;
-  const first = slots === undefined ? 0 : HOST_SLOTS;
+  const first = slotFunctions(library);
   const imported = program.imports.length;
-  const end = first + countOf(prefix, "function");
+  const start = startBehindLibrary(library);
+  const end = start.functions;
   const kept = reached && new Set([...Array(first).keys(), ...[...reached].map((position) => first + position)]);
   // A function that is left out has no body in the module and no name.
   const functions = kept
@@ -108,26 +140,17 @@ export function emitOnLibrary({ module: program, library, reached }: ProgramOnLi
         imported + position >= end || kept.has(imported + position) ? fn : { ...fn, name: "" },
       )
     : program.functions;
-  const rest = emitBinary(
-    { ...program, functions },
-    {
-      types: prefix.types.length,
-      functions: end - imported,
-      tags: countOf(prefix, "tag"),
-      globals: countOf(prefix, "global"),
-      declaredFuncRefs: prefix.declaredFuncRefs.length,
-    },
-  );
-  return appendModule(module, rest, { kept, imported });
+  const rest = emitBinary({ ...program, functions }, { ...start, functions: end - imported });
+  return appendModule(library.module, rest, { kept, imported });
 }
 
-/** The custom section: a line with the format and the digest of all the rest, then the prefix. */
+/** The custom section: a line with the format and the digest of all the rest, one with the prefix, then the bodies. */
 const HEAD = /^(\d+) ([0-9a-f]+)\n/;
 
-const digestOf = (module: Uint8Array, prefix: string): string => bytesDigest(module) + fnv1a64(prefix);
+const digestOf = (module: Uint8Array, text: string): string => bytesDigest(module) + fnv1a64(text);
 
-export function encodeLibrary({ prefix, module, links, slots }: CompiledLibrary): Uint8Array {
-  const text = JSON.stringify({ prefix, links, slots });
+export function encodeLibrary({ prefix, module, links, slots, bodies }: CompiledLibrary): Uint8Array {
+  const text = [JSON.stringify({ prefix, links, slots }), ...(bodies ? [bodies.text] : [])].join("\n");
   const record = `${FORMAT} ${digestOf(module, text)}\n${text}`;
   return withCustomSection(module, SECTION_NAME, new TextEncoder().encode(record));
 }
@@ -141,7 +164,12 @@ export function decodeLibrary(stored: Uint8Array): CompiledLibrary {
   if (format !== undefined && format !== String(FORMAT))
     throw new Error(`the compiled library has format ${format}, not ${FORMAT}`);
   const module = stored.slice(0, section.start);
-  const prefix = record.slice(head!.length);
-  if (digest !== digestOf(module, prefix)) throw new Error("the compiled library is damaged");
-  return { ...(JSON.parse(prefix) as Pick<CompiledLibrary, "prefix" | "links" | "slots">), module };
+  const text = record.slice(head!.length);
+  if (digest !== digestOf(module, text)) throw new Error("the compiled library is damaged");
+  const [prefix, bodies] = text.split("\n");
+  return {
+    ...(JSON.parse(prefix!) as Pick<CompiledLibrary, "prefix" | "links" | "slots">),
+    module,
+    bodies: bodies === undefined ? undefined : new LibraryBodies(bodies),
+  };
 }

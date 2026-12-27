@@ -1,0 +1,3 @@
+Every file in bin and lib is a program or a part of one.
+js2 compiles each to a WebAssembly module of its own.
+Open one, change it, and run it again.

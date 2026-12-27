@@ -112,8 +112,8 @@ function copySites(
     false,
     units,
     {
-      direct: (original, call) => {
-        const creation = selected.get(original)?.creation;
+      direct: (call) => {
+        const creation = selected.get(call)?.creation;
         if (!creation) return;
         return {
           ...call,
@@ -123,7 +123,7 @@ function copySites(
       },
       isHot: (call) => call.kind === "call" && selected.has(call),
       isRare: () => false,
-      bodiesOf: (call) => {
+      bodiesOf: (_, call) => {
         const plan = call.kind === "call" ? selected.get(call) : undefined;
         return plan ? [plan.body] : [];
       },

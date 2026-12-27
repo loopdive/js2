@@ -1,7 +1,8 @@
 ---
 id: 9937
 title: "The PyTorch and TypeScript notebook as a Mac app"
-status: in-progress
+status: done
+completed: 2026-12-27
 created: 2026-12-27
 updated: 2026-12-27
 priority: medium
@@ -35,4 +36,5 @@ Acceptance: the app trains on the graphics processor of a Mac, draws while it do
   500 while the screen was locked; WebKit probably pauses the page of a window that nobody sees, which is not proven.
 - A second run on the same Mac, in a visible window, took 2.0 s for all 600 steps, drawing included, with the same
   final loss. The 3,314.7 s that the first run showed include the pause.
-- The app's page in Chromium trains to the end: 27.4 s on a software driver of WebGPU, 8.3 to 9.4 s on the processor.
+- The app's page in Chromium trains to the end: 27.4 s on a software driver of WebGPU, 8.3 to 11.7 s on the processor. With
+  PyTorch's compiled kernels (#9905) its page has 1.5 MB; that build has not run on a Mac.

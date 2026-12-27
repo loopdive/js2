@@ -4,6 +4,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +25,24 @@ function fingerprintOf(commandLine: string): string {
   const hash = createHash("sha256");
   for (const file of files) hash.update(readFileSync(file)).update("\0");
   return hash.digest("hex").slice(0, 16);
+}
+
+/**
+ * Where a build without `--cache-dir` keeps what it must (#6794): the nearest `node_modules` at or above `start`, else the
+ * user's own directory for caches; never `start` itself, which is the user's source tree.
+ */
+export function defaultCacheDirectory(start: string): string {
+  for (let directory = start; ; directory = dirname(directory)) {
+    const modules = join(directory, "node_modules");
+    if (existsSync(modules)) return join(modules, ".cache", "js2wasm");
+    if (dirname(directory) === directory) break;
+  }
+  const { LOCALAPPDATA, XDG_CACHE_HOME } = process.env;
+  const own = {
+    win32: LOCALAPPDATA ?? tmpdir(),
+    darwin: join(homedir(), "Library", "Caches"),
+  }[process.platform as string];
+  return join(own ?? XDG_CACHE_HOME ?? join(homedir(), ".cache"), "js2wasm");
 }
 
 /** Answers by question. A directory that cannot be read or written makes the build slower, not wrong and not a failure. */

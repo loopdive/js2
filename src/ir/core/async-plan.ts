@@ -348,11 +348,6 @@ export type IrAsyncPlan = IrAsyncFunctionPlan | IrGeneratorPlan;
 /** The `funcKind` of each plan kind's owner: the one pairing of the two. */
 export const PLAN_FUNC_KIND = { "async-function": "async", generator: "generator" } as const;
 
-/** The value type a plan completes with: the Promise fulfillment or the generator's return value. */
-export function irAsyncPlanCompletionType(plan: IrAsyncPlan): IrType | null {
-  return plan.kind === "async-function" ? plan.abi.fulfillmentType : plan.abi.returnType;
-}
-
 /** Invariant codes of the plan verifier (`analysis/async-plan.ts` and the Promise and generator ABI checks it calls). */
 export type IrAsyncPlanInvariantCode =
   | "forbidden-data"

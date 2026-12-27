@@ -14,7 +14,7 @@ const { JS2_CHROMIUM } = process.env;
 const FIXTURES = new URL("fixtures/python/training/", import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, FIXTURES), "utf8");
 const compiled = (program: string, accelerator?: Accelerator) =>
-  compileEvaluatedPython({ name: "main.py", text: read(`${program}.py`) }, () => undefined, accelerator);
+  compileEvaluatedPython({ name: "main.py", text: read(`${program}.py`) }, () => undefined, { accelerator });
 
 describe("PyTorch programs that train", { timeout: 120_000 }, () => {
   it.each(["gradients", "spiral", "shapes", "long_list", "careful"])(
@@ -25,6 +25,22 @@ describe("PyTorch programs that train", { timeout: 120_000 }, () => {
       expectClose(output, read(`${program}.txt`));
     },
   );
+
+  it("has the code of a training step only once, though each parameter counts its own steps", () => {
+    const sizeFor = (steps: number): number => {
+      const text = `import torch
+one, two = torch.nn.Parameter(torch.ones(2)), torch.nn.Parameter(torch.ones(2))
+optimizer = torch.optim.Adam([one, two])
+for step in range(${steps}):
+    optimizer.zero_grad()
+    (one * two).sum().backward()
+    optimizer.step()
+print(one.tolist())
+`;
+      return compileEvaluatedPython({ name: "main.py", text }, () => undefined).length;
+    };
+    expect(sizeFor(600)).toBeLessThan(sizeFor(5) + 100);
+  });
 
   it("writes numbers in formats as Python does", async () => {
     expect((await runPython(compiled("number_formats"))).output).toBe(read("number_formats.txt"));
