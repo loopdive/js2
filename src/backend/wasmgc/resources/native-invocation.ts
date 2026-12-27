@@ -86,6 +86,16 @@ import {
 } from "./native-booleans.js";
 import { objectResultIsBoolean } from "../../../ir/program/native-object-result-values.js";
 
+/**
+ * Only dynamic callees can reach the source-call TypeError. Use the same
+ * wording as a bare call, keeping the internal accessor-only pack unchanged.
+ */
+export function invocationFailureMessage(requirements: NativeInvocationRequirements | undefined): string {
+  return requirements?.uses.some((use) => use.dynamicCallee)
+    ? "called value is not a function"
+    : "Value is not callable";
+}
+
 export interface NativeInvocationDependencies {
   readonly source: NativeSourceClosureTypes;
   readonly values: NativeValueReservations;
@@ -202,7 +212,7 @@ function authenticate(
       dependencies.valueDependencies,
     );
   requireNativeStringLiteral(tx, dependencies.strings, "TypeError");
-  requireNativeStringLiteral(tx, dependencies.strings, "Value is not callable");
+  requireNativeStringLiteral(tx, dependencies.strings, invocationFailureMessage(requirements));
   if (
     dependencies.valueDependencies.strings.kind !== "native-string" ||
     dependencies.valueDependencies.strings.stringPack !== dependencies.strings
@@ -695,7 +705,7 @@ export function fillNativeInvocationResources(
         }
       : {}),
   };
-  const literal = requireNativeStringLiteral(tx, strings, "Value is not callable");
+  const literal = requireNativeStringLiteral(tx, strings, invocationFailureMessage(pack.requirements));
   const failure: ClosureInvocationFailure = {
     newTypeError: pack.errors.newTypeError.handle,
     exceptionTag,
