@@ -3,7 +3,8 @@
  * What the JavaScript around an imported Python module asks of the Python code: an *entry* is a function that
  * JavaScript calls and that has its body in IR. `facade.ts` uses them, `join.ts` gives them their bodies.
  */
-import type { IrValueId } from "../../../ir/core/nodes.js";
+import type { IrClassShape, IrValueId } from "../../../ir/core/nodes.js";
+import { adoptedNumbers, sharedNumbers } from "./shared-lists.js";
 import type { PythonBody, PythonValue } from "../body.js";
 import { HOLDER, type InstanceType } from "../classes.js";
 import type { PythonCode } from "../code.js";
@@ -13,8 +14,10 @@ import type { Node } from "../syntax.js";
 import { textOf } from "../texts.js";
 import { EXTERNREF, type ListType, type ResultType, type ValueType } from "../types.js";
 
-/** `js`: a value of JavaScript that Python only keeps. */
-export type BorderType = ValueType | "js";
+/** `js`: a value of JavaScript that Python only keeps. `array`: an array that an entry only looks at. */
+export type BorderType = ValueType | "js" | "array";
+
+export const isPython = (type: BorderType): type is ValueType => type !== "js" && type !== "array";
 
 export interface Entry {
   readonly name: string;
@@ -32,7 +35,11 @@ const NOWHERE: Node = { position: { line: 0, column: 0 } };
 export class Entries {
   private readonly byKey = new Map<string, Entry>();
 
-  constructor(private readonly code: PythonCode) {}
+  constructor(
+    private readonly code: PythonCode,
+    /** The arrays of JavaScript that hold nothing but numbers, where the program has them. */
+    private readonly numberArrays: IrClassShape | undefined,
+  ) {}
 
   get all(): readonly Entry[] {
     return [...this.byKey.values()];
@@ -98,6 +105,25 @@ export class Entries {
     const callee = this.code.prelude.function(name, element)!;
     const { parameters, returns } = callee;
     return this.values(`${name} ${element}`, parameters, returns, (body, args) => body.call(callee, args, NOWHERE));
+  }
+
+  /**
+   * (#9872) The list for an array of numbers, if one is there that holds what the list may: the same storage where the
+   * list is only `lent`, else a copy. Otherwise null.
+   */
+  share(list: ListType, isLent: boolean): string {
+    const key = `${isLent ? "lend" : "copy in"} ${list}`;
+    return this.entry(key, ["array"], list, (body, [array]) =>
+      sharedNumbers(body, array!, list, this.numberArrays, isLent),
+    );
+  }
+
+  /** (#9872) An array of numbers like the one it gets, with what the list holds, or null. A list that nobody keeps is `given`. */
+  adopt(list: ListType, isGiven: boolean): string {
+    const key = `${isGiven ? "give" : "copy out"} ${list}`;
+    return this.entry(key, [list, "array"], "array", (body, [items, array]) =>
+      adoptedNumbers(body, { type: list, id: items! }, array!, this.numberArrays, isGiven),
+    );
   }
 
   private values(key: string, parameters: readonly ValueType[], returns: ResultType, code: ValueCode): string {
