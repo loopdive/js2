@@ -3,6 +3,7 @@
  * (#9854) The edits that make the JavaScript of a TypeScript source: what is only a type goes, and `enum`, `namespace`
  * and parameter properties become the code they stand for. The rest of the text stays as it is written.
  */
+import type { SourceEdits } from "../../checker/source-edits.js";
 import { isImportExpression } from "../../shared/import-calls.js";
 import { erasedModuleSyntax, namesValue } from "../../shared/module-requests.js";
 import { unwrapTypeErasedExpression } from "../../shared/transparent-expressions.js";
@@ -32,12 +33,13 @@ export interface TypeErasure {
 /** Without these words there is no holder, and no name needs a look. */
 const HOLDER_WORD = /\b(?:enum|namespace|module)\b/;
 
-/** The edits, in source order. */
+/** The edits, in source order, with those of `stores`. */
 export function typeErasure(
   source: ts.SourceFile,
   { checker, javaScriptName, hasEnum, hasJavaScript, olderDecorators: isOlder }: TypeErasure,
+  stores?: SourceEdits,
 ): readonly TextEdit[] {
-  const edits = new TextEdits(source);
+  const edits = new TextEdits(source, stores);
   const holders = new Holders(edits, checker, meanings(checker));
   const hasHolder = HOLDER_WORD.test(source.text);
   const erased: ReadonlySet<ts.Node> = new Set(erasedModuleSyntax(checker, source));
@@ -115,10 +117,10 @@ export function typeErasure(
       edits.end(statement);
       return;
     }
-    const isMember = ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement);
-    if (isMember) removeModifiers(statement, IN_NAMESPACE, edits);
+    const isNamed = ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement);
+    if (isNamed) removeModifiers(statement, IN_NAMESPACE, edits);
     visit(statement);
-    if (isMember) holders.exportedDeclaration(statement);
+    if (isNamed) holders.exportedDeclaration(statement);
   };
 
   const edit = (node: ts.Node): void => {

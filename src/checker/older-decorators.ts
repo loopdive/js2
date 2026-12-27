@@ -11,6 +11,15 @@ import { ts } from "../ts-api.js";
 const REFUSAL_CODE = 10131000;
 const KEY_TYPE = ts.TypeFlags.StringLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.NumberLike;
 
+/** Not valid here; at both accessors of a property; at the signature of an overload. */
+const MISPLACED: ReadonlySet<number> = new Set([1206, 1207, 1249]);
+
+/** (#10162) TypeScript's own errors about decorators in places where its older ones have no meaning. */
+export const misplacedDecorators = (
+  diagnostics: readonly ts.Diagnostic[],
+  sources: readonly ts.SourceFile[],
+): ts.Diagnostic[] => diagnostics.filter(({ code, file }) => MISPLACED.has(code) && sources.includes(file!));
+
 /** An error at each decorator in `sources` that only the older decorators have: of a parameter, or by its declared types. */
 export const olderDecoratorErrors = (checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): ts.Diagnostic[] =>
   sources

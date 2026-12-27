@@ -29,7 +29,14 @@ prototype, the key and the property descriptor, and parameters can have some. Si
 
 ## Result
 
-`tests/issue-10162-older-decorators-option.test.ts`: five programs with every kind of element, replaced classes, namespaces,
+`tests/issue-10162-older-decorators-option.test.ts`: programs with every kind of element and key, replaced classes, namespaces,
 default exports and `Reflect.decorate` answer as in Node.
 
-What stays: the types that `emitDecoratorMetadata` writes. It needs imports that only types use, which js2 leaves out.
+A decorator at a place where it has no meaning (a class expression, a private name, an overload, both accessors) is
+TypeScript's own error.
+
+What stays:
+- The types that `emitDecoratorMetadata` writes. It needs imports that only types use, which js2 leaves out.
+- Code that names a decorated class before there is one, in a computed key or behind `extends`, reads `undefined`;
+  TypeScript's output throws a ReferenceError.
+- With `skipSemanticDiagnostics` nobody checks where the decorators stand.

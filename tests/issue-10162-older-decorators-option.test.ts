@@ -72,6 +72,35 @@ const PROGRAMS: Readonly<Record<string, string>> = {
       new C(1).again(); new N.E();
       return [made, C.first, C.self() === C, new D(4).more(), new D() instanceof C, N.same(), made].join();
     };`,
+  "keys, pairs of accessors and decorators that are missing": `${LOG}
+    const none: any = undefined;
+    const typed = (target: any, key: any): void => { log.push(typeof key + String(key)); };
+    const key = (name: string) => { log.push("key " + name); return name; };
+    class C {
+      @typed 1() {}
+      @typed 0x10 = 2;
+      @typed [3]() {}
+      @typed static 1.5 = 1;
+      @none @d("beside none") m() {}
+      @d("declared") declare [key("later")]: number;
+      @d("getter") get a(): number { return 1; }
+      set a(@d("value") value: number) {}
+      get b(): number { return 1; }
+      @d("setter") set b(@d("its value") value: number) {}
+      set c(@d("of no decorated setter") value: number) {}
+      static get a(): number { return 1; }
+      static set a(@d("of another accessor") value: number) {}
+    }
+    abstract class A { @d("abstract") abstract [key("missing")]: number; }
+    export const run = (): string => log.join(";");`,
+  "private names in a decorator": `${LOG}
+    class C {
+      static #tag = "private";
+      @d(C.#tag) m() {}
+      @d("static") static s = C.#tag.length
+    }
+    @d("class") class D { static #tag = "private"; @d(D.#tag) m() {} static n = D.name; }
+    export const run = (): string => [...log, C.s, D.n].join(";");`,
   "types and enums in a decorator": `
     enum Size { Small = 3 }
     const log: unknown[] = [];
@@ -108,6 +137,29 @@ describe("#10162 — experimentalDecorators", { timeout: 240_000 }, () => {
     expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
     const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
     expect((wrapCompiledExports(result, instance) as { run(): string }).run()).toBe(inNode(source));
+  });
+
+  it("converts to a fixed-width number type in the code of a decorator, as behind it", async () => {
+    const source = `type i32 = number; const log: number[] = [];
+      const o = (f: (a: number) => number) => (target: any, key: any): void => { log.push(f(2.7)); };
+      class C { @o((a: number) => { const q: i32 = a; return q; }) m() {} }
+      export const run = (): string => log.join();`;
+    const result = await compileMulti({ "./main.ts": source }, "./main.ts", { experimentalDecorators: true });
+    const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
+    expect((wrapCompiledExports(result, instance) as { run(): string }).run()).toBe("2");
+  });
+
+  it.each([
+    ["an expression", `const X = class { @d m() {} };`, 1206],
+    ["a private name", `class C { @d #x() {} }`, 1206],
+    ["an overload", `class C { @d m(): void; @d m(a?: any) {} }`, 1249],
+    ["both accessors", `class C { @d get a() { return 1; } @d set a(value) {} }`, 1207],
+  ])("refuses a decorator at %s, as TypeScript does", async (_place, text, code) => {
+    const source = `const d: any = () => {}; ${text} export const run = () => 1;`;
+    const { success, errors } = await compileMulti({ "./main.ts": source }, "./main.ts", {
+      experimentalDecorators: true,
+    });
+    expect([success, errors.map((error) => error.code)]).toEqual([false, [code]]);
   });
 
   it("leaves the decorators of a JavaScript file as they are", async () => {

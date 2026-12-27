@@ -7,7 +7,14 @@
  * What a decorator of the class answers takes the place of the class, also for the code inside it. So such a class is a
  * variable, which its first static block sets for the static elements: `let C; C = class { static { C = this; } … };`.
  */
-import { decoratorsOf, isStaticElement } from "../../shared/class-syntax.js";
+import {
+  decoratorsOf,
+  findConstructorImplementation,
+  isDecorated,
+  isStaticElement,
+} from "../../shared/class-syntax.js";
+import { nodesOf } from "../../shared/syntax-nodes.js";
+import { isErased } from "../../shared/type-only-syntax.js";
 import { ts } from "../../ts-api.js";
 import type { TextEdits } from "./text-edits.js";
 
@@ -24,7 +31,7 @@ function ${DECORATE}(decorators, target, key, property) {
   else
     for (let index = decorators.length - 1; index >= 0; index--) {
       const decorator = decorators[index];
-      result = (isMember ? decorator(target, key, result) : decorator(result)) || result;
+      if (decorator) result = (isMember ? decorator(target, key, result) : decorator(result)) || result;
     }
   if (isMember && result) Object.defineProperty(target, key, result);
   return result;
@@ -34,15 +41,13 @@ function ${DECORATE_PARAMETER}(index, decorator) {
 }
 `;
 
-/** Whether `node` is a decorator that {@link olderDecorators} moves behind its class. TypeScript allows none in an expression. */
+/** Whether `node` is a decorator that {@link olderDecorators} moves behind its class. TypeScript refuses one in an expression. */
 export function isOlderDecorator(node: ts.Node): node is ts.Decorator {
   if (!ts.isDecorator(node)) return false;
   const { parent } = node;
   const element = ts.isParameter(parent) ? parent.parent : parent;
   return ts.isClassDeclaration(ts.isClassDeclaration(element) ? element : element.parent);
 }
-
-type Named = ts.ClassElement & { readonly name: ts.PropertyName };
 
 /** What writes the JavaScript of the decorators of a class declaration. */
 export interface DecoratorTexts {
@@ -54,39 +59,47 @@ export interface DecoratorTexts {
 /** Writes the decorators of `node`; whether there are any. */
 export function olderDecorators(node: ts.ClassDeclaration, texts: DecoratorTexts): boolean {
   const { edits } = texts;
-  const own = [...decoratorsOf(node).map(called(texts)), ...parameterDecorators(constructorOf(node), texts)];
+  const own = [
+    ...decoratorsOf(node).map(called(texts)),
+    ...parameterDecorators(findConstructorImplementation(node), texts),
+  ];
   const members = node.members.filter((member) => !ts.isConstructorDeclaration(member) && decoratesMember(member));
   if (own.length === 0 && members.length === 0) return false;
 
   const isVariable = own.length > 0 || !node.name;
   const name = node.name?.text ?? freeName(edits, "default");
-  const keys: string[] = [];
-  const keyOf = (member: Named): string => {
-    const written = writtenKey(member.name);
+  const ofInstances = members.filter((member) => !isStaticElement(member));
+  const inOrder = [...ofInstances, ...members.filter(isStaticElement)];
+  const calls = inOrder.map((member, index) => memberCall(member, name, `${name}_key${index}`, texts)).join(" ");
+  if (isVariable) declareVariable(node, name, edits);
+  // Only code of the class knows its private names.
+  const isInside = inOrder.some(namesPrivate);
+  if (isInside) edits.insert(node.members.end, ` static { ${calls} }`);
+  const ofClass = own.length > 0 ? ` ${name} = ${DECORATE}([${own.join(", ")}], ${name});` : "";
+  edits.insert(node.end, `${isVariable ? ";" : ""} ${isInside ? "" : calls}${ofClass}`);
+  if (isVariable && isDefault(node)) edits.insert(node.end, ` export { ${name} as default };`);
+  return true;
+}
+
+/** The call that decorates `member` of the class `name`. A key that only the run tells goes into a variable. */
+function memberCall(member: ts.ClassElement, name: string, variable: string, texts: DecoratorTexts): string {
+  const { edits, textOf } = texts;
+  const keyOf = (): string => {
+    const written = writtenKey(member.name!);
     if (written !== undefined) return written;
     const { expression } = member.name as ts.ComputedPropertyName;
-    const key = freeName(edits, `${name}_key${keys.length}`);
-    keys.push(key);
+    // The class of the JavaScript has no such member, so the call evaluates its key.
+    if (isErased(member)) return textOf(expression);
+    const key = freeName(edits, variable);
+    edits.insert(edits.startOf(classOf(member)), `let ${key}; `);
     edits.insert(edits.startOf(expression), `${key} = `);
     return key;
   };
-  const ofInstances = members.filter((member) => !isStaticElement(member));
-  const calls = [...ofInstances, ...members.filter(isStaticElement)].flatMap((member) => {
-    const decorators = memberDecorators(member as Named, texts);
-    if (decorators.length === 0) return [];
-    const target = isStaticElement(member) ? name : `${name}.prototype`;
-    // A field has no descriptor yet.
-    const property =
-      ts.isPropertyDeclaration(member) && !ts.isAutoAccessorPropertyDeclaration(member) ? "void 0" : "null";
-    return [`${DECORATE}([${decorators.join(", ")}], ${target}, ${keyOf(member as Named)}, ${property});`];
-  });
-  if (own.length > 0) calls.push(`${name} = ${DECORATE}([${own.join(", ")}], ${name});`);
-
-  if (keys.length > 0) edits.insert(edits.startOf(node), `let ${keys.join(", ")}; `);
-  if (isVariable) declareVariable(node, name, edits);
-  edits.insert(node.end, `${isVariable ? ";" : ""} ${calls.join(" ")}`);
-  if (isVariable && isDefault(node)) edits.insert(node.end, ` export { ${name} as default };`);
-  return true;
+  const target = isStaticElement(member) ? name : `${name}.prototype`;
+  // A field has no descriptor yet.
+  const property =
+    ts.isPropertyDeclaration(member) && !ts.isAutoAccessorPropertyDeclaration(member) ? "void 0" : "null";
+  return `${DECORATE}([${memberDecorators(member, texts).join(", ")}], ${target}, ${keyOf()}, ${property});`;
 }
 
 /** Takes the text of `decorator` away. */
@@ -98,32 +111,50 @@ const called =
   ({ expression }: ts.Decorator): string =>
     textOf(expression);
 
-const constructorOf = (node: ts.ClassDeclaration): ts.ConstructorDeclaration | undefined =>
-  node.members.find(
-    (member): member is ts.ConstructorDeclaration => ts.isConstructorDeclaration(member) && member.body !== undefined,
+const classOf = (member: ts.ClassElement): ts.ClassDeclaration => member.parent as ts.ClassDeclaration;
+
+const parametersOf = (member: ts.ClassElement | undefined): readonly ts.ParameterDeclaration[] =>
+  member && ts.isFunctionLike(member) ? member.parameters.filter((parameter) => !isErased(parameter)) : [];
+
+/** The setter of the property of an accessor, whose decorators come with those of the accessor; else `member`. */
+function withParameters(member: ts.ClassElement): ts.ClassElement | undefined {
+  if (!ts.isGetAccessorDeclaration(member)) return member;
+  const key = writtenKey(member.name);
+  return classOf(member).members.find(
+    (other) =>
+      ts.isSetAccessorDeclaration(other) &&
+      isStaticElement(other) === isStaticElement(member) &&
+      key !== undefined &&
+      writtenKey(other.name) === key,
   );
+}
 
-const parametersOf = (member: ts.ClassElement): readonly ts.ParameterDeclaration[] =>
-  ts.isFunctionLike(member) ? member.parameters.filter(({ name }) => name.getText() !== "this") : [];
-
+/** As in TypeScript, the decorators of a setter's parameter count only where the property has one itself. */
 const decoratesMember = (member: ts.ClassElement): boolean =>
-  decoratorsOf(member).length > 0 || parametersOf(member).some((parameter) => decoratorsOf(parameter).length > 0);
+  isDecorated(member) || (!ts.isSetAccessorDeclaration(member) && parametersOf(member).some(isDecorated));
 
 const parameterDecorators = (member: ts.ClassElement | undefined, texts: DecoratorTexts): string[] =>
-  (member ? parametersOf(member) : []).flatMap((parameter, index) =>
+  parametersOf(member).flatMap((parameter, index) =>
     decoratorsOf(parameter).map((decorator) => `${DECORATE_PARAMETER}(${index}, ${called(texts)(decorator)})`),
   );
 
-const memberDecorators = (member: Named, texts: DecoratorTexts): string[] => [
+const memberDecorators = (member: ts.ClassElement, texts: DecoratorTexts): string[] => [
   ...decoratorsOf(member).map(called(texts)),
-  ...parameterDecorators(member, texts),
+  ...parameterDecorators(withParameters(member), texts),
 ];
+
+/** Whether a decorator of `member` says `#name`. */
+const namesPrivate = (member: ts.ClassElement): boolean =>
+  [member, ...parametersOf(withParameters(member))]
+    .flatMap(decoratorsOf)
+    .some((decorator) => nodesOf(decorator, ts.isPrivateIdentifier).length > 0);
 
 /** The key as the source writes it, unless only the run tells it. */
 function writtenKey(name: ts.PropertyName): string | undefined {
   if (ts.isIdentifier(name)) return JSON.stringify(name.text);
   const literal = ts.isComputedPropertyName(name) ? name.expression : name;
-  return ts.isStringLiteralLike(literal) || ts.isNumericLiteral(literal) ? JSON.stringify(literal.text) : undefined;
+  if (ts.isNumericLiteral(literal)) return literal.text;
+  return ts.isStringLiteralLike(literal) ? JSON.stringify(literal.text) : undefined;
 }
 
 /** `name`, or it with a number behind it, that the source does not have. */

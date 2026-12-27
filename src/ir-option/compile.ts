@@ -7,7 +7,7 @@
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { planFixedWidthTypes } from "../checker/fixed-width-types.js";
-import { olderDecoratorErrors } from "../checker/older-decorators.js";
+import { misplacedDecorators, olderDecoratorErrors } from "../checker/older-decorators.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
@@ -441,7 +441,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const typed = ast.sourceFiles.filter(isTypeScriptSource);
   const stores = planFixedWidthTypes(ast.checker, typed);
   const olderDecorators = options.experimentalDecorators === true;
-  const refusals = [...stores.refusals, ...(olderDecorators ? [] : olderDecoratorErrors(ast.checker, typed))];
+  const refusals = [
+    ...stores.refusals,
+    ...(olderDecorators ? misplacedDecorators(ast.diagnostics, typed) : olderDecoratorErrors(ast.checker, typed)),
+  ];
   if (refusals.length > 0)
     return failResult(refusals.map((row) => undefine(errorOf(row, diagnosticSeverity(row, ast.checker)))));
 
