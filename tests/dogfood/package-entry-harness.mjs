@@ -76,7 +76,7 @@ export const PACKAGE_ENTRY_COMPILE_OPTIONS = Object.freeze({
 });
 
 /** `hostBridge: "off"` leaves out the exports that JavaScript would call with objects. The suites import them. */
-const NOT_EXPORTED = /^The IR path does not export /;
+const NOT_EXPORTED = /^js2 does not export /;
 
 // TypeScript needs 11 GB, and webpack's graph is deeper than the usual stack.
 export const PACKAGE_ENTRY_LIMITS = Object.freeze({

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
+import { printedLines } from "./helpers/both-answers.js";
 
 // #2617 — a Proxy trap's abrupt completion (throw) and the host engine's §10.5
 // invariant TypeErrors must PROPAGATE through the boundary helpers, not be
@@ -72,24 +73,16 @@ describe("#2617 — Proxy trap throws + §10.5 invariants propagate", () => {
     expect(await run(src)).toBe(1);
   });
 
-  it("a deleteProperty trap RETURNING false does NOT throw in non-strict context (returns false)", async () => {
-    // Regression guard: the always-strict runtime's "trap returned falsish"
-    // TypeError must be mapped to a plain `false`, not propagated.
-    const src = `
-      export function test(): number {
-        const p = new Proxy({}, { deleteProperty: function () { return false; } });
-        let threw = 0;
-        let result = 1;
-        try {
-          result = (delete (p as any).attr) ? 1 : 0;
-        } catch (e) {
-          threw = 1;
-        }
-        // must NOT throw, and delete must yield false (0)
-        return threw === 0 && result === 0 ? 1 : 0;
-      }
-    `;
-    expect(await run(src)).toBe(1);
+  it("a deleteProperty trap that returns false: `delete` answers false in sloppy code and throws in strict code", async () => {
+    const lines = await printedLines(`
+      const p = new Proxy({}, { deleteProperty() { return false; } });
+      console.log(String(delete p.attr));
+      (function () {
+        "use strict";
+        try { delete p.attr; } catch (error) { console.log(String(error instanceof TypeError)); }
+      })();
+    `);
+    expect(lines).toEqual(["false", "true"]);
   });
 
   it("a non-proxy struct read is unaffected (fast path unchanged)", async () => {

@@ -54,22 +54,19 @@ if [ "${1:-}" = "--run-one" ]; then
   if [ -e "$state/failed" ]; then exit 0; fi
   test_file="$(sed -n "${index}p" "$state/list")"
   started="$(date +%s)"
-  if [ "$test_file" = "tests/issue-6915-linear-owned-ascii-append-copy-kernel.test.ts" ]; then
-    node scripts/hooks/run-linear-append-provenance.mjs
-  else
-    # --dangerouslyIgnoreUnhandledErrors: a test file whose tests hold the
-    # worker's event loop in long synchronous compiles (30-40s standalone
-    # compileMulti calls back-to-back) starves birpc's fixed 60s timer, so
-    # vitest reports a spurious "[vitest-worker]: Timeout calling onTaskUpdate"
-    # unhandled error and exits 1 with every test green. Test FAILURES still
-    # gate — only the unhandled-error channel is ignored, and only in this
-    # change-scoped runner.
-    pnpm exec vitest run "$test_file" \
-      --pool=forks \
-      --poolOptions.forks.singleFork=true \
-      --dangerouslyIgnoreUnhandledErrors \
-      --no-file-parallelism
-  fi > "$state/$index.log" 2>&1 < /dev/null
+  # --dangerouslyIgnoreUnhandledErrors: a test file whose tests hold the
+  # worker's event loop in long synchronous compiles (30-40s standalone
+  # compileMulti calls back-to-back) starves birpc's fixed 60s timer, so
+  # vitest reports a spurious "[vitest-worker]: Timeout calling onTaskUpdate"
+  # unhandled error and exits 1 with every test green. Test FAILURES still
+  # gate — only the unhandled-error channel is ignored, and only in this
+  # change-scoped runner.
+  pnpm exec vitest run "$test_file" \
+    --pool=forks \
+    --poolOptions.forks.singleFork=true \
+    --dangerouslyIgnoreUnhandledErrors \
+    --no-file-parallelism \
+    > "$state/$index.log" 2>&1 < /dev/null
   test_status=$?
   verdict=ok
   if [ "$test_status" -ne 0 ]; then
@@ -109,7 +106,7 @@ else
   changed="$(
     printf '%s\n' "$diff_out" |
       grep -E '^tests/[^/]+\.test\.ts$' |
-      grep -vE '^tests/(linear-|c-abi\.|simd|test262-(chunk|vitest))' || true
+      grep -vE '^tests/(linear-|c-abi\.|simd|test262-(chunk|local-shard|vitest))' || true
   )"
 
   # (#7707) The queue's selection also runs the Prepared-agreement pins

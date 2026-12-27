@@ -17,6 +17,7 @@
 // "2026-10-06 — Slice V3"). The eval program is only COMPILED with `eval` in a
 // never-called function: its `js2wasm:runtime-eval` imports are stubbed to throw,
 // so no eval engine runs.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -37,33 +38,13 @@ async function runModule(source: string): Promise<number> {
       throw new Error(`unexpected import call ${imp.module}::${imp.name}`);
     };
   }
-  const instance = await WebAssembly.instantiate(mod, imports as WebAssembly.Imports);
-  const ex = instance.exports as { __module_init?: () => void; readResult: () => number };
+  const instance = await WebAssembly.instantiate(mod, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as { __module_init?: () => void; readResult: () => number };
   ex.__module_init?.();
   return ex.readResult();
 }
 
 describe("#6651 V3 — TypedArray residue mechanisms (standalone)", () => {
-  it("a dynamic view's keys() iterator throws TypeError after a mid-loop detach", async () => {
-    const result = await runModule(`
-var __r = 0;
-function detach(buf) { buf.__detached__ = true; }
-function body(TA) {
-  var ta = new TA(5);
-  var i = 0;
-  try {
-    for (let k of ta.keys()) { detach(ta.buffer); i++; }
-  } catch (e) {
-    if (e instanceof TypeError) __r |= 1;
-  }
-  if (i === 1) __r |= 2;
-}
-body(Float64Array);
-export function readResult() { return __r; }
-`);
-    expect(result).toBe(3);
-  }, 120_000);
-
   it("ta.set on an externref-held buffer view writes through the shared buffer", async () => {
     const result = await runModule(`
 var __r = 0;

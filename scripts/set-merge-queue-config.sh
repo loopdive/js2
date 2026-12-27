@@ -94,8 +94,7 @@ MIN_ENTRIES_TO_MERGE="${MIN_ENTRIES_TO_MERGE:-1}"
 #   trailing append can never eject or cancel anything.
 #
 #   Guarded below: a value > 1 is refused unless --allow-speculative-build is
-#   passed AND the shard matrix has been shrunk first (see #3914 Part 1 and
-#   scripts/gen-test262-mg-matrix.mjs).
+#   passed AND the shard matrix has been shrunk first (see #3914 Part 1).
 MAX_ENTRIES_TO_BUILD="${MAX_ENTRIES_TO_BUILD:-1}"
 
 # Parameters we do NOT own here — preserved from the live ruleset when present
@@ -143,7 +142,7 @@ community discussion #58523). Every queued PR always costs one full run.
 
 Full post-mortem + arithmetic: plan/issues/3914-ci-throughput-merge-queue-batching.md
 Prerequisite if you really mean it: shrink the merge_group shard matrix first
-(scripts/gen-test262-mg-matrix.mjs assigns 102 of 120 runners to ONE group).
+(`gatedThrough` and `chunks` in scripts/test262-current-edition.json).
 
 Override: --allow-speculative-build
 MSG

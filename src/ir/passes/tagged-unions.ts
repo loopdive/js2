@@ -74,17 +74,6 @@ export interface TaggedUnionsResult {
 }
 
 /**
- * Run the tagged-unions pass. V1: validates that every union-backed
- * `box`/`unbox`/`tag.test` operand references a registry-supported union;
- * returns the module unchanged. Dynamic boxes belong to the boxed-any
- * representation and bypass the tagged-union registry. Errors are reported
- * but non-fatal — the caller decides how to surface them.
- */
-export function taggedUnions(mod: IrModule): IrModule {
-  return runTaggedUnions(mod).module;
-}
-
-/**
  * Variant exposed for tests / callers that want the full error list.
  * Most pipeline callers should use `taggedUnions` which discards errors.
  */

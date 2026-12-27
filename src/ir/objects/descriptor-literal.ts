@@ -185,20 +185,3 @@ export function isPrimitiveLiteral(expr: ts.Expression): boolean {
     expr.kind === ts.SyntaxKind.FalseKeyword
   );
 }
-
-/**
- * #7128's U1 define: a define that does not throw, every key is a literal and
- * every descriptor a data descriptor whose values are primitive literals, so
- * it installs known keys that hold no callable.
- */
-export function definesLiteralsOnly({ definitions, throws }: DescriptorDefinitions): boolean {
-  return (
-    throws === undefined &&
-    definitions.length > 0 &&
-    definitions.every(
-      ({ key, fields }) =>
-        typeof key === "string" &&
-        fields.every(({ name, initializer }) => DATA_DESCRIPTOR_FIELDS.has(name) && isPrimitiveLiteral(initializer)),
-    )
-  );
-}

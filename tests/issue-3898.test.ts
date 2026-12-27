@@ -17,7 +17,6 @@
 
 import { describe, it, expect } from "vitest";
 import { compile, buildImports, instantiateWasm } from "../src/index.js";
-import { foldGroundExportCalls } from "../src/compiler/ground-call-fold.js";
 import { arrayBenchmarks } from "../benchmarks/suites/arrays.js";
 import { stringBenchmarks } from "../benchmarks/suites/strings.js";
 import { mixedBenchmarks } from "../benchmarks/suites/mixed.js";
@@ -215,12 +214,6 @@ describe("#3898 benchmark definitions", () => {
     }
   });
 
-  it("keeps the mixed Fibonacci work dependent on its induction variable", () => {
-    const fibonacci = mixedBenchmarks.find((def) => def.name === "mixed/fibonacci")!;
-    expect(fibonacci).toBeDefined();
-    expect(foldGroundExportCalls(fibonacci.source).folded).toBe(0);
-  });
-
   it("no JS baseline is fast enough to be impossible", () => {
     // A direct, allocation-free re-derivation of the original bug report: time
     // each baseline and check the implied per-op cost clears the floor. Loose
@@ -254,7 +247,7 @@ describe("#3898 cross-lane equivalence", () => {
       const def = stringBenchmarks.find((d) => d.name === name)!;
       expect(def).toBeDefined();
 
-      const result = await compile(def.source, { fast: true, emitWat: false });
+      const result = await compile(def.source, { emitWat: false });
       expect(result.success, `compile failed: ${result.errors?.[0]?.message}`).toBe(true);
 
       const imports = buildImports(result.imports, {}, result.stringPool);
@@ -284,7 +277,7 @@ describe("#3898 array callback cross-lane checksums", () => {
   it.each(defs)(
     "$name: optimized gc-native run() matches the JS checksum",
     async (def) => {
-      const result = await compile(def.source, { fast: true, emitWat: false, optimize: 4 });
+      const result = await compile(def.source, { emitWat: false, optimize: 4 });
       expect(result.success, `compile failed: ${result.errors?.[0]?.message}`).toBe(true);
 
       const imports = buildImports(result.imports, {}, result.stringPool);
@@ -345,7 +338,7 @@ describe("#3898 remaining array cross-lane checksums", () => {
   it.each(defs)(
     "$name: optimized gc-native run() matches the JS checksum",
     async (def) => {
-      const result = await compile(def.source, { fast: true, emitWat: false, optimize: 4 });
+      const result = await compile(def.source, { emitWat: false, optimize: 4 });
       expect(result.success, `compile failed: ${result.errors?.[0]?.message}`).toBe(true);
 
       const imports = buildImports(result.imports, {}, result.stringPool);

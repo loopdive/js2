@@ -10,6 +10,7 @@
 // instantiates host-free, and runs — i.e. that the reserve-then-fill wiring
 // across the module boundary (`ensureProxyRuntime` reserves the drivers,
 // `fillProxyDispatch` fills them at FINALIZE) is intact after the move.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -18,8 +19,8 @@ async function runStandalone(src: string): Promise<unknown> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(r.binary), "module failed WebAssembly.validate").toBe(true);
   // Host-free instantiation: the standalone proxy runtime must not demand env.* imports.
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => unknown }).test();
 }
 
 describe("#3265 object-runtime Proxy subsystem extraction (smoke)", () => {

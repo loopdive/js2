@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Existing $PropEntry/$Object encoding; these bits are not descriptor presence bits. */
@@ -96,84 +96,6 @@ export function buildOrdinaryObjectHasDefinition(lookupIdx: FuncHandle): { local
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: lookupIdx },
       { op: "drop" }, // nullable entry; the status remains on the stack
-    ],
-  };
-}
-
-export interface OrdinaryObjectGetBindings {
-  readonly propEntryTypeIdx: TypeHandle;
-  readonly lookupIdx: FuncHandle;
-  readonly getterDispatchIdx: FuncHandle;
-  readonly undefinedGlobalIdx: GlobalHandle;
-}
-function undefinedValue(index: GlobalHandle): NeutralInstr[] {
-  return [{ op: "global.get", index }, { op: "value.from_object" }];
-}
-
-/**
- * (ref Object, canonical PropertyKey, original receiver externref) -> (status, value).
- * A non-present status is internal: its undefined operand is not a public miss answer.
- * method0 owns real callable selection, declared-arity padding and receiver restoration.
- */
-export function buildOrdinaryObjectGetDefinition(d: OrdinaryObjectGetBindings): {
-  locals: LocalDef[];
-  body: NeutralInstr[];
-} {
-  return {
-    locals: [
-      { name: "entry", type: { kind: "ref_null", typeIdx: d.propEntryTypeIdx } },
-      { name: "status", type: { kind: "i32" } },
-      { name: "getter", type: { kind: "anyref" } },
-    ],
-    body: [
-      { op: "local.get", index: 0 },
-      { op: "local.get", index: 1 },
-      { op: "call", funcIdx: d.lookupIdx },
-      { op: "local.set", index: 3 },
-      { op: "local.tee", index: 4 },
-      { op: "i32.const", value: ORDINARY_OBJECT_READ_STATUS.present },
-      { op: "i32.ne" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [{ op: "local.get", index: 4 }, ...undefinedValue(d.undefinedGlobalIdx), { op: "return" }],
-      },
-      { op: "local.get", index: 3 },
-      { op: "object.non_null" },
-      { op: "record.get", type: d.propEntryTypeIdx, field: 2 },
-      { op: "i32.const", value: ORDINARY_OBJECT_READ_ENCODING.accessor },
-      { op: "i32.and" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index: 3 },
-          { op: "object.non_null" },
-          { op: "record.get", type: d.propEntryTypeIdx, field: 4 },
-          { op: "local.tee", index: 5 },
-          { op: "object.is_null" },
-          {
-            op: "if",
-            blockType: { kind: "empty" },
-            then: [
-              { op: "i32.const", value: ORDINARY_OBJECT_READ_STATUS.present },
-              ...undefinedValue(d.undefinedGlobalIdx),
-              { op: "return" },
-            ],
-          },
-          { op: "i32.const", value: ORDINARY_OBJECT_READ_STATUS.present },
-          { op: "local.get", index: 2 },
-          { op: "local.get", index: 5 },
-          { op: "value.from_object" },
-          { op: "call", funcIdx: d.getterDispatchIdx },
-          { op: "return" },
-        ],
-      },
-      { op: "i32.const", value: ORDINARY_OBJECT_READ_STATUS.present },
-      { op: "local.get", index: 3 },
-      { op: "object.non_null" },
-      { op: "record.get", type: d.propEntryTypeIdx, field: 1 },
-      { op: "value.from_object" },
     ],
   };
 }

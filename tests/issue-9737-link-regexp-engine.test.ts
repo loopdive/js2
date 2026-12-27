@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { compile, instantiateLinkedProject } from "../src/index.js";
+import { compile } from "../src/index.js";
+import { instantiateProject } from "./helpers/instantiate-project.js";
 import { nativeRegExpSearches } from "./helpers/native-regexp-search.js";
 
 describe("direct backreferences", () => {
@@ -72,7 +73,7 @@ describe.each(["standalone", "linear"] as const)("RegExp linkage on %s", (target
       const result = await build(source);
       expect(result.regExpModule).toBeUndefined();
       if (source.includes("check")) expect(result.wat).not.toContain("$__regex_run");
-      const { instance } = await instantiateLinkedProject(result);
+      const { instance } = await instantiateProject(result);
       const check = instance.exports.check ?? instance.exports.__regex_run;
       expect((check as CallableFunction)(1)).toBe(instance.exports.check ? 1 : 2);
       expect((check as CallableFunction)(0)).toBe(instance.exports.check ? 0 : 1);
@@ -86,7 +87,7 @@ describe.each(["standalone", "linear"] as const)("RegExp linkage on %s", (target
     expect(result.regExpModule).toBeDefined();
     expect(result.wat).toContain("$__regex_search_linear");
     expect(result.wat).not.toContain("$__regex_run");
-    const { instance } = await instantiateLinkedProject(result);
+    const { instance } = await instantiateProject(result);
     const check = instance.exports.check as (x: number) => number;
     expect([check(1), check(0)]).toEqual([0, 1]);
   }, 30000);
@@ -101,7 +102,7 @@ describe.each(["standalone", "linear"] as const)("RegExp linkage on %s", (target
       4,
     );
     expect(result.regExpModule).toBeDefined();
-    const { instance } = await instantiateLinkedProject(result);
+    const { instance } = await instantiateProject(result);
     const check = instance.exports.check as (x: number) => number;
     expect([check(0), check(1)]).toEqual([1, 2]);
   }, 60000);
@@ -127,7 +128,7 @@ describe.each(["standalone", "linear"] as const)("RegExp linkage on %s", (target
         expect(new Set(WebAssembly.Module.imports(vm).map((x) => x.module))).toEqual(new Set(["program"]));
       }
       const run = async () => {
-        const { instance } = await instantiateLinkedProject(result);
+        const { instance } = await instantiateProject(result);
         return instance.exports.check as (x: number) => number;
       };
       const a = await run(),

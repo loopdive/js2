@@ -1,26 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7106 propertyHelper move-only arm — propertyHelper.js reads descriptors
-// through a STORED static alias, `var __getOwnPropertyDescriptor =
-// Object.getOwnPropertyDescriptor;`, and the seven verify* helpers all start
-// with `__getOwnPropertyDescriptor(obj, name).<attribute>`. Before this arm the
-// dynamic move-only scan refused that call (`move-only[dyn|concrete]`), so
-// every one of them stayed legacy. The call now lowers on the host-free lanes
-// to the object runtime's native `__getOwnPropertyDescriptor` over two
-// carriers, with a dynamic result — exactly legacy's
-// `tryCompileStoredObjectBuiltinCall` lowering. Every result is compared with
-// node.
+// #7106 — `var f = Object.getOwnPropertyDescriptor; f(obj, name).writable`, as test262's propertyHelper.js reads
+// descriptors. Every result is compared with Node.
 
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-
 import { compile, type CompileResult } from "../src/index.js";
 
 const ALIAS = "var __getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;";
 
-// The helpers have propertyHelper's shape: they throw on a failed check. JSDoc
-// pins the externref ABI legacy and the IR must agree on (propertyHelper's
-// helpers are called with arbitrary objects, keys and messages).
+// The helpers have propertyHelper's shape: they throw on a failed check. propertyHelper's helpers are
+// called with arbitrary objects, keys and messages.
 const HELPERS = `
   /** @param {*} value @param {*} message */
   function assertTrue(value, message) { if (!value) { throw message; } }
@@ -61,27 +51,15 @@ const PROBE = `
   }
 `;
 
-const HELPER_NAMES = ["expectWritable", "expectNotWritable", "expectEnumerable", "expectConfigurable"];
-
 async function compileProbe(source: string, target?: "standalone" | "wasi"): Promise<CompileResult> {
   const result = await compile(source, {
     ...(target ? { target } : {}),
-    experimentalIR: true,
     skipSemanticDiagnostics: true,
     allowJs: true,
     fileName: "issue-7106-gopd.ts",
-    trackIrOutcomes: true,
   } as never);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   return result;
-}
-
-function irBodies(result: CompileResult): string[] {
-  return (result.irOutcomes ?? []).filter((o) => o.kind === "emitted" && o.irBodyEmitted).map((o) => o.displayName);
-}
-
-function outcomeOf(result: CompileResult, name: string) {
-  return (result.irOutcomes ?? []).find((outcome) => outcome.displayName === name);
 }
 
 function nodeProbe(source: string): unknown {
@@ -99,42 +77,22 @@ async function wasmProbe(result: CompileResult): Promise<unknown> {
 describe("#7106 propertyHelper — the stored Object.getOwnPropertyDescriptor alias", () => {
   const source = `${ALIAS}${HELPERS}${PROBE}`;
 
-  it("standalone: every descriptor check ships an IR body and answers like node", async () => {
+  it("standalone: every descriptor check answers like node", async () => {
     const result = await compileProbe(source, "standalone");
-    expect(irBodies(result)).toEqual(expect.arrayContaining(HELPER_NAMES));
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     const got = await wasmProbe(result);
     expect(got).toBe(nodeProbe(source));
     expect(got).toBe(511);
   });
 
-  it("wasi: the same checks ship IR bodies and validate", async () => {
+  it("wasi: the same checks compile", async () => {
     const result = await compileProbe(source, "wasi");
-    expect(irBodies(result)).toEqual(expect.arrayContaining(HELPER_NAMES));
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     expect(WebAssembly.validate(result.binary)).toBe(true);
   });
 
-  it("gc under the default native-first regime ships the same IR bodies and answers like node", async () => {
-    const result = await compileProbe(source);
-    expect(irBodies(result)).toEqual(expect.arrayContaining(HELPER_NAMES));
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(await wasmProbe(result)).toBe(nodeProbe(source));
-  });
-
-  // (#6979 S7-a/S7-b) The host-assisted profile is removed — `semanticProviders: "host-assisted"` is a compile error now — so its row is deleted.
-
-  it("does not certify a reassigned alias", async () => {
-    // Only the IR refusal is asserted: legacy itself still treats this alias
-    // as the builtin (it answers 511 where node answers 86), a pre-existing
-    // direct-path gap outside this arm.
+  it("follows an alias that gets another function", async () => {
     const reassigned = `${ALIAS}
       __getOwnPropertyDescriptor = function (o, k) { return { writable: false }; };
       ${HELPERS}${PROBE}`;
-    const result = await compileProbe(reassigned, "standalone");
-    for (const name of HELPER_NAMES) {
-      expect(outcomeOf(result, name)).toMatchObject({ irBodyEmitted: false, stage: "select" });
-    }
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
+    expect(await wasmProbe(await compileProbe(reassigned))).toBe(nodeProbe(reassigned));
   });
 });

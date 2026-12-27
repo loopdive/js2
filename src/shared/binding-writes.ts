@@ -99,6 +99,22 @@ export function identifierValueSymbol(checker: ts.TypeChecker, identifier: ts.Id
     : (checker.getSymbolAtLocation(identifier) ?? withBodyReferenceSymbol(identifier, checker));
 }
 
+/** Whether a declaration stands in a library's declaration file, not in the program. */
+const isLibraryDeclaration = (declaration: ts.Declaration): boolean => declaration.getSourceFile().isDeclarationFile;
+
+/**
+ * What the program declares a name as. A Script's `function parseInt(s) { … }` hides the global function, but TypeScript
+ * merges the two into one symbol, whose value declaration is the library's.
+ */
+export function ownValueDeclaration({ valueDeclaration, declarations }: ts.Symbol): ts.Declaration | undefined {
+  const hidden = valueDeclaration !== undefined && isLibraryDeclaration(valueDeclaration);
+  return (hidden && declarations?.find((declaration) => !isLibraryDeclaration(declaration))) || valueDeclaration;
+}
+
+/** The function declarations that the program gives a name, without a hidden library one. */
+export const ownFunctionDeclarations = ({ declarations = [] }: ts.Symbol): ts.FunctionDeclaration[] =>
+  declarations.filter(ts.isFunctionDeclaration).filter((declaration) => !isLibraryDeclaration(declaration));
+
 /** `symbol`, or the one that it imports. */
 export const importedSymbol = (checker: ts.TypeChecker, symbol: ts.Symbol | undefined): ts.Symbol | undefined =>
   symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol;
