@@ -62,6 +62,7 @@ import { emitWat } from "./emit/wat.js";
 import { withCustomSection } from "./emit/wasm-sections.js";
 import { profilePhase } from "./compile-profile.js";
 import { resolveCompileTargetProfile } from "./target-profile.js";
+import type { CompletedModule } from "./compiler/kernel-image.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
 import { optimizeBinaryAsync, requestedOptimization } from "./optimize.js";
 import { renderPreparedWit } from "./wit-generator.js";
@@ -461,14 +462,8 @@ function isHardTypeScriptDiagnostic(diag: ts.Diagnostic, checker?: ts.TypeChecke
 }
 
 /**
- * #2771 — does the entry source statically import (or `require`) a RELATIVE
- * module (`./x` / `../x`)? The single-source `compile()` path reads exactly one
- * file and strips every import in `preprocessImports`, so a relative import is
- * silently unresolved — its bindings lower to bogus `env.*` host imports (which
- * the WASI strict-no-host gate then rejects). The CLI uses this to route such an
- * entry to the multi-file bundler (`compileProject`), which resolves the
- * relative deps through the TS program. Package / `node:` / bare-specifier
- * imports are NOT relative and stay on the single-source path (byte-neutral).
+ * (#2771) Whether the source imports or requires a relative module (`./x`, `../x`), so that `compile`, which reads
+ * nothing from disk, cannot compile it alone. The command compiles every file with `compileProject` (#10158).
  */
 export function entryHasRelativeImports(source: string): boolean {
   const sf = ts.createSourceFile("__detect_rel__.ts", source, ts.ScriptTarget.Latest, true);
@@ -636,12 +631,14 @@ export interface PipelineInput {
    */
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
+  /** Adds what a frontend of another language needs in the module once all passes have run. */
+  completeModule?: (module: WasmModule) => CompletedModule;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */
 export type PipelineOutputContext = Pick<
   PipelineInput,
-  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent"
+  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent" | "completeModule"
 > & {
   readonly regExpSlots?: readonly number[];
   readonly preparedStartup?: Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>["startup"];
@@ -823,17 +820,20 @@ function finalizePipelineModule(
   let regExpModule: Uint8Array | undefined;
   let encodingModule = mod;
   let startedWhileCompiling = false;
-  let emitOnLibrary: LoweredPreparedProgram["emitOnLibrary"];
+  /** Where part of the code was compiled beforehand. */
+  let emitLinked: LoweredPreparedProgram["emitOnLibrary"];
   let libraryModule: LibraryModule | undefined;
   try {
     if (input.preparedStartup)
       ({
         module: encodingModule,
         started: startedWhileCompiling,
-        emitOnLibrary,
+        emitOnLibrary: emitLinked,
         regExpModule,
       } = lowerPreparedProgram(mod, targetProfile, options, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
+    const completed = input.completeModule?.(encodingModule);
+    if (completed) ({ module: encodingModule, emit: emitLinked } = completed);
   } catch (e) {
     return emitFailed(e);
   }
@@ -875,8 +875,8 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let sourceMapJson: string | undefined;
   try {
-    if (emitOnLibrary) {
-      ({ binary, libraryModule } = profilePhase("emit-binary", emitOnLibrary));
+    if (emitLinked) {
+      ({ binary, libraryModule } = profilePhase("emit-binary", emitLinked));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);

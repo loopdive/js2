@@ -347,7 +347,7 @@ export class Evaluation {
   #identifier(node: ts.Identifier): Known {
     const symbol = this.symbolOf(node);
     if (symbol && this.isOwn(symbol)) {
-      const value = this.names.read(symbol, node);
+      const value = this.names.tested(symbol, node);
       // A default value of a parameter means the object, also where the body declares the name.
       return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
     }
