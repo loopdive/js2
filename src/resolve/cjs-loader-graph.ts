@@ -36,10 +36,10 @@ import { leadingCode } from "./cjs-leading-code.js";
 import { isLeftOut } from "./browser-files.js";
 import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph } from "./keyed-project-graph.js";
-import { directExportNames, importSpecifier, parseModule } from "./module-specifiers.js";
+import { directExportNames, importSpecifier, packageOfFile, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
-const SELF = "cjs:self";
+export const MADE_FOR = "cjs:self";
 /** The specifier under which a file of a `require` cycle imports the module that stands for it there. */
 const CYCLE = "cjs:cycle";
 
@@ -47,8 +47,6 @@ const CYCLE = "cjs:cycle";
 const createdRequireOf = (specifier: string): string => `cjs:require:${specifier}`;
 
 const isJson = (filePath: string): boolean => filePath.endsWith(".json");
-
-const isPackageFile = (filePath: string): boolean => /[\\/]node_modules[\\/]/.test(filePath);
 
 function readText(filePath: string): string | undefined {
   try {
@@ -137,7 +135,7 @@ class CjsLoaderGraph {
     const file = this.visit(filePath);
     if (!file?.isCommonJs) return file && filePath;
     return this.addModule(importedCommonJsName(filePath), filePath, () =>
-      commonJsFacade(SELF, this.exportNames(filePath)),
+      commonJsFacade(MADE_FOR, this.exportNames(filePath)),
     );
   }
 
@@ -165,9 +163,11 @@ class CjsLoaderGraph {
     const names = new Set(file.source.statements.flatMap((statement) => [...directExportNames(statement)]));
     const module =
       names.has("default") && !names.has("__esModule")
-        ? this.addModule(`${filePath}.__interop.js`, filePath, () => esModuleInterop(SELF))
+        ? this.addModule(`${filePath}.__interop.js`, filePath, () => esModuleInterop(MADE_FOR))
         : filePath;
-    return this.addModule(`${filePath}.__require.js`, module, () => esModuleLoader(SELF, names.has("module.exports")));
+    return this.addModule(`${filePath}.__require.js`, module, () =>
+      esModuleLoader(MADE_FOR, names.has("module.exports")),
+    );
   }
 
   private cycleTarget({ source, imports }: LoadedFile): string {
@@ -177,11 +177,11 @@ class CjsLoaderGraph {
     return module;
   }
 
-  /** A module made for another, `target`, which it imports as {@link SELF}. */
+  /** A module made for another, `target`, which it imports as {@link MADE_FOR}. */
   private addModule(filePath: string, target: string, text: () => string): string {
     if (!this.files.has(filePath)) {
       this.files.set(filePath, text());
-      this.imports.set(filePath, new Map([[SELF, target]]));
+      this.imports.set(filePath, new Map([[MADE_FOR, target]]));
     }
     return filePath;
   }
@@ -199,7 +199,7 @@ class CjsLoaderGraph {
     const { createdRequire, source } = file;
     const text = createdRequire ? this.linkCreated(createdRequire, filePath, file) : source.text;
     // A program's own ES modules import `process` themselves; `build` writes the CommonJS files.
-    const readsProcess = !file.isCommonJs && isPackageFile(filePath) && wrapperNames(source).readsProcess;
+    const readsProcess = !file.isCommonJs && packageOfFile(filePath) && wrapperNames(source).readsProcess;
     this.files.set(filePath, readsProcess ? `${text}\n${PROCESS_IMPORT}` : text);
     return file;
   }

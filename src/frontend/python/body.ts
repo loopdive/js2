@@ -60,7 +60,8 @@ export interface PythonValue {
 export type ListValue = PythonValue & { readonly type: ListType };
 
 export interface Loop {
-  readonly label: IrLabelId;
+  readonly continueLabel: IrLabelId;
+  readonly breakLabel: IrLabelId;
   /** What was bound at each `break`. */
   readonly breaks: Bound[];
 }

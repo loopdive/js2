@@ -13,12 +13,13 @@ import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { isImportBinding } from "../../modules/module-export-resolution.js";
 import { literalFieldName } from "../../objects/literal-field-name.js";
-import { isGlobalObject, isGlobalObjectName } from "./built-ins.js";
+import { isGlobalObject } from "./built-ins.js";
 import {
   add,
   arithmetic,
   BOOLEAN,
   From,
+  isNothing,
   join,
   type Known,
   logical,
@@ -34,6 +35,7 @@ import {
   STRING,
   type Type,
   UNDEFINED,
+  Reason,
 } from "./known.js";
 import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
 import { decided } from "./conditions.js";
@@ -44,7 +46,7 @@ import { givesPrototypeKey, keysOfType, spelledKeys } from "./keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
-import type { Audit } from "./audit.js";
+import { type Audit, isGlobalObjectName } from "./audit.js";
 import type { Names } from "./names.js";
 import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
@@ -101,7 +103,7 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
-    this.flow = new ProgramFlow(entry, modules.sources, this.valueOf, keysAt, isScript, audit);
+    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, isScript, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
@@ -299,9 +301,29 @@ export class Evaluation {
     }
   }
 
+  /** Nothing declares the name, as `process` in `typeof process`, or is stored in the property that it spells. */
+  #isAbsent(node: ts.Expression): boolean {
+    const { types, open } = this.valueOf(node);
+    if (api.isPropertyAccessExpression(node) && api.isIdentifier(node.name))
+      return !open && types.size === 1 && types.has("undefined");
+    return (
+      api.isIdentifier(node) &&
+      isNothing({ types, open }) &&
+      this.symbolOf(node) === undefined &&
+      !this.names.isDeclaredSomewhere(node.text)
+    );
+  }
+
+  /**
+   * (#9999) What decides in a compiled program. Without an audit, a value can also be undefined where the analysis does
+   * not say so, as all symbols are one key. So only what is nothing but undefined decides.
+   */
+  readonly #absent = (node: ts.Expression): Known =>
+    this.#isAbsent(node) ? UNDEFINED : open("value of a condition", node);
+
   /** Whether a condition that was walked always holds, or never does. */
   decided(condition: ts.Expression): boolean | undefined {
-    return this.flow.audit && decided(condition, this.valueOf);
+    return decided(condition, this.flow.audit ? this.valueOf : this.#absent);
   }
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
@@ -345,7 +367,7 @@ export class Evaluation {
   #identifier(node: ts.Identifier): Known {
     const symbol = this.symbolOf(node);
     if (symbol && this.isOwn(symbol)) {
-      const value = this.names.read(symbol, node);
+      const value = this.names.tested(symbol, node);
       // A default value of a parameter means the object, also where the body declares the name.
       return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
     }
@@ -359,7 +381,7 @@ export class Evaluation {
     // `Object.extend = f` declares `Object` too where the checker has no library.
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
-    if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
+    if (isWritten) return join(builtIn ?? NONE, open(Reason.writtenGlobal, node));
     return builtIn ?? this.names.undeclared(symbol, node);
   }
 

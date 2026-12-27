@@ -43,10 +43,11 @@ type FieldOf<K extends IrInstrKind, Value, Name extends string = string> = {
 export type OperandFate = "read" | "write" | "identity" | "carried" | "stored" | "captured" | "returned" | "opaque";
 
 /** What a value is, as `describeKind` names it. */
-type ValueKind = "i32" | "f64" | "string";
+type ValueKind = "i32" | "f64" | "string" | "dynamic";
 
 export interface OperandRule {
-  readonly fate: OperandFate;
+  /** `converted`: `carried`, or `read` where the result is a number. */
+  readonly fate: OperandFate | "converted";
   /** Absent where the other operands or the instruction decide. */
   readonly type?: ValueKind;
 }
@@ -63,13 +64,15 @@ export type MemoryRule<BufferName extends string = string> =
   | { readonly buffer: BufferName };
 type MemoryOf<K extends IrInstrKind> = MemoryRule<FieldOf<K, IrNumberBuffer>>;
 
-export type IrPartialBackend = "linear" | "bytecode" | "porffor";
+export type IrPartialBackend = "linear";
 
 export type Operation<K extends IrInstrKind = IrInstrKind> = {
   /** In evaluation order. */
   readonly operands: { readonly [F in OperandField<K>]-?: OperandRule };
-  /** Absent if it has no result, or one whose type depends on the instruction. */
-  readonly result?: ValueKind;
+  /** Absent if the instruction decides. */
+  readonly result?: ValueKind | "none";
+  /** It may run code of the program, always or where this field is set: any memory changes, and anything has the operands. */
+  readonly runsCode?: true | FieldOf<K, boolean>;
   readonly reads?: MemoryOf<K>;
   readonly writes?: MemoryOf<K>;
   /** It may throw or end the program. */

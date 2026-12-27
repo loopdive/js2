@@ -4,14 +4,17 @@
  * the configuration and the calls between modules. It is Python in the types that `code.ts` translates.
  */
 import { parsePython } from "../parser.js";
-import { refuse } from "../diagnostics.js";
+import { PythonCompileError, refuse } from "../diagnostics.js";
+import { RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
-import { builtins, mathModule } from "./builtins.js";
-import { Raised } from "./errors.js";
+import { builtins } from "./builtins.js";
+import { Ended, Raised } from "./errors.js";
 import { Evaluator, positional } from "./evaluator.js";
+import { type FindForeign, foreignModule } from "./foreign.js";
 import { libraryWith } from "./libraries.js";
+import { mathModule } from "./math.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
-import { type Accelerator, kernelModule, stagedModule } from "./support.js";
+import { type Accelerator, KERNELS, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
@@ -31,7 +34,33 @@ export interface ResidualProgram {
   readonly callsKernels: boolean;
 }
 
-export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
+/** Lists of the residual program lose what the evaluation knows of their items, so a program that needs it does without. */
+export function residualProgram(
+  main: SourceFile,
+  find: FindModule,
+  accelerator?: Accelerator,
+  findForeign?: FindForeign,
+): ResidualProgram {
+  try {
+    return evaluatedWith(true, main, find, accelerator, findForeign);
+  } catch (error) {
+    if (!(error instanceof PythonCompileError)) throw error;
+    try {
+      return evaluatedWith(false, main, find, accelerator, findForeign);
+    } catch (second) {
+      // The first one knows more of what the program does.
+      throw second instanceof PythonCompileError ? error : second;
+    }
+  }
+}
+
+function evaluatedWith(
+  hasLaterLists: boolean,
+  main: SourceFile,
+  find: FindModule,
+  accelerator: Accelerator | undefined,
+  findForeign: FindForeign | undefined,
+): ResidualProgram {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
   const start = { position: { line: 1, column: 1 } };
@@ -54,16 +83,21 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
     if (library?.kernels) kernels.add(library.kernels);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
-    if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
-    const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
+    const definitionOf = own ? undefined : findForeign?.(name);
+    if (!own && !definitionOf && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
+    const module = own
+      ? load(name, own, library !== undefined, at)
+      : definitionOf
+        ? foreignModule(name, definitionOf, () => run)
+        : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(modules, name, module);
     if (parent) run.heap.set(parent.cells, name.slice(name.lastIndexOf(".") + 1), module);
-    if (module.cells.has("_begin_loop")) run.memory = loopMemory(run, module);
+    if (library && module.cells.has("_begin_loop")) run.memory = loopMemory(run, module);
     return module;
   };
 
   const names = builtins(() => run);
-  const run: Evaluator = new Evaluator(names, importModule, ({ name }, part, at) =>
+  const run: Evaluator = new Evaluator(hasLaterLists, names, importModule, ({ name }, part, at) =>
     libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined,
   );
   names.set("object", run.object);
@@ -78,16 +112,20 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
     kernelModule("webgpu_", () => run, kernels),
   );
   modules.set(
+    "_twister",
+    typedModule(RANDOM_MODULE, () => run),
+  );
+  modules.set(
     "_staged",
     stagedModule(() => run, accelerator),
   );
   try {
     load("__main__", main, false, start);
   } catch (error) {
-    if (!(error instanceof Raised)) throw error;
-    run.raiseLater(error);
+    if (error instanceof Raised) run.raiseLater(error);
+    else if (!(error instanceof Ended)) throw error;
   }
-  return { statements: run.residual.program(), kernels, callsKernels: run.residual.kernels.size > 0 };
+  return { statements: run.residual.program(), kernels, callsKernels: run.residual.uses(KERNELS) };
 }
 
 const parsed = new Map<string, readonly Statement[]>();

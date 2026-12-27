@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9991) `Object.values` reads the fields of a compact record without building its property table. */
 import { describe, expect, it } from "vitest";
-import { textBodies } from "./helpers/value-list-programs.js";
+import { LARGE_PROTOTYPE, textBodies } from "./helpers/value-list-programs.js";
 
 /**
  * Each constructor has three fields or more, so its objects start as compact records. A program with a Proxy has none.
@@ -30,13 +30,9 @@ const BODIES: Record<string, string> = {
   "a tree": `const t = new Item([new Item(1), new Item([new Item(2)])]); const walk = (n) => { let k = 1; for (const v of Object.values(n)) for (const c of Array.isArray(v) ? v : [v]) if (c && typeof c.type === "string") k += walk(c); return k; }; return walk(t) + "" + walk(t);`,
 };
 
-/** Programs with a prototype of 128 methods or more give their records other places for the values of a site. */
 const PRELUDES = {
   "small prototypes": CONSTRUCTORS,
-  "a large prototype": `${CONSTRUCTORS}
-function Large() { this.a = 1; this.b = 2; }
-${Array.from({ length: 140 }, (_, i) => `Large.prototype.m${i} = function () { return this.a + ${i}; };`).join("\n")}
-new Large().m7();`,
+  "a large prototype": CONSTRUCTORS + LARGE_PROTOTYPE,
 };
 
 describe.each(Object.entries(PRELUDES))("#9991 the values of a compact record (%s)", (_, prelude) => {

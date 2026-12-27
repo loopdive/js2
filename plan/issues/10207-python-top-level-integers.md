@@ -52,4 +52,7 @@ An independent review compared 305 programs with CPython. It found functions wit
 the library: `json.dumps` of mixed dictionaries, an `Any` beside a computed integer, the width of `textwrap`, and `heapq.nsmallest`, `nlargest` and
 `heappushpop`. All are fixed (step 3). 1,136 more programs, made for these cases, show no other difference that is new.
 
+Merging main showed one more gap: the type that the parser gives to `self` counted as a declaration, so a program with a class kept the
+bound. An integer that shares a list or a variable with an instance has the bound of `int`, since an instance cannot be an object yet.
+
 Not in this change: `json.dumps` of an untyped dictionary whose keys are no texts raises `NotImplementedError`. A program that declares one type somewhere keeps the bound at its top level, and ends with `OverflowError` beyond it.

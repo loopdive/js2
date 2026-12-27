@@ -4,6 +4,7 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { isInstance } from "./classes.js";
 import { isInstanceValue, isPresent } from "./instances.js";
 import { floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { isInteger, shortInteger } from "./objects/integer-values.js";
@@ -130,13 +131,18 @@ export function united(body: PythonBody, type: UnionType, value: PythonValue): P
   return { type, id, isNot: type.arms.filter((each) => each !== value.type).map(keyOf) };
 }
 
+/** Whether a value of the union `type` stays one: in our own `json`, and with an instance, which cannot be an object. */
+const hasNoObject = (body: PythonBody, type: ValueType): boolean =>
+  body.module.isRewritten ||
+  (isOptional(type) ? hasNoObject(body, type.element) : isUnion(type) && type.arms.some(isInstance));
+
 /** `value` as a value of `type`, if that has room for each value of its own type or if it is `Any`; else as it is. */
 export function adapted(body: PythonBody, value: PythonValue, type: ValueType): PythonValue {
   if (value.type === type) return value;
   match(body.runtime?.knowledge, value.type, type);
   if (type === INTEGER && value.type === "int") return { ...value, type, range: rangeOf(value) };
-  // An `Any` has the bound of `int`, and so has our own `json` for a number that can be something else, too.
-  if (isInteger(value) && type !== "int" && (isAny(type) || (body.module.isRewritten && canHold(type, "int"))))
+  // An `Any` has the bound of `int`, and so has a number that can be something else, too, where objects are no way out.
+  if (isInteger(value) && type !== "int" && (isAny(type) || (hasNoObject(body, type) && canHold(type, "int"))))
     return adapted(body, shortInteger(body, value), type);
   if (!canHold(type, value.type)) return isAny(value.type) ? narrowed(body, value, type) : value;
   if (isTuple(type)) {

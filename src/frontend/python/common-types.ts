@@ -16,7 +16,8 @@ export function commonType(module: PythonModule, types: readonly ValueType[], ha
   for (const other of more) match(module.objects?.knowledge, first!, other);
   const same = more.reduce<ValueType | undefined>((one, other) => one && widest(module, one, other), first);
   if (same && !hasNone) return same;
-  if (types.includes(INTEGER) && !module.isRewritten) return OBJECT;
+  // An instance cannot be an object yet, so an integer beside one has the bound of `int`.
+  if (types.includes(INTEGER) && !module.isRewritten && !types.some(isInstance)) return OBJECT;
   const type = module.unionOf(types.map((each) => (each === INTEGER ? "int" : withoutNothing(each))));
   const canBeNone = hasNone || types.some(isOptional);
   return canBeNone && !isInstance(type) ? module.optionalOf(type) : type;

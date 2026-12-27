@@ -46,3 +46,14 @@ print(power, -power, power == 7**40)
 table = {"a": 2**60}
 table["a"] += 1
 print(table)
+class Counter:
+    def __init__(self, steps):
+        self.steps = steps
+    def next(self):
+        self.steps += 1
+        return self.steps
+counter = Counter(0)
+powers = 1
+while counter.next() < 40: powers *= 9
+else: powers += 1
+print(powers)

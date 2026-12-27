@@ -46,6 +46,7 @@ describe("Python values without a known type", () => {
     "values-that-can-be-none",
     "integers-at-the-top-level",
     "values-for-the-library",
+    "loop-else",
   ])("print what CPython prints: %s", async (name) => {
     const { output, error } = await run(fixture(`objects/${name}.py`));
     expect(error).toBeUndefined();

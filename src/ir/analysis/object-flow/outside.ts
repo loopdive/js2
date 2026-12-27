@@ -21,6 +21,7 @@ import {
   open,
   type Type,
   UNDEFINED,
+  Reason,
 } from "./known.js";
 import {
   AbstractObject,
@@ -34,13 +35,14 @@ import {
   type Key,
   SYMBOL,
 } from "./objects.js";
+import { isGlobalObject } from "./built-ins.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { CONVERSIONS } from "./conversions.js";
 import { Fact } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { handedTo, reachable, sharedPart } from "./provenance.js";
 
-const fromOutside = (at: ts.Node): Known => open("value from outside the file", at, From.given);
+const fromOutside = (at: ts.Node): Known => open(Reason.unseenCaller, at, From.given);
 
 /**
  * What the language looks up by name on objects that it did not get for that purpose, such as `Object.prototype`. Any
@@ -66,6 +68,10 @@ const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
   ..."getPrototypeOf isExtensible ownKeys preventExtensions setPrototypeOf".split(" "),
 ]);
 
+const isBuiltIn = (type: Type): boolean => typeof type !== "string" && type.isBuiltIn;
+const onlyBuiltIns = (value: Known): Known => keep(value, isBuiltIn);
+const withoutBuiltIns = (value: Known): Known => keep(value, (type) => !isBuiltIn(type));
+
 export class Outside {
   readonly anything: Known;
   /** With what `this` is in a call, besides the objects that the function is stored in. */
@@ -80,6 +86,8 @@ export class Outside {
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
   readonly #touched = new Set<AbstractObject>();
+  /** (#9999) The objects of the language among what was handed out, of which nothing else is kept. */
+  readonly #builtInsHandedOut = new Set<AbstractObject>();
   /** Functions that code outside the file calls, and that it can do nothing else with. */
   readonly #exported = new Set<AbstractObject>();
   /** Functions that the language calls by name, and those of them that not only a conversion does. */
@@ -110,6 +118,11 @@ export class Outside {
     this.flow.growth.count++;
   }
 
+  /** Whether code that the file does not show can get the object. */
+  has(object: AbstractObject): boolean {
+    return this.#handedOut.has(object) || this.#builtInsHandedOut.has(object);
+  }
+
   /** Code that gets an object may read and write its properties, which runs the accessors. */
   touch(values: Known): void {
     for (const object of objectsOf(values))
@@ -131,9 +144,17 @@ export class Outside {
     const given = join(self, argumentsFrom(args, 0));
     this.handOut(given);
     // It calls a function by itself with any `this`, and not only as a method.
-    const functions = only(...objectsOf(argumentsFrom(args, 0)).filter(({ code }) => code !== undefined));
-    this.handOut(functions, this.flow.audit ? join(this.anything, UNDEFINED) : this.anything);
-    this.flow.thrown.add(open("error from outside the file", this.source, From.given));
+    for (const object of objectsOf(argumentsFrom(args, 0)))
+      if (object.code) this.handOut(only(object), join(this.anything, this.#plainThis(object)));
+    this.flow.thrown.add(open(Reason.caught, this.source, From.given));
+  }
+
+  /** What an audit takes `this` for in a call without an object. */
+  #plainThis({ origin: { at } }: AbstractObject): Known {
+    const { audit, builtIns } = this.flow;
+    if (!audit) return NONE;
+    const isSloppy = audit.listsReach && typeof at !== "string" && !this.flow.isStrict(at);
+    return isSloppy ? builtIns.globalByMistake : UNDEFINED;
   }
 
   /** What the file does to an object that it does not know, as the global one can be, shows in this one. */
@@ -143,8 +164,10 @@ export class Outside {
 
   /** The objects that a store into one of the values can change. */
   changed(values: Known, key?: Key): AbstractObject[] {
-    this.flow.audit?.change(values, key, this.flow.at);
-    return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
+    const { audit, at } = this.flow;
+    audit?.change(values, key, at);
+    const objects = objectsOf(values).filter((object) => audit?.isMeant(object, key) !== false);
+    return values.open ? [...objects, this.#anyHandedOut] : objects;
   }
 
   /** (#9417) An open value can be an object of the language, too. An audit reports what happens to those itself. */
@@ -207,7 +230,11 @@ export class Outside {
   handOut(values: Known, self: Known = NONE): void {
     this.touch(values);
     for (const object of objectsOf(values)) {
-      if (object.isBuiltIn) continue;
+      if (object.isBuiltIn) {
+        this.#builtInsHandedOut.add(object);
+        this.flow.audit?.giveBuiltIn(object, this.flow.at);
+        continue;
+      }
       this.#give(object, this.#handedOut, () => {
         if (!this.#handedOut.has(object)) this.#handedOut.set(object, this.flow.cell());
         object.release(this.#anyHandedOut);
@@ -273,7 +300,12 @@ export class Outside {
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */
   #use(object: AbstractObject, holders: Known | undefined): void {
     const self = this.#handedOut.get(object)!;
-    for (const key of [ANY, SYMBOL] as const) this.handOut(this.flow.read(only(object), key, this.source), self);
+    const { listsReach } = this.flow.audit ?? {};
+    for (const key of [ANY, SYMBOL] as const) {
+      const value = this.flow.read(only(object), key, this.source);
+      this.handOut(listsReach ? withoutBuiltIns(value) : value, self);
+    }
+    this.#giveOwn(object);
     const { code, origin } = object;
     if (!code) return;
     const any = this.given(fromOutside(typeof origin.at === "string" ? this.source : origin.at));
@@ -281,9 +313,18 @@ export class Outside {
     const isConstructor = this.#isConstructor(object);
     if (isConstructor) this.handOut(this.flow.construct(only(object), args, this.source), self);
     if (isConstructor && !self.open) return;
-    const result = code.call(join(self, holders ?? any), args, this.source);
+    const alone = this.flow.audit?.listsReach ? this.#plainThis(object) : NONE;
+    const result = code.call(join(self, holders ?? any, alone), args, this.source);
     this.handOut(result, self);
     this.giveAway(result);
+  }
+
+  /** (#9859) What the language gives an object, such as `constructor`, code outside the file has without it. */
+  #giveOwn(object: AbstractObject): void {
+    for (const holder of this.flow.audit?.listsReach ? object.chain() : []) {
+      if (isGlobalObject(holder)) this.handOut(only(holder));
+      if (!holder.isBuiltIn) for (const [, value] of holder.entries()) this.handOut(onlyBuiltIns(value));
+    }
   }
 
   /** The file makes objects with it, or gives it methods. */

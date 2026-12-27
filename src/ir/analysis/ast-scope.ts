@@ -465,8 +465,8 @@ function storesInto(scope: ts.Node, name: string, declaration: ts.Node): readonl
 export const bindsBelow = (identifier: ts.Identifier, boundary: ts.Node): boolean =>
   nameBoundBelow(identifier, identifier.text, boundary);
 
-/** {@link bindsBelow} of a name that code at `node` would use. */
-export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node): boolean {
+/** {@link bindsBelow} of a name that code at `node` would use; without a `boundary`, one of the file counts too. */
+export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node | undefined): boolean {
   for (let child = node, scope = child.parent; scope !== boundary; child = scope, scope = child.parent)
     if (ts.isParameter(child) ? headBinds(child.parent, name) : scopeNames(scope).has(name)) return true;
   return false;
@@ -517,8 +517,8 @@ export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string):
 /**
  * (#7980) Whether `identifier` names a binding a scope below its script declares: a block's, switch's, loop head's,
  * catch's or static block's own declaration, the implicit block of an `if` clause's function (B.3.4), or an enclosing
- * function's variable environment ({@link functionBodyBinds}; a parameter initializer does not see body declarations)
- * or its arguments object. Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store it rejects may
+ * function's variable environment ({@link functionBodyBinds}; a parameter sees only {@link headBinds}) or its arguments
+ * object. Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store it rejects may
  * reach the script's binding or the global object.
  */
 export function resolvesBelowScript(identifier: ts.Identifier): boolean {
@@ -526,6 +526,7 @@ export function resolvesBelowScript(identifier: ts.Identifier): boolean {
   for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent) {
     if (ts.isSourceFile(scope)) return false;
     if (functionBodyBinds(scope, child, text) || bindsArgumentsObject(scope, child, text)) return true;
+    if (ts.isParameter(child) && headBinds(child.parent, text)) return true;
     if (ifClauseFunctionName(scope) === text) return true;
     // The `scopeNames` of a function or static block over-approximate its variable environment.
     if (!opensVarScope(scope) && scopeNames(scope).has(text)) return true;
@@ -924,6 +925,9 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
       );
   };
   forEachChild(fn, (child) => visit(child, false));
+  // (#10096) `{ function arguments() {} }` assigns the function to the entry's binding (B.3.3.1).
+  if (annexBBlockFunctions(fn).some((entry) => entry.writesVar && entry.declaration.name.text === "arguments"))
+    rebinds = initializesArguments = true;
   // (#7717) Positions are tracked for literal keys only, and only a declaration maps a written position to its
   // parameter; (#8229) a class member's frame maps none and keeps the written position to itself. A nested declaration
   // can use the entry frame only for bounded reads (#9874). Its literal reads stay "indexed" so the caller plans
