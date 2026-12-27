@@ -16,6 +16,7 @@ import {
   buildArrayMethodsTest,
   type WatchedMethod,
 } from "../../../runtime/wasmgc/values/array-iteration-body.js";
+import { i32Const } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { internedSymbol } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { heldPrototype, nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
@@ -60,8 +61,8 @@ function heldMethod(d: ReturnType<typeof nativeBuiltinFunctionOperands>, id: str
 type RowBody = NativeSourceObjectOperation["body"];
 
 /** What both tests look at. */
-function watched({ kernel, arrays, arrayIteration }: Parameters<RowBody>[0], tx: Parameters<RowBody>[1]) {
-  if (!arrays || !arrayIteration) throw new Error("native realm array iteration: missing arrays or entries");
+function watched({ kernel, arrayIteration }: Parameters<RowBody>[0], tx: Parameters<RowBody>[1]) {
+  if (!arrayIteration) throw new Error("native realm array iteration: missing entries");
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   const arrayPrototype = heldPrototype(d.objects, ARRAY_PROTOTYPE_ID);
   const iterator: WatchedMethod = {
@@ -78,12 +79,7 @@ function watched({ kernel, arrays, arrayIteration }: Parameters<RowBody>[0], tx:
     key: d.text("next"),
     entry: tx.physicalIndex(arrayIteration.next),
   };
-  return {
-    d,
-    arrayPrototype,
-    arrayTypeIdx: arrays.dense.types.arrayTypeIdx,
-    methods: next ? [iterator, next] : [iterator],
-  };
+  return { d, arrayPrototype, methods: next ? [iterator, next] : [iterator] };
 }
 
 /** The rows of the tests' contracts. */
@@ -93,8 +89,11 @@ export const ARRAY_ITERATION_ROWS: Readonly<
   "js.object.iterates-by-indices": {
     signature: { params: [{ kind: "externref" }], results: [{ kind: "i32" }] },
     body: (dependencies, tx) => {
-      const { d, arrayTypeIdx, arrayPrototype, methods } = watched(dependencies, tx);
-      return buildArrayIterationTest(d, arrayTypeIdx, arrayPrototype, methods);
+      const { arrays } = dependencies;
+      // A program that iterates only typed arrays asks, too, and its realm holds no arrays.
+      if (!arrays) return { locals: [], body: [i32Const(0)] };
+      const { d, arrayPrototype, methods } = watched(dependencies, tx);
+      return buildArrayIterationTest(d, arrays.dense.types.arrayTypeIdx, arrayPrototype, methods);
     },
   },
   "js.object.keeps-array-iterator": {
