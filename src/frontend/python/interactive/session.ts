@@ -55,12 +55,6 @@ def exit(code=None):
 quit = exit
 `;
 
-const OUTSIDE = {
-  return: "'return' outside function",
-  break: "'break' outside loop",
-  continue: "'continue' not properly in loop",
-};
-
 /** What a compiled program asks its host for. */
 const HOST: Readonly<Record<string, () => number>> = {
   _random_bits: () => crypto.getRandomValues(new Uint32Array(1))[0]!,
@@ -121,7 +115,8 @@ export class PythonSession {
     try {
       const statements = parsePython(command);
       const end = this.run.inFile(this.main, START, () => runStatements(this.run, this.main, statements));
-      return end ? { error: `SyntaxError: ${OUTSIDE[typeof end === "object" ? "return" : end]}` } : {};
+      // The parser has refused a `break` and a `continue` that belong to no loop.
+      return end ? { error: "SyntaxError: 'return' outside function" } : {};
     } catch (error) {
       if (error instanceof PythonCompileError) return { error: `js2: ${error.message}` };
       if (isStackOverflow(error)) return { error: "js2: this command is nested too deeply" };

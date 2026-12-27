@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** A loop that runs, with some of its passes done by compiled code. */
+import type { Completion } from "../../staged/completions.js";
 import type { LoopWatch, Skipped } from "../../staged/evaluator.js";
 import type { StatementOf } from "../../syntax.js";
 import type { Dependencies } from "./dependencies.js";
 import { End, loopEntry, type Source } from "./entries.js";
 import type { Site } from "./site.js";
-import { Failed } from "./unit.js";
+import { Failed, type Run } from "./unit.js";
 import type { Entry, Values } from "./unit-code.js";
 
 /** How long some passes should take, so that a command can be stopped and an exception costs little, in milliseconds. */
@@ -72,10 +73,13 @@ export class Passes implements LoopWatch {
       const growth = wanted / Math.max(performance.now() - began - run.compiling - run.crossing, 0.01);
       this.size = Math.ceil(this.size * Math.min(growth, MOST_GROWTH));
       if (run.end === End.passes) return { index: end };
-      return {
-        index: end,
-        over: { end: run.end === End.returned ? { kind: "return", value: run.result } : undefined },
-      };
+      return { index: end, over: { end: completionOf(run) } };
     }
   }
+}
+
+/** How the loop ended in `run`. */
+function completionOf({ end, result }: Run): Completion {
+  if (end === End.returned) return { kind: "return", value: result };
+  return end === End.broken ? "break" : undefined;
 }

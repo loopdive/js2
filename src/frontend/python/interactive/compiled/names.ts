@@ -50,7 +50,10 @@ export function rewritten(
         );
       case "for":
       case "while":
-        return replace({ ...statement, body: inside(statement.body, true) }, isInLoop);
+        return replace(
+          { ...statement, body: inside(statement.body, true), otherwise: inside(statement.otherwise) },
+          isInLoop,
+        );
       case "with":
         return replace({ ...statement, body: inside(statement.body) }, isInLoop);
       case "try": {

@@ -1,0 +1,9 @@
+a nothing x nothing
+2 none 0
+full [1, 'a']
+gap ['', 2]
+full []
+1
+[2]
+left
+down 5 down

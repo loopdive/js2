@@ -16,7 +16,7 @@ import { type Completion, joinCompletions, resumed } from "./completions.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, functionOf, truthOf } from "./expressions.js";
 import { contained, runRaise, runTry } from "./exceptions.js";
-import { runFor, runWhile } from "./loops.js";
+import { runLoop } from "./loops.js";
 import { operated, SPECIAL } from "./operators.js";
 import type { Scope } from "./scope.js";
 import { assign, reference, remove } from "./targets.js";
@@ -36,8 +36,8 @@ const CONTROL = {
       at,
       (joiner, left, right) => joinCompletions(joiner, left, right, at),
     ),
-  while: runWhile,
-  for: runFor,
+  while: runLoop,
+  for: runLoop,
   with: (run, scope, at) => {
     const contexts = at.items.map(({ context, target }) => {
       const value = evaluate(run, scope, context);

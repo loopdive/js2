@@ -13,7 +13,7 @@ import { Unfit } from "./unfit.js";
 import { type Entry, interruptible, ITEMS, RESULT, type Variable } from "./unit-code.js";
 
 /** How a run of `OWN + "run"` ended. */
-export const End = { passes: 0, over: 1, returned: 2 } as const;
+export const End = { passes: 0, over: 1, returned: 2, broken: 3 } as const;
 
 const [FROM, TO, STEP] = [`${OWN}from`, `${OWN}to`, `${OWN}step`];
 const slotOf = (name: string): string => `${OWN}v_${name}`;
@@ -21,12 +21,14 @@ const slotOf = (name: string): string => `${OWN}v_${name}`;
 /** What a loop goes over: the elements of a list, nothing for a `while`, or numbers, of which most are next to each other. */
 export type Source = "range" | "next numbers" | "items" | "while";
 
+/** Some passes of the loop `at`. Its `else` stays with the interpreter. */
 export function loopEntry(
-  at: StatementOf<"for" | "while">,
+  loop: StatementOf<"for" | "while">,
   scope: Scope,
   source: Source,
   dependencies: Dependencies,
 ): Entry {
+  const at = { ...loop, otherwise: [] };
   const names = variableNames(at, scope, dependencies);
   dependencies.useAttributes(at);
   const changed = localNames([at]);
@@ -47,7 +49,7 @@ export function loopEntry(
     throw new Unfit("a 'try' with a way out of the loop");
   const hasResult = nodesOf(at.body, "return").some(({ value }) => value && value.kind !== "none");
   const body = rewritten(at.body, (each, isInLoop) => {
-    if (each.kind === "break" && !isInLoop) return end(End.over);
+    if (each.kind === "break" && !isInLoop) return end(End.broken);
     if (each.kind !== "return") return [each];
     const value = each.value ?? { kind: "none", position: each.position };
     return [...(hasResult ? [assigning(RESULT, value)] : []), ...end(End.returned)];

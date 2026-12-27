@@ -58,7 +58,7 @@ describe("Python at a prompt", () => {
     ["exit(3)", "(over 3)"],
     ["exit('bye')", "!bye(over 1)"],
     ["return 5", "!SyntaxError: 'return' outside function"],
-    ["break", "!SyntaxError: 'break' outside loop"],
+    ["break", "!js2: line 1, column 1: 'break' outside loop"],
   ])("ends or not: %s", (command, expected) => {
     expect(started()(command)).toBe(expected);
   });

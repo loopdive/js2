@@ -22,6 +22,8 @@ const AUGMENTED = /^(?:[-+*/%@|&^]|\*\*|\/\/|<<|>>)=$/;
 export const ITERATORS: ReadonlySet<string> = new Set(["Iterator", "Iterable", "Generator"]);
 
 class StatementParser extends ExpressionParser {
+  private inLoop = false;
+
   /** What a statement that starts with this keyword goes on with. The other statements start with an expression. */
   private readonly keywords: Readonly<Record<string, (at: Node) => Statement>> = {
     def: (at) => this.definition(at),
@@ -30,7 +32,8 @@ class StatementParser extends ExpressionParser {
     while: (at) => ({
       kind: "while",
       condition: this.named(),
-      body: this.loopBody(),
+      body: this.statements(true),
+      otherwise: this.otherwise(),
       ...at,
     }),
     for: (at) => {
@@ -40,7 +43,8 @@ class StatementParser extends ExpressionParser {
         kind: "for",
         target,
         iterable: this.values(),
-        body: this.loopBody(),
+        body: this.statements(true),
+        otherwise: this.otherwise(),
         ...at,
       };
     },
@@ -92,6 +96,8 @@ class StatementParser extends ExpressionParser {
     if (this.at("@")) return this.decorated();
     const read = token.kind === "name" && Object.hasOwn(this.keywords, token.text) && this.keywords[token.text];
     if (!read) return this.simple(this.assignment());
+    if (!this.inLoop && token.text === "break") refuse("'break' outside loop", token);
+    if (!this.inLoop && token.text === "continue") refuse("'continue' not properly in loop", token);
     this.take();
     return read({ position: token.position });
   }
@@ -203,39 +209,39 @@ class StatementParser extends ExpressionParser {
     };
   }
 
-  /** A suite after a colon. Direct definitions in a class are methods. */
-  private statements(className?: string): readonly Statement[] {
+  /**
+   * A suite after a colon. Direct definitions in the class `className` are methods. The else suite of a loop inherits
+   * the enclosing context, as do the arms of an if.
+   */
+  private statements(inLoop = this.inLoop, className?: string): readonly Statement[] {
     this.expect(":");
+    const outer = this.inLoop;
+    this.inLoop = inLoop;
     const items: Statement[] = [];
     if (!this.atA("newline")) {
       // The statements on the line of the colon, which can go on behind a line break.
       do this.appendStatement(items, className);
       while (this.last.kind !== "newline");
-      return items;
+    } else {
+      this.take();
+      const start = this.take();
+      if (start.kind !== "indent") refuse("expected an indented block", start);
+      while (!this.atA("dedent")) this.appendStatement(items, className);
+      this.take();
     }
-    this.take();
-    const start = this.take();
-    if (start.kind !== "indent") refuse("expected an indented block", start);
-    while (!this.atA("dedent")) this.appendStatement(items, className);
-    this.take();
+    this.inLoop = outer;
     return items;
   }
 
-  private loopBody(): readonly Statement[] {
-    const body = this.statements();
-    if (this.at("else")) refuse("'else' behind a loop is not supported", this.token);
-    return body;
+  private otherwise(): readonly Statement[] {
+    return this.accept("else") ? this.statements() : [];
   }
 
   private conditional(at: Node): Statement {
     const condition = this.named();
     const then = this.statements();
     const { position } = this.token;
-    const otherwise = this.accept("elif")
-      ? [this.conditional({ position })]
-      : this.accept("else")
-        ? this.statements()
-        : [];
+    const otherwise = this.accept("elif") ? [this.conditional({ position })] : this.otherwise();
     return { kind: "if", condition, then, otherwise, ...at };
   }
 
@@ -249,7 +255,7 @@ class StatementParser extends ExpressionParser {
     }
     const unnamed = handlers.find(({ type }, index) => !type && index + 1 < handlers.length);
     if (unnamed) refuse("default 'except:' must be last", unnamed);
-    const otherwise = handlers.length && this.accept("else") ? this.statements() : [];
+    const otherwise = handlers.length ? this.otherwise() : [];
     const last = this.accept("finally") ? this.statements() : [];
     if (!handlers.length && !last.length) refuse("expected 'except' or 'finally' block", this.token);
     return { kind: "try", body, handlers, otherwise, last, ...at };
@@ -270,7 +276,7 @@ class StatementParser extends ExpressionParser {
     const returns = this.accept("->") ? this.annotation() : undefined;
     const outside = this.yields;
     this.yields = 0;
-    const body = this.statements();
+    const body = this.statements(false);
     const isGenerator = this.yields > 0;
     this.yields = outside;
     return {
@@ -307,7 +313,7 @@ class StatementParser extends ExpressionParser {
           metaclass = this.expression();
           return [];
         }).flat();
-    const body = this.statements(name);
+    const body = this.statements(false, name);
     const fields = body.flatMap((statement): Declaration[] =>
       statement.kind === "declaration" && statement.target.kind === "name"
         ? [{ name: statement.target.name, annotation: statement.annotation, position: statement.position }]
@@ -395,6 +401,7 @@ function evaluated(value: Expression): Statement {
     kind: "for",
     target: each,
     iterable: value.value,
+    otherwise: [],
     body: [{ kind: "expression", value: given, position }],
     position,
   };
