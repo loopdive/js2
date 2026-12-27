@@ -347,7 +347,9 @@ Where it differs from CPython:
   thousands of digits raise `NotImplementedError`.
 - Endless recursion and lists nested thousands deep end with the engine's own stack error.
 - Some messages are worded differently, and none ends with "Did you mean".
-- An exception that is caught can leave the objects of the statement that it came from in the memory.
+- An exception that is caught leaves objects in the memory: those of the statement that it came from, and the variables of
+  every function that it ends.
+- In `x.name(…)` the arguments are evaluated before the method is looked up, which shows where `x` has no such method.
 
 ## Python's library
 

@@ -292,7 +292,7 @@ function augmentObject(
   written: Target,
   old = written.read(),
 ): void {
-  const left = body.ownership.kept(boxed(body, old, target));
+  const left = body.ownership.kept(boxed(body, { ...old, source: target }, target));
   written.write(arithmetic(body, operator, left, body.value(value, OBJECT), target, true));
 }
 

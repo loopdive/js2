@@ -76,10 +76,6 @@ export class ObjectKnowledge {
     return true;
   }
 
-  wantsObject(at: Node): boolean {
-    return this.reasons.has(at);
-  }
-
   /** Why the typed translation does not take `at`, as far as that is known. */
   reasonFor(at: Node): PythonCompileError | undefined {
     return this.reasons.get(at);

@@ -333,7 +333,7 @@ function chosen(
   whenFalse: (type: ValueType) => PythonValue,
 ): PythonValue {
   const { builder, ownership, objects } = body;
-  const isObject = objects?.knowledge.wantsObject(at);
+  const isObject = objects?.knowledge.reasonFor(at) !== undefined;
   const arm = (lower: () => PythonValue): Arm => {
     let value!: PythonValue;
     const instructions = builder.collectBodyInstrs(() => {

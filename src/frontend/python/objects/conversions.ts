@@ -85,6 +85,7 @@ export const numberOfObject = (body: PythonBody, value: PythonValue): PythonValu
 
 /** The object as a value of the type that the program declares for it. Another object raises a TypeError. */
 export function unboxed(body: PythonBody, value: PythonValue, type: ValueType, at: Node): PythonValue {
+  if (isAny(type) && body.objects!.knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;
   if (typeof type !== "string" || !isScalar(type)) return refuse(`an object cannot be used as a ${type} yet`, at);
   return body.callPrelude(UNBOX[type], value);
 }

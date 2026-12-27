@@ -11,6 +11,7 @@ import { type Bound, meet } from "./known.js";
 import { advance, current, elementOf, isIteratorValue } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { listOfTuple } from "./literals.js";
+import { boxed } from "./objects/conversions.js";
 import { typedOr } from "./objects/fallback.js";
 import { iterator, next, requireNoException } from "./objects/operations.js";
 import { i32 } from "./objects/runtime.js";
@@ -63,19 +64,25 @@ function forValues(body: PythonBody, given: PythonValue, at: Node, visit: Visit)
       const found = iterableOf(body, given, at);
       return elementOf(found.type) ? found : refuse(`a loop over ${found.type} is not supported`, at);
     },
-    () => iterableOf(body, given, at),
+    () => body.ownership.within(() => boxed(body, given, at)),
   );
+  if (values.type === OBJECT) {
+    forObject(body, values, at, visit);
+    return;
+  }
+  // What an element is needed as, its container has to hold.
+  const visitElement: Visit = (value) => visit({ ...value, source: given.source });
   if (isIteratorValue(values)) {
     whileLoop(
       body,
       body.bound,
       () => advance(body, values).id,
-      () => visit(current(body, values)),
+      () => visitElement(current(body, values)),
     );
     return;
   }
   const { builder } = body;
-  counted(body, visit, {
+  counted(body, visitElement, {
     kind: "i32",
     start: builder.emitConst({ kind: "i32", value: 0 }, I32),
     goesOn: (place) => withinLength(body, values, place),

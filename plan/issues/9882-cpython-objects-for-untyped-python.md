@@ -16,7 +16,7 @@ goal: ir-full-coverage
 sprint: current
 related: [9491, 9550]
 import-cycles-allow:
-  - frontend->ir: 55 # 2026-12-27 (#9882): four new files of the Python frontend use the IR's vocabulary, as the others do; nothing in src/ir imports a frontend
+  - frontend->ir: 59 # 2026-12-27 (#9882): four new files of the Python frontend use the IR's vocabulary, as the others do; nothing in src/ir imports a frontend
 ---
 
 # Python values without a known type are CPython's own objects
@@ -57,6 +57,9 @@ types keep their bytes, with and without the library; a program holds only what 
 - Two independent reviews compared 474 small programs with CPython 3.14. Fixed: the text of large floats, assignments to
   several targets, halves of surrogate pairs, unpacking into more than 64 targets, conversions that changed the type. No
   leak was found. What still differs is in the README's list.
+- A third review compared 1,360 programs. Fixed: a `return` released the variables that its `finally` still uses; two loops
+  at one place of an f-string shared their iterator; a loop over a number crashed the compiler; `int()` of a long text;
+  elements and in-place changes of typed containers, and an object given to an `Any`, were refused.
 - 2026-12-27, merged with the typed tuples, dictionaries, sets, unions, exceptions, generators and library modules of
   main: these stay in front, and `objects/fallback.ts` is the only place that decides for objects. 250 programs of the
   Python tests keep their bytes with the library. 76 that main refuses compile now and give CPython's output and errors.

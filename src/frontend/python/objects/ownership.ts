@@ -9,13 +9,18 @@ import type { PythonBody, PythonValue } from "../body.js";
 import { I32, OBJECT } from "../types.js";
 import { i32 } from "./runtime.js";
 
-const isObject = (result: unknown): result is PythonValue =>
+const givesObject = (result: unknown): result is PythonValue =>
   typeof result === "object" && (result as Partial<PythonValue>).type === OBJECT;
 
 export class Ownership {
   private temporaries = new Set<IrValueId>();
   /** The variables that hold references, each of which is null from the start of the function on. */
   private readonly slots = new Map<string, number>();
+
+  /** How many `finally` the code here stands in front of. */
+  private finallies = 0;
+  /** Whether the function is returning, for each `finally` that still has to run before. */
+  private returning: number | undefined;
 
   constructor(private readonly body: PythonBody) {}
 
@@ -54,7 +59,8 @@ export class Ownership {
   }
 
   /**
-   * What `lower` answers, without the objects it needed for that. An object that is the answer is claimed for whoever asks. The reference of `given` is for `lower`.
+   * What `lower` answers, without the objects it needed for that. An object that is the answer is claimed for whoever
+   * asks. The reference of `given` is for `lower`.
    */
   within<T>(lower: () => T, given?: PythonValue): T {
     if (!this.body.objects) return lower();
@@ -62,7 +68,7 @@ export class Ownership {
     this.temporaries = new Set();
     if (given && outer.delete(given.id)) this.temporaries.add(given.id);
     const result = lower();
-    if (isObject(result)) this.claim(result);
+    if (givesObject(result)) this.claim(result);
     this.releaseTemporaries();
     this.temporaries = outer;
     return result;
@@ -102,7 +108,41 @@ export class Ownership {
   /** The function returns here. */
   releaseAll(): void {
     this.releaseTemporaries();
-    for (const slot of this.slots.values()) this.release(this.body.builder.emitSlotReadAs(slot, I32));
+    if (this.finallies) this.note(this.returning!, 1);
+    else this.releaseVariables();
+  }
+
+  /** Emit the code in front of a `finally`, which still needs the variables after a `return` there. */
+  beforeFinally(lower: () => void): void {
+    if (!this.body.objects?.knowledge.isUsed) {
+      lower();
+      return;
+    }
+    this.returning ??= this.body.builder.declareSlot("$returning", { kind: "i32" });
+    if (!this.finallies) this.note(this.returning, 0);
+    this.finallies++;
+    lower();
+    this.finallies--;
+  }
+
+  /** Emit the code of a `finally`. What ends it early, such as a `break`, also ends the return. */
+  inFinally(lower: () => void): void {
+    const { body, returning } = this;
+    if (returning === undefined) {
+      lower();
+      return;
+    }
+    const { builder } = body;
+    const isReturning = builder.declareSlot("$isReturning", { kind: "i32" });
+    builder.emitSlotWrite(isReturning, builder.emitSlotRead(returning));
+    this.note(returning, 0);
+    lower();
+    if (!body.bound) return;
+    if (this.finallies) builder.emitSlotWrite(returning, builder.emitSlotRead(isReturning));
+    else {
+      const then = builder.collectBodyInstrs(() => this.releaseVariables());
+      builder.emitIfStmt({ cond: builder.emitSlotRead(isReturning), then, else: [] });
+    }
   }
 
   /** Null has no reference to release. */
@@ -112,6 +152,14 @@ export class Ownership {
 
   private retain(id: IrValueId): void {
     this.body.objects!.callWithoutResult(this.body, "Py_IncRef", id);
+  }
+
+  private note(slot: number, value: number): void {
+    this.body.builder.emitSlotWrite(slot, i32(this.body, value));
+  }
+
+  private releaseVariables(): void {
+    for (const slot of this.slots.values()) this.release(this.body.builder.emitSlotReadAs(slot, I32));
   }
 
   private releaseTemporaries(): void {

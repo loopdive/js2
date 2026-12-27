@@ -21,14 +21,21 @@ const SURROGATE =
 const run = (source: string) => runPython(compile(source));
 
 describe("Python values without a known type", () => {
-  it.each(["values", "typed-and-untyped", "everyday", "floats", "assignments", "control-flow"])(
-    "print what CPython prints: %s",
-    async (name) => {
-      const { output, error } = await run(fixture(`objects/${name}.py`));
-      expect(error).toBeUndefined();
-      expect(output).toBe(fixture(`objects/${name}.txt`));
-    },
-  );
+  it.each([
+    "values",
+    "typed-and-untyped",
+    "everyday",
+    "floats",
+    "assignments",
+    "control-flow",
+    "leaving",
+    "containers",
+    "texts",
+  ])("print what CPython prints: %s", async (name) => {
+    const { output, error } = await run(fixture(`objects/${name}.py`));
+    expect(error).toBeUndefined();
+    expect(output).toBe(fixture(`objects/${name}.txt`));
+  });
 
   it.each([
     ["def f(a, b):\n    return a + b\nf(1, 'x')", "TypeError: unsupported operand type(s) for +: 'int' and 'str'"],
@@ -53,9 +60,9 @@ describe("Python values without a known type", () => {
     expect({ output, error }).toEqual({ output: "before\n", error: expected });
   });
 
-  it("releases what a program no longer holds", async () => {
+  it.each(["references", "returning"])("releases what a program no longer holds: %s", async (name) => {
     const pagesAfter = async (times: number): Promise<number> => {
-      const source = fixture("objects/references.py").replace("TIMES = 50", `TIMES = ${times}`);
+      const source = fixture(`objects/${name}.py`).replace("TIMES = 50", `TIMES = ${times}`);
       const { input, objects: use } = pythonProgram(source, "main.py", objects);
       const program = compileSourceProgram(input, "main.py", "wasmgc", 0);
       const module = joinLibrary(program, objects.library, use!.stubs, objects.selection(use!.names));

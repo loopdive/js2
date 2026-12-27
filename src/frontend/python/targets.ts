@@ -111,5 +111,5 @@ export function store(body: PythonBody, target: Expression, value: PythonValue, 
     () => unpacked(body, value, elements.length, target),
     () => partsOfObject(body, boxed(body, value, target), elements.length, target),
   );
-  elements.forEach((each, index) => store(body, each, values[index]!, once));
+  elements.forEach((each, index) => store(body, each, { ...values[index]!, source: value.source }, once));
 }

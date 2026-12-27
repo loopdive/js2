@@ -39,11 +39,11 @@ const ofShown = (name: string, call: typeof textOf): Builtin =>
       : { type: "str", id: call(body, value, at) },
   );
 
-/** For a function that gives an `int`: that of a `float` can be too large for a number where nothing has a type. */
+/** For a function that gives an `int`: that of a `float` or a text can be too large for a number where nothing has a type. */
 const ofShortNumber =
   (call: Builtin): Builtin =>
   (body, args, at) =>
-    body.objects && body.isUntyped && args[0]?.type === "float"
+    body.objects && body.isUntyped && (args[0]?.type === "float" || args[0]?.type === "str")
       ? refuse("an integer of any length is not supported", at)
       : call(body, args, at);
 
