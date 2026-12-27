@@ -24,7 +24,17 @@
 // go through refcells. That keeps slot conflicts precise per index, which
 // matters because `slot.read` is by far the most common deferred read.
 
+import {
+  DESCRIBED_KINDS,
+  fieldOf,
+  isDescribed,
+  rowOf,
+  type DescribedInstr,
+  type DescribedKind,
+} from "../core/instruction-fields.js";
 import { forEachNestedBuffer, type IrInstr, type IrInstrIf, type IrValueId } from "../core/nodes.js";
+import type { IrNumberBuffer } from "../core/number-buffers.js";
+import type { MemoryRule } from "../core/operations/operation.js";
 import { hasNestedBuffers } from "../core/node-questions.js";
 import { RUN_TIME_ABORT_INTRINSICS } from "../core/intrinsics.js";
 import {
@@ -116,12 +126,19 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     readSlots: new Set(),
     writeSlots: new Set(stateSlotsOf(instr)),
   };
+  if (isDescribed(instr)) {
+    const row = rowOf(instr.kind);
+    const { reads, writes } = MEMORY_OF_ROW[instr.kind];
+    fx.reads = reads(instr);
+    fx.writes = writes(instr);
+    fx.throws = row.throws === true;
+    fx.creates = row.creates === true;
+    return fx;
+  }
   switch (instr.kind) {
     // Pure: constants, arithmetic, allocation of fresh objects, immutable
     // string content ops. Re-ordering these is unobservable.
     case "const":
-    case "buffer.value":
-    case "string.const":
     case "binary":
     case "unary":
     case "select":
@@ -137,21 +154,14 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "dyn.string_carrier": // #7106 S1c — carrier recovery, no user code
     case "coerce.to_externref":
     case "coerce.from_externref":
-    case "string.concat":
-    case "string.eq":
-    case "string.len":
-    case "string.char_at":
-    case "string.char_code_at":
       break;
     case "intrinsic":
       fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
       break;
     case "object.temporary": // (#9568) It never does, but only an instruction with an effect stays without a result.
-    case "string.repeat": // a negative or an infinite count
       fx.throws = true;
       break;
     case "object.new":
-    case "vec.new_fixed": // #1804 — fresh vec allocation, pure (like object.new)
     case "refcell.new":
     case "closure.new":
       fx.creates = true;
@@ -189,43 +199,6 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
       break;
     case "closure.cap":
       fx.reads = memoryOf("capture");
-      break;
-    case "vec.len":
-      fx.reads = memoryOf("vector length");
-      break;
-    case "vec.set_length":
-      fx.writes = memoryOf("vector length");
-      break;
-    case "vec.get":
-      fx.reads = memoryOf("vector elements");
-      break;
-    case "vec.set":
-      fx.writes = memoryOf("vector elements");
-      break;
-    case "buffer.get":
-    case "buffer.matches":
-      fx.reads = memoryOf(bufferMemory(instr.buffer));
-      break;
-    case "buffer.set":
-    case "buffer.fill":
-      fx.writes = memoryOf(bufferMemory(instr.buffer));
-      break;
-    case "buffer.copy":
-      fx.reads = memoryOf(bufferMemory(instr.source));
-      fx.writes = memoryOf(bufferMemory(instr.buffer));
-      break;
-    case "memory.load":
-      fx.reads = addressedMemory(instr);
-      break;
-    case "memory.store":
-      fx.writes = addressedMemory(instr);
-      break;
-    case "memory.bulk":
-      fx.writes = addressedMemory();
-      if (instr.operation === "copy") fx.reads = fx.writes;
-      break;
-    case "memory.grow":
-      fx.reads = fx.writes = addressedMemory();
       break;
     // #6921 — loose `==` with an Object operand runs ToPrimitive (§7.2.14
     // steps 10-11): call-like. Strict `===` (§7.2.15) never enters user code,
@@ -335,14 +308,8 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "loop.param":
       fx.control = true;
       break;
-    case "forof.vec":
-      fx.reads = memoryOf("vector length", "vector elements");
-      break;
     case "forof.iter": // iterator protocol host calls
       fx.reads = fx.writes = "any";
-      break;
-    case "forof.string":
-      fx.reads = "any";
       break;
     // These do nothing but run their buffers and write their state slots.
     case "while.loop":
@@ -366,6 +333,25 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
   }
   return fx;
 }
+
+type MemoryReader = (instr: DescribedInstr) => IrMemory;
+
+function memoryReader(rule: MemoryRule = []): MemoryReader {
+  if (rule === "any") return () => rule;
+  if (rule === "addressed") return (instr) => addressedMemory("access" in instr ? instr : undefined);
+  if (rule === "copied")
+    return (instr) => ("operation" in instr && instr.operation === "copy" ? addressedMemory() : NO_MEMORY);
+  if ("buffer" in rule) return (instr) => memoryOf(bufferMemory(fieldOf<IrNumberBuffer>(instr, rule.buffer)));
+  const named = memoryOf(...rule);
+  return () => named;
+}
+
+const MEMORY_OF_ROW = Object.fromEntries(
+  DESCRIBED_KINDS.map((kind) => {
+    const { reads, writes } = rowOf(kind);
+    return [kind, { reads: memoryReader(reads), writes: memoryReader(writes) }];
+  }),
+) as Readonly<Record<DescribedKind, { readonly reads: MemoryReader; readonly writes: MemoryReader }>>;
 
 /** Whether it stores into memory, or runs code that could: user code, a getter, a `valueOf`, a call nothing describes. */
 export function writesMemory(fx: IrEffects): boolean {
@@ -454,13 +440,10 @@ export const changesAnything = (fx: IrEffects): boolean =>
  * (#8139) how a `yield*` was resumed.
  */
 export function stateSlotsOf(instr: IrInstr): readonly number[] {
+  if (isDescribed(instr)) return rowOf(instr.kind).slots.map((name) => fieldOf<number>(instr, name));
   switch (instr.kind) {
-    case "forof.vec":
-      return [instr.counterSlot, instr.lengthSlot, instr.vecSlot, instr.dataSlot, instr.elementSlot];
     case "forof.iter":
       return [instr.iterSlot, instr.resultSlot, instr.elementSlot];
-    case "forof.string":
-      return [instr.counterSlot, instr.lengthSlot, instr.strSlot, instr.elementSlot];
     case "try":
       return instr.catchClause && instr.catchClause.payloadSlot >= 0 ? [instr.catchClause.payloadSlot] : [];
     case "switch":

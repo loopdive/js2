@@ -476,8 +476,8 @@ function storesInto(scope: ts.Node, name: string, declaration: ts.Node): readonl
 export const bindsBelow = (identifier: ts.Identifier, boundary: ts.Node): boolean =>
   nameBoundBelow(identifier, identifier.text, boundary);
 
-/** {@link bindsBelow} of a name that code at `node` would use. */
-export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node): boolean {
+/** {@link bindsBelow} of a name that code at `node` would use; without a `boundary`, one of the file counts too. */
+export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node | undefined): boolean {
   for (let child = node, scope = child.parent; scope !== boundary; child = scope, scope = child.parent)
     if (ts.isParameter(child) ? headBinds(child.parent, name) : scopeNames(scope).has(name)) return true;
   return false;

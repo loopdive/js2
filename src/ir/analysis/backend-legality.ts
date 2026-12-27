@@ -8,8 +8,10 @@
 // surfaces a localized diagnostic instead of a late raw-emitter throw or
 // malformed Wasm/bytecode.
 
+import { isDescribed, rowOf, type DescribedInstr } from "../core/instruction-fields.js";
 import type { IrFunction, IrInstr } from "../core/nodes.js";
 import { NUMBER_OPERATORS } from "../core/number-operators.js";
+import type { IrPartialBackend } from "../core/operations/operation.js";
 import { asVal, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrFnctorShape } from "../core/fnctor-shapes.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -23,6 +25,23 @@ export interface IrBackendLegalityError {
   readonly func: string;
   readonly block?: number;
   readonly instr?: string;
+}
+
+/** Where a backend stops at what it lacks. */
+const STAGES: Readonly<Record<IrPartialBackend, string>> = {
+  linear: " at the function-lowering boundary",
+  bytecode: "",
+  porffor: " before typed Porffor lowering",
+};
+const isMissing = (backend: IrPartialBackend, kind: IrInstr["kind"]): string =>
+  `${backend} backend does not support IR instruction '${kind}'${STAGES[backend]}`;
+
+function describedError(backend: IrPartialBackend, instr: DescribedInstr): string | null {
+  if (!rowOf(instr.kind).backends.includes(backend)) return isMissing(backend, instr.kind);
+  // Linear memory repeats bytes, which are characters only in an ASCII text.
+  return instr.kind === "string.repeat" && instr.encodingEvidence !== "ascii"
+    ? `${backend} backend requires authenticated ASCII evidence for string.repeat, got '${instr.encodingEvidence}'`
+    : null;
 }
 
 /** Optional finalized ABI authority used only by the WasmGC fnctor seam. */
@@ -117,9 +136,9 @@ class LegalityCheck {
 }
 
 function backendInstrError(backend: IrBackendKind, instr: IrInstr): string | null {
+  if (backend === "wasmgc") return null;
+  if (isDescribed(instr)) return describedError(backend, instr);
   switch (backend) {
-    case "wasmgc":
-      return null;
     case "linear":
       return linearInstrError(instr);
     case "bytecode":
@@ -170,23 +189,11 @@ function linearInstrError(instr: IrInstr): string | null {
         default:
           return `linear backend does not support semantic intrinsic '${instr.id}' without a native backend operation`;
       }
-    case "string.repeat":
-      return instr.encodingEvidence === "ascii"
-        ? null
-        : `linear backend requires authenticated ASCII evidence for string.repeat, got '${instr.encodingEvidence}'`;
     case "binary":
     case "unary":
     case "select":
     case "if":
     case "call":
-    // #2956 L3: strings use the direct linear backend's canonical i32 arena
-    // pointer and existing UTF-8 runtime helpers.
-    case "string.const":
-    case "string.concat":
-    case "string.eq":
-    case "string.len":
-    case "string.char_at":
-    case "string.char_code_at":
     // #2956 L2: aggregates and primitive ref-cells use i32 arena pointers,
     // with field access emitted as typed linear-memory loads/stores.
     case "object.new":
@@ -199,22 +206,6 @@ function linearInstrError(instr: IrInstr): string | null {
     case "global.set":
     case "slot.read":
     case "slot.write":
-    // #2956 L2: vec values are i32 arena pointers in the linear resolver.
-    // Fixed construction plus len/get are now representation-complete.
-    case "vec.new_fixed":
-    case "vec.len":
-    case "vec.get":
-    case "vec.set":
-    // #4558 — the counted-push preallocation (0f7f4039c) wired
-    // `emitVecSetLength` into LinearEmitter (an i32.store at the layout's
-    // lengthOffset) but never admitted the instruction here, so every
-    // function using the preallocated-push lowering demoted at
-    // `illegal:instr-vec.set_length` despite the emitter supporting it.
-    case "vec.set_length":
-    case "memory.load":
-    case "memory.store":
-    case "memory.bulk":
-    case "memory.grow":
     case "loop.param":
     case "while.loop":
     case "for.loop":
@@ -234,7 +225,7 @@ function linearInstrError(instr: IrInstr): string | null {
     case "switch":
       return null;
     default:
-      return `linear backend does not support IR instruction '${instr.kind}' at the function-lowering boundary`;
+      return isMissing("linear", instr.kind);
   }
 }
 
@@ -268,7 +259,7 @@ function bytecodeInstrError(instr: IrInstr): string | null {
     case "throw":
       return null;
     default:
-      return `bytecode backend does not support IR instruction '${instr.kind}'`;
+      return isMissing("bytecode", instr.kind);
   }
 }
 
@@ -303,14 +294,6 @@ function porfforInstrError(instr: IrInstr): string | null {
     case "object.set":
     case "slot.read":
     case "slot.write":
-    case "vec.new_fixed":
-    case "vec.len":
-    case "vec.get":
-    case "vec.set":
-    // #4558 — same desync as the linear profile: PorfforSink.emitVecSetLength
-    // (a u32 store at the planned layout's lengthOffset) landed with the
-    // counted-push preallocation but was never admitted here.
-    case "vec.set_length":
     case "select":
     case "if":
     case "early.return":
@@ -319,14 +302,9 @@ function porfforInstrError(instr: IrInstr): string | null {
     case "loop.param":
     case "while.loop":
     case "for.loop":
-    case "string.const":
-    case "string.concat":
-    case "string.len":
-    case "string.char_at":
-    case "string.char_code_at":
       return null;
     default:
-      return `porffor backend does not support IR instruction '${instr.kind}' before typed Porffor lowering`;
+      return isMissing("porffor", instr.kind);
   }
 }
 

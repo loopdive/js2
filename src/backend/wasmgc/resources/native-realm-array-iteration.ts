@@ -12,6 +12,7 @@ import {
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
 import { buildArrayIterationTest, type WatchedMethod } from "../../../runtime/wasmgc/values/array-iteration-body.js";
+import { i32Const } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { internedSymbol } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { heldPrototype, nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
@@ -58,7 +59,9 @@ export const ARRAY_ITERATION_ROWS: Readonly<Record<"js.object.iterates-by-indice
   "js.object.iterates-by-indices": {
     signature: { params: [{ kind: "externref" }], results: [{ kind: "i32" }] },
     body: ({ kernel, arrays, arrayIteration }, tx) => {
-      if (!arrays || !arrayIteration) throw new Error("native realm array iteration: missing arrays or entries");
+      // A program that iterates only typed arrays asks, too, and its realm holds no arrays.
+      if (!arrays) return { locals: [], body: [i32Const(0)] };
+      if (!arrayIteration) throw new Error("native realm array iteration: missing entries");
       const d = nativeBuiltinFunctionOperands(tx, kernel);
       const arrayPrototype = heldPrototype(d.objects, ARRAY_PROTOTYPE_ID);
       const iterator: WatchedMethod = {

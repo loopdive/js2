@@ -46,6 +46,11 @@ export class ObjectRuntime {
     private readonly storage: ObjectStorage,
   ) {}
 
+  /** Whether the translation has come to a value that is an object. */
+  get isUsed(): boolean {
+    return this.functions.size > 0;
+  }
+
   /** What the finished program takes from the library. */
   get use(): ObjectUse {
     const stubs = [...this.functions.keys()].map((symbol) => ({ name: stubName(symbol), symbol }));
@@ -67,6 +72,12 @@ export class ObjectRuntime {
     const id = this.call(body, symbol, ...args);
     body.failIf(body.builder.emitUnary("i32.eqz", id, irBool()), "_object_error");
     return body.ownership.own(id);
+  }
+
+  /** Raise the exception that CPython has, if any. */
+  requireSuccess(body: PythonBody): void {
+    const failed = this.call(body, "js2_has_failed");
+    body.failIf(body.builder.emitBinary("i32.ne", failed, i32(body, 0), irBool()), "_object_error");
   }
 
   /** Call a function that returns a number, below zero with an exception. */
