@@ -4,7 +4,8 @@
 // and an imported name means a declaration in another of them.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
-import { isImportCall } from "../../modules/dynamic-imports.js";
+import { isImportCall, namedModules } from "../../modules/dynamic-imports.js";
+import { type ImportCall, importPhase } from "../../../shared/import-calls.js";
 import { type ImportBinding, isResolvedBinding, type ModuleExports } from "../../modules/module-export-resolution.js";
 import { moduleRequests, namesValue } from "../../../shared/module-requests.js";
 
@@ -19,6 +20,8 @@ export interface ProgramModules {
   isHandedOut(declaration: ts.Declaration): boolean;
   /** Whether that is so of a variable of the module. */
   handsOutVariable(source: ts.SourceFile): boolean;
+  /** (#10036) Whether the `import()` names a module that the program does not hold, so that its promise is rejected. */
+  loadsNothing(call: ImportCall): boolean;
 }
 
 /** Whether statements of the file import others. */
@@ -34,6 +37,7 @@ export const onlyModule = (source: ts.SourceFile): ProgramModules => ({
   bindingOf: () => undefined,
   isHandedOut: () => false,
   handsOutVariable: () => false,
+  loadsNothing: () => false,
 });
 
 export interface ProgramOrder {
@@ -49,8 +53,21 @@ export function programModules(
   checker: ts.TypeChecker,
   exports: ModuleExports,
 ): ProgramModules | undefined {
-  if (sources.some(holdsImportCall)) return undefined;
-  if (sources.length === 1 && !importsFiles(entry)) return onlyModule(entry);
+  const loadsNothing = (call: ImportCall): boolean => {
+    const [specifier] = call.arguments;
+    return (
+      importPhase(call) === "evaluation" &&
+      specifier !== undefined &&
+      api.isStringLiteralLike(specifier) &&
+      // A library that comes with the compiler is none of the `sources`.
+      exports.moduleOf(specifier) === undefined &&
+      namedModules(checker, call.getSourceFile(), [call], sources, exports.moduleOf).size === 0
+    );
+  };
+  const loadsModule = (node: ts.Node): boolean =>
+    (isImportCall(node) && !loadsNothing(node)) || api.forEachChild(node, loadsModule) === true;
+  if (sources.some(loadsModule)) return undefined;
+  if (sources.length === 1 && !importsFiles(entry)) return { ...onlyModule(entry), loadsNothing };
   const isInOrder = (source: ts.SourceFile): boolean =>
     api.isExternalModule(source) && !exports.mayRunBeforeItsImports(source);
   if (isScript || !sources.every(isInOrder)) return undefined;
@@ -101,11 +118,9 @@ export function programModules(
     bindingOf,
     isHandedOut: (declaration) => handedOut.has(declaration),
     handsOutVariable: (source) => [...handedOut].some((each) => each.getSourceFile() === source && isVariable(each)),
+    loadsNothing,
   };
 }
 
 const isVariable = (declaration: ts.Declaration): boolean =>
   api.isVariableDeclaration(declaration) || api.isBindingElement(declaration);
-
-const holdsImportCall = (node: ts.Node): boolean =>
-  isImportCall(node) || api.forEachChild(node, holdsImportCall) === true;

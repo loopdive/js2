@@ -19,6 +19,7 @@ import {
   objectsOf,
   only,
   open,
+  STRING,
   type Type,
   UNDEFINED,
 } from "./known.js";
@@ -41,6 +42,13 @@ import type { ProgramFlow } from "./program-flow.js";
 import { handedTo, reachable, sharedPart } from "./provenance.js";
 
 const fromOutside = (at: ts.Node): Known => open("value from outside the file", at, From.given);
+
+/** What the language passes where it calls a method of this name by itself; for any other name, anything. */
+const PASSED: ReadonlyMap<Key, readonly Known[]> = new Map<Key, readonly Known[]>([
+  ...["toString", "valueOf", "toISOString", "join"].map((name) => [name, []] as const),
+  // The key of the property that holds the object, and the text to look in.
+  ...["toJSON", "exec"].map((name) => [name, [STRING]] as const),
+]);
 
 /**
  * What the language looks up by name on objects that it did not get for that purpose, such as `Object.prototype`. Any
@@ -84,9 +92,8 @@ export class Outside {
   readonly #builtInsHandedOut = new Set<AbstractObject>();
   /** Functions that code outside the file calls, and that it can do nothing else with. */
   readonly #exported = new Set<AbstractObject>();
-  /** Functions that the language calls by name, and those of them that not only a conversion does. */
-  readonly #unseen = new Set<AbstractObject>();
-  readonly #unspelled = new Set<AbstractObject>();
+  /** Functions that the language calls by itself, with the names under which it does. */
+  readonly #unseen = new Map<AbstractObject, Set<Key>>();
 
   constructor(
     private readonly flow: ProgramFlow,
@@ -238,8 +245,8 @@ export class Outside {
   callUnseen(functions: Known, key: Key): void {
     for (const object of objectsOf(functions)) {
       if (!object.code) continue;
-      this.#give(object, this.#unseen, () => this.#unseen.add(object));
-      if (!CONVERSIONS.has(key)) this.#give(object, this.#unspelled, () => this.#unspelled.add(object));
+      const keys = this.#unseen.get(object) ?? new Set();
+      this.#give(object, { has: () => keys.has(key) }, () => this.#unseen.set(object, keys.add(key)));
     }
   }
 
@@ -255,12 +262,17 @@ export class Outside {
     const converted = this.flow.conversions.reached();
     const canConvert = (object: AbstractObject): boolean =>
       object.isBuiltIn || object.isHandedOut || converted.has(object);
-    runEach(this.#unseen, (object) => {
+    runEach(this.#unseen.keys(), (object) => {
+      const keys = [...this.#unseen.get(object)!];
       const self = holdersOf(object) ?? this.anything;
-      if (!this.#unspelled.has(object) && !self.open && !objectsOf(self).some(canConvert)) return;
+      if (keys.every((key) => CONVERSIONS.has(key)) && !self.open && !objectsOf(self).some(canConvert)) return;
       // `toJSON: Date.prototype.toJSON` calls `toISOString`, another method of the object.
       if (object.isBuiltIn) return this.handOut(self);
-      const result = object.code!.call(self, { listed: [], more: this.anything }, this.source);
+      const passed = keys.map((key) => PASSED.get(key));
+      const calls = passed.includes(undefined)
+        ? [{ listed: [], more: this.anything }]
+        : passed.map((listed) => ({ listed: listed! }));
+      const result = join(...calls.map((args) => object.code!.call(self, args, this.source)));
       // What `exec` gives is taken apart by the built-in methods of a regular expression.
       if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
       else this.touch(result);
