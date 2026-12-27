@@ -2,10 +2,12 @@
 //
 // (#8853) The strings among the globals of a finished module that are worth moving to a data segment.
 
-import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { opNumber } from "../../../wasm/physical/operation-numbers.js";
+import type { Packed } from "../../../wasm/physical/packed-code.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { indexPhysicalTypes, type PhysicalTypeTable } from "../../../wasm/physical/type-layout.js";
 import { importCount } from "../../../wasm/physical/validate-module.js";
@@ -18,8 +20,12 @@ const SHORTEST_READ = 257;
 /** The code that reads stored texts takes about as many bytes as fewer characters save. */
 const FEWEST_UNITS = 512;
 
-/** Whether what `body[at]` pushes becomes the source text of a function, which nothing reads there. */
-export type KeepsText = (body: readonly LoweredInstr[], at: number) => boolean;
+const GLOBAL_GET = opNumber("global.get");
+
+export type PackedProgram = Packed<PhysicalModuleStorage<LoweredInstr>>;
+
+/** Whether what a row pushes becomes the source text of a function, which nothing reads there. */
+export type KeepsText = (row: number, end: number) => boolean;
 
 export interface LiteralText {
   readonly text: string;
@@ -27,10 +33,7 @@ export interface LiteralText {
 }
 
 /** The globals whose string can move, by index. All of them make their strings alike. */
-export function literalTexts(
-  module: PhysicalModuleStorage<LoweredInstr>,
-  keepsText: KeepsText,
-): ReadonlyMap<number, LiteralText> {
+export function literalTexts(module: PackedProgram, keepsText: KeepsText): ReadonlyMap<number, LiteralText> {
   const literals = new Map<number, LiteralText>();
   const first = importCount(module, "global");
   for (const [index, global] of module.globals.entries()) {
@@ -77,18 +80,13 @@ function keepsPendingSource({ mutable, type, init }: GlobalDef<LoweredInstr>, ty
 const formKey = ({ form }: LiteralText): string => JSON.stringify(form);
 
 /** The globals whose value code uses for more than the source text of a function. */
-function readGlobals({ functions }: PhysicalModuleStorage<LoweredInstr>, keepsText: KeepsText): ReadonlySet<number> {
+function readGlobals({ code }: PackedProgram, keepsText: KeepsText): ReadonlySet<number> {
   const read = new Set<number>();
-  const seen = new Set<readonly LoweredInstr[]>();
-  const visit = (body: readonly LoweredInstr[]): void => {
-    if (seen.has(body)) return;
-    seen.add(body);
-    for (const [at, instr] of body.entries()) {
-      if (instr.op === "global.get" && !keepsText(body, at)) read.add(instr.index);
-      walkChildren(instr, visit);
-    }
-  };
-  for (const { body } of functions) visit(body);
+  for (let list = 0; list < code.lists; list++) {
+    const end = code.end(list);
+    for (let row = code.start(list); row < end; row++)
+      if (code.op[row] === GLOBAL_GET && !keepsText(row, end)) read.add(code.first[row]!);
+  }
   return read;
 }
 

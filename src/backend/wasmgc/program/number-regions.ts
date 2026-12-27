@@ -1,22 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { walkChildren, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { numericProjection, type NumericProjection } from "./number-projection.js";
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import {
-  codeRows,
-  LOCAL_READS,
-  localsWritten,
-  rowsOf,
-  seek,
-  sharedIn,
-  siteAt,
-} from "../../../wasm/physical/code-columns.js";
-
-/** What a box can take its Number from. */
-const NUMBERS = seek(["f64.const", "f64.convert_i32_s"]);
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type {
+  CodeEntry,
+  Packed,
+  PackedCode,
+  PackedFunction,
+  PackedStorage,
+} from "../../../wasm/physical/packed-code.js";
+import { listOf, localsWrittenIn, rowsBetween, writtenLocal } from "../../../wasm/physical/packed-lists.js";
+import { numericProjection, type NumericProjection } from "./number-projection.js";
 
 interface Demand {
   flag?: number;
@@ -35,7 +29,7 @@ const I32_SIGN = 0x80000000;
 const SIGNED_I32: I32Range = [-I32_SIGN, I32_SIGN - 1];
 const reversed: Record<Relation, Relation> = { eq: "eq", ne: "ne", lt: "gt", le: "ge", gt: "lt", ge: "le" };
 const negated: Record<Relation, Relation> = { eq: "ne", ne: "eq", lt: "ge", le: "gt", gt: "le", ge: "lt" };
-const comparison: Partial<Record<NeutralInstr["op"], Relation>> = {
+const comparison: Partial<Record<string, Relation>> = {
   "i32.eq": "eq",
   "i32.ne": "ne",
   "i32.lt_s": "lt",
@@ -91,30 +85,30 @@ function narrowI32(range: I32Range, relation: Relation, constant: number, unsign
   return min <= max ? [min, max] : undefined;
 }
 
-/** Only an adjacent, effect-free condition can refine the Local on its two edges. */
-function i32Condition(ops: NeutralInstr[], branch: number) {
+/** Only an adjacent, effect-free condition can refine the Local on its two edges. The list begins at `start`. */
+function i32Condition(code: PackedCode, start: number, branch: number) {
   let at = branch - 1,
     invert = false;
-  while (ops[at]?.op === "i32.eqz") {
+  while (at >= start && code.is(at, "i32.eqz")) {
     invert = !invert;
     at--;
   }
-  const op = ops[at],
-    left = ops[at - 2],
-    right = ops[at - 1];
-  if (!op) return;
-  const relation = comparison[op.op];
+  if (at < start) return;
+  const op = code.name(at);
   const condition = (local: number, constant: number, relation: Relation, unsigned: boolean) => ({
-    local,
+    local: code.word(local, 0),
     constant,
     relation: invert ? negated[relation] : relation,
     unsigned,
   });
-  if (relation && left?.op === "local.get" && right?.op === "i32.const")
-    return condition(left.index, right.value, relation, op.op.endsWith("_u"));
-  if (relation && left?.op === "i32.const" && right?.op === "local.get")
-    return condition(right.index, left.value, reversed[relation], op.op.endsWith("_u"));
-  if (at < branch - 1 && op.op === "local.get") return condition(op.index, 0, "ne", false);
+  if (at < branch - 1 && op === "local.get") return condition(at, 0, "ne", false);
+  const relation = comparison[op];
+  const [left, right] = [at - 2, at - 1];
+  if (!relation || left < start) return;
+  if (code.is(left, "local.get") && code.is(right, "i32.const"))
+    return condition(left, code.word(right, 0), relation, op.endsWith("_u"));
+  if (code.is(left, "i32.const") && code.is(right, "local.get"))
+    return condition(right, code.word(left, 0), reversed[relation], op.endsWith("_u"));
 }
 
 function refineI32(ranges: Ranges, condition: ReturnType<typeof i32Condition>, taken: boolean): Ranges {
@@ -125,39 +119,104 @@ function refineI32(ranges: Ranges, condition: ReturnType<typeof i32Condition>, t
 }
 
 /** What decides about the facts of a body. A child shared by distinct parents has no unique dominating input. */
-function localEffects(body: NeutralInstr[], native: NumericProjection) {
+function numbersIn(code: PackedCode, root: number, native: NumericProjection) {
   const tested = new Set<number>();
-  for (const row of rowsOf(body, LOCAL_READS)) {
-    const { ops, i } = siteAt(row);
-    if (native.isNumber(ops[i + 1])) tested.add(codeRows().operand[row]!);
+  const shared = new Set<number>();
+  const nested = new Set<number>();
+  let boxesNumber = false;
+  for (const list of code.innerFirst(root)) {
+    const end = code.end(list);
+    for (let row = code.start(list); row < end; row++) {
+      for (const inner of code.nestedIn(row)) (nested.has(inner) ? shared : nested).add(inner);
+      if (code.is(row, "local.get") && native.isNumber(row + 1, end)) tested.add(code.word(row, 0));
+      boxesNumber ||= (code.is(row, "f64.const") || code.is(row, "f64.convert_i32_s")) && native.isBox(row + 1, end);
+    }
   }
-  const boxesNumber = rowsOf(body, NUMBERS).some((row) => {
-    const { ops, i } = siteAt(row);
-    return native.isBox(ops[i + 1]);
+  return { tested, shared, boxesNumber };
+}
+
+/** Operations behind which nothing is known of the way to the next one. */
+const LEAVES = new Set<string>([
+  "br",
+  "br_if",
+  "br_table",
+  "br_on_non_null",
+  "return",
+  "return_call",
+  "function.tail_call",
+  "throw",
+  "rethrow",
+  "unreachable",
+]);
+
+const fitsSmallInteger = ([min, max]: I32Range) => min >= -0x40000000 && max < 0x40000000;
+
+/** Forgets what is known of the locals that a row and what is nested in it write. */
+function forgetWritten(
+  code: PackedCode,
+  row: number,
+  localsWritten: (list: number) => readonly number[],
+  facts: Facts,
+  ranges: Ranges,
+) {
+  function forget(index: number) {
+    facts.delete(index);
+    ranges.delete(index);
+  }
+  const written = writtenLocal(code, row);
+  if (written !== undefined) forget(written);
+  for (const inner of code.nestedIn(row)) for (const index of localsWritten(inner)) forget(index);
+}
+
+/** A shorter box for the Number that `row` makes of an integer. */
+function boxOf(
+  code: PackedCode,
+  native: NumericProjection,
+  row: number,
+  start: number,
+  ranges: Ranges,
+): NeutralInstr[] | undefined {
+  if (code.is(row, "f64.convert_i32_s")) {
+    const source = row - 1;
+    const range = source >= start && code.is(source, "local.get") ? ranges.get(code.word(source, 0)) : undefined;
+    return [range && fitsSmallInteger(range) ? { op: "integer.box" } : native.boxSignedI32()];
+  }
+  if (!code.is(row, "f64.const")) return;
+  // Fold only the immediate signed i31 arm of buildBoxNumberBody.
+  // Negative zero needs its original f64 sign bit.
+  const value = code.operand(row, 0) as number;
+  return Number.isInteger(value) && !Object.is(value, -0) && fitsSmallInteger([value, value])
+    ? [{ op: "i32.const", value }, { op: "integer.box" }]
+    : undefined;
+}
+
+/** `out` with the test of each producer changed to one that also leaves what later uses demand of it. */
+function withDemands(
+  out: readonly CodeEntry[],
+  producers: ReadonlyMap<number, Demand>,
+  native: NumericProjection,
+): CodeEntry[] {
+  return out.flatMap((entry, at): CodeEntry[] => {
+    const demand = producers.get(at);
+    if (!demand) return [entry];
+    const { payload, flag } = demand;
+    return [
+      ...(payload === undefined
+        ? [entry]
+        : [native.project(), { op: "local.set", index: payload } satisfies NeutralInstr]),
+      ...(flag === undefined ? [] : [{ op: "local.tee", index: flag } satisfies NeutralInstr]),
+    ];
   });
-  return {
-    tested,
-    boxesNumber,
-    shared: sharedIn(body),
-    invalidate(op: NeutralInstr, facts: Facts, ranges: Ranges) {
-      function forget(index: number) {
-        facts.delete(index);
-        ranges.delete(index);
-      }
-      if (op.op === "local.set" || op.op === "local.tee") forget(op.index);
-      walkChildren(op, (child) => {
-        for (const index of localsWritten(child)) forget(index);
-      });
-    },
-  };
 }
 
 function specialize(
-  fn: WasmFunction<NeutralInstr>,
+  code: PackedCode,
+  fn: PackedFunction,
   paramCount: number,
   native: NumericProjection,
-): WasmFunction<NeutralInstr> {
-  const { tested, boxesNumber, shared, invalidate } = localEffects(fn.body, native);
+  localsWritten: (list: number) => readonly number[],
+): PackedFunction {
+  const { tested, shared, boxesNumber } = numbersIn(code, fn.list, native);
   if (!tested.size && !boxesNumber) return fn;
   const locals = fn.locals.slice();
   function add(kind: "i32" | "f64") {
@@ -165,14 +224,13 @@ function specialize(
     locals.push({ name: "numberRegion" + index, type: { kind } });
     return index;
   }
-
-  const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-  function rewrite(ops: NeutralInstr[], incoming: Facts, incomingRanges: Ranges): NeutralInstr[] {
-    const old = cache.get(ops);
-    if (old) return old;
-    const facts: Facts = shared.has(ops) ? new Map() : new Map(incoming);
-    const ranges: Ranges = !boxesNumber || shared.has(ops) ? new Map() : new Map(incomingRanges);
-    const out: NeutralInstr[] = [];
+  const cache = new Map<number, number>();
+  function rewrite(list: number, incoming: Facts, incomingRanges: Ranges): number {
+    const old = cache.get(list);
+    if (old !== undefined) return old;
+    const facts: Facts = shared.has(list) ? new Map() : new Map(incoming);
+    const ranges: Ranges = !boxesNumber || shared.has(list) ? new Map() : new Map(incomingRanges);
+    const out: CodeEntry[] = [];
     // Resolve each producer only after all dominated consumers have been
     // visited. An unrelated unbox of a later definition cannot demand a payload.
     const producers = new Map<number, Demand>();
@@ -189,123 +247,88 @@ function specialize(
       out.push(native.test());
       return fact;
     }
-    for (let i = 0; i < ops.length; i++) {
-      const op = ops[i]!;
-      if (op.op === "f64.convert_i32_s" && native.isBox(ops[i + 1])) {
-        const source = ops[i - 1];
-        const range = source?.op === "local.get" ? ranges.get(source.index) : undefined;
-        out.push(
-          range && range[0] >= -0x40000000 && range[1] < 0x40000000 ? { op: "integer.box" } : native.boxSignedI32(),
-        );
-        i++;
+    const invalidate = (row: number) => forgetWritten(code, row, localsWritten, facts, ranges);
+    /** Rewrites the use of the tested local that `row` loads, and answers its last row. */
+    function useAt(row: number, end: number): number | undefined {
+      const index = code.word(row, 0);
+      const known = facts.get(index);
+      if (known?.proven && native.isUnbox(row + 1, end)) {
+        out.push(get((known.demand.payload ??= add("f64"))));
+        return row + 1;
+      }
+      const convert = native.conversion(row, end, index);
+      // A single test is the one below, whose answer later tests share.
+      if (convert && convert.tests > 1) {
+        const { demand } = test(index);
+        const payload = code.add([get((demand.payload ??= add("f64")))]);
+        const original = rowsBetween(row, convert.row + 1);
+        out.push({
+          of: { op: "if", blockType: convert.blockType, then: [], else: [] },
+          nested: [payload, code.add(original)],
+        });
+        invalidate(convert.row);
+        return convert.row;
+      }
+      if (!native.isNumber(row + 1, end)) return;
+      const fact = test(index);
+      const branch = row + 2;
+      if (branch >= end || !code.is(branch, "if")) return row + 1;
+      const yes = new Map(facts).set(index, { demand: fact.demand, proven: true });
+      out.push(code.withNested(branch, (inner, arm) => rewrite(inner, arm === 0 ? yes : facts, ranges)));
+      invalidate(branch);
+      return branch;
+    }
+    const [start, end] = [code.start(list), code.end(list)];
+    for (let row = start; row < end; row++) {
+      const boxed = native.isBox(row + 1, end) ? boxOf(code, native, row, start, ranges) : undefined;
+      if (boxed) {
+        out.push(...boxed);
+        row++;
         continue;
       }
-      // Fold only the immediate signed i31 arm of buildBoxNumberBody.
-      // Negative zero needs its original f64 sign bit.
-      if (
-        op.op === "f64.const" &&
-        native.isBox(ops[i + 1]) &&
-        Number.isInteger(op.value) &&
-        !Object.is(op.value, -0) &&
-        op.value >= -0x40000000 &&
-        op.value < 0x40000000
-      ) {
-        out.push({ op: "i32.const", value: op.value }, { op: "integer.box" });
-        i++;
+      const used = code.is(row, "local.get") && tested.has(code.word(row, 0)) ? useAt(row, end) : undefined;
+      if (used !== undefined) {
+        row = used;
         continue;
-      }
-      if (op.op === "local.get" && tested.has(op.index)) {
-        const index = op.index;
-        const known = facts.get(index);
-        if (known?.proven && native.isUnbox(ops[i + 1])) {
-          out.push(get((known.demand.payload ??= add("f64"))));
-          i++;
-          continue;
-        }
-        const convert = native.conversion(ops, i, index);
-        // A single test is the one below, whose answer later tests share.
-        if (convert && convert.tests > 1) {
-          const { demand } = test(index);
-          out.push({
-            op: "if",
-            blockType: convert.op.blockType,
-            then: [get((demand.payload ??= add("f64")))],
-            else: ops.slice(i, convert.end + 1),
-          });
-          invalidate(convert.op, facts, ranges);
-          i = convert.end;
-          continue;
-        }
-        if (native.isNumber(ops[i + 1])) {
-          const fact = test(index);
-          const branch = ops[i + 2];
-          if (branch?.op === "if") {
-            const yes = new Map(facts);
-            yes.set(index, { demand: fact.demand, proven: true });
-            out.push({
-              ...branch,
-              then: rewrite(branch.then, yes, ranges),
-              ...(branch.else && { else: rewrite(branch.else, facts, ranges) }),
-            });
-            invalidate(branch, facts, ranges);
-            i += 2;
-          } else i++;
-          continue;
-        }
       }
       // A backedge or exception can reach the child after a partial write.
       // All child writes are also barriers at the normal join. Calls cannot
       // mutate this activation's locals or the immutable Number payload.
-      if (op.op === "loop" || op.op === "try_table") {
-        invalidate(op, facts, ranges);
+      if (code.is(row, "loop") || code.is(row, "try_table")) {
+        invalidate(row);
         ranges.clear();
       }
-      const condition = boxesNumber && op.op === "if" ? i32Condition(ops, i) : undefined;
+      const isBranch = code.is(row, "if");
+      const condition = boxesNumber && isBranch ? i32Condition(code, start, row) : undefined;
       out.push(
-        rewriteChildren(op, (child) =>
-          rewrite(child, facts, refineI32(ranges, condition, op.op === "if" && child === op.then)),
+        code.withNested(row, (inner, arm) =>
+          rewrite(inner, facts, refineI32(ranges, condition, isBranch && arm === 0)),
         ),
       );
-      invalidate(op, facts, ranges);
-      switch (op.op) {
-        case "br":
-        case "br_if":
-        case "br_table":
-        case "br_on_non_null":
-        case "return":
-        case "return_call":
-        case "function.tail_call":
-        case "throw":
-        case "rethrow":
-        case "unreachable":
-          ranges.clear();
-      }
+      invalidate(row);
+      if (LEAVES.has(code.name(row))) ranges.clear();
     }
-    const result: NeutralInstr[] = [];
-    for (let i = 0; i < out.length; i++) {
-      const demand = producers.get(i);
-      if (demand?.payload !== undefined) result.push(native.project(), { op: "local.set", index: demand.payload });
-      else result.push(out[i]!);
-      if (demand?.flag !== undefined) result.push({ op: "local.tee", index: demand.flag });
-    }
-    cache.set(ops, result);
-    return result;
+    const rewritten = listOf(code, list, withDemands(out, producers, native));
+    cache.set(list, rewritten);
+    return rewritten;
   }
-  const body = rewrite(fn.body, new Map(), new Map());
-  return { ...fn, body, locals };
+  return { ...fn, list: rewrite(fn.list, new Map(), new Map()), locals };
 }
 
 /** Share only proven Number projections, never the result of JS coercion. */
 export function specializeNumberRegions<M extends PhysicalModuleStorage<NeutralInstr>>(
-  original: M,
-  closed: M,
+  original: Pick<PackedStorage, "types">,
+  closed: Packed<M>,
   onProject?: (index: number) => void,
-): M {
+): Packed<M> {
   const native = numericProjection(original, closed);
   if (!native) return closed;
+  const localsWritten = localsWrittenIn(closed.code);
   const functions = closed.functions.map((fn, index) => {
     const type = native.signature(index);
-    return type && native.testsOrBoxes(fn.body) ? specialize(fn, type.params.length, native) : fn;
+    return type && native.testsOrBoxes(fn.list)
+      ? specialize(closed.code, fn, type.params.length, native, localsWritten)
+      : fn;
   });
   const projector = native.projector();
   if (projector !== undefined) onProject?.(projector);

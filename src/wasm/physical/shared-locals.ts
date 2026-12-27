@@ -1,17 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { isLocalAccess, rewriteChildren, walkChildren, walkInstructionDag } from "../model/instruction-walk.js";
 import type { LocalDef, ValType } from "../model/instructions.js";
-import type { WasmFunction } from "../model/module-records.js";
-import type { NeutralInstr } from "../model/neutral-instructions.js";
-import type { PhysicalModuleStorage } from "./module-reservations.js";
+import type { LoweredInstr } from "../model/neutral-instructions.js";
+import { opNumber } from "./operation-numbers.js";
+import { type PackedCode, type PackedFunction, type PackedStorage, withOwnLists } from "./packed-code.js";
 import { indexPhysicalTypes } from "./type-layout.js";
+
+const READ = opNumber("local.get");
+const WRITE = opNumber("local.set");
+const WRITE_AND_KEEP = opNumber("local.tee");
+const isLocalAccess = (op: number): boolean => op === READ || op === WRITE || op === WRITE_AND_KEEP;
 
 /** One nested instruction list on the current path. */
 interface Region {
   readonly parent: Region | undefined;
   readonly isLoop: boolean;
   /** Locals written before this loop and used in it: the next round may read them, so they live to its end. */
-  readonly carried: Set<number>;
+  carried?: Set<number>;
 }
 
 /** The stretch of a body that holds one local's value, in the order of the text. */
@@ -22,6 +26,10 @@ interface Lifetime {
   /** The list of the first write. */
   readonly region: Region;
 }
+interface Lifetimes {
+  readonly sharable: readonly Lifetime[];
+  readonly unsharable: ReadonlySet<number>;
+}
 
 /**
  * The lifetimes of the locals that can share a slot, by start: the first access is a write, and every other access
@@ -31,13 +39,10 @@ interface Lifetime {
  *
  * `unsharable` are the other locals the body accesses. A local in neither has no use.
  */
-function localLifetimes(
-  body: NeutralInstr[],
-  parameters: number,
-): { sharable: Lifetime[]; unsharable: ReadonlySet<number> } {
+function localLifetimes(code: PackedCode, body: number, parameters: number): Lifetimes {
   const lifetimes = new Map<number, Lifetime>();
   const unsharable = new Set<number>();
-  const visited = new WeakSet<NeutralInstr[]>();
+  const lists = new Set<number>();
   let position = 0;
 
   function keepSlot(local: number): void {
@@ -53,30 +58,36 @@ function localLifetimes(
       else keepSlot(local);
       return;
     }
-    const loops: Region[] = [];
     let above: Region | undefined = region;
-    for (; above && above !== life.region; above = above.parent) if (above.isLoop) loops.push(above);
-    if (above) {
-      life.end = position;
-      for (const loop of loops) loop.carried.add(local);
-    } else keepSlot(local);
+    while (above && above !== life.region) above = above.parent;
+    if (!above) {
+      keepSlot(local);
+      return;
+    }
+    life.end = position;
+    for (let inner = region; inner !== above; inner = inner.parent!)
+      if (inner.isLoop) (inner.carried ??= new Set()).add(local);
   }
-  function visit(list: NeutralInstr[], parent: Region | undefined, isLoop: boolean): void {
-    if (visited.has(list)) {
+  function visit(list: number, parent: Region | undefined, isLoop: boolean): void {
+    if (lists.has(list)) {
       // A list with several parents has one text for all of them, so one lifetime does not describe its locals.
-      walkInstructionDag(list, (op) => {
-        if (isLocalAccess(op)) keepSlot(op.index);
+      code.walk(list, (row) => {
+        if (isLocalAccess(code.op[row]!)) keepSlot(code.first[row]!);
       });
       return;
     }
-    visited.add(list);
-    const region: Region = { parent, isLoop, carried: new Set() };
-    for (const op of list) {
+    lists.add(list);
+    const region: Region = { parent, isLoop };
+    for (let row = code.start(list); row < code.end(list); row++) {
       position++;
-      if (isLocalAccess(op)) access(op.index, op.op !== "local.get", region);
-      else walkChildren(op, (child) => visit(child, region, op.op === "loop"));
+      const op = code.op[row]!;
+      if (isLocalAccess(op)) access(code.first[row]!, op !== READ, region);
+      else {
+        const kept = code.kept(row);
+        if (kept) for (const inner of kept.nested) visit(inner, region, kept.instr.op === "loop");
+      }
     }
-    for (const local of region.carried) {
+    for (const local of region.carried ?? []) {
       const life = lifetimes.get(local);
       if (life) life.end = position;
     }
@@ -87,16 +98,16 @@ function localLifetimes(
 
 const slotKind = (type: ValType): string => ("typeIdx" in type ? `${type.kind}:${type.typeIdx}` : type.kind);
 
-/** Bodies whose locals, given here, share all they can. Those of a compiled library come again with every program. */
-const shared = new WeakMap<NeutralInstr[], LocalDef[]>();
-
-/** Give locals of one type whose lifetimes do not overlap the same slot, and those without a use none. */
-function shareLocalSlots(fn: WasmFunction<NeutralInstr>, parameters: number): WasmFunction<NeutralInstr> {
-  if (shared.get(fn.body) === fn.locals) return fn;
-  const { sharable, unsharable } = localLifetimes(fn.body, parameters);
+interface Slots {
+  readonly locals: LocalDef[];
+  /** By local, for those behind the parameters. */
+  readonly slots: ReadonlyMap<number, number>;
+}
+/** Gives locals of one type whose lifetimes do not overlap the same slot, and those without a use none. */
+function slotsFor(before: readonly LocalDef[], parameters: number, { sharable, unsharable }: Lifetimes): Slots {
   const locals: LocalDef[] = [];
   const slots = new Map<number, number>();
-  const definition = (local: number): LocalDef => fn.locals[local - parameters]!;
+  const definition = (local: number): LocalDef => before[local - parameters]!;
   const addSlot = (local: number): number => parameters + locals.push(definition(local)) - 1;
 
   for (const local of [...unsharable].sort((a, b) => a - b)) slots.set(local, addSlot(local));
@@ -114,35 +125,37 @@ function shareLocalSlots(fn: WasmFunction<NeutralInstr>, parameters: number): Wa
     }
     slots.set(local, free.get(slotKind(definition(local).type))?.pop() ?? addSlot(local));
   }
-  if (locals.length === fn.locals.length) {
-    shared.set(fn.body, fn.locals);
-    return fn;
-  }
-
-  const rewritten = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-  function rewrite(list: NeutralInstr[]): NeutralInstr[] {
-    let out = rewritten.get(list);
-    if (!out) {
-      out = list.map((op) =>
-        isLocalAccess(op) ? { ...op, index: slots.get(op.index) ?? op.index } : rewriteChildren(op, rewrite),
-      );
-      rewritten.set(list, out);
-    }
-    return out;
-  }
-  return { ...fn, locals, body: rewrite(fn.body) };
+  return { locals, slots };
 }
 
+/** Bodies whose locals, given here, share all they can. Those of a compiled library come again with every program. */
+const shared = new WeakMap<readonly LoweredInstr[], readonly LocalDef[]>();
+
 /**
- * (#8757) Share the locals of each function; V8 refuses one with more than 50,000. A function's result depends on that
- * function alone. Steps that add locals run before this one.
+ * (#8757) Shares the locals of each function of `module`, whose code this changes; V8 refuses a function with more than
+ * 50,000. The result depends on that function alone. Steps that add locals run before this one.
  */
-export function shareLocals<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M): M {
-  const types = indexPhysicalTypes(mod.types).entries;
-  const functions = mod.functions.map((fn) => {
+export function shareLocals<M extends PackedStorage>(module: M): M {
+  const { code } = module;
+  const types = indexPhysicalTypes(module.types).entries;
+  const functions = withOwnLists(code, module.functions).map((fn): PackedFunction => {
+    const finished = code.finishedBody(fn.list);
+    if (finished && shared.get(finished) === fn.locals) return fn;
     const definition = types[fn.typeIdx]?.definition;
     const signature = definition?.kind === "sub" ? definition.type : definition;
-    return signature?.kind === "func" ? shareLocalSlots(fn, signature.params.length) : fn;
+    if (signature?.kind !== "func") return fn;
+    const parameters = signature.params.length;
+    const { locals, slots } = slotsFor(fn.locals, parameters, localLifetimes(code, fn.list, parameters));
+    if (locals.length === fn.locals.length) {
+      if (finished) shared.set(finished, fn.locals);
+      return fn;
+    }
+    const list = finished ? code.copyOf(fn.list) : fn.list;
+    code.walk(list, (row) => {
+      const slot = isLocalAccess(code.op[row]!) ? slots.get(code.first[row]!) : undefined;
+      if (slot !== undefined) code.setWord(row, 0, slot);
+    });
+    return { ...fn, list, locals };
   });
-  return functions.some((fn, index) => fn !== mod.functions[index]) ? { ...mod, functions } : mod;
+  return { ...module, functions };
 }

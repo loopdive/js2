@@ -1,79 +1,90 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { i32Const as bit, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { readsLocal as local } from "./operand-start.js";
 import {
-  guardedBridge,
-  remapReceiverLocals,
-  rewriteReceiverBody,
-  type passReceiverArguments,
-} from "./receiver-arguments.js";
+  openingBlock,
+  type Packed,
+  type PackedCode,
+  type PackedFunction,
+  withLocals,
+  withReplacedRows,
+} from "../../../wasm/physical/packed-code.js";
+import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { calleeIn, physicalFunctionIndex, rowCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { guardedBridge, type passReceiverArguments } from "./receiver-arguments.js";
 
 type Direct = NonNullable<ReturnType<typeof passReceiverArguments>>["direct"];
-type Target = (op: NeutralInstr | undefined) => number | undefined;
+type Block = Extract<NeutralInstr, { op: "block" }>;
 const I32 = { kind: "i32" } as const;
+const local = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
 
-function switchesOn(ops: NeutralInstr[], key: number): boolean {
-  while (ops[0]?.op === "block" && ops[0].blockType.kind === "empty") ops = ops[0].body;
-  if (!local(ops[0], key)) return false;
-  const branch = ops[1]?.op === "i32.const" && ops[2]?.op === "i32.sub" ? ops[3] : ops[1];
+/** Whether the code from `row` to `end` begins with a branch by the value of the local `key`. */
+function switchesOn(code: PackedCode, row: number, end: number, key: number): boolean {
+  while (row < end && code.is(row, "block") && (code.part(row) as Block).blockType.kind === "empty") {
+    const [inner] = code.nestedIn(row) as Iterable<number>;
+    [row, end] = [code.start(inner!), code.end(inner!)];
+  }
+  const [read, at, minus] = [row, row + 1, row + 2];
+  if (at >= end || !code.is(read, "local.get", key)) return false;
+  const branch = code.part(minus + 1 < end && code.is(at, "i32.const") && code.is(minus, "i32.sub") ? minus + 1 : at);
   return branch?.op === "br_table" && branch.targets.length >= 4;
 }
 
 /**
  * What turns the f64 on the stack into the key of a `switch` over integers: `miss`, which no case has, for any other. The
- * code leaves the f64 in `number` and its integer in `integer`, and the program may read both later.
+ * code, from `row` to `last`, leaves the f64 in the local `number` and its integer in `integer`, and the program may read
+ * both later.
  */
-export function switchKey(ops: readonly NeutralInstr[], start: number) {
-  const [number, read, trunc, integer] = ops.slice(start, start + 4);
-  if (number?.op !== "local.set" || !local(read, number.index) || trunc?.op !== "i32.trunc_sat_f64_s") return;
-  if (integer?.op !== "local.set" && integer?.op !== "local.tee") return;
-  const test = start + (integer.op === "local.tee" ? 4 : 5);
-  if (integer.op === "local.set" && !local(ops[test - 1], integer.index)) return;
-  const [miss, lhs, rhs, promote, exact, select] = ops.slice(test, test + 6);
-  if (miss?.op !== "i32.const") return;
-  if (!local(lhs, number.index) || !local(rhs, integer.index) || promote?.op !== "f64.convert_i32_s") return;
-  if (exact?.op !== "f64.eq" || select?.op !== "select") return;
-  return { number: number.index, integer: integer.index, miss: miss.value, end: test + 5 };
+export function switchKey(code: PackedCode, row: number, end: number) {
+  const [keep, read, trunc, save] = [row, row + 1, row + 2, row + 3];
+  if (save >= end || !code.is(keep, "local.set") || !code.is(trunc, "i32.trunc_sat_f64_s")) return;
+  const [number, integer] = [code.word(keep, 0), code.word(save, 0)];
+  const reloads = code.is(save, "local.set");
+  if (!code.is(read, "local.get", number) || (!reloads && !code.is(save, "local.tee"))) return;
+  const test = save + (reloads ? 2 : 1);
+  const last = test + 5;
+  if (last >= end || (reloads && !code.is(test - 1, "local.get", integer)) || !code.is(test, "i32.const")) return;
+  if (!code.is(test + 1, "local.get", number) || !code.is(test + 2, "local.get", integer)) return;
+  if (!code.is(test + 3, "f64.convert_i32_s") || !code.is(test + 4, "f64.eq") || !code.is(last, "select")) return;
+  return { number, integer, miss: code.word(test, 0), last };
 }
 
 /** Authenticate the entire Number-only selector. The body must not observe its temporary Locals. */
-function switchEntry(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, calls: Target, project: number) {
-  const ops = fn.body;
-  const [arg, save, miss, key, read, projection, payload, check, loadKey, copyKey] = ops;
+function switchEntry(code: PackedCode, fn: PackedFunction, sig: FuncTypeDef, isProjection: (row: number) => boolean) {
+  const rows = code.rowsOf(fn.list);
+  if (rows.length < 10 || fn.exported) return;
+  const [arg, save, miss, key, read, , payload, check, loadKey, copyKey] = rows
+    .slice(0, 10)
+    .map((row) => code.shallow(row) as NeutralInstr);
   if (
-    fn.exported ||
     arg?.op !== "local.get" ||
     sig.params[arg.index]?.kind !== "anyref" ||
     save?.op !== "local.set" ||
     miss?.op !== "i32.const" ||
     key?.op !== "local.set" ||
     !local(read, save.index) ||
-    calls(projection) !== project ||
+    !isProjection(rows[5]!) ||
     payload?.op !== "local.set" ||
     check?.op !== "if" ||
     check.blockType.kind !== "empty" ||
-    check.else?.length ||
     !local(loadKey, key.index) ||
     copyKey?.op !== "local.set" ||
-    !switchesOn(ops.slice(10), copyKey.index)
+    !switchesOn(code, code.start(fn.list) + 10, code.end(fn.list), copyKey.index)
   )
     return;
-  const from = check.then[0];
-  const found = switchKey(check.then, 1);
-  if (!local(from, payload.index) || found?.miss !== miss.value) return;
-  const store = check.then[found.end + 1];
-  if (check.then.length !== found.end + 2 || store?.op !== "local.set" || store.index !== key.index) return;
+  const [then, ...others] = Array.from(code.nestedIn(rows[7]!));
+  const [from, end] = [code.start(then!), code.end(then!)];
+  const found = switchKey(code, from + 1, end);
+  if (found?.miss !== miss.value || !code.is(from, "local.get", payload.index)) return;
+  if (found.last !== end - 2 || !code.is(end - 1, "local.set", key.index)) return;
+  if (!others.every((list) => code.isEmpty(list))) return;
   const { number, integer } = found;
 
-  const prefix = ops.slice(0, 8);
-  const suffix = ops.slice(8);
+  const prefix = rows.slice(0, 8);
+  const suffix = rows.slice(8);
   const scratch = new Set([save.index, payload.index, number, integer]);
   const count = sig.params.length;
   const kinds = [
@@ -89,27 +100,27 @@ function switchEntry(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, calls: Ta
     kinds.some(([local, kind]) => fn.locals[local - count]?.type.kind !== kind)
   )
     return;
-  let live = false;
-  walkInstructionDag(suffix, (op) => {
-    if (isLocalAccess(op) && scratch.has(op.index)) live = true;
-  });
-  if (live) return;
+  const isScratch = (row: number) => code.isLocalAccess(row) && scratch.has(code.word(row, 0));
+  if (code.someBelow(suffix, isScratch)) return;
   return { argument: arg.index, key: key.index, prefix, suffix, scratch };
 }
 
 export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
+  mod: Packed<M>,
   direct: Direct | undefined,
   project: number | undefined,
-): M {
+): Packed<M> {
   if (project === undefined || !direct?.size || mod.imports.length) return mod;
+  const { code } = mod;
   const types = indexPhysicalTypes(mod.types).entries;
   const signature = (index: number) => {
     const fn = mod.functions[index];
     const type = fn && types[fn.typeIdx]?.definition;
     return type?.kind === "func" ? type : undefined;
   };
-  const target: Target = (op) => (op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined);
+  const target = (op: NeutralInstr | undefined) =>
+    op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
+  const calls = rowCallMatcher(mod);
   const projection = signature(project);
   if (
     projection?.params.length !== 1 ||
@@ -129,7 +140,7 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralIns
       argument: number;
       sig: FuncTypeDef;
       entrySig: FuncTypeDef;
-      body: Extract<NeutralInstr, { op: "block" }>;
+      hit: number;
       selector: NonNullable<ReturnType<typeof switchEntry>>;
     }
   >();
@@ -137,21 +148,26 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralIns
     const fn = mod.functions[wrapper];
     const entrySig = signature(entry);
     const sig = signature(wrapper);
-    const body = fn?.body[0];
+    const guard = fn && openingBlock(code, fn.list);
+    const hit = guard?.block.body;
     if (
       !fn ||
       fn.exported ||
       fn.locals.length ||
       !sig ||
       !entrySig ||
-      body?.op !== "block" ||
-      !guardedBridge(body, types) ||
-      body.body.length !== call + 2 ||
-      target(body.body[call]) !== entry ||
-      body.body[call + 1]?.op !== "return"
+      !hit ||
+      !guardedBridge(guard.block, types) ||
+      hit.length !== call + 2 ||
+      target(hit[call]) !== entry ||
+      hit[call + 1]?.op !== "return"
     )
       continue;
-    if (!switches.has(entry)) switches.set(entry, switchEntry(mod.functions[entry]!, entrySig, target, project));
+    if (!switches.has(entry))
+      switches.set(
+        entry,
+        switchEntry(code, mod.functions[entry]!, entrySig, (row) => calls(row, project)),
+      );
     const selector = switches.get(entry);
     if (!selector) continue;
 
@@ -159,9 +175,9 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralIns
     const operands: (number | undefined)[] = [];
     let i = 10;
     while (i < call) {
-      const arg = body.body[i++];
+      const arg = hit[i++];
       if (arg?.op !== "local.get" || arg.index >= sig.params.length) break;
-      const next = body.body[i];
+      const next = hit[i];
       const cast = next?.op === "object.as" && !next.nullable;
       if (cast) i++;
       operands.push(cast ? undefined : arg.index);
@@ -174,7 +190,7 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralIns
       sig.params[argument]?.kind !== "anyref"
     )
       continue;
-    plans.set(wrapper, { entry, call, argument, sig, entrySig, body, selector });
+    plans.set(wrapper, { entry, call, argument, sig, entrySig, hit: guard.list, selector });
   }
   if (!plans.size) return mod;
 
@@ -190,7 +206,7 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralIns
   function specialized(wrapper: number, plan: NonNullable<ReturnType<typeof plans.get>>) {
     const current = compiledWrappers.get(wrapper);
     if (current !== undefined) return current;
-    const { entry, call, sig, entrySig, body, selector } = plan;
+    const { entry, call, sig, entrySig, hit, selector } = plan;
     let shared = compiledSwitches.get(entry);
     if (shared === undefined) {
       const fn = mod.functions[entry]!,
@@ -202,61 +218,56 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralIns
           ...fn,
           name: fn.name + "__switch_i32",
           typeIdx: extend(entrySig),
-          body: remapReceiverLocals(selector.suffix, (local) =>
+          list: withLocals(code, code.add(selector.suffix), (local) =>
             local === selector.key ? count : local < count ? local : local + 1,
           ),
         }) - 1;
       functions[entry] = {
         ...fn,
         locals: adapterLocals.map((local) => fn.locals[local - count]!),
-        body: [
-          ...remapReceiverLocals(selector.prefix, (local) => renamed.get(local) ?? local),
+        list: code.add([
+          ...code.rowsOf(withLocals(code, code.add(selector.prefix), (local) => renamed.get(local) ?? local)),
           ...entrySig.params.map((_, i) => get(i)),
           get(renamed.get(selector.key)!),
           { op: "call", funcIdx: shared },
-        ],
+        ]),
       };
       compiledSwitches.set(entry, shared);
     }
     const fn = mod.functions[wrapper]!;
+    const hitRows = code.rowsOf(hit);
+    const checked = code.add([
+      ...hitRows.slice(0, call),
+      get(sig.params.length),
+      { op: "call", funcIdx: shared },
+      hitRows[call + 1]!,
+    ]);
+    const [guard, ...miss] = code.rowsOf(fn.list) as [number, ...number[]];
     const variant =
       functions.push({
         ...fn,
         name: fn.name + "__switch_i32",
         typeIdx: extend(sig),
-        body: [
-          {
-            ...body,
-            body: [
-              ...body.body.slice(0, call),
-              get(sig.params.length),
-              { op: "call", funcIdx: shared },
-              body.body[call + 1]!,
-            ],
-          },
-          ...fn.body.slice(1),
-        ],
+        list: code.add([{ of: guard, nested: [checked] }, ...miss]),
       }) - 1;
     compiledWrappers.set(wrapper, variant);
     return variant;
   }
 
+  const calleeOf = calleeIn(mod);
+  const isSought = code.holding((row) => plans.has(calleeOf(row)!));
+  const isRead = (row: number) => code.is(row, "local.get") || code.is(row, "i32.const");
   for (const [index, fn] of mod.functions.entries()) {
     // Wrappers and switch bodies are installed from the original once.
     if (plans.has(index) || switches.get(index)) continue;
-    let changed = false;
-    const body = rewriteReceiverBody(fn.body, (op, ops, at, out) => {
-      const wrapper = target(op);
+    const list = withReplacedRows(code, fn.list, isSought, (row, out, start) => {
+      const wrapper = calleeOf(row);
       const plan = wrapper === undefined ? undefined : plans.get(wrapper);
       if (!plan) return false;
-      const box = at - (plan.sig.params.length - plan.argument);
-      const source = ops[box - 1];
-      if (
-        ops[box]?.op !== "integer.box" ||
-        (source?.op !== "local.get" && source?.op !== "i32.const") ||
-        !ops.slice(box + 1, at).every((op) => op.op === "local.get" || op.op === "i32.const")
-      )
-        return false;
+      const box = row - (plan.sig.params.length - plan.argument);
+      const source = box - 1;
+      if (source < start || !code.is(box, "integer.box") || !isRead(source)) return false;
+      for (let at = box + 1; at < row; at++) if (!isRead(at)) return false;
       // These trailing operands never write Locals. Read the same scalar again
       // and sign-extend the low 31 bits exactly as integer.unbox would.
       out.push(
@@ -267,10 +278,9 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralIns
         { op: "i32.shr_s" },
         { op: "call", funcIdx: specialized(wrapper!, plan) },
       );
-      changed = true;
       return true;
     });
-    if (changed) functions[index] = { ...fn, body };
+    if (list !== fn.list) functions[index] = { ...fn, list };
   }
   return compiledSwitches.size ? { ...mod, functions, types: definitions } : mod;
 }

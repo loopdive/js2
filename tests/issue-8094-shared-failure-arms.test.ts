@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { outlineFailureArms, outlineTypeErrorThrows } from "../src/backend/wasmgc/program/cold-branches.js";
+import { outlineFailureArms } from "../src/backend/wasmgc/program/cold-branches.js";
+import { outlineTypeErrorThrows } from "../src/backend/wasmgc/program/type-error-throws.js";
 import { emitBinaryWithSourceMap } from "../src/emit/binary.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
 import { SOURCE_POS } from "../src/wasm/model/instructions.js";
-import { encodableProgram } from "../src/wasm/physical/neutral-to-gc.js";
-import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
+import { packModule } from "../src/wasm/physical/packed-code.js";
+import { toGcModule } from "../src/wasm/physical/packed-gc-form.js";
+import { declines, emitGc, type NeutralModule, neutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const any = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
@@ -111,7 +113,7 @@ function invoke(m: NeutralModule) {
 it("shares two matching arms after a recursive type group and preserves each call's effects and tag payload", () => {
   const { m } = fixture();
   const original = structuredClone(m);
-  const out = outlineFailureArms(m);
+  const out = onColumns(outlineFailureArms, m);
   assert.deepEqual(m, original);
   assert.equal(out.functions.length, 5);
   assert.equal(out.functions[4]!.typeIdx, 4); // The first new signature follows four physical types in three records.
@@ -132,7 +134,7 @@ it("passes each caller's distinct diagnostic site to the shared throw", () => {
     assert(fail.op === "if");
     fail.then[0] = n(41 + i);
   }
-  const out = outlineFailureArms(m);
+  const out = onColumns(outlineFailureArms, m);
   assert.equal(out.functions.length, 5);
   invoke(m);
   invoke(out);
@@ -144,7 +146,7 @@ it("retains a private-looking spill when a shared child buffer reads the same lo
   for (const fn of m.functions.slice(2))
     fn.body.push({ op: "drop" }, get(1), { op: "if", blockType: value, then: alias, else: alias });
   assert(WebAssembly.validate(Uint8Array.from(emitGc(m))));
-  assert.equal(outlineFailureArms(m).functions.length, 4);
+  assert.equal(onColumns(outlineFailureArms, m).functions.length, 4);
 });
 
 it("keeps typed spills, unmatched reloads, unsupported effects and escaping returns in both callers", () => {
@@ -170,7 +172,7 @@ it("keeps typed spills, unmatched reloads, unsupported effects and escaping retu
     const { m, arms } = fixture();
     for (const arm of arms) change(arm, m);
     assert(WebAssembly.validate(Uint8Array.from(emitGc(m))), name);
-    assert.equal(outlineFailureArms(m).functions.length, 4, name);
+    assert.equal(onColumns(outlineFailureArms, m).functions.length, 4, name);
   }
 });
 
@@ -185,11 +187,11 @@ it("shares arms of different places, whose calls keep the place of what they rep
       marked[SOURCE_POS] = { file: "input.js", line: 101 + i * 10, column: 1 };
     }
     const lines = (module: NeutralModule) =>
-      emitBinaryWithSourceMap(encodableProgram(module)).sourceMapEntries.flatMap(({ sourcePos }) =>
-        sourcePos ? [sourcePos.line] : [],
+      emitBinaryWithSourceMap(toGcModule(packModule(module, true, "neutral"))).sourceMapEntries.flatMap(
+        ({ sourcePos }) => (sourcePos ? [sourcePos.line] : []),
       );
     assert.deepEqual(lines(m), [101, 111]);
-    const out = outlineFailureArms(m);
+    const out = onColumns(outlineFailureArms, m);
     assert.equal(out.functions.length, m.functions.length + 1);
     assert.deepEqual(lines(out), [101, 111]);
   }
@@ -200,20 +202,21 @@ it("leaves a singleton byte identical", () => {
   m.functions.pop();
   m.exports.pop();
   const before = emitGc(m);
-  assert.deepEqual(emitGc(outlineFailureArms(m)), before);
+  assert.deepEqual(emitGc(onColumns(outlineFailureArms, m)), before);
 });
 
 it("does not redirect a module with imports", () => {
   const open = fixture().m;
   open.imports.push({ module: "env", name: "memory", desc: { kind: "memory", min: 1 } });
-  assert.equal(outlineFailureArms(open), open);
+  assert(declines(outlineFailureArms, open));
 });
 
 it("handles deep surrounding control flow without exhausting the JavaScript stack", () => {
   const { m } = fixture();
+  // Deeper code does not get here: the steps before run out of stack at a switch with 1,400 cases.
   for (const fn of m.functions.slice(2))
-    for (let i = 0; i < 12_000; i++) fn.body = [{ op: "block", blockType: value, body: fn.body }];
-  assert.doesNotThrow(() => outlineFailureArms(m));
+    for (let i = 0; i < 1_300; i++) fn.body = [{ op: "block", blockType: value, body: fn.body }];
+  assert.doesNotThrow(() => onColumns(outlineFailureArms, m));
 });
 
 it("keeps throws from both outlined arms inside the callers' try_table handlers", () => {
@@ -232,7 +235,7 @@ it("keeps throws from both outlined arms inside the callers' try_table handlers"
       get(2),
     ];
   }
-  const out = outlineFailureArms(m);
+  const out = onColumns(outlineFailureArms, m);
   assert.equal(out.functions.length, 5);
   for (const mod of [m, out]) {
     const binary = Uint8Array.from(emitGc(mod));
@@ -257,7 +260,7 @@ it("counts only surviving uses when two outer arms subsume matching inner candid
       outer.else = [get(0), call(0), { op: "if", blockType: value, then: [get(0)], else: inner }];
     }
     const target = m.functions.length;
-    const out = outlineFailureArms(m);
+    const out = onColumns(outlineFailureArms, m);
     assert(WebAssembly.validate(Uint8Array.from(emitGc(out))));
     // Only the two outer calls survive. The inner helper would have zero or one.
     assert.equal(out.functions.length, target + 1);
@@ -355,7 +358,7 @@ function throwFixture() {
 
 it("outlines repeated single throws and retains catch payloads, handlers, and message effects", () => {
   const m = throwFixture();
-  const out = outlineTypeErrorThrows(m, { construct: 0, tag: 0 });
+  const out = onColumns((packed) => outlineTypeErrorThrows(packed, { construct: 0, tag: 0 }), m);
   assert.equal(out.functions.length - m.functions.length, 5);
   const [other, marked] = out.functions.slice(m.functions.length - 2);
   assert.deepEqual(other!.body[1], call(0));

@@ -77,7 +77,7 @@ function accessFinder(mod: PhysicalModuleStorage<NeutralInstr>, slots: GlobalVar
       const reads = isCall(ops[call]!, slots.get);
       if (!reads && !(slots.set !== undefined && isCall(ops[call]!, slots.set))) return undefined;
       if (globalOf(ops[call - 1]) !== slots.object) return undefined;
-      const valueStart = reads ? call - 1 : operandStart(effectOf, ops, call - 1);
+      const valueStart = reads ? call - 1 : operandStart((at) => effectOf(ops[at]!), 0, call - 1);
       if (valueStart === undefined) return undefined;
       const name = globalOf(ops[valueStart - 1]);
       if (name === undefined || !names.has(name)) return undefined;
@@ -142,7 +142,7 @@ export function readVariablesFromCells<M extends PhysicalModuleStorage<NeutralIn
   });
   if (!cells.used()) return mod;
 
-  const complete = cells.setAtStart(functions);
+  const complete = cells.setAtStart(functions, (fn, code) => ({ ...fn, body: [...fn.body, ...code] }));
   if (writes)
     complete.push({
       name: "__write_global_variable",

@@ -3,149 +3,168 @@
 // (#9614, #9673) A local that holds an f64 although an i32 says the same: one that is read only as an index or only by bitwise
 // operations, and one that gets nothing but small constants, such as the length of a character.
 import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { int32CoercionEnd } from "../lowering/wasm-int32-coercion.js";
-import { rewriteChildren, walkChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
-import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { atPosition } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { seek } from "../../../wasm/physical/code-columns.js";
-import { projectionRewriter } from "./closed-projection.js";
-import { readsLocal } from "./operand-start.js";
+import type { CodeEntry, PackedCode, PackedFunction } from "../../../wasm/physical/packed-code.js";
+import { listRewriter, rowsBetween } from "../../../wasm/physical/packed-lists.js";
+import { int32CoercionEnd } from "../lowering/wasm-int32-coercion.js";
 
-const WRITES = seek(["local.set"]);
-
-type Ops = readonly NeutralInstr[];
+type If = Extract<NeutralInstr, { op: "if" }>;
 
 /** The sum of a small integer and a constant stays far within an i32. */
-export const MAX_CONSTANT = 0x3fffffff;
+const MAX_CONSTANT = 0x3fffffff;
+const I32 = { kind: "val", type: { kind: "i32" } } as const;
 
-export const isSmallConstant = (op: NeutralInstr | undefined): op is Extract<NeutralInstr, { op: "f64.const" }> =>
-  op?.op === "f64.const" &&
-  !Object.is(op.value, -0) &&
-  Number.isInteger(op.value) &&
-  Math.abs(op.value) <= MAX_CONSTANT;
-
-const isF64 = (op: Extract<NeutralInstr, { op: "if" }>) =>
-  op.blockType.kind === "val" && op.blockType.type.kind === "f64";
-
-/** Whether an f64 is one of some small constants. */
-const isChoice = (op: NeutralInstr | undefined): boolean =>
-  isSmallConstant(op) || (op?.op === "if" && isF64(op) && isChoice(op.then.at(-1)) && isChoice(op.else?.at(-1)));
-
-/** The same choice as an i32. */
-function asInteger(op: NeutralInstr): NeutralInstr {
-  if (op.op !== "if") return n((op as Extract<NeutralInstr, { op: "f64.const" }>).value);
-  const arm = (ops: Ops) => [...ops.slice(0, -1), asInteger(ops.at(-1)!)];
-  return { ...op, blockType: { kind: "val", type: { kind: "i32" } }, then: arm(op.then), else: arm(op.else!) };
+export function isSmallConstant(code: PackedCode, row: number): boolean {
+  if (!code.is(row, "f64.const")) return false;
+  const value = code.operand(row, 0) as number;
+  return !Object.is(value, -0) && Number.isInteger(value) && Math.abs(value) <= MAX_CONSTANT;
 }
 
-/** `local.set x; local.get x` at the end of an arm whose value goes to `x`: the pair does nothing. */
-const isIdlePair = (ops: Ops, i: number, target: number | undefined): boolean => {
-  const [write, read] = [ops[i], ops[i + 1]];
-  return (
-    i === ops.length - 2 &&
-    write?.op === "local.set" &&
-    read?.op === "local.get" &&
-    write.index === target &&
-    read.index === target
-  );
-};
-
-/** The local that the value of the arms of `ops[i]` goes to. */
-function targetOf(ops: Ops, i: number, target: number | undefined): number | undefined {
-  const next = ops[i + 1];
-  if (ops[i]!.op !== "if") return;
-  return next ? (next.op === "local.set" ? next.index : undefined) : target;
+/** Whether the last row before `end` leaves an f64 that is one of some small constants. */
+function endsInChoice(code: PackedCode, start: number, end: number): boolean {
+  const row = end - 1;
+  if (row < start) return false;
+  if (isSmallConstant(code, row)) return true;
+  const part = code.part(row);
+  if (part?.op !== "if" || part.blockType.kind !== "val" || part.blockType.type.kind !== "f64") return false;
+  const arms = code.nestedIn(row);
+  return arms.length === 2 && arms.every((arm) => endsInChoice(code, code.start(arm), code.end(arm)));
 }
 
-/** What turns the f64 before `start` into an i32: an index, or the operand of a bitwise operation. */
-export function conversionAt(ops: Ops, start: number): Ops | undefined {
-  if (ops[start]?.op === "i32.trunc_sat_f64_s") return ops.slice(start, start + 1);
-  const end = int32CoercionEnd(ops, start);
-  return end === undefined ? undefined : ops.slice(start, end + 1);
+/** The choice in `row`, with `arms` as its arms where it has some, as an i32. */
+function asInteger(code: PackedCode, row: number, arms: readonly number[]): CodeEntry {
+  if (!code.is(row, "if")) return n(code.operand(row, 0) as number);
+  const branch: NeutralInstr = { ...(code.part(row) as If), blockType: I32 };
+  const nested = arms.map((list) => {
+    const last = code.end(list) - 1;
+    return code.add([...rowsBetween(code.start(list), last), asInteger(code, last, Array.from(code.nestedIn(last)))]);
+  });
+  return { of: atPosition(branch, code.position(row)), nested };
 }
+
+/** Whether `row` begins `local.set x; local.get x` at the end of an arm whose value goes to `x`: the pair does nothing. */
+const isIdlePair = (code: PackedCode, row: number, end: number, target: number | undefined): boolean =>
+  target !== undefined && row === end - 2 && code.is(row, "local.set", target) && code.is(row + 1, "local.get", target);
+
+/** The local that the value of the arms of `row` goes to. */
+function targetOf(code: PackedCode, row: number, end: number, target: number | undefined): number | undefined {
+  if (!code.is(row, "if")) return;
+  if (row + 1 === end) return target;
+  return code.is(row + 1, "local.set") ? code.word(row + 1, 0) : undefined;
+}
+
+/** The last row of what turns the f64 before `row` into an i32: an index, or the operand of a bitwise operation. */
+export const conversionEnd = (code: PackedCode, row: number, end: number): number | undefined =>
+  row < end && code.is(row, "i32.trunc_sat_f64_s") ? row : int32CoercionEnd(code, row, end);
 
 /** The f64 locals of `fn` that an i32 can replace. */
-function integerCandidates(fn: WasmFunction<NeutralInstr>, params: number) {
+function integerCandidates(code: PackedCode, fn: PackedFunction, params: number) {
   const f64s = new Set(fn.locals.flatMap(({ type }, i) => (type.kind === "f64" ? [params + i] : [])));
-  /** The conversion that all reads of a local go through. */
-  const conversions = new Map<number, Ops>();
+  /** The rows of the conversion that all reads of a local go through. */
+  const conversions = new Map<number, readonly number[]>();
   const converted = new Set(f64s);
   const choices = new Set(f64s);
-  const visits = new Map<Ops, number>();
+  const visits = new Map<number, number>();
   const exclude = (local: number) => {
     converted.delete(local);
     choices.delete(local);
   };
-  const visit = (ops: Ops, target: number | undefined): void => {
+  const visit = (list: number, target: number | undefined): void => {
     // A body in two places can have two targets.
-    const before = visits.get(ops) ?? 0;
+    const before = visits.get(list) ?? 0;
     if (before > 1) return;
-    visits.set(ops, before + 1);
-    for (let i = 0; i < ops.length; i++) {
-      const op = ops[i]!;
-      if (!before && isIdlePair(ops, i, target)) break;
-      if (op.op === "local.tee" || (before && (op.op === "local.get" || op.op === "local.set"))) exclude(op.index);
-      if (op.op === "local.set" && !isChoice(ops[i - 1])) choices.delete(op.index);
-      if (op.op === "local.get" && converted.has(op.index)) {
-        const conversion = conversionAt(ops, i + 1);
-        const known = conversions.get(op.index);
-        if (conversion && (!known || known[0]!.op === conversion[0]!.op)) conversions.set(op.index, conversion);
-        else converted.delete(op.index);
+    visits.set(list, before + 1);
+    const [start, end] = [code.start(list), code.end(list)];
+    for (let row = start; row < end; row++) {
+      if (!before && isIdlePair(code, row, end, target)) break;
+      if (code.isLocalAccess(row)) {
+        const local = code.word(row, 0);
+        if (before || code.is(row, "local.tee")) exclude(local);
+        if (code.is(row, "local.set") && !endsInChoice(code, start, row)) choices.delete(local);
+        if (code.is(row, "local.get") && converted.has(local)) {
+          const last = conversionEnd(code, row + 1, end);
+          const known = conversions.get(local);
+          if (last !== undefined && (!known || code.name(known[0]!) === code.name(row + 1)))
+            conversions.set(local, rowsBetween(row + 1, last + 1));
+          else converted.delete(local);
+        }
+        continue;
       }
-      walkChildren(op, (child) => visit(child, targetOf(ops, i, target)));
+      for (const inner of code.nestedIn(row)) visit(inner, targetOf(code, row, end, target));
     }
   };
-  if (f64s.size) visit(fn.body, undefined);
+  if (f64s.size) visit(fn.list, undefined);
   for (const local of conversions.keys()) if (!converted.has(local) || choices.has(local)) conversions.delete(local);
   return { conversions, choices };
 }
 
 /** `fn` without the f64 locals that only pass a value on: `local.set x; local.get x`, with no other read of `x`. */
-function withoutRelays(fn: WasmFunction<NeutralInstr>, params: number): WasmFunction<NeutralInstr> {
+function withoutRelays(code: PackedCode, fn: PackedFunction, params: number): PackedFunction {
   const reads = new Map<number, number>();
-  walkInstructionDag(fn.body, (op) => {
-    if (op.op === "local.get" && fn.locals[op.index - params]?.type.kind === "f64")
-      reads.set(op.index, (reads.get(op.index) ?? 0) + 1);
+  code.walk(fn.list, (row) => {
+    if (!code.is(row, "local.get")) return;
+    const local = code.word(row, 0);
+    if (fn.locals[local - params]?.type.kind === "f64") reads.set(local, (reads.get(local) ?? 0) + 1);
   });
-  const isRelay = (write: NeutralInstr | undefined, read: NeutralInstr | undefined) =>
-    write?.op === "local.set" && readsLocal(read, write.index) && reads.get(write.index) === 1;
-  const rewrite = projectionRewriter(WRITES, (ops, child) =>
-    ops.flatMap((op, i) => (isRelay(op, ops[i + 1]) || isRelay(ops[i - 1], op) ? [] : [rewriteChildren(op, child)])),
+  /** Whether a value is written at `row` and read behind it for the only time. */
+  const relays = (row: number, end: number): boolean => {
+    if (row + 1 >= end || !code.is(row, "local.set")) return false;
+    const local = code.word(row, 0);
+    return reads.get(local) === 1 && code.is(row + 1, "local.get", local);
+  };
+  if (!reads.size) return fn;
+  const rewrite = listRewriter(
+    code,
+    (row) => code.is(row, "local.set"),
+    (list, child) => {
+      const [start, end] = [code.start(list), code.end(list)];
+      return rowsBetween(start, end).flatMap((row) =>
+        relays(row, end) || (row > start && relays(row - 1, end)) ? [] : [code.withNested(row, child)],
+      );
+    },
   );
-  return withBody(fn, rewrite(fn.body));
+  return { ...fn, list: rewrite(fn.list) };
 }
 
 /** `choices` are the locals that hold one of some small constants, now as an i32. */
 export function integerLocals(
-  source: WasmFunction<NeutralInstr>,
+  code: PackedCode,
+  source: PackedFunction,
   params: number,
-): { readonly fn: WasmFunction<NeutralInstr>; readonly choices: ReadonlySet<number> } {
-  const fn = withoutRelays(source, params);
-  const { conversions, choices } = integerCandidates(fn, params);
+): { readonly fn: PackedFunction; readonly choices: ReadonlySet<number> } {
+  const fn = withoutRelays(code, source, params);
+  const { conversions, choices } = integerCandidates(code, fn, params);
   if (!conversions.size && !choices.size) return { fn, choices };
   const isInteger = (local: number) => conversions.has(local) || choices.has(local);
-  const memo = new Map<Ops, NeutralInstr[]>();
-  const rewrite = (ops: NeutralInstr[], target: number | undefined): NeutralInstr[] => {
-    const known = memo.get(ops);
-    if (known) return known;
-    const out: NeutralInstr[] = [];
-    memo.set(ops, out);
-    for (let i = 0; i < ops.length; i++) {
-      const op = ops[i]!;
-      if (isIdlePair(ops, i, target) && isInteger(target!)) break;
-      if (op.op === "local.set" && choices.has(op.index)) out.push(asInteger(out.pop()!), op);
-      else if (op.op === "local.set" && conversions.has(op.index)) out.push(...conversions.get(op.index)!, op);
-      else if (op.op === "local.get" && isInteger(op.index)) {
-        out.push(get(op.index));
-        const conversion = conversionAt(ops, i + 1);
-        if (conversion) i += conversion.length;
-        else out.push({ op: "f64.convert_i32_s" });
-      } else out.push(rewriteChildren(op, (child) => rewrite(child, targetOf(ops, i, target))));
+  const rewritten = new Map<number, number>();
+  const rewrite = (list: number, target: number | undefined): number => {
+    const known = rewritten.get(list);
+    if (known !== undefined) return known;
+    const out: CodeEntry[] = [];
+    const end = code.end(list);
+    for (let row = code.start(list); row < end; row++) {
+      const local = code.isLocalAccess(row) ? code.word(row, 0) : undefined;
+      const inner = (arm: number) => rewrite(arm, targetOf(code, row, end, target));
+      if (target !== undefined && isInteger(target) && isIdlePair(code, row, end, target)) break;
+      const isChoice = row + 1 < end && code.is(row + 1, "local.set") && choices.has(code.word(row + 1, 0));
+      if (isChoice) {
+        out.push(asInteger(code, row, Array.from(code.nestedIn(row)).map(inner)));
+      } else if (local === undefined || !isInteger(local)) {
+        out.push(code.withNested(row, inner));
+      } else if (code.is(row, "local.set")) {
+        out.push(...(conversions.get(local) ?? []), row);
+      } else {
+        out.push(get(local));
+        const last = conversionEnd(code, row + 1, end);
+        if (last === undefined) out.push({ op: "f64.convert_i32_s" });
+        else row = last;
+      }
     }
-    return out;
+    const result = code.add(out);
+    rewritten.set(list, result);
+    return result;
   };
-  const locals = fn.locals.map((local, i) =>
-    isInteger(params + i) ? { ...local, type: { kind: "i32" } as const } : local,
-  );
-  return { fn: { ...fn, locals, body: rewrite(fn.body, undefined) }, choices };
+  const locals = fn.locals.map((local, i) => (isInteger(params + i) ? { ...local, type: I32.type } : local));
+  return { fn: { ...fn, locals, list: rewrite(fn.list, undefined) }, choices };
 }

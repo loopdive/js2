@@ -26,6 +26,7 @@ import {
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { Import, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
 import {
   askedPosition,
@@ -350,9 +351,11 @@ function startBehind(module: Module, readClock: Instr[]): void {
 }
 
 /** `program` that traps where it asks its embedder: what depends on the answer cannot run while compiling. */
-export function trappingOnServices<M extends PhysicalModuleStorage>(program: M): M {
-  const module = { ...program, functions: [...program.functions] };
-  for (const { contract, whileCompiling = [{ op: "unreachable" } as const] } of [...RUNNING_TIME, ...OTHER_SERVICES])
-    replaceBody(module, contractPosition(program, contract), bodyOnly(...whileCompiling));
-  return module;
+export function trappingOnServices(program: PackedStorage): PackedStorage {
+  const functions = [...program.functions];
+  for (const { contract, whileCompiling = [{ op: "unreachable" } as const] } of [...RUNNING_TIME, ...OTHER_SERVICES]) {
+    const at = contractPosition(program, contract);
+    if (at !== undefined) functions[at] = { ...functions[at]!, locals: [], list: program.code.pack(whileCompiling) };
+  }
+  return { ...program, functions };
 }

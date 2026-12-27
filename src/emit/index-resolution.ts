@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { SourcePos } from "../ir/types.js";
-import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import type { WasmEncoder } from "./encoder.js";
 import { RELOC } from "./opcodes.js";
 import type { ModuleLayout } from "./resolve-layout.js";
@@ -31,7 +30,7 @@ export let relocationSink: CodeRelocation[] | null = null;
 // global reference becomes bytes: `call`, `return_call`, `ref.func`,
 // `global.{get,set}`, export descriptors, element-segment function lists,
 // `declaredFuncRefs`, and the start section. When unarmed (direct
-// `encodeInstr` callers), handles pass through raw.
+// `CodeWriter` users), handles pass through raw.
 //
 // IDENTITY PHASE: `resolveLayout` is the identity map (handles == live
 // indices), so this seam is byte-neutral (proven by
@@ -62,7 +61,6 @@ export interface BodyRecordingContext {
   readonly entries: { instrOffset: number; sourcePos: SourcePos | undefined }[];
   /** The position of the instruction whose nested code is being encoded. */
   position?: SourcePos;
-  readonly activeArrays: Set<LoweredInstr[]>;
   /** Body-relative relocations; present only for relocatable emission. */
   readonly relocations: CodeRelocation[] | undefined;
 }
