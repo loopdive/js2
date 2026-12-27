@@ -387,12 +387,6 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
   };
 
   // 3. __box_number(f64) -> externref
-  // (#3673) i31 fast path: an integral value in the signed-31-bit range is
-  // encoded as an UNBOXED `(ref i31)` — no allocation. Every consumer that
-  // discriminates boxed numbers carries a matching i31 arm. Excluded: -0
-  // (i31 cannot carry the sign — `1/x` and Object.is would lose it), NaN and
-  // infinities (fail the trunc round-trip), and values outside [-2^30, 2^30-1]
-  // (fail the shl/shr round-trip).
   registerNative(
     "__box_number",
     f64ToExternref,
