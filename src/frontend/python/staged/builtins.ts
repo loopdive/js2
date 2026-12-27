@@ -139,12 +139,6 @@ const quantified = (stopsAt: boolean): Signature<Call> =>
     return rest();
   });
 
-/** The function `math.what` of a number, or of an object that stands for one. */
-const ofFloat =
-  (what: string, call: (run: Evaluator, value: Scalar, at: Node) => Value): Call =>
-  (run, [value], at) =>
-    call(run, number(`math.${what}()`, run.special(value!, "__float__", [], at) ?? value, at), at);
-
 /** What `make` makes of a value of each of `args`, until one of them has none left. */
 function overAll(
   run: Evaluator,

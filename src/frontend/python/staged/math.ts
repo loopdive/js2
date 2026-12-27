@@ -20,7 +20,8 @@ const calculation = (
   now: (values: readonly number[], at: Node) => Value,
 ): Signature<Call> =>
   takes([1, most], (run, args, at) => {
-    const given = args.map((value) => number(`math.${name}()`, value, at));
+    // An object can stand for a number.
+    const given = args.map((value) => number(`math.${name}()`, run.special(value, "__float__", [], at) ?? value, at));
     if (given.every(isConstant))
       return now(
         given.map((each) => Number((each as { value: unknown }).value)),
