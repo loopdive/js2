@@ -53,4 +53,22 @@ keys; the literals of the example packages all use the table; no sample call slo
 
 ## Result
 
-RESULT
+65 packages of the npm page, each built with main 650081626 and with the change (2026-12-27, Node 25.9.0). 36 packages
+change, together 10,816,424 to 10,819,901 bytes after wasm-opt (+0.03 %). Their 73 sample calls, both builds
+alternating in one process on a machine that also ran tests: 1.026x faster in the geometric mean, none reproducibly
+slower.
+
+| sample call | faster |
+| --- | ---: |
+| postcss-value-parser, two calls | 1.26x, 1.21x |
+| react-is `isElement` | 1.23x |
+| tinycolor2, three calls | 1.12x, 1.10x, 1.20x |
+| ms, third call | 1.11x |
+| object-assign, define-properties | 1.09x, 1.09x |
+| clsx, dlv, bytes, dayjs, extend | 1.05x to 1.08x |
+
+In postcss-value-parser, react-is, tinycolor2 and dayjs every literal with a known key uses the table; only behind the
+32nd key of a literal do the ordinary definitions follow.
+
+A table costs more code than the calls it replaces: a function of nothing but literals of four values doubles in the
+text form. In the packages this is paid back by the calls that go away.
