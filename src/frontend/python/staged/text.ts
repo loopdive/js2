@@ -4,11 +4,13 @@ import { refuse } from "../diagnostics.js";
 import { percentParts } from "../percent.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
+import { calledLater } from "./scalars.js";
 import {
   type Dynamic,
   int,
   isConstant,
   isScalar,
+  type LaterList,
   ListObject,
   type Scalar,
   str,
@@ -70,7 +72,9 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (value.shownAs) return several([new ListObject(value.items)], `${value.shownAs}(`, ")");
       return several(value.items, "(", value.items.length === 1 ? ",)" : ")");
     case "list":
-      return several(value.items, "[", "]");
+      return value.known
+        ? several(value.known, "[", "]")
+        : run.residual.hold("str", run.residual.call("str", [run.residual.of(value.content as LaterList)]));
     case "dict":
       return joined(run, [
         str("{"),
@@ -83,8 +87,8 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
         str("}"),
       ]);
     case "dynamic":
-      if (value.type === "int" || value.type === "float" || value.type === "bool" || value.type === "list[int]")
-        return laterText(run, value);
+      if (value.type === "int" || value.type === "float" || value.type === "bool") return laterText(run, value);
+      if (value.type === "str") return calledLater(run.residual, "str", "repr", [value]);
       break;
     case "instance": {
       const own = run.special(value, "__repr__", [], at);

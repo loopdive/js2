@@ -3,7 +3,7 @@
 // Browser embedder for the playground's programs (#8059, #9261), on WasmGC and on linear memory.
 //
 // A module names each service it needs from its platform (`result.capabilityRequirements`). This embedder has
-// the clocks (clock@1, monotonic-clock@1), timers (wake@1) and a page (page@1), which is one element. A module that needs
+// the clocks (clock@1, monotonic-clock@1), random bits (randomness@1), timers (wake@1) and a page (page@1), which is one element. A module that needs
 // any other import is refused before it is instantiated. console output
 // needs no import: `wrapCompiledExports` hands over what the program printed whenever its code has run.
 
@@ -12,7 +12,7 @@ import { buildCompiledImports, moduleExceptionToHost, wrapCompiledExports } from
 import { printConsoleOutput } from "../../src/runtime/console-output.js";
 import { EMBEDDER_WAKE } from "../../src/shared/contracts/host-time.js";
 
-const PROVIDED_CAPABILITIES: ReadonlySet<string> = new Set(["clock", "monotonic-clock", "page", "wake"]);
+const PROVIDED_CAPABILITIES: ReadonlySet<string> = new Set(["clock", "monotonic-clock", "page", "randomness", "wake"]);
 
 export interface EmbedderCapabilities {
   /** The element that is the program's `document.body`. Without one the program has no `document`. */

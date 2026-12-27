@@ -257,7 +257,8 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Part | Where |
 | --- | --- |
 | Evaluation: `evaluator.ts`, `expressions.ts`, `statements.ts`, `classes.ts`, `builtins.ts`, `methods.ts` | compile time |
-| Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
+| Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it; `completions.ts`: `break`, `continue` and `return` there | stay in the residual program |
+| Lists that change at a place, or a number of times, that only the run knows: `lists.ts`, `comprehensions.ts` | lists of the residual program, of numbers, truth values or texts |
 | `torch`, in Python: `torch/{tensors,modules,functions,initialization}.ts` | compile time, down to addresses |
 | Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
 | The same kernels for the graphics processor: `torch/webgpu/`, in WGSL behind functions in C | the same Wasm module, shaders on the host's WebGPU |
@@ -265,6 +266,13 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 
 `libraries.ts` lists the libraries: their modules in Python, and the kernels in C that `_kernels` gives them. Only the
 C of libraries that the program imports is read. `standard/` has the modules of Python's own library.
+
+**`random`** ([#10018](../../../plan/issues/10018-python-random-in-the-playground.md)) is CPython's own `random.py`. Below it
+is the Mersenne Twister of `random-code.ts`, in typed Python, so a program with a seed prints on both backends what it
+prints with CPython, up to the last digit of `log` and `exp`. Without a seed the state comes from the import
+`env.__random_bits`. Refused: a text, a float or `bytes` as the seed, `getstate`, `SystemRandom`, more than 53 bits at once
+(when the program runs), and a random one of several objects. A dict or a set cannot get a key that only the run knows, which
+`sample` needs for a few values of a long range.
 
 **Devices** ([#9883](../../../plan/issues/9883-torch-webgpu.md)). With the option `accelerator: "webgpu"`,
 `torch.accelerator` finds one, and tensors that the program moves there are calculated there. Reading a result
@@ -293,8 +301,8 @@ playground. Without kernels, `imported/` takes the residual program like any typ
 `compileWithKernels` does. If both ways refuse a program, the message is that of the evaluation, which knows more of the
 language. A Python file that TypeScript imports needs types: its callers are not known to it.
 
-`--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
-that only the run knows.
+`--evaluate` is no way for programs that work on their input: it refuses new keys and a depth of recursion that only the
+run knows.
 
 ## Python's library
 

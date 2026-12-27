@@ -4,14 +4,16 @@
  * the configuration and the calls between modules. It is Python in the types that `code.ts` translates.
  */
 import { parsePython } from "../parser.js";
-import { refuse } from "../diagnostics.js";
+import { PythonCompileError, refuse } from "../diagnostics.js";
+import { RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
-import { builtins, mathModule } from "./builtins.js";
+import { builtins } from "./builtins.js";
 import { Raised } from "./errors.js";
 import { Evaluator, positional } from "./evaluator.js";
 import { libraryWith } from "./libraries.js";
+import { mathModule } from "./math.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
-import { type Accelerator, kernelModule, stagedModule } from "./support.js";
+import { type Accelerator, KERNELS, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
@@ -31,7 +33,26 @@ export interface ResidualProgram {
   readonly callsKernels: boolean;
 }
 
+/** Lists of the residual program lose what the evaluation knows of their items, so a program that needs it does without. */
 export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
+  try {
+    return evaluatedWith(true, main, find, accelerator);
+  } catch (error) {
+    if (!(error instanceof PythonCompileError)) throw error;
+    try {
+      return evaluatedWith(false, main, find, accelerator);
+    } catch {
+      throw error;
+    }
+  }
+}
+
+function evaluatedWith(
+  hasLaterLists: boolean,
+  main: SourceFile,
+  find: FindModule,
+  accelerator: Accelerator | undefined,
+): ResidualProgram {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
   const start = { position: { line: 1, column: 1 } };
@@ -63,7 +84,7 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
   };
 
   const names = builtins(() => run);
-  const run: Evaluator = new Evaluator(names, importModule, ({ name }, part, at) =>
+  const run: Evaluator = new Evaluator(hasLaterLists, names, importModule, ({ name }, part, at) =>
     libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined,
   );
   for (const [name, value] of importModule("builtins", start).cells) if (value.kind === "class") names.set(name, value);
@@ -77,6 +98,10 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
     kernelModule("webgpu_", () => run, kernels),
   );
   modules.set(
+    "_twister",
+    typedModule(RANDOM_MODULE, () => run),
+  );
+  modules.set(
     "_staged",
     stagedModule(() => run, accelerator),
   );
@@ -86,7 +111,7 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
     if (!(error instanceof Raised)) throw error;
     run.raiseLater(error);
   }
-  return { statements: run.residual.program(), kernels, callsKernels: run.residual.kernels.size > 0 };
+  return { statements: run.residual.program(), kernels, callsKernels: run.residual.uses(KERNELS) };
 }
 
 function loopMemory(run: Evaluator, { cells }: ModuleObject): Evaluator["memory"] {

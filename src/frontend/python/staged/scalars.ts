@@ -42,6 +42,8 @@ export const keyOf = (value: Scalar): string =>
     ? value.name
     : `${value.kind} ${typeof value.value === "string" ? JSON.stringify(value.value) : Object.is(value.value, -0) ? "-0" : value.value}`;
 
+const isRepetition = (text: Value, count: Value): boolean => typeName(text) === "str" && typeName(count) === "int";
+
 /** `left operator right` for numbers and texts; undefined for other values. */
 export function calculated(
   residual: Residual,
@@ -51,14 +53,19 @@ export function calculated(
   at: Node,
 ): Scalar | undefined {
   if (isNumberConstant(left) && isNumberConstant(right)) return calculatedNow(operator, left, right, at);
-  const areTexts = typeName(left) === "str" && typeName(right) === "str" && operator === "+";
-  if (areTexts && left.kind === "str" && right.kind === "str") return str(left.value + right.value);
-  if (left.kind === "str" && (right.kind === "int" || right.kind === "bool") && operator === "*")
-    return str(left.value.repeat(Math.max(0, Number(right.value))));
-  if (!areTexts && !(isNumber(left) && isNumber(right))) return undefined;
+  const [one, two] = [left as Scalar, right as Scalar];
+  const isText =
+    (typeName(left) === "str" && typeName(right) === "str" && operator === "+") ||
+    (operator === "*" && (isRepetition(left, right) || isRepetition(right, left)));
+  if (operator === "+" && left.kind === "str" && right.kind === "str") return str(left.value + right.value);
+  if (operator === "*") {
+    const [text, count] = left.kind === "str" ? [left, right] : [right, left];
+    if (text.kind === "str" && (count.kind === "int" || count.kind === "bool"))
+      return str(text.value.repeat(Math.max(0, Number(count.value))));
+  }
+  if (!isText && !(isNumber(left) && isNumber(right))) return undefined;
   if (isBitOperator(operator) && (typeName(left) === "float" || typeName(right) === "float"))
     return refuse(`'${operator}' of a float is not supported`, at);
-  const [one, two] = [left as Scalar, right as Scalar];
   const known = neutral(operator, one, two);
   if (known) return known;
   // Products and sums of integers are the same in both orders.
@@ -66,7 +73,7 @@ export function calculated(
     typeName(one) === "int" && typeName(two) === "int" && "+*".includes(operator) && keyOf(one) > keyOf(two);
   const [first, second] = isSwapped ? [two, one] : [one, two];
   const isInt = operator !== "/" && [one, two].every((value) => typeName(value) !== "float");
-  const type: ScalarType = areTexts ? "str" : isInt ? "int" : "float";
+  const type: ScalarType = isText ? "str" : isInt ? "int" : "float";
   return residual.once(`${keyOf(first)} ${operator} ${keyOf(second)}`, () =>
     residual.hold(
       type,

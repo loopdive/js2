@@ -4,8 +4,9 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { raise } from "./errors.js";
+import { dictOf } from "./dicts.js";
 import { methodOfBuiltin } from "./methods.js";
-import { type ClassObject, NONE, type Super, str, typeName, type Value } from "./values.js";
+import { type ClassObject, type ModuleObject, NONE, type Super, str, tuple, typeName, type Value } from "./values.js";
 
 /** What `self.name` means for `found` in the class of `self`. */
 function bound(run: Evaluator, found: Value, self: Value, type: ClassObject, at: Node): Value {
@@ -19,10 +20,12 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
   switch (object.kind) {
     case "module":
       if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
-      return object.cells.get(name) ?? (object.origin === "library" ? run.partOf(object, name, at) : undefined);
+      return object.cells.get(name) ?? (object.origin === "library" ? ofLibrary(run, object, name, at) : undefined);
     case "class": {
       if (name === "__name__") return str(object.name);
       if (name === "__qualname__") return str(object.qualifiedName);
+      if (name === "__mro__") return tuple(object.order);
+      if (name === "__dict__") return dictOf(object.cells);
       const found = object.find(name);
       return found?.kind === "descriptor" && found.role !== "property" ? bound(run, found, object, object, at) : found;
     }
@@ -45,6 +48,13 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     default:
       return methodOfBuiltin(run, object, name);
   }
+}
+
+/** Another module of the library, or what `__getattr__` in this one gives. */
+function ofLibrary(run: Evaluator, module: ModuleObject, name: string, at: Node): Value | undefined {
+  const part = run.partOf(module, name, at);
+  const fallback = part ? undefined : module.cells.get("__getattr__");
+  return part ?? (fallback && run.call(fallback, { values: [str(name)], keywords: new Map() }, at));
 }
 
 const nameOf = (object: Value): string => (object.kind === "module" ? object.name : typeName(object));

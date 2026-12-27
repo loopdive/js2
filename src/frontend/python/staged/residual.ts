@@ -2,18 +2,20 @@
 /** The program that is left: what could not be done at compile time, in the typed Python that this frontend translates. */
 import type { PythonPosition } from "../diagnostics.js";
 import type { Annotation, Expression, Node, Statement } from "../syntax.js";
-import type { Dynamic, Scalar } from "./values.js";
+import type { Dynamic, LaterList, Scalar, ScalarType } from "./values.js";
 
 type Unplaced<T> = T extends Node ? Omit<T, "position"> : never;
 
 export class Residual {
   /** Where the evaluated program is. */
   position: PythonPosition = { line: 1, column: 1 };
-  /** The kernels that may be called. */
-  readonly kernels = new Set<string>();
+  /** The functions that it imports, by their modules. */
+  private readonly imports = new Map<string, Set<string>>();
+  /** The modules that it imports whole. */
+  private readonly modules = new Set<string>();
   private block: Statement[] = [];
   /** The variables that already hold the value of an expression, in this block and those around it. */
-  private known = new Map<string, Dynamic>();
+  private known = new Map<string, Dynamic | LaterList>();
   private readonly tables = new Map<string, { readonly name: string; readonly value: Expression }>();
   private count = 0;
 
@@ -29,8 +31,8 @@ export class Residual {
     return this.make({ kind: "name", name });
   }
 
-  of(value: Scalar | Dynamic): Expression {
-    if (value.kind === "dynamic") return this.name(value.name);
+  of(value: Scalar | LaterList): Expression {
+    if (value.kind === "dynamic" || value.kind === "later list") return this.name(value.name);
     if (value.kind === "bool") return this.make({ kind: "bool", value: value.value });
     if (value.kind === "str") return this.make({ kind: "str", value: value.value });
     const { kind, value: number } = value;
@@ -39,12 +41,39 @@ export class Residual {
     return isNegative ? this.make({ kind: "negate", operand: size }) : size;
   }
 
+  /** A call of a function that stands in another module. */
+  callIn(module: string, name: string, args: readonly Expression[]): Expression {
+    const names = this.imports.get(module) ?? new Set();
+    this.imports.set(module, names.add(name));
+    return this.call(name, args);
+  }
+
+  /** A call of `module.name`, for a module of Python that the typed frontend has itself. */
+  callOf(module: string, name: string, args: readonly Expression[]): Expression {
+    this.modules.add(module);
+    const callee = this.make({ kind: "attribute", object: this.name(module), name });
+    return this.make({ kind: "call", callee, args, keywords: [] });
+  }
+
+  /** Whether it calls the module `name`. */
+  uses(name: string): boolean {
+    return this.imports.has(name);
+  }
+
   call(name: string, args: readonly Expression[]): Expression {
     return this.make({ kind: "call", callee: this.name(name), args, keywords: [] });
   }
 
-  fresh<T extends Dynamic["type"]>(type: T): Dynamic & { readonly type: T } {
-    return { kind: "dynamic", type, name: `t${++this.count}` };
+  fresh(type: ScalarType): Dynamic {
+    return { kind: "dynamic", type, name: this.freshName() };
+  }
+
+  freshList(element: ScalarType): LaterList {
+    return { kind: "later list", element, name: this.freshName() };
+  }
+
+  private freshName(): string {
+    return `t${++this.count}`;
   }
 
   /** The number of the newest variable. */
@@ -56,28 +85,37 @@ export class Residual {
     return Number(name.slice(1)) > than;
   }
 
-  assign({ name }: Dynamic, value: Expression): void {
-    this.emit({ kind: "assign", target: this.name(name), annotation: undefined, value });
+  assign(variable: Dynamic | LaterList, value: Expression): void {
+    const { position } = this;
+    // An empty list does not say what it is a list of.
+    const annotation: Annotation | undefined =
+      variable.kind === "later list"
+        ? { kind: "list", element: { kind: "name", name: variable.element, position }, position }
+        : undefined;
+    this.emit({ kind: "assign", target: this.of(variable), annotation, value });
   }
 
   /** A new variable with the value of `expression`. */
-  hold<T extends Dynamic["type"]>(type: T, expression: Expression): Dynamic & { readonly type: T } {
+  hold(type: ScalarType, expression: Expression): Dynamic {
     const variable = this.fresh(type);
-    const { position } = this;
-    const element = /^list\[(\w+)\]$/.exec(type)?.[1];
-    // An empty list does not say what it is a list of.
-    const annotation: Annotation | undefined = element
-      ? { kind: "list", element: { kind: "name", name: element, position }, position }
-      : undefined;
-    this.emit({ kind: "assign", target: this.of(variable), annotation, value: expression });
+    this.assign(variable, expression);
+    return variable;
+  }
+
+  /** The same for a list that nothing else holds. */
+  holdList(element: ScalarType, expression: Expression): LaterList {
+    const variable = this.freshList(element);
+    this.assign(variable, expression);
     return variable;
   }
 
   /** The variable for `key`, which names an expression whose value never changes. */
-  once(key: string, make: () => Dynamic): Dynamic {
-    let found = this.known.get(key);
-    if (!found) this.known.set(key, (found = make()));
-    return found;
+  once<T extends Dynamic | LaterList>(key: string, make: () => T): T {
+    const found = this.known.get(key) as T | undefined;
+    if (found) return found;
+    const made = make();
+    this.known.set(key, made);
+    return made;
   }
 
   /** A constant list that is made once, when the program starts. */
@@ -113,9 +151,16 @@ export class Residual {
     const main = "_main_program";
     const { block, position } = this;
     const returns = { kind: "none", position } as const;
-    const kernels = [...this.kernels].map((name) => ({ name, local: name, position }));
     return [
-      ...(this.kernels.size > 0 ? [{ kind: "from", module: "_kernels", names: kernels, position } as const] : []),
+      ...[...this.modules].map((module): Statement => ({ kind: "import", module, position })),
+      ...[...this.imports].map(
+        ([module, names]): Statement => ({
+          kind: "from",
+          module,
+          names: [...names].map((name) => ({ name, local: name, position })),
+          position,
+        }),
+      ),
       ...[...this.tables.values()].map(
         ({ name, value }): Statement => ({
           kind: "assign",

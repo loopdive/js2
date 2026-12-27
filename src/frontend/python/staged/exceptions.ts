@@ -3,11 +3,12 @@
 import { refuse } from "../diagnostics.js";
 import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
 import { isInstanceOf } from "./attributes.js";
+import { type Completion, resumed } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
 import type { Scope } from "./scope.js";
-import { type Completion, runStatements } from "./statements.js";
+import { runStatements } from "./statements.js";
 import { textOf } from "./text.js";
 import { type ClassObject, type Instance, str } from "./values.js";
 
@@ -39,12 +40,13 @@ export function runTry(run: Evaluator, scope: Scope, at: StatementOf<"try">): Co
     if (own) return own;
     throw error;
   }
-  return runStatements(run, scope, at.last) ?? end;
+  // Unless that leaves the block in a way of its own.
+  return resumed(run, runStatements(run, scope, at.last), "end", () => end, at);
 }
 
 function handling(run: Evaluator, scope: Scope, at: StatementOf<"try">): Completion {
   const { end, raised } = contained(run, () => runStatements(run, scope, at.body), LATER, at);
-  if (!raised) return end ?? runStatements(run, scope, at.otherwise);
+  if (!raised) return resumed(run, end, "end", () => runStatements(run, scope, at.otherwise), at);
   const value = exceptionOf(run, raised);
   const handler = at.handlers.find(({ type }) => !type || isInstanceOf(value, evaluate(run, scope, type)));
   if (!handler) throw raised;

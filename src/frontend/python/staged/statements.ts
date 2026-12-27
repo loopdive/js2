@@ -11,6 +11,7 @@ import type {
 } from "../syntax.js";
 import { branched } from "./branches.js";
 import { classOf } from "./classes.js";
+import { type Completion, joinCompletions, resumed } from "./completions.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, functionOf, truthOf } from "./expressions.js";
 import { contained, runRaise, runTry } from "./exceptions.js";
@@ -19,10 +20,7 @@ import { operated, SPECIAL } from "./operators.js";
 import type { Scope } from "./scope.js";
 import { assign, reference, remove } from "./targets.js";
 import { textOf } from "./text.js";
-import { type ListObject, NONE, str, tuple, type Value } from "./values.js";
-
-/** How control leaves a block before its end. */
-export type Completion = { readonly kind: "return"; readonly value: Value } | "break" | "continue" | undefined;
+import { type ListObject, NONE, str, type Value } from "./values.js";
 
 type Run<K extends Statement["kind"], Result> = (run: Evaluator, scope: Scope, statement: StatementOf<K>) => Result;
 
@@ -35,10 +33,7 @@ const CONTROL = {
       () => runStatements(run, scope, at.then),
       () => runStatements(run, scope, at.otherwise),
       at,
-      (_, left, right) =>
-        left || right
-          ? refuse("'return', 'break' and 'continue' under a condition known only at run time are not supported", at)
-          : undefined,
+      (joiner, left, right) => joinCompletions(joiner, left, right, at),
     ),
   while: runWhile,
   for: runFor,
@@ -114,7 +109,7 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
 };
 
 export function runStatements(run: Evaluator, scope: Scope, statements: readonly Statement[]): Completion {
-  for (const statement of statements) {
+  for (const [index, statement] of statements.entries()) {
     run.residual.position = run.lineOf(scope, statement);
     if (statement.kind in CONTROL) {
       const end = (CONTROL[statement.kind as keyof typeof CONTROL] as Run<Statement["kind"], Completion>)(
@@ -122,7 +117,7 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
         scope,
         statement,
       );
-      if (end) return end;
+      if (end) return resumed(run, end, "end", () => runStatements(run, scope, statements.slice(index + 1)), statement);
     } else (EFFECT[statement.kind as keyof typeof EFFECT] as Run<Statement["kind"], void>)(run, scope, statement);
   }
   return undefined;
@@ -156,7 +151,7 @@ function changedInPlace(
 ): Value | undefined {
   if (old.kind !== "list") return run.special(old, `__i${SPECIAL[operator]}__`, [value], at);
   if (operator === "+") run.callMethod(old, "extend", [value], at);
-  else run.heap.set(old.cells, "items", tuple((operated(run, operator, old, value, at) as ListObject).items));
+  else run.heap.set(old.cells, "items", (operated(run, operator, old, value, at) as ListObject).content);
   return old;
 }
 

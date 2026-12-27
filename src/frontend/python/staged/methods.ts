@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The methods of Python's own types. */
 import { refuse } from "../diagnostics.js";
+import { RANDOM_MODULE } from "../library.js";
 import type { Node } from "../syntax.js";
+import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { enter, entriesOf, keyName, keysOf, missingKey } from "./dicts.js";
-import { overAll } from "./loops.js";
-import { comparison, isKnownTrue } from "./operators.js";
-import { calculated } from "./scalars.js";
+import { hasKey, itemOf } from "./items.js";
+import { gathered } from "./iteration.js";
+import { INDEX, itemsOf, LIST_METHODS } from "./lists.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { joined, percentFormatted } from "./text.js";
 import {
@@ -16,7 +18,7 @@ import {
   bool,
   type DictObject,
   int,
-  type Dynamic,
+  type LaterList,
   ListObject,
   NONE,
   type Scalar,
@@ -27,7 +29,13 @@ import {
   type Value,
 } from "./values.js";
 
-type MethodOf<T> = (run: Evaluator, self: T, args: readonly Value[], at: Node) => Value;
+type MethodOf<T> = (
+  run: Evaluator,
+  self: T,
+  args: readonly Value[],
+  at: Node,
+  keywords: Arguments["keywords"],
+) => Value;
 
 const text = (value: Value | undefined, at: Node): string =>
   value?.kind === "str" ? value.value : refuse("only a text known at compile time is supported here", at);
@@ -53,15 +61,15 @@ const TEXT: Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "
     const by = text(separator, at) || raise("ValueError", "empty separator", at);
     return new ListObject(value.split(by).map(str));
   }),
-  join: takes(1, (run, separator, [items], at) => {
-    if (items?.kind === "dynamic") return joinedLater(run, separator, items, at);
-    const texts = run
-      .iterate(items!, at)
-      .map((item, index) =>
-        typeName(item) === "str"
-          ? (item as Scalar)
-          : raise("TypeError", `sequence item ${index}: expected str instance, ${typeName(item)} found`, at),
-      );
+  join: takes(1, (run, separator, [values], at) => {
+    // Python joins a set in its order.
+    const all = values!.kind === "set" ? tuple(run.iterate(values!, at)) : gathered(run, values!, at);
+    if (all.kind === "list" && !all.known) return joinedLater(run, separator, all.content as LaterList, at);
+    const texts = itemsOf(all, at).map((item, index) =>
+      typeName(item) === "str"
+        ? (item as Scalar)
+        : raise("TypeError", `sequence item ${index}: expected str instance, ${typeName(item)} found`, at),
+    );
     return joined(
       run,
       texts.flatMap((item, index) => (index ? [separator, item] : [item])),
@@ -69,33 +77,12 @@ const TEXT: Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "
   }),
 };
 
-/** The texts of a list of the residual program, one behind the other. */
-function joinedLater(run: Evaluator, separator: Scalar, items: Dynamic, at: Node): Value {
-  if (separator.kind !== "str" || separator.value) refuse("join with a separator is not supported for this list", at);
-  const all = new Cells([["all", str("")]]);
-  overAll(run, items, at, (item) =>
-    run.heap.set(all, "all", calculated(run.residual, "+", all.get("all")!, item, at)!),
-  );
-  return all.get("all")!;
+/** The residual program joins the texts of its list. */
+function joinedLater({ residual }: Evaluator, separator: Scalar, { element, name }: LaterList, at: Node): Value {
+  if (element !== "str") raise("TypeError", `sequence item 0: expected str instance, ${element} found`, at);
+  const callee = residual.make({ kind: "attribute", object: residual.of(separator), name: "join" });
+  return residual.hold("str", residual.make({ kind: "call", callee, args: [residual.name(name)], keywords: [] }));
 }
-
-const LIST: Readonly<Record<string, Signature<MethodOf<ListObject>>>> = {
-  append: takes(1, (run, self, [value]) => {
-    run.heap.set(self.cells, "items", tuple([...self.items, value!]));
-    return NONE;
-  }),
-  extend: takes(1, (run, self, [values], at) => {
-    run.heap.set(self.cells, "items", tuple([...self.items, ...run.iterate(values!, at)]));
-    return NONE;
-  }),
-};
-
-const SEQUENCE: Readonly<Record<string, Signature<MethodOf<ListObject | Tuple>>>> = {
-  index: takes(1, (run, self, [value], at) => {
-    const index = self.items.findIndex((item) => isKnownTrue(run, comparison(run, "==", item, value!, at), at));
-    return index < 0 ? raise("ValueError", `${self.kind}.index(x): x not in ${self.kind}`, at) : int(index);
-  }),
-};
 
 const view = (name: string, read: (self: DictObject) => readonly Value[]): Signature<MethodOf<DictObject>> =>
   takes(0, (_, self) => ({ kind: "view", name, of: self, read: () => read(self) }));
@@ -104,7 +91,11 @@ const DICT: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
   items: view("dict_items", (self) => entriesOf(self).map(tuple)),
   keys: view("dict_keys", keysOf),
   values: view("dict_values", ({ cells }) => [...cells.values()]),
-  get: takes([1, 2], (_, { cells }, [key, otherwise = NONE], at) => cells.get(keyName(key!, at)) ?? otherwise),
+  get: takes([1, 2], (run, self, [key, otherwise = NONE], at) => {
+    if (key!.kind !== "dynamic") return self.cells.get(keyName(key!, at)) ?? otherwise;
+    const [isThere, value] = [hasKey(run, self, key!, at), () => itemOf(run, self, key!, at)];
+    return chosen(run, isThere, value, () => otherwise, at);
+  }),
   pop: takes([1, 2], (run, { cells }, [key, otherwise], at) => {
     const name = keyName(key!, at);
     const found = cells.get(name) ?? otherwise ?? missingKey(run, key!, at);
@@ -120,21 +111,29 @@ const SET: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
   }),
 };
 
+const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
+  bit_length: takes(0, ({ residual }, self) =>
+    self.kind === "dynamic"
+      ? residual.hold("int", residual.callIn(RANDOM_MODULE, "bit_length", [residual.of(self)]))
+      : int(Number(self.value) && BigInt(Math.abs(Number(self.value))).toString(2).length),
+  ),
+};
+
 const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Signature<MethodOf<never>>>>>>> = {
   str: TEXT,
-  list: { ...SEQUENCE, ...LIST },
-  tuple: SEQUENCE,
+  list: { ...LIST_METHODS, index: INDEX },
+  tuple: { index: INDEX },
   dict: DICT,
   set: SET,
 };
 
 export function methodOfBuiltin(run: Evaluator, self: Value, name: string): Value | undefined {
-  const methods = METHODS[self.kind];
+  const methods = typeName(self) === "int" ? INT : METHODS[self.kind];
   if (!methods || !Object.hasOwn(methods, name)) return undefined;
   const signature = methods[name] as Signature<MethodOf<Value>>;
   const call = (args: Arguments, at: Node): Value => {
     checkArguments(name, signature, args, at);
-    return signature.call(run, self, args.values, at);
+    return signature.call(run, self, args.values, at, args.keywords);
   };
   return { kind: "builtin", name, call };
 }

@@ -4,13 +4,15 @@ import { PythonCompileError, type PythonPosition, refuse } from "../diagnostics.
 import { RAISED } from "../exceptions.js";
 import type { Node } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
-import { branched } from "./branches.js";
+import { branched, Joiner } from "./branches.js";
+import { returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { isException } from "./exceptions.js";
 import { bindArguments } from "./functions.js";
 import { Heap } from "./heap.js";
 import { keysOf } from "./dicts.js";
 import { iteratorOf, valuesOf } from "./iteration.js";
+import { itemsOf } from "./lists.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
 import { Scope } from "./scope.js";
@@ -22,7 +24,6 @@ import {
   type FunctionObject,
   Instance,
   type ModuleObject,
-  NONE,
   type Scalar,
   str,
   tuple,
@@ -51,6 +52,8 @@ export class Evaluator {
   private depth = 0;
 
   constructor(
+    /** Whether a list whose length only the run knows can become one of the residual program. */
+    readonly hasLaterLists: boolean,
     readonly builtins: ReadonlyMap<string, Value>,
     /** The module `name`, which runs when it is first asked for. */
     readonly importModule: (name: string, at: Node) => ModuleObject,
@@ -121,7 +124,7 @@ export class Evaluator {
           callee.body,
         );
       });
-      return typeof end === "object" ? end.value : NONE;
+      return returned(new Joiner(this), end, at);
     } finally {
       this.depth--;
       this.residual.position = position;
@@ -133,7 +136,7 @@ export class Evaluator {
     switch (value.kind) {
       case "tuple":
       case "list":
-        return value.items;
+        return itemsOf(value, at);
       case "str":
         return [...value.value].map(str);
       case "dict":

@@ -8,10 +8,12 @@ import { exact, type NumberConstant, summed, toInteger } from "./arithmetic.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, entriesOf } from "./dicts.js";
-import { counting, iteratorOf, membersOf, valuesOf } from "./iteration.js";
-import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
+import { counting, gathered, iteratorOf, membersOf, valuesOf } from "./iteration.js";
+import { comparison, lengthOf, operated, truth } from "./operators.js";
+import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence, sorted } from "./lists.js";
 import { calledLater } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
+import { keyBy } from "./sorting.js";
 import { fixed, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
@@ -27,6 +29,7 @@ import {
   ListObject,
   NONE,
   type Scalar,
+  type ScalarType,
   str,
   tuple,
   type Tuple,
@@ -35,12 +38,12 @@ import {
 } from "./values.js";
 
 /** `call` with the evaluator that runs the program. */
-type Call = (run: Evaluator, args: readonly Value[], at: Node, keywords: Arguments["keywords"]) => Value;
+export type Call = (run: Evaluator, args: readonly Value[], at: Node, keywords: Arguments["keywords"]) => Value;
 
 const name = (value: Value | undefined, at: Node): string =>
   value?.kind === "str" ? value.value : refuse("only a name known at compile time is supported here", at);
 
-const number = (what: string, value: Value | undefined, at: Node): Scalar =>
+export const number = (what: string, value: Value | undefined, at: Node): Scalar =>
   value && isNumber(value)
     ? value
     : refuse(`${what} of a ${value ? typeName(value) : "missing value"} is not supported`, at);
@@ -61,7 +64,9 @@ const extreme = (name: string, operator: "<" | ">"): Signature<Call> =>
   takes(
     [1, Infinity],
     (run, args, at, keywords) => {
-      const values = args.length === 1 ? membersOf(run, args[0]!, at) : args;
+      const all = args.length === 1 ? gathered(run, args[0]!, at) : tuple(args);
+      if (!knownItems(all) && !keywords.size) return reducedLater(run, name, all, at);
+      const values = itemsOf(all, at);
       if (!values.length)
         return keywords.get("default") ?? raise("ValueError", `${name}() iterable argument is empty`, at);
       const keyOf = keyBy(run, keywords, at);
@@ -84,24 +89,12 @@ const extreme = (name: string, operator: "<" | ">"): Signature<Call> =>
     "default",
   );
 
-/** What `key=` makes of a value that is compared. */
-function keyBy(run: Evaluator, keywords: Arguments["keywords"], at: Node): (value: Value) => Value {
-  const key = keywords.get("key") ?? NONE;
-  if (key.kind === "none") return (value) => value;
-  return (value) => run.call(key, positional(value), at);
-}
-
-const sorted: Call = (run, [values], at, keywords) => {
-  const keyOf = keyBy(run, keywords, at);
-  const isReversed = isKnownTrue(run, keywords.get("reverse") ?? bool(false), at);
-  const isBefore = (left: Value, right: Value) =>
-    isKnownTrue(run, comparison(run, isReversed ? ">" : "<", left, right, at), at);
-  const entries = membersOf(run, values!, at).map((value) => ({ value, key: keyOf(value) }));
-  entries.sort(({ key: left }, { key: right }) => (isBefore(left, right) ? -1 : isBefore(right, left) ? 1 : 0));
-  return new ListObject(entries.map(({ value }) => value));
-};
-
-const rounded: Call = (_, [value, digits], at) => {
+const rounded: Call = (run, [value, digits], at) => {
+  if (value?.kind === "dynamic" && isNumber(value)) {
+    const places = digits && digits.kind !== "none" ? [number("round()", digits, at)] : [];
+    const type = places.length ? (typeName(value) as ScalarType) : "int";
+    return calledLater(run.residual, type, "round", [value, ...places]);
+  }
   const given = known(value, at);
   if (given.kind === "str") return raise("TypeError", "type str doesn't define __round__ method", at);
   const places = digits && digits.kind !== "none" ? known(digits, at) : undefined;
@@ -114,6 +107,10 @@ const rounded: Call = (_, [value, digits], at) => {
   const text = fixed(exact, places ? (places.value as number) : 0);
   return places ? float(Number(text)) : int(Number(text) + 0);
 };
+
+/** Whether the evaluation cannot add its items: `sum` carries what each addition of floats loses. */
+const hasLaterFloat = (values: Sequence): boolean =>
+  commonType(knownItems(values)!) === "float" && knownItems(values)!.some(({ kind }) => kind === "dynamic");
 
 const descriptor = (role: Descriptor["role"]): Signature<Call> =>
   takes(1, (_, [callee]) => ({ kind: "descriptor", role, callee: callee! }));
@@ -142,7 +139,7 @@ function overAll(
   make: (values: readonly Value[], at: Node) => Value,
 ): Value {
   const iterators = args.map((values) => iteratorOf(run, values, at));
-  return counting(run, name, (_, node) => {
+  const next = (_: number, node: Node): Value | undefined => {
     if (!iterators.length) return undefined;
     const values: Value[] = [];
     for (const iterator of iterators) {
@@ -151,6 +148,30 @@ function overAll(
       values.push(value);
     }
     return make(values, node);
+  };
+  const all = iterators.flatMap(({ places }) => places ?? []);
+  if (all.length < iterators.length) return counting(run, name, next);
+  return counting(run, name, next, {
+    isKnown: all.every(({ isKnown }) => isKnown),
+    isOver: (place, node) => {
+      const isOver = (from: number): Scalar =>
+        from === all.length
+          ? bool(false)
+          : (chosen(
+              run,
+              all[from]!.isOver(place, node),
+              () => bool(true),
+              () => isOver(from + 1),
+              node,
+            ) as Scalar);
+      return isOver(0);
+    },
+    item: (place, node) =>
+      make(
+        all.map(({ item }) => item(place, node)),
+        node,
+      ),
+    take: (node) => all.forEach(({ take }) => take(node)),
   });
 }
 
@@ -246,8 +267,11 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   max: extreme("max", ">"),
   sum: takes(
     [1, 2],
-    (run, [values, start], at, keywords) => {
-      const all = [start ?? keywords.get("start") ?? int(0), ...membersOf(run, values!, at)];
+    (run, [given, start], at, keywords) => {
+      const values = gathered(run, given!, at);
+      if (!start && !keywords.size && (!knownItems(values) || hasLaterFloat(values)))
+        return reducedLater(run, "sum", values, at);
+      const all = [start ?? keywords.get("start") ?? int(0), ...itemsOf(values, at)];
       if (all[0]!.kind === "str") raise("TypeError", "sum() can't sum strings [use ''.join(seq) instead]", at);
       if (all.every((value) => isNumber(value) && isConstant(value))) return summed(all as NumberConstant[], at);
       if (all.some((value) => typeName(value) === "float"))
@@ -258,16 +282,24 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   ),
   any: quantified(true),
   all: quantified(false),
-  list: takes([0, 1], (run, [values], at) => new ListObject(values ? run.iterate(values, at) : [])),
+  list: takes([0, 1], (run, [values], at) => {
+    if (values?.kind === "list") return run.callMethod(values, "copy", [], at);
+    if (values?.kind === "iterator" && values.all) return values.all(at);
+    return new ListObject(values ? run.iterate(values, at) : []);
+  }),
   tuple: takes([0, 1], (run, [values], at) => tuple(values ? run.iterate(values, at) : [])),
   iter: takes(1, (run, [values], at) => iteratorOf(run, values!, at)),
-  sorted: takes(1, sorted, "key", "reverse"),
+  sorted: takes(
+    1,
+    (run, [values], at, keywords) => sorted(run, gathered(run, values!, at), keywords, at),
+    "key",
+    "reverse",
+  ),
   reversed: takes(1, (run, [values], at) => {
-    if (values?.kind !== "list" && values?.kind !== "tuple" && values?.kind !== "range")
+    if (!isSequence(values!) && values!.kind !== "range")
       return refuse(`reversed() of a ${typeName(values!)} is not supported`, at);
-    const itemsNow = values.kind === "range" ? run.iterate(values, at) : undefined;
-    const { length } = itemsNow ?? (values as Tuple | ListObject).items;
-    return counting(run, "reversed", (index) => (itemsNow ?? (values as Tuple | ListObject).items)[length - 1 - index]);
+    const { length } = run.iterate(values, at);
+    return counting(run, "reversed", (index, node) => run.iterate(values, node)[length - 1 - index]);
   }),
   enumerate: takes(
     [1, 2],
@@ -275,10 +307,18 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       const start = second ?? keywords.get("start") ?? int(0);
       if (start.kind !== "int") return refuse("enumerate() from this number is not supported", at);
       const iterator = iteratorOf(run, values!, at);
-      return counting(run, "enumerate", (index, node) => {
-        const value = iterator.next(node);
-        return value ? tuple([int(start.value + index), value]) : undefined;
-      });
+      const { places } = iterator;
+      const numbered = (index: Scalar, value: Value, node: Node): Value =>
+        tuple([operated(run, "+", index, start, node), value]);
+      return counting(
+        run,
+        "enumerate",
+        (index, node) => {
+          const value = iterator.next(node);
+          return value && numbered(int(index), value, node);
+        },
+        places && { ...places, item: (place, node) => numbered(place, places.item(place, node), node) },
+      );
     },
     "start",
   ),
@@ -331,9 +371,15 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
         : ["function", "method", "builtin", "class"].includes(value!.kind),
     ),
   ),
-  type: takes(1, (_, [value], at) =>
-    value?.kind === "instance" ? value.type : refuse(`type() of a ${typeName(value!)} is not supported`, at),
+  type: takes(1, (run, [value], at) =>
+    value!.kind === "instance"
+      ? value!.type
+      : (run.builtins.get(typeName(value!)) ?? refuse(`type() of a ${typeName(value!)} is not supported`, at)),
   ),
+  // Nothing here is of these types, which a program can ask for.
+  NoneType: takes(0, () => NONE),
+  bytes: takes(0, (_, __, at) => refuse("bytes() is not supported", at)),
+  bytearray: takes(0, (_, __, at) => refuse("bytearray() is not supported", at)),
   property: descriptor("property"),
   classmethod: descriptor("classmethod"),
   staticmethod: descriptor("staticmethod"),
@@ -352,46 +398,7 @@ function attributeOrNone(run: Evaluator, object: Value, attribute: string, at: N
   }
 }
 
-const root =
-  (what: string, compute: (value: number) => number, holds: (value: number) => boolean): Call =>
-  (run, [value], at) => {
-    const given = number(`math.${what}()`, value, at);
-    if (!isConstant(given))
-      return what === "sqrt"
-        ? run.residual.hold(
-            "float",
-            run.residual.make({
-              kind: "call",
-              callee: run.residual.make({ kind: "attribute", object: run.residual.name("math"), name: "sqrt" }),
-              args: [run.residual.of(given)],
-              keywords: [],
-            }),
-          )
-        : refuse(`math.${what}() of a value known only at run time is not supported`, at);
-    const known = Number(given.value);
-    return holds(known) ? float(compute(known)) : raise("ValueError", "math domain error", at);
-  };
-
-const MATH: Readonly<Record<string, Signature<Call>>> = {
-  sqrt: takes(
-    1,
-    root("sqrt", Math.sqrt, (value) => !(value < 0)),
-  ),
-  floor: takes(1, (_, [value], at) => {
-    const given = number("math.floor()", value, at);
-    return isConstant(given)
-      ? toInteger(Number(given.value), Math.floor, at)
-      : refuse("math.floor() of a value known only at run time is not supported", at);
-  }),
-  ceil: takes(1, (_, [value], at) => {
-    const given = number("math.ceil()", value, at);
-    return isConstant(given)
-      ? toInteger(Number(given.value), Math.ceil, at)
-      : refuse("math.ceil() of a value known only at run time is not supported", at);
-  }),
-};
-
-const bind = (run: () => Evaluator, calls: Readonly<Record<string, Signature<Call>>>): [string, Value][] =>
+export const bind = (run: () => Evaluator, calls: Readonly<Record<string, Signature<Call>>>): [string, Value][] =>
   Object.entries(calls).map(([name, signature]) => {
     const call: Builtin["call"] = (args, at) => {
       checkArguments(name, signature, args, at);
@@ -401,6 +408,3 @@ const bind = (run: () => Evaluator, calls: Readonly<Record<string, Signature<Cal
   });
 
 export const builtins = (run: () => Evaluator): Map<string, Value> => new Map(bind(run, BUILTINS));
-
-export const mathModule = (run: () => Evaluator): Map<string, Value> =>
-  new Map([...bind(run, MATH), ["pi", float(Math.PI)], ["e", float(Math.E)], ["inf", float(Infinity)]]);

@@ -3,10 +3,8 @@
 import type { StagedLibrary } from "../libraries.js";
 import { DATACLASSES } from "./dataclasses.js";
 import { EXCEPTIONS } from "./exceptions.js";
+import { RANDOM } from "./random.js";
 
 export const STANDARD: StagedLibrary = {
-  modules: new Map([
-    ["builtins", EXCEPTIONS],
-    ["dataclasses", DATACLASSES],
-  ]),
+  modules: new Map([["builtins", EXCEPTIONS], ["dataclasses", DATACLASSES], ...RANDOM]),
 };
