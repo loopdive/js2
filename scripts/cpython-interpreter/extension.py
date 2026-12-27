@@ -1,4 +1,4 @@
-"""Builds a package with parts in C or C++ for the interpreter, from its source, with the package's own build.
+"""Builds a package with parts in C, C++ or Rust for the interpreter, from its source, with the package's own build.
 
 Usage: python3.14 extension.py <work folder of build.sh> <package, such as regex==2026.12.28, or a folder>
          <folder for packages> [<options of `pip wheel` for the build>]
@@ -20,6 +20,7 @@ import zipfile
 from sysconfig.__main__ import _parse_makefile
 
 HERE = pathlib.Path(__file__).resolve().parent
+RUST_TARGET = "wasm32-wasip1"
 SYSCONFIG = "_sysconfigdata__wasi_wasm32-wasi"
 
 
@@ -69,6 +70,33 @@ def compiler(work, name):
     return [str(HERE / "compiler.sh"), str(work), name]
 
 
+def rust_environment(work, settings):
+    """For cargo, whoever calls it: maturin and setuptools-rust go by its variables."""
+    (settings / "pyo3.txt").write_text("""implementation=CPython
+version=3.14
+shared=true
+pointer_width=32
+ext_suffix=.cpython-314-wasm32-wasi.so
+suppress_build_script_link_lines=true
+""")
+    linker = settings / "rust-linker.sh"
+    linker.write_text(f'#!/bin/sh\nexec {" ".join(compiler(work, "clang++"))} "$@"\n')
+    linker.chmod(0o755)
+    return {
+        "PYO3_CONFIG_FILE": str(settings / "pyo3.txt"),
+        "RUSTUP_TOOLCHAIN": "stable",
+        "CARGO_BUILD_TARGET": RUST_TARGET,
+        "CARGO_TARGET_WASM32_WASIP1_LINKER": str(linker),
+        # Rust's own library for this target cannot be a part of a shared library, so it is compiled with the package.
+        "RUSTC_BOOTSTRAP": "1",
+        "CARGO_UNSTABLE_BUILD_STD": "std,panic_abort",
+        "RUSTFLAGS": "-C relocation-model=pic -C panic=abort --cfg tokio_unstable "
+        "-Z unstable-options -C linker-flavor=wasm-lld-cc -C link-self-contained=no",
+        # C++ inside of Rust: the linker above adds the library.
+        "CXXSTDLIB": "",
+    }
+
+
 def main(work, package, packages, *options):
     work = pathlib.Path(work).resolve()
     settings = work / "extensions"
@@ -99,10 +127,14 @@ def main(work, package, packages, *options):
             "_PYTHON_SYSCONFIGDATA_PATH": str(settings),
             "_PYTHON_SYSCONFIGDATA_NAME": SYSCONFIG,
             "_PYTHON_HOST_PLATFORM": "wasi-wasm32",
+            **rust_environment(work, settings),
         }
         if build.get("build-backend") == "mesonpy":
             environment.update(CC="", CXX="")
             options = (f"-Csetup-args=--cross-file={settings}/meson.ini", *options)
+        for lock in source.rglob("Cargo.lock"):
+            # Older versions of `libc` lack a type that the interface to Python needs.
+            subprocess.run(["cargo", "update", "--quiet", "libc"], cwd=lock.parent, env=environment, check=True)
         wheel = [*pip, "wheel", "--no-build-isolation", "--no-deps", "--no-cache-dir", "--wheel-dir", folders[2]]
         subprocess.run([*wheel, *options, source], env=environment, check=True)
         with zipfile.ZipFile(next(folders[2].iterdir())) as archive:

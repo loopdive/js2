@@ -5,6 +5,8 @@
 // answers as a system that does not allow it.
 #include "files.h"
 
+#include <errno.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -370,3 +372,67 @@ REFUSED(__wasi_sock_recv, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, const __wasi_iovec
 REFUSED(__wasi_sock_send, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, const __wasi_ciovec_t *i, size_t n, __wasi_siflags_t g,
         __wasi_size_t *s)
 REFUSED(__wasi_sock_shutdown, __WASI_ERRNO_NOTSUP, __wasi_fd_t f, __wasi_sdflags_t h)
+
+// The same for libraries that call WASI without the C library, as Rust's do. Their names have a length and no zero at the end.
+
+#define NAMED(name) __asm__("wasi_snapshot_preview1." #name)
+#define DIRECT(name) extern __typeof__(__wasi_##name) direct_##name NAMED(name) __attribute__((alias("__wasi_" #name)));
+DIRECT(args_get) DIRECT(args_sizes_get) DIRECT(clock_res_get) DIRECT(clock_time_get) DIRECT(environ_get)
+DIRECT(environ_sizes_get) DIRECT(fd_advise) DIRECT(fd_allocate) DIRECT(fd_close) DIRECT(fd_datasync)
+DIRECT(fd_fdstat_get) DIRECT(fd_fdstat_set_flags) DIRECT(fd_fdstat_set_rights) DIRECT(fd_filestat_get)
+DIRECT(fd_filestat_set_size) DIRECT(fd_filestat_set_times) DIRECT(fd_pread) DIRECT(fd_prestat_dir_name)
+DIRECT(fd_prestat_get) DIRECT(fd_pwrite) DIRECT(fd_read) DIRECT(fd_readdir) DIRECT(fd_renumber) DIRECT(fd_seek)
+DIRECT(fd_sync) DIRECT(fd_tell) DIRECT(fd_write) DIRECT(poll_oneoff) DIRECT(proc_exit) DIRECT(random_get)
+DIRECT(sched_yield) DIRECT(sock_accept) DIRECT(sock_recv) DIRECT(sock_send) DIRECT(sock_shutdown)
+
+/** `path` with a zero at its end. What is too long is no file. */
+static const char *ended(char buffer[4096], const char *path, size_t length) {
+  if (length >= 4096) length = 0;
+  memcpy(buffer, path, length);
+  buffer[length] = 0;
+  return buffer;
+}
+#define ENDED(path) ended((char[4096]){0}, path, path##_length)
+
+__wasi_errno_t direct_path_open(__wasi_fd_t fd, __wasi_lookupflags_t lookup, const char *path, size_t path_length,
+                                __wasi_oflags_t how, __wasi_rights_t rights, __wasi_rights_t inherited,
+                                __wasi_fdflags_t flags, __wasi_fd_t *result) NAMED(path_open);
+__wasi_errno_t direct_path_open(__wasi_fd_t fd, __wasi_lookupflags_t lookup, const char *path, size_t path_length,
+                                __wasi_oflags_t how, __wasi_rights_t rights, __wasi_rights_t inherited,
+                                __wasi_fdflags_t flags, __wasi_fd_t *result) {
+  return __wasi_path_open(fd, lookup, ENDED(path), how, rights, inherited, flags, result);
+}
+__wasi_errno_t direct_path_filestat_get(__wasi_fd_t fd, __wasi_lookupflags_t flags, const char *path,
+                                        size_t path_length, __wasi_filestat_t *stat) NAMED(path_filestat_get);
+__wasi_errno_t direct_path_filestat_get(__wasi_fd_t fd, __wasi_lookupflags_t flags, const char *path,
+                                        size_t path_length, __wasi_filestat_t *stat) {
+  return __wasi_path_filestat_get(fd, flags, ENDED(path), stat);
+}
+__wasi_errno_t direct_path_readlink(__wasi_fd_t fd, const char *path, size_t path_length, uint8_t *buffer,
+                                    __wasi_size_t size, __wasi_size_t *used) NAMED(path_readlink);
+__wasi_errno_t direct_path_readlink(__wasi_fd_t fd, const char *path, size_t path_length, uint8_t *buffer,
+                                    __wasi_size_t size, __wasi_size_t *used) {
+  return __wasi_path_readlink(fd, ENDED(path), buffer, size, used);
+}
+
+#define DIRECT_REFUSED(name, ...) \
+  __wasi_errno_t direct_##name(__VA_ARGS__) NAMED(name); \
+  __wasi_errno_t direct_##name(__VA_ARGS__) { return __WASI_ERRNO_ROFS; }
+DIRECT_REFUSED(path_create_directory, __wasi_fd_t f, const char *p, size_t n)
+DIRECT_REFUSED(path_filestat_set_times, __wasi_fd_t f, __wasi_lookupflags_t l, const char *p, size_t n,
+               __wasi_timestamp_t a, __wasi_timestamp_t m, __wasi_fstflags_t g)
+DIRECT_REFUSED(path_link, __wasi_fd_t f, __wasi_lookupflags_t l, const char *p, size_t n, __wasi_fd_t g, const char *q,
+               size_t m)
+DIRECT_REFUSED(path_remove_directory, __wasi_fd_t f, const char *p, size_t n)
+DIRECT_REFUSED(path_rename, __wasi_fd_t f, const char *p, size_t n, __wasi_fd_t g, const char *q, size_t m)
+DIRECT_REFUSED(path_symlink, const char *p, size_t n, __wasi_fd_t f, const char *q, size_t m)
+DIRECT_REFUSED(path_unlink_file, __wasi_fd_t f, const char *p, size_t n)
+
+/** No longer in the C library's headers. */
+__wasi_errno_t direct_proc_raise(int signal) NAMED(proc_raise);
+__wasi_errno_t direct_proc_raise(int signal) { return __WASI_ERRNO_NOTSUP; }
+
+/** The C library's says EAGAIN, as if there were threads at another time. Libraries work without them where there are none. */
+int pthread_create(pthread_t *thread, const pthread_attr_t *settings, void *(*start)(void *), void *argument) {
+  return ENOSYS;
+}

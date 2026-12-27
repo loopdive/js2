@@ -3,6 +3,7 @@
 // CPython with its interpreter as the body of a compiled program (README.md). The compiler starts it, loads what the
 // program imports and stores the memory. `__module_init` goes on from there.
 #include <Python.h>
+#include <stdbool.h>
 
 #include "files.h"
 
@@ -11,7 +12,7 @@ PyMODINIT_FUNC PyInit__bz2(void);
 PyMODINIT_FUNC PyInit__ctypes(void);
 
 /** What libbz2 calls at a fault of its own. */
-void bz_internal_error(int code) { __builtin_trap(); }
+void bz_internal_error(int code) { abort(); }
 
 static PyObject *main_name; // the name of the program's file
 
@@ -138,6 +139,16 @@ __attribute__((export_name("__module_init"))) void run_program(void) {
   char end[16];
   js2_append(&js2_outputs[0], text, size);
   js2_append(&js2_outputs[0], end, 1 + sprintf(end + 1, "%u", length) + (end[0] = 0));
+  __builtin_trap();
+}
+
+/** A library ends the program, or Python does it after its own report. The C library's would lose what is not yet written. */
+_Noreturn void abort(void) {
+  static bool reported;
+  if (!reported) {
+    reported = true;
+    Py_FatalError("a part of a package ended the program");
+  }
   __builtin_trap();
 }
 

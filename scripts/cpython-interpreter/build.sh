@@ -71,7 +71,8 @@ libraries=$sdk/share/wasi-sysroot/lib/wasm32-wasip1
 c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 {
   nm --defined-only "$build/libpython3.14.a" | awk '$2 ~ /[TDBRS]/ && $3 ~ /^_?Py/ {print $3}'
-  nm --defined-only "${c[@]}" | awk '$2 ~ /[TWDBR]/ && $3 !~ /^_/ {print $3}'
+  nm --defined-only "${c[@]}" | awk '$2 ~ /[TWDBR]/ && ($3 !~ /^_/ || $3 ~ /^(_CLOCK|__wasilibc)_/) {print $3}'
+  nm --defined-only "$compiled/files.o" | awk '$3 ~ /^wasi_snapshot/ {print $3}'
   # Names with an underscore are the C library's own, but its headers bring some into the library of C++.
   comm -12 <(nm --defined-only "${c[@]}" | awk '$2 ~ /[TW]/ && $3 ~ /^_/ {print $3}' | sort -u) \
     <(nm --undefined-only "$libraries"/{libc++,libc++abi}.a | awk '{print $2}' | sort -u)

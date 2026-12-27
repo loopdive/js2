@@ -13,18 +13,19 @@ Node, and takes a few minutes with 4 cores (seconds the second time). What for:
 | `calls.s` | calls a function of a package with as many arguments as it takes |
 | `library.mjs` | packs `Lib/` |
 | `library/` | modules that CPython has in C, for what a program here has no use for: `ssl` and `mmap` can be imported |
-| `extension.py` | builds a package with parts in C or C++ |
+| `extension.py` | builds a package with parts in C, C++ or Rust |
 | `compiler.sh`, `exceptions.c` | clang as the build of a package calls it, and what C++ needs of its runtime |
 
 After a change of compiler flags delete `interpreter/` in the work folder, or old object files stay in.
 
-## Packages with parts in C or C++
+## Packages with parts in C, C++ or Rust
 
 Once `build.sh` has run, this builds a package from its source at PyPI for the interpreter, with the package's own build
-(setuptools, Meson), and unpacks it into the folder, from which js2 takes it (`scripts/run-python.mts --packages <folder>`):
+(setuptools, Meson, maturin), and unpacks it into the folder, from which js2 takes it (`scripts/run-python.mts --packages <folder>`):
 
 ```
 python3.14 extension.py <work folder> regex==2026.12.28 <folder>
+python3.14 extension.py <work folder> tokenizers==0.23.3 <folder>
 python3.14 extension.py <work folder> numpy==2.5.5 <folder> -Csetup-args=-Ddisable-optimization=true
 ```
 
@@ -32,4 +33,8 @@ NumPy takes about 3 minutes; the option leaves out its code for the vector instr
 [shared library](https://github.com/WebAssembly/tool-conventions/blob/main/DynamicLinking.md) under CPython's name for it,
 such as `_regex.cpython-314-wasm32-wasi.so`. Python's functions and the C library come from the interpreter, which exports
 them for this; a library in C++ has what it uses of the C++ library in itself. An exception that is thrown in C++ ends the
-program with a message, also where the package would catch it: wasi-sdk 29 has no runtime for them. Not yet: Rust.
+program with a message, also where the package would catch it: wasi-sdk 29 has no runtime for them.
+
+Rust needs `rustup toolchain install stable --component rust-src`: Rust's own library is compiled with each package, because
+the one that comes with Rust cannot be a part of a shared library. A panic ends the program with its message. There are no
+threads; pools such as rayon's work on the one that there is.

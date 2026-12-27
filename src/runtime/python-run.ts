@@ -20,6 +20,9 @@ export interface PythonRun {
 /** What a call from the host printed, and the error that ended it. */
 export type PythonOutcome = Omit<PythonRun, "exports" | "errorOutput">;
 
+/** What Python and libraries in Rust write before they end the program. */
+const FATAL = /^(Fatal Python error: .*|thread .* panicked at .*\n.*)/m;
+
 let randomBits: (() => number) | undefined;
 
 const SERVICES = {
@@ -42,7 +45,7 @@ export async function runPython(module: Uint8Array, device?: GPUDevice): Promise
     await (host ? waitingCall(start) : start)();
   } catch (thrown) {
     const written = errorOutput(exports);
-    const [fatal] = written.errorOutput?.match(/^Fatal Python error: .*/m) ?? [];
+    const [fatal] = written.errorOutput?.match(FATAL) ?? [];
     if (fatal) return { exports, output: printedText(exports), error: fatal, ...written };
     return { exports, ...raisedOutcome(thrown, printedText(exports)), ...written };
   }

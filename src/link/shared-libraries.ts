@@ -103,9 +103,12 @@ export class SharedLibraries {
    */
   private withOwnFunctions(object: ParsedObject): ParsedObject {
     const own = new Set(object.exports.map(({ name }) => name).filter((name) => !(name in this.host.exports)));
-    const imports = object.imports.map((entry) =>
-      entry.kind === FUNCTION && own.has(entry.name) ? { ...entry, module: object.name } : entry,
-    );
+    const imports = object.imports.map((entry) => {
+      if (entry.kind !== FUNCTION) return entry;
+      // Rust's libraries call the system by its own names, which the interpreter has with the module in front.
+      if (entry.module !== HOST) return { ...entry, module: HOST, name: `${entry.module}.${entry.name}` };
+      return own.has(entry.name) ? { ...entry, module: object.name } : entry;
+    });
     return { ...object, imports };
   }
 

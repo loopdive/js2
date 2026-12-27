@@ -1,0 +1,8 @@
+# `scripts/cpython-interpreter/extension.py <work folder> <a copy of this folder> <folder>` makes the library beside it.
+[build-system]
+requires = ["maturin"]
+build-backend = "maturin"
+
+[project]
+name = "words"
+version = "1.0"
