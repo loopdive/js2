@@ -149,6 +149,46 @@
         background: rgba(255, 255, 255, 0.14);
         color: #ffffff;
       }
+      .source-view {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+      }
+      .source-view > div:last-child {
+        min-height: 0;
+      }
+      .program-files {
+        display: flex;
+        flex-shrink: 0;
+        gap: 4px;
+        padding: 6px 10px;
+        overflow-x: auto;
+        border-bottom: 1px solid var(--separator-color);
+      }
+      .program-files:empty {
+        display: none;
+      }
+      .program-files button {
+        padding: 3px 10px;
+        border: none;
+        border-radius: 6px;
+        background: none;
+        color: var(--muted-text);
+        font: inherit;
+        font-size: 12px;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .program-files button:hover {
+        color: #cfcfcf;
+      }
+      .program-files button[aria-pressed="true"] {
+        background: rgba(255, 255, 255, 0.1);
+        color: #ffffff;
+      }
+      .program-files button.has-error {
+        color: #f48771;
+      }
       .panel-tab-controls > .toolbar-logo {
         display: inline-flex;
         align-items: center;

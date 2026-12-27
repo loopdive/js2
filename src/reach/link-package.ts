@@ -8,7 +8,7 @@ import { type WrapperNames, wrapperNames } from "../cjs-wrapper-names.js";
 import { resolvesToSourceBinding } from "../ir/analysis/ast-scope.js";
 import { importSpecifier } from "../resolve/module-specifiers.js";
 import { ts } from "../ts-api.js";
-import { transpileModule } from "../type-checker.js";
+import { createProgram, transpileModule } from "../type-checker.js";
 import type { PackageFile, PackageFiles } from "./package-files.js";
 
 /** What another package or a module of Node gives. */
@@ -183,7 +183,7 @@ function programOf(
     const resolvedFileName = targetOf(name, from);
     return { resolvedModule: resolvedFileName ? { resolvedFileName, extension: ts.Extension.Js } : undefined };
   };
-  return ts.createProgram([...sources.keys()], options, {
+  return createProgram([...sources.keys()], options, {
     getSourceFile: (name) => sources.get(name),
     fileExists: (name) => sources.has(name),
     readFile: (name) => sources.get(name)?.text,
