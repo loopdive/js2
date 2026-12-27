@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { CompileOptions } from "../index.js";
 import type { PackageReach } from "./package-reach.js";
-import { reachGrowth } from "./reach-growth.js";
+import { linesOf, reachGrowth } from "./reach-growth.js";
 
 /** The file is meant to be read and to be kept with the source. */
 interface AcceptedReach {
@@ -31,18 +31,15 @@ export function reachRequest(argument: string, next: () => string | undefined): 
   return file && !file.startsWith("-") ? { action, file } : `${option} requires a file, such as js2-reach.json`;
 }
 
-const linesOf = ({ name, version, reaches, unknown }: PackageReach): string[] => [
-  `${name} ${version}${reaches.length + unknown.length === 0 ? ": nothing outside itself" : ""}`,
-  ...reaches.map((reach) => `  ${reach}`),
-  ...unknown.map(({ what, at, places }) => {
-    const where = at === undefined ? "" : ` (${at}${places > 1 ? ` and ${places - 1} more` : ""})`;
-    return `  unknown: ${what}${where}`;
-  }),
-];
+function entryOf(entry: PackageReach): string[] {
+  const lines = linesOf(entry);
+  const title = `${entry.name} ${entry.version}${lines.length === 0 ? ": nothing outside itself" : ""}`;
+  return [title, ...lines.map((line) => `  ${line}`)];
+}
 
 /** The list as text. */
 export const formatReach = (packages: readonly PackageReach[]): string =>
-  packages.length === 0 ? "The build contains no npm package." : packages.flatMap(linesOf).join("\n");
+  packages.length === 0 ? "The build contains no npm package." : packages.flatMap(entryOf).join("\n");
 
 const isPackageReach = (value: Partial<PackageReach> | null): boolean =>
   typeof value?.name === "string" &&

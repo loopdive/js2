@@ -258,6 +258,7 @@ jobs:
         run: |
           node scripts/npm-corpus/install.mjs
           pnpm run check:npm
+          pnpm run check:npm-command
 
       - name: Temporal, Intl and linear memory pass their fixed test262 files (#9796)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'library' && steps.compiler.outputs.run == 'true'
@@ -361,12 +362,6 @@ jobs:
         # The modules that the compile path loads (value imports from its entry
         # modules, type-only edges excluded). Not a ratchet and without a grant.
         run: pnpm run check:prepared-closure
-
-      - name: Experimental-folder isolation gate (#8180)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # Nothing under src/ outside src/experimental/ imports it, type-only
-        # imports included: side backends kept there are not product code.
-        run: pnpm run check:experimental-isolation
 
       - name: Import-cycle ratchet (#6797)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'

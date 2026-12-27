@@ -14,13 +14,14 @@ import {
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { memorySignature, numericSignature } from "../../wasm/physical/numeric-signatures.js";
-import type { AllocatingCode, MemoryAtEnd } from "./allocating-code.js";
+import type { AllocatingCode } from "./allocating-code.js";
 import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when, writeGlobal } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
 import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import { type FieldOfLocal, keyOfField, type LoopFields } from "./loop-fields.js";
 import { PAGE_SIZE } from "./memory-image.js";
+import type { MemoryAtEnd } from "./memory-at-end.js";
 import type { PassVariables } from "./memory-regions.js";
 import {
   type CoreKind,
@@ -134,7 +135,7 @@ class FunctionLowering implements FunctionLocals {
     if (memoryAtEnd === "gives back") return heap.leavingNothing(block, this.fresh("i32"));
     const code = [block, ...this.#temporaries.flat()];
     if (memoryAtEnd === undefined) return code;
-    return regions.collectingAtEnd(code, this.fresh("i32"), signature.results);
+    return regions.collectingAtEnd(code, this.fresh("i32"), signature.results, memoryAtEnd);
   }
 
   lower(): { locals: ValType[]; body: Instr[] } {

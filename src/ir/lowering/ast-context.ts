@@ -9,7 +9,6 @@ import type { ts } from "../../ts-api.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrSourceMapDerivedSource } from "../../shared/contracts/ir-unit-inventory.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import type { CheckedBounds } from "../analysis/loop-counter.js";
 import type { EmptyArrayElementInference } from "../arrays/array-element-inference.js";
 import type {
   IrCountedStringAppendLoweringPlan,
@@ -27,7 +26,6 @@ import type { IrPromiseDelayLoweringPlans } from "../async/promise-delay-lowerin
 import type { IrFunctionBuilder } from "../builder.js";
 import type { ClassInitializer } from "../classes/class-initializer-units.js";
 import type { IrClassInstanceInitializer } from "../classes/class-instance-initializers.js";
-import type { CounterPlan } from "../control-flow/checked-counter-loop.js";
 import type { ResourceScope } from "../dynamic/dynamic-disposal.js";
 import type { ScopeBinding } from "../from-ast.js";
 import type { ArgumentsFrame } from "../functions/arguments-object.js";
@@ -343,9 +341,6 @@ export interface LowerCtx
    * observes the promotion. Absent for nested-function / closure contexts.
    */
   readonly i32Slots?: ReadonlySet<ts.VariableDeclaration>;
-  /** (#3760) `i32Slots` and `i32PureNames` under the bounds a loop's copy has checked, and those bounds. */
-  readonly planCounters?: (checked: CheckedBounds) => CounterPlan;
-  readonly checkedBounds?: CheckedBounds;
   /**
    * #3502 conservative ownership proof for string builders. Each symbol is a
    * fresh empty-string `let` whose loop-local uses are discarded `+=` writes
