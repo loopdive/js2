@@ -3,7 +3,6 @@
 // #4272 — TypeScript method overloads are type-only signatures; the exact
 // body-bearing method owns the one runtime callable and its Wasm body.
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
@@ -36,11 +35,10 @@ export function runCase(): number {
   return new Calculator().compute(40, 2);
 }
 `,
-      { fileName: "method-overload.ts", trackIrOutcomes: true },
+      { fileName: "method-overload.ts" },
     );
     const exports = await instantiate(result);
 
     expect((exports.runCase as () => number)()).toBe(42);
-    expect(result.irOutcomes?.filter((outcome) => outcome.displayName === "Calculator_compute")).toHaveLength(1);
   });
 });

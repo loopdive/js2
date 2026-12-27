@@ -15,6 +15,7 @@ import type { IrProgramCallableBindingRecord } from "../program/callable-binding
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { createModuleExports, symbolAt, type ModuleExports } from "../modules/module-export-resolution.js";
 import { resolveNamespaceMemberFunctionTarget } from "../modules/imported-functions.js";
+import { ownFunctionDeclarations, ownValueDeclaration } from "../../shared/binding-writes.js";
 export type { IrProgramCallableBindingKind, IrProgramCallableBindingRecord } from "../program/callable-bindings.js";
 
 /** One direct fixed-target call admitted by the whole-program graph. */
@@ -441,14 +442,14 @@ function makeCallableForSymbol(
   return (symbol) => {
     const targetSymbol = deAlias(symbol);
     if (!targetSymbol) return undefined;
-    const declarations = (targetSymbol.declarations ?? []).filter(ts.isFunctionDeclaration);
+    const declarations = ownFunctionDeclarations(targetSymbol);
     if (declarations.length !== 1) return undefined;
     const declaration = declarations[0]!;
     const callable = callableByDeclaration.get(declaration);
     if (!callable || !declaration.body || declaration.getSourceFile() !== sourceFileBySourceId.get(callable.sourceId)) {
       return undefined;
     }
-    if (targetSymbol.valueDeclaration && targetSymbol.valueDeclaration !== declaration) return undefined;
+    if (ownValueDeclaration(targetSymbol) !== declaration) return undefined;
     if (mutableFunctionSymbols.has(targetSymbol)) return undefined;
     return callable;
   };

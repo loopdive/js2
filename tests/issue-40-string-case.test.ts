@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 // (#40) Standalone String.prototype.to{Upper,Lower}Case full Unicode case mapping.
 // Before this slice the native helpers were ASCII-only: à→À, α→Α, я→Я, ß→SS,
@@ -21,7 +22,7 @@ async function caseConvert(body: string, target: "standalone" | "wasi" = "standa
   // No String_* host import may leak into the standalone/wasi module.
   const labels = r.imports.map((i) => `${i.module}::${i.name}`);
   expect(labels.some((l) => /toUpperCase|toLowerCase|String_/.test(l))).toBe(false);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   const ex = instance.exports as { run: () => void; len: () => number; ch: (i: number) => number };
   ex.run();
   let out = "";

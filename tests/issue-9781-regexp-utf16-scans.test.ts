@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { compile } from "../src/index.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 
 const source = String.raw`
@@ -40,10 +40,12 @@ describe("#9781 RegExp UTF-16 scans", () => {
   }
   it("emits eight-lane comparisons for searches and delimiter runs", { timeout: 120_000 }, async () => {
     for (const expr of ["/雪/", "/^[^雪]*雪/"]) {
-      const { wat, errors } = await compileAfterRpc(
-        "export function check(s:string):boolean{return " + expr + ".test(s)}",
-        { ir: true, target: "linear", sourceMap: false, optimize: false, emitWat: true },
-      );
+      const { wat, errors } = await compile("export function check(s:string):boolean{return " + expr + ".test(s)}", {
+        target: "linear",
+        sourceMap: false,
+        optimize: false,
+        emitWat: true,
+      });
       expect(errors.filter((e) => e.severity === "error")).toEqual([]);
       expect(wat).toContain("i16x8.bitmask");
     }

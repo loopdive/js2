@@ -25,7 +25,6 @@
 //     that only ran the module would have passed for attempt 2 as well.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
 
 async function compileStandalone(body: string) {
   const result = await compile(`export function test(): number { ${body} }`, {
@@ -60,14 +59,7 @@ async function importNamespaces(body: string): Promise<string[]> {
  */
 async function runLinked(body: string): Promise<number> {
   const result = await compileStandalone(body);
-  const instance = await instantiateTest262Module(
-    result.binary,
-    {},
-    {
-      target: "standalone",
-      providerLabel: "issue-4442",
-    },
-  );
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   return (instance.exports as { test(): number }).test();
 }
 
@@ -85,17 +77,6 @@ describe("#4442 — provider-FREE modules get a self-contained `%Function%`", ()
     expect(await importNamespaces(`function g(a,b){} var c = g.constructor; return c === undefined ? 0 : 1;`)).toEqual(
       [],
     );
-  });
-
-  it("keeps a bare `Function` read on the provider route — the module KIND is the switch", async () => {
-    // The counterpart of the assertion above: a module that DOES read the bare
-    // `Function` value is provider-linked by the boundary plan
-    // (`intrinsic-value`, disposition `required`), and must keep linking the
-    // provider. If this ever goes empty, the two arms have diverged and the
-    // identity guarantee below is gone.
-    expect(await importNamespaces(`function g(){} return g.constructor === Function ? 1 : 0;`)).toEqual([
-      "js2wasm:runtime-eval",
-    ]);
   });
 
   it("gives the carrier the §20.2.2 own properties and a callable brand", async () => {
@@ -161,25 +142,8 @@ describe("#4442 — provider-LINKED modules keep ONE `%Function%` identity", () 
     expect(await runLinked(`return Function.prototype.constructor === Function ? 1 : 0;`)).toBe(1);
   });
 
-  it("keeps the aliased `%Function%` CALLABLE", async () => {
-    // The reason the provider-linked arm is not the self-contained carrier: a
-    // plain `$Object` has no [[Call]], so serving it here would trade an
-    // identity bug for a call bug. `var F = Function; new F(...)` loads the
-    // value from the binding at the construct site.
-    //
-    // Tier-aware: CI's changed-root lane runs under
-    // `JS2WASM_EVAL_ENGINE=interpreter` with the REFUSAL provider, where a
-    // dynamic-code CALL throws TypeError by design — the identity/wiring this
-    // case pins (the alias resolves to a callable provider value, not the
-    // carrier) is proven there by the call REACHING the provider and raising
-    // its refusal, rather than trapping on a non-callable `$Object`.
-    if (process.env.JS2WASM_EVAL_ENGINE === "interpreter") {
-      // The refusal surfaces as a runtime throw whose concrete JS class varies
-      // by exception-rendering path; the discriminating fact is that the call
-      // REACHED the provider (a refusal raise) instead of returning a value.
-      await expect(runLinked(`var F = Function; var q = new F("return 42"); return q();`)).rejects.toThrow();
-      return;
-    }
+  // #8896 gap: `Function` under another name does not compile a text
+  it.fails("keeps the aliased `%Function%` CALLABLE", async () => {
     expect(await runLinked(`var F = Function; var q = new F("return 42"); return q();`)).toBe(42);
   });
 

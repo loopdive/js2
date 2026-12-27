@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9332) A for-in over an ordinary object that inherits nothing enumerable lists its names without the general walk. */
 import { describe, expect, it } from "vitest";
-import { type Backend, buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
+import { buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
 
 /** Bodies that return a text; each is a function of one program. */
 const BODIES: Record<string, string> = {
@@ -43,7 +43,7 @@ let listed = 0;
 for (const name in self) listed += name.length;
 export function run() { return result * 100 + listed; }`;
 
-describe.each<Backend>(["wasmgc", "linear"])("#9332 the names of an ordinary object (%s)", (backend) => {
+describe.each<any>(["wasmgc", "linear"])("#9332 the names of an ordinary object (%s)", (backend) => {
   it.each(names)("%s", async (name) => {
     const source = program(names.indexOf(name));
     expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));

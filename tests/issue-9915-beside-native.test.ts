@@ -28,7 +28,7 @@ const PROGRAMS = {
     console.log(total);`,
 };
 
-const OPTIONS: CompileOptions = { ir: true, emitWat: false, skipSemanticDiagnostics: true, fileName: "program.js" };
+const OPTIONS: CompileOptions = { emitWat: false, skipSemanticDiagnostics: true, fileName: "program.js" };
 const bytes = async (source: string, options: CompileOptions) => {
   const result = await compile(source, { ...OPTIONS, ...options });
   expect(result.errors).toEqual([]);
@@ -68,10 +68,9 @@ describe("#9915 besideNative", { timeout: 240_000 }, () => {
     expect(result.errors.map(({ message }) => message).join()).toContain("'jsStringBuiltins' with linear memory");
   });
 
-  it("refuses another target than wasi, and the direct path", async () => {
-    const standalone = await compile("1;", { ir: true, besideNative: true });
+  it("refuses another target than wasi", async () => {
+    const standalone = await compile("1;", { besideNative: true });
     expect(standalone.errors.map(({ message }) => message).join()).toContain("'besideNative' with target");
-    await expect(compile("1;", { ir: false, besideNative: true })).rejects.toThrow("needs the IR path");
   });
 });
 
@@ -85,16 +84,7 @@ describe("#9915 --beside-native", { timeout: 240_000 }, () => {
     const folder = mkdtempSync(join(tmpdir(), "beside-native-"));
     try {
       writeFileSync(join(folder, "app.js"), "console.log('a'.toUpperCase());\n");
-      const command = [
-        "--import",
-        "tsx",
-        resolve("src/cli.ts"),
-        join(folder, "app.js"),
-        "--ir",
-        "-o",
-        folder,
-        ...options,
-      ];
+      const command = ["--import", "tsx", resolve("src/cli.ts"), join(folder, "app.js"), "-o", folder, ...options];
       const { status, stderr } = await run(process.execPath, command);
       const { stdout } = await run(join(folder, "app"), []);
       return { status, stderr, stdout };

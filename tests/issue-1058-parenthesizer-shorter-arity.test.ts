@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { compileMulti, wrapExports } from "../src/index.js";
 
 describe("#1058 TypeScript parenthesizer callable property", () => {
@@ -108,7 +107,6 @@ describe("#1058 TypeScript parenthesizer callable property", () => {
         target: "standalone",
         platform: "node",
         skipSemanticDiagnostics: true,
-        experimentalIR: true,
         resolve: { consumerDrivenBarrels: true },
       },
     );

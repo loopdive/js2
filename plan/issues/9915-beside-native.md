@@ -49,7 +49,7 @@ the one a compile for linear memory gives, but a loop over typed arrays gave ano
 
 - Each of the three modules has the bytes of a compile of its own, also with such a loop and such objects.
 - The full test262 run compiles no more programs twice than before.
-- Quality: no step is described a second time; the direct path refuses both options in one place.
+- Quality: no step is described a second time.
 
 ## Result (2026-12-27, 4-core cloud container, not optimized, compiler from source)
 

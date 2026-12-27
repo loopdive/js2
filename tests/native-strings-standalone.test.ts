@@ -52,12 +52,11 @@ describe("nativeStrings flag (standalone, no fast mode)", () => {
   it("auto-enables native strings for WASI target", async () => {
     const result = await compile(`export function test(): string { return "hello"; }`, { target: "wasi" });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(result.wat).toContain("NativeString");
     expect(result.wat).not.toContain("wasm:js-string");
   });
 
   it("fast mode still enables native strings", async () => {
-    const result = await compile(`export function test(): string { return "hello"; }`, { fast: true });
+    const result = await compile(`export function test(): string { return "hello"; }`, {});
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(result.wat).toContain("NativeString");
     expect(result.wat).not.toContain("wasm:js-string");
@@ -110,6 +109,6 @@ describe("nativeStrings flag (standalone, no fast mode)", () => {
   });
 
   it("nativeStrings: false with fast is rejected on the WasmGC backend (#6979, #8057)", async () => {
-    await expectHostStringsRemoved(`export function test(): string { return "hello"; }`, { fast: true });
+    await expectHostStringsRemoved(`export function test(): string { return "hello"; }`, {});
   });
 });

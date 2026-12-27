@@ -20,7 +20,7 @@
 // only the spread one was `null`.
 import { describe, expect, it } from "vitest";
 import { compile, compileMulti } from "../src/index.js";
-import { buildImports, wrapExports } from "../src/runtime.js";
+import { buildImports, wrapExports, wrapCompiledExports } from "../src/runtime.js";
 
 async function runModule(src: string): Promise<unknown> {
   const result = await compileMulti({ "./main.js": src }, "./main.js", {
@@ -30,10 +30,13 @@ async function runModule(src: string): Promise<unknown> {
   });
   expect(result.success, result.errors?.map((e) => e.message).join("; ")).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  (instance.exports as Record<string, Function>).__module_init?.();
-  const wrapped = wrapExports(instance.exports as Record<string, Function>) as Record<string, () => unknown>;
+  (wrapCompiledExports(result, instance) as Record<string, Function>).__module_init?.();
+  const wrapped = wrapExports(wrapCompiledExports(result, instance) as Record<string, Function>) as Record<
+    string,
+    () => unknown
+  >;
   return wrapped.t!();
 }
 
@@ -45,8 +48,7 @@ async function runSingle(src: string, opts: Record<string, unknown> = {}): Promi
     __setExports?: (e: unknown) => void;
   };
   const { instance } = await WebAssembly.instantiate(result.binary, importObject as WebAssembly.Imports);
-  importObject.__setExports?.(instance.exports);
-  return (instance.exports as { test(): unknown }).test();
+  return (wrapCompiledExports(result, instance) as { test(): unknown }).test();
 }
 
 describe("#4782 — spread-sourced arguments elements keep their values", () => {

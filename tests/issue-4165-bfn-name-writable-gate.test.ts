@@ -14,6 +14,7 @@
  * ordinary own property (metadata is gone, the bag is the right home), and
  * ordinary expandos on user functions are untouched by the gate.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -25,8 +26,8 @@ export function test(): number { return __r; }
 `;
   const r = await compile(src, { fileName: "test.ts", skipSemanticDiagnostics: true, target: "standalone" });
   expect(r.success, r.errors?.[0]?.message).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary!, {});
-  const ex = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(r.binary!, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
   if (typeof ex.__module_init === "function") ex.__module_init();
   return ex.test();
 }

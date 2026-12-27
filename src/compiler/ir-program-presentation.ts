@@ -81,7 +81,7 @@ import {
 } from "../backend/wasmgc/program/builtin-singleton-reads.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
 import { copyTruthinessProfile, registerTruthinessProfile } from "../backend/wasmgc/program/truthiness-profile.js";
-import { bundleArtifactHash } from "../bundle-manifest.js";
+import { artifactHash } from "./artifact-hash.js";
 import {
   copyCallTargetProfile,
   guardedCallFacts,
@@ -90,7 +90,6 @@ import {
 import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
 import { type ReportedProgram, reportedProgram } from "./program-performance-report.js";
 import { loweringTrace } from "../ir/lowering/lowering-trace.js";
-import { buildLinearOptions } from "./linear-options.js";
 import {
   boundaryEntryTarget,
   moduleGuardHolds,
@@ -150,7 +149,6 @@ export function preparedBackendOptions(
     ...(options.truthinessProfiling && native ? { mapTruthinessSites: true as const } : {}),
     ...(options.callTargetProfiling && native ? { mapCallTargetSites: true as const } : {}),
     ...preparedNumberFormatOptions(target),
-    ...(backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
   };
 }
 
@@ -224,7 +222,6 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "capabilityRequirements"
   | "capabilityProviderDiagnostics"
   | "explanation"
-  | "cHeader"
   | "wit"
   | "hasMain"
   | "hasTopLevelStatements"
@@ -429,7 +426,6 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   const context: PipelineOutputContext = {
     ...output,
     options,
-    codegenOptions: Object.freeze({ link: output.codegenOptions.link }),
   };
   if (
     output.entryAst.sourceFile !== input.entrySource ||
@@ -472,18 +468,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       "option-association",
       "resolved backend/module/storage/startup options disagree with presentation options",
     );
-  if (options.abi === "c" || options.optimize)
-    gap(
-      "options",
-      "unproved-output-option",
-      "C ABI and optimization require a separate complete presentation contract",
-    );
-  const expectedLinks = [...new Set(options.link ?? [])];
-  if (
-    expectedLinks.length !== (context.codegenOptions.link?.length ?? 0) ||
-    expectedLinks.some((link, index) => link !== context.codegenOptions.link?.[index])
-  )
-    gap("codegenOptions.link", "option-association", "resolved link collection must agree with captured options");
+  if (options.optimize)
+    gap("options", "unproved-output-option", "optimization requires a separate complete presentation contract");
   const declarations: DeclarationCapture[] = [];
   const globals: GlobalCapture[] = [];
   for (const source of input.sourceFiles) {
@@ -503,7 +489,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       const kind = ts.isBindingElement(declaration)
         ? undefined
         : primitiveKind(input.checker.getTypeAtLocation(declaration));
-      const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
+      const slot = kind === "number" ? "number" : kind !== "boolean" && values ? "value" : undefined;
       const modified = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
       if (modified && exportLeavesProgram(declaration, input) && !slot)
         gap(
@@ -1021,10 +1007,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const { callTargetProfiling: callTargets, truthinessProfiling: truthiness } = capture.context.options;
   const hashesByFile = new Map(
     capture.backend.mapCallTargetSites || capture.backend.mapTruthinessSites
-      ? [...capture.context.sourcesContent].map(([file, text]) => [
-          file,
-          bundleArtifactHash(new TextEncoder().encode(text)),
-        ])
+      ? [...capture.context.sourcesContent].map(([file, text]) => [file, artifactHash(new TextEncoder().encode(text))])
       : [],
   );
   const input =

@@ -69,7 +69,6 @@ export function preparedPresentationRequest(
       entryAst,
       diagnosticAnchor: input.diagnosticAnchor,
       sourcesContent: input.sourcesContent,
-      codegenOptions: Object.freeze({ link: input.codegenOptions.link }),
     },
   };
 }
@@ -95,7 +94,6 @@ export function preparedPipelineArtifacts(
     hostImportSummary: result.hostImportSummary,
     capabilityRequirements: result.capabilityRequirements,
     capabilityProviderDiagnostics: result.capabilityProviderDiagnostics,
-    cHeader: result.cHeader,
     wit: result.wit,
     hasMain: result.hasMain,
     hasTopLevelStatements: result.hasTopLevelStatements,

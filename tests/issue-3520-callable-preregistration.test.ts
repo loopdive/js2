@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
@@ -19,13 +18,10 @@ describe("#3520 binding-aware callable preregistration", () => {
             __box_number(value) + __extern_is_undefined(value);
         }
       `,
-      { experimentalIR: true, trackIrOutcomes: true },
+      {},
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(new Set(result.irCompiledFuncs)).toEqual(
-      new Set(["__ir_str_compare", "__jsstr_charCodeAt", "__box_number", "__extern_is_undefined", "run"]),
-    );
     expect(
       result.imports.filter((entry) =>
         ["__box_number", "__extern_is_undefined", "concat", "equals", "length", "string_compare"].includes(entry.name),

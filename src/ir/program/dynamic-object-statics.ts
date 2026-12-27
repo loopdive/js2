@@ -36,6 +36,7 @@ import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } 
 import {
   TO_OBJECT,
   hasBrand,
+  namedKey,
   realmCall,
   typeErrorAnswer,
   typeErrorThen,
@@ -56,7 +57,7 @@ import {
   type Conversion,
   type conversionBuilders,
 } from "./dynamic-value-chains.js";
-import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { bindsFunctions, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { constantIndex, createIndex, hasBy, indexKey, whereIndex } from "./dynamic-index-operations.js";
 import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype, whereProxyAbove } from "./dynamic-member-reads.js";
@@ -169,6 +170,24 @@ export function toPropertyKey(
   }
   return keyKeeping(b, instr, value, key, isSymbolKind);
 }
+
+/** Whether the property key `key` is one of `names`, which are property keys too. */
+export const isOneOfKeys = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  key: IrValueId,
+  names: readonly IrValueId[],
+): Arm =>
+  names.reduce<Arm>(
+    (rest, name) => (r) => {
+      const same = b.fresh();
+      return [
+        b.intrinsic(instr, "js.value.strict_eq", [key, name], same),
+        b.branch(same, (s) => [booleanConst(true, s)], rest, r, BOOLEAN),
+      ];
+    },
+    (r) => [booleanConst(false, r)],
+  );
 
 /**
  * `PROPERTY_KEY_HELPER(value)`: (#8159) {@link toPropertyKey} of `value` into the call's result, which holds a string
@@ -356,9 +375,28 @@ function hasByKey(
       { kind: "unary", op: "ref.is_null", rand: unread, result: s, resultType: BOOLEAN },
     ];
   };
+  const present: Arm = (s) => [booleanConst(true, s)];
   const absent: Arm = (s) => [booleanConst(false, s)];
-  // A miss is certain unless a member the realm left out would answer the key, as for a read of it.
-  const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, s, BOOLEAN);
+  // A member that the realm left out answers the key too, where a read would find it. Of the Error constructor's own
+  // keys the realm does not know whether a bound function inherits them (`unheldKeysOf`).
+  const unlessOfError: Arm = (s) => {
+    const names = [...V8_ERROR_KEYS].map((name) => namedKey(b, name));
+    const ofError = b.fresh();
+    return [
+      ...names.flatMap(({ instrs }) => instrs),
+      ...isOneOfKeys(
+        b,
+        instr,
+        key,
+        names.map((name) => name.key),
+      )(ofError),
+      b.branch(ofError, refuse, present, s, BOOLEAN),
+    ];
+  };
+  const mayBeOfError =
+    b.memberAccess.errors && bindsFunctions(b.program) && (known === undefined || V8_ERROR_KEYS.has(known));
+  const unheld = mayBeOfError ? unlessOfError : present;
+  const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, unheld, s, BOOLEAN);
   const miss: Arm = (s) => {
     if (known !== undefined || !b.admitted.includes("symbol")) return named(s);
     // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
@@ -377,7 +415,7 @@ function hasByKey(
   };
   return answered((r) => {
     const found = b.fresh();
-    return [has(found), b.branch(found, (s) => [booleanConst(true, s)], miss, r, BOOLEAN)];
+    return [has(found), b.branch(found, present, miss, r, BOOLEAN)];
   });
 }
 

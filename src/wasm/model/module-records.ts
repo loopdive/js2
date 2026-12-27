@@ -199,6 +199,8 @@ export interface WasmFunction<I = Instr> {
   locals: LocalDef[];
   body: I[];
   exported: boolean;
+  /** (#10017) Lowered from source: a function of the program, or one that the runtime has in JavaScript. */
+  ofProgram?: true;
   /** (#9566) It runs the passes of a loop from its first parameter to its second. Several threads may each run some. */
   runsLoopPasses?: true;
 }

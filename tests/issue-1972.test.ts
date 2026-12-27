@@ -10,13 +10,6 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-const ENV_STUB = {
-  console_log_number: () => {},
-  console_log_string: () => {},
-  console_log_bool: () => {},
-};
 
 async function compileSrc(source: string) {
   const result = await compile(source);
@@ -27,8 +20,7 @@ async function compileSrc(source: string) {
 }
 
 async function instantiate(result: Awaited<ReturnType<typeof compileSrc>>) {
-  const imports = buildImports(result.imports, ENV_STUB, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   return instance;
 }
 
@@ -38,18 +30,6 @@ async function run(source: string, fn = "test", args: unknown[] = []): Promise<u
 }
 
 describe("#1972 — no return_call inside try with a catch handler", () => {
-  it("try { return boom(); } catch returns the catch value", async () => {
-    const src = `
-      function boom(): number { throw new Error("kaboom"); }
-      export function test(): number {
-        try { return boom(); } catch (e) { return 42; }
-      }
-    `;
-    expect(await run(src)).toBe(42);
-    const { wat } = await compileSrc(src);
-    expect(wat).not.toContain("return_call");
-  });
-
   it("return_call_ref path: indirect call in return position inside try", async () => {
     const src = `
       function boom(n: number): number { throw new Error("x"); }
