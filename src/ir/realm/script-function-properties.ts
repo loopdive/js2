@@ -13,7 +13,7 @@
 import { ts } from "../../ts-api.js";
 import { declarationsStoreInto } from "../modules/module-binding-script-var.js";
 import { functionsAloneInBinding } from "../modules/script-function-bindings.js";
-import { argumentKeys, globalObjectNameSearch, memberKey, withBodyNames } from "./global-names-by-key.js";
+import { argumentKeys, memberKey, namesBesideGlobalObject, withBodyNames } from "./global-names-by-key.js";
 import { excludedGlobalKey } from "./script-var-properties.js";
 
 /** The arguments of a built-in whose every enumerable value it reads: from the first position up to the second. */
@@ -49,6 +49,6 @@ export function scriptFunctionProperties(
   const names = [...functions.keys()];
   const allNames = (node: ts.Node) => ({ keys: names, objects: objectsReadWhole(node) });
   const rules = [argumentKeys, memberKey, withBodyNames, allNames];
-  const reached = globalObjectNameSearch(checker, sources)(functions, ...rules);
+  const reached = namesBesideGlobalObject(checker, sources, functions, ...rules);
   return new Set([...reached].map((name) => functions.get(name)!));
 }

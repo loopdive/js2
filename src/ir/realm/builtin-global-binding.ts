@@ -68,7 +68,7 @@ import {
   askedMemberKey,
   computedKeys,
   memberKey,
-  globalObjectNameSearch,
+  namesBesideGlobalObject,
   namesOfOtherRealms,
   patternKeys,
   replacesByName,
@@ -297,8 +297,9 @@ function builtinGlobalFacts(
   const declaredByScript = (name: string): boolean => scripts.some((file) => declarations.get(file)?.has(name));
   // A `let`, `const` or `class` makes no property (§16.1.7 step 16): the built-in's stays beside it.
   const lexical = new Set(scripts.flatMap(scriptGlobalLexicalNames).map(({ text }) => text));
-  const namesBeside = globalObjectNameSearch(checker, sourceFiles);
-  const spelled = namesBeside(
+  const spelled = namesBesideGlobalObject(
+    checker,
+    sourceFiles,
     HELD_GLOBALS,
     argumentKeys,
     askedMemberKey,
@@ -309,12 +310,14 @@ function builtinGlobalFacts(
   const live = new Set(replaced.filter((name) => !declaredByScript(name)));
   const isBuiltinsProperty = (name: string): boolean => lexical.has(name) || !declaredByScript(name);
   const own = new Set([...[...spelled].filter(isBuiltinsProperty), ...live]);
-  const computed = namesBeside(HELD_GLOBALS, computedKeys(sourceFiles));
+  const computed = namesBesideGlobalObject(checker, sourceFiles, HELD_GLOBALS, computedKeys(sourceFiles));
   const askedByComputedKey = [...computed].filter(isBuiltinsProperty);
   const ofOtherRealms = namesOfOtherRealms(sourceFiles);
   const declaredBuiltins = new Set([...ofOtherRealms].filter((name) => !own.has(name) && declaredByScript(name)));
   const contested =
-    declaredBuiltins.size > 0 ? namesBeside(declaredBuiltins, argumentKeys, memberKey, patternKeys) : declaredBuiltins;
+    declaredBuiltins.size > 0
+      ? namesBesideGlobalObject(checker, sourceFiles, declaredBuiltins, argumentKeys, memberKey, patternKeys)
+      : declaredBuiltins;
   const escaped = new Set([...found.escaped, ...own, ...askedByComputedKey]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
