@@ -85,7 +85,7 @@ const PROGRAMS: [what: string, source: string, types: string[]][] = [
   [
     "sees what a thrown value is",
     `var r; try { throw 1; } catch (e) { r = typeof e === 'number' ? e : 0; } [r]`,
-    ["Error | number | undefined"],
+    ["number | undefined"],
   ],
   [
     "keeps `this` of a method that is taken off its object",
