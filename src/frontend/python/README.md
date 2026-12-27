@@ -263,7 +263,8 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
 | `torch.nn`: PyTorch's own files, unchanged, in `torch/generated/`, written by `scripts/build-pytorch-files.mts` | compile time |
 | Tensors and the operations that those files call, in Python: `torch/{tensors,operations}.ts`; the names around them: `torch/modules.ts` | compile time, down to addresses |
-| Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+| Kernels in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+| Matrix products, softmax, GELU and layer norm: PyTorch's own C++ and XNNPACK, compiled by clang, in `torch/generated/`, written by `scripts/build-pytorch-kernels.mts` | the same Wasm module |
 | The same kernels for the graphics processor: `torch/webgpu/`, in WGSL behind functions in C | the same Wasm module, shaders on the host's WebGPU |
 | The memory of the arrays, in C, for every library: `memory-kernels.ts` | the same Wasm module |
 
@@ -274,6 +275,15 @@ C of libraries that the program imports is read. `standard/` has the modules of 
 initialization, hooks, state and messages. They mention many operations that do not exist here. `_staged.absent` stands for
 such a name: PyTorch's files may hold it, calling it is refused, and so is a program that names it. To add a module of
 `torch.nn`, write the operations below it in `torch/operations.ts` and, if needed, its file's name in the script.
+
+**PyTorch's own kernels** ([#9905](../../../plan/issues/9905-pytorch-cpu-kernels.md)) are compiled once, not with every
+program: `scripts/pytorch-kernels/` has one file per kernel, which includes PyTorch's or XNNPACK's file unchanged and gives it a
+plain function. The generated file holds the code of those functions and of all they call. `torch/kernels.ts` declares them as
+`__pytorch_*`, and `src/link/compiled-functions.ts` puts those that a program reaches into its module, with the same
+memory and stack. They are compiled with Wasm's SIMD.
+
+**Kernels outside** ([#9920](../../../plan/issues/9920-python-host-kernels.md)). With `hostKernels: true` the host calculates matrix
+products, softmax, GELU and layer norm on the program's memory, as `examples/python-wasmtime-host/` does with PyTorch.
 
 **Devices** ([#9883](../../../plan/issues/9883-torch-webgpu.md)). With the option `accelerator: "webgpu"`,
 `torch.accelerator` finds one, and tensors that the program moves there are calculated there. Reading a result
@@ -293,6 +303,8 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
 - Integers in tensors have 32 bits, and results beyond that wrap around; PyTorch has 64.
 - Results of `exp`, `erf` and the like can differ from PyTorch's in the last bit, since it uses vector code of its own.
+- Without `torch.manual_seed`, every run draws the same random numbers (those of PyTorch's constant
+  `default_rng_seed_val`), where PyTorch asks the system for a seed.
 - An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
   the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
 - The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
