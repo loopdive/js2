@@ -213,6 +213,9 @@ TypeScript checks the calls. The IR path compiles it (`--ir`, the default); the 
 | `None`         | `null`              | `undefined` means None too                            |
 | an exception   | an `Error`          | with Python's name and message                        |
 
+A list of numbers is only copied where somebody could tell: not one that Python just reads, and not a new one that Python
+returns and keeps no reference to ([#9872](../../../plan/issues/9872-shared-python-lists.md)).
+
 A value of another type throws a `TypeError`. A variable is exported with the value it has after the module has started.
 Not exported are names with `_` in front, variables that a function changes (`global`), and those that may have no value
 then, such as one that only a loop assigns; a function that needs such a variable is refused. Because fields are
@@ -273,6 +276,11 @@ C of libraries that the program imports is read. `standard/` has the modules of 
 `cross_entropy` go through the CPU, random numbers are always the CPU's, and an index outside of the vocabulary is
 raised when the next result is read. The numbers are as close to PyTorch's as `torch.testing.assert_close` asks for.
 A result that has to be infinite or NaN can be another number, since WGSL promises neither.
+
+`compile` has the same as `webgpu: true` for a Python program
+([#9890](../../../plan/issues/9890-pytorch-with-webgpu-in-the-playground.md)). A program that uses the device then asks for
+the capability `webgpu-kernels`; the playground provides it and shows what was printed whenever the program waits.
+`time` asks the host for its clocks. It measures what is left to do at run time, not what the compiler has done.
 
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 

@@ -73,6 +73,7 @@ const CASES: readonly (readonly [string, string])[] = [
   ["L.call((a) => a + 1, 2)", "3"],
   ["L.caught(() => { throw new TypeError('mine') })", "'caught mine'"],
   ["(() => { try { L.fail() } catch (e) { return e.message } })()", "'bad'"],
+  ["L.caught(17)", "'caught called value is not a function'"],
   ["L.seven", "7"],
   ["L.expression.test('aaa') && !/b+/.test('aaa') && /b+/.test('bbb')", "true"],
   // Its table is so long that a function makes it at its first read (#8969).

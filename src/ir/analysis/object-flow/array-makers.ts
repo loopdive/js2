@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9115, #9848) The code that makes an array of `proven-arrays.ts`: a literal, `Array`, and `Array.from` with a
-// length. `map` on another such array is one of its uses (`array-uses.ts`).
+// length. `map` and `slice` on another such array are uses of that (`array-uses.ts`).
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
@@ -35,7 +35,7 @@ export function isArrayMaker(
   iteratesByIndex: boolean,
 ): node is ts.Expression {
   if (typeof node === "string") return false;
-  if (api.isArrayLiteralExpression(node)) return !node.elements.some(api.isSpreadElement);
+  if (api.isArrayLiteralExpression(node)) return iteratesByIndex || !node.elements.some(api.isSpreadElement);
   const counted = countedArray(node);
   if (counted) return iteratesByIndex && makesCounted(node as ts.CallExpression, counted, known);
   if (!api.isNewExpression(node) && !api.isCallExpression(node)) return false;

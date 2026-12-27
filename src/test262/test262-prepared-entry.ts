@@ -828,11 +828,13 @@ function presentWithTexts(
   const inspected = [...beside, inspection];
   if (holdsNodeLibrary(analyzedAst)) return compileWithSources(inspected);
   const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.environment === "wasi");
-  try {
-    const result = compileDemanded(aborts.meet);
-    if (result.startedWhileCompiling || !aborts.met) return result;
-  } catch (error) {
-    if (!aborts.met) throw error;
+  if (aborts.trialPays) {
+    try {
+      const result = compileDemanded(aborts.meet);
+      if (result.startedWhileCompiling || !aborts.met) return result;
+    } catch (error) {
+      if (!aborts.met) throw error;
+    }
   }
   const inspecting = compileWithSources(inspected);
   return inspecting.success ? inspecting : compileWith(demanded);
