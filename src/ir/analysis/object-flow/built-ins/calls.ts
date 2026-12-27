@@ -30,6 +30,7 @@ export function insert({ self, at, in: { machine } }: Call, added: Known): void 
   for (const object of machine.outside.changed(self, INDEX)) {
     if (object.isTypedArray) machine.convert(added, "store in a typed array", at);
     object.insert(added);
+    machine.keptIn(object, added);
   }
 }
 

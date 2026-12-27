@@ -40,6 +40,7 @@ import type { SizeRequest } from "./optimized-build.js";
 import { measureOptimizedBuild, pauseMeasuring, resumeMeasuring, stopMeasuring } from "./optimized-size.js";
 import { EditorProgram } from "./program.js";
 import { linkedProgram } from "./program-link.js";
+import { PythonPrompt } from "./python-prompt.js";
 import { eraseTypesPreservingOffsets } from "./ts-erase-types.js";
 import DEFAULT_SOURCE from "./examples/dom/calendar.ts?raw";
 
@@ -1233,10 +1234,7 @@ function syncMobileSidebar(): void {
     if (!mobileSidebarContentEl.contains(test262Panel)) {
       mobileSidebarContentEl.appendChild(test262Panel);
     }
-    if (!t262Loaded) {
-      t262Loaded = true;
-      t262Render();
-    }
+    loadTest262();
   }
 }
 
@@ -1300,6 +1298,9 @@ errorsPre.className = "error";
 
 const previewPanel = document.createElement("div");
 previewPanel.id = "preview-panel";
+
+/** It imports the Python files in the editor as they are when a command starts. */
+const pythonPrompt = new PythonPrompt(() => ({ files: program.sources(), entry: program.entry }));
 
 const treemapPanel = document.createElement("div");
 treemapPanel.id = "treemap-panel";
@@ -2841,6 +2842,12 @@ t262SearchInput.addEventListener("input", () => {
 // Lazy-load: render the test262 panel when it first becomes visible
 let t262Loaded = false;
 
+function loadTest262(): void {
+  if (t262Loaded) return;
+  t262Loaded = true;
+  void t262Render();
+}
+
 function queueSidebarRefresh(): void {
   if (!t262Loaded) return;
   void t262Render();
@@ -2989,6 +2996,7 @@ const tabDefs: Record<string, TabContentDef> = {
   errors: { kind: "dom", element: errorsPre },
   preview: { kind: "dom", element: previewPanel },
   console: { kind: "dom", element: consolePre },
+  python: { kind: "dom", element: pythonPrompt.element },
   treemap: { kind: "dom", element: treemapPanel },
   ast: { kind: "dom", element: astExplorer.element },
   test262: { kind: "dom", element: test262Panel },
@@ -3008,6 +3016,7 @@ layout.registerTab({ id: "modular-ts", title: modularFile.displayName, kind: "ed
 layout.registerTab({ id: "errors", title: "Errors", kind: "dom" });
 layout.registerTab({ id: "preview", title: "Preview", kind: "dom" });
 layout.registerTab({ id: "console", title: "Console", kind: "dom" });
+layout.registerTab({ id: "python", title: "Python", kind: "dom" });
 layout.registerTab({ id: "treemap", title: "Treemap", kind: "dom" });
 layout.registerTab({ id: "ast", title: "AST", kind: "dom" });
 layout.registerTab({ id: "test262", title: "Test262", kind: "dom" });
@@ -3045,11 +3054,8 @@ layout.onMount = (panelId: string, tabId: string, contentEl: HTMLElement) => {
     }
   } else {
     contentEl.appendChild(def.element);
-    // Lazy-load test262 browser on first mount
-    if (tabId === "test262" && !t262Loaded) {
-      t262Loaded = true;
-      t262Render();
-    }
+    if (tabId === "test262") loadTest262();
+    if (tabId === "python") pythonPrompt.load();
     // Lazy-load the compiled acorn parser on first mount — it is a 370 KB
     // download, so no session that never opens the tab pays for it.
     if (tabId === "ast" && !astLoadStarted) {

@@ -700,6 +700,7 @@
         "src/runtime/wasmgc/values/builtin-function-prototype-bodies.ts",
         "src/runtime/wasmgc/values/hinted-data-get.ts",
         "src/runtime/wasmgc/values/hashed-own-absence.ts",
+        "src/runtime/wasmgc/values/held-in-part-miss.ts",
         "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
@@ -3768,6 +3769,31 @@
     },
     {
       "path": "src/ir/core/operations/strings.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/control-flow.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/iteration.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/values.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/objects.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/variables.ts",
       "state": "clean",
       "layer": "ir-core"
     },

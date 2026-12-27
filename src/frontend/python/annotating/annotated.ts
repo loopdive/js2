@@ -10,7 +10,14 @@ import { Rules } from "./rules.js";
 import { annotationOf } from "./terms.js";
 
 /** `foreign`: what the module imports from files in other languages. What no code tells stays without an annotation. */
-export function annotated(statements: readonly Statement[], foreign: readonly Definition[]): readonly Statement[] {
+export const annotated = (statements: readonly Statement[], foreign: readonly Definition[]): readonly Statement[] =>
+  inferred(statements, foreign).statements;
+
+/** The same with the types that were found for its functions and classes. */
+export function inferred(
+  statements: readonly Statement[],
+  foreign: readonly Definition[],
+): { readonly statements: readonly Statement[]; readonly module: ModuleTerms } {
   const rules = new Rules();
   const module = new ModuleTerms(statements, foreign, rules);
   const untold: Untold[] = [];
@@ -28,7 +35,7 @@ export function annotated(statements: readonly Statement[], foreign: readonly De
     if (annotation) edits.set(statement, { annotation });
   }
   for (const owner of functions) signatureOf(owner, edits);
-  return edited(statements, edits);
+  return { statements: edited(statements, edits), module };
 }
 
 function signatureOf({ definition, parameters, returns }: FunctionTerms, edits: Map<object, object>): void {
@@ -48,7 +55,7 @@ function resultOf(definition: FunctionDefinition, returns: FunctionTerms["return
 }
 
 /** `node` with the fields that `edits` gives to nodes in it. What does not change stays the same object. */
-function edited<T>(node: T, edits: ReadonlyMap<object, object>): T {
+export function edited<T>(node: T, edits: ReadonlyMap<object, object>): T {
   if (typeof node !== "object" || node === null) return node;
   if (Array.isArray(node)) {
     const elements = node.map((each) => edited(each, edits));

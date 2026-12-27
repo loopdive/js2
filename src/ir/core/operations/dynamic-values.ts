@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { IrInstrKind, OperandRule, Operations } from "./operation.js";
+import { CONVERTED, type IrInstrKind, type OperandRule, type Operations } from "./operation.js";
 
 type DynamicKind = Extract<IrInstrKind, `dyn.${string}`> | "box" | "unbox" | "tag.test";
 
-const CONVERTED: OperandRule = { fate: "converted" };
 const LOOKED_AT: OperandRule = { fate: "read", type: "dynamic" };
 const COMPARED: OperandRule = { fate: "identity", type: "dynamic" };
 /** The operation is a runtime function, of which nothing is known here. */
