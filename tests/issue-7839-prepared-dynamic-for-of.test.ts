@@ -158,18 +158,21 @@ it(
   SLOW,
 );
 
-it.each([
-  ["a write to the head", "function g(x) { for (let x of [x=2]) {} }"],
-  [
-    "the head name beside a parameter that shadows it",
-    "function g(x) { var c = 0; for (const x of [(function (x) { return x; })(1), x]) c = c + 1; return c; }",
-  ],
-])(
-  "refuses an iterable with %s, never a wrong answer",
-  async (_, fn) => {
-    expect(await abortBodies(`${fn}\nvar out = String(g([1, 2]));`)).toEqual([
+it(
+  "refuses an iterable that writes the head, never a wrong answer",
+  async () => {
+    expect(await abortBodies("function g(x) { for (let x of [x=2]) {} }\nvar out = String(g([1, 2]));")).toEqual([
       "g: ir/from-ast: the right-hand side of a loop uses the name its head declares in g",
     ]);
+  },
+  SLOW,
+);
+
+it(
+  "throws where an iterable reads the head, also beside a parameter of that name",
+  async () => {
+    await agreesWithNode(`function g(x) { var c = 0; for (const x of [(function (x) { return x; })(1), x]) c = c + 1; return c; }
+var out; try { out = String(g([1, 2])); } catch (error) { out = error.name; }`);
   },
   SLOW,
 );

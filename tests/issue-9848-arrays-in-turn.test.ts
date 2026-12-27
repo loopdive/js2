@@ -123,7 +123,7 @@ const MAPPED: readonly Program[] = [
     "const a = [1, 2]; const b = a.map((x) => x * 2); b[0] = 7; return all(a) + all(b);",
     ["[1, 2]", "a.map((x) => x * 2)"],
   ],
-  ["another type", "return [1, 2].map((x) => x.toFixed(1)).join(', ');", ["[1, 2]"]],
+  ["another type", "return [1, 2].map((x) => x.toFixed(1)).join(', ');", ["[1, 2]", "[1, 2].map((x) => x.toFixed(1))"]],
   [
     "the index and the array",
     "return all([5, 6, 7].map((x, i, a) => a[a.length - 1 - i] * i));",

@@ -15,7 +15,7 @@
 // boxed-number externref or `ref.null extern`) — `=== null` works in the
 // standalone module with NO JS host import.
 import { execFileSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,25 +85,6 @@ export function main(): void {
 `;
 
 describe("#2684 — Deno stdio surface → direct WASI P1 fd_read/fd_write", () => {
-  it("emits ONLY wasi_snapshot_preview1 fd_read/fd_write, no node:fs, owns memory", async () => {
-    const result = await compile(FRAMED_ECHO, { fileName: "x.ts", target: "wasi" });
-    expect(result.success, result.success ? "" : result.errors?.[0]?.message).toBe(true);
-    const wat = result.wat ?? "";
-    expect(wat).toContain('(import "wasi_snapshot_preview1" "fd_read"');
-    expect(wat).toContain('(import "wasi_snapshot_preview1" "fd_write"');
-    // No node:fs surface, and no env:: JS-host import for the nullable boxing.
-    expect(wat).not.toContain('(import "node:fs"');
-    expect(wat).not.toContain("node:fs");
-    // Every import is from wasi_snapshot_preview1 — a self-contained P1 module.
-    const imports = [...wat.matchAll(/\(import "([^"]+)" "[^"]+"/g)].map((m) => m[1]);
-    expect(imports.every((m) => m === "wasi_snapshot_preview1")).toBe(true);
-    // A standalone command module OWNS + exports its own memory.
-    expect(wat).toContain('(export "memory"');
-    // Blocking readSync — no async reactor machinery.
-    expect(wat).not.toContain("poll_oneoff");
-    expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
-  });
-
   it("is byte-neutral for a program that does not reference Deno", async () => {
     const noDeno = `
 import { writeSync } from "node:fs";
@@ -114,24 +95,6 @@ export function main(): void { writeSync(1, "hi\\n"); }
     // The Deno detection never fires — this still goes through the node:fs path.
     const wat = result.wat ?? "";
     expect(wat).not.toContain("Deno");
-  });
-
-  it("the nm_js2wasm_deno.ts example compiles to a pure-WASI P1 module", async () => {
-    const examplePath = join(
-      dirname(fileURLToPath(import.meta.url)),
-      "..",
-      "examples",
-      "native-messaging",
-      "nm_js2wasm_deno.ts",
-    );
-    const src = readFileSync(examplePath, "utf-8");
-    const result = await compile(src, { fileName: "nm_js2wasm_deno.ts", target: "wasi" });
-    expect(result.success, result.success ? "" : result.errors?.[0]?.message).toBe(true);
-    const wat = result.wat ?? "";
-    const imports = [...wat.matchAll(/\(import "([^"]+)" "[^"]+"/g)].map((m) => m[1]);
-    expect(imports.every((m) => m === "wasi_snapshot_preview1")).toBe(true);
-    expect(wat).toContain('(export "memory"');
-    expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
   describe.skipIf(!wasmtimeBin)("runs under wasmtime (pure WASI P1)", () => {

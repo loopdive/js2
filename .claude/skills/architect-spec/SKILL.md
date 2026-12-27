@@ -11,12 +11,12 @@ Any agent can use this skill to produce an architect-quality implementation plan
 
 1. Read the issue file at `plan/issues/{N}.md`
 
-2. For each sub-pattern in the issue, find the codegen function:
+2. For each sub-pattern in the issue, find the function in the IR:
 ```bash
 # Search for relevant function names
-grep -n "function compile.*{keyword}" src/codegen/*.ts
+grep -rn "function lower.*{keyword}" src/ir
 # Or search for the Wasm instruction that's wrong
-grep -n "{wasm_op}" src/codegen/*.ts
+grep -rn "{wasm_op}" src/ir src/backend
 ```
 
 3. Read the function and understand current behavior (what it emits and why it's wrong)
@@ -40,7 +40,7 @@ grep -n "{wasm_op}" src/codegen/*.ts
 {specific function and line that emits wrong instructions}
 
 #### Changes
-**File: `src/codegen/{file}.ts`**
+**File: `src/ir/{file}.ts`**
 - Function `{name}` (line ~{N})
 - {what to change and why}
 

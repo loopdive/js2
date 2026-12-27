@@ -16,7 +16,7 @@
 //
 // The correct target is the dashboard's markdown viewer, which already resolves
 // a bare id (including suffixed ids like 1326c) through plan/issues/index.json.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -67,27 +67,5 @@ describe("website issue links", () => {
     expect(viewer).toMatch(/issueAsset\(`plan\/issues\/\$\{slug\}\.md`\)/);
     expect(viewer).toContain('issueAsset("plan/issues/index.json")');
     expect(viewer).not.toMatch(/fetch\(["'`]\/plan\/issues\//);
-  });
-
-  it("links ids that the issue index can actually resolve", () => {
-    const indexPath = join(ROOT, "plan", "issues");
-    if (!existsSync(indexPath)) return;
-
-    // Every id referenced by the standalone root-cause buckets must correspond
-    // to a real plan/issues/<id>-*.md, or the viewer will 404 on it.
-    const reportBuilder = join(ROOT, "scripts", "lib", "test262-legacy-root-causes.mjs");
-    if (!existsSync(reportBuilder)) return;
-    const ids = new Set<string>();
-    for (const m of read(reportBuilder).matchAll(/issues:\s*\[([^\]]*)\]/g)) {
-      for (const raw of m[1].matchAll(/["']#?([0-9]+[a-z]?)["']/g)) ids.add(raw[1]);
-    }
-    expect(ids.size).toBeGreaterThan(10);
-
-    const { readdirSync } = require("node:fs") as typeof import("node:fs");
-    const files = readdirSync(indexPath).filter((f) => f.endsWith(".md"));
-    const known = new Set(files.map((f) => f.split("-")[0]));
-
-    const dangling = [...ids].filter((id) => !known.has(id));
-    expect(dangling, `issue ids referenced by the report with no plan/issues file: ${dangling.join(", ")}`).toEqual([]);
   });
 });

@@ -1,17 +1,24 @@
 # CLI Reference
 
 `js2wasm` compiles a TypeScript or JavaScript entry file. By default it
-uses the [whole-program IR path](compiler.md#compiler-path) and emits a
-standalone WebAssembly GC module.
+emits a standalone WebAssembly GC module.
 
 ```text
 Usage: js2wasm <input.ts> [options]
 ```
 
 This reference describes this checkout. [Release 0.72.0](release-notes/v0.72.0.md)
-defaults to standalone with the direct compiler. It predates `--no-ir`,
-`--emit-wat` and `--beside-linear`. For the installed version, check
+defaults to standalone with an older compiler. It predates `--emit-wat` and `--beside-linear`. For the installed version, check
 `js2wasm --help`. See [Getting started](getting-started.md) for examples.
+
+## Memory
+
+A bundle of a megabyte needs about 9 GB while it is compiled. Node stops a
+process at 2 to 4 GB, so for an input file of 200,000 characters or more
+`js2wasm` starts itself again with a heap of three quarters of the machine's
+memory. To choose the limit yourself, set it in megabytes:
+`NODE_OPTIONS=--max-old-space-size=6000 js2wasm bundle.js`. For a program of
+many small files, set it when Node reports `JavaScript heap out of memory`.
 
 ## Output files
 
@@ -24,7 +31,6 @@ A regular module build writes to the current directory or `--out <dir>`.
 | `<name>.wat` | no | enable with `--emit-wat` |
 | `<name>.d.ts` | yes | `--no-dts` |
 | `<name>.imports.js` | yes | (always emitted) |
-| `<name>.wit` | no | enable with `--no-ir --wit` |
 | `<name>.performance.json` | when a report is available | disable with `--no-performance-report` |
 
 ## Output flags
@@ -41,7 +47,7 @@ js2wasm src/main.ts -o dist/
 ### `--regexp-link separate` and `--regexp-link static`
 
 ```sh
-js2wasm example.ts --ir --target standalone --regexp-link separate -o dist
+js2wasm example.ts --target standalone --regexp-link separate -o dist
 ```
 
 On standalone WasmGC and Linear Memory, the compiler turns eligible RegExp
@@ -61,8 +67,8 @@ const { instance } = await instantiateFromUrl("./dist/example.wasm", {}, { regEx
 
 The example above is for a build that emitted a companion. Omit the fetch and
 the third argument for single-file builds. With the compiler API, pass
-`regExpLink: "separate"` to `compile` and give the result to
-`instantiateLinkedProject(result)`. It installs the optional module before startup.
+`regExpLink: "separate"` to `compile`. Where the result has a `regExpModule`, give it to
+`linkRegExpModule(instance, result.regExpModule)` from `@loopdive/js2/runtime` as the first thing after instantiation.
 Matching runs entirely in Wasm.
 
 The default `static` keeps a single deployable binary. Use it with hosts that
@@ -92,24 +98,6 @@ scripts that pass it keep working.
 ### `--no-dts`
 
 Skip the `<name>.d.ts` output.
-
-### `--wit`
-
-Also generate a `<name>.wit` interface file alongside the binary. The WIT
-describes the module's exports for use with the WebAssembly Component Model.
-
-```bash
-js2wasm api.ts --no-ir --wit
-```
-
-### `--wit-package <p>`
-
-Package name for the `--wit` output, as `ns:name[@version]`. Implies `--wit`.
-Defaults to `js2wasm:<input-basename>`. `--wit-package=<p>` also works.
-
-```bash
-js2wasm api.ts --no-ir --wit-package acme:math@1.0.0
-```
 
 ## Optimization flags
 
@@ -209,7 +197,7 @@ the `all-proposals` caveat), plus `bun -b` and Deno — see the runtime matrix i
 ### `--beside-linear`
 
 Writes `<name>.linear.wasm` and `<name>.linear.imports.js` beside the usual output: the same program for linear memory, as
-`--target linear` makes it. Only with `--target standalone`, on the IR path. The two share the compile up to the
+`--target linear` makes it. Only with `--target standalone`. The two share the compile up to the
 target's own steps, which saves up to nearly half of the time of two compiles. A program that exports functions to JavaScript
 is compiled twice, because linear memory carries their texts in another way. In the API: `besideLinear: true`, and
 `result.linear`.
@@ -220,7 +208,7 @@ Shorthand for `--target standalone`.
 
 ### `--threads`
 
-With `--target linear`, on the IR path: several threads run the iterations of a long loop where none of them needs
+With `--target linear`: several threads run the iterations of a long loop where none of them needs
 what another one stores. The host has to lend them, or the program runs alone and gets no faster:
 
 ```js
@@ -243,25 +231,15 @@ helpers.stop();
 js2wasm render.js --target linear --threads
 ```
 
-### `--allocator <bump|arena-reset>`
+### `--ir`
 
-For `--target linear`, the IR path supports only `bump`. Use `--no-ir` for
-`arena-reset`. The default `bump`
-is an allocate-and-exit arena with the smallest binary. `arena-reset` reclaims
-between primitive-only exported calls; aggregate or global escapes fall back,
-and explicit `__arena_reset` / `__arena_used` exports are kept.
+js2 has one compiler. Until release 0.71 there was an older one beside it, the direct path, which `--no-ir` (`ir: false`)
+chose. Both are an error now, and so is what only the older one had: `--wit`, `--link`, `--package-linking`,
+`--utf8-storage`, `--allocator`, `--no-host-imports`, `--allow-host-imports`, and in the API `compileToObject`, `instantiateLinkedProject`, `abi: "c"` and the `linear*` options. 0.71 is the last release with it.
 
-### `--ir`, `--no-ir`
+Where a program needs something js2 does not support yet, it stops with an error that names it and the place in the source.
+That holds for:
 
-There are two compilers. The **IR path** is the new compiler core and the default.
-The **legacy compiler**, also called the direct path, is the older one. It runs only
-when you ask for it: `--no-ir`, or `compile(source, { ir: false })` from JavaScript,
-also for `compileMulti`, `compileFiles` and `compileProject`.
-
-Where a request needs something the IR path does not support yet, it stops with an
-error that names it, the place in the source and `--no-ir`. That holds for:
-
-- the options in the list below;
 - a program that uses `process` without `--target wasi`, unless a `typeof` test guards the use;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program. Of Node's modules `path`, `path/posix` and `path/win32` work:
@@ -270,11 +248,9 @@ error that names it, the place in the source and `--no-ir`. That holds for:
   callback.
 
 With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
-that code throws when it is reached, and that export is left out. An option the IR path
-lacks stays an error.
+that code throws when it is reached, and that export is left out.
 
-Timers, `queueMicrotask` and `performance.now()` work on the IR path. Without `--target
-wasi` a waiting program returns to its host, so the page stays usable, and imports two
+Timers, `queueMicrotask` and `performance.now()` work. Without `--target wasi` a waiting program returns to its host, so the page stays usable, and imports two
 functions of `env`: `__monotonic_now()` answers a time in milliseconds that never goes
 back, and `__wake_after(ms)` asks to call the export `__js2b_resume` once after that
 time, instead of what it asked for before, or never where `ms` is `Infinity`.
@@ -290,16 +266,14 @@ A program that uses `crypto` gets its random numbers from its host's secure gene
 whole number from 0 to 4294967295. `buildCompiledImports` has it, and fails on a host without
 one. There is no other source: where the host answers anything else, the call throws.
 
-The IR path gives JavaScript's answer for the everyday programs that the direct path
-is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
-`JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports
+Strings, arrays and objects cross the exports
 through `wrapExports`, on `--target standalone` and `--target linear`. The raw
 exports of the instance hold only functions that take and return numbers.
 
 #### Temporal and Intl
 
 A program that names `Temporal` or `Intl` gets it, compiled from js2's own library, on every
-target of the IR path. No option is needed, and a program that names neither stays as small
+target. No option is needed, and a program that names neither stays as small
 as it was. It adds 1 to 3 MB before the optimizer and 10 to 30 seconds to the build, on
 `linear` about a minute. A program
 that reads the time gets the clock from its host: `buildCompiledImports(result, { dateNow: Date.now })`.
@@ -326,27 +300,16 @@ What it does not do yet:
 - An error that leaves a function which takes and returns only numbers, or the
   top level of the module, reaches JavaScript as a `WebAssembly.Exception`
   without a message.
-- It lacks `--wit`, `--link`, `--utf8-storage` and `.cts` files.
+- It lacks `.cts` files.
   `--target linear` alone does not select WASI. For a command using linear
   memory, pass `{ target: "linear", environment: "wasi" }` to the [API](compiler.md#output-and-execution).
-- It also lacks `--allocator` other than `bump`, `--package-linking`
-  other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
-  `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.
+- In the API it lacks `safe`, `hardened`, a named `tsconfig` and the script goal.
 - It checks types with fixed settings: of a `tsconfig.json` next to the files only
   `paths` and `baseUrl` are read, to find imported files.
 - Exported values that are no functions are left out, with a warning.
 - A function whose result you declare as `number` or `boolean`, or that is called
   without `wrapCompiledExports`, answers a number even where it returns something
   else: `NaN` for a string.
-- In the [comparison made when the default changed](../CHANGELOG.md),
-  nine playground examples produced modules about three times as large and
-  took 2.4 times as long to compile. A `Float64Array` loop and a recursive
-  numeric function took 18 and 4 times as long to run as on the direct path.
-  Measure size, compilation and execution separately for your own program.
-- `compileToWat` and `compileToObject` use the direct path. Incremental calls
-  normally do too. The `guardKeys` and `freezeBuiltIns` options force IR even
-  with `ir: false`. Guarded incremental calls delegate to the public compile
-  functions. `compileToObject` rejects those guards.
 - The compiler can resolve [some `eval` and `Function` strings](../tests/issue-9378-texts-passed-to-eval.test.ts) ahead of time. Test any string supplied at run time separately.
 - `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
   other encodings with a `RangeError`, as the standard does for unknown ones.
@@ -354,9 +317,9 @@ What it does not do yet:
 - With `--target wasi` a command also has the parts of `process` and `node:fs`
   used for [input and output](standalone-io.md#process-and-nodefs).
 
-With `--target wasi` both paths make a command. It runs the modules, then the exported
-`main` if that takes no arguments and returns nothing or a promise of nothing. On the IR
-path `console.error` and `console.warn` write to the error stream. An error that nothing
+`--target wasi` makes a command. It runs the modules, then the exported
+`main` if that takes no arguments and returns nothing or a promise of nothing.
+`console.error` and `console.warn` write to the error stream. An error that nothing
 catches, also one in a timer or in a rejected promise, is printed there and ends the
 command with status 1. An exported function that a host calls first runs the modules and
 `main` before it. A top-level `await` that nothing can end gives status 13, as in
@@ -368,7 +331,7 @@ Node.
 spell, it never gives `__proto__`, `constructor`, `prototype` or a member of a built-in,
 but `undefined`, and a store under `"__proto__"` makes an ordinary property. So data
 such as `{"__proto__": {"admin": true}}` cannot change the objects that all code of the
-program shares (prototype pollution). It always compiles on the IR path; from JavaScript: `{ guardKeys: true }`.
+program shares (prototype pollution). From JavaScript: `{ guardKeys: true }`.
 
 - A key is spelled where a text stands in the brackets, or the name of a `const`, also an
   imported one, that is declared with a text: `o["constructor"]` and `o.constructor` work as
@@ -395,7 +358,7 @@ js2wasm main.js --guard-keys
 Freezes the built-ins before the program's own code runs: `Array.prototype`, `Object.prototype`,
 `Function`, `Math`, `Promise`, the iterators' prototypes and all others. No code of the program, a
 package it uses included, can then change what all its code shares. A write fails as on any frozen
-object: a TypeError in strict code, nothing in sloppy code. It always compiles on the IR path; from JavaScript:
+object: a TypeError in strict code, nothing in sloppy code. From JavaScript:
 `{ freezeBuiltIns: true }`.
 
 - An object may still have its own property of a built-in's name: `o.toString = f`, `this.name = "MyError"`
@@ -418,8 +381,7 @@ js2wasm main.js --freeze-built-ins --guard-keys
 ### `--omit-function-source`
 
 Leaves the source text of the program's functions out of the module. Every function converted to a string is then
-`function () { [native code] }`, which the language allows. From JavaScript: `{ omitFunctionSource: true }`. On the IR
-path only: with `--no-ir` it does nothing.
+`function () { [native code] }`, which the language allows. From JavaScript: `{ omitFunctionSource: true }`.
 
 Without the flag, js2 already leaves the texts out of a program that holds no code that can convert a function to a
 string. One `String(value)` of a value that may be anything keeps them all, so most larger programs gain. Do not use the
@@ -431,10 +393,9 @@ js2wasm main.js --omit-function-source
 
 ### `--js-string-builtins`
 
-On the IR path with `--target standalone`: a string that JavaScript passes to an export
+With `--target standalone`: a string that JavaScript passes to an export
 or gets from one is copied in one call, by the engine's own `wasm:js-string`
-functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`;
-with `ir: false` the option does nothing. Off by default, because the module then has two
+functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`; Off by default, because the module then has two
 imports and runs only in an engine that has these functions, such as Chrome 130 or
 Node 22.24. The third argument is needed (`instantiateWasm` passes it itself):
 
@@ -449,7 +410,7 @@ memory there, which needs no import.
 
 ### `--hide-time`
 
-For code you do not trust, on the IR path with every target: the program cannot measure how long its own code runs.
+For code you do not trust, with every target: the program cannot measure how long its own code runs.
 From JavaScript: `compile(source, { hideTime: true })`. This makes attacks such as Spectre harder. It does not prevent
 them, so keep secrets in another process. [What it does and what it does not](untrusted-code.md).
 
@@ -462,7 +423,7 @@ js2wasm app.js --native
 ./app
 ```
 
-It compiles on the IR path for linear memory and gives LLVM's text form of the result to clang. Building needs clang 15
+It compiles for linear memory and gives LLVM's text form of the result to clang. Building needs clang 15
 or newer (`apt install clang`, or `xcode-select --install` on macOS); set `CC` for a certain one. The program needs
 nothing: arguments, environment, standard input, files and timers work as in a WASI command
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
@@ -474,12 +435,11 @@ directories.
   `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
   stops with an error that says so.
 - `--native-webgpu <dir>` gives it [WebGPU for calculations](#--native-webgpu-dir).
-- Everything the IR path lacks is missing here too, such as other modules of Node. Import packages as one file, made with a
+- What js2 lacks is missing here too, such as other modules of Node. Import packages as one file, made with a
   bundler.
 - An endless recursion stops the program with `call stack exhausted` and exit code 134, instead of a `RangeError` that
   `catch` sees. Output that was not written yet is lost.
-- It cannot be combined with `--target`, `--standalone`, `--no-ir`, `--wat`, `--emit-wat`, `--wit`, `--link`,
-  `--host-bridge` or `--package-linking`.
+- It cannot be combined with `--target`, `--standalone`, `--wat`, `--emit-wat` or `--host-bridge`.
 - A program that prints objects has about 1.7 MB and takes about a minute to build.
 
 ### `--native-webgpu <dir>`
@@ -508,57 +468,12 @@ itself, or from `<dir>`: ship the two files together.
   than `gpu`.
 - Such a program takes one to three minutes to build.
 
-### `--utf8-storage`
-
-Requires `--no-ir`.
-
-Dual i8/i16 string storage (#1588): strings proven UTF-8 (literals, JSON,
-decoder results, …) are stored i8-backed for a cheaper Component Model
-boundary. Implies native strings on the WasmGC backend. Off by default; output
-is byte-identical when off.
-
-### `--link <ns>`
-
-Requires `--no-ir`.
-
-Leave the external namespace `<ns>` as link-time imports instead of
-inline-lowering it (repeatable; `--link=<ns>` also works). The imports are
-satisfied at instantiation by a preloaded provider module (e.g.
-`wasmtime --preload <ns>=provider.wasm`). On WASI, `--link node:fs` also
-selects the import-and-link std-IO path: stream IO goes through
-`node:fs` `readSync` / `writeSync` and its memory instead of
-`wasi_snapshot_preview1`. Off by default — every namespace is inline-lowered
-into a self-contained module.
-
-### `--package-linking <separate|merge|off>`
-
-The IR path accepts `off` and compiles the project together. Use `--no-ir` for
-`separate` and `merge`.
-
-How npm package imports are compiled for a project (`--package-linking=<mode>`
-also works). `separate` compiles each package to its own cached provider
-module and instantiates it alongside the consumer, keeping the consumer's
-compiler errors authoritative (no bundled retry). `merge` statically combines
-the providers into one binary with Binaryen `wasm-merge`. `off` compiles the
-whole project as one source bundle. Without the flag, the CLI uses the
-single-file path unless the entry has a relative import; the project API
-(`compileProject()`) on the direct path defaults to automatic linking with a compatibility
-fallback.
-
 ### `--cache-dir <dir>`
 
-Where `--package-linking` caches the compiled provider module of each npm
-package (content-addressed, safe to delete). `--cache-dir=<dir>` also works.
-By default the cache goes to the nearest ancestor's
-`node_modules/.cache/js2wasm/npm-modules`, or — when no `node_modules` exists —
-to the OS user cache directory (`$XDG_CACHE_HOME` or `~/.cache` on Linux,
-`~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows) under
-`js2wasm/npm-modules`. It is never written next to your source files.
-
-With `--ir` the directory also keeps the optimized functions of a build, and
+Keeps the optimized functions of a build in `<dir>` (safe to delete; `--cache-dir=<dir>` also works), and
 later builds link them instead of making them again. The output is the same.
 
-With `--ir` and `-O0` or `--prefer quick-build`, a build for development, a
+With `-O0` or `--prefer quick-build`, a build for development, a
 program that prints objects is linked to a compiled console library, and one
 that uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
 `crypto`, `structuredClone` and so on) to a compiled library of these. Such a
@@ -578,26 +493,16 @@ whose first file neither imports nor exports anything.
 does not fit on the library is compiled as without the cache, and a warning says
 why.
 
-### `--host-bridge <auto|always|off>`
+### `--host-bridge <auto|off>`
 
-On the default IR path, keep `auto` to exchange data with JavaScript.
+Keep `auto` to exchange data with JavaScript.
 Use `instantiateBytes` from the generated `.imports.js` and call its wrapped
 `exports` for strings, arrays and objects. See [the loader example](getting-started.md#pass-strings-arrays-and-objects).
 `off` disables the data bridge. WASI commands use a numeric boundary.
 
-The direct compiler has a separate bridge for inspecting WasmGC values through
-exported helpers. It includes accessors for arrays and struct fields. Keeping
-these helpers exported can prevent the optimizer from removing their dependencies.
-Use `always` only with `--no-ir`, for example when a JavaScript harness inspects
-a WASI module after execution.
-
-```bash
-js2wasm hello.ts --no-ir --target wasi -O3 --host-bridge always
-```
-
 ## Host-surface flags
 
-`--host-bridge` is documented under [Target flags](#--host-bridge-autoalwaysoff).
+`--host-bridge` is documented under [Target flags](#--host-bridge-autooff).
 
 ### `--emulate <node|none>`
 
@@ -607,19 +512,6 @@ Emulation is type-level only and never changes the emitted Wasm. It is
 auto-enabled when the source imports a `node:` builtin (pass `--emulate none`
 to stop that); otherwise it is off, and using `process` warns you to add the
 flag (#2603).
-
-### `--no-host-imports`
-
-The direct compiler checks `env` imports against its allowlist and enables
-this check by default on WASI. On the IR path [this option has no effect](../src/ir-option/options.ts).
-Inspect the actual imports of a compiled module with `WebAssembly.Module.imports`.
-
-### `--allow-host-imports`
-
-This disables the direct compiler's strict import check. The CLI also skips
-its final refusal for a `missing-node-module` diagnostic. The embedder must
-supply any imports that remain. Earlier IR checks for missing modules still
-apply and can stop compilation before the CLI reaches this step.
 
 ## Define / mode flags
 
@@ -654,11 +546,29 @@ Useful for stripping development-only branches at compile time.
 
 ## Frontend flags
 
+### `--check-types`
+
+Report the type errors of the TypeScript files, as `tsc` does; most of them then
+fail the compile. Without it an annotation is a hint: a wrong one does not stop
+the compile, and the program computes what its JavaScript would. Syntax errors
+always fail the compile.
+
+What JavaScript passes to an exported function, and gets from it, still follows
+the annotations: `f("5")` on `export function f(n: number)` passes `5`, and a cast
+such as `return text as any` in a function declared `number` gives `NaN`.
+
+```bash
+js2wasm app.ts --check-types
+```
+
+The legacy compiler (`--no-ir`) always checks types.
+
 ### `--skip-semantic-diagnostics`
 
 Skip TypeScript's **semantic** checking. Syntax errors still fail the compile;
 only the type-diagnostic gate is skipped, and type *queries* keep working, so
-codegen is unaffected.
+codegen is unaffected. It wins over `--check-types`. Without that flag type
+errors are not reported anyway, so only `--no-ir` builds need this one.
 
 A single JavaScript file does not need it for a variable that holds numbers,
 strings, booleans, `null` and `undefined` in turn (`var x = 1; x = "one";`), if
@@ -779,8 +689,7 @@ a function that it inlines for the one around it; to see each by itself, add
 
 ### `-v, --verbose`
 
-List every dropped host-import warning individually instead of collapsing
-them into a one-line summary (WASI/strict mode, #2520).
+Accepted without effect. It listed the host imports that the older compiler dropped.
 
 ### `-q, --quiet`
 
@@ -804,12 +713,13 @@ Show the usage help and exit.
 
 Compile errors print as `path:line:column - error: message`, one per line.
 
-**Tolerated errors.** Some TypeScript type errors do not affect code
-generation — e.g. TS2678 on a `switch` case that can never match. The compiler
-still produces a valid module, so the CLI writes its outputs and exits `0`, but
-it prints every such diagnostic in the same `path:line:column - error:` form,
-followed by a one-line `note:` with their count. Treat them as you would a
-`tsc` error: the program compiled, but probably not the way you meant.
+**Tolerated errors.** With `--check-types`, some TypeScript type errors do not
+affect code generation — e.g. TS2678 on a `switch` case that can never match.
+The compiler still produces a valid module, so the CLI writes its outputs and
+exits `0`, but it prints every such diagnostic in the same
+`path:line:column - error:` form, followed by a one-line `note:` with their
+count. Treat them as you would a `tsc` error: the program compiled, but probably
+not the way you meant.
 
 ## Examples
 
@@ -819,10 +729,10 @@ Minimal compile:
 js2wasm add.ts
 ```
 
-Production build, optimized, with WIT interface:
+Production build, optimized:
 
 ```bash
-js2wasm src/api.ts -o dist/ -O3 --no-ir --wit --mode production
+js2wasm src/api.ts -o dist/ -O3 --mode production
 ```
 
 WASI command-line tool:

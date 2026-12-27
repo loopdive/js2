@@ -36,8 +36,7 @@ async function runScript(body: string, standalone: boolean): Promise<string | nu
     allowJs: true,
     fileName: "issue-4203.js",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
-    ...(standalone ? { target: "standalone" as const, deferTopLevelInit: true, hostBridge: "always" } : {}),
+    ...(standalone ? { target: "standalone" as const, deferTopLevelInit: true } : {}),
   } as Parameters<typeof compile>[1]);
   expect(result.success, JSON.stringify(result.errors?.slice(0, 3))).toBe(true);
   expect(WebAssembly.validate(result.binary), "module must be valid Wasm").toBe(true);

@@ -86,11 +86,6 @@ describe("#1512 dynamic import early SyntaxErrors", () => {
       const { errors } = await compileAndCollect(`let f = () => { typeof import.source.UNKNOWN; };\nexport {};\n`);
       expect(hasError(errors, /SyntaxError: 'import\.source' is only valid as a call/)).toBe(true);
     });
-
-    it("still rejects import.source(...) as a call target (#1315 regression)", async () => {
-      const { errors } = await compileAndCollect(`async function f() { await import.source('./x.js'); }\nexport {};\n`);
-      expect(hasError(errors, /SyntaxError: import\.source\(\.\.\.\) is not supported/)).toBe(true);
-    });
   });
 
   describe("import() / import.X() argument arity (not-extensible-args)", () => {

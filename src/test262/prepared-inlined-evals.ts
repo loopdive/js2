@@ -20,7 +20,14 @@ import {
   sourceWritesMemberNamed,
 } from "../shared/intrinsic-prototype-writes.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
-import { applyEdits, isBroughtIn, markWrittenOver, type TextEdit, type WrittenOver } from "../shared/written-over-source.js";
+import {
+  applyEdits,
+  isBroughtIn,
+  markWrittenOver,
+  type TextEdit,
+  unmaskedText,
+  type WrittenOver,
+} from "../shared/written-over-source.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { globalEvalCallee } from "../eval-call-shape.js";
 import { ts } from "../ts-api.js";
@@ -98,8 +105,11 @@ function mayReplaceEval({ checker, sourceFiles }: MultiTypedAST): boolean {
   );
 }
 
-/** What TypeScript says of the form a text gets: a comma without an effect on its left, an arrow function with the global `this`. */
-const FORM_DIAGNOSTICS: ReadonlySet<number> = new Set([2695, 7041]);
+/**
+ * What TypeScript says of the form a text gets: a comma without an effect on its left, an arrow function with the
+ * global `this`. And of the types in it: the text is JavaScript, which stores any value anywhere.
+ */
+const FORM_DIAGNOSTICS: ReadonlySet<number> = new Set([2695, 7041, 2322, 2345]);
 
 /** `ast` with its files marked as made by `writtenOver`, and without the diagnostics that only the edits cause. */
 export function markedAsWritten(ast: MultiTypedAST, writtenOver: ReadonlyMap<string, WrittenOver>): MultiTypedAST {
@@ -127,7 +137,7 @@ function written(
     const edits = editsOf(source);
     if (edits.length === 0) continue;
     inlined[name] = applyEdits(source.text, edits);
-    writtenOver.set(source.fileName, { source: source.text, edits, before: before.get(source.fileName) });
+    writtenOver.set(source.fileName, { source: unmaskedText(source), edits, before: before.get(source.fileName) });
     isEdited = true;
   }
   if (!isEdited) return undefined;

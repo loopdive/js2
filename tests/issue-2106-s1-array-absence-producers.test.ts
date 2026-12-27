@@ -28,8 +28,8 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildWasiPolyfill } from "../src/runtime.js";
 
-async function run(source: string, undefinedSingleton: boolean): Promise<number> {
-  const result = await compile(source, { fileName: "test.ts", target: "wasi", undefinedSingleton });
+async function run(source: string): Promise<number> {
+  const result = await compile(source, { fileName: "test.ts", target: "wasi" });
   if (!result.success) {
     throw new Error(`compile failed: ${result.errors?.[0]?.message ?? "unknown error"}`);
   }
@@ -71,27 +71,18 @@ const PRESENT = `export function test(): number {
 
 describe("#2106 S1 array-absence producers (flag ON)", () => {
   it("array-pattern OOB decl destructuring defaults fire (was raw null → default skipped)", async () => {
-    expect(await run(P1, true)).toBe(1);
+    expect(await run(P1)).toBe(1);
   });
 
   it("absent optional/default parameter padding fires the default", async () => {
-    expect(await run(P2, true)).toBe(1);
+    expect(await run(P2)).toBe(1);
   });
 
   it("for-of loop-head array-destructuring default fires on an OOB element", async () => {
-    expect(await run(P3, true)).toBe(1);
+    expect(await run(P3)).toBe(1);
   });
 
   it("present value / explicit undefined / present null are unaffected (§13.15.5.3)", async () => {
-    expect(await run(PRESENT, true)).toBe(1);
-  });
-
-  it("flag OFF control: legacy path still applies OOB defaults (byte-inert regime)", async () => {
-    // Under the legacy conflated regime the OOB default also fires (ref.is_null
-    // catches the raw null) — this proves the fix is additive, not a behavior
-    // change for flag-off.
-    expect(await run(P1, false)).toBe(1);
-    expect(await run(P2, false)).toBe(1);
-    expect(await run(P3, false)).toBe(1);
+    expect(await run(PRESENT)).toBe(1);
   });
 });
