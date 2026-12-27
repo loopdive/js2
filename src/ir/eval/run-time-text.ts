@@ -63,19 +63,23 @@ function thisAt(site: ts.Node): string {
 
 /** The program's own variables that code at `site` reaches. Other globals the engine finds on the global object. */
 function namesAround(site: ts.CallExpression, checker: ts.TypeChecker) {
+  const meaning = ts.SymbolFlags.Value | ts.SymbolFlags.Alias;
   const own = checker
-    .getSymbolsInScope(site, ts.SymbolFlags.Value | ts.SymbolFlags.Alias)
+    .getSymbolsInScope(site, meaning)
     .filter(({ name, declarations }) => {
       const isOwn = declarations?.some((declaration) => !declaration.getSourceFile().isDeclarationFile);
       return isOwn && ts.isIdentifierStart(name.codePointAt(0)!, ts.ScriptTarget.Latest) && !isPrivateName(name);
-    });
-  const nameOf = ({ name }: ts.Symbol): string => name;
+    })
+    .map(({ name }) => name);
+  // What a module exports has a symbol inside of it that does not say how it is declared.
+  const isVariable = (name: string): boolean => {
+    const symbol = checker.resolveName(name, site, meaning, false);
+    return symbol !== undefined && isWritable(symbol);
+  };
+  const isConstant = (name: string): boolean => !isVariable(name);
   return {
-    writable: own.filter(isWritable).map(nameOf),
-    constant: [
-      ...own.filter((symbol) => !isWritable(symbol)).map(nameOf),
-      ...(hasArguments(site) ? ["arguments"] : []),
-    ],
+    writable: own.filter(isVariable),
+    constant: [...own.filter(isConstant), ...(hasArguments(site) ? ["arguments"] : [])],
   };
 }
 
