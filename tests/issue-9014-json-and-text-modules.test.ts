@@ -205,14 +205,16 @@ var out = Object.getOwnPropertyNames(ns) + text;`,
       "export const n = 1;1",
     ));
 
-  it("is refused where one source asks for the file under two types", async () =>
-    expect(
-      await modulesRefusal({
-        "entry.mjs": `import text from "./n.mjs" with { type: "text" }; import n from "./n.mjs"; text; n;`,
-        "n.mjs": "export default 1;",
+  it("stands beside the module of the same file", () =>
+    modulesAnswer(
+      {
+        "entry.mjs": `import text from "./n.mjs" with { type: "text" }; import n, { twice } from "./n.mjs";
+var out = [typeof text, text.length, n, twice(4)].join();`,
+        "n.mjs": "export default 1; export function twice(n) { return n * 2; }",
         ...asText("n.mjs", "export default 1;"),
-      }),
-    ).toMatch(/requested as/));
+      },
+      "string,17,1,8",
+    ));
 });
 
 describe("#9014 `globalThis` in a program of modules", () => {

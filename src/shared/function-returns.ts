@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Shared source analysis of function returns. */
-import { ts } from "../../ts-api.js";
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { isClassConstructor } from "../../shared/class-syntax.js";
-import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
+import { ts } from "../ts-api.js";
+import { skipOuterExpressions } from "./binding-writes.js";
+import { isClassConstructor } from "./class-syntax.js";
+import { isResourceDeclarationList } from "./var-declaration-lists.js";
 
 /** True when some `return <expr>` of `body`, outside nested function-likes and classes, satisfies `predicate`. */
 export function someReturnedValue(body: ts.Block, predicate: (value: ts.Expression) => boolean): boolean {

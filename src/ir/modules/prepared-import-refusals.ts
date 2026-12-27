@@ -136,7 +136,7 @@ export function unlinkedName(moduleExports: ModuleExports, node: ts.Node): strin
 
 /**
  * (#9014) Why the attributes of `node`, an `import` or an `export … from`, cannot be served: none a module has, or a
- * type its file has no module of, or not the one the checker binds its names to (`checkedModule`).
+ * type its file has no module of.
  */
 function attributesRefusal({ input, moduleExports }: RefusalContext, node: ts.Node): string | undefined {
   const specifier = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier : undefined;

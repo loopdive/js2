@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9554) What a value of a JavaScript file is, js2 finds itself: the checker below throws when it is asked for the type
-// of one. It still answers names, annotations, the library's declarations and the signatures of built-in methods.
+// (#9554) What a value of a JavaScript file is, js2 finds itself: a compile that asks TypeScript for a program throws.
 import { describe, expect, it, vi } from "vitest";
 import { compileMulti } from "../src/test262/test262-prepared-entry.js";
-import { ts } from "../src/ts-api.js";
-import { JS_SOURCE_FILE_RE } from "../src/shared/js-source-file.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 import {
   buildNumberProgram,
@@ -15,38 +12,12 @@ import {
   seen,
 } from "./helpers/number-programs.js";
 
-vi.mock("../src/checker/program-type-checker.js", async (original) => {
-  const { programTypeChecker } = await original<typeof import("../src/checker/program-type-checker.js")>();
-  return { programTypeChecker: (program: ts.Program) => withoutInference(programTypeChecker(program)) };
-});
-
-function withoutInference(checker: ts.TypeChecker): ts.TypeChecker {
-  /** `question`, refused for what `asked` finds in a JavaScript file without a type that the compiler declared. */
-  const refusing =
-    <Args extends unknown[], Answer>(
-      question: (...args: Args) => Answer,
-      asked: (...args: Args) => ts.Node | undefined,
-    ) =>
-    (...args: Args): Answer => {
-      const node = asked(...args);
-      if (
-        node &&
-        !ts.isTypeNode(node) &&
-        !(node as { type?: ts.TypeNode }).type &&
-        JS_SOURCE_FILE_RE.test(node.getSourceFile().fileName)
-      )
-        throw new Error(`asked TypeScript for the type of ${node.getText()}`);
-      return question(...args);
-    };
-  return {
-    ...checker,
-    getTypeAtLocation: refusing(checker.getTypeAtLocation, (node) => node),
-    getTypeOfSymbol: refusing(checker.getTypeOfSymbol, (symbol) => symbol.valueDeclaration),
-    getTypeOfSymbolAtLocation: refusing(checker.getTypeOfSymbolAtLocation, (symbol) => symbol.valueDeclaration),
-    getContextualType: refusing(checker.getContextualType, (node) => node),
-    getReturnTypeOfSignature: refusing(checker.getReturnTypeOfSignature, (signature) => signature.declaration),
-  };
-}
+vi.mock("../src/type-checker.js", async (original) => ({
+  ...(await original<typeof import("../src/type-checker.js")>()),
+  createProgram() {
+    throw new Error("asked TypeScript");
+  },
+}));
 
 const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
   "numbers through calls": [`function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }`, `return fib(15);`],

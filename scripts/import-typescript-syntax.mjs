@@ -27,7 +27,9 @@ const EXPORTED_FILES = new Set(
 const LEFT_OUT = new Set(["createSourceMapSource"]);
 /** Other names: of other files, not public, or `SyntaxKind`, which the bundle has among the lines of `tracing.ts`. */
 const EXPORTED_NAMES = [
+  "SymbolObject",
   "SyntaxKind",
+  "bindSourceFile",
   "flattenDiagnosticMessageText",
   "forEachDynamicImportOrRequireCall",
   "getErrorSpanForNode",
@@ -47,14 +49,17 @@ const EXPORTED_NAMES = [
   "version",
 ];
 
-/** The classes of nodes with the methods and with `text`, as the package has them. It adds them with its editor services. */
+/** The classes of nodes and symbols with the methods and with `text`, as the package has them. It adds them with its editor services. */
 const NODE_CLASSES = {
   getNodeConstructor: "NodeObject",
   getTokenConstructor: "TokenObject",
   getIdentifierConstructor: "IdentifierObject",
   getPrivateIdentifierConstructor: "PrivateIdentifierObject",
   getSourceFileConstructor: "SourceFileObject",
+  getSymbolConstructor: "SymbolObject",
 };
+/** The methods of those classes that serve an editor. */
+const isForEditors = (node) => ts.isMethodDeclaration(node) && /^get.*(?:JsDoc|Documentation)/.test(node.name.text);
 
 const COPY = join(import.meta.dirname, "../src/frontend/typescript-syntax");
 const lib = dirname(createRequire(import.meta.url).resolve("typescript"));
@@ -121,6 +126,7 @@ const isPropertyName = (node) => {
 function namedIn(statement) {
   const names = new Set();
   const visit = (node) => {
+    if (isForEditors(node)) return;
     if (ts.isIdentifier(node) && declaredBy.has(node.text) && !isPropertyName(node)) {
       const symbol = checker.resolveName(node.text, node, ts.SymbolFlags.Value, /*excludeGlobals*/ false);
       const scope =
@@ -181,8 +187,16 @@ const statements = neededBy([...exported, "setObjectAllocator", ...Object.values
 const reported = new Set(
   statements.flatMap((s) => [...s.getText().matchAll(/\bDiagnostics\.(\w+)/g)].map(([, name]) => name)),
 );
+function withoutEditorMethods(statement, { members }) {
+  const left = members.filter(isForEditors);
+  const starts = [statement.getStart(), ...left.map(({ end }) => end)];
+  const ends = [...left.map((method) => method.getFullStart()), statement.end];
+  return starts.map((start, index) => text.slice(start, ends[index])).join("");
+}
 function textOf(statement) {
   const [table] = statement.declarationList?.declarations ?? [];
+  if (table?.initializer && ts.isClassExpression(table.initializer))
+    return withoutEditorMethods(statement, table.initializer);
   if (table?.name.text !== "Diagnostics") return statement.getText();
   const messages = table.initializer.properties.filter(({ name }) => reported.has(name.text));
   return `var Diagnostics = {\n${messages.map((message) => `  ${message.getText()}`).join(",\n")}\n};`;

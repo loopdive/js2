@@ -12,23 +12,25 @@ import { forEachChild, ts } from "../ts-api.js";
 import { planFixedWidthTypes } from "./fixed-width-types.js";
 import { appendHostEntries, dropReplacedExports, hostEntries } from "./host-functions.js";
 import { replaceChild, SourceEdits } from "./source-edits.js";
-import { sourceProgram, type SourceProgram } from "./source-program.js";
+import { type FindTypes, ownChecker } from "./own-checker.js";
+import { sourceProgram, type OwnProgram } from "./source-program.js";
 
 /**
  * `program` without its hints and with the conversions of its fixed-width types (#8930), and an error at each place that
  * cannot be given such a type. `parse` answers a file of the program as it is before a program binds it.
  */
 export function withoutTypeHints(
-  program: SourceProgram,
+  program: OwnProgram,
   entry: string,
   host: ts.CompilerHost,
   parse: (source: ts.SourceFile) => ts.SourceFile,
-): { readonly program: SourceProgram; readonly refusals: readonly ts.Diagnostic[] } {
-  const checker = program.getTypeChecker();
+  findTypes: FindTypes | undefined,
+): { readonly program: OwnProgram; readonly refusals: readonly ts.Diagnostic[] } {
   const sources = program.getSourceFiles().filter((source) => !source.isDeclarationFile);
-  const { edits: planned, refusals } = planFixedWidthTypes(checker, sources);
   const edited = new Map<string, ts.SourceFile>();
   const entrySource = program.getSourceFile(entry)!;
+  const checker = ownChecker(program, entrySource, findTypes);
+  const { edits: planned, refusals } = planFixedWidthTypes(checker, sources);
   const called = isTypeScript(entrySource) ? hostEntries(checker, entrySource) : [];
   for (const source of sources) {
     const edits = planned.get(source) ?? new SourceEdits();

@@ -80,12 +80,19 @@ const SOURCE = /.\.(?:tsx?|[cm]ts|json)$/;
 const REFERENCED_WITHOUT_EXTENSION = [".ts", ".tsx", ".d.ts", ".js", ".jsx"];
 const JAVASCRIPT = /.\.(?:jsx?|[cm]js)$/;
 
+export interface ProgramFiles {
+  readonly files: readonly ts.SourceFile[];
+  /** The name of the file that each specifier leads to. */
+  readonly modules: ReadonlyMap<ts.Node, string>;
+}
+
 export function programFiles(
   roots: readonly string[],
   options: ts.CompilerOptions,
   host: ts.CompilerHost,
-): readonly ts.SourceFile[] {
+): ProgramFiles {
   const found = new Map<string, ts.SourceFile | undefined>();
+  const targets = new Map<ts.Node, string>();
   const library: ts.SourceFile[] = [];
   const own: ts.SourceFile[] = [];
   const setExternalModuleIndicator = internal.getSetExternalModuleIndicator(options);
@@ -118,13 +125,17 @@ export function programFiles(
     }
     const modules = importedModules(file, options);
     const resolved = host.resolveModuleNameLiterals!(modules, name, undefined, options, file, undefined);
-    for (const { resolvedModule } of resolved) if (resolvedModule) add(resolvedModule.resolvedFileName, own);
+    resolved.forEach(({ resolvedModule }, index) => {
+      if (!resolvedModule) return;
+      targets.set(modules[index]!, resolvedModule.resolvedFileName);
+      add(resolvedModule.resolvedFileName, own);
+    });
     files.push(file);
     return true;
   };
   for (const root of roots) add(root, own);
   if (!own.some(({ hasNoDefaultLib }) => hasNoDefaultLib)) add(host.getDefaultLibFileName(options), library);
-  return [...library.sort((a, b) => libraryRank(a) - libraryRank(b)), ...own];
+  return { files: [...library.sort((a, b) => libraryRank(a) - libraryRank(b)), ...own], modules: targets };
 }
 
 const LIBRARY_FILES = ["lib.d.ts", ...new Set(libMap.values())];

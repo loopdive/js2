@@ -13,6 +13,9 @@ area: ir, frontend
 goal: ir-full-coverage
 sprint: current
 related: [8932, 8980, 9156, 9554, 9782, 9788, 9818]
+oracle-ratchet-allow:
+  # 2026-12-27: the type of a function that an export hands out goes to the export's reader as it is. Issue 10009 answers it without TypeScript.
+  - src/ir-option/export-types.ts
 ---
 
 # #9876 — Exports of JavaScript files without TypeScript's inference

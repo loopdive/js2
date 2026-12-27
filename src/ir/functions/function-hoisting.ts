@@ -47,7 +47,7 @@ import { sharesFunctionBinding } from "../modules/script-function-bindings.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { areCaptures, mayBeWritten, sharedStorage } from "./shared-bindings.js";
-import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
+import { directFunctionExit, statementsThroughReturn } from "../../shared/function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 import { isFunctionScopeBoundary, parametersOf, type VarScope } from "../../shared/var-scopes.js";
 

@@ -1,38 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9382) On the Prepared path a local's own value says whether it is a number or a boolean. TypeScript is not asked:
- * each program runs with its inferred types and with `any` in their place, and answers as the JS engine does.
+ * each program answers as the JS engine does.
  */
-import { describe, expect, it, vi } from "vitest";
-import * as programTypeChecker from "../src/checker/program-type-checker.js";
+import { describe, expect, it } from "vitest";
 import {
   buildNumberProgram,
   expectedNumber,
   type NumberProgram,
   numberProgramSource,
+  seen,
 } from "./helpers/number-programs.js";
-import { untypedChecker } from "./helpers/untyped-checker.js";
-
-const state = vi.hoisted(() => ({ untyped: false, asked: 0 }));
-vi.mock("../src/checker/program-type-checker.js", async (original) => {
-  const actual = await original<typeof programTypeChecker>();
-  return {
-    programTypeChecker: (program: Parameters<typeof actual.programTypeChecker>[0]) => {
-      state.asked++;
-      const checker = actual.programTypeChecker(program);
-      return state.untyped ? untypedChecker(checker) : checker;
-    },
-  };
-});
-
-/** `body` ends with `out`, a list of what it saw. The program answers a hash of its text. */
-const seen = (module: string, body: string): NumberProgram => [
-  module,
-  `const out = []; ${body}
-   const text = out.join(); let hash = text.length;
-   for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
-   return hash;`,
-];
 
 const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
   "an array of numbers and counters": [
@@ -107,15 +85,9 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
   ),
 };
 
-describe.each([
-  ["wasmgc", false],
-  ["wasmgc", true],
-  ["linear", true],
-] as const)("the answers on %s, untyped: %s", (backend, untyped) => {
+describe.each(["wasmgc", "linear"] as const)("the answers on %s", (backend) => {
   it.each(Object.entries(PROGRAMS))("%s", async (_name, program) => {
     const source = numberProgramSource(program);
-    Object.assign(state, { untyped, asked: 0 });
     expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
-    expect(state.asked).toBeGreaterThan(0);
   });
 });

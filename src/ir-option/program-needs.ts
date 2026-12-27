@@ -132,13 +132,13 @@ export const areMetInNode = (needs: readonly { readonly what: string }[]): boole
   needs.length > 0 && needs.every(({ what }) => NEEDS_OF_NODE.has(what));
 
 /** What the use of a page's global asks beyond its value, a call, `new` and `instanceof`. */
-function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | undefined {
+function lacksOfPage(name: ts.Identifier, symbol: ts.Symbol, checker: ts.TypeChecker): string | undefined {
   const { parent } = name;
   if (ts.isExpressionWithTypeArguments(parent)) return `a class that extends '${name.text}'`;
   const isOwnMember =
     ts.isPropertyAccessExpression(parent) &&
     parent.expression === name &&
-    checker.getTypeAtLocation(name).getConstructSignatures().length > 0;
+    checker.getTypeOfSymbolAtLocation(symbol, name).getConstructSignatures().length > 0;
   return isOwnMember ? `'${name.text}.${parent.name.text}'` : undefined;
 }
 
@@ -193,8 +193,8 @@ export function programNeeds(
     if (ts.isIdentifier(node) && isCandidate(node.text)) {
       const symbol = valueSymbol(node, checker);
       // A property of `globalThis` has no symbol: the page's globals are names only.
-      const isOfPage = symbol !== undefined && joined.page?.has(node.text) === true;
-      const what = isOfPage ? lacksOfPage(node, checker) : `'${node.text}'`;
+      const ofPage = symbol !== "none" && joined.page?.has(node.text) ? symbol : undefined;
+      const what = ofPage ? lacksOfPage(node, ofPage, checker) : `'${node.text}'`;
       const isServed = (system && isBareProcess(node)) || (webgpu && isWebgpuName(node));
       if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node, checker))
         add({ what, at: node });

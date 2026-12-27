@@ -96,7 +96,7 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
-import { someReturnedValue } from "../functions/function-returns.js";
+import { someReturnedValue } from "../../shared/function-returns.js";
 import { boundCodeStrictness, programAbsences, programFacts, type ProgramFacts } from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
@@ -838,8 +838,9 @@ export function programDynamicContracts(
   const { checker, libraryRole } = input;
   // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
   const exportedAsValue = remembered((fn: ts.FunctionDeclaration) => exportsAsValue(checker, fn, input));
+  const isExported = exportedDeclarations(moduleExports);
   const hostCalled = (fn: ts.FunctionDeclaration): boolean =>
-    hasModifier(fn, ts.SyntaxKind.ExportKeyword) && exportLeavesProgram(fn, input) && !exportedAsValue(fn);
+    exportLeavesProgram(fn, input) && isExported(fn) && !exportedAsValue(fn);
   const policy: LanePolicy = { ...input.policy, hostCalled };
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   const functionObjects = createsFunctionObjects(policy);
@@ -1099,6 +1100,14 @@ export function programDynamicContracts(
       return legalized;
     },
   };
+}
+
+/** Whether its module exports a declaration, as `export function f() {}` or as `export { f }`. */
+function exportedDeclarations(modules: ModuleExports): (declaration: ts.Declaration) => boolean {
+  const exportsOf = remembered(
+    (source: ts.SourceFile) => new Set(modules.exportedNames(source).map((name) => modules.resolve(source, name))),
+  );
+  return (declaration) => exportsOf(declaration.getSourceFile()).has(declaration);
 }
 
 /** The resolver's questions about what a value may be, which the provenance answers. */

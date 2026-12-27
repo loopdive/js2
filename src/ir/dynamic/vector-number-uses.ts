@@ -20,7 +20,7 @@ import {
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
-import { everyReturn } from "../functions/function-returns.js";
+import { everyReturn } from "../../shared/function-returns.js";
 import { asVal, irDynamic, type IrValueId } from "../nodes.js";
 import { isNumberFact } from "./proven-numbers.js";
 import type { SourceNumberVectors } from "./source-number-vectors.js";

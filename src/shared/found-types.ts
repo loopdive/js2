@@ -14,4 +14,8 @@ export interface FoundTypes {
   readonly ofValue: (expression: ts.Expression) => FoundType | undefined;
   readonly ofDeclaration: (declaration: ts.VariableDeclaration | ts.ParameterDeclaration) => FoundType | undefined;
   readonly ofResult: (fn: ts.SignatureDeclaration) => FoundType | undefined;
+  /** The built-in object, by name, that `node` reads a member of: `Array` for `[1].map` and `[1].length`. */
+  readonly holderOf: (node: ts.PropertyAccessExpression) => string | undefined;
+  /** The members `key` of the program's classes that `receiver` can have; `undefined` where it may have others too. */
+  readonly membersOf: (receiver: ts.Expression, key: string) => readonly ts.ClassElement[] | undefined;
 }

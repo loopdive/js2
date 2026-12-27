@@ -21,14 +21,13 @@ import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { lazily } from "../shared/lazily.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
-import { boundNames } from "./binder-names.js";
-import { type FindTypes, flowChecker } from "./flow-checker.js";
+import { type FindTypes, ownChecker } from "./own-checker.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { withoutTypeHints } from "./type-hints.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
 import { shadowedLibTypes, withoutLibTypes } from "./shadowed-lib-types.js";
-import { sourceProgram, type SourceProgram } from "./source-program.js";
+import { sourceProgram, type OwnProgram, type SourceProgram } from "./source-program.js";
 import { separateDefaultExport } from "./written-default-export.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
@@ -356,10 +355,13 @@ export function getUserSemanticDiagnostics(
 ): ts.Diagnostic[] {
   const out: ts.Diagnostic[] = [];
   if (skipped === true) return out;
-  programTypeChecker(program); // before the first check, which asks the same checker
-  for (const sf of program.getSourceFiles()) {
-    if (program.isSourceFileDefaultLibrary(sf) || isKnownLibName(sf.fileName)) continue;
-    if (skipped === "of-javascript" && isInJavaScriptFile(sf)) continue;
+  const isJudged = (sf: ts.SourceFile): boolean =>
+    !program.isSourceFileDefaultLibrary(sf) &&
+    !isKnownLibName(sf.fileName) &&
+    !(skipped === "of-javascript" && isInJavaScriptFile(sf));
+  const judged = program.getSourceFiles().filter(isJudged);
+  if (judged.length > 0) programTypeChecker(program); // before the first check, which asks the same checker
+  for (const sf of judged) {
     out.push(...program.getSemanticDiagnostics(sf));
   }
   return out;
@@ -406,7 +408,7 @@ export interface AnalyzeOptions {
   skipSemanticDiagnostics?: boolean | "of-javascript";
   /** (#8886, #9065) What a graph's parameters and results surely hold; the result's checker types them so. */
   provenTypes?: (
-    program: SourceProgram,
+    program: OwnProgram,
     sources: readonly ts.SourceFile[],
     entry: ts.SourceFile,
   ) => readonly ProvenDeclaration[];
@@ -1245,8 +1247,13 @@ export function analyzeMultiSource(
   // A file with a syntax error is not compiled, and its parse has holes.
   const { program, refusals: fixedWidthRefusals } =
     analyzeOptions?.typesAreHints && syntacticDiagnostics.length === 0
-      ? withoutTypeHints(written, normalizedEntry, compilerHost, ({ fileName, languageVersion }) =>
-          prepare(compilerHost.getSourceFile(fileName, { languageVersion, jsDocParsingMode })!),
+      ? withoutTypeHints(
+          written,
+          normalizedEntry,
+          compilerHost,
+          ({ fileName, languageVersion }) =>
+            prepare(compilerHost.getSourceFile(fileName, { languageVersion, jsDocParsingMode })!),
+          analyzeOptions.findTypes,
         )
       : { program: written, refusals: [] };
 
@@ -1270,8 +1277,11 @@ export function analyzeMultiSource(
       analyzeOptions?.provenTypes?.(program, userSourceFiles, entrySourceFile) ?? [],
     ),
   );
-  const names = lazily(() => boundNames(program));
-  const checker = lazily(() => flowChecker(declared(), entrySourceFile, analyzeOptions?.findTypes));
+  const names = lazily(() => ownChecker(program, entrySourceFile));
+  const findTypes = analyzeOptions?.findTypes;
+  const checker = lazily(() =>
+    findTypes ? ownChecker(declared(), entrySourceFile, findTypes) : programTypeChecker(declared()),
+  );
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,

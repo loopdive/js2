@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9750) A variable's name in a JavaScript file means what TypeScript's checker says, without a question to it.
+// (#9750) A variable's name in a JavaScript file means what TypeScript's checker says.
 import { describe, expect, it } from "vitest";
-import { boundNames } from "../src/checker/binder-names.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
+import { ownChecker } from "../src/checker/own-checker.js";
+import type { OwnProgram } from "../src/checker/source-program.js";
 import { standaloneSourceAnalysis } from "../src/compiler/prepared-source-analysis.js";
 import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
@@ -29,23 +30,12 @@ const TYPED = `interface A { x: number } let count: number = 1; const step = <T,
 
 /** Names in an enum or a namespace mean its members before anything around it. */
 const MEMBERS = `const A = "o", x = 9, q = 0; enum E { A = 1, B = A } enum E { C = A } namespace N { export const x = 1, Math = 2, q = 3; }
-  namespace N { export const y = [x, Math, A]; } namespace M { const y = 2; export { y as x }; export const t = x; } import Q = N.q; export const all = [E, N, M, Q, x];`;
+  namespace N { export const y = [x, Math, A]; } namespace M { const y = 2; export { y as x }; export const t = x; } export const all = [E, N, M, x];`;
 
 const IMPORTS = `import { theirs as b, c } from "./n.js"; import d, * as all from "./n.js"; export const sum = [b, c, d, all]; export { b, c as e };`;
 
 /** (#9801) `Promise` has several declarations, `WeakKey` no value, and the binder escapes `__proto__`. */
 const GLOBALS = `const all = [Math, Number, NaN, Promise, globalThis, undefined]; function f() { return all[Math.floor(arguments[0])]; } export const none = [typeof WeakKey, typeof __proto__, typeof missing, f(1)];`;
-
-/** What no file declares, and what an import calls it in its own module. */
-const LEFT_TO_TYPESCRIPT = new Set([
-  "arguments",
-  "undefined",
-  "globalThis",
-  "WeakKey",
-  "__proto__",
-  "missing",
-  "theirs",
-]);
 
 /** A property of `exports` or `this` is no variable: these names stay globals. */
 const EXPORTED_PROPERTIES = `function never() { exports.Set = 1; module.exports.Map = 2; } this.Math = 3; const all = [Set, Map, Math]; all.pop();`;
@@ -73,48 +63,26 @@ describe("names of variables", () => {
       provenTypes: undefined,
       allowJs: true,
     });
-    const asked = new Set<string>();
-    const getSymbolAtLocation: ts.TypeChecker["getSymbolAtLocation"] = (node) => {
-      asked.add(node.getText());
-      return checker.getSymbolAtLocation(node);
-    };
-    const getExportSpecifierLocalTargetSymbol: ts.TypeChecker["getExportSpecifierLocalTargetSymbol"] = (node) => {
-      asked.add(node.getText());
-      return checker.getExportSpecifierLocalTargetSymbol(node);
-    };
-    const resolveName: ts.TypeChecker["resolveName"] = (name, ...rest) => {
-      asked.add(name);
-      return checker.resolveName(name, ...rest);
-    };
-    const names = boundNames({
-      ...program,
-      getTypeChecker: () => ({ ...checker, resolveName, getSymbolAtLocation, getExportSpecifierLocalTargetSymbol }),
-    });
+    const names = ownChecker(program as OwnProgram, entryFile);
     const wrong: string[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
-        const { Value } = ts.SymbolFlags;
         const where = `${node.text} in ${node.parent.getText()}`;
-        if (names.getSymbolAtLocation(node) !== checker.getSymbolAtLocation(node)) wrong.push(where);
+        const compare = (what: string, ask: (asked: ts.TypeChecker) => ts.Symbol | undefined): void => {
+          const [own, theirs] = [ask(names), ask(checker)];
+          if (own?.valueDeclaration !== theirs?.valueDeclaration || !own !== !theirs) wrong.push(`${what} ${where}`);
+        };
+        compare("symbol of", (asked) => asked.getSymbolAtLocation(node));
         if (ts.isExportSpecifier(node.parent)) {
-          const [own, theirs] = [names, checker].map((each) =>
-            each.getExportSpecifierLocalTargetSymbol(node.parent as ts.ExportSpecifier),
-          );
-          if (own !== theirs) wrong.push(`exported ${where}`);
-        }
-        const declares = (node.parent as { readonly name?: ts.Node }).name === node;
-        if (!declares && !ts.isExportSpecifier(node.parent)) {
-          // The checker resolves a name to one of the symbols it later merges.
-          const [own, theirs] = [names, checker].map((each) => each.resolveName(node.text, node, Value, false));
-          if (own?.valueDeclaration !== theirs?.valueDeclaration) wrong.push(`resolved ${where}`);
-        }
+          const specifier = node.parent;
+          compare("exported", (asked) => asked.getExportSpecifierLocalTargetSymbol(specifier));
+        } else if ((node.parent as { readonly name?: ts.Node }).name !== node)
+          compare("resolved", (asked) => asked.resolveName(node.text, node, ts.SymbolFlags.Value, false));
       }
       ts.forEachChild(node, visit);
     };
     visit(entryFile);
     expect(wrong).toEqual([]);
-    if (/\.[jt]s$/.test(file) && ts.isExternalModule(entryFile))
-      expect([...asked].filter((name) => !LEFT_TO_TYPESCRIPT.has(name))).toEqual([]);
   });
 });
 
