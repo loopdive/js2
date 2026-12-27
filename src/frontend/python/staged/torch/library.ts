@@ -14,5 +14,5 @@ export const TORCH: StagedLibrary = {
     ["torch.nn.functional", FUNCTIONS],
     ["torch.nn.init", INITIALIZATION],
   ]),
-  kernels: TORCH_KERNELS,
+  kernels: [TORCH_KERNELS],
 };

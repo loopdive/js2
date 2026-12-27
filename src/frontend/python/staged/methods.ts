@@ -79,6 +79,9 @@ function joinedLater(run: Evaluator, separator: Scalar, items: Dynamic, at: Node
   return all.get("all")!;
 }
 
+const placeOf = (run: Evaluator, { items }: ListObject | Tuple, value: Value, at: Node): number =>
+  items.findIndex((item) => isKnownTrue(run, comparison(run, "==", item, value, at), at));
+
 const LIST: Readonly<Record<string, Signature<MethodOf<ListObject>>>> = {
   append: takes(1, (run, self, [value]) => {
     run.heap.set(self.cells, "items", tuple([...self.items, value!]));
@@ -88,11 +91,24 @@ const LIST: Readonly<Record<string, Signature<MethodOf<ListObject>>>> = {
     run.heap.set(self.cells, "items", tuple([...self.items, ...run.iterate(values!, at)]));
     return NONE;
   }),
+  insert: takes(2, (run, self, [place, value], at) => {
+    if (place!.kind !== "int") return refuse("only a place known at compile time is supported here", at);
+    const items = [...self.items];
+    items.splice(place!.value, 0, value!);
+    run.heap.set(self.cells, "items", tuple(items));
+    return NONE;
+  }),
+  remove: takes(1, (run, self, [value], at) => {
+    const index = placeOf(run, self, value!, at);
+    if (index < 0) raise("ValueError", "list.remove(x): x not in list", at);
+    run.heap.set(self.cells, "items", tuple(self.items.filter((_, place) => place !== index)));
+    return NONE;
+  }),
 };
 
 const SEQUENCE: Readonly<Record<string, Signature<MethodOf<ListObject | Tuple>>>> = {
   index: takes(1, (run, self, [value], at) => {
-    const index = self.items.findIndex((item) => isKnownTrue(run, comparison(run, "==", item, value!, at), at));
+    const index = placeOf(run, self, value!, at);
     return index < 0 ? raise("ValueError", `${self.kind}.index(x): x not in ${self.kind}`, at) : int(index);
   }),
 };

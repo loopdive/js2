@@ -11,6 +11,12 @@ export class Residual {
   position: PythonPosition = { line: 1, column: 1 };
   /** The kernels that may be called. */
   readonly kernels = new Set<string>();
+  /** The variables with the address of memory that was free before. */
+  readonly allocated = new Set<string>();
+  /** The variables of loops that count from 0 upwards, with what they stay below. */
+  readonly counting = new Map<string, number>();
+  /** The items that are surely there. */
+  readonly found = new WeakSet<object>();
   private block: Statement[] = [];
   /** The variables that already hold the value of an expression, in this block and those around it. */
   private known = new Map<string, Dynamic>();
@@ -52,8 +58,8 @@ export class Residual {
     return this.count;
   }
 
-  isNewer({ name }: Dynamic, than: number): boolean {
-    return Number(name.slice(1)) > than;
+  isNewer({ name }: Dynamic, than: number | Dynamic): boolean {
+    return Number(name.slice(1)) > (typeof than === "number" ? than : Number(than.name.slice(1)));
   }
 
   assign({ name }: Dynamic, value: Expression): void {

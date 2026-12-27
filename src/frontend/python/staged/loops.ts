@@ -3,7 +3,7 @@
 import { PythonCompileError, refuse } from "../diagnostics.js";
 import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
 import { Joiner } from "./branches.js";
-import { Ended, Raised } from "./errors.js";
+import { Ended, NeedsFirstPass, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { truthOf, evaluate } from "./expressions.js";
 import type { Change, Heap, Mark } from "./heap.js";
@@ -31,6 +31,8 @@ import {
 /** How many passes of a loop become code one behind the other where the loop itself cannot stay. */
 const MAX_COPIES = 1000;
 const MAX_PASSES = 1_000_000;
+/** How many passes may run ahead of a loop: the first one can change a number into one of a library. */
+const MAX_AHEAD = 2;
 /** After so many trials the variables of a loop have to be found: each trial finds at least one more. */
 const MAX_TRIALS = 50;
 
@@ -117,11 +119,13 @@ function repeated(run: Evaluator, at: Node, next: NextPass, rest?: Rest): Comple
     if (!pass) return undefined;
     const mark = heap.mark();
     const tried = trial(run, pass);
+    if (tried.error instanceof NeedsFirstPass) throw tried.error;
     if (tried.error instanceof Raised || tried.error instanceof Ended) {
       residual.append(tried.code);
       throw tried.error;
     }
-    const canStay = rest && !copies && (tried.error !== undefined || next(index + 1));
+    const isAhead = index === 0 && !tried.error && run.firstPassAhead.has(at);
+    const canStay = rest && !isAhead && copies < MAX_AHEAD && (tried.error !== undefined || next(index + 1));
     if (canStay && (tried.code.length || tried.error instanceof PythonCompileError)) {
       heap.undoTo(mark);
       const left = trial(run, () => rest(index) as undefined);
@@ -172,6 +176,8 @@ function startingAt(run: Evaluator, range: Range, index: number, at: Node): Rang
 function overRange(run: Evaluator, { start, stop, step }: Range, at: Node, pass: (value: Value) => Completion): void {
   const { residual } = run;
   const count = residual.fresh("int");
+  if (start.kind === "int" && start.value === 0 && stop.kind === "int" && step.kind === "int" && step.value > 0)
+    residual.counting.set(count.name, stop.value);
   const iterable = residual.call(
     "range",
     [start, stop, step].map((bound) => residual.of(bound)),
@@ -244,8 +250,9 @@ function loop(run: Evaluator, at: Node, statement: (body: Statement[]) => LoopSt
     for (const { variable, left } of joiner.pairs) residual.assign(variable, residual.of(left));
     residual.emit(statement(code));
     for (const { cells, name, value } of heads) heap.set(cells, name, value);
+    const loop = run.firstPassAhead.has(at) ? undefined : at;
     for (const { cells, name } of first)
-      heap.blur(cells, name, `'${name}' needs a value before this loop, because it is used behind it`, at);
+      heap.blur(cells, name, `'${name}' needs a value before this loop, because it is used behind it`, at, loop);
     return;
   }
   refuse("the values that this loop changes cannot be found", at);
@@ -314,7 +321,7 @@ function settle(
   const collect = (value: Value, head: Value | undefined): void => {
     if (head && isSame(value, head)) return;
     if (value.kind === "tuple") for (const item of value.items) collect(item, undefined);
-    else if (value.kind === "instance" && value.type.isValue && !kept.has(value)) {
+    else if (value.kind === "instance" && value.cells.has("_storage") && !kept.has(value)) {
       const storage = run.memory!.storageOf(value);
       // Moved, it would no longer share its elements with the other one.
       if (!run.residual.isNewer(storage, newest) || storages.has(storage.name))

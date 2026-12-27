@@ -57,6 +57,8 @@ export class Evaluator {
     readonly importModule: (name: string, at: Node) => ModuleObject,
     /** The module `name` in a library, which the library imports itself. */
     readonly partOf: (library: ModuleObject, name: string, at: Node) => ModuleObject | undefined,
+    /** The loops that set something in their first pass which is needed behind them. */
+    readonly firstPassAhead: ReadonlySet<Node>,
   ) {}
 
   call(callee: Value, args: Arguments, at: Node): Value {

@@ -21,7 +21,8 @@ import {
   type Value,
 } from "./values.js";
 
-export function itemOf(run: Evaluator, object: Value, index: Value, at: Node): Value {
+export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): Value {
+  const index = object.kind === "instance" || object.kind === "dict" ? given : indexIn(run, given, at);
   switch (object.kind) {
     case "range":
       return itemOf(run, tuple(run.iterate(object, at)), index, at);
@@ -56,7 +57,8 @@ export function itemOf(run: Evaluator, object: Value, index: Value, at: Node): V
   return refuse(`'${typeName(object)}[${typeName(index)}]' is not supported`, at);
 }
 
-export function setItem(run: Evaluator, object: Value, index: Value, value: Value, at: Node): void {
+export function setItem(run: Evaluator, object: Value, given: Value, value: Value, at: Node): void {
+  const index = object.kind === "list" ? indexIn(run, given, at) : given;
   if (object.kind === "list") {
     if (index.kind === "slice" || index.kind === "dynamic") refuse("this assignment to a list is not supported", at);
     const items = [...object.items];
@@ -67,6 +69,20 @@ export function setItem(run: Evaluator, object: Value, index: Value, value: Valu
   } else if (!run.special(object, "__setitem__", [index, value], at))
     refuse(`an assignment to '${typeName(object)}[${typeName(index)}]' is not supported`, at);
 }
+
+/** What stands for an integer as an index or a bound. */
+export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
+  run.special(value, "__index__", [], at) ?? value;
+
+const indexIn = (run: Evaluator, index: Value, at: Node): Value =>
+  index.kind === "slice"
+    ? {
+        ...index,
+        start: indexOf(run, index.start, at),
+        stop: indexOf(run, index.stop, at),
+        step: indexOf(run, index.step, at),
+      }
+    : indexOf(run, index, at);
 
 function position(index: Value, length: number, what: string, at: Node): number {
   if (index.kind !== "int" && index.kind !== "bool") {
@@ -87,9 +103,15 @@ function sliced<T>(items: readonly T[], { start, stop, step }: Slice, at: Node):
         ? value.value
         : refuse("a slice with bounds known only at run time is not supported here", at);
   const by = bound(step, 1);
-  if (by === 1) return items.slice(bound(start, 0), bound(stop, items.length));
-  if (by === -1 && start.kind === "none" && stop.kind === "none") return [...items].reverse();
-  return refuse("a slice with this step is not supported", at);
+  if (!by) return raise("ValueError", "slice step cannot be zero", at);
+  const { length } = items;
+  const [least, most] = by > 0 ? [0, length] : [-1, length - 1];
+  const placeOf = (value: Value, otherwise: number): number => {
+    const place = bound(value, otherwise);
+    return value.kind === "none" ? place : Math.min(most, Math.max(least, place < 0 ? place + length : place));
+  };
+  const [first, end] = by > 0 ? [placeOf(start, 0), placeOf(stop, length)] : [placeOf(start, most), placeOf(stop, -1)];
+  return Array.from({ length: Math.max(0, Math.ceil((end - first) / by)) }, (_, index) => items[first + index * by]!);
 }
 
 /** The values of a dict whose keys are 0, 1, 2 and so on. */
@@ -121,5 +143,7 @@ function fromTable(run: Evaluator, items: readonly Value[], index: Dynamic, at: 
   }
   const constants = items as readonly Scalar[];
   const table = residual.table(constants.map(keyOf).join(), () => constants.map((item) => residual.of(item)));
-  return residual.hold(type, residual.make({ kind: "index", object: table, index: residual.of(index) }));
+  const item = residual.make({ kind: "index", object: table, index: residual.of(index) });
+  if (residual.counting.get(index.name)! <= items.length) residual.found.add(item);
+  return residual.hold(type, item);
 }

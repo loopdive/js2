@@ -2,17 +2,18 @@
 /** Python's built-in functions and the modules of its library that evaluated programs use. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { attributeOf, attributeIfAny, isInstanceOf, setAttribute } from "./attributes.js";
+import { attributeOf, attributeIfAny, isInstanceOf, isSubclassOf, setAttribute } from "./attributes.js";
 import { chosen } from "./branches.js";
 import { exact, type NumberConstant, summed, toInteger } from "./arithmetic.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, entriesOf } from "./dicts.js";
+import { indexOf } from "./items.js";
 import { counting, iteratorOf, membersOf, valuesOf } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { calledLater } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
-import { fixed, reprOf, textOf } from "./text.js";
+import { fixed, formatted, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
   bool,
@@ -133,6 +134,12 @@ const quantified = (stopsAt: boolean): Signature<Call> =>
     return rest();
   });
 
+/** The function `math.what` of a number, or of an object that stands for one. */
+const ofFloat =
+  (what: string, call: (run: Evaluator, value: Scalar, at: Node) => Value): Call =>
+  (run, [value], at) =>
+    call(run, number(`math.${what}()`, run.special(value!, "__float__", [], at) ?? value, at), at);
+
 /** What `make` makes of a value of each of `args`, until one of them has none left. */
 function overAll(
   run: Evaluator,
@@ -178,8 +185,8 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     "flush",
   ),
   len: takes(1, (run, [value], at) => lengthOf(run, value!, at)),
-  range: takes([1, 3], (_, args, at) => {
-    const bounds = args.map((value) => (value.kind === "bool" ? int(Number(value.value)) : value));
+  range: takes([1, 3], (run, args, at) => {
+    const bounds = args.map((value) => (value.kind === "bool" ? int(Number(value.value)) : indexOf(run, value, at)));
     const [start, stop, step] = bounds.length === 1 ? [int(0), bounds[0]!] : bounds;
     for (const bound of bounds)
       if (typeName(bound) !== "int")
@@ -336,9 +343,17 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
         : ["function", "method", "builtin", "class"].includes(value!.kind),
     ),
   ),
-  type: takes(1, (_, [value], at) =>
-    value?.kind === "instance" ? value.type : refuse(`type() of a ${typeName(value!)} is not supported`, at),
+  type: takes(1, (run, [value], at) =>
+    value?.kind === "instance"
+      ? value.type
+      : (run.builtins.get(value!.kind === "class" ? "type" : typeName(value!)) ??
+        refuse(`type() of a ${typeName(value!)} is not supported`, at)),
   ),
+  issubclass: takes(2, (_, [type, wanted], at) => bool(isSubclassOf(type!, wanted!, at))),
+  divmod: takes(2, (run, [left, right], at) =>
+    tuple([operated(run, "//", left!, right!, at), operated(run, "%", left!, right!, at)]),
+  ),
+  format: takes([1, 2], (run, [value, spec = str("")], at) => formatted(run, value!, name(spec, at), at)),
   property: descriptor("property"),
   classmethod: descriptor("classmethod"),
   staticmethod: descriptor("staticmethod"),
@@ -357,10 +372,8 @@ function attributeOrNone(run: Evaluator, object: Value, attribute: string, at: N
   }
 }
 
-const root =
-  (what: string, compute: (value: number) => number, holds: (value: number) => boolean): Call =>
-  (run, [value], at) => {
-    const given = number(`math.${what}()`, value, at);
+const root = (what: string, compute: (value: number) => number, holds: (value: number) => boolean): Call =>
+  ofFloat(what, (run, given, at) => {
     if (!isConstant(given))
       return what === "sqrt"
         ? run.residual.hold(
@@ -375,25 +388,26 @@ const root =
         : refuse(`math.${what}() of a value known only at run time is not supported`, at);
     const known = Number(given.value);
     return holds(known) ? float(compute(known)) : raise("ValueError", "math domain error", at);
-  };
+  });
+
+const toWhole = (what: string, cut: (value: number) => number): Call =>
+  ofFloat(what, (_, given, at) =>
+    isConstant(given)
+      ? toInteger(Number(given.value), cut, at)
+      : refuse(`math.${what}() of a value known only at run time is not supported`, at),
+  );
 
 const MATH: Readonly<Record<string, Signature<Call>>> = {
   sqrt: takes(
     1,
     root("sqrt", Math.sqrt, (value) => !(value < 0)),
   ),
-  floor: takes(1, (_, [value], at) => {
-    const given = number("math.floor()", value, at);
-    return isConstant(given)
-      ? toInteger(Number(given.value), Math.floor, at)
-      : refuse("math.floor() of a value known only at run time is not supported", at);
-  }),
-  ceil: takes(1, (_, [value], at) => {
-    const given = number("math.ceil()", value, at);
-    return isConstant(given)
-      ? toInteger(Number(given.value), Math.ceil, at)
-      : refuse("math.ceil() of a value known only at run time is not supported", at);
-  }),
+  floor: takes(1, toWhole("floor", Math.floor)),
+  ceil: takes(1, toWhole("ceil", Math.ceil)),
+  trunc: takes(1, toWhole("trunc", Math.trunc)),
+  prod: takes(1, (run, [values], at) =>
+    membersOf(run, values!, at).reduce((total, value) => operated(run, "*", total, value, at), int(1)),
+  ),
 };
 
 const bind = (run: () => Evaluator, calls: Readonly<Record<string, Signature<Call>>>): [string, Value][] =>
@@ -408,4 +422,10 @@ const bind = (run: () => Evaluator, calls: Readonly<Record<string, Signature<Cal
 export const builtins = (run: () => Evaluator): Map<string, Value> => new Map(bind(run, BUILTINS));
 
 export const mathModule = (run: () => Evaluator): Map<string, Value> =>
-  new Map([...bind(run, MATH), ["pi", float(Math.PI)], ["e", float(Math.E)], ["inf", float(Infinity)]]);
+  new Map([
+    ...bind(run, MATH),
+    ["pi", float(Math.PI)],
+    ["e", float(Math.E)],
+    ["inf", float(Infinity)],
+    ["nan", float(NaN)],
+  ]);

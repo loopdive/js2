@@ -7,7 +7,7 @@ import { parsePython } from "../parser.js";
 import { refuse } from "../diagnostics.js";
 import type { Node, Statement } from "../syntax.js";
 import { builtins, mathModule } from "./builtins.js";
-import { Raised } from "./errors.js";
+import { NeedsFirstPass, Raised } from "./errors.js";
 import { Evaluator, positional } from "./evaluator.js";
 import { libraryWith } from "./libraries.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
@@ -31,6 +31,23 @@ export interface ResidualProgram {
 }
 
 export function residualProgram(main: SourceFile, find: FindModule): ResidualProgram {
+  const firstPassAhead = new Set<Node>();
+  const parsed = new Map<string, readonly Statement[]>();
+  for (;;)
+    try {
+      return evaluated(main, find, parsed, firstPassAhead);
+    } catch (error) {
+      if (!(error instanceof NeedsFirstPass)) throw error;
+      firstPassAhead.add(error.loop);
+    }
+}
+
+function evaluated(
+  main: SourceFile,
+  find: FindModule,
+  parsed: Map<string, readonly Statement[]>,
+  firstPassAhead: ReadonlySet<Node>,
+): ResidualProgram {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
   const start = { position: { line: 1, column: 1 } };
@@ -41,7 +58,11 @@ export function residualProgram(main: SourceFile, find: FindModule): ResidualPro
     // Before it runs, because another module that it imports can ask for it.
     run.heap.set(modules, name, module);
     const scope = new FileScope(cells, file.name, isLibrary);
-    run.inFile(scope, at, () => runStatements(run, scope, parsePython(file.text)));
+    run.inFile(scope, at, () => {
+      let statements = parsed.get(file.text);
+      if (!statements) parsed.set(file.text, (statements = parsePython(file.text)));
+      return runStatements(run, scope, statements);
+    });
     return module;
   };
 
@@ -50,7 +71,7 @@ export function residualProgram(main: SourceFile, find: FindModule): ResidualPro
     if (known) return known;
     const parent = name.includes(".") ? importModule(name.slice(0, name.lastIndexOf(".")), at) : undefined;
     const library = libraryWith(name);
-    if (library?.kernels) kernels.add(library.kernels);
+    for (const text of library?.kernels ?? []) kernels.add(text);
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
     if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
     const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
@@ -61,10 +82,15 @@ export function residualProgram(main: SourceFile, find: FindModule): ResidualPro
   };
 
   const names = builtins(() => run);
-  const run: Evaluator = new Evaluator(names, importModule, ({ name }, part, at) =>
-    libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined,
+  const run: Evaluator = new Evaluator(
+    names,
+    importModule,
+    ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
+    firstPassAhead,
   );
-  for (const [name, value] of importModule("builtins", start).cells) if (value.kind === "class") names.set(name, value);
+  const inPython = importModule("builtins", start).cells;
+  for (const [name, value] of inPython) if (value.kind === "class") names.set(name, value);
+  for (const [name, value] of names) if (!inPython.has(name)) inPython.set(name, value);
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",

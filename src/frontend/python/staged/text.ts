@@ -3,7 +3,17 @@
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
-import { type Dynamic, int, isConstant, isScalar, ListObject, type Scalar, str, type Value } from "./values.js";
+import {
+  type Dynamic,
+  int,
+  isConstant,
+  isScalar,
+  ListObject,
+  type Scalar,
+  str,
+  typeName,
+  type Value,
+} from "./values.js";
 
 const isText = (value: Value | undefined): value is Scalar =>
   value?.kind === "str" || (value?.kind === "dynamic" && value.type === "str");
@@ -75,6 +85,12 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (value.type === "int" || value.type === "float" || value.type === "bool" || value.type === "list[int]")
         return laterText(run, value);
       break;
+    case "class": {
+      const module = value.find("__module__");
+      if (module?.kind === "str") return str(`<class '${module.value}.${value.name}'>`);
+      if (!value.isFromLibrary) return str(`<class '__main__.${value.name}'>`);
+      break;
+    }
     case "instance": {
       const own = run.special(value, "__repr__", [], at);
       if (isText(own)) return own;
@@ -115,11 +131,23 @@ const SPEC = /^(?:(.)?([<>^]))?([+ ])?(0)?(\d+)?([,_])?(?:\.(\d+))?([a-zA-Z%])?$
 
 /** `format(value, spec)`. */
 export function formatted(run: Evaluator, value: Value, spec: string, at: Node): Scalar {
+  const own = run.special(value, "__format__", [str(spec)], at);
+  if (isText(own)) return own;
   if (!spec) return textOf(run, value, at);
   const [, fill = " ", align, sign = "", zero, width, separator, precision, type] =
     SPEC.exec(spec) ?? refuse(`the format '${spec}' is not supported`, at);
   if (zero && separator) refuse("zeros with a separator are not supported", at);
-  if (!isConstant(value)) return refuse("a format of a value known only at run time is not supported", at);
+  if (!isConstant(value)) {
+    const format = {
+      fill,
+      align: zero && !align ? "=" : (align ?? ">"),
+      sign: sign || "-",
+      width,
+      separator,
+      precision,
+    };
+    return formattedLater(run, value, { ...format, fill: zero && !align ? "0" : fill, type }, spec, at);
+  }
   const body = formattedNow(
     value,
     { separator, type, precision: precision === undefined ? undefined : Number(precision) },
@@ -136,6 +164,30 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   if (side === ">") return str(signed.padStart(size, fill));
   const before = Math.floor(Math.max(0, size - signed.length) / 2);
   return str((fill.repeat(before) + signed).padEnd(size, fill));
+}
+
+interface FullFormat extends Omit<Format, "precision"> {
+  readonly fill: string;
+  readonly align: string;
+  readonly sign: string;
+  readonly width: string | undefined;
+  readonly precision: string | undefined;
+}
+
+/** The residual program formats the number. */
+function formattedLater(run: Evaluator, value: Value, format: FullFormat, spec: string, at: Node): Scalar {
+  const isInt = typeName(value) === "int";
+  const type = format.type ?? (isInt ? "d" : "");
+  const isSupported = isInt ? /^[defg%]$/.test(type) : typeName(value) === "float" && /^[efg%]$/.test(type);
+  const digits = type === "d" ? 0 : Math.max(Number(format.precision ?? 6), type === "g" ? 1 : 0);
+  const width = Number(format.width ?? 0);
+  if (!isSupported || (type === "d" && format.precision) || digits > 50 || width > 500 || format.fill > "~")
+    return refuse(`the format '${spec}' of a ${typeName(value)} known only at run time is not supported`, at);
+  const { type: _, precision: __, ...rest } = format;
+  const code = (letter: string | undefined): Value => int(letter ? letter.charCodeAt(0) : 0);
+  const options = [code(type), int(digits), code(rest.sign), code(rest.separator), code(rest.align), code(rest.fill)];
+  const args = { values: [value, ...options, int(width)], keywords: new Map() };
+  return run.call(run.importModule("_formats", at).cells.get("number")!, args, at) as Scalar;
 }
 
 interface Format {
@@ -209,7 +261,8 @@ export function percentFormatted(run: Evaluator, text: string, value: Value, at:
       parts.push(str("%"));
       continue;
     }
-    const next = values.shift() ?? refuse("not enough arguments for format string", at);
+    const given = values.shift() ?? refuse("not enough arguments for format string", at);
+    const next = (type !== "s" && run.special(given, type === "d" ? "__int__" : "__float__", [], at)) || given;
     const spec = `${flags.includes("-") ? "<" : ""}${flags.replace("-", "")}${width}${precision ? `.${precision}` : ""}`;
     if (type === "s") {
       const place = width ? `${flags.includes("-") ? "<" : ">"}${width}` : "";

@@ -65,10 +65,10 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
     define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at)),
   class: (run, scope, at) => define(run, scope, at, () => classOf(run, scope, at)),
   from: (run, scope, at) => {
-    const module = run.importModule(at.module, at);
+    const module = run.importModule(absolute(run, scope, at.module, at), at);
     for (const { name, local, position } of at.names) {
       const found = module.origin === "absent" ? undefined : module.cells.get(name);
-      bind(run, scope, local, found ?? run.importModule(`${at.module}.${name}`, { position }));
+      bind(run, scope, local, found ?? run.importModule(`${module.name}.${name}`, { position }));
     }
   },
   import: (run, scope, { module, local, ...at }) => {
@@ -130,6 +130,16 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
     } else (EFFECT[statement.kind as keyof typeof EFFECT] as Run<Statement["kind"], void>)(run, scope, statement);
   }
   return undefined;
+}
+
+/** A name that starts with dots is one next to the module, or further out. */
+function absolute(run: Evaluator, { module }: Scope, name: string, at: Node): string {
+  const [dots] = /^\.*/.exec(name)!;
+  if (!dots) return name;
+  if (!module.isLibrary) return refuse(`the module '${name}' is not supported`, at);
+  const own = module.cells.get("__name__");
+  const parents = (own?.kind === "str" ? own.value : "").split(".").slice(0, -dots.length);
+  return [...parents, ...name.slice(dots.length).split(".")].filter(Boolean).join(".");
 }
 
 const bind = (run: Evaluator, scope: Scope, name: string, value: Value): void =>

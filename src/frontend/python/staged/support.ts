@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The two modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
 import { dictOf } from "./dicts.js";
-import { collected } from "./loops.js";
+import { collected, elementType } from "./loops.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
@@ -11,8 +11,10 @@ import {
   Cells,
   bool,
   type ClassObject,
+  type Dynamic,
   type Instance,
   int,
+  isConstant,
   isNumber,
   isScalar,
   ListObject,
@@ -60,14 +62,21 @@ const called = (
   at: Node,
 ): Value => {
   const { residual } = run;
-  const args = values.map((value) =>
-    residual.of(
-      isScalar(value) && isNumber(value) ? value : refuse(`a kernel takes numbers, not ${typeName(value)}`, at),
-    ),
-  );
+  const args = values.map((value) => {
+    if (!isScalar(value) || !isNumber(value)) return refuse(`a kernel takes numbers, not ${typeName(value)}`, at);
+    if (isConstant(value)) return residual.of(value.kind === "bool" ? int(Number(value.value)) : value);
+    const given = residual.of(value);
+    return typeName(value) === "bool"
+      ? residual.make({ kind: "arithmetic", operator: "+", left: residual.of(int(0)), right: given })
+      : given;
+  });
   residual.kernels.add(KERNEL_PREFIX + name);
   const call = residual.call(KERNEL_PREFIX + name, args);
-  if (type) return residual.hold(type, call);
+  if (type) {
+    const held = residual.hold(type, call);
+    if (name === "allocate") residual.allocated.add(held.name);
+    return held;
+  }
   residual.emit({ kind: "expression", value: call });
   return NONE;
 };
@@ -99,6 +108,18 @@ export function stagedModule(run: () => Evaluator): ModuleObject {
         int(constants),
       );
     },
+    /** Whether memory at the one address surely is no part of that at the other: the newer one was just allocated. */
+    apart: ({ values }) => {
+      const { residual } = run();
+      const [left, right] = values as readonly [Dynamic, Dynamic];
+      return bool(
+        left.name !== right.name && residual.allocated.has((residual.isNewer(left, right) ? left : right).name),
+      );
+    },
+    is_constant: ({ values: [value] }) => bool(isConstant(value!)),
+    /** The type of the items of a list whose length is known only at run time; None for other values. */
+    element: ({ values: [value] }) =>
+      value!.kind === "dynamic" && value!.type.startsWith("list") ? run().builtins.get(elementType(value!))! : NONE,
     /** 0, 1, 2 and so on: a list of the program that is left where the number is known only there. */
     indices: ({ values: [count] }, at) => {
       const { residual } = run();

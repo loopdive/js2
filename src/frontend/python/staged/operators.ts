@@ -84,13 +84,12 @@ export function operated(run: Evaluator, operator: ArithmeticOperator, left: Val
     return { ...left, items: [...left.items, ...right.items] };
   if (operator === "+" && left.kind === "list" && right.kind === "list")
     return new ListObject([...left.items, ...right.items]);
-  if (
-    operator === "*" &&
-    (left.kind === "tuple" || left.kind === "list") &&
-    (right.kind === "int" || right.kind === "bool")
-  ) {
-    const items = Array.from({ length: Math.max(0, Number(right.value)) }, () => left.items).flat();
-    return left.kind === "tuple" ? tuple(items) : new ListObject(items);
+  if (operator === "*") {
+    const [items, times] = left.kind === "tuple" || left.kind === "list" ? [left, right] : [right, left];
+    if ((items.kind === "tuple" || items.kind === "list") && (times.kind === "int" || times.kind === "bool")) {
+      const all = Array.from({ length: Math.max(0, Number(times.value)) }, () => items.items).flat();
+      return items.kind === "tuple" ? tuple(all) : new ListObject(all);
+    }
   }
   if (operator === "%" && typeName(left) === "str") return run.callMethod(left, "%", [right], at);
   const name = SPECIAL[operator];
@@ -200,7 +199,7 @@ function contains(run: Evaluator, container: Value, value: Value, at: Node): Sca
   if (container.kind === "str" && value.kind === "str") return bool(container.value.includes(value.value));
   const own = run.special(container, "__contains__", [value], at);
   if (own) return truth(run, own, at);
-  if (container.kind !== "tuple" && container.kind !== "list" && container.kind !== "view")
+  if (!["tuple", "list", "view", "range"].includes(container.kind))
     return refuse(`'in' a ${typeName(container)} is not supported`, at);
   return bool(run.iterate(container, at).some((item) => isKnownTrue(run, comparison(run, "==", item, value, at), at)));
 }

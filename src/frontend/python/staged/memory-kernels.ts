@@ -32,6 +32,7 @@ void kernel_reset(void *to) { next = to; }
 void kernel_move(void *to, const void *from, int count) { memmove(to, from, count * 4); }
 
 float kernel_load(const float *from) { return *from; }
+int kernel_byte(const char *from) { return *from; }
 int kernel_load_int(const int *from) { return *from; }
 void kernel_store(float *to, float value) { *to = value; }
 void kernel_store_int(int *to, int value) { *to = value; }

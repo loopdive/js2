@@ -136,6 +136,8 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
 | `torch`, in Python: `torch/{tensors,modules,functions,initialization}.ts` | compile time, down to addresses |
 | Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+| `numpy`: NumPy's own functions in Python and loops in C (`numpy/generated/sources.ts`, from `third_party/numpy`) on arrays of our own (`numpy/{arrays,shapes,indexing,reductions,creation,types,umath}.ts`) | compile time, down to addresses |
+| The rest of its C: `numpy/kernels.ts`, and the texts of arrays, `numpy/printing.ts` | the same Wasm module |
 | The memory of the arrays, in C, for every library: `memory-kernels.ts` | the same Wasm module |
 
 `libraries.ts` lists the libraries: their modules in Python, and the kernels in C that `_kernels` gives them. Only the
@@ -151,6 +153,10 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
 - `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
   when it runs.
+- Arrays of `numpy` hold `bool`, `int64` or `float64`, in rows (order `C`); others are refused, and so is what NumPy
+  would give as another type. NumPy's warnings are not printed.
+- `exp`, `sin`, `**` and the like can differ from NumPy's in the last bit, since it uses vector code of its own.
+  Equal elements may come in another order from `argsort`, unless it is told to be stable.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - WasmGC backend only.
 
