@@ -15,7 +15,9 @@
  *     if (a is dense) { copy, with `a[i]` as f64; done = 1 }  if (done) { other variables = the copy's } else { the loop }
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { instructionsOf } from "../analysis/loop-constants.js";
 import { CopyBudget, LabelRanges, LoopCopy } from "../analysis/loop-copies.js";
+import { outlives } from "../analysis/loop-slots.js";
 import { dynamicOperationOf, numberLoopOf, type NumberLoop, type NumberLoopFacts } from "../analysis/number-loops.js";
 import { isIrLoop, slotSsaOf, type IrLoop } from "../analysis/slot-ssa.js";
 import type { SteadyArrays, SteadySource } from "../analysis/steady-array-reads.js";
@@ -56,7 +58,7 @@ export function guardNumberLoops(fn: IrFunction, allocations: AllocSiteRegistry)
     };
   };
   const [withElements, withoutElements] = [planner(true), planner(false)];
-  const copies = new LoopCopies(fn, facts.types, allocations);
+  const copies = new LoopCopies(fn, facts, allocations);
 
   /** The loops of `buffer`, the outer one first, unless a loop in it has more to gain. */
   const rewrite = (buffer: readonly IrInstr[], planOf: PlanOf): readonly IrInstr[] =>
@@ -105,8 +107,8 @@ class LoopCopies {
   readonly labels: LabelRanges;
 
   constructor(
-    fn: IrFunction,
-    private readonly types: NumberLoopFacts["types"],
+    private readonly fn: IrFunction,
+    private readonly facts: NumberLoopFacts,
     private readonly allocations: AllocSiteRegistry,
   ) {
     this.valueCount = fn.valueCount;
@@ -148,18 +150,20 @@ class LoopCopies {
 
   /**
    * Variables for what the copy of `plan` writes beside its Numbers. The ones of the function keep what they hold for
-   * the loop that starts over, and what that loop does to them says nothing about the copy.
+   * the loop that starts over, and what that loop does to them says nothing about the copy. One that nothing reads behind
+   * the loop, such as the counter of a loop in it, is not handed back: that would be one more use of it as an f64.
    */
   private ownVariables({ loop, slots }: NumberLoop) {
     const written = new Map<number, IrType>();
     forEachInstrDeep(loop, (instr) => {
       if (instr.kind === "slot.write" && !slots.has(instr.slotIndex))
-        written.set(instr.slotIndex, this.types.get(instr.value)!);
+        written.set(instr.slotIndex, this.facts.types.get(instr.value)!);
     });
     const moved = (from: number, to: number, type: IrType): IrInstr[] => {
       const value = this.fresh();
       return [readSlot(from, value, type), writeSlot(to, value)];
     };
+    const inside = instructionsOf(loop);
     const own = new Map<number, number>();
     const [taken, handedBack]: [IrInstr[], IrInstr[]] = [[], []];
     for (const [slot, type] of written) {
@@ -167,7 +171,7 @@ class LoopCopies {
       const copy = this.newSlot(`${name}#copy`, slotType);
       own.set(slot, copy);
       taken.push(...moved(slot, copy, type));
-      handedBack.push(...moved(copy, slot, type));
+      if (outlives(slot, loop, inside, this.fn, this.facts.ssa)) handedBack.push(...moved(copy, slot, type));
     }
     return { own, taken, handedBack };
   }

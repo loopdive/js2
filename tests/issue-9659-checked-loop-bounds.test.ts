@@ -61,9 +61,9 @@ describe("#9659 a loop is checked in front", () => {
       "whole",
     ],
     [
-      "a long loop with one index of two dimensions",
+      "an index of one dimension and one of two",
       `${ITEMS} for (let i = 0; i < n; i++) s += a[i & 7] + (a[i * n] | 0); return s;`,
-      "finite",
+      "whole",
     ],
     [
       "a second bound that changes",

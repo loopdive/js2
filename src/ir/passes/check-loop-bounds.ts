@@ -16,8 +16,8 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { effectsOf } from "../analysis/effects.js";
 import { instructionsOf } from "../analysis/loop-constants.js";
 import { CopyBudget } from "../analysis/loop-copies.js";
-import { seesEarlierRun, seesLoop } from "../analysis/loop-slots.js";
-import { isIrLoop, slotSsaOf, type IrLoop, type SlotDef, type SlotSsa } from "../analysis/slot-ssa.js";
+import { outlives } from "../analysis/loop-slots.js";
+import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa } from "../analysis/slot-ssa.js";
 import { savedConversions, unprovenBoundsOf, type UnprovenBounds } from "../analysis/unproven-bounds.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { labelOf } from "../core/labels.js";
@@ -85,18 +85,14 @@ class LoopChoice {
   }
 
   /**
-   * Each of `loops` with the better check. Only a finite bound can be a large one. So a loop with one counter, which may
-   * well make a million passes, keeps that check where it saves something.
+   * Each of `loops` with the check that saves more. Where both save the same, any finite bound will do. Only a product of
+   * bounds or counters needs more than that, and the bounds of such an index are seldom large.
    */
   private best(loops: readonly UnprovenLoop[]): readonly CheckedLoop[] {
     const finite = this.tried(loops, areFinite);
     if (finite.every(isServed)) return finite;
     const whole = this.tried(loops, areWhole);
-    return finite.map((checked, index) => {
-      const other = whole[index]!;
-      const mayBeLong = checked.saved > 0 && checked.unproven.counters.size === 1;
-      return other.saved > checked.saved && !mayBeLong ? other : checked;
-    });
+    return finite.map((checked, index) => (whole[index]!.saved > checked.saved ? whole[index]! : checked));
   }
 
   private tried(loops: readonly UnprovenLoop[], check: EmitCheck): readonly CheckedLoop[] {
@@ -129,8 +125,8 @@ class LoopChoice {
     // A handler or a `finally` runs before the copy could hand a variable of its own on.
     const keepsShared = isInTry || leavesThroughFinally(loop, labels);
     const written = [...effectsOf(loop).writeSlots].filter((slot) => usersIn(this.fn).isPlainSlot[slot]);
-    const variables = new Map(written.map((slot) => [slot, this.outlives(slot, loop, inside)]));
-    if (keepsShared) for (const [slot, outlives] of variables) if (outlives) variables.delete(slot);
+    const variables = new Map(written.map((slot) => [slot, outlives(slot, loop, inside, this.fn, this.ssa)]));
+    if (keepsShared) for (const [slot, isHandedBack] of variables) if (isHandedBack) variables.delete(slot);
     const ownsCounters = [...unproven.counters.keys()].every((slot) => variables.has(slot));
     return ownsCounters ? { loop, unproven, variables, labels, isInTry } : undefined;
   }
@@ -149,19 +145,6 @@ class LoopChoice {
         !moved.has(instr) &&
         (isPassedOn[instr.result] === 1 || [...users.of(instr.result)].some((user) => !inside.has(sources[user]!))),
     );
-  }
-
-  /** Whether something behind `loop`, or its next run, reads what it wrote to `slot`. */
-  private outlives(slot: number, loop: IrLoop, inside: ReadonlySet<IrInstr>): boolean {
-    const behind = new Set<SlotDef>();
-    const inNextRun = new Set<SlotDef>();
-    return [...usersIn(this.fn).reads.of(slot)].some((value) => {
-      const read = value as IrValueId;
-      const def = this.ssa.reaching.get(read)!;
-      return inside.has(this.ranges.defs.get(read)!)
-        ? seesEarlierRun(def, loop, inside, inNextRun)
-        : seesLoop(def, loop, inside, behind);
-    });
   }
 }
 
