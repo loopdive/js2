@@ -5,7 +5,7 @@ import type { PythonBody, PythonValue } from "../body.js";
 import { PythonCompileError, refuse } from "../diagnostics.js";
 import { isOptional, isOptionalValue, mapped } from "../optionals.js";
 import type { Node } from "../syntax.js";
-import { isScalar, OBJECT, type ScalarType, type ValueType } from "../types.js";
+import { INTEGER, isScalar, OBJECT, type ScalarType, type ValueType } from "../types.js";
 import { elementsOf, isTuple, isTupleValue } from "../tuples.js";
 import { partsOf } from "../type-parts.js";
 import { eachArm, isAny, isUnion, isUnionValue } from "../unions.js";
@@ -38,6 +38,8 @@ export function boxed(body: PythonBody, value: PythonValue, at: Node): PythonVal
   const objects = body.objects ?? refuse("an object in a generator is not supported yet", at);
   const { type, source } = value;
   if (type === OBJECT) return value;
+  if (type === INTEGER && !value.range) return objects.object(body, "js2_object_of_integer", value.id);
+  if (type === INTEGER) return boxed(body, { ...value, type: "int" }, at);
   if (isCopied(type)) return copied(body, objects, value, at);
   const refusal = `a value of type ${type} cannot be used as an object yet`;
   const { knowledge } = objects;

@@ -13,8 +13,9 @@ import {
   type NumberKind,
 } from "./machine-operators.js";
 import type { IrBinop, IrUnop } from "./nodes.js";
+import type { IrPartialBackend } from "./operations/operation.js";
 
-type ExperimentalBackend = "bytecode" | "porffor";
+type ExperimentalBackend = Exclude<IrPartialBackend, "linear">;
 export type WordOperation = "i32.and" | "i32.or" | "i32.xor" | "i32.shl" | "i32.shr_s" | "i32.shr_u" | "i32.mul";
 
 /** A number, or as many of them as a vector holds. */

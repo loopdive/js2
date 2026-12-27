@@ -51,6 +51,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       (ir) => {
         typed.ir = ir;
       },
+      input.tellLinearOnlyStep,
     );
   } finally {
     recordLegacyGvnCountersOnce(counters);
