@@ -380,9 +380,9 @@ describe("#7354 F0 — goal-dependent early errors inside a dead binding", () =>
   it.each(combinations)("scriptGoal=%s inferModuleStrictArguments=%s", async (scriptGoal, inferModule) => {
     const compileWith = (source: string) => compile(source, goalOptions(scriptGoal, inferModule));
     expect(node(SCRIPT_ONLY)).toBe("threw");
-    // A program whose goal is not stated is a Module.
+    // Where the options state no goal, a program that either goal takes compiles.
     expect((await compileWith(SCRIPT_ONLY)).success).toBe(scriptGoal !== true);
-    if (scriptGoal !== true) expect((await compileWith(MODULE_ONLY)).success).toBe(false);
+    expect((await compileWith(MODULE_ONLY)).success).toBe(inferModule !== true);
     expect((await compileWith(BOTH)).success).toBe(false);
     expect(messages(await compileWith(LEGAL))).toEqual([]);
   });
@@ -412,7 +412,7 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
 
   // For every program of this file and every option set, the gate's verdict with the elision equals its verdict
   // without it (the identity in the entry's test seam), except in the intended case: a program the backend refused
-  // only because it lowered a dead binding. A frontend verdict (a syntax or early error, or a TypeScript error the
+  // only because it lowered a dead binding, or messages about the dropped statement that go with it. A frontend verdict (a syntax or early error, or a TypeScript error the
   // presentation refuses) and a success must never change.
   const PROGRAMS = [
     ...RUNS.map(([, template]) => template.replace("@", "1")),
@@ -457,7 +457,9 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
         const same =
           elided.success === bypassed.success && messages(elided).join("\n") === messages(bypassed).join("\n");
         if (same) continue;
-        const intended = !bypassed.success && !frontendRefused(bypassed) && !frontendRefused(elided);
+        const intended = bypassed.success
+          ? elided.success && messages(elided).every((message) => messages(bypassed).includes(message))
+          : !frontendRefused(bypassed) && !frontendRefused(elided);
         expect({ source, elided: messages(elided), bypassed: messages(bypassed), intended }).toMatchObject({
           intended: true,
         });

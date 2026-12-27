@@ -34,6 +34,7 @@ import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-se
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import {
   TO_OBJECT,
+  namedKey,
   realmCall,
   typeErrorAnswer,
   typeErrorThen,
@@ -164,6 +165,24 @@ export function toPropertyKey(
   }
   return keyKeeping(b, instr, value, key, isSymbolKind);
 }
+
+/** Whether the property key `key` is one of `names`, which are property keys too. */
+export const isOneOfKeys = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  key: IrValueId,
+  names: readonly IrValueId[],
+): Arm =>
+  names.reduce<Arm>(
+    (rest, name) => (r) => {
+      const same = b.fresh();
+      return [
+        b.intrinsic(instr, "js.value.strict_eq", [key, name], same),
+        b.branch(same, (s) => [booleanConst(true, s)], rest, r, BOOLEAN),
+      ];
+    },
+    (r) => [booleanConst(false, r)],
+  );
 
 /**
  * `PROPERTY_KEY_HELPER(value)`: (#8159) {@link toPropertyKey} of `value` into the call's result, which holds a string
@@ -351,11 +370,25 @@ function hasByKey(
   };
   const present: Arm = (s) => [booleanConst(true, s)];
   const absent: Arm = (s) => [booleanConst(false, s)];
-  // A member that the realm left out answers the key too, where a read would find it. Of a bound function the realm
-  // does not know whether it inherits the Error constructor's keys (`unheldKeysOf`).
-  const mayBeInheritedByBound =
+  // A member that the realm left out answers the key too, where a read would find it. Of the Error constructor's own
+  // keys the realm does not know whether a bound function inherits them (`unheldKeysOf`).
+  const unlessOfError: Arm = (s) => {
+    const names = [...V8_ERROR_KEYS].map((name) => namedKey(b, name));
+    const ofError = b.fresh();
+    return [
+      ...names.flatMap(({ instrs }) => instrs),
+      ...isOneOfKeys(
+        b,
+        instr,
+        key,
+        names.map((name) => name.key),
+      )(ofError),
+      b.branch(ofError, refuse, present, s, BOOLEAN),
+    ];
+  };
+  const mayBeOfError =
     b.memberAccess.errors && bindsFunctions(b.program) && (known === undefined || V8_ERROR_KEYS.has(known));
-  const unheld = mayBeInheritedByBound ? refuse : present;
+  const unheld = mayBeOfError ? unlessOfError : present;
   const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, unheld, s, BOOLEAN);
   const miss: Arm = (s) => {
     if (known !== undefined || !b.admitted.includes("symbol")) return named(s);

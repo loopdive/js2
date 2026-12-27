@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function build(source: string, target: "standalone" | "wasi") {
@@ -121,3 +122,17 @@ describe("#7135 native dynamic in", () => {
     }
   }
 });
+
+// The program names none of these members elsewhere, so the realm leaves them out.
+itAnswersAsNode([
+  [
+    "built-in members under computed keys, beside a bound function and an error",
+    `const bound: any = ((x: number) => x).bind(null);
+     const keys = "flat,nope,length,call,toFixed,__proto__,captureStackTrace".split(",");
+     const present = (o: any) => keys.map((key) => Number(key in o)).join("");
+     export const ofArray = () => present([]);
+     export const ofObject = () => present({ nope: bound(1) });
+     export const ofError = () => present(new RangeError("x"));`,
+    { ofArray: [], ofObject: [], ofError: [] },
+  ],
+]);
