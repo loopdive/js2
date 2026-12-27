@@ -245,6 +245,7 @@ export function fillPreparedPrimaryUnit(
       })),
     ),
     body: lowered.body,
+    ofProgram: true,
     ...(fn.role === LOOP_PASSES_ROLE && { runsLoopPasses: true }),
   });
   if (association) owner!.completed.add(fn.unitId);

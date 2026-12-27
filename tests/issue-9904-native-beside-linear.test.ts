@@ -32,24 +32,32 @@ function outcome(exports: ObservedExports): string[] {
   return [start, ended("__drain_microtasks"), printedText(exports as unknown as NativeStdoutExports)];
 }
 
+const NO_NAME_IN_C = `☿ "`;
+
 const PROGRAMS: Record<string, [source: string, first: string]> = {
   "prints, also beyond ASCII": [`console.log("grün \\ud83d\\ude00", 1.5);`, "done"],
   "prints from a job": [`Promise.resolve(1).then(function (n) { console.log("job", n); });`, "done"],
   "throws an error": [`throw new TypeError("no");`, "threw"],
   "throws another value": [`throw 42;`, "threw"],
   "does not come back from a recursion": [`function f(n) { return n === 0 ? 0 : 1 + f(n - 1); } f(1e9);`, "stopped"],
+  "exports a name that is no name in C": [
+    `function f() { return 1; } export { f as ${JSON.stringify(NO_NAME_IN_C)} }; console.log(f());`,
+    "done",
+  ],
 };
 
 describe("#9904 a native program tells what the module does in V8", () => {
   it.each(Object.entries(PROGRAMS))("that %s", { timeout: 120_000 }, async (_name, [source, first]) => {
     const { binary, errors } = await compile(source, {
       ...runnerOptions(),
+      scriptGoal: !source.includes("export {"),
       exceptionKindExport: true,
       target: "linear",
       backend: "linear",
     });
     expect(errors).toEqual([]);
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
+    if (source.includes("export {")) expect(Object.keys(exports)).toContain(NO_NAME_IN_C);
     const native = outcome(runObserved(binary));
     expect(native).toEqual(outcome(exports));
     expect(native[0]).toContain(first);
