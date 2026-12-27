@@ -25,7 +25,7 @@ const matches = ({ at, in: builtIns }: Call): Known => join(builtIns.match(at), 
 
 const replace = ({ args, at, in: { machine } }: Call): Known => {
   const more = join(only("string", "number", "undefined"), open("groups of a match", at, From.given));
-  machine.call(argument(args, 1), UNDEFINED, { listed: [STRING], more }, at);
+  machine.convert(machine.call(argument(args, 1), UNDEFINED, { listed: [STRING], more }, at), "part of a text", at);
   return STRING;
 };
 

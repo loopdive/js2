@@ -5,7 +5,7 @@
 import { ERROR_CAPTURE_STACK_TRACE } from "../../../runtime/contracts/realm-error-family.js";
 import type { ts } from "../../../ts-api.js";
 import { asOfArray } from "./engine-properties.js";
-import { join, type Known, NONE, objectsOf } from "./known.js";
+import { join, keep, type Known, NONE, objectsOf, type Type } from "./known.js";
 import {
   type AbstractObject,
   ANY,
@@ -40,6 +40,7 @@ const CONVERTS = /^%TypedArray%\.(of|prototype\.fill)$/;
  */
 const LEAVES_HELD: readonly RegExp[] = [
   /^(Reflect|Math|WeakMap|WeakSet|Map|Set|Number)(\.|$)/,
+  /^Promise\.prototype\.(then|catch|finally)$/,
   // These two make a key of what a list holds.
   /^Object(\.(?!fromEntries$|groupBy$).*)?$/,
   /^(Function\.prototype\.toString|JSON\.stringify|Array\.isArray|parseFloat|parseInt)$/,
@@ -48,6 +49,15 @@ const LEAVES_HELD: readonly RegExp[] = [
   /^String\.prototype\.(pad\w+|repeat|slice|substr|substring|to\w+|trim\w*)$/,
   /^RegExp\.prototype\.(exec|test)$/,
 ];
+
+/** The position from which on these built-ins only call a function that they get. */
+const FIRST_CALLED: Readonly<Record<string, number>> = {
+  "Promise.prototype.catch": 0,
+  "Promise.prototype.finally": 0,
+  "Promise.prototype.then": 0,
+  "String.prototype.replace": 1,
+  "String.prototype.replaceAll": 1,
+};
 
 /** The position of the first argument that is an index, for those of them that take one. */
 const FIRST_INDEX: Readonly<Record<string, number>> = {
@@ -69,12 +79,18 @@ const isOnlyArray = ({ types, open }: Known): boolean =>
 
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
-  // The prototype stays as it is.
-  if (path === "Object.create") return argumentsFrom(args, 1);
+  // The prototype, or the object that gets the properties, stays as it is.
+  if (path === "Object.create" || path === "Object.defineProperties") return argumentsFrom(args, 1);
   // The function that it gets only names the calls to leave out.
   if (path === `Error.${ERROR_CAPTURE_STACK_TRACE}`) return argument(args, 0);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
+  const firstCalled = FIRST_CALLED[path];
+  if (firstCalled !== undefined) {
+    const isTaken = (type: Type): boolean => typeof type === "string" || type.code === undefined;
+    const taken = args.listed.map((each, index) => (index < firstCalled ? each : keep(each, isTaken)));
+    return join(self, ...taken, args.more ?? NONE);
+  }
   const like = asOfArray(path);
   if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];
@@ -155,8 +171,9 @@ export class Conversions {
   textsOfFunctions(): (code: ts.Node) => boolean {
     const converted = new Set([...this.#becomeText(), ...this.#withHeld(new Set(objectsOf(this.#unpacked)))]);
     const kept = new Set<ts.Node | string>();
+    // The text of an instance is not that of its class. Code outside the file finds the class through one that it gets.
     for (const object of this.flow.objects())
-      if (object.isHandedOut || converted.has(object)) kept.add(object.origin.at);
+      if (object.isHandedOut || (object.code && converted.has(object))) kept.add(object.origin.at);
     return (code) => kept.has(code);
   }
 

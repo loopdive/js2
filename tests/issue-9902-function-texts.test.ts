@@ -27,6 +27,11 @@ const DROPS: Record<string, string> = {
   "writes it as JSON": `if (JSON.stringify({ a: [marked], marked }) !== '{"a":[null]}') throw 1;`,
   "compares it": `if (marked === other || marked == null || typeof marked !== "function") throw 1;`,
   "keeps it in a Map": `const map = new Map([[marked, 1]]); if (map.get(marked) !== 1) throw 1;`,
+  "replaces a text with what it gives": `if ("1".replace("1", marked) + "aa".replaceAll("a", marked) !== "11a1a1") throw 1;`,
+  "passes it to a promise": `Promise.resolve(1).then(marked).finally(marked); Promise.reject(1).catch(marked);`,
+  "has its instance as text":
+    "if (`${new marked(1)}` !== '[object Object]' || String(new marked(1))[0] !== '[') throw 1;",
+  "defines properties on it": `Object.defineProperties(marked, { a: { value: 1 } }); if (marked.a !== 1) throw 1;`,
   "has it as a method beside toString": `class A { m = marked; toString() { return "A"; } } if (new A() + "" !== "A") throw 1;`,
 };
 
@@ -54,6 +59,12 @@ const KEEPS: Record<string, string> = {
   "the message of an error": `check(new Error(marked).message);`,
   "an error as text": `const e = new Error(); e.message = marked; check((e + "").slice("Error: ".length));`,
   "the replacement's result": `check("x".replace("x", () => marked));`,
+  "the replacement's result, through a bound function": `check("x".replace("x", (() => marked).bind()));`,
+  "the pattern of a replacement": `if ("<" + TEXT + ">" !== ("<" + TEXT + ">").replace(marked, () => TEXT) || TEXT.replace(marked, "x") !== "x") throw 1;`,
+  "the pattern and the replacement of a spread": `if (TEXT.replace(...[marked, "x"]) !== "x") throw 1;`,
+  "an object that replaces by itself": `check("x".replace({ [Symbol.replace]: (text, by) => by + "" }, marked));`,
+  "a then of the program": `({ then(f) { check(f + ""); } }).then(marked);`,
+  "a class that an instance's text gives": `class A { toString() { return this.constructor + ""; } } if (String(new A()).indexOf("class A {") !== 0) throw 1; check(marked + "");`,
   "String.raw": `check(String.raw({ raw: [marked] }));`,
   concat: `check("".concat(marked));`,
   "a sort without a comparison": `const a = [marked, "a"]; a.sort(); check(a[1] + "");`,
