@@ -25,35 +25,49 @@ on:
 
 permissions:
   contents: read
-  id-token: write # for npm provenance + JSR OIDC
+
+env:
+  NPM_VERSION: "12.2.3"
+  JSR_VERSION: "0.16.1"
 
 jobs:
   # Guard against the drift bug (loopdive/js2wasm#389): a `v*` tag is cut as a bare
   # lightweight tag that never bumps package.json, so publish-npm would publish
   # whatever stale version package.json happens to carry. This job fails the
   # publish unless BOTH package.json versions and the proxy's canonical-package
-  # dependency equal the tag version. It only runs on the real publish path
-  # (tag push); the workflow_dispatch dry-run has no version tag in
-  # github.ref_name, so it is skipped there.
+  # dependency and JSR version match. A manual recovery from a branch has
+  # no version tag, but must still use mutually consistent manifests.
   verify-version:
     name: verify tag matches package.json versions
     runs-on: ubuntu-latest
-    if: github.event_name == 'push'
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Check tag == package versions
         run: |
-          tag="${{ github.ref_name }}"
-          version="${tag#v}"
           root_version=$(node -p "require('./package.json').version")
+          jsr_version=$(node -p "require('./jsr.json').version")
+          version="$root_version"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
           proxy_version=$(node -p "require('./packages/js2wasm/package.json').version")
           proxy_dependency=$(node -p "require('./packages/js2wasm/package.json').dependencies['@loopdive/js2']")
-          echo "tag=$tag → version=$version"
+          echo "ref=$GITHUB_REF_NAME → version=$version"
           echo "root package.json: $root_version"
           echo "proxy package.json (packages/js2wasm): $proxy_version"
           echo "proxy dependency on @loopdive/js2: $proxy_dependency"
+          if ! [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "::error::Missing or invalid release version."
+            exit 1
+          fi
           fail=0
+          if [ "$jsr_version" != "$version" ]; then
+            echo "::error::JSR version ($jsr_version) differs from release version ($version)."
+            fail=1
+          fi
           if [ "$root_version" != "$version" ]; then
             echo "::error::root package.json version ($root_version) does not match tag version ($version)."
             fail=1
@@ -72,137 +86,108 @@ jobs:
           fi
           echo "Tag, package versions, and proxy dependency match ($version) — proceeding to publish."
 
-  # Three independent publish targets, each gated ONLY on verify-version so a
-  # not-yet-configured registry can't block the others (e.g. a missing js2wasm
-  # trusted publisher must not skip the JSR publish). The shared gate: on a tag
-  # push, require verify-version to have passed; on workflow_dispatch it is
-  # skipped (no version tag), so `always() && result != failure/cancelled` lets
-  # a skipped dependency through while still blocking on a real failure.
+  # A manual preview executes the packaging steps with no OIDC permission.
+  preview:
+    needs: verify-version
+    if: github.event_name == 'workflow_dispatch' && inputs.dry-run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - &pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - &tools
+        name: Install pinned npm and record versions
+        run: |
+          npm install -g "npm@$NPM_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
+          echo "Node $(node --version), npm $(npm --version), pnpm $(pnpm --version)" >> "$GITHUB_STEP_SUMMARY"
+      - &deps
+        run: pnpm install --frozen-lockfile
+      - name: Preview npm archives
+        if: inputs.target != 'jsr'
+        run: |
+          pnpm run prepublishOnly
+          npm pack --dry-run
+          (cd packages/js2wasm && npm pack --dry-run)
+      - &jsr-build
+        name: Build and verify compact JSR distribution
+        run: |
+          pnpm run build:jsr
+          pnpm run check:jsr-package-budget
+      - run: echo "Preview complete. No registry upload requested." >> "$GITHUB_STEP_SUMMARY"
+
+  # Each registry depends only on the version check, never on a sibling publisher.
   publish-npm:
     name: npm publish (@loopdive/js2)
     runs-on: ubuntu-latest
     needs: verify-version
-    if: |
-      always() &&
-      (github.event_name == 'push' || inputs.target != 'jsr') &&
-      needs.verify-version.result != 'failure' &&
-      needs.verify-version.result != 'cancelled'
+    if: &npm-release github.event_name == 'push' || (inputs.dry-run == 'false' && inputs.target == 'all')
+    permissions: &registry
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v5
+      - *checkout
+      - *pnpm
+      - *node
+      - *tools
+      - *deps
+      # Publishing an archive does not run the package's prepublishOnly hook.
+      # Build the library and compiled dependencies before sealing that archive.
+      - run: pnpm run prepublishOnly
+      - name: Pack and publish exactly the measured archive
+        run: &archive |
+          archive=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          file="$RUNNER_TEMP/$archive"
+          sha256sum "$file" >> "$GITHUB_STEP_SUMMARY"
+          npm publish "$file" --provenance --access public
+      - &npm-result
+        name: Record npm result
+        if: always()
+        run: echo "npm ($GITHUB_JOB) — ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
 
-      # No `version:` here on purpose — package.json pins pnpm via the
-      # "packageManager" field, and passing both makes pnpm/action-setup@v4
-      # fail with ERR_PNPM_BAD_PM_VERSION (it killed the v0.56.0 and v0.57.0
-      # publish runs). Let action-setup read the pinned version instead.
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          registry-url: "https://registry.npmjs.org"
-          cache: "pnpm"
-
-      # OIDC trusted publishing requires npm >= 11.5.1; Node 20 ships npm 10.x.
-      - name: Upgrade npm for OIDC trusted publishing
-        run: npm install -g npm@latest
-
-      - name: Install deps
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm run build
-
-      - name: Pack @loopdive/js2 (dry-run preview)
-        run: npm pack --dry-run
-
-      # Tokenless OIDC trusted publishing — no NODE_AUTH_TOKEN. npm authenticates
-      # to npmjs via the GitHub Actions OIDC token (id-token: write is granted at
-      # the workflow level), using the trusted publisher configured for
-      # @loopdive/js2. Provenance is attested automatically under OIDC.
-      - name: Publish @loopdive/js2
-        if: github.event_name == 'push' || inputs.dry-run == 'false'
-        run: npm publish --provenance --access public
-
-  # The unscoped js2wasm proxy re-exports @loopdive/js2 for discoverability
-  # (`npm install js2wasm`). It ships static committed files (index.js, cli.js,
-  # index.d.ts) — no build step needed. Its package.json version tracks the
-  # canonical package in lockstep (scripts/release.mjs) and its dependency pins
-  # the matching @loopdive/js2 version. Runs as its OWN job so a missing trusted
-  # publisher can't red the canonical or JSR publishes.
-  # Requires an npm trusted publisher configured for the `js2wasm` package (same
-  # GitHub OIDC provider as @loopdive/js2). See loopdive/js2wasm#389.
   publish-npm-proxy:
     name: npm publish (js2wasm proxy)
     runs-on: ubuntu-latest
     needs: verify-version
-    if: |
-      always() &&
-      (github.event_name == 'push' || inputs.target != 'jsr') &&
-      needs.verify-version.result != 'failure' &&
-      needs.verify-version.result != 'cancelled'
+    if: *npm-release
+    permissions: *registry
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          registry-url: "https://registry.npmjs.org"
-
-      # OIDC trusted publishing requires npm >= 11.5.1; Node 20 ships npm 10.x.
-      - name: Upgrade npm for OIDC trusted publishing
-        run: npm install -g npm@latest
-
-      - name: Pack js2wasm proxy (dry-run preview)
+      - *checkout
+      - *pnpm
+      - *node
+      - *tools
+      - name: Pack and publish proxy archive
         working-directory: packages/js2wasm
-        run: npm pack --dry-run
-
-      - name: Publish js2wasm proxy
-        if: github.event_name == 'push' || inputs.dry-run == 'false'
-        working-directory: packages/js2wasm
-        run: npm publish --provenance --access public
+        run: *archive
+      - *npm-result
 
   publish-jsr:
     name: JSR publish (@loopdive/js2)
     runs-on: ubuntu-latest
-    # Independent of the npm jobs — JSR is a separate registry and must publish
-    # even if an npm trusted publisher isn't configured yet. Tokenless OIDC:
-    # jsr publish authenticates via the workflow's id-token (id-token: write is
-    # granted at the workflow level). Requires the JSR package `@loopdive/js2`
-    # to exist and be linked to this GitHub repo on jsr.io (Settings → link a
-    # GitHub repository) so OIDC publishing is authorized. jsr.json carries the
-    # version (kept in lockstep with the npm packages by scripts/release.mjs).
     needs: verify-version
-    if: |
-      always() &&
-      needs.verify-version.result != 'failure' &&
-      needs.verify-version.result != 'cancelled' &&
-      (github.event_name == 'push' || inputs.dry-run == 'false')
+    if: github.event_name == 'push' || inputs.dry-run == 'false'
+    permissions: *registry
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: "pnpm"
-
-      # The JSR dist build and its package.json-resolved runtime dependencies
-      # both require the installed dependency graph.
-      - name: Install deps
-        run: pnpm install --frozen-lockfile
-
-      # Source publication crossed JSR's 20 MiB aggregate package limit in
-      # v0.71.0. Publish the equivalent minified library build with names kept
-      # and explicit @ts-self-types declarations on all three public entries.
-      - name: Build compact JSR package
-        run: pnpm run build:jsr
-
-      - name: Check JSR package size budget
-        run: pnpm run check:jsr-package-budget
-
+      - *checkout
+      - *pnpm
+      - *node
+      - *tools
+      - *deps
+      - *jsr-build
       - name: Publish to JSR
-        run: npx jsr publish
+        run: npx --yes "jsr@$JSR_VERSION" publish
+      - name: Record JSR result
+        if: always()
+        run: echo "JSR CLI $JSR_VERSION — ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
 
   # Publish (or create) the GitHub Release for the tag so it goes live
   # automatically alongside the npm/JSR pushes. Previously the GH release object
@@ -227,13 +212,15 @@ jobs:
       github.event_name == 'push' &&
       needs.verify-version.result == 'success'
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Publish or create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${{ github.ref_name }}"
+          tag="$GITHUB_REF_NAME"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $tag exists — undrafting and marking latest."
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest

@@ -2,7 +2,7 @@
 import { GrowingWords } from "./growing-words.js";
 
 const NO_ENTRY = -1;
-const BUCKETS = 1 << 10;
+const FEWEST_BUCKETS = 1 << 10;
 
 /**
  * (#9853) Which value stands for a list of numbers. Entries leave in the reverse order they came in, as a walk leaves
@@ -12,7 +12,8 @@ const BUCKETS = 1 << 10;
  */
 export class ValueNumbers {
   readonly key = new GrowingWords();
-  readonly #buckets = new Int32Array(BUCKETS).fill(NO_ENTRY);
+  /** The newest entry of each bucket. There are as many as a power of two. */
+  #buckets = new Int32Array(FEWEST_BUCKETS).fill(NO_ENTRY);
   readonly #hashes = new GrowingWords();
   readonly #values = new GrowingWords();
   /** The entry of the same bucket that came before. */
@@ -29,17 +30,17 @@ export class ValueNumbers {
   /** The value of `key`. */
   find(): number | undefined {
     const hash = this.#hash();
-    for (let entry = this.#buckets[hash & (BUCKETS - 1)]!; entry !== NO_ENTRY; entry = this.#older.at[entry]!)
+    for (let entry = this.#buckets[this.#bucketOf(hash)]!; entry !== NO_ENTRY; entry = this.#older.at[entry]!)
       if (this.#hashes.at[entry] === hash && this.#isKeyOf(entry)) return this.#values.at[entry];
     return undefined;
   }
 
   add(value: number): void {
     const hash = this.#hash();
-    const bucket = hash & (BUCKETS - 1);
-    this.#hashes.push(hash);
-    this.#older.push(this.#buckets[bucket]!);
-    this.#buckets[bucket] = this.#values.push(value);
+    if (this.size === this.#buckets.length) this.#spread();
+    this.#older.push(NO_ENTRY);
+    this.#values.push(value);
+    this.#link(this.#hashes.push(hash), hash);
     for (let at = 0; at < this.key.length; at++) this.#words.push(this.key.at[at]!);
     this.#ends.push(this.#words.length);
   }
@@ -47,9 +48,26 @@ export class ValueNumbers {
   /** Drops all entries but the first `size`. */
   leave(size: number): void {
     for (let entry = this.size - 1; entry >= size; entry--)
-      this.#buckets[this.#hashes.at[entry]! & (BUCKETS - 1)] = this.#older.at[entry]!;
+      this.#buckets[this.#bucketOf(this.#hashes.at[entry]!)] = this.#older.at[entry]!;
     this.#hashes.length = this.#values.length = this.#older.length = this.#ends.length = size;
     this.#words.length = this.#startOf(size);
+  }
+
+  #bucketOf(hash: number): number {
+    return hash & (this.#buckets.length - 1);
+  }
+
+  /** Puts `entry` in front of those of its bucket. */
+  #link(entry: number, hash: number): void {
+    const bucket = this.#bucketOf(hash);
+    this.#older.at[entry] = this.#buckets[bucket]!;
+    this.#buckets[bucket] = entry;
+  }
+
+  /** Spreads the entries over twice as many buckets. */
+  #spread(): void {
+    this.#buckets = new Int32Array(this.#buckets.length * 2).fill(NO_ENTRY);
+    for (let entry = 0; entry < this.size; entry++) this.#link(entry, this.#hashes.at[entry]!);
   }
 
   #startOf(entry: number): number {

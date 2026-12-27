@@ -86,8 +86,18 @@ export function irRuntimeFuncRef(symbol: string, adapterName?: string): IrFuncRe
   return funcRef(name, { kind: "runtime", symbol: checkedSymbol });
 }
 
+/** The references by symbol alone. Each is one object, which the passes recognize without reading it. */
+const intrinsicFuncRefs = new Map<string, IrFuncRef>();
+
 /** Reference a semantic intrinsic whose provider is selected below the IR. */
 export function irIntrinsicFuncRef(symbol: string, adapterName?: string): IrFuncRef {
+  if (adapterName !== undefined) return newIntrinsicFuncRef(symbol, adapterName);
+  let ref = intrinsicFuncRefs.get(symbol);
+  if (ref === undefined) intrinsicFuncRefs.set(symbol, (ref = newIntrinsicFuncRef(symbol)));
+  return ref;
+}
+
+function newIntrinsicFuncRef(symbol: string, adapterName?: string): IrFuncRef {
   const checkedSymbol = requireNonEmpty(symbol, "intrinsic symbol");
   const name = compatibilityName(adapterName, checkedSymbol, "intrinsic compatibility name");
   return funcRef(name, { kind: "intrinsic", symbol: checkedSymbol });

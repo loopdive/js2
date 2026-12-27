@@ -14,8 +14,11 @@ import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
+import { joinArrays, joinsLists } from "./proven-array-copies.js";
+import { iteratedArray, provenElements } from "./proven-array-iteration.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
-import { lowerArrayCall, ProvenArrayMember } from "./proven-array-sites.js";
+import { lowerArrayCall, lowerArrayTest, ProvenArrayMember } from "./proven-array-sites.js";
+import type { ElementsByIndex } from "../arrays/place-loops.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import {
   passedStorage,
@@ -155,6 +158,8 @@ export interface SealedSites {
   member(access: ts.Node): MemberSite | undefined;
   /** (#9115) The array that `expr` makes, where it is a proven one. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
+  /** (#9848) The elements that the loop reads of `iterated`, where that is a proven array. */
+  elementsInTurn(loop: ts.ForOfStatement, builder: IrFunctionBuilder, iterated: IrValueId): ElementsByIndex | undefined;
   /** (#9433) The object that the literal makes, where it is a struct. `lower` gives the value of a property. */
   literal(
     expr: ts.ObjectLiteralExpression,
@@ -210,7 +215,9 @@ export function sealedSites(
   );
   return {
     call: (call, builder, source) =>
-      lowerCall(call, builder, source) ?? lowerArrayCall(call, builder, arrays, shapes, source),
+      lowerCall(call, builder, source) ??
+      lowerArrayCall(call, builder, arrays, shapes, source) ??
+      lowerArrayTest(call, builder, arrays, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
     member(node) {
@@ -222,7 +229,14 @@ export function sealedSites(
     },
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);
-      return array && makeProvenArray(builder, expr, array, shapes, source);
+      if (!array) return undefined;
+      return joinsLists(expr)
+        ? joinArrays(builder, expr, array, arrays, shapes, source)
+        : makeProvenArray(builder, expr, array, shapes, source);
+    },
+    elementsInTurn(loop, builder, iterated) {
+      const array = arrays.iterated(loop.expression);
+      return array && provenElements(builder, iteratedArray(builder, iterated, array, shapes));
     },
     literal(expr, builder, lower) {
       const maker = facts.literals.get(expr);

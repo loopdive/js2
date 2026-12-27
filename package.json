@@ -51,6 +51,10 @@
       "types": "./dist/runtime-node-eval-worker.d.ts",
       "import": "./dist/runtime-node-eval-worker.js"
     },
+    "./threads": {
+      "types": "./dist/threads.d.ts",
+      "import": "./dist/threads.js"
+    },
     "./optimize": {
       "types": "./dist/optimize.d.ts",
       "import": "./dist/optimize.js"
@@ -84,7 +88,7 @@
     "preview:issue-id": "node scripts/next-issue-id.mjs",
     "worktree:provision": "bash scripts/provision-worktree-deps.sh",
     "build": "vite build --config vite.config.lib.ts && node scripts/prune-dist-declarations.mjs && node scripts/build-test262-cli.mjs",
-    "build:compiled-libraries": "node --max-old-space-size=6144 --max-semi-space-size=128 --stack-size=4000 --import tsx scripts/build-compiled-libraries.mts",
+    "build:compiled-libraries": "node --max-old-space-size=14000 --max-semi-space-size=128 --stack-size=4000 --import tsx scripts/build-compiled-libraries.mts",
     "build:jsr": "vite build --config vite.config.lib.ts --mode jsr && node scripts/prepare-jsr-dist.mjs",
     "build:test262-cli": "node scripts/build-test262-cli.mjs",
     "build:runtime-provider": "node scripts/build-runtime-provider.mjs",
@@ -148,6 +152,7 @@
     "c": "tsx scripts/run-c.mts",
     "rust": "tsx scripts/run-rust.mts",
     "python": "tsx scripts/run-python.mts",
+    "build:python-library": "node scripts/build-python-library.mjs",
     "profile:godfiles": "node scripts/profile-godfiles.mjs",
     "gen:ir-adoption": "node scripts/gen-ir-adoption.mjs",
     "check:ir-adoption": "node scripts/gen-ir-adoption.mjs --check",
@@ -187,7 +192,7 @@
     "dogfood:prettier": "node --import tsx tests/dogfood/prettier-harness.mjs",
     "dogfood:prettier-upstream-suite": "node --import tsx tests/dogfood/prettier-upstream-suite.mjs",
     "dogfood:react": "node --import tsx tests/dogfood/react-harness.mjs",
-    "dogfood:react-upstream-suite": "node --import tsx tests/dogfood/react-upstream-suite.mjs",
+    "dogfood:react-upstream-suite": "node --import tsx tests/dogfood/react-jest-suite.mjs --package=react",
     "dogfood:hono": "node --import tsx tests/dogfood/npm-compat-catalog-harness.mjs --package hono",
     "dogfood:hono-upstream-suite": "node --import tsx tests/dogfood/hono-upstream-suite.mjs",
     "dogfood:lodash": "node --import tsx tests/dogfood/npm-compat-catalog-harness.mjs --package lodash",
@@ -223,7 +228,7 @@
     "dogfood:three-upstream-suite": "node --import tsx tests/dogfood/three-upstream-suite.mjs",
     "dogfood:lit": "node --import tsx tests/dogfood/npm-compat-catalog-harness.mjs --package lit",
     "dogfood:lit-upstream-suite": "node --import tsx tests/dogfood/lit-upstream-suite.mjs",
-    "dogfood:react-dom-upstream-suite": "node --import tsx tests/dogfood/react-dom-upstream-suite.mjs",
+    "dogfood:react-dom-upstream-suite": "node --import tsx tests/dogfood/react-jest-suite.mjs --package=react-dom",
     "dogfood:tailwindcss": "node --import tsx tests/dogfood/npm-compat-catalog-harness.mjs --package tailwindcss",
     "dogfood:tailwindcss-upstream-suite": "node --import tsx tests/dogfood/tailwindcss-upstream-suite.mjs",
     "dogfood:typescript-upstream-suite": "node --import tsx tests/dogfood/typescript-upstream-suite.mjs",
@@ -370,8 +375,8 @@
     "axios": "^1.16.1",
     "binaryen": "^132.0.0",
     "bun": "1.3.14",
-    "create-react-class": "15.7.0",
     "deno": "2.8.1",
+    "es-module-lexer": "3.0.6",
     "esbuild": "^0.25.12",
     "eslint": "^10.0.3",
     "hono": "^4.12.16",
@@ -386,10 +391,8 @@
     "moment": "2.30.1",
     "monaco-editor": "^0.55.1",
     "prettier": "^3.8.1",
-    "prop-types": "15.8.1",
     "react": "^19.2.6",
     "react-dom": "19.2.6",
-    "react-test-renderer": "19.2.6",
     "redux": "5.0.1",
     "shiki": "^4.0.2",
     "styled-components": "6.4.4",
@@ -404,7 +407,6 @@
     "vite-plugin-dts": "^4",
     "vitest": "^3.2.6",
     "wabt": "^1.0.39",
-    "web-streams-polyfill": "4.3.0",
     "webpack": "5.109.2"
   },
   "lint-staged": {

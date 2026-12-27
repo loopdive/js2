@@ -13,6 +13,7 @@
 // `function f(): number { return <literal>; }`. The union is open —
 // Phase 2 & 3 widen the Instr and Terminator sets.
 
+import type { IrCallEffects } from "./call-effects.js";
 import type { IrSiteId } from "./site-id.js";
 import type { IrAsyncPlan } from "./async-plan.js";
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
@@ -241,6 +242,8 @@ export interface IrInstrCall extends IrInstrBase {
   readonly kind: "call";
   readonly target: IrFuncRef;
   readonly args: readonly IrValueId[];
+  /** (#9857) What the call does, if it is known. Whoever gives the call another target drops it. */
+  readonly effects?: IrCallEffects;
 }
 
 /** Backend primitive choices available to the first semantic-intrinsic family. */
@@ -2151,6 +2154,8 @@ export interface IrFunction extends IrFunctionIdentity {
   readonly properTail?: true;
   /** (#8781) The parameter whose built-in's [[Realm]] this function runs in (`lifted-helper-function.ts`). */
   readonly realmOfParameter?: number;
+  /** (#10001) It asks for a rare case at many places: copies of it cost more than its calls (`passes/inline-small.ts`). */
+  readonly isForRareCase?: true;
 }
 
 // ---------------------------------------------------------------------------
