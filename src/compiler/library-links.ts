@@ -103,8 +103,8 @@ const withBrought = (entries: readonly Entry[], brought: ReadonlyMap<Entry, read
   ...new Set(entries.flatMap((entry) => [entry, ...(brought.get(entry) ?? [])])),
 ];
 
-/** The functions of the library that `program` can reach, whose own entries come after the library's. */
-export function reachedFunctions(program: PhysicalModuleStorage, links: LibraryLinks): ReadonlySet<number> {
+/** The entries that `program` itself refers to, whose own come after the library's. */
+export function namedEntries(program: PhysicalModuleStorage, links: LibraryLinks): readonly Entry[] {
   const own = [
     ...program.functions.slice(links.functions.length).map(({ body }) => body),
     ...program.globals.slice(links.globals.length).map(({ init }) => init),
@@ -113,7 +113,12 @@ export function reachedFunctions(program: PhysicalModuleStorage, links: LibraryL
     desc.kind === "func" ? [physicalFunctionIndex(program, desc.index)] : desc.kind === "global" ? [~desc.index] : [],
   );
   const start = program.startFuncIdx === undefined ? [] : [physicalFunctionIndex(program, program.startFuncIdx)];
-  const waiting = withBrought([...own, ...shown, ...start], new Map(links.brought));
+  return [...own, ...shown, ...start];
+}
+
+/** The functions of the library that `program` can reach. */
+export function reachedFunctions(program: PhysicalModuleStorage, links: LibraryLinks): ReadonlySet<number> {
+  const waiting = withBrought(namedEntries(program, links), new Map(links.brought));
   const reached = new Set<Entry>();
   for (let entry = waiting.pop(); entry !== undefined; entry = waiting.pop()) {
     if (reached.has(entry)) continue;

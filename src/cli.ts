@@ -2,12 +2,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { ensureHeapFor } from "./cli-heap.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
+import { defaultCacheDirectory } from "./cli-cache-directory.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
+import { isLibraryLink, LIBRARY_LINKS, type LibraryLink } from "./shared/contracts/library-link.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
@@ -169,6 +171,13 @@ Options:
                     -Oz in place of the -O level, 'quick-build' leaves the
                     optimizers out, for a program that runs once.
                     Default: a balance.
+  --library-link <m>
+                    How a program gets js2's own libraries, such as console and
+                    URL: whole-program (default) compiles them with it, static
+                    puts a library that was compiled before into the module
+                    (default with --cache-dir and -O0 or --prefer
+                    quick-build), dynamic writes that library as a file of its
+                    own, which many programs share.
   --cache-dir <dir> Keep this build and its optimized functions here. A later
                     build of the same program takes the whole of it, another
                     one links the functions that did not change. The
@@ -242,6 +251,7 @@ let hostBridge: "auto" | "off" = "auto";
 // users) — only the CLI flips.
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
 let prefer: BuildPreference | undefined;
+let libraryLink: LibraryLink | undefined;
 let target: "linear" | "wasi" | "standalone" = "standalone";
 let quiet = false;
 let ir = false;
@@ -335,6 +345,13 @@ for (let i = 0; i < args.length; i++) {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
     hideTime = true;
+  } else if (arg === "--library-link" || arg.startsWith("--library-link=")) {
+    const value = arg === "--library-link" ? args[++i] : arg.slice("--library-link=".length);
+    if (!isLibraryLink(value)) {
+      console.error(`Unknown library link: ${value} (expected ${LIBRARY_LINKS.join(", ")})`);
+      process.exit(1);
+    }
+    libraryLink = value;
   } else if (arg === "--beside-linear") {
     besideLinear = true;
   } else if (arg === "--threads") {
@@ -498,11 +515,15 @@ if (native && programPath === absInput) {
   process.exit(1);
 }
 
+// The report names places in the code of a program that is compiled as one.
+if (explainMode !== undefined || cpuProfile) libraryLink = "whole-program";
+
 const compileOptions = {
   regExpLink,
   emitWat: emitWat || watOnly,
   optimize,
   ...(prefer ? { prefer } : {}),
+  ...(libraryLink ? { libraryLink } : {}),
   target,
   ...(native
     ? {
@@ -531,17 +552,17 @@ const compileOptions = {
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
 
+if (cacheDirectory) useFunctionStore(openFunctionStore(cacheDirectory));
+// (#9263) A development build, whose size does not count, goes on finished libraries where nobody chose.
+const isDevelopmentBuild = cacheDirectory && (optimize === false || prefer === "quick-build");
+const usesLibraries = Boolean(libraryLink ? libraryLink !== "whole-program" : isDevelopmentBuild);
+if (usesLibraries) {
+  const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
+  useLibraryStore(openLibraryStore(cacheDirectory ?? defaultCacheDirectory(dirname(absInput))));
+}
 if (cacheDirectory) {
-  useFunctionStore(openFunctionStore(cacheDirectory));
-  // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
-  const isDevelopmentBuild = optimize === false || prefer === "quick-build";
-  const usesLibraries = isDevelopmentBuild && target !== "linear" && !compileOptions.emitWat && !explainMode;
   const { openBuildStore } = await import("./cli-build-store.js");
   useBuildStore(openBuildStore(cacheDirectory, { usesLibraries }));
-  if (usesLibraries) {
-    const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-    useLibraryStore(openLibraryStore(cacheDirectory));
-  }
 }
 
 // (#2771) An entry that imports a relative file is a project, whose files are read from disk.
@@ -675,6 +696,11 @@ if (emitWasm) {
     writeFileSync(enginePath, result.regExpModule);
     console.log(`${enginePath}  (${result.regExpModule.byteLength} bytes)`);
   }
+  if (result.libraryModule) {
+    const libraryPath = resolve(dir, `${result.libraryModule.name}.wasm`);
+    writeFileSync(libraryPath, result.libraryModule.binary);
+    console.log(`${libraryPath}  (${result.libraryModule.binary.byteLength} bytes, the same for other programs)`);
+  }
   emittedWasmPath = wasmPath;
 }
 
@@ -719,9 +745,19 @@ if (performance) {
 // "the wasm_stack_switching feature is not supported on this compiler
 // configuration" and exits before running anything (#2511). Suppress with
 // --quiet for scripted use.
-const toProvide = WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource))
+const { libraryModule } = result;
+// A program beside its library asks its host through that.
+const imported = libraryModule
+  ? result.imports
+  : WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource));
+const toProvide = imported
   .filter(({ module }) => module !== "wasi_snapshot_preview1")
   .map(({ module, name }) => `${module}.${name}`);
+if (libraryModule && !quiet) {
+  console.log(
+    `Pass the bytes of ${libraryModule.name}.wasm as options.libraryModule to instantiateBytes in ${name}.imports.js.`,
+  );
+}
 if (toProvide.length > 0) {
   console.error(`warning: the module starts only where these imports are provided: ${toProvide.join(", ")}`);
 } else if (!quiet && result.regExpModule) {
@@ -730,6 +766,6 @@ if (toProvide.length > 0) {
   );
 } else if (!quiet && threads) {
   console.log("\nTo run it with more threads: startHelpers from @loopdive/js2/threads, in Node or a web page");
-} else if (!quiet && emittedWasmPath) {
+} else if (!quiet && emittedWasmPath && !libraryModule) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }
