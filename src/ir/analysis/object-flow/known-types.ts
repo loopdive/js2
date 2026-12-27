@@ -66,7 +66,7 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * (#9755) `suppliedGlobals`: what code outside the analysis has defined on the global object before the program runs.
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
-  knownTypesWhile(() => true, source, checker, assumptions)!;
+  knownTypesWhile(() => () => true, source, checker, assumptions)!;
 
 /**
  * (#9554) Of 800 files in npm packages, analysed on their own on 2026-12-26, none took over 730,000 calls, and Acorn's
@@ -79,18 +79,19 @@ export const knownTypesInTime = (
   source: ts.SourceFile,
   checker: ts.TypeChecker,
   assumptions: Assumptions,
-): KnownTypes | undefined => knownTypesWhile(() => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS });
+): KnownTypes | undefined =>
+  knownTypesWhile(() => () => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS });
 
 /** Whether the analysis goes on: false as soon as it is known that nothing the caller wants will come of it. */
 type IsUseful = (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean;
 
 /**
- * The same, or undefined as soon as `isUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
+ * The same, or undefined as soon as `IsUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
  * long before the end that nothing it wants will come of it. It is asked after each round; what only an export reaches
- * has run after those from outside.
+ * has run after those from outside. `start` gives it for each analysis: there can be two (#10182).
  */
 export function knownTypesWhile(
-  isUseful: IsUseful,
+  start: () => IsUseful,
   source: ts.SourceFile,
   checker: ts.TypeChecker,
   assumptions: Assumptions = {},
@@ -99,14 +100,15 @@ export function knownTypesWhile(
   const run = (goesOn: IsUseful, runsDynamicCode: boolean): KnownTypes | undefined =>
     knownTypesOf(goesOn, source, checker, { ...assumptions, isScript, modules, runsDynamicCode });
   const dynamic = audit ? undefined : functionsWithDynamicCode(modules.sources, isScript);
-  if (!dynamic) return run(isUseful, true);
+  if (!dynamic) return run(start(), true);
+  const isUseful = start();
   let doesRun = false;
   // (#10182) The first analysis leaves such code out, and goes on until it turns out to run.
   const found = run((flow, hasRunFromOutside) => {
     doesRun = dynamic.some((fn) => flow.functions.isEverReached(fn));
     return !doesRun && isUseful(flow, hasRunFromOutside);
   }, false);
-  return doesRun ? run(isUseful, true) : found;
+  return doesRun ? run(start(), true) : found;
 }
 
 function knownTypesOf(

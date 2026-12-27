@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #10182: `eval`, `Function` and `with` in a function that never runs change nothing. */
 import { describe, expect, it } from "vitest";
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
+import { ts } from "../src/ts-api.js";
 import { comparedWithNode } from "./helpers/functions-that-run.js";
 import { check, checkScript } from "./helpers/sealed-programs.js";
 
@@ -18,29 +21,31 @@ function test() {
 }`;
 
 const NEVER: Record<string, string> = {
-  "a direct `eval`": `function make(c) { var text = "new c("; return eval(text + ")"); }`,
-  "one in a function in it": `function make() { return [1].map(function (c) { return eval("new P(c)"); }); }`,
-  "one in a default value": `function make(c = eval("last")) { return c; }`,
+  "a direct `eval`": `function make(c) { return eval(c); }`,
+  "one in a function in it": `function make() { return [1].map(function (c) { return eval(c); }); }`,
+  "one in a default value": `function make(c, d = eval(c)) { return d; }`,
   "`Function`": `function make(a) { return Function("return " + a)() || new Function(a); }`,
   "both, and a call of one from the other": `function make(a) { return eval(a); } function twice(a) { return make(a) + new Function(a)(); }`,
   "one in a method": `P.prototype.make = function (text) { return eval(text); };`,
 };
 
-/** It runs, by a call that only the last rounds of the analysis find in some of them. The instances can still be structs. */
-const RUNS: Record<string, readonly [top: string, use: string, sealed?: readonly string[]]> = {
-  "in a call": [`function make(a) { return eval(a); }`, `make("last.x = 's'"); out.push(typeof last.x);`, ["P"]],
-  "as a getter": [`var o = { get make() { return eval("last = 5; p => 1"); } };`, `o.make; out.push(last);`],
-  "as a callback": [`function make(a) { return eval(a); }`, `["last = 7"].forEach(make); out.push(last);`],
-  "in a conversion": [
-    `var o = { toString: function () { return eval("last = 8; 'o'"); } };`,
-    `out.push("" + o, last);`,
-  ],
-  "one of two": [
-    `function never(a) { return eval(a); } function make(a) { return Function(a)(); }`,
-    `make("last = 9"); out.push(last);`,
-  ],
-  "at the top": [`eval("last = new P(3)"); function never(a) { return eval(a); }`, `out.push(last.x);`, ["P"]],
+/**
+ * It runs, by a call that only the last rounds of the analysis find in some of them, and stores another kind of object
+ * where the file shows an instance. The compiler can't read the text. The code
+ * that `Function` makes can also reach what the functions of the file have.
+ */
+const RUNS: Record<string, readonly [top: string, use: string]> = {
+  "in a call": [`function make(a) { return eval(a); }`, `make(text);`],
+  "as a getter": [`var o = { get make() { return eval(text); } };`, `o.make;`],
+  "as a callback": [`function make(a) { return eval(a); }`, `[text].forEach(make);`],
+  "in a conversion": [`var o = { toString: function () { eval(text); return "o"; } };`, `out.push("" + o);`],
+  "one of two": [`function never(a) { return eval(a); } function make(a) { return Function(a)(); }`, `make(text);`],
+  "at the top": [`eval(text); function never(a) { return eval(a); }`, ``],
 };
+const replaced = (top: string): string => `
+var text = ["changed = { y: 1, ", "x: 'other' }"].join("");
+var changed = new P(7);
+${top}`;
 
 const CALLS: readonly string[] = [
   `function e(t){return eval(t)};function f(){ran()};e("f()")`,
@@ -55,9 +60,25 @@ const CALLS: readonly string[] = [
   `var o={[eval("f()")]:1};function f(){ran()}`,
 ];
 
+/** Whether other code can store in the program's `last` for the analysis. */
+function isStoredUnseen(program: string): boolean {
+  const { entryFile, checker } = analyzeMultiSource({ "./a.js": program }, "./a.js", undefined, { allowJs: true });
+  const types = knownTypes(entryFile, checker, { isCompiled: true, isScript: true });
+  const last = entryFile.statements.filter(ts.isVariableStatement)[0]!.declarationList.declarations[0]!;
+  return types.declared(last).open !== undefined;
+}
+
 describe("#10182 dynamic code", () => {
   it.each(Object.entries(NEVER))("that never runs leaves the layouts of a script: %s", (_name, top) =>
     checkScript(program(top), ["P"]),
+  );
+
+  it.each(Object.values(NEVER))("that never runs stores nothing: %s", (top) =>
+    expect(isStoredUnseen(`${program(top)}\ntest();`)).toBe(false),
+  );
+
+  it.each(Object.values(RUNS))("that runs can store anything: %s", (top, use) =>
+    expect(isStoredUnseen(`${program(replaced(top), use)}\ntest();`)).toBe(true),
   );
 
   it("that never runs leaves the layouts of a module", () => check(program(NEVER["a direct `eval`"]!), ["P"]));
@@ -65,8 +86,8 @@ describe("#10182 dynamic code", () => {
   it("leaves the layouts where `with` never runs", () =>
     checkScript(program(`function make(o) { with (o) { return last; } }`), ["P"]));
 
-  it.each(Object.entries(RUNS))("counts where it runs: %s", (_name, [top, use, sealed]) =>
-    checkScript(program(top, use), sealed ?? []),
+  it.each(Object.entries(RUNS))("counts where it runs: %s", (name, [top, use]) =>
+    checkScript(program(replaced(top), `${use} out.push(changed.x);`), name === "one of two" ? [] : ["P"]),
   );
 
   it.each(CALLS)("knows what runs in Node: %s", async (code) => {

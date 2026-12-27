@@ -29,7 +29,7 @@ describe("#9445", () => {
 
   it("knows nothing of a program with more calls than it follows", () => {
     const program = analyzed("function one() { return 1; } one(); one(); one();");
-    const known = (mostCalls: number) => knownTypesWhile(() => true, ...program, { isScript: true, mostCalls });
+    const known = (mostCalls: number) => knownTypesWhile(() => () => true, ...program, { isScript: true, mostCalls });
     expect(known(2)).toBeUndefined();
     expect(known(100)).toBeDefined();
   });
@@ -40,6 +40,8 @@ describe("#9445", () => {
   ])("(#9849) calls each method once where hundreds of `%s` get into one variable", (made, method) => {
     const times = 300;
     const text = `const buffer = new ArrayBuffer(8); let made; ${`made = ${made}; made.${method}(0); `.repeat(times)}`;
-    expect(knownTypesWhile(() => true, ...analyzed(text), { isScript: true, mostCalls: 10 * times })).toBeDefined();
+    expect(
+      knownTypesWhile(() => () => true, ...analyzed(text), { isScript: true, mostCalls: 10 * times }),
+    ).toBeDefined();
   });
 });
