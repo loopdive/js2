@@ -8,7 +8,7 @@ import { WasmEncoder } from "../emit/encoder.js";
 import { OP, TYPE } from "../emit/opcodes.js";
 import { readCustomSections } from "../emit/wasm-sections.js";
 import { ByteReader } from "./byte-reader.js";
-import { emitLinked } from "./emit.js";
+import { emitLinked, linkedExports } from "./emit.js";
 import { IMPORT_SPACES, layoutModules } from "./layout.js";
 import { type ElementEntry, type ParsedObject, parseObject } from "./reader.js";
 import { resolveSymbols } from "./resolver.js";
@@ -52,7 +52,7 @@ export class SharedLibraries {
   /** Answers the place in the host's table of the function that the library exports as `entry`. */
   load(name: string, bytes: Uint8Array, entry: string): number {
     const { memory, table } = this.host;
-    const object = parseObject(name, bytes);
+    const object = this.withOwnFunctions(parseObject(name, bytes));
     const size = sizeOf(bytes, name);
     const alignment = 2 ** size.memoryAlignment;
     const memoryBase = Math.ceil(this.host.allocate(size.memory + alignment) / alignment) * alignment;
@@ -97,6 +97,18 @@ export class SharedLibraries {
     return emitLinked(parsed, layoutModules(parsed, resolveSymbols(parsed)), host.exports);
   }
 
+  /**
+   * A library imports a function that it defines itself if another library could replace it, as C++ allows for `inline` ones.
+   * The interpreter's comes first, then its own.
+   */
+  private withOwnFunctions(object: ParsedObject): ParsedObject {
+    const own = new Set(object.exports.map(({ name }) => name).filter((name) => !(name in this.host.exports)));
+    const imports = object.imports.map((entry) =>
+      entry.kind === FUNCTION && own.has(entry.name) ? { ...entry, module: object.name } : entry,
+    );
+    return { ...object, imports };
+  }
+
   private importsOf(object: ParsedObject, constants: Map<string, number>) {
     const { exports, memory, table } = this.host;
     const imports: Record<string, Record<string, WebAssembly.ImportValue>> = {
@@ -106,6 +118,7 @@ export class SharedLibraries {
     const own: { readonly module: string; readonly name: string; readonly cell: WebAssembly.Global }[] = [];
     const missing: string[] = [];
     for (const { module, name, kind, globalMutable } of object.imports) {
+      if (module === object.name) continue;
       const exported = exports[name];
       const group = (imports[module] ??= {});
       if (kind === FUNCTION || (module === HOST && exported instanceof WebAssembly.Global)) {
@@ -143,7 +156,9 @@ function withVisibleVariables(object: ParsedObject): Uint8Array {
     if (global.type !== TYPE.i32) throw new Error(`${object.name} has a variable that is not a 32-bit integer`);
     return { name: variableName(index), kind: GLOBAL, index: first + index };
   });
-  return emitLinked([object], layoutModules([object], resolveSymbols([object])), [...object.exports, ...variables]);
+  const parsed = [{ ...object, exports: [...object.exports, ...variables] }];
+  const layout = layoutModules(parsed, resolveSymbols(parsed));
+  return emitLinked(parsed, layout, linkedExports(parsed, layout));
 }
 
 function constant(value: number): Uint8Array {

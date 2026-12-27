@@ -66,17 +66,21 @@ compile "$here"/{files,program}.c -- "${python[@]}" -Wall
 $clang -mreference-types -c "$here/calls.s" -o "$compiled/calls.o"
 
 # What a C part of a package can call: Python's API and the C library.
-nm() { "$sdk/bin/llvm-nm" --defined-only --extern-only "$@" 2>/dev/null; }
+nm() { "$sdk/bin/llvm-nm" --extern-only "$@" 2>/dev/null; }
 libraries=$sdk/share/wasi-sysroot/lib/wasm32-wasip1
+c=("$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a)
 {
-  nm "$build/libpython3.14.a" | awk '$2 ~ /[TDBRS]/ && $3 ~ /^_?Py/ {print "--export=" $3}'
-  nm "$libraries"/{libc,libm,libwasi-emulated-process-clocks}.a | awk '$2 ~ /[TWDBR]/ && $3 !~ /^_/ {print "--export=" $3}'
-} | sort -u >"$work/interpreter-exports.txt"
+  nm --defined-only "$build/libpython3.14.a" | awk '$2 ~ /[TDBRS]/ && $3 ~ /^_?Py/ {print $3}'
+  nm --defined-only "${c[@]}" | awk '$2 ~ /[TWDBR]/ && $3 !~ /^_/ {print $3}'
+  # Names with an underscore are the C library's own, but its headers bring some into the library of C++.
+  comm -12 <(nm --defined-only "${c[@]}" | awk '$2 ~ /[TW]/ && $3 ~ /^_/ {print $3}' | sort -u) \
+    <(nm --undefined-only "$libraries"/{libc++,libc++abi}.a | awk '{print $2}' | sort -u)
+} | sort -u | sed 's/^/--export=/' >"$work/interpreter-exports.txt"
 
 # The first definition of a function counts, so files.c takes the place of wasi-libc's calls to a host.
 $clang -mexec-model=reactor "$compiled"/*.o "$build/libpython3.14.a" "$build"/Modules/_decimal/libmpdec/libmpdec.a \
   "$build"/Modules/_hacl/*.a "$build/Modules/expat/libexpat.a" \
-  -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \
+  -lc-printscan-long-double -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \
   -Wl,--gc-sections,--allow-multiple-definition,--stack-first,-z,stack-size=16777216,--strip-all \
   "-Wl,--growable-table,--export-table,--export=__stack_pointer,@$work/interpreter-exports.txt" \
   -o "$out/interpreter.wasm"

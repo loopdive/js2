@@ -57,6 +57,9 @@ void js2_add_file(const char *name, uint32_t length, const uint8_t *data, uint32
   files[place] = (struct file){name, length, data, size};
 }
 
+/** The only file without data, which `js2_start` adds: `/dev/null`. It can be written to. */
+static int discards(uint32_t place) { return !files[place].data; }
+
 // Open files
 
 enum { STDIN, STDOUT, STDERR, ROOT, FIRST_FREE, MOST_OPEN = 256 };
@@ -136,10 +139,10 @@ __wasi_errno_t __wasi_path_open(__wasi_fd_t fd, __wasi_lookupflags_t lookup, con
                                 __wasi_rights_t rights, __wasi_rights_t inherited, __wasi_fdflags_t flags,
                                 __wasi_fd_t *result) {
   struct place found = find(fd, path);
-  if (how & (__WASI_OFLAGS_CREAT | __WASI_OFLAGS_TRUNC)) return __WASI_ERRNO_ROFS;
+  int writes = (how & (__WASI_OFLAGS_CREAT | __WASI_OFLAGS_TRUNC)) || (!found.is_folder && (rights & __WASI_RIGHTS_FD_WRITE));
+  if (found.found ? writes && (found.is_folder || !discards(found.place)) : how & __WASI_OFLAGS_CREAT) return __WASI_ERRNO_ROFS;
   if (!found.found) return __WASI_ERRNO_NOENT;
   if ((how & __WASI_OFLAGS_DIRECTORY) && !found.is_folder) return __WASI_ERRNO_NOTDIR;
-  if (!found.is_folder && (rights & __WASI_RIGHTS_FD_WRITE)) return __WASI_ERRNO_ROFS;
   for (__wasi_fd_t each = FIRST_FREE; each < MOST_OPEN; each++) {
     if (opened[each].used) continue;
     opened[each] = (struct open){1, found.is_folder, found.name, found.length, found.place, 0};
@@ -227,10 +230,11 @@ __wasi_errno_t __wasi_fd_tell(__wasi_fd_t fd, __wasi_filesize_t *offset) {
 }
 
 __wasi_errno_t __wasi_fd_write(__wasi_fd_t fd, const __wasi_ciovec_t *parts, size_t count, __wasi_size_t *written) {
-  if (fd != STDOUT && fd != STDERR) return __WASI_ERRNO_BADF;
+  const struct open *open = open_at(fd);
+  if (fd != STDOUT && fd != STDERR && !(open && !open->is_folder && discards(open->place))) return __WASI_ERRNO_BADF;
   *written = 0;
   for (size_t i = 0; i < count; i++) {
-    js2_append(&js2_outputs[fd - STDOUT], parts[i].buf, parts[i].buf_len);
+    if (!open) js2_append(&js2_outputs[fd - STDOUT], parts[i].buf, parts[i].buf_len);
     *written += parts[i].buf_len;
   }
   return 0;

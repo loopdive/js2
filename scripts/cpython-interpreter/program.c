@@ -27,6 +27,7 @@ __attribute__((export_name("js2_add_extension"))) void js2_add_extension(const c
 }
 
 __attribute__((export_name("js2_start"))) void js2_start(void) {
+  js2_add_file("dev/null", 8, NULL, 0);
   PyImport_AppendInittab("zlib", PyInit_zlib);
   PyImport_AppendInittab("_bz2", PyInit__bz2);
   PyImport_AppendInittab("_ctypes", PyInit__ctypes);

@@ -16,7 +16,7 @@ export interface UsedPackages {
 const IMPORTS = /(?:^|[:;])[ \t]*(?:from[ \t]+(\w+)|import[ \t]+([\w., \t]+))/gm;
 const COMPILED = /\.(?:so|pyd|dylib)$/;
 /**
- * As CPython names what is built for it (`scripts/cpython-interpreter/extension.sh`). The second name is for any version, and
+ * As CPython names what is built for it (`scripts/cpython-interpreter/extension.py`). The second name is for any version, and
  * the same on each machine.
  */
 const EXTENSION = /\.(?:cpython-314-wasm32-wasi|abi3)\.so$/;

@@ -41,7 +41,10 @@ export async function runPython(module: Uint8Array, device?: GPUDevice): Promise
   try {
     await (host ? waitingCall(start) : start)();
   } catch (thrown) {
-    return { exports, ...raisedOutcome(thrown, printedText(exports)), ...errorOutput(exports) };
+    const written = errorOutput(exports);
+    const [fatal] = written.errorOutput?.match(/^Fatal Python error: .*/m) ?? [];
+    if (fatal) return { exports, output: printedText(exports), error: fatal, ...written };
+    return { exports, ...raisedOutcome(thrown, printedText(exports)), ...written };
   }
   return { exports, output: printedText(exports), error: undefined, ...errorOutput(exports) };
 }

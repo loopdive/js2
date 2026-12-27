@@ -5,15 +5,16 @@
 
 /** Starts as zero, so the library has no data for it. */
 static int added;
-/** Data of another file (names.c): reached through a variable of the library. */
+/** Data of another file (names.cpp): reached through a variable of the library. */
 extern const char *tally_names[];
+extern int tally_checked(int);
 /** Data with the address of a function of the interpreter. */
 static PyObject *(*const make_text)(const char *) = PyUnicode_FromString;
 
 static PyObject *add(PyObject *self, PyObject *number) {
   long value = PyLong_AsLong(number);
   if (value == -1 && PyErr_Occurred()) return NULL;
-  added += value;
+  added += tally_checked(value);
   return PyLong_FromLong(added);
 }
 

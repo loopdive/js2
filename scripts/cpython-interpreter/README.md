@@ -12,15 +12,24 @@ Node, and takes a few minutes with 4 cores (seconds the second time). What for:
 | `foreign-calls.c` | what `_ctypes` asks of the system and of libffi |
 | `calls.s` | calls a function of a package with as many arguments as it takes |
 | `library.mjs` | packs `Lib/` |
-| `extension.sh` | builds a package with parts in C |
-| `extension-settings.py` | tells the package's build what it builds for |
+| `library/` | modules that CPython has in C, for what a program here has no use for: `ssl` and `mmap` can be imported |
+| `extension.py` | builds a package with parts in C or C++ |
+| `compiler.sh`, `exceptions.c` | clang as the build of a package calls it, and what C++ needs of its runtime |
 
 After a change of compiler flags delete `interpreter/` in the work folder, or old object files stay in.
 
-## Packages with parts in C
+## Packages with parts in C or C++
 
-`extension.sh <work folder> regex==2026.12.28 <folder>` builds a package from its source at PyPI for the interpreter, once
-`build.sh` has run, and unpacks it into the folder. js2 takes it from there (`scripts/run-python.mts --packages <folder>`).
-A part is a [shared library](https://github.com/WebAssembly/tool-conventions/blob/main/DynamicLinking.md) under CPython's
-name for it, such as `_regex.cpython-314-wasm32-wasi.so`. Python's functions and the C library come from the interpreter,
-which exports them for this. Not yet: C++, and packages whose build runs or needs more than a C compiler.
+Once `build.sh` has run, this builds a package from its source at PyPI for the interpreter, with the package's own build
+(setuptools, Meson), and unpacks it into the folder, from which js2 takes it (`scripts/run-python.mts --packages <folder>`):
+
+```
+python3.14 extension.py <work folder> regex==2026.12.28 <folder>
+python3.14 extension.py <work folder> numpy==2.5.5 <folder> -Csetup-args=-Ddisable-optimization=true
+```
+
+NumPy takes about 3 minutes; the option leaves out its code for the vector instructions of processors. A part is a
+[shared library](https://github.com/WebAssembly/tool-conventions/blob/main/DynamicLinking.md) under CPython's name for it,
+such as `_regex.cpython-314-wasm32-wasi.so`. Python's functions and the C library come from the interpreter, which exports
+them for this; a library in C++ has what it uses of the C++ library in itself. An exception that is thrown in C++ ends the
+program with a message, also where the package would catch it: wasi-sdk 29 has no runtime for them. Not yet: Rust.

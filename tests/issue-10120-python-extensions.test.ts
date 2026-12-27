@@ -12,7 +12,7 @@ const interpreter = {
   module: read("third_party/cpython/interpreter.wasm"),
   library: JSON.parse(brotliDecompressSync(read("third_party/cpython/interpreter-library.json.br")).toString()),
 };
-/** Built by `scripts/cpython-interpreter/extension.sh` from the files beside it. */
+/** Built by `scripts/cpython-interpreter/extension.py` from the files beside it. */
 const FILE = "tally.cpython-314-wasm32-wasi.so";
 const tally = read(`tests/fixtures/python/extension/${FILE}`);
 const text = (value: string) => () => new TextEncoder().encode(value);
@@ -60,6 +60,31 @@ print(words.tally.__name__, words.Mark.__hash__)
       "import time\nprint(time.time() > 0)\nimport tally\nprint(tally.name(), tally.add(1), tally.name())\n";
     const { binary } = await compile(program, {}, { [FILE]: () => tally });
     expect((await runPython(binary)).output).toBe("True\nnone 1 one\n");
+  });
+
+  it("ends with a message where a part throws an exception in C++", async () => {
+    const program = "import tally\nprint(tally.add(5000))\ntry: tally.add(-2)\nexcept Exception: print('caught')\n";
+    const { binary } = await compile(program, {}, { [FILE]: () => tally });
+    expect(await runPython(binary)).toMatchObject({
+      output: "1000\n",
+      error: expect.stringMatching(/^Fatal Python error: .*threw an exception in C\+\+/),
+      errorOutput: expect.stringContaining('File "/program/main.py", line 3'),
+    });
+  });
+
+  it("imports what only a system with files and a network has", async () => {
+    const program = `
+import mmap, os, ssl
+print(ssl.Purpose.SERVER_AUTH.shortname, open(os.devnull, "w").write("text"), repr(open(os.devnull).read()))
+for call in (ssl.create_default_context, lambda: mmap.mmap(-1, 10), lambda: open("new", "w")):
+    try: call()
+    except OSError as error: print(error)
+`;
+    const { binary } = await compile(program, {});
+    expect((await runPython(binary)).output).toBe(
+      "serverAuth 4 ''\n[Errno 1] none: a js2 program has no network\n" +
+        "a js2 program cannot map files into memory\n[Errno 69] Read-only file system: 'new'\n",
+    );
   });
 
   it("leaves in the program only what its host calls", async () => {
