@@ -40,6 +40,8 @@ Octane's EarleyBoyer, nothing calls it.
   the run ends, and another counts the code as before.
 - Where such code runs with a file, there is one run, as before.
 
+- Two analyses can take twice as long as one. Each has its own limits, and the caller's judgement starts anew.
+
 Not covered:
 
 - An indirect `eval`. The compiler puts `const … = eval` at the top of the file for it, before the analysis.
@@ -54,5 +56,6 @@ vectors that hold them by index.
 Acceptance:
 
 1. `tests/issue-10182-dynamic-code-that-never-runs.test.ts`: eight programs in which such code never runs and the objects
-   keep their layouts, six in which it runs, all with Node's answers, and ten whose calls Node confirms.
+   keep their layouts, six in which it runs, all with Node's answers. The analysis itself says for each whether other code
+   can store in a variable of the program. And ten programs whose calls Node confirms.
 2. The speed guard's programs keep their speed.

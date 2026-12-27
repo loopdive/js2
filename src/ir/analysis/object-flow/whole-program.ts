@@ -73,13 +73,16 @@ function lastRun(
   if (last?.isScript === isScript && last.guardsKeys === guardsKeys && isSameList(last.parts, parts)) return last.found;
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, mostCalls: MOST_CALLS };
-  const arePossible = whileLayoutsArePossible();
   let hasLayouts = true;
-  const goesOn = (...state: Parameters<typeof arePossible>): boolean => {
-    hasLayouts &&= arePossible(...state);
-    return true;
+  const start = () => {
+    const arePossible = whileLayoutsArePossible();
+    hasLayouts = true;
+    return (...state: Parameters<typeof arePossible>): boolean => {
+      hasLayouts &&= arePossible(...state);
+      return true;
+    };
   };
-  const types = modules && knownTypesWhile(goesOn, entry, checker, assumptions);
+  const types = modules && knownTypesWhile(start, entry, checker, assumptions);
   const found = types && { types, hasLayouts, handsOutVariable: modules.handsOutVariable };
   runs.set(entry, { isScript, guardsKeys, parts, found });
   return found;

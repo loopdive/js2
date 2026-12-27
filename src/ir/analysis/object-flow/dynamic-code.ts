@@ -3,8 +3,7 @@
 // (#10182) The code that can mean something else by any name: `with`, and code that a text gives.
 import type ts from "typescript";
 import { hasDynamicScope } from "../../../shared/binding-writes.js";
-import { isDirectEvalCall } from "../../../shared/body-references-own-this.js";
-import { sourceDynamicCodeReferences } from "../../../shared/intrinsic-prototype-writes.js";
+import { sourceDirectEvalCallees, sourceDynamicCodeReferences } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { type FunctionNode, isFunction } from "./source-index.js";
 import { codeAround } from "./start-up.js";
@@ -35,13 +34,12 @@ export function functionsWithDynamicCode(
 ): readonly FunctionNode[] | undefined {
   const found: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
-    if (api.isWithStatement(node) || isDirectEvalCall(node)) found.push(node);
+    if (api.isWithStatement(node)) found.push(node);
     api.forEachChild(node, visit);
   };
   for (const source of sources) {
-    const { hasScope, hasTexts } = dynamicCodeOf(source, isScript);
-    if (hasScope) visit(source);
-    if (hasTexts) found.push(...sourceDynamicCodeReferences(source));
+    if (hasDynamicScope(source)) visit(source);
+    found.push(...(isScript ? sourceDynamicCodeReferences : sourceDirectEvalCallees)(source));
   }
   const around = [...new Set(found.map(codeAround))];
   return around.length > 0 && around.every(isFunction) ? around : undefined;
