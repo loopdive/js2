@@ -3,7 +3,7 @@
 import { expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { watCallTargets, watFunctionNames } from "./helpers/wat-functions.js";
+import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 180_000;
 const SHARED = "__primitive_get";
@@ -20,19 +20,30 @@ async function emittedWat(source: string): Promise<string> {
   return result.wat!;
 }
 
+const LINKED = `Object.setPrototypeOf(String.prototype, new Proxy({ name2: 2 }, {}));\n${READS}`;
+
 it(
-  "holds one function that the reads call",
+  "holds one function, which every read calls",
   async () => {
-    const wat = await emittedWat(`Object.setPrototypeOf(String.prototype, new Proxy({ name2: 2 }, {}));\n${READS}`);
+    const wat = await emittedWat(LINKED);
     expect(watFunctionNames(wat).filter((name) => name === SHARED)).toHaveLength(1);
-    expect(watCallTargets(wat, wat).filter((name) => name === SHARED).length).toBeGreaterThanOrEqual(NAMES.length);
+    for (const name of NAMES) expect(watCallTargets(wat, watFunction(wat, `read_${name}`)), name).toContain(SHARED);
   },
   SLOW,
 );
 
 it(
-  "holds none where no proxy can be above a prototype",
-  async () => expect(watFunctionNames(await emittedWat(READS))).not.toContain(SHARED),
+  "reads through that function as Node does",
+  () => agreesWithNode(LINKED, true, runnerOptions(), freshRealmOut),
+  SLOW,
+);
+
+it.each([
+  ["without a proxy", `Object.setPrototypeOf(String.prototype, { name2: 2 });\n${READS}`],
+  ["without a changed prototype", `var unused = new Proxy({}, {});\n${READS}`],
+])(
+  "holds none in a program %s",
+  async (_name, source) => expect(watFunctionNames(await emittedWat(source))).not.toContain(SHARED),
   SLOW,
 );
 

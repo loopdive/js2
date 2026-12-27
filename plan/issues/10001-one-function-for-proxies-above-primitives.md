@@ -50,7 +50,6 @@ Acceptance: same bytes for programs without a proxy; the tests of proxies above 
 
 ## Result
 
-
 Measured on 2026-12-27 against `29c49c2e4`, Node 24, one run each, one after the other:
 
 | Program | before | after |

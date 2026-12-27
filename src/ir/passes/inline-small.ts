@@ -29,7 +29,7 @@
 //     The body is the one the callee has after its own calls were replaced,
 //     or if that cannot be copied its original one. Last comes the
 //     one for the known classes of the arguments (`instance-versions.ts`).
-//   - (#10001) A callee marked `isForRareCase` has at most 20 calls.
+//   - (#10001) A callee marked `isForRareCase` has at most 20 calls before the pass.
 //   - Callee body contains no `raw.wasm` — its `ops` may reference
 //     function-local Wasm indices (local.get, etc.) which would be invalid
 //     in a different caller's local frame. Plain SSA ops (const, binary,
