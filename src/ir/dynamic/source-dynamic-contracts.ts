@@ -41,7 +41,7 @@ import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
 import { knownClosureOf } from "../../shared/known-closures.js";
-import { isPassedAsProven, isReturnedAsProven, takesProven } from "../../shared/passed-as-proven.js";
+import { isPassedAsProven, isReturnedAsProven, isStoredAsProven } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction, IrFuncRef } from "../core/nodes.js";
@@ -1223,8 +1223,6 @@ function refuseImplicitDynamicFlows(
     ts.isElementAccessExpression(parent.left) &&
     isPlainAssignmentTarget(parent.left) &&
     numberVectors.buffers.memoryOf(parent.left.expression) !== undefined;
-  const isStoredAsProven = ({ parent }: ts.Expression): boolean =>
-    ts.isBinaryExpression(parent) && isPlainAssignmentTarget(parent.left) && takesProven(parent.left, oracle);
   const storesNothing = (e: ts.Node): boolean =>
     ts.isBinaryExpression(e) && ts.isIdentifier(e.left) && writesImmutableBinding(e.left);
   const visit = (node: ts.Node): void => {
@@ -1242,7 +1240,7 @@ function refuseImplicitDynamicFlows(
       isStoredIntoBuffer(e) ||
       isPassedAsProven(e, oracle) ||
       isReturnedAsProven(e) ||
-      isStoredAsProven(e) ||
+      isStoredAsProven(e, oracle) ||
       isAssignmentPatternPart(e) ||
       // (#8668) The plan of the read types the function a getter returns.
       (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");

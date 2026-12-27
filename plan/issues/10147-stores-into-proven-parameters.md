@@ -42,7 +42,8 @@ Two causes:
 
 - `checker/flow-checker.ts`: the target of a plain assignment has the type of its variable, by the same `ofBinding` as a
   declaration. `calleeOf` shares its look-up of a name (`declarationOf`).
-- `shared/passed-as-proven.ts` gets the third place that converts, `takesProven`, beside the argument and the result.
+- `shared/passed-as-proven.ts` gets the third place that converts, `isStoredAsProven` (`=` and logical
+  assignment), beside the argument and the result.
   `functions/stores-into-proven.ts` converts, for `=` and `op=` alike. `refuseImplicitDynamicFlows` allows it, as it
   does the other two.
 - **Acceptance.** Each kind of store, on arrays that are memory and on arrays that are objects, answers as Node does; the
@@ -52,6 +53,6 @@ Two causes:
 ## Result
 
 - The 32 tests of 9268 pass (12 before).
-- 18 of 1,400 random programs of issue 10104 stopped on main. All of them run now and agree with Node, as do 550 others.
+- 18 of 1,400 random programs of issue 10104 stopped on main. All of them run now and agree with Node, as do 510 others.
 - The 198 larger programs keep their bytes on both backends.
 - `scripts/library-guard/root-tests.txt` lists the tests of 9268 and 10147, so the merge queue runs them.

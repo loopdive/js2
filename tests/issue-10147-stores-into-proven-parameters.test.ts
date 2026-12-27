@@ -22,6 +22,9 @@ const FUNCTIONS: Readonly<Record<string, string>> = {
   "a store that nothing reads": "function f(a) { const old = a; a += X[a]; return old; }",
   "a store whose value is used": "function f(a) { return (a = X[a] + 1) * 2 + (a += X[1]) + a; }",
   "a store in a closure": "function f(a) { const g = () => { a = a + X[a]; a += X[1]; }; g(); return a; }",
+  "logical assignments": "function f(a) { a &&= a + X[a]; a ||= X[1] + a; return a; }",
+  "a chain": "function f(a, b = 1) { a = b = a + X[a]; return a * 10 + b; }",
+  "a `var` of the same name": "function f(a) { var a; a = a + X[a]; return a; }",
   "a store in a loop": "function f(a) { for (let i = 0; i < 4; i++) a += X[i]; return a; }",
   "a key with an effect": "function f(a) { a += X[next() & 3] + calls; return a; }",
 };
@@ -33,16 +36,19 @@ describe.each(["wasmgc", "linear"] as const)("stores into proven parameters on %
       backend,
     ),
   );
-  // The checker expects a number of the right side there.
-  it("a sum in a TypeScript file", async () => {
-    const source = `const X = new Int32Array(4); X[1] = 5; let Y: any = X; Y = [Y, {}][0];
-      function f(a) { a = a + X[a]; return a; } export function run() { return f(1); }`;
-    const result = await compileMulti({ "main.ts": source }, "main.ts", {
-      ...laneOptions(backend),
-      skipSemanticDiagnostics: true,
-      wholeProgram: { kind: "prepared-program-required", version: 1 },
-    });
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
-    expect((exports.run as () => number)()).toBe(6);
-  });
+  // The checker expects a number there, and `refuseImplicitDynamicFlows` refuses a dynamic value that is not converted.
+  it.each(["a = a + X[a]", "a &&= a + X[a]", "a ||= a + X[a]", "(a) = (a + X[a])", "a = a = a + X[a]"])(
+    "%s in TypeScript",
+    async (store) => {
+      const source = `const X = new Int32Array(4); X[1] = 5; let Y: any = X; Y = [Y, {}][0];
+      function f(a) { ${store}; return a; } export function run() { return f(1) * 10 + f(0); }`;
+      const result = await compileMulti({ "main.ts": source }, "main.ts", {
+        ...laneOptions(backend),
+        skipSemanticDiagnostics: true,
+        wholeProgram: { kind: "prepared-program-required", version: 1 },
+      });
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
+      expect((exports.run as () => number)()).toBe(store.includes("||") ? 10 : 60);
+    },
+  );
 });
