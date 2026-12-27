@@ -12,7 +12,7 @@ import { asFloat, compared, floatConstant, numberOf, rangeOf } from "./numbers.j
 import { writeText } from "./runtime-calls.js";
 import { hasOwnText, reprOf, textOf } from "./texts.js";
 import type { Expression, NumberComparison } from "./syntax.js";
-import { F64, isNumeric } from "./types.js";
+import { F64, isNumeric, OBJECT } from "./types.js";
 
 type Args = readonly PythonValue[];
 type Builtin = (body: PythonBody, args: Args, at: Expression) => PythonValue;
@@ -30,6 +30,22 @@ const ofValue =
   (name: string, call: (body: PythonBody, value: PythonValue, at: Expression) => PythonValue): Builtin =>
   (body, [value, ...more], at) =>
     value && !more.length ? call(body, value, at) : refuse(`${name} takes one value`, at);
+
+/** A function that gives a text. That of an object can have characters which a `str` of a known type cannot. */
+const ofShown = (name: string, call: typeof textOf): Builtin =>
+  ofValue(name, (body, value, at) =>
+    value.type === OBJECT
+      ? refuse(`${name} of an object is not supported`, at)
+      : { type: "str", id: call(body, value, at) },
+  );
+
+/** For a function that gives an `int`: that of a `float` or a text can be too large for a number where nothing has a type. */
+const ofShortNumber =
+  (call: Builtin): Builtin =>
+  (body, args, at) =>
+    body.objects && body.isUntyped && (args[0]?.type === "float" || args[0]?.type === "str")
+      ? refuse("an integer of any length is not supported", at)
+      : call(body, args, at);
 
 /** `int` or `float`: `ofAny` in `any-code.ts` and `ofText` in the prelude do it for what is no number. */
 const converting =
@@ -66,23 +82,19 @@ const ofFormat = (name: string, spec: string): Builtin =>
 
 const BUILTINS: Readonly<Record<string, Builtin>> = {
   len: ofValue("len", lengthOf),
-  str: ofValue("str", (body, value, at) => ({
-    type: "str",
-    id: textOf(body, value, at),
-  })),
-  repr: ofValue("repr", (body, value, at) => ({
-    type: "str",
-    id: reprOf(body, value, at),
-  })),
+  str: ofShown("str", textOf),
+  repr: ofShown("repr", reprOf),
   bool: ofValue("bool", (body, value) => ({
     type: "bool",
     id: truth(body, value),
   })),
   float: converting("_to_float", "_float_of_text", ofNumber("float", asFloat)),
-  int: converting(
-    "_to_int",
-    "_int_of_text",
-    ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+  int: ofShortNumber(
+    converting(
+      "_to_int",
+      "_int_of_text",
+      ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+    ),
   ),
   ord: ofValue("ord", (body, value, at) =>
     value.type === "str" ? body.callPrelude("_ord", value) : refuse("ord takes one character", at),
@@ -100,11 +112,11 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
       range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
     };
   }),
-  round: (body, [value, places, ...more], at) => {
+  round: ofShortNumber((body, [value, places, ...more], at) => {
     if (!value || more.length || !isNumeric(value.type) || (places && places.type !== "int"))
       return refuse("round takes a number and an int", at);
     return places ? askFormats(body, "round_to", [value, places], at) : askFormats(body, "round", [value], at);
-  },
+  }),
   format: (body, [value, spec, ...more], at) =>
     value && spec?.type === "str" && !more.length
       ? askFormats(body, "format", [value, spec], at)
@@ -170,12 +182,19 @@ export const builtin = (name: string): Builtin | undefined =>
 export function print(body: PythonBody, args: Args, keywords: ReadonlyMap<string, PythonValue>, at: Expression): void {
   const { builder } = body;
   for (const [name, { type }] of keywords)
-    if ((name !== "sep" && name !== "end") || type !== "str") refuse(`print with '${name}' is not supported`, at);
-  const separator = keywords.get("sep")?.id ?? builder.emitStringConst(" ");
-  const end = keywords.get("end")?.id ?? builder.emitStringConst("\n");
+    if ((name !== "sep" && name !== "end") || (type !== "str" && type !== OBJECT))
+      refuse(`print with '${name}' is not supported`, at);
+  const text = (name: string, standard: string): IrValueId => {
+    const value = keywords.get(name);
+    if (value && value.type !== OBJECT) return value.id;
+    const constant = textConstant(body, standard);
+    return value ? body.callPrelude("_str_or", value, constant).id : constant.id;
+  };
+  const separator = text("sep", " ");
+  const end = text("end", "\n");
   const parts = args.flatMap((value, index) => {
-    const text = (): IrValueId => textOf(body, value, at);
-    return index ? [() => separator, text] : [text];
+    const shown = (): IrValueId => textOf(body, value, at);
+    return index ? [() => separator, shown] : [shown];
   });
   parts.push(() => end);
   // Code of the program that makes a text can print or raise itself, behind what stands in front of the text.

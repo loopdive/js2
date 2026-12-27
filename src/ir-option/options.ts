@@ -97,6 +97,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   coldRegionProfile: "forwarded",
   fieldOrderProfile: "forwarded",
   regExpLink: "forwarded",
+  libraryLink: "forwarded",
   experimentalCompactRecordParentCache: "forwarded",
 
   // What left main with the JS-host mode.
