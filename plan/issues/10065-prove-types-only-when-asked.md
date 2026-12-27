@@ -48,3 +48,5 @@ of a program without evals and `import.defer()` proves nothing; no second way to
   (means; single runs differ by up to 3 s).
 - An analysis of Acorn keeps as much memory as before (46 MB after a collection).
 - Programs whose evals are written into their text are still proven twice: the rewrite asks for types.
+- `tests/test262-prepared-entry.test.ts` expected a type error of a JavaScript file, which #9818 took out. It now asks for
+  one of a TypeScript file.
