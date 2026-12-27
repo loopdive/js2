@@ -46,6 +46,7 @@ export class AnyFunctions {
     site.passed.add(isMethod ? join(self, given) : given);
     site.changed.add(keep(isMethod ? self : given, (type) => !isPrimitive(type)));
     if (path.startsWith("Function.")) site.result.add(open(Reason.codeOfText, at, From.code));
+    if (path.startsWith("JSON.")) this.builtIns.machine.parseJson();
     // A function that it calls can be such a function too: the next round goes on from there. Going on at once, as soon as
     // anything more is known, took EarleyBoyer six times as many calls.
     const { growth, clock } = this.builtIns.machine;
