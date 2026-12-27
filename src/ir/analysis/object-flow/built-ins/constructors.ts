@@ -23,14 +23,14 @@ export interface Constructor {
 }
 
 const fillError = ({ self, args, at, in: { machine } }: Call): void => {
-  for (const name of ["message", "stack"]) machine.store(self, name, STRING);
-  machine.store(self, "cause", machine.read(argument(args, 1), "cause", at));
+  for (const name of ["message", "stack"]) machine.define(self, name, STRING);
+  machine.define(self, "cause", machine.read(argument(args, 1), "cause", at));
 };
 
 const fillMap = (call: Call): void => {
   const { machine } = call.in;
   const parts = machine.elements(machine.iterate(present(first(call)), call.at), call.at);
-  machine.store(call.self, KEYS, parts);
+  machine.define(call.self, KEYS, parts);
   insert(call, parts);
   fillWith("set", call, parts);
 };
@@ -53,7 +53,7 @@ const CONSTRUCTORS: Record<string, Constructor> = {
     fill: (call) => {
       const { machine } = call.in;
       fillError({ ...call, args: { listed: call.args.listed.slice(1), more: call.args.more } });
-      machine.store(call.self, "errors", call.in.array(call.at, machine.iterate(first(call), call.at)));
+      machine.define(call.self, "errors", call.in.array(call.at, machine.iterate(first(call), call.at)));
     },
   },
   Boolean: { makes: "Boolean" },

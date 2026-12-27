@@ -10,6 +10,7 @@ import {
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -78,9 +79,10 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage<Neutra
   if (!slots || original.imports.length || !slots.getters.size) return;
   const { state: realmState } = slots;
   const sourceCalls = new WeakSet<NeutralInstr>();
+  const readsOriginal = callersOf(original, slots.getters);
   for (const index of slots.program) {
     const fn = original.functions[index];
-    if (!fn) continue;
+    if (!fn || !readsOriginal(fn.body)) continue;
     walkInstructionDag(fn.body, (op) => {
       if (op.op === "call" && slots.getters.has(physicalFunctionIndex(original, op.funcIdx))) sourceCalls.add(op);
     });
@@ -126,11 +128,12 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage<Neutra
       readers.set(getter, { load: body.slice(4), blockType: { kind: "val", type: result } });
     }
     if (!readers.size) return mod;
+    const reads = callersOf(mod, readers);
     let changed = false;
     const functions = mod.functions.map((fn, index) => {
       const originalSource = slots.program.has(index);
       const signature = types[fn.typeIdx]?.definition;
-      if (signature?.kind !== "func") return fn;
+      if (signature?.kind !== "func" || !reads(fn.body)) return fn;
       const local = signature.params.length + fn.locals.length;
       let shared = false;
       let count = 0;

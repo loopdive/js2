@@ -254,7 +254,7 @@ export class ProgramFlow implements Machine {
     this.#put(into, key, value, (self) => (setter) => this.call(setter, self, { listed: [value] }, this.source));
   }
 
-  /** The same for a property that code creates, which runs no setter. */
+  /** The same for a property that code or the language creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void {
     this.#put(into, key, value, () => () => NONE);
   }

@@ -91,6 +91,7 @@ function extensibleSelfRoot(shape: Extract<NativeDeclaredType, { kind: "struct" 
   if (typeof shape.name !== "string" || (("parent" in shape || "final" in shape) && !extensible))
     fail("self fields require a plain final struct or explicit extensible root");
   const keys = extensible ? ["kind", "name", "fields", "parent", "final"] : ["kind", "name", "fields"];
+  if (shape.role === "js-object") keys.push("role");
   if (Object.keys(shape).some((key) => !keys.includes(key))) fail("unknown self struct descriptor field");
   return extensible;
 }
@@ -340,6 +341,7 @@ export function executeNativeResourceRecipeWithSignatures(
       if (hasSelfFields(row.shape, row.key)) {
         const definition: SelfReferentialStructDefinition = {
           name: row.shape.name as string,
+          ...(row.shape.role === "js-object" && { role: row.shape.role }),
           fields: row.shape.fields.map((field) => ({
             name: field.name,
             mutable: field.mutable,

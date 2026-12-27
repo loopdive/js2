@@ -415,8 +415,8 @@ function builtinGlobalFacts(
               (isModuleSourceFile(file) || !visibleInTexts.has(name)) &&
               !declaredHere &&
               (inherited || !realmGlobalMayHold(name)) &&
-              // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
-              // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
+              // (#8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
+              // declares it: a host's (`document`).
               (!hasBinding(identifier) || libOnly(identifier)))) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;

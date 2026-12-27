@@ -357,6 +357,8 @@ interface OwnHelper {
     lowerLibrary: LowerLibraryFunction,
   ) => NeutralFunction & { readonly ordinaryHits?: number };
   readonly servedAs?: OrdinaryObjectRuntimeFeature;
+  /** Its text is the compiler's own, so no program changes its body: a compiled library that carries it has the same. */
+  readonly isLibraryText?: boolean;
 }
 export type NativeSourceObjectOwnHelper = OwnHelper;
 /** An operation that is a row of its own where the program calls it, and a helper of the adapters that call it. */
@@ -540,6 +542,8 @@ type Row =
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
       readonly own?: readonly OwnHelper[];
+      /** {@link OwnHelper.isLibraryText}. */
+      readonly isLibraryText?: boolean;
     }
   | {
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
@@ -1405,6 +1409,7 @@ export function fillNativeSourceObjectResources(
   }
   fillStatefulNumbers(tx, owner.statefulNumbers);
   for (const [helper, token] of owner.helpers) {
+    if (helper.isLibraryText && tx.fillsFromLibrary(token)) continue;
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
     const definition = helper.body(owner.dependencies, tx, needs, lowerLibrary);
     const { servedAs } = helper;
@@ -1416,7 +1421,7 @@ export function fillNativeSourceObjectResources(
   const realmValues = new Map<number, readonly NeutralInstr[]>();
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
-    if (!adapter) continue;
+    if (!adapter || (adapter.isLibraryText && tx.fillsFromLibrary(token))) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
     const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own, lowerLibrary);
     tx.fillFunction(token, withTypedArrayAccessOf(tx, owner.dependencies, feature, { ...rest, body }));

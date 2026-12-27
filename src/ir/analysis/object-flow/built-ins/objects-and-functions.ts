@@ -42,7 +42,7 @@ function property(call: Call, key: Key, self?: Known): Known {
 function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, descriptor: Known): void {
   // A getter of the descriptor runs.
   for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
-  machine.store(target, key, machine.stored(descriptor, "value", at));
+  machine.define(target, key, machine.stored(descriptor, "value", at));
   for (const object of machine.outside.changed(target, key))
     typeof key === "string" ? object.fix(key) : object.freeze();
   for (const accessor of ["get", "set"] as const)
@@ -88,14 +88,14 @@ const getPrototype = (call: Call): Known => call.in.machine.above(first(call), c
 function descriptor(call: Call, value: Known): Known {
   const { machine } = call.in;
   const made = only(call.in.object(call.at, "descriptor"));
-  machine.store(made, "value", value);
+  machine.define(made, "value", value);
   const from = sharedIn(first(call)) ? From.reached : From.given;
   for (const name of ["get", "set"] as const) {
     const holders = ownObjects(first(call));
     const own = holders.map((object) => object.accessors(name));
-    machine.store(made, name, join(open(`${name} of a descriptor`, call.at, from), ...own));
+    machine.define(made, name, join(open(`${name} of a descriptor`, call.at, from), ...own));
   }
-  for (const name of ["writable", "enumerable", "configurable"]) machine.store(made, name, BOOLEAN);
+  for (const name of ["writable", "enumerable", "configurable"]) machine.define(made, name, BOOLEAN);
   return made;
 }
 
@@ -186,7 +186,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Object.getOwnPropertyDescriptors": (call) => {
     const made = only(call.in.object(call.at, "descriptors"));
-    call.in.machine.store(made, ANY, descriptor(call, ownValues(call)));
+    call.in.machine.define(made, ANY, descriptor(call, ownValues(call)));
     return made;
   },
   "Object.getPrototypeOf": getPrototype,
@@ -198,7 +198,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   "Object.fromEntries": (call) => {
     const { machine } = call.in;
     const made = only(call.in.object(call.at, "from entries"));
-    machine.store(made, ANY, machine.elements(machine.iterate(first(call), call.at), call.at));
+    machine.define(made, ANY, machine.elements(machine.iterate(first(call), call.at), call.at));
     return made;
   },
   "Reflect.apply": ({ args, at, in: { machine } }) =>

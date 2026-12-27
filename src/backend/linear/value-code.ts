@@ -116,7 +116,7 @@ export function hasTag(first: number, last = first): Instr[] {
 
 /** The tags whose payload is an object's address. `undefined` has one, too, but its object is in the static data. */
 const addressTags = ({ recordTags }: ValueEncoding): Interval[] => [
-  { first: JS_TAG.STRING, last: -1 },
+  { first: JS_TAG.STRING, last: JS_TAG.OBJECT },
   ...(recordTags ? [{ first: JS_TAG.FLOAT64, last: JS_TAG.FLOAT64 + recordTags - 1 }] : []),
 ];
 /** `[] -> [i32]`: whether the `JSValue` in `local` holds an address. */
