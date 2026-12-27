@@ -10,10 +10,10 @@ import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, entriesOf } from "./dicts.js";
 import { counting, gathered, iteratorOf, membersOf, valuesOf } from "./iteration.js";
 import { comparison, lengthOf, operated, truth } from "./operators.js";
-import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence, sorted } from "./lists.js";
+import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
 import { calledLater } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
-import { keyBy } from "./sorting.js";
+import { keyBy, sorted } from "./sorting.js";
 import { fixed, reprOf, textOf } from "./text.js";
 import {
   type Arguments,

@@ -104,6 +104,8 @@ function mayRaise(code: unknown): boolean {
   if (node.kind === "call") {
     const { callee } = node;
     if (!("name" in callee) || !HARMLESS_CALLS.test(callee.name)) return true;
+    // Of a list, which can be empty.
+    if (/^m(ax|in)$/.test(callee.name) && node.args.length === 1) return true;
   }
   // The limits of a library, which Python does not know.
   if (node.kind === "raise") return nameRaised(node.error!) !== "NotImplementedError";

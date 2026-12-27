@@ -9,8 +9,9 @@ import type { Evaluator } from "./evaluator.js";
 import { enter, entriesOf, keyName, keysOf, missingKey } from "./dicts.js";
 import { hasKey, itemOf } from "./items.js";
 import { gathered } from "./iteration.js";
-import { INDEX, itemsOf, LIST_METHODS } from "./lists.js";
-import { checkArguments, type Signature, takes } from "./signatures.js";
+import { elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
+import { negation, truth } from "./operators.js";
+import { checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
 import { joined, percentFormatted } from "./text.js";
 import {
   type Arguments,
@@ -18,7 +19,6 @@ import {
   bool,
   type DictObject,
   int,
-  type LaterList,
   ListObject,
   NONE,
   type Scalar,
@@ -28,14 +28,6 @@ import {
   typeName,
   type Value,
 } from "./values.js";
-
-type MethodOf<T> = (
-  run: Evaluator,
-  self: T,
-  args: readonly Value[],
-  at: Node,
-  keywords: Arguments["keywords"],
-) => Value;
 
 const text = (value: Value | undefined, at: Node): string =>
   value?.kind === "str" ? value.value : refuse("only a text known at compile time is supported here", at);
@@ -64,7 +56,7 @@ const TEXT: Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "
   join: takes(1, (run, separator, [values], at) => {
     // Python joins a set in its order.
     const all = values!.kind === "set" ? tuple(run.iterate(values!, at)) : gathered(run, values!, at);
-    if (all.kind === "list" && !all.known) return joinedLater(run, separator, all.content as LaterList, at);
+    if (all.kind === "list" && !all.known) return joinedLater(run, separator, all, at);
     const texts = itemsOf(all, at).map((item, index) =>
       typeName(item) === "str"
         ? (item as Scalar)
@@ -78,10 +70,14 @@ const TEXT: Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "
 };
 
 /** The residual program joins the texts of its list. */
-function joinedLater({ residual }: Evaluator, separator: Scalar, { element, name }: LaterList, at: Node): Value {
-  if (element !== "str") raise("TypeError", `sequence item 0: expected str instance, ${element} found`, at);
-  const callee = residual.make({ kind: "attribute", object: residual.of(separator), name: "join" });
-  return residual.hold("str", residual.make({ kind: "call", callee, args: [residual.name(name)], keywords: [] }));
+function joinedLater(run: Evaluator, separator: Scalar, list: ListObject, at: Node): Value {
+  const { residual } = run;
+  const element = elementOf(list)!;
+  if (element === "str")
+    return residual.hold("str", residual.callMethod(residual.of(separator), "join", [readExpression(run, list, at)]));
+  const isEmpty = negation(run, truth(run, list, at));
+  run.assert(isEmpty, "TypeError", str(`sequence item 0: expected str instance, ${element} found`), at);
+  return str("");
 }
 
 const view = (name: string, read: (self: DictObject) => readonly Value[]): Signature<MethodOf<DictObject>> =>

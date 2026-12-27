@@ -122,14 +122,15 @@ export function compared(
   );
 }
 
-/** The result of a function of the typed frontend, such as `int` or `min`. */
-export const calledLater = (residual: Residual, type: ScalarType, name: string, args: readonly Scalar[]): Scalar =>
-  residual.once(`${name}(${args.map(keyOf).join()})`, () =>
-    residual.hold(
-      type,
-      residual.call(
-        name,
-        args.map((arg): Expression => residual.of(arg)),
-      ),
-    ),
-  );
+/** The result of a function of the typed frontend, such as `int` or `min`, or one of its module `module`. */
+export const calledLater = (
+  residual: Residual,
+  type: ScalarType,
+  name: string,
+  args: readonly Scalar[],
+  module?: string,
+): Scalar =>
+  residual.once(`${module ?? ""}.${name}(${args.map(keyOf).join()})`, () => {
+    const values = args.map((arg): Expression => residual.of(arg));
+    return residual.hold(type, module ? residual.callOf(module, name, values) : residual.call(name, values));
+  });

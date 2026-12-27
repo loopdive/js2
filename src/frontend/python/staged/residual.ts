@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The program that is left: what could not be done at compile time, in the typed Python that this frontend translates. */
 import type { PythonPosition } from "../diagnostics.js";
-import type { Annotation, Expression, Node, Statement } from "../syntax.js";
+import type { Annotation, Expression, ExpressionOf, Node, Statement } from "../syntax.js";
 import type { Dynamic, LaterList, Scalar, ScalarType } from "./values.js";
 
 type Unplaced<T> = T extends Node ? Omit<T, "position"> : never;
+
+type Keywords = ExpressionOf<"call">["keywords"];
 
 export class Residual {
   /** Where the evaluated program is. */
@@ -51,8 +53,11 @@ export class Residual {
   /** A call of `module.name`, for a module of Python that the typed frontend has itself. */
   callOf(module: string, name: string, args: readonly Expression[]): Expression {
     this.modules.add(module);
-    const callee = this.make({ kind: "attribute", object: this.name(module), name });
-    return this.make({ kind: "call", callee, args, keywords: [] });
+    return this.callMethod(this.name(module), name, args);
+  }
+
+  callMethod(object: Expression, name: string, args: readonly Expression[], keywords: Keywords = []): Expression {
+    return this.make({ kind: "call", callee: this.make({ kind: "attribute", object, name }), args, keywords });
   }
 
   /** Whether it calls the module `name`. */

@@ -10,8 +10,8 @@ import type { Evaluator } from "./evaluator.js";
 import { comparison, isKnownTrue } from "./operators.js";
 import type { Residual } from "./residual.js";
 import { keyOf } from "./scalars.js";
-import { type Signature, takes } from "./signatures.js";
-import { keyBy, sortedItems } from "./sorting.js";
+import { type MethodOf, type Signature, takes } from "./signatures.js";
+import { sort } from "./sorting.js";
 import {
   bool,
   type Dynamic,
@@ -23,6 +23,7 @@ import {
   NONE,
   type Scalar,
   type ScalarType,
+  str,
   tuple,
   type Tuple,
   typeName,
@@ -76,11 +77,9 @@ export function readLater(run: Evaluator, sequence: Sequence, at: Node): LaterLi
   return sequence.kind === "list" ? madeLater(run, sequence, at) : listWith(residual, items);
 }
 
-const isExpression = (value: LaterList | Expression): value is Expression => value.kind !== "later list";
-
 export const readExpression = (run: Evaluator, sequence: Sequence, at: Node): Expression => {
   const list = readLater(run, sequence, at);
-  return isExpression(list) ? list : run.residual.of(list);
+  return list.kind === "later list" ? run.residual.of(list) : list;
 };
 
 /** The type of the items of `sequence` for the residual program. */
@@ -100,20 +99,10 @@ export function asItem(
   return refuse(`a ${typeName(value)} in a list of ${element} that changes at run time is not supported`, at);
 }
 
-/** The call of a method of a list of the residual program. */
-const methodCall = (
-  { residual }: Evaluator,
-  list: LaterList,
-  name: string,
-  args: readonly Expression[],
-): Expression => {
-  const callee = residual.make({ kind: "attribute", object: residual.of(list), name });
-  return residual.make({ kind: "call", callee, args, keywords: [] });
-};
-
 export function appendLater(run: Evaluator, list: LaterList, value: Value, at: Node): void {
-  const call = methodCall(run, list, "append", [asItem(run, list, value, at)]);
-  run.residual.emit({ kind: "expression", value: call });
+  const { residual } = run;
+  const call = residual.callMethod(residual.of(list), "append", [asItem(run, list, value, at)]);
+  residual.emit({ kind: "expression", value: call });
 }
 
 /** What a method makes of the items that are known. */
@@ -130,14 +119,6 @@ interface ListMethod {
   readonly gives?: "item" | "int" | "list";
   readonly now: (run: Evaluator, items: readonly Value[], args: readonly Value[], at: Node) => Changed;
 }
-
-type MethodOf<T> = (
-  run: Evaluator,
-  self: T,
-  args: readonly Value[],
-  at: Node,
-  keywords: ReadonlyMap<string, Value>,
-) => Value;
 
 const method = (
   count: number | readonly [number, number],
@@ -159,7 +140,7 @@ const method = (
       if (index === item) return asItem(run, list, arg, at);
       return isScalar(arg) ? residual.of(arg) : refuse(`${name}() with a ${typeName(arg)} is not supported`, at);
     });
-    const call = methodCall(run, list, name, given);
+    const call = residual.callMethod(residual.of(list), name, given);
     if (gives === "list") return new ListObject(residual.holdList(list.element, call));
     if (gives) return residual.hold(gives === "item" ? list.element : "int", call);
     residual.emit({ kind: "expression", value: call });
@@ -182,17 +163,24 @@ const without = (items: readonly Value[], place: number): readonly Value[] =>
 export const INDEX: Signature<MethodOf<Sequence>> = takes(1, (run, self, [value], at) => {
   const items = knownItems(self);
   if (!items || (commonType(items) && [value!, ...items].some(({ kind }) => kind === "dynamic")))
-    return placeLater(run, self, value!, at);
+    return indexLater(run, self, value!, at);
   const index = items.findIndex((item) => isEqual(run, item, value!, at));
   return index < 0 ? raise("ValueError", `${self.kind}.index(x): x not in ${self.kind}`, at) : int(index);
 });
 
+function indexLater(run: Evaluator, self: Sequence, value: Value, at: Node): Value {
+  if (self.kind === "tuple") {
+    const isThere = comparedLater(run, "in", value, self, at);
+    run.assert(isThere, "ValueError", str("tuple.index(x): x not in tuple"), at);
+  }
+  return placeLater(run, self, value, at);
+}
+
 /** The first place of `value` in `sequence`, for the run. */
 export function placeLater(run: Evaluator, sequence: Sequence, value: Value, at: Node): Dynamic {
   const { residual } = run;
-  const callee = residual.make({ kind: "attribute", object: readExpression(run, sequence, at), name: "index" });
   const args = [asItem(run, { element: elementOf(sequence)! }, value, at)];
-  return residual.hold("int", residual.make({ kind: "call", callee, args, keywords: [] }));
+  return residual.hold("int", residual.callMethod(readExpression(run, sequence, at), "index", args));
 }
 
 export const LIST_METHODS: Readonly<Record<string, Signature<MethodOf<ListObject>>>> = {
@@ -214,8 +202,9 @@ export const LIST_METHODS: Readonly<Record<string, Signature<MethodOf<ListObject
     if (more) for (const value of more) appendLater(run, list, value, at);
     else if (element !== list.element) refuse("extend() with values of another type is not supported", at);
     else {
-      const call = methodCall(run, list, "extend", [readExpression(run, values as ListObject, at)]);
-      run.residual.emit({ kind: "expression", value: call });
+      const { residual } = run;
+      const more = readExpression(run, values as ListObject, at);
+      residual.emit({ kind: "expression", value: residual.callMethod(residual.of(list), "extend", [more]) });
     }
     return NONE;
   }),
@@ -257,35 +246,8 @@ export const LIST_METHODS: Readonly<Record<string, Signature<MethodOf<ListObject
   clear: method(0, "clear", { now: () => ({ items: [] }) }),
   reverse: method(0, "reverse", { now: (_, items) => ({ items: [...items].reverse() }) }),
   copy: method(0, "copy", { gives: "list", now: (_, items) => ({ result: new ListObject(items) }) }),
-  sort: takes(
-    0,
-    (run, self, _, at, keywords) => {
-      run.heap.set(self.cells, "items", sorted(run, self, keywords, at).content);
-      return NONE;
-    },
-    "key",
-    "reverse",
-  ),
+  sort: takes(0, (run, self, _, at, keywords) => sort(run, self, keywords, at), "key", "reverse"),
 };
-
-/** A new list with the items of `sequence` in their order. */
-export function sorted(run: Evaluator, sequence: Sequence, keywords: ReadonlyMap<string, Value>, at: Node): ListObject {
-  const items = knownItems(sequence);
-  const key = keywords.get("key") ?? NONE;
-  if (items && !(key.kind === "none" && commonType(items) && items.some(({ kind }) => kind === "dynamic")))
-    return new ListObject(sortedItems(run, items, keywords, at));
-  if (key.kind !== "none") return refuse("a key for items known only at run time is not supported", at);
-  const { residual } = run;
-  const isReversed = keywords.get("reverse") ?? bool(false);
-  if (!isScalar(isReversed)) return refuse(`'reverse' as a ${typeName(isReversed)} is not supported`, at);
-  const call = residual.make({
-    kind: "call",
-    callee: residual.name("sorted"),
-    args: [readExpression(run, sequence, at)],
-    keywords: [{ name: "reverse", value: residual.of(isReversed) }],
-  });
-  return new ListObject(residual.holdList(elementOf(sequence)!, call));
-}
 
 /** `name(sequence)` for a function of Python that gives one of the items, or their sum. */
 export function reducedLater(run: Evaluator, name: string, sequence: Sequence, at: Node): Dynamic {

@@ -71,9 +71,19 @@ function itemOfSequence(run: Evaluator, object: Sequence, index: Value, at: Node
   }
   if (items && index.kind !== "dynamic") return items[position(index, items.length, typeName(object), at)]!;
   if (typeName(index) !== "int" && typeName(index) !== "bool") position(index, 0, typeName(object), at);
+  if (object.kind === "tuple") requirePlace(run, object.items.length, index as Dynamic, at);
   return items
     ? pickedLater(run, object, index as Dynamic, at)
     : itemLater(run, readExpression(run, object, at), elementOf(object)!, index as Scalar);
+}
+
+/** The residual program has a list for a tuple, and would say so. */
+function requirePlace(run: Evaluator, length: number, index: Dynamic, at: Node): void {
+  for (const [operator, bound] of [
+    [">=", -length],
+    ["<", length],
+  ] as const)
+    run.assert(compared(run.residual, operator, index, int(bound))!, "IndexError", str("tuple index out of range"), at);
 }
 
 /** The item at a place that only the run knows. Of tuples, each of its items is one of a column. */

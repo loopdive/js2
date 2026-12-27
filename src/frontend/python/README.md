@@ -271,8 +271,8 @@ C of libraries that the program imports is read. `standard/` has the modules of 
 is the Mersenne Twister of `random-code.ts`, in typed Python, so a program with a seed prints on both backends what it
 prints with CPython, up to the last digit of `log` and `exp`. Without a seed the state comes from the import
 `env.__random_bits`. Refused: a text, a float or `bytes` as the seed, `getstate`, `SystemRandom`, more than 53 bits at once
-(when the program runs), and a random one of several objects. A dict or a set cannot get a key that only the run knows, which
-`sample` needs for a few values of a long range.
+(when the program runs), and a random one of several objects. A dict or a set cannot get a new key that only the run knows (`NotImplementedError`
+if only the run finds out), which `sample` needs for a few values of a long range.
 
 **Devices** ([#9883](../../../plan/issues/9883-torch-webgpu.md)). With the option `accelerator: "webgpu"`,
 `torch.accelerator` finds one, and tensors that the program moves there are calculated there. Reading a result
@@ -284,6 +284,7 @@ A result that has to be infinite or NaN can be another number, since WGSL promis
 
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
+- `sum` of an empty list of floats that only the run knows is `0.0`, as in typed programs.
 - `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
 - Integers in tensors have 32 bits, and results beyond that wrap around; PyTorch has 64.
 - Results of `exp`, `erf` and the like can differ from PyTorch's in the last bit, since it uses vector code of its own.

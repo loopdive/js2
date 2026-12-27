@@ -54,7 +54,7 @@ for loops and comprehensions; no second copy of `random`'s algorithms.
 
 ## Result
 
-As planned: `tests/issue-10018-python-random.test.ts` runs 28 programs on both backends, and the playground has the example
+As planned: `tests/issue-10018-python-random.test.ts` runs 34 programs on both backends, and the playground has the example
 `dice.py`. One difference is known: `betavariate(2, 3)` had another last digit, because `log` and `exp` are not the C library's.
 
 **Not taken.** New keys of dicts and sets that only the run knows (`counts[roll] = …`, `sample` of a few values from a

@@ -88,13 +88,6 @@ function overKnownRange(run: Evaluator, range: Range, at: Node, pass: (value: Va
   );
 }
 
-/** The loop asks at each place whether it is over, because its passes can change that. */
-function overPlaces(run: Evaluator, places: Places, at: Node, pass: (value: Value) => Completion): Completion {
-  places.take(at);
-  const everyPlace: Range = { kind: "range", start: int(0), stop: int(Number.MAX_SAFE_INTEGER), step: int(1) };
-  return overRange(run, everyPlace, at, pass, places);
-}
-
 export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Completion {
   const { residual } = run;
   const rest = (): Completion => {
@@ -207,39 +200,41 @@ function startingAt(run: Evaluator, range: Range, index: number, at: Node): Rang
   return { ...range, start: int(start.value + index * step.value) };
 }
 
-function overRange(
-  run: Evaluator,
-  range: Range,
-  at: Node,
-  pass: (value: Value) => Completion,
-  places?: Places,
-): Completion {
+function overRange(run: Evaluator, range: Range, at: Node, pass: (value: Value) => Completion): Completion {
   const { residual } = run;
-  const count = residual.fresh("int");
   const bounds = [range.start, range.stop, range.step].map((bound) => residual.of(bound));
-  const iterable = residual.call("range", bounds);
-  return loop(
-    run,
-    at,
-    (body) => ({ kind: "for", target: residual.name(count.name), iterable, body }),
-    () => ({ hasPass: !places && (knownLength(range) ?? 0) > 0, isEndless: false }),
-    () => {
-      if (!places) return pass(count);
-      leaveIf(run, residual.of(places.isOver(count, at)));
-      return pass(places.item(count, at));
-    },
-  );
+  const hasPass = (knownLength(range) ?? 0) > 0;
+  return overEach(run, residual.call("range", bounds), residual.fresh("int"), at, hasPass, pass);
 }
 
-function overList(run: Evaluator, list: LaterList, at: Node, pass: (value: Value) => Completion): Completion {
+const overList = (run: Evaluator, list: LaterList, at: Node, pass: (value: Value) => Completion): Completion =>
+  overEach(run, run.residual.of(list), run.residual.fresh(list.element), at, false, pass);
+
+/** The loop asks at each place whether it is over, because its passes can change that. */
+function overPlaces(run: Evaluator, places: Places, at: Node, pass: (value: Value) => Completion): Completion {
+  places.take(at);
   const { residual } = run;
-  const item = residual.fresh(list.element);
-  const iterable = residual.of(list);
+  const everyPlace = residual.call("range", [residual.of(int(Number.MAX_SAFE_INTEGER))]);
+  return overEach(run, everyPlace, residual.fresh("int"), at, false, (place) => {
+    leaveIf(run, residual.of(places.isOver(place, at)));
+    return pass(places.item(place, at));
+  });
+}
+
+/** `for item in iterable` in the residual program. */
+function overEach(
+  run: Evaluator,
+  iterable: Expression,
+  item: Dynamic,
+  at: Node,
+  hasPass: boolean,
+  pass: (item: Dynamic) => Completion,
+): Completion {
   return loop(
     run,
     at,
-    (body) => ({ kind: "for", target: residual.name(item.name), iterable, body }),
-    () => ({ hasPass: false, isEndless: false }),
+    (body) => ({ kind: "for", target: run.residual.of(item), iterable, body }),
+    () => ({ hasPass, isEndless: false }),
     () => pass(item),
   );
 }

@@ -6,8 +6,9 @@ import { toInteger } from "./arithmetic.js";
 import { bind, type Call, number } from "./builtins.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
+import { calledLater } from "./scalars.js";
 import { type Signature, takes } from "./signatures.js";
-import { bool, float, isConstant, type Scalar, type ScalarType, type Value } from "./values.js";
+import { bool, float, isConstant, type ScalarType, type Value } from "./values.js";
 
 /** `now`: the result for known numbers. */
 const calculation = (
@@ -23,13 +24,8 @@ const calculation = (
         given.map((each) => Number((each as { value: unknown }).value)),
         at,
       );
-    return calledLater(run, name, type, given);
+    return calledLater(run.residual, type, name, given, "math");
   });
-
-function calledLater({ residual }: Evaluator, name: string, type: ScalarType, args: readonly Scalar[]): Scalar {
-  const values = args.map((value) => residual.of(value));
-  return residual.hold(type, residual.callOf("math", name, values));
-}
 
 const DOMAIN = "math domain error";
 

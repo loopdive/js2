@@ -8,7 +8,7 @@ import { PythonCompileError, refuse } from "../diagnostics.js";
 import { RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
 import { builtins } from "./builtins.js";
-import { Raised } from "./errors.js";
+import { Ended, Raised } from "./errors.js";
 import { Evaluator, positional } from "./evaluator.js";
 import { libraryWith } from "./libraries.js";
 import { mathModule } from "./math.js";
@@ -41,8 +41,9 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
     if (!(error instanceof PythonCompileError)) throw error;
     try {
       return evaluatedWith(false, main, find, accelerator);
-    } catch {
-      throw error;
+    } catch (second) {
+      // The first one knows more of what the program does.
+      throw second instanceof PythonCompileError ? error : second;
     }
   }
 }
@@ -108,8 +109,8 @@ function evaluatedWith(
   try {
     load("__main__", main, false, start);
   } catch (error) {
-    if (!(error instanceof Raised)) throw error;
-    run.raiseLater(error);
+    if (error instanceof Raised) run.raiseLater(error);
+    else if (!(error instanceof Ended)) throw error;
   }
   return { statements: run.residual.program(), kernels, callsKernels: run.residual.uses(KERNELS) };
 }
