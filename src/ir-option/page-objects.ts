@@ -3,8 +3,8 @@
 import { operation } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX as B } from "../shared/contracts/value-bridge-abi.js";
 
-/** A name that is a method on some of the page's objects only is a property: its value may be a method. */
-export type MemberKind = "method" | "property";
+/** Read an assigned method as a property. A write to it may shadow a method on this receiver. */
+export type MemberKind = "method" | "property" | "assignedMethod";
 
 interface ObjectNeeds {
   /** The names that objects of a page have. */
@@ -78,7 +78,7 @@ function isAdded(target, key) {
       return value;
     }
 `,
-  set: `    if (key in target && written.get(key) === false) return Reflect.set(target, key, value, receiver);
+  set: `    if (key in target && written.has(key) && !written.get(key)) return Reflect.set(target, key, value, receiver);
 `,
 };
 
@@ -120,8 +120,8 @@ class PageObject {
 ${hasPrototypes ? accessors : ""}
 ${symbols}}
 
-/** The names that are written out, as far as they are known: whether each is a method. */
-const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "method"]))});
+/** True for a method, false for a property, null for a method that needs the page's answer on reads and writes. */
+const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "assignedMethod" ? null : kind === "method"]))});
 
 /** Whether the program gave \`key\` to the object. */
 ${isAdded}
