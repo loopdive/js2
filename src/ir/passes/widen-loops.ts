@@ -31,10 +31,11 @@ const F64_LANES: Lanes = {
 
 export function widenLoops(fn: IrFunction): IrFunction {
   let types: ReadonlyMap<IrValueId, IrType> | undefined;
-  return groupIterations(fn, (loop, facts, fresh) => {
-    const found = sideBySideLoop(loop, F64_LANES, facts, (types ??= irValueTypes(fn)));
-    return found && widen(loop, found, F64_LANES, fresh);
-  });
+  return groupIterations(
+    fn,
+    (loop, facts) => sideBySideLoop(loop, F64_LANES, facts, (types ??= irValueTypes(fn))),
+    (loop, found, fresh) => widen(loop, found, F64_LANES, fresh),
+  );
 }
 
 /** The loop over full groups. */

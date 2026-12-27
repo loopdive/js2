@@ -20,6 +20,7 @@ import { embedderClock, hostService } from "./runtime/embedder-hosts.js";
 import type { PageOptions } from "./runtime/page-host.js";
 import { readThrownValue, trapReason } from "./runtime/thrown-value.js";
 import { splitValueBridge } from "./runtime/value-bridge.js";
+export { instantiateBesideLibrary, libraryBeside, linkLibrary } from "./runtime/library-link.js";
 export { linkRegExpModule } from "./runtime/regexp-link.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
 
@@ -46,13 +47,14 @@ export type BuildImportsOptions = PageOptions;
 /** Functions of the embedder: `dateNow` tells the time in milliseconds, as `Date.now` does. */
 export type EmbedderFunctions = Readonly<Record<string, unknown>>;
 
-export interface BuildImportsResult {
+/** A type and not an interface, which TypeScript would not take where it wants `WebAssembly.Imports`. */
+export type BuildImportsResult = {
   env: Record<string, Function>;
   /** Gives the services the instance, whose exports they call. To call before anything else of the module runs. */
   setInstance: (instance: WebAssembly.Instance) => void;
   /** The same by the instance's exports. */
   setExports: (exports: Record<string, Function>) => void;
-}
+};
 
 /**
  * The import object for the imports of a compile result. A program that asks for the time without `deps.dateNow` gets

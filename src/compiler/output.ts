@@ -72,7 +72,28 @@ function generateDts(
 
 // ── Imports helper generation ────────────────────────────────────────
 
-function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, separateRegExp = false): string {
+/** How a helper instantiates the module: `[from bytes, from a response]`. A program beside its library needs both files. */
+function instantiation(libraryName: string | undefined): readonly [string, string] {
+  if (libraryName === undefined)
+    return ["await instantiateWasm(wasmBytes, imports.env)", "await instantiateWasmStreaming(response, imports.env)"];
+  const name = JSON.stringify(libraryName);
+  const withLibrary = (program: string, library: string) =>
+    `{ instance: await instantiateBesideLibrary(${program}, ${library}, ${name}, imports, adapterManifest.imports) }`;
+  return [
+    withLibrary("wasmBytes", "options?.libraryModule"),
+    withLibrary(
+      "await (await response).arrayBuffer()",
+      `options?.libraryModule ?? (await libraryBeside(await response, ${name}))`,
+    ),
+  ];
+}
+
+function generateImportsHelper(
+  adapterManifest: JavaScriptAdapterManifestV1,
+  separateRegExp = false,
+  libraryName?: string,
+): string {
+  const [fromBytes, fromResponse] = instantiation(libraryName);
   const link = separateRegExp ? "\n  linkRegExpModule(result.instance, options?.regExpModule);" : "";
   const manifestJson = JSON.stringify(adapterManifest, null, 2);
   // In a literal, `__proto__` would set the prototype.
@@ -81,8 +102,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, sep
     : manifestJson;
   const names = [
     "buildCompiledAdapterImports",
-    "instantiateWasm",
-    "instantiateWasmStreaming",
+    ...(libraryName ? ["instantiateBesideLibrary", "libraryBeside"] : ["instantiateWasm", "instantiateWasmStreaming"]),
     ...(separateRegExp ? ["linkRegExpModule"] : []),
     "wrapExports",
   ];
@@ -100,19 +120,19 @@ export function wrapInstance(instanceOrExports, options) {
   return wrapExports(instanceOrExports, { ...options, signatures: adapterManifest.exportSignatures });
 }
 
-async function start(instantiate, source, deps, options) {
-  const imports = createImports(deps, options);
-  const result = await instantiate(source, imports.env);${link}
+function start(result, imports, options) {${link}
   imports.setInstance(result.instance);
   return { ...result, imports, exports: wrapInstance(result.instance, options?.wrap) };
 }
 
 export async function instantiateBytes(wasmBytes, deps, options) {
-  return start(instantiateWasm, wasmBytes, deps, options);
+  const imports = createImports(deps, options);
+  return start(${fromBytes}, imports, options);
 }
 
 export async function instantiateFromResponse(response, deps, options) {
-  return start(instantiateWasmStreaming, response, deps, options);
+  const imports = createImports(deps, options);
+  return start(${fromResponse}, imports, options);
 }
 
 export async function instantiateFromUrl(url, deps, options) {
