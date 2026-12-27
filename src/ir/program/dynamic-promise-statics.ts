@@ -37,7 +37,7 @@ import { forEachIterated } from "./dynamic-iterated-values.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callCapability, capabilityOf, invokeThen, newPromiseCapability } from "./dynamic-promise-capability.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
-import { isPromise, promiseFunction, settlement } from "./dynamic-promise-jobs.js";
+import { completionRecord, isPromise, promiseFunction } from "./dynamic-promise-jobs.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   argumentOf,
@@ -52,7 +52,7 @@ import {
   vectorOf,
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Algorithm = PromiseAlgorithm["algorithm"];
 type Static = (typeof NATIVE_PROMISE_STATICS)[number];
@@ -74,6 +74,22 @@ function settledCapability(
   return [...callCapability(b, instr, capability, field, argument), ...promise.instrs, carried(promise.value, result)];
 }
 
+/** The promise of a new capability of `ctor` into `result`, after `field` is called with `argument`. */
+function newCapabilityWith(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  ctor: IrValueId,
+  field: "resolve" | "reject",
+  argument: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const capability = b.fresh();
+  return [
+    ...newPromiseCapability(b, instr, ctor, capability),
+    ...settledCapability(b, instr, capability, field, argument, result),
+  ];
+}
+
 /**
  * PromiseResolve(C, x) (§27.2.4.7.1) into `result`: `x` itself where it is a promise whose `constructor` is C, else a
  * new promise of C's capability resolved with it.
@@ -87,13 +103,7 @@ export function promiseResolve(
 ): IrInstr[] {
   const [state, valid, xCtor, same] = Array.from({ length: 4 }, b.fresh);
   const read = getNamedOf(b, x, "constructor", xCtor);
-  const resolved: Arm = (r) => {
-    const capability = b.fresh();
-    return [
-      ...newPromiseCapability(b, instr, ctor, capability),
-      ...settledCapability(b, instr, capability, "resolve", x, r),
-    ];
-  };
+  const resolved: Arm = (r) => newCapabilityWith(b, instr, ctor, "resolve", x, r);
   const promise: Arm = (r) => [
     ...read.instrs,
     read.get,
@@ -123,12 +133,7 @@ const resolve: Algorithm = (b, { instr, receiver: ctor, args }, result) => {
 /** §27.2.4.6 Promise.reject(r): a new promise of `this`'s capability, rejected with `r`. */
 const reject: Algorithm = (b, { instr, receiver, args }, result) => {
   const reason = operand(b, instr, args[0]);
-  const capability = b.fresh();
-  return [
-    ...reason.instrs,
-    ...newPromiseCapability(b, instr, receiver, capability),
-    ...settledCapability(b, instr, capability, "reject", reason.value, result),
-  ];
+  return [...reason.instrs, ...newCapabilityWith(b, instr, receiver, "reject", reason.value, result)];
 };
 
 /** (#8586) §27.2.4.9 Promise.withResolvers(): a new promise of `this`'s capability and its functions, as an object. */
@@ -149,17 +154,14 @@ const withResolvers: Algorithm = (b, { instr, receiver }, result) => {
 };
 
 /**
- * (#8420) §27.2.4.8 Promise.try(callback, ...args): C's capability, resolved with what Call(callback, undefined, args)
- * returns or rejected with what it throws, its TypeError for a value that is not callable included. A throw of the
- * capability's own function reaches the caller.
+ * (#8420) §27.2.4.8 Promise.try(callback, ...args): PromiseResolve(C, x) of what Call(callback, undefined, args) returns
+ * (#10096: a promise of C itself), or C's capability rejected with what it throws, its TypeError for a value that is not
+ * callable included. `this` is an object, else a TypeError.
  */
-const tryCall: Algorithm = (b, { instr, receiver, args, argumentVector }, result) => {
+const tryCall: Algorithm = (b, { instr, receiver: ctor, args, argumentVector }, result) => {
   const callback = operand(b, instr, args[0]);
-  const [capability, absent] = [b.fresh(), b.fresh()];
-  const [resolve, reject, promise] = (["resolve", "reject", "promise"] as const).map((field) =>
-    capabilityOf(b, capability, field),
-  );
-  const settle = settlement(b, instr, resolve!.value, reject!.value);
+  const absent = b.fresh();
+  const object = holdsObject(b, instr, ctor);
   const callable = b.callable(instr, callback.value);
   const call: Arm = (r) => {
     if (argumentVector === undefined)
@@ -171,17 +173,36 @@ const tryCall: Algorithm = (b, { instr, receiver, args, argumentVector }, result
     ];
   };
   const refused: Arm = (r) => typeErrorAnswer(b, instr, "Promise.try callback is not a function", r);
+  const settled: Arm = (r) => {
+    const [returned, threw] = [b.fresh(), b.fresh()];
+    const slot = b.slot("Promise.try threw", { kind: "i32" });
+    const completion = completionRecord(b, "Promise.try completion", { slot, type: BOOLEAN, returned, threw });
+    return [
+      b.intrinsic(instr, "js.value.undefined", [], absent),
+      ...callable.instrs,
+      booleanConst(false, returned),
+      booleanConst(true, threw),
+      completion.completed((answer) => [b.branch(callable.cond, call, refused, answer, CARRIER)]),
+      ...completion.read,
+      b.branch(
+        completion.mark,
+        (s) => newCapabilityWith(b, instr, ctor, "reject", completion.value, s),
+        (s) => promiseResolve(b, instr, ctor, completion.value, s),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
   return [
     ...callback.instrs,
-    ...newPromiseCapability(b, instr, receiver, capability),
-    ...resolve!.instrs,
-    ...reject!.instrs,
-    b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...callable.instrs,
-    settle.completed((r) => [b.branch(callable.cond, call, refused, r, CARRIER)]),
-    ...settle.call,
-    ...promise!.instrs,
-    carried(promise!.value, result),
+    ...object.instrs,
+    b.branch(
+      object.cond,
+      settled,
+      (r) => typeErrorAnswer(b, instr, "Promise.try called on non-object", r),
+      result,
+      CARRIER,
+    ),
   ];
 };
 
