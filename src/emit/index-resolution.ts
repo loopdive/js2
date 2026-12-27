@@ -30,7 +30,7 @@ export let relocationSink: CodeRelocation[] | null = null;
 // global reference becomes bytes: `call`, `return_call`, `ref.func`,
 // `global.{get,set}`, export descriptors, element-segment function lists,
 // `declaredFuncRefs`, and the start section. When unarmed (direct
-// `encodeInstr` callers), handles pass through raw.
+// `CodeWriter` users), handles pass through raw.
 //
 // IDENTITY PHASE: `resolveLayout` is the identity map (handles == live
 // indices), so this seam is byte-neutral (proven by
