@@ -171,6 +171,15 @@ export function describeEvaluatedStartup(target: Backend): void {
       expect(startsAtRunTime).toBe(true);
       expect(instantiate(binary)()).toBe(200000);
     });
+    it("throws without end", async () => {
+      const began = performance.now();
+      const { startsAtRunTime } = await compile(
+        `const e = new Error("e"); let n = 0; function f() { throw e; } while (n >= 0) { try { f(); } catch (x) { n++; } } function run() { return n; }`,
+        target,
+      );
+      expect(startsAtRunTime).toBe(true);
+      expect(performance.now() - began).toBeLessThan(8000);
+    });
     it("copies without end", async () => {
       const { startsAtRunTime } = await compile(
         `const a = new Uint8Array(1 << 24); let n = 0; while (a) { a.copyWithin(1, 0); n++; } function run() { return n; }`,

@@ -4,8 +4,7 @@
 // one number after the other, and the numbers of arrays, which an engine copies at once.
 
 import type { ValType } from "../../../wasm/model/instructions.js";
-
-const NUMBER_SIZE: Partial<Record<ValType["kind"], number>> = { i8: 1, i16: 2, i32: 4, i64: 8, f64: 8 };
+import { numberBytes } from "./object-types.js";
 
 /** Bytes in a buffer that grows. `WasmEncoder` has one too, but a backend cannot depend on the emitter. */
 class Bytes {
@@ -53,13 +52,13 @@ export class ObjectStream {
 
   /** Writes the offset and length of the numbers, which go to the other segment. */
   numbers(type: ValType, values: readonly (number | bigint)[]): void {
-    this.int(this.array(type, values));
+    this.int(this.putArray(type, values));
     this.int(values.length);
   }
 
-  /** The offset of the numbers in the segment for arrays. An f64 is given as its bits. */
-  array({ kind }: ValType, values: readonly (number | bigint)[]): number {
-    const size = NUMBER_SIZE[kind]!;
+  /** Puts the numbers in the segment for arrays, and says where. An f64 is given as its bits. */
+  putArray(type: ValType, values: readonly (number | bigint)[]): number {
+    const size = numberBytes(type)!;
     const { view, at } = this.#arrays.add(values.length * size);
     values.forEach((value, index) => {
       const offset = at + index * size;

@@ -191,7 +191,7 @@ export class ObjectLoader {
     const numbers = numbersIn(values);
     let length = numbers.length;
     while (length && !numbers[length - 1]) length--;
-    const offset = this.#stream.array(type, numbers.slice(0, length));
+    const offset = this.#stream.putArray(type, numbers.slice(0, length));
     const { code } = constants.value({ kind: "ref", typeIdx }, { kind: "object", object })!;
     // prettier-ignore
     return [

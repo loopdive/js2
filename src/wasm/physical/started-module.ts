@@ -17,12 +17,15 @@ export type StartModule = (
   module: PhysicalModuleStorage,
 ) => { readonly exports: WebAssembly.Exports; readonly size: number } | undefined;
 
-/** Instructions a start may take: a few tenths of a second. */
-const MAX_STEPS = 4_000_000_000n;
+/** Simple instructions a start may take: a few tenths of a second, at most a few seconds. */
+const MAX_STEPS = 3_200_000_000n;
 /** What the engine does for a new object, which can stay in use, in instructions. */
-const OBJECT_STEPS = 640;
+const OBJECT_STEPS = 512;
+/** What other instructions take that are much slower than the rest. */
+const SLOW_STEPS: Partial<Record<Instr["op"], number>> = { "f64.div": 16, "f64.sqrt": 16 };
+const THROW_STEPS = 2048n;
 /** So much may a start that is done already add to a module: a third of its size, within these bounds. */
-const ROOM = { least: 1 << 17, most: 1 << 20 };
+const ROOM = { least: 3 << 16, most: 1 << 20 };
 export const roomIn = (size: number): number => Math.min(ROOM.most, Math.max(ROOM.least, size / 3));
 
 /** Instructions whose operand on top is a number of elements or bytes, and the steps for that many. */
@@ -64,6 +67,8 @@ export function withStepLimit(module: PhysicalModuleStorage): PhysicalModuleStor
     body.flatMap((instr): Instr[] => {
       const charge = COUNTED.findIndex(({ ops }) => ops.has(instr.op));
       if (charge >= 0) return [{ op: "call", funcIdx: module.functions.length + charge }, instr];
+      // Paid where it happens: most code that can throw does not.
+      if (instr.op === "throw") return [...spend([{ op: "i64.const", value: THROW_STEPS }]), instr];
       const inner = rewriteBodies(instr, limited);
       return [
         instr.op === "loop" && inner.op === "loop" ? { ...inner, body: [...payFor(instr.body), ...inner.body] } : inner,
@@ -120,6 +125,7 @@ function stepsOf(body: readonly Instr[]): number {
   let steps = body.length;
   for (const instr of body) {
     if (instr.op === "struct.new" || instr.op === "array.new_fixed") steps += OBJECT_STEPS;
+    steps += SLOW_STEPS[instr.op] ?? 0;
     if (instr.op !== "loop") walkChildren(instr, (children) => void (steps += stepsOf(children)));
   }
   return steps;
