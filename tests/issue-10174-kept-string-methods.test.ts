@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
-import { stringMethodsAreKept } from "../src/ir/realm/pristine-prototypes.js";
+import { stringMethodRoutes } from "../src/ir/realm/pristine-prototypes.js";
 import { markLibrarySource } from "../src/ir/realm-library/program-parts.js";
 import { ts } from "../src/ts-api.js";
 import { expected, runAll, type VectorProgramTarget } from "./helpers/number-vector-programs.js";
@@ -81,7 +81,7 @@ it("#10174 asks the syntax about a library, which the flow leaves out", () => {
   const isKept = (library: string): boolean => {
     const source = parse("library.js", library);
     markLibrarySource(source, { name: "library", globals: [], members: [] });
-    return stringMethodsAreKept([source, own], () => false, { keepsStringMethods: true });
+    return stringMethodRoutes([source, own], () => false, { keepsStringMethods: true }).length === 0;
   };
   expect(isKept("function a() {}")).toBe(true);
   expect(isKept("String.prototype.trim = a;")).toBe(false);
