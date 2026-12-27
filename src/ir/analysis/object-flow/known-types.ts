@@ -178,6 +178,7 @@ function knownTypesOf(
   );
   const { flow, names } = evaluation;
   flow.outside.mayStore = hasLibrary;
+  work?.startOver();
   flow.work = work;
   const functions = index.nodes.filter(isFunction);
   const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
