@@ -3,7 +3,7 @@ import type { IrBindingId, IrSourceId, IrUnitId } from "../../src/ir/identity.js
 import { validateIrFnctorShape, type IrFnctorShape } from "../../src/ir/fnctor-abi.js";
 import { irFnctor, irTypeEquals, irVal } from "../../src/ir/nodes.js";
 import { IrFunctionBuilder } from "../../src/ir/builder.js";
-import { effectsOf, isSideEffecting } from "../../src/ir/effects.js";
+import { effectsOf, isSideEffecting } from "../../src/ir/analysis/effects.js";
 import { verifyIrFunction } from "../../src/ir/verify.js";
 import { verifyIrBackendLegality } from "../../src/ir/backend/legality.js";
 import { irTypeKey } from "../../src/ir/type-key.js";

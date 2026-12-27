@@ -22,8 +22,10 @@ import {
 } from "../core/nodes.js";
 import { isWordOperator } from "../core/number-operators.js";
 import { asVal, type IrType } from "../core/types.js";
+import { usersIn } from "../packed/reading.js";
+import type { Users } from "../packed/users.js";
 import { effectsOf, type IrEffects } from "./effects.js";
-import { usesOf, type FunctionUses } from "./function-uses.js";
+import { instructionsUsing } from "./function-uses.js";
 import { steadyStepsOf } from "./steady-steps.js";
 import { isNumberBox } from "./number-homes.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
@@ -95,7 +97,7 @@ function holdsUsualTurn(fn: IrFunction): boolean {
 /** Answers for the loops of `fn`, or nothing where none has a rare arm or `fn` touches slots that it does not name. */
 export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | undefined) | undefined {
   if (fn.asyncPlan || !holdsUsualTurn(fn) || hidesSlotUses(fn)) return undefined;
-  const uses = usesOf(fn);
+  const uses = new TurnUses(fn);
   const defs = definitionsOf(fn);
   const types = irValueTypes(fn);
   const effects = new Map<IrInstr, IrEffects>();
@@ -103,13 +105,13 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
 
   /** A value that comes into the turn is added up, and only the low bits of the sum count. */
   const isCarry = (read: IrValueId): boolean =>
-    usersOf(uses, read).some((user) => isArithmetic(user) && endsInWord(user.result!));
+    uses.usersOf(read).some((user) => isArithmetic(user) && endsInWord(user.result!));
   const testsAnswer = (branch: IrBranch): boolean =>
     branch.kind === "if" && asVal(branch.resultType!)?.kind === "f64" && endsInWord(branch.result!);
   /** A value says which element of a vector is asked for, or how to get to the next one. */
   const isKey: (value: IrValueId) => boolean = leastFixpointOfQuestions()((value: IrValueId) =>
-    usersOf(uses, value).some((user) => {
-      if (user.kind === "slot.write") return uses.slots.get(user.slotIndex)!.reads.some(isKey);
+    uses.usersOf(value).some((user) => {
+      if (user.kind === "slot.write") return uses.readsOf(user.slotIndex).some(isKey);
       if (user.kind === "vec.get" || user.kind === "vec.set") return user.index === value;
       return (user.kind === "unary" || isArithmetic(user)) && isKey(user.result!);
     }),
@@ -117,12 +119,12 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
 
   /** Each turn adds to what the slot holds, so nothing in the turn bounds it. */
   const growsIn = (slot: number): boolean => {
-    const summands = new Set(uses.slots.get(slot)!.writes);
+    const summands = new Set(uses.writesOf(slot));
     for (const summand of summands) {
       const def = defs.get(summand);
       if (def?.kind === "slot.read" && def.slotIndex === slot) return true;
       const from =
-        def?.kind === "slot.read" ? uses.slots.get(def.slotIndex)!.writes : def && isArithmetic(def) && directUses(def);
+        def?.kind === "slot.read" ? uses.writesOf(def.slotIndex) : def && isArithmetic(def) && directUses(def);
       if (from) for (const value of from) summands.add(value);
     }
     return false;
@@ -137,11 +139,11 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
     const { written, inArms, entering, reads } = slotsOfTurn(turn);
     const kept = new Map<number, IrType>();
     for (const slot of written) {
-      const [read] = entering.get(slot) ?? uses.slots.get(slot)!.reads.filter((each) => !reads.has(each));
+      const [read] = entering.get(slot) ?? uses.readsOf(slot).filter((each) => !reads.has(each));
       if (read !== undefined) kept.set(slot, types.get(read)!);
     }
     if ([...kept.keys()].some((slot) => fn.slots![slot]!.stringBuilder)) return undefined;
-    const isNumber = (slot: number): boolean => uses.slots.get(slot)!.writes !== undefined;
+    const isNumber = (slot: number): boolean => uses.isPlainSlot(slot);
     const numbers = [...kept.keys()].filter((slot) => isNumber(slot) && entering.has(slot));
     const carries = new Set(numbers.filter((slot) => entering.get(slot)!.some(isCarry) && !growsIn(slot)));
     const leading = [...kept.keys()].filter((slot) => entering.get(slot)?.some(isKey));
@@ -150,7 +152,7 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
     const parts = usualParts(turn);
     const steady = steadyStepsOf(usualSteps(turn), parts, written, effects);
     const readTypes = [...inArms].flatMap((slot): [number, IrType][] => {
-      const [read] = uses.slots.get(slot)!.reads;
+      const [read] = uses.readsOf(slot);
       return read === undefined ? [] : [[slot, types.get(read)!]];
     });
     return {
@@ -167,24 +169,53 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
   };
 }
 
-const usersOf = ({ users }: FunctionUses, value: IrValueId): readonly IrInstr[] => users.get(value) ?? [];
+/** Where a function uses its values and its slots. */
+class TurnUses {
+  /** The instructions that use a value. */
+  readonly usersOf: (value: IrValueId) => readonly IrInstr[];
+  private readonly uses: Users;
+
+  constructor(fn: IrFunction) {
+    this.usersOf = instructionsUsing(fn);
+    this.uses = usersIn(fn);
+  }
+
+  readsOf(slot: number): readonly IrValueId[] {
+    return [...this.uses.reads.of(slot)] as IrValueId[];
+  }
+
+  /** What is written to `slot`, which is told of a plain slot only. */
+  writesOf(slot: number): readonly IrValueId[] {
+    return this.isPlainSlot(slot) ? ([...this.uses.writes.of(slot)] as IrValueId[]) : [];
+  }
+
+  /** The slot is an f64, and only its reads and writes touch it. */
+  isPlainSlot(slot: number): boolean {
+    return this.uses.isPlainSlot[slot] === 1;
+  }
+
+  /** A block hands `value` on, to its successor or to the caller. */
+  isPassedOn(value: IrValueId): boolean {
+    return this.uses.isPassedOn[value] === 1;
+  }
+}
 
 /** What reads a number and computes no other one from it. */
 type LastUser = IrInstr | "terminator";
 
 /** Whether a number is read as the low 32 bits of it, or of a sum or a product of it, and as nothing else. */
-function wordEnds(uses: FunctionUses): (number: IrValueId) => boolean {
+function wordEnds(uses: TurnUses): (number: IrValueId) => boolean {
   const solved = leastFixpointOfQuestions();
   const isWordUse = (user: LastUser): boolean =>
     user !== "terminator" && user.kind === "binary" && isWordOperator(user.op);
   /** Whether one of the last users of a number is `asked` for. */
   const reaching = (asked: (user: LastUser) => boolean): ((number: IrValueId) => boolean) => {
     const reaches: (number: IrValueId) => boolean = solved((number: IrValueId): boolean => {
-      if (uses.passedOn.has(number) && asked("terminator")) return true;
-      return usersOf(uses, number).some((user) => {
+      if (uses.isPassedOn(number) && asked("terminator")) return true;
+      return uses.usersOf(number).some((user) => {
         if (isArithmetic(user)) return reaches(user.result!);
-        const slot = user.kind === "slot.write" ? uses.slots.get(user.slotIndex)! : undefined;
-        return slot?.writes ? slot.reads.some(reaches) : asked(user);
+        const isKept = user.kind === "slot.write" && uses.isPlainSlot(user.slotIndex);
+        return isKept ? uses.readsOf(user.slotIndex).some(reaches) : asked(user);
       });
     });
     return reaches;

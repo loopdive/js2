@@ -41,6 +41,7 @@ The format follows Michael Nygard's 2011 ADR template: **Context**,
 | 022 | Accepted  | [Linked-mode heap and read-only-data placement](./0022-linked-mode-heap-and-rodata-placement.md)                        |
 | 023 | Accepted  | [Loop-carried SSA and guarded speculation in the IR](./0023-loop-carried-ssa-and-guarded-speculation.md)               |
 | 024 | Accepted  | [Native programs through LLVM](./0024-native-programs-through-llvm.md) |
+| 025 | Accepted  | [Python values without a proven type are CPython's own objects](./0025-cpython-objects-for-untyped-python.md)           |
 
 ¹ ADR-012's high-level-IR / lowered-IR _split_ is superseded in practice by
 ADR-018 (one structured IR, optimized in place); its other content still holds.
