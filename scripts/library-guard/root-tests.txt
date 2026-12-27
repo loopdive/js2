@@ -1,4 +1,5 @@
 tests/issue-9549-library-order.test.ts
+tests/issue-8477.test.ts
 tests/issue-9351-web-classes.test.ts
 tests/issue-8635-program-on-compiled-library.test.ts
 tests/issue-9554-javascript-without-inference.test.ts
