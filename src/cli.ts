@@ -2,12 +2,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { ensureHeapFor } from "./cli-heap.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
+import { defaultCacheDirectory } from "./cli-cache-directory.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
+import { isLibraryLink, LIBRARY_LINKS, type LibraryLink } from "./shared/contracts/library-link.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
@@ -49,6 +51,7 @@ const { buildDefaultDefines } = await import("./compiler/define-substitution.js"
 const { cliPerformanceReport } = await import("./cli-performance-report.js");
 const { formatPerformanceReport, performanceSummary } = await import("./ir/text/format-performance-report.js");
 const { jsHostModeRemovedError } = await import("./target-profile.js");
+const { useBuildStore } = await import("./ir-option/build-store.js");
 const { useFunctionStore } = await import("./ir/function-objects/function-stage.js");
 
 /** (#8896) What only the compiler before the IR path had. */
@@ -94,7 +97,9 @@ Options:
                     The JS host mode (web, node, deno, gc) left main with #8057
                     and lives on branch js-host-mode; naming it is an error.
   --beside-linear   Write the program for linear memory too (<name>.linear.wasm),
-                    in one compile with --target standalone (#9824).
+                    in one compile with --target standalone or wasi (#9824).
+  --beside-native   Write the program for this machine too (<name>, see
+                    --native), in one compile with --target wasi (#9915).
   --standalone      Shorthand for --target standalone (pure WasmGC, no JS host,
                     no WASI). Forces nativeStrings: true and refuses to emit
                     wasm:js-string or env JS-host imports.
@@ -168,8 +173,16 @@ Options:
                     -Oz in place of the -O level, 'quick-build' leaves the
                     optimizers out, for a program that runs once.
                     Default: a balance.
-  --cache-dir <dir> Keep the optimized functions of this build here, so that
-                    later builds link them instead of making them again. The
+  --library-link <m>
+                    How a program gets js2's own libraries, such as console and
+                    URL: whole-program (default) compiles them with it, static
+                    puts a library that was compiled before into the module
+                    (default with --cache-dir and -O0 or --prefer
+                    quick-build), dynamic writes that library as a file of its
+                    own, which many programs share.
+  --cache-dir <dir> Keep this build and its optimized functions here. A later
+                    build of the same program takes the whole of it, another
+                    one links the functions that did not change. The
                     output is the same with and without it. The exception is
                     -O0 or --prefer quick-build: a program that prints objects
                     or uses timers, web classes such as URL and Response or
@@ -240,6 +253,7 @@ let hostBridge: "auto" | "off" = "auto";
 // users) — only the CLI flips.
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
 let prefer: BuildPreference | undefined;
+let libraryLink: LibraryLink | undefined;
 let target: "linear" | "wasi" | "standalone" = "standalone";
 let quiet = false;
 let ir = false;
@@ -249,6 +263,7 @@ let omitFunctionSource = false;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
+let besideNative = false;
 let threads = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
@@ -320,7 +335,6 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     nativeOptions = { ...nativeOptions, [isCpu ? "cpu" : "webgpu"]: value };
-    native = true;
   } else if (arg === "--ir") {
     ir = true;
   } else if (arg === "--guard-keys") {
@@ -333,8 +347,17 @@ for (let i = 0; i < args.length; i++) {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
     hideTime = true;
+  } else if (arg === "--library-link" || arg.startsWith("--library-link=")) {
+    const value = arg === "--library-link" ? args[++i] : arg.slice("--library-link=".length);
+    if (!isLibraryLink(value)) {
+      console.error(`Unknown library link: ${value} (expected ${LIBRARY_LINKS.join(", ")})`);
+      process.exit(1);
+    }
+    libraryLink = value;
   } else if (arg === "--beside-linear") {
     besideLinear = true;
+  } else if (arg === "--beside-native") {
+    besideNative = true;
   } else if (arg === "--threads") {
     threads = true;
   } else if (arg === "--cache-dir" || arg.startsWith("--cache-dir=")) {
@@ -450,10 +473,24 @@ if (!inputPath) {
   process.exit(1);
 }
 
+native ||= !besideNative && Object.keys(nativeOptions).length > 0;
+
 if (native) {
   const other = args.find((arg) => /^--(target|standalone|wat|emit-wat|host-bridge)\b/.test(arg));
   if (other || explainMode !== undefined) {
     console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
+    process.exit(1);
+  }
+}
+
+if (besideNative) {
+  const other = args.find((arg) => /^--(native|native-webgpu|wat)(=|$)/.test(arg));
+  if (other || explainMode !== undefined) {
+    console.error(`error: --beside-native cannot be combined with ${other ?? "explain"}`);
+    process.exit(1);
+  }
+  if (target !== "wasi") {
+    console.error("error: --beside-native requires --target wasi");
     process.exit(1);
   }
 }
@@ -491,16 +528,20 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 // CWD keeps output in the user's working tree; `-o <dir>` still overrides.
 const dir = outDir ? resolve(outDir) : process.cwd();
 const programPath = resolve(dir, name);
-if (native && programPath === absInput) {
+if ((native || besideNative) && programPath === absInput) {
   console.error(`error: the program would replace ${absInput}. Choose another directory with --out`);
   process.exit(1);
 }
+
+// The report names places in the code of a program that is compiled as one.
+if (explainMode !== undefined || cpuProfile) libraryLink = "whole-program";
 
 const compileOptions = {
   regExpLink,
   emitWat: emitWat || watOnly,
   optimize,
   ...(prefer ? { prefer } : {}),
+  ...(libraryLink ? { libraryLink } : {}),
   target,
   ...(native
     ? {
@@ -517,6 +558,7 @@ const compileOptions = {
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   ...(besideLinear ? { besideLinear } : {}),
+  ...(besideNative ? { besideNative } : {}),
   ...(threads ? { threads } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
@@ -529,14 +571,17 @@ const compileOptions = {
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
 
+if (cacheDirectory) useFunctionStore(openFunctionStore(cacheDirectory));
+// (#9263) A development build, whose size does not count, goes on finished libraries where nobody chose.
+const isDevelopmentBuild = cacheDirectory && (optimize === false || prefer === "quick-build");
+const usesLibraries = Boolean(libraryLink ? libraryLink !== "whole-program" : isDevelopmentBuild);
+if (usesLibraries) {
+  const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
+  useLibraryStore(openLibraryStore(cacheDirectory ?? defaultCacheDirectory(dirname(absInput))));
+}
 if (cacheDirectory) {
-  useFunctionStore(openFunctionStore(cacheDirectory));
-  // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
-  const isDevelopmentBuild = optimize === false || prefer === "quick-build";
-  if (isDevelopmentBuild && target !== "linear" && !compileOptions.emitWat && !explainMode) {
-    const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-    useLibraryStore(openLibraryStore(cacheDirectory));
-  }
+  const { openBuildStore } = await import("./cli-build-store.js");
+  useBuildStore(openBuildStore(cacheDirectory, { usesLibraries }));
 }
 
 // (#2771) An entry that imports a relative file is a project, whose files are read from disk.
@@ -550,8 +595,8 @@ async function print(text: string): Promise<void> {
   await new Promise<void>((done) => process.stdout.write(text, () => done()));
 }
 
-/** The program for linear memory, if one was asked for. */
-const { linear } = result;
+/** The programs for linear memory and for this machine, if they were asked for. */
+const { linear, native: ownModule } = result;
 
 const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   const severity = e.severity === "warning" ? "warning" : "error";
@@ -561,7 +606,7 @@ const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   console.error(`${where}:${e.line}:${e.column} - ${severity}: ${e.message}`);
 };
 
-for (const { success, errors } of linear ? [result, linear] : [result]) {
+for (const { success, errors } of [result, linear, ownModule].filter((one) => one !== undefined)) {
   if (success) continue;
   for (const e of errors) printDiagnostic(e);
   process.exit(1);
@@ -644,11 +689,12 @@ if (watOnly) {
 }
 
 mkdirSync(dir, { recursive: true });
-if (native) {
+/** Builds the program for this machine from its module. */
+async function writeProgram(binary: Uint8Array): Promise<void> {
   const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
-    const { compiler } = buildExecutable(result.binary, programPath, nativeOptions);
+    const { compiler } = buildExecutable(binary, programPath, nativeOptions);
     console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
   } catch (error) {
     if (!(error instanceof NativeBuildError || error instanceof NativeUnsupportedError)) throw error;
@@ -657,6 +703,9 @@ if (native) {
     console.error(`${absInput}: error: ${reason}`);
     process.exit(1);
   }
+}
+if (native) {
+  await writeProgram(result.binary);
   process.exit(0);
 }
 
@@ -669,6 +718,11 @@ if (emitWasm) {
     const enginePath = resolve(dir, `${name}.regexp.wasm`);
     writeFileSync(enginePath, result.regExpModule);
     console.log(`${enginePath}  (${result.regExpModule.byteLength} bytes)`);
+  }
+  if (result.libraryModule) {
+    const libraryPath = resolve(dir, `${result.libraryModule.name}.wasm`);
+    writeFileSync(libraryPath, result.libraryModule.binary);
+    console.log(`${libraryPath}  (${result.libraryModule.binary.byteLength} bytes, the same for other programs)`);
   }
   emittedWasmPath = wasmPath;
 }
@@ -706,6 +760,9 @@ if (performance) {
   console.log(`${reportPath}  (${performanceSummary(performance)})`);
 }
 
+// Last, so that all other files are there if clang fails.
+if (ownModule) await writeProgram(ownModule.binary);
+
 // Post-compile run hint (#1590): every target is pure Wasm, runnable directly
 // under Wasmtime with the proposal flags this compiler emits — gc,
 // function-references, tail-call, exceptions (reference-types is on by
@@ -714,9 +771,19 @@ if (performance) {
 // "the wasm_stack_switching feature is not supported on this compiler
 // configuration" and exits before running anything (#2511). Suppress with
 // --quiet for scripted use.
-const toProvide = WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource))
+const { libraryModule } = result;
+// A program beside its library asks its host through that.
+const imported = libraryModule
+  ? result.imports
+  : WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource));
+const toProvide = imported
   .filter(({ module }) => module !== "wasi_snapshot_preview1")
   .map(({ module, name }) => `${module}.${name}`);
+if (libraryModule && !quiet) {
+  console.log(
+    `Pass the bytes of ${libraryModule.name}.wasm as options.libraryModule to instantiateBytes in ${name}.imports.js.`,
+  );
+}
 if (toProvide.length > 0) {
   console.error(`warning: the module starts only where these imports are provided: ${toProvide.join(", ")}`);
 } else if (!quiet && result.regExpModule) {
@@ -725,6 +792,6 @@ if (toProvide.length > 0) {
   );
 } else if (!quiet && threads) {
   console.log("\nTo run it with more threads: startHelpers from @loopdive/js2/threads, in Node or a web page");
-} else if (!quiet && emittedWasmPath) {
+} else if (!quiet && emittedWasmPath && !libraryModule) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }

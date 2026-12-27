@@ -8,11 +8,15 @@
 // surfaces a localized diagnostic instead of a late raw-emitter throw or
 // malformed Wasm/bytecode.
 
-import { forEachNestedBuffer, type IrBlock, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { isDescribed, rowOf, type DescribedInstr } from "../core/instruction-fields.js";
+import type { IrFunction, IrInstr } from "../core/nodes.js";
 import { NUMBER_OPERATORS } from "../core/number-operators.js";
+import type { IrPartialBackend } from "../core/operations/operation.js";
 import { asVal, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrFnctorShape } from "../core/fnctor-shapes.js";
 import type { ValType } from "../../wasm/model/instructions.js";
+import { askedByPart } from "../packed/by-part.js";
+import { readingOf } from "../packed/reading.js";
 
 export type IrBackendKind = "wasmgc" | "linear" | "bytecode" | "porffor";
 
@@ -21,6 +25,23 @@ export interface IrBackendLegalityError {
   readonly func: string;
   readonly block?: number;
   readonly instr?: string;
+}
+
+/** Where a backend stops at what it lacks. */
+const STAGES: Readonly<Record<IrPartialBackend, string>> = {
+  linear: " at the function-lowering boundary",
+  bytecode: "",
+  porffor: " before typed Porffor lowering",
+};
+const isMissing = (backend: IrPartialBackend, kind: IrInstr["kind"]): string =>
+  `${backend} backend does not support IR instruction '${kind}'${STAGES[backend]}`;
+
+function describedError(backend: IrPartialBackend, instr: DescribedInstr): string | null {
+  if (!rowOf(instr.kind).backends.includes(backend)) return isMissing(backend, instr.kind);
+  // Linear memory repeats bytes, which are characters only in an ASCII text.
+  return instr.kind === "string.repeat" && instr.encodingEvidence !== "ascii"
+    ? `${backend} backend requires authenticated ASCII evidence for string.repeat, got '${instr.encodingEvidence}'`
+    : null;
 }
 
 /** Optional finalized ABI authority used only by the WasmGC fnctor seam. */
@@ -36,83 +57,95 @@ export function verifyIrBackendLegality(
   backend: IrBackendKind,
   fnctorResolver?: IrBackendFnctorResolver,
 ): IrBackendLegalityError[] {
-  const errors: IrBackendLegalityError[] = [];
-  const checkedClassShapes = new Set<IrClassShape>();
-  const checkType = (type: IrType, block: number | undefined, where: string): void => {
-    const fnctorHandle =
-      type.kind === "fnctor" && backend === "wasmgc" ? fnctorResolver?.resolveFnctor?.(type.shape) : null;
-    const fnctorResolved = fnctorHandle !== null && fnctorHandle !== undefined && fnctorHandle.supportsFieldGet;
-    const msg = backendTypeError(backend, type, fnctorResolved);
-    if (msg) errors.push({ message: `${where}: ${msg}`, func: func.name, block });
-    checkNestedTypeShapes(type, block, where, checkType, checkedClassShapes);
-  };
-
-  for (const p of func.params) checkType(p.type, undefined, `param ${p.name}`);
-  for (let i = 0; i < func.resultTypes.length; i++) checkType(func.resultTypes[i]!, undefined, `result ${i}`);
+  const check = new LegalityCheck(func.name, backend, fnctorResolver);
+  for (const p of func.params) check.type(p.type, undefined, `param ${p.name}`);
+  func.resultTypes.forEach((type, i) => check.type(type, undefined, `result ${i}`));
   for (const slot of func.slots ?? [])
-    checkValType(backend, slot.type, errors, func.name, undefined, `slot ${slot.name}`);
+    checkValType(backend, slot.type, check.errors, func.name, undefined, `slot ${slot.name}`);
 
-  for (const block of func.blocks) {
+  const packed = readingOf(func);
+  const isLegalAlone = LEGAL_ALONE[backend];
+  func.blocks.forEach((block, place) => {
     const blockId = block.id as number;
-    for (let i = 0; i < block.blockArgTypes.length; i++) checkType(block.blockArgTypes[i]!, blockId, `block arg ${i}`);
-    for (const instr of block.instrs) checkInstr(func, backend, block, instr, errors, checkType, fnctorResolver);
-  }
-  return errors;
+    block.blockArgTypes.forEach((type, i) => check.type(type, blockId, `block arg ${i}`));
+    packed.forEach(packed.blockFirst[place]!, (row) => {
+      if (!isLegalAlone(packed, row)) check.instr(packed.sources[row]!, blockId);
+    });
+  });
+  return check.errors;
 }
 
-function checkInstr(
-  func: IrFunction,
-  backend: IrBackendKind,
-  block: IrBlock,
-  instr: IrInstr,
-  errors: IrBackendLegalityError[],
-  checkType: (type: IrType, block: number | undefined, where: string) => void,
-  fnctorResolver?: IrBackendFnctorResolver,
-): void {
-  const blockId = block.id as number;
-  const reject = (reason: string): void => {
-    errors.push({
-      message: `block ${blockId} instr ${instr.kind}: ${reason}`,
-      func: func.name,
-      block: blockId,
-      instr: instr.kind,
-    });
+/** Whether an instruction is legal without a resolver, which can only allow more. */
+const legalAloneFor = (backend: IrBackendKind) =>
+  askedByPart((instr) => {
+    const check = new LegalityCheck("", backend, undefined);
+    check.instr(instr, 0);
+    return check.errors.length === 0;
+  });
+
+const LEGAL_ALONE: { readonly [backend in IrBackendKind]: ReturnType<typeof legalAloneFor> } = {
+  wasmgc: legalAloneFor("wasmgc"),
+  linear: legalAloneFor("linear"),
+  bytecode: legalAloneFor("bytecode"),
+  porffor: legalAloneFor("porffor"),
+};
+
+class LegalityCheck {
+  readonly errors: IrBackendLegalityError[] = [];
+  readonly #checkedClassShapes = new Set<IrClassShape>();
+
+  constructor(
+    readonly func: string,
+    readonly backend: IrBackendKind,
+    readonly resolver: IrBackendFnctorResolver | undefined,
+  ) {}
+
+  readonly type = (type: IrType, block: number | undefined, where: string): void => {
+    const { backend } = this;
+    const fnctorResolved =
+      type.kind === "fnctor" &&
+      backend === "wasmgc" &&
+      this.resolver?.resolveFnctor?.(type.shape)?.supportsFieldGet === true;
+    const msg = backendTypeError(backend, type, fnctorResolved);
+    if (msg) this.errors.push({ message: `${where}: ${msg}`, func: this.func, block });
+    checkNestedTypeShapes(type, block, where, this.type, this.#checkedClassShapes);
   };
 
-  if (instr.resultType) checkType(instr.resultType, blockId, `${instr.kind} result`);
-
-  // A nominal fnctor type may cross this boundary only for WasmGC after a
-  // concrete resolver has supplied the constructor/layout handle. Other
-  // backends and resolver-free callers remain fail-closed.
-  if (instr.kind === "fnctor.new" || instr.kind === "fnctor.get") {
-    if (backend !== "wasmgc") reject("nominal fnctor instruction is only legal for the WasmGC ABI");
-    else {
-      const lowering = fnctorResolver?.resolveFnctor?.(instr.shape);
-      const supported =
-        lowering !== null &&
-        lowering !== undefined &&
-        (instr.kind === "fnctor.new" ? lowering.supportsConstruction : lowering.supportsFieldGet);
-      if (!supported) {
-        reject("nominal fnctor instruction requires an explicit validated resolver");
-      }
+  /** Checks `instr` itself, without the instructions in its buffers. */
+  instr(instr: IrInstr, block: number): void {
+    if (instr.resultType) this.type(instr.resultType, block, `${instr.kind} result`);
+    for (const reason of [this.#fnctorError(instr), backendInstrError(this.backend, instr)]) {
+      if (reason === null) continue;
+      const message = `block ${block} instr ${instr.kind}: ${reason}`;
+      this.errors.push({ message, func: this.func, block, instr: instr.kind });
     }
+    checkInstrEmbeddedTypes(instr, block, this.type);
   }
 
-  if (backend === "linear") {
-    const reason = linearInstrError(instr);
-    if (reason) reject(reason);
-  } else if (backend === "bytecode") {
-    const reason = bytecodeInstrError(instr);
-    if (reason) reject(reason);
-  } else if (backend === "porffor") {
-    const reason = porfforInstrError(instr);
-    if (reason) reject(reason);
+  /**
+   * A nominal fnctor type may cross this boundary only for WasmGC after a concrete resolver has supplied the
+   * constructor/layout handle. Other backends and resolver-free callers remain fail-closed.
+   */
+  #fnctorError(instr: IrInstr): string | null {
+    if (instr.kind !== "fnctor.new" && instr.kind !== "fnctor.get") return null;
+    if (this.backend !== "wasmgc") return "nominal fnctor instruction is only legal for the WasmGC ABI";
+    const lowering = this.resolver?.resolveFnctor?.(instr.shape);
+    const supported = instr.kind === "fnctor.new" ? lowering?.supportsConstruction : lowering?.supportsFieldGet;
+    return supported ? null : "nominal fnctor instruction requires an explicit validated resolver";
   }
+}
 
-  checkInstrEmbeddedTypes(instr, blockId, checkType);
-  forEachNestedBuffer(instr, (nested) => {
-    for (const sub of nested) checkInstr(func, backend, block, sub, errors, checkType, fnctorResolver);
-  });
+function backendInstrError(backend: IrBackendKind, instr: IrInstr): string | null {
+  if (backend === "wasmgc") return null;
+  if (isDescribed(instr)) return describedError(backend, instr);
+  switch (backend) {
+    case "linear":
+      return linearInstrError(instr);
+    case "bytecode":
+      return bytecodeInstrError(instr);
+    case "porffor":
+      return porfforInstrError(instr);
+  }
 }
 
 // #2954 — the linear backend's whole-function lowering boundary now permits the
@@ -156,23 +189,11 @@ function linearInstrError(instr: IrInstr): string | null {
         default:
           return `linear backend does not support semantic intrinsic '${instr.id}' without a native backend operation`;
       }
-    case "string.repeat":
-      return instr.encodingEvidence === "ascii"
-        ? null
-        : `linear backend requires authenticated ASCII evidence for string.repeat, got '${instr.encodingEvidence}'`;
     case "binary":
     case "unary":
     case "select":
     case "if":
     case "call":
-    // #2956 L3: strings use the direct linear backend's canonical i32 arena
-    // pointer and existing UTF-8 runtime helpers.
-    case "string.const":
-    case "string.concat":
-    case "string.eq":
-    case "string.len":
-    case "string.char_at":
-    case "string.char_code_at":
     // #2956 L2: aggregates and primitive ref-cells use i32 arena pointers,
     // with field access emitted as typed linear-memory loads/stores.
     case "object.new":
@@ -185,22 +206,6 @@ function linearInstrError(instr: IrInstr): string | null {
     case "global.set":
     case "slot.read":
     case "slot.write":
-    // #2956 L2: vec values are i32 arena pointers in the linear resolver.
-    // Fixed construction plus len/get are now representation-complete.
-    case "vec.new_fixed":
-    case "vec.len":
-    case "vec.get":
-    case "vec.set":
-    // #4558 — the counted-push preallocation (0f7f4039c) wired
-    // `emitVecSetLength` into LinearEmitter (an i32.store at the layout's
-    // lengthOffset) but never admitted the instruction here, so every
-    // function using the preallocated-push lowering demoted at
-    // `illegal:instr-vec.set_length` despite the emitter supporting it.
-    case "vec.set_length":
-    case "memory.load":
-    case "memory.store":
-    case "memory.bulk":
-    case "memory.grow":
     case "loop.param":
     case "while.loop":
     case "for.loop":
@@ -220,7 +225,7 @@ function linearInstrError(instr: IrInstr): string | null {
     case "switch":
       return null;
     default:
-      return `linear backend does not support IR instruction '${instr.kind}' at the function-lowering boundary`;
+      return isMissing("linear", instr.kind);
   }
 }
 
@@ -254,7 +259,7 @@ function bytecodeInstrError(instr: IrInstr): string | null {
     case "throw":
       return null;
     default:
-      return `bytecode backend does not support IR instruction '${instr.kind}'`;
+      return isMissing("bytecode", instr.kind);
   }
 }
 
@@ -289,14 +294,6 @@ function porfforInstrError(instr: IrInstr): string | null {
     case "object.set":
     case "slot.read":
     case "slot.write":
-    case "vec.new_fixed":
-    case "vec.len":
-    case "vec.get":
-    case "vec.set":
-    // #4558 — same desync as the linear profile: PorfforSink.emitVecSetLength
-    // (a u32 store at the planned layout's lengthOffset) landed with the
-    // counted-push preallocation but was never admitted here.
-    case "vec.set_length":
     case "select":
     case "if":
     case "early.return":
@@ -305,14 +302,9 @@ function porfforInstrError(instr: IrInstr): string | null {
     case "loop.param":
     case "while.loop":
     case "for.loop":
-    case "string.const":
-    case "string.concat":
-    case "string.len":
-    case "string.char_at":
-    case "string.char_code_at":
       return null;
     default:
-      return `porffor backend does not support IR instruction '${instr.kind}' before typed Porffor lowering`;
+      return isMissing("porffor", instr.kind);
   }
 }
 

@@ -6,15 +6,11 @@
  * Code outside is taken to call a function as the code inside does: a kind that no call inside passes is no guess.
  */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { calledIntrinsic, forEachBodyInstruction, isBranch, isLoop, isPlainCarrier } from "../core/node-questions.js";
-import {
-  directUses,
-  forEachNestedBuffer,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrCall,
-  type IrValueId,
-} from "../core/nodes.js";
+import { calledIntrinsic, isPlainCarrier } from "../core/node-questions.js";
+import type { IrFunction, IrInstr, IrInstrCall, IrInstrIntrinsic } from "../core/nodes.js";
+import { Part } from "../packed/fixed-parts.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { readingOf } from "../packed/reading.js";
 
 export type GuessedKind = "number" | "string";
 /** By the position of a parameter: what it seems to be. */
@@ -54,10 +50,11 @@ export function parameterGuesses(
 }
 
 function guessFrom(
-  { tests, handedOn, isText }: ParameterUses,
+  uses: ParameterUses,
   known: ReadonlyMap<IrUnitId, ParameterGuesses>,
   passed: ReadonlyMap<number, ReadonlySet<string>> | undefined,
 ): ParameterGuesses | undefined {
+  const { tests, handedOn } = uses;
   const weights = new Map([...tests].map(([position, byKind]) => [position, new Map(byKind)]));
   for (const { parameter, to, position, weight } of handedOn) {
     const kind = known.get(to)?.get(position);
@@ -65,7 +62,7 @@ function guessFrom(
   }
   for (const [position, byKind] of weights) {
     // What takes the elements of a list or a text by index has a guess of its own, which says nothing about this one.
-    if (tests.has(position) && !isText(position)) byKind.delete("string");
+    if (tests.has(position) && !uses.isText(position)) byKind.delete("string");
     for (const kind of byKind.keys()) if (passed?.get(position)?.has(kind) === false) byKind.delete(kind);
     if (byKind.size === 0) weights.delete(position);
   }
@@ -74,7 +71,7 @@ function guessFrom(
     return [position, ...first!] as const;
   });
   // A list and a text are read alike by an index. One wrong guess would cost the others their version.
-  const sure = best.filter(([position, kind]) => kind !== "string" || isText(position));
+  const sure = best.filter(([position, kind]) => kind !== "string" || uses.isText(position));
   const taken = sure.length > 0 ? sure : best;
   const saved = taken.reduce((sum, [, , weight]) => sum + weight, 0);
   return saved >= MIN_TESTS ? new Map(taken.map(([position, kind]) => [position, kind])) : undefined;
@@ -98,88 +95,102 @@ interface HandedOn {
 class ParameterUses {
   readonly tests: Weights = new Map();
   readonly handedOn: HandedOn[] = [];
-  /** The parameter that a value is, or was when a local variable got it. */
-  private readonly origins = new Map<IrValueId, number>();
-  private readonly slots = new Map<number, number>();
-  /** The parameters that conditions test, and those whose test failed on the way here. */
-  private readonly testedBy = new Map<IrValueId, number>();
-  private readonly failed: number[] = [];
-  /** The texts made of parameters, and the parameters whose text is good for more than its length. */
-  private readonly texts = new Map<IrValueId, number>();
-  private readonly asText = new Set<number>();
-  private readonly asArray = new Set<number>();
-  private weight: number;
+  readonly #packed: PackedFunction;
+  /** The parameter that a value is, or was when a local variable got it, or `NONE`. */
+  readonly #origins: Int32Array;
+  /** The same for each slot. */
+  readonly #slots: Int32Array;
+  /** The parameter that a condition tests, or `NONE`, and those whose test failed on the way here. */
+  readonly #testedBy: Int32Array;
+  readonly #failed: number[] = [];
+  /** The parameter that a value is the text of, or `NONE`. */
+  readonly #texts: Int32Array;
+  /** The parameters whose text is good for more than its length. */
+  readonly #asText = new Set<number>();
+  readonly #asArray = new Set<number>();
+  #weight: number;
 
   constructor(fn: IrFunction) {
+    const packed = readingOf(fn);
+    this.#packed = packed;
+    const range = Math.max(packed.valueRange, packed.valueCount);
+    this.#origins = new Int32Array(range).fill(NONE);
+    this.#testedBy = new Int32Array(range).fill(NONE);
+    this.#texts = new Int32Array(range).fill(NONE);
+    this.#slots = new Int32Array(fn.slots?.length ?? 0).fill(NONE);
     fn.params.forEach(({ value, type }, position) => {
-      if (isPlainCarrier(type)) this.origins.set(value, position);
+      if (isPlainCarrier(type)) this.#origins[value] = position;
     });
     let callsItself = false;
-    forEachBodyInstruction(fn, (instr) => {
-      if (instr.kind === "slot.write" && this.origins.has(instr.value))
-        this.slots.set(instr.slotIndex, this.origins.get(instr.value)!);
-      callsItself ||= calledUnit(instr) === fn.unitId;
-    });
-    this.weight = callsItself ? REPEATED : 1;
-    for (const { instrs } of fn.blocks) instrs.forEach(this.visit);
+    for (const instr of packed.inOrder()) {
+      const source = packed.sources[instr]!;
+      if (source.kind === "slot.write" && this.#origins[source.value] !== NONE)
+        this.#slots[source.slotIndex] = this.#origins[source.value]!;
+      callsItself ||= calledUnit(source) === fn.unitId;
+    }
+    this.#weight = callsItself ? REPEATED : 1;
+    for (let block = 0; block < packed.blockCount; block++) this.#visitBuffer(packed.blockFirst[block]!);
   }
 
   /** The read of a field asks for a string too, and an array has a length and elements as a string has characters. */
-  readonly isText = (parameter: number): boolean => this.asText.has(parameter) && !this.asArray.has(parameter);
+  isText(parameter: number): boolean {
+    return this.#asText.has(parameter) && !this.#asArray.has(parameter);
+  }
 
-  private readonly visit = (instr: IrInstr): void => {
-    this.noteText(instr);
-    if (instr.kind === "slot.read") this.copy(this.slots.get(instr.slotIndex), instr);
-    else if (instr.kind === "coerce.to_externref") this.copy(this.origins.get(instr.value), instr);
-    else if (instr.kind === "intrinsic") this.noteTest(instr.id, instr.args[0], instr);
-    else if (instr.kind === "call") this.noteCall(instr);
-    if (isBranch(instr)) {
-      instr.then.forEach(this.visit);
-      const tested = this.testedBy.get(instr.cond);
-      if (tested !== undefined) this.failed.push(tested);
-      instr.else.forEach(this.visit);
-      if (tested !== undefined) this.failed.pop();
+  #visitBuffer(first: number): void {
+    for (let instr = first; instr !== NONE; instr = this.#packed.next[instr]!) this.#visit(instr);
+  }
+
+  #visit(instr: number): void {
+    const packed = this.#packed;
+    const source = packed.sources[instr]!;
+    this.#noteText(instr, source);
+    if (source.kind === "slot.read") this.#origins[source.result!] = this.#slots[source.slotIndex]!;
+    else if (source.kind === "coerce.to_externref") this.#origins[source.result!] = this.#origins[source.value]!;
+    else if (source.kind === "intrinsic") this.#noteTest(source);
+    else if (source.kind === "call") this.#noteCall(source);
+    if (packed.flagsOf(instr) & Part.isBranch) {
+      this.#visitBuffer(packed.bufferOf(instr, 0));
+      const tested = this.#testedBy[packed.operandOf(instr, 0)]!;
+      if (tested !== NONE) this.#failed.push(tested);
+      this.#visitBuffer(packed.bufferOf(instr, 1));
+      if (tested !== NONE) this.#failed.pop();
       return;
     }
-    const outside = this.weight;
-    if (isLoop(instr)) this.weight *= REPEATED;
-    forEachNestedBuffer(instr, (buffer) => buffer.forEach(this.visit));
-    this.weight = outside;
-  };
-
-  private copy(parameter: number | undefined, { result }: IrInstr): void {
-    if (parameter !== undefined) this.origins.set(result!, parameter);
+    const outside = this.#weight;
+    if (packed.flagsOf(instr) & Part.isLoop) this.#weight *= REPEATED;
+    for (let place = 0; place < packed.bufferCount[instr]!; place++) this.#visitBuffer(packed.bufferOf(instr, place));
+    this.#weight = outside;
   }
 
-  private noteTest(id: string, value: IrValueId | undefined, { result }: IrInstr): void {
+  #noteTest({ id, args, result }: IrInstrIntrinsic): void {
     const kind = TESTS.get(id);
-    const parameter = kind && this.origins.get(value!);
-    if (parameter === undefined) return;
-    this.testedBy.set(result!, parameter);
-    if (!this.failed.includes(parameter)) add(this.tests, parameter, kind!, this.weight);
+    const parameter = kind ? this.#origins[args[0]!]! : NONE;
+    if (parameter === NONE) return;
+    this.#testedBy[result!] = parameter;
+    if (!this.#failed.includes(parameter)) add(this.tests, parameter, kind!, this.#weight);
   }
 
-  private noteText(instr: IrInstr): void {
-    if (instr.kind === "intrinsic" && instr.id === "js.value.as_string") {
-      const parameter = this.origins.get(instr.args[0]!);
-      if (parameter !== undefined) this.texts.set(instr.result!, parameter);
-    }
-    for (const value of directUses(instr)) {
-      const text = this.texts.get(value);
-      if (text !== undefined && instr.kind !== "string.len") this.asText.add(text);
-    }
-    if (calledIntrinsic(instr) !== "js.object.dense-length" || instr.kind !== "call") return;
-    const array = this.origins.get(instr.args[0]!);
-    if (array !== undefined) this.asArray.add(array);
+  #noteText(instr: number, source: IrInstr): void {
+    if (source.kind === "intrinsic" && source.id === "js.value.as_string")
+      this.#texts[source.result!] = this.#origins[source.args[0]!]!;
+    if (source.kind !== "string.len")
+      for (let place = 0; place < this.#packed.useCount[instr]!; place++) {
+        const text = this.#texts[this.#packed.operandOf(instr, place)]!;
+        if (text !== NONE) this.#asText.add(text);
+      }
+    if (source.kind !== "call" || calledIntrinsic(source) !== "js.object.dense-length") return;
+    const array = this.#origins[source.args[0]!]!;
+    if (array !== NONE) this.#asArray.add(array);
   }
 
-  private noteCall(call: IrInstrCall): void {
+  #noteCall(call: IrInstrCall): void {
     const to = calledUnit(call);
     if (to === undefined) return;
     call.args.forEach((value, position) => {
-      const parameter = this.origins.get(value);
-      if (parameter !== undefined && !this.failed.includes(parameter))
-        this.handedOn.push({ parameter, to, position, weight: this.weight });
+      const parameter = this.#origins[value]!;
+      if (parameter !== NONE && !this.#failed.includes(parameter))
+        this.handedOn.push({ parameter, to, position, weight: this.#weight });
     });
   }
 }

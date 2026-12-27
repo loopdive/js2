@@ -126,6 +126,8 @@ import {
   conditionalJoinFamily,
   throwOperandAdmissible,
   classifyPrimitiveProof,
+  JS_BITWISE_BINOPS,
+  jsBitwiseBinop,
   STRING_PROOF_FLAGS,
   type AdditiveLane,
   type AdditiveProof,
@@ -187,9 +189,9 @@ import {
   matchArrayPrototypeBorrowCall,
 } from "./arrays/array-prototype-borrow-call.js";
 import { REGEXP_CARRIER_METHODS } from "./regexp/regexp-runtime-contract.js";
-import { isRealmRegExpLiteral, nativeStaticRegExpBuilt, planRegExpLiteral } from "./regexp/regexp-literal-admission.js";
+import { makesRealmRegExp, nativeStaticRegExpBuilt, regExpPairOf } from "./regexp/regexp-literal-admission.js";
 import { lowerHoleyArrayFilter } from "./array-methods/holey-filter.js";
-import { matchRegExpCarrierCall, type RegExpCarrierCall, staticRegExpPair } from "../shared/regexp-static.js";
+import { matchRegExpCarrierCall, type RegExpCarrierCall } from "../shared/regexp-static.js";
 // (#1373b C-1) Leaf-module async helpers (no codegen/index cycle).
 import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async/async-static.js";
 import {
@@ -240,8 +242,6 @@ import {
   isCanonI32Lowerable,
   isWrapI32Term,
   type IsPromotedI32,
-  JS_BITWISE_BINOPS,
-  jsBitwiseBinop,
   peelExpr,
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
@@ -4244,14 +4244,13 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   }
   // (#7364) Lowering uses the same literal plan as selection.
   if (expr.kind === ts.SyntaxKind.RegularExpressionLiteral) {
-    const plan = planRegExpLiteral(expr, cx.resolver);
-    if (plan === undefined)
+    if (!nativeStaticRegExpBuilt(expr, cx.resolver))
       refuseUnselected(
         cx.unselected,
         "regexp-constructor-unsupported",
         `ir/from-ast: RegExp literal has no provider (${cx.funcName})`,
       );
-    return lowerRegExpLiteral(expr, cx, plan === "ordinary" ? irDynamic() : undefined);
+    return lowerRegExpLiteral(expr, cx);
   }
   if (ts.isBigIntLiteral(expr) && functionObjects.onPreparedDynamicLane(cx.resolver))
     return lowerBigIntLiteral(expr, cx.builder);
@@ -4606,11 +4605,6 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
   return cx.builder.emitVecNewFixed(storedElementIds, storedElementType, resultType);
 }
 
-/** (#7106 lever R) `staticRegExpPair` over the resolver's lib-only proof, as the selector asks it. */
-function regExpPairOf(expr: ts.Expression, cx: LowerCtx): { pattern: string; flags: string } | undefined {
-  return staticRegExpPair(expr, (node) => cx.resolver?.isLibOnlyBinding?.(node) === true);
-}
-
 /**
  * Slice 10 (#1169i) — lower a static RegExp construction: a `/pattern/flags`
  * literal, or (#7106 lever R, host-free lanes) `new RegExp(p?, f?)` over string
@@ -4620,10 +4614,11 @@ function regExpPairOf(expr: ts.Expression, cx: LowerCtx): { pattern: string; fla
  * produce `RegExp("...", null)` at runtime, which JS rejects as
  * `TypeError: Invalid flags 'null'`.
  */
-function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, type?: IrType, shared = false): IrValueId {
+function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, shared = false): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, type, shared));
-  return cx.builder.emitRegExpLiteral({ ...regExpPairOf(expr, cx)!, ...(shared ? { shared } : {}) }, type);
+    return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, shared));
+  const type = makesRealmRegExp(expr, cx.resolver) ? irDynamic() : undefined;
+  return cx.builder.emitRegExpLiteral({ ...regExpPairOf(expr, cx.resolver)!, ...(shared ? { shared } : {}) }, type);
 }
 
 /**
@@ -6365,8 +6360,8 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     lowerExpression: (source, expected = irDynamic()) => lowerExpr(source, cx, expected),
     sharedRegExp: (source) => {
       const literal = peelParensExpr(source);
-      return isRealmRegExpLiteral(literal, cx.resolver) && !/[gy]/.test(regExpPairOf(literal, cx)!.flags)
-        ? lowerRegExpLiteral(literal, cx, irDynamic(), true)
+      return makesRealmRegExp(literal, cx.resolver) && !/[gy]/.test(regExpPairOf(literal, cx.resolver)!.flags)
+        ? lowerRegExpLiteral(literal, cx, true)
         : undefined;
     },
     runsNoCode: (source) => {
@@ -6720,7 +6715,7 @@ function lowerDirectCall(
  * boundary callable binding. The lowered `closure.call` emits canonical-root
  * self, args, root self again, field-0 funcref extraction, and call_ref.
  * Boundary callables unpack externref through a root cast on each self use;
- * `collectIrUses`'s double count forces the source SSA value into a local.
+ * the double count in `analysis/value-places.ts` forces the source SSA value into a local.
  */
 function isUnshadowedGlobalExpression(expr: ts.Expression, name: string, cx: LowerCtx): boolean {
   let candidate = expr;
@@ -8255,7 +8250,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
 
   // (#9231) The call makes the object of a RegExp literal only where something may see it.
   if (
-    isRealmRegExpLiteral(peelParensExpr(expr.expression.expression), cx.resolver) &&
+    makesRealmRegExp(peelParensExpr(expr.expression.expression), cx.resolver) &&
     usesCarrierMethodCall(expr.expression, cx, irDynamic())
   )
     return functionObjects.lowerFunctionObjectMemberCall(expr, expr.expression, functionObjectLoweringHost(cx));
@@ -13467,7 +13462,7 @@ function addsAsCarrier(operand: ts.Expression, cx: LowerCtx): boolean {
 }
 
 function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
-  const realmRegExp = planRegExpLiteral(peelParensExpr(operand), cx.resolver) === "ordinary"; // (#7689) an object
+  const realmRegExp = makesRealmRegExp(peelParensExpr(operand), cx.resolver); // (#7689) an object
   return realmRegExp || isPreparedObjectLiteral(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
 }
 

@@ -75,6 +75,54 @@ The default `static` keeps a single deployable binary. Use it with hosts that
 start a Wasm file directly. Separate linking requires an import-free standalone
 IR program and introduces some additional code for linking.
 
+### `--library-link <whole-program|static|dynamic>`
+
+How a program gets js2's own libraries: `console`'s printing of objects, timers, and
+the web platform's classes such as `URL` and `Response`. `--library-link=<m>` also works.
+
+| Value | Build | File | Speed of the program |
+|-------|-------|------|----------------------|
+| `whole-program` (default) | Compiles and optimizes the libraries with the program. | One, the smallest in total. | The fastest. |
+| `static` | Puts a library that was compiled before into the module. | One, 2 to 5 MB. | Slower. |
+| `dynamic` | Writes that library beside the program. | A small one per program, and one library, often of 2 to 3 MB, for all of them. | As `static`. |
+
+```sh
+js2wasm example.ts --library-link dynamic -o dist
+```
+
+This writes `example.wasm` and `js2-library-<digest>.wasm`. The digest names the
+library, so a program never starts on another one than its own. The optimizer
+settings are not part of the name: builds with other settings write other bytes
+under it, which work with all of these programs.
+Programs built by the same js2 name the same file where they need the same library
+(there is one for printing objects, one that also has timers and web classes, and so
+on), so a page or a server loads and
+compiles it once. Each program gets an instance of its own: what one does to
+`Array.prototype` no other program sees.
+
+```js
+import { instantiateFromUrl } from "./dist/example.imports.js";
+
+// Loads js2-library-<digest>.wasm from the same directory.
+const { instance } = await instantiateFromUrl("./dist/example.wasm");
+```
+
+`instantiateBytes` takes the bytes of the library as `options.libraryModule`. With the
+compiler API, pass `libraryLink: "dynamic"` to `compile`. The result has the library as
+`libraryModule`, and `result.importObject` holds it already, a new instance each time. For
+imports of your own, which a program that asks for the time needs, call
+`linkLibrary(result.libraryModule, imports, result.imports)` from `@loopdive/js2/runtime`
+before each start.
+
+The npm package brings these libraries; `--cache-dir` says what each has. With the
+optimizer on, the first `dynamic` build optimizes the library too, which takes some
+seconds, and keeps it in the cache directory. A program that needs no library, or more
+than one has, or one with WASI, linear memory, a source map, `--emit-wat`, `--regexp-link separate`,
+`--js-string-builtins`, `--freeze-built-ins`, `--guard-keys` or `--hide-time`, is
+compiled whole. With `dynamic`, a warning says so.
+`--explain` and `--cpu-profile` always compile whole. Builds for development use
+`static` where you don't choose (see `--cache-dir`).
+
 ### `--wat`
 
 Emit only the WebAssembly text format to stdout. No `.wasm` / `.d.ts` /
@@ -197,10 +245,24 @@ the `all-proposals` caveat), plus `bun -b` and Deno — see the runtime matrix i
 ### `--beside-linear`
 
 Writes `<name>.linear.wasm` and `<name>.linear.imports.js` beside the usual output: the same program for linear memory, as
-`--target linear` makes it. Only with `--target standalone`. The two share the compile up to the
-target's own steps, which saves up to nearly half of the time of two compiles. A program that exports functions to JavaScript
-is compiled twice, because linear memory carries their texts in another way. In the API: `besideLinear: true`, and
-`result.linear`.
+`--target linear` makes it. Only with `--target standalone` or `wasi`. The two share the compile up to the
+target's own steps, which saves up to nearly half of the time of two compiles. Some programs are compiled for linear memory on their own
+all the same: those that export functions to JavaScript, because linear memory carries their texts in another way, and those that
+gain from a step that only linear memory has, such as loops calculated in wide vectors. In the API: `besideLinear: true`,
+and `result.linear`.
+
+### `--beside-native`
+
+Writes the program for this machine too, `<name>` without an extension, as [`--native`](#--native) makes it. Only with
+`--target wasi`. With both options one call writes all three programs:
+
+```bash
+js2wasm app.js --target wasi --beside-linear --beside-native
+```
+
+`--native-cpu` counts for it too. `--native-webgpu` needs `--native`, because WASI has no graphics processor for the
+other programs. In the API `besideNative: true` gives `result.native`, the module
+that such a program is built from.
 
 ### `--standalone`
 
@@ -240,7 +302,8 @@ chose. Both are an error now, and so is what only the older one had: `--wit`, `-
 Where a program needs something js2 does not support yet, it stops with an error that names it and the place in the source.
 That holds for:
 
-- a program that uses `process` without `--target wasi`, unless a `typeof` test guards the use;
+- a program for a web page that uses `process` or `Buffer`, unless a `typeof` test guards the use. Any other program that
+  uses one of them gets Node's own;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program. Of Node's modules `path`, `path/posix` and `path/win32` work:
   they come from Node's own library, which takes about 80 seconds to compile;
@@ -472,6 +535,11 @@ itself, or from `<dir>`: ship the two files together.
 
 Keeps the optimized functions of a build in `<dir>` (safe to delete; `--cache-dir=<dir>` also works), and
 later builds link them instead of making them again. The output is the same.
+
+The finished build is kept too. While the program, its options, js2 and
+`wasm-opt` stay the same, the next build takes it from there: less than a second
+for a program that takes half a minute to compile. Builds that failed, or that
+`wasm-opt` gave up on, are not kept.
 
 With `-O0` or `--prefer quick-build`, a build for development, a
 program that prints objects is linked to a compiled console library, and one

@@ -269,7 +269,17 @@ class NpmCompatChart extends HTMLElement {
     return fallback;
   }
 
+  _requiresRuntimeInput(lane) {
+    return (
+      lane?.status === "skipped" &&
+      /requires external runtime input\. Static evaluation is disabled\.$/.test(lane.reason)
+    );
+  }
+
   _speedReason(lane) {
+    if (this._requiresRuntimeInput(lane)) return "Runtime input required";
+    if (lane?.status === "host-import-error") return "Host imports required";
+    if (lane?.status === "validation-error") return "Wasm validation failed";
     if (lane?.status === "skipped") return "Skipped";
     if (lane?.status === "result-mismatch") return "Result mismatch";
     if (lane?.status === "oracle-unavailable") return "Node comparison unavailable";
@@ -322,7 +332,10 @@ class NpmCompatChart extends HTMLElement {
         path: compilerPathOf(run),
         snapshot: run.packages?.[pkg.name],
       }))
-      .filter((point) => Number.isFinite(point.time) && point.snapshot);
+      // Untagged history stays visible for packages that still use their original operation.
+      .filter(
+        (point) => Number.isFinite(point.time) && point.snapshot && point.snapshot.workloadId === pkg.perf?.workloadId,
+      );
 
     const current = this._currentSpeedSnapshot(pkg);
     const currentTime = new Date(this._data?.generatedAt).getTime();
@@ -363,10 +376,14 @@ class NpmCompatChart extends HTMLElement {
 
   _speedChart(pkg, history, includePrecompiled = false) {
     const historyPoints = this._historyPoints(pkg, history);
+    const lanes = pkg.perf?.lanes;
+    // A previous static workload cannot represent one that now requires runtime input.
+    // Keep the reason in the details, but exclude the incompatible series from the axis and legend.
+    const showStatic = includePrecompiled && !this._requiresRuntimeInput(lanes?.standalone);
     // Only a package measured on linear memory too shows that series, and then the two backends name the lines.
-    const comparesBackends = pkg.perf?.lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear);
+    const comparesBackends = lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear);
     const definitions = [
-      ...(includePrecompiled ? [{ target: "standalone", key: "static", label: "Static", color: "#4ade80" }] : []),
+      ...(showStatic ? [{ target: "standalone", key: "static", label: "Static", color: "#4ade80" }] : []),
       ...(comparesBackends ? [{ target: "linear", key: "dynamic", label: "Linear memory", color: "#fbbf24" }] : []),
       {
         target: "standalone",
@@ -386,7 +403,6 @@ class NpmCompatChart extends HTMLElement {
         .filter((point) => Number.isFinite(point.ratio) && point.ratio > 0),
     }));
     const measuredSeries = series.filter((item) => item.points.length > 0);
-    const lanes = pkg.perf?.lanes;
     const stale = pkg.refresh?.status === "stale";
     const details = [
       this._laneDetails(comparesBackends ? "WasmGC" : "Dynamic", lanes?.standaloneDynamic, stale),
