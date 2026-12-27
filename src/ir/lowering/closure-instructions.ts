@@ -107,7 +107,7 @@ export function emitClosureInstr<S>(instr: ClosureInstr, ctx: IrBodyLoweringCont
       // The function-field read routes through the closure-family hook and
       // the narrowing cast through the ref-coercion hook. The terminal
       // call_ref is the (a1) call family → typed emitCallRef
-      // (byte-identical {op:"call_ref"} on WasmGC, OP.CALL_REF on bytecode).
+      // (byte-identical {op:"call_ref"} on WasmGC).
       emitter.emitDowncast({ typeIdx: cl.funcTypeIdx }, out);
       emitter.emitCallRef(cl.funcTypeIdx, out);
       return;

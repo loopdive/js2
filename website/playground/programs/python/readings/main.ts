@@ -1,5 +1,5 @@
-// Statistics written in Python, called from TypeScript.
-// Both files become one WebAssembly module, and TypeScript knows Python's types.
+// Statistics in ordinary Python without type annotations, called from TypeScript.
+// Both files become one WebAssembly module.
 import { smooth, summarize } from "./readings.py";
 
 const readings = [21.5, 22.1, 19.8, 24, 23.2, 22.7, 18.9, 25.3];
