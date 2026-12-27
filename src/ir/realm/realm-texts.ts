@@ -14,6 +14,7 @@ import { tryOut } from "../eval/trial/trial-run.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { REALM_CODE_ARGUMENTS } from "../program/dynamic-realm-code.js";
 import { ts } from "../../ts-api.js";
+import { constructedByReflect, type Given } from "./realm-entry.js";
 import { type FunctionKeyword, keywordOf } from "../eval/function-kinds.js";
 
 /** The start of the function a constructor of functions makes, by the constructor's catalog id. */
@@ -24,7 +25,10 @@ export const FUNCTION_HEADS = {
   "%AsyncGeneratorFunction%": "async function*",
 } as const satisfies Readonly<Record<string, FunctionKeyword>>;
 export type FunctionKind = keyof typeof FUNCTION_HEADS;
-/** `evaluate` is a ShadowRealm's, whose realm's `eval` runs the text; its `importValue` takes the specifier of a module. `evalScript` is `$262`'s of a realm: it gives the text to that realm's `eval`, where a Script is due. */
+/**
+ * `evalScript` is `$262`'s of a realm: it gives the text to that realm's `eval`, where a Script is due. `evaluate` is a
+ * ShadowRealm's, whose realm's `eval` runs the text; its `importValue` takes the specifier of a module.
+ */
 type TextKind = FunctionKind | "%eval%" | "evalScript" | "evaluate" | "importValue";
 
 /** The built-ins a member of this name may be. Only a function's `constructor` reaches the last three. */
@@ -61,8 +65,6 @@ const hasFunctionOf = (kind: TextKind, node: ts.Node): boolean =>
 
 /** Names, each with the built-ins it may be. */
 type BuiltinNames = readonly (readonly [string, readonly TextKind[]])[];
-/** What a call or `new` calls, and its arguments. */
-type Given = readonly [ts.Expression, readonly ts.Expression[]];
 
 function textsGiven(
   script: ts.SourceFile,
@@ -85,7 +87,7 @@ function textsGiven(
   return [...texts, ...triedTexts(script)];
 }
 
-/** The texts that a trial run of `script` puts together for `eval` or `Function` of another realm. */
+/** The texts that a trial run of `script` puts together for another realm. */
 function triedTexts(script: ts.SourceFile): readonly RealmText[] {
   const texts = new Map<string, RealmText>();
   let characters = 0;
@@ -111,16 +113,6 @@ function constructedOrCalled(node: ts.Node): Given | undefined {
   if (heritage) return [heritage, []];
   if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return undefined;
   return constructedByReflect(node) ?? [node.expression, node.arguments ?? []];
-}
-
-/** The target and the arguments of `Reflect.construct(target, [...])`; none where the source does not spell the list. */
-function constructedByReflect(node: ts.Node): Given | undefined {
-  if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return undefined;
-  const { expression } = node;
-  if (!ts.isPropertyAccessExpression(expression) || expression.name.text !== "construct") return undefined;
-  const [target, list] = node.arguments ?? [];
-  if (!target || !list) return undefined;
-  return [target, ts.isArrayLiteralExpression(list) ? list.elements : []];
 }
 
 /**

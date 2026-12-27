@@ -5,6 +5,7 @@
 import { defineMember, defineToStringTag } from "../shared/define-member.js";
 import { isObject } from "../shared/get-option.js";
 import {
+  append,
   call,
   createObject,
   createSlotMap,
@@ -31,8 +32,8 @@ interface Realm {
   readonly evaluate: (text: string) => unknown;
   /** The exports of the module `specifier`, which runs once in this realm. */
   readonly importModule: (specifier: string) => object;
-  /** WrappedFunctionCreate in this realm of `target`, a function of the realm `of`. */
-  readonly wrap: (target: Callable, of: Realm) => Callable;
+  /** WrappedFunctionCreate in this realm of `target`, a function of the realm `of`; none where it throws. */
+  readonly wrap: (target: Callable, of: Realm) => Callable | undefined;
   readonly instances: SlotMap<Instance>;
 }
 /** The slots of a ShadowRealm. */
@@ -51,7 +52,11 @@ const instances = realms.length === 0 ? createSlotMap<Instance>() : realms[0]!.i
 
 /** GetWrappedValue: `value` of the realm `of`, as the realm `into` may see it. */
 function wrappedValue(into: Realm, value: unknown, of: Realm): unknown {
-  if (typeof value === "function") return into.wrap(value as Callable, of);
+  if (typeof value === "function") {
+    const wrapped = into.wrap(value as Callable, of);
+    if (wrapped === undefined) throw typeError("the name or length of the function cannot be read");
+    return wrapped;
+  }
   if (isObject(value)) throw typeError("only a primitive value or a function can pass between realms");
   return value;
 }
@@ -68,12 +73,12 @@ function copyNameAndLength(wrapped: Callable, target: Callable): void {
   defineProperty(wrapped, "name", { value: typeof name === "string" ? name : "", configurable: true });
 }
 
-function wrap(target: Callable, of: Realm): Callable {
+function wrap(target: Callable, of: Realm): Callable | undefined {
   // A method has no `prototype` and no [[Construct]].
   const { wrapped } = {
     wrapped(this: unknown, ...args: unknown[]): unknown {
       const passed: unknown[] = [];
-      for (let at = 0; at < args.length; at++) passed[at] = wrappedValue(of, args[at], own);
+      for (let at = 0; at < args.length; at++) append(passed, wrappedValue(of, args[at], own));
       const receiver = wrappedValue(of, this, own);
       let result: unknown;
       try {
@@ -87,7 +92,8 @@ function wrap(target: Callable, of: Realm): Callable {
   try {
     copyNameAndLength(wrapped, target);
   } catch {
-    throw typeError("the name or length of the function cannot be read");
+    // The error is of the realm that asked.
+    return undefined;
   }
   return wrapped;
 }

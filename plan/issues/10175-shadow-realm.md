@@ -32,10 +32,25 @@ as one function at its end (#9218), and runs a library in each realm (#9753). `S
 - A program whose entry is a module keeps the function in a file of its own, a Script that runs before the modules.
   `program-parts.ts` treats it as a part of its own, as a library is.
 - `realm-entry.ts`: the count of realms includes `new ShadowRealm()`.
-- Acceptance: all 64 files pass on WasmGC, linear memory and native. A program that does not name `ShadowRealm` keeps its
-  bytes.
+- Acceptance: all 64 files pass on WasmGC, linear memory and native. A program that names
+  neither `ShadowRealm` nor `$262.createRealm` keeps its bytes, but for one that lists every property of the global object
+  with `Object.getOwnPropertyDescriptors(globalThis)`: it stopped before and now holds every built-in.
 
 ## Limits
 
-A text or a module that the compiler has not seen stops the program, as it does for the other realms (#9218). So do a
-module with an import, a default export or a top-level `await`, and a module imported under a second name.
+Each of these stops the program or refuses it; none gives another answer.
+
+- A text or a module that the compiler has not seen, as for the other realms (#9218).
+- A module with an import, a default export or a top-level `await`, and one imported under a second name.
+- A direct `eval` in a text or a module that would see the function around the code, or whose text no literal shows.
+- More realms than the compiler counts: objects of a class that extends `ShadowRealm`, or `new ShadowRealm()` in a text of a
+  program of modules.
+- A program of modules that makes a `ShadowRealm` and stores a built-in that the library reads on the global object.
+
+In a program of modules, a realm that `$262.createRealm()` makes has no `ShadowRealm` of its own.
+
+## Result
+
+2026-12-27: a review with fresh context found eight wrong answers, all in code that test262 does not have: a statement
+without its semicolon ran into the next one, an `import/**/()` lost its module, a failed wrapping threw another realm's
+TypeError, a setter of `Array.prototype` saw the arguments. All are fixed, with tests.

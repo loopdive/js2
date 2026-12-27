@@ -6,6 +6,7 @@
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
+import { seesRealmCode } from "./realm-eval-code.js";
 import { freeNames, type ScriptNames } from "./realm-script-names.js";
 
 /** What the library gives a realm's `eval` for the module `specifier`: a text that no program has. */
@@ -16,7 +17,8 @@ type Exports = Map<string, string>;
 
 /**
  * The code that runs the module `text` and answers an object with its exports. None for a module with an import or a
- * default export, for one that awaits outside its functions, and for one that reaches a name that the Script binds.
+ * default export, for one that awaits outside its functions, for one that reaches a name that the Script binds, and for
+ * one with a direct eval that would see the function around the code.
  */
 export function moduleCode(bound: ScriptNames, fileName: string, text: string): string | undefined {
   const file = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -24,7 +26,8 @@ export function moduleCode(bound: ScriptNames, fileName: string, text: string): 
     ...scriptGlobalDeclarations(file).names,
     ...scriptGlobalLexicalNames(file).map((name) => name.text),
   ]);
-  if (freeNames(file).some(({ text }) => !own.has(text) && bound.has(text)) || needsModule(file)) return undefined;
+  if (freeNames(file).some(({ text }) => !own.has(text) && bound.has(text)) || needsModule(file) || seesRealmCode(file))
+    return undefined;
   const exports: Exports = new Map();
   let code = "";
   for (const statement of file.statements) {
@@ -49,7 +52,8 @@ function withoutExport(file: ts.SourceFile, statement: ts.Statement, exports: Ex
     const { exportClause, moduleSpecifier } = statement;
     if (moduleSpecifier || !exportClause || !ts.isNamedExports(exportClause)) return undefined;
     for (const { name, propertyName } of exportClause.elements) exports.set(name.text, (propertyName ?? name).text);
-    return "";
+    // What follows starts a statement of its own.
+    return ";";
   }
   const modifiers = ts.canHaveModifiers(statement) ? (ts.getModifiers(statement) ?? []) : [];
   const [exported] = modifiers.filter(({ kind }) => kind === ts.SyntaxKind.ExportKeyword);

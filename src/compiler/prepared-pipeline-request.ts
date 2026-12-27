@@ -18,7 +18,7 @@ import {
   type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./ir-program-presentation.js";
-import { isLibrarySource, isRealmCodeFile } from "../ir/realm-library/program-parts.js";
+import { standsApart } from "../ir/realm-library/program-parts.js";
 import type { ts } from "../ts-api.js";
 import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedPresentationPolicy } from "./prepared-provider-census.js";
@@ -45,7 +45,7 @@ export function preparedPresentationRequest(
       // has for other realms, the modules it may import and the sources of its literal dynamic-code sites.
       sourceFiles: multiAst?.sourceFiles ?? [
         entryAst.sourceFile,
-        ...input.userSourceFiles.filter((source) => isLibrarySource(source) || isRealmCodeFile(source)),
+        ...input.userSourceFiles.filter(standsApart),
         ...(input.importableModules ?? []),
         ...(literalDynamicCodeSources ?? []).map((row) => row.source),
       ],

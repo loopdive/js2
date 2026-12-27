@@ -12,6 +12,8 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { literalFieldName } from "../objects/literal-field-name.js";
 import { VM_FILE } from "../../shared/contracts/node-library-files.js";
 import { REALM_CODE_FILE } from "../../shared/contracts/realm-code-file.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
@@ -22,14 +24,29 @@ const counts = new WeakMap<ts.SourceFile, number>();
 
 /** The proposal's constructor, each of whose objects has a realm (`src/stdlib/shadow-realm`). */
 export const SHADOW_REALM = "ShadowRealm";
-const isShadowRealm = (node: ts.Expression): boolean =>
-  (ts.isPropertyAccessExpression(node) ? node.name : node).getText() === SHADOW_REALM;
+const isShadowRealm = (expression: ts.Expression): boolean => {
+  const node = skipOuterExpressions(expression);
+  if (ts.isIdentifier(node)) return node.text === SHADOW_REALM;
+  const isMember = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+  return isMember && literalFieldName(node) === SHADOW_REALM;
+};
 
-/** What `node` constructs: the callee of a `new`, the target of a `Reflect.construct`. */
-function constructedBy(node: ts.Node): ts.Expression | undefined {
-  if (ts.isNewExpression(node)) return node.expression;
-  return ts.isCallExpression(node) && node.expression.getText() === "Reflect.construct" ? node.arguments[0] : undefined;
+/** What a call or `new` calls, and its arguments. */
+export type Given = readonly [ts.Expression, readonly ts.Expression[]];
+
+/** The target and the arguments of `Reflect.construct(target, [...])`; none where the source does not spell the list. */
+export function constructedByReflect(node: ts.Node): Given | undefined {
+  if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return undefined;
+  const { expression } = node;
+  if (!ts.isPropertyAccessExpression(expression) || expression.name.text !== "construct") return undefined;
+  const [target, list] = node.arguments ?? [];
+  if (!target || !list) return undefined;
+  return [target, ts.isArrayLiteralExpression(list) ? list.elements : []];
 }
+
+/** What `node` constructs: the target of a `Reflect.construct`, the callee of a `new`. */
+const constructedBy = (node: ts.Node): ts.Expression | undefined =>
+  constructedByReflect(node)?.[0] ?? (ts.isNewExpression(node) ? node.expression : undefined);
 
 /** A call `$262.createRealm(…)`. */
 const callsCreateRealm = (node: ts.Node): boolean =>
@@ -96,7 +113,8 @@ export function countRealmSites(file: ts.SourceFile, vmSites?: ReadonlySet<ts.No
   };
   visit(file);
   if (!vmSites && !names) return 0;
-  const isOneOfThem = (made: ts.Expression) => isShadowRealm(made) || shadowRealms.has(made.getText());
+  const isOneOfThem = (made: ts.Expression) =>
+    isShadowRealm(made) || (ts.isIdentifier(made) && shadowRealms.has(made.text));
   sites.push(...constructions.flatMap(([node, made]) => (isOneOfThem(made) ? [node] : [])));
   const runs = given ?? sites.reduce((sum, site) => sum + timesRun(site, { calls, lists }, new Set()), 0);
   // The proposal's constructor names the entry also where the source does not call it.

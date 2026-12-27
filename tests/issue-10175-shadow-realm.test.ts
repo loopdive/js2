@@ -17,7 +17,11 @@ export var one = 1;
 export let sum = hidden + one, again = 0;
 export function next() { return ++again; }
 export class Made {}
-export { hidden as renamed };`,
+let calls = 0
+const count = () => { calls++; return () => 0 }
+const same = count
+export { hidden as renamed, calls }
+(() => 1)()`,
   "./a/throws.js": `throw new Error("no");`,
   "./a/invalid.js": `This is no module.`,
 };
@@ -92,6 +96,27 @@ console.log(twice((x) => x * 5), nameOf(() => twice(() => ({}))));`;
   );
 
   it(
+    "keeps the statements of a text apart, and what the program does to built-ins out of its calls",
+    async () => {
+      const source = `${NAME_OF_ERROR}
+realm.evaluate("globalThis.log = ''; globalThis.f = () => { log += 'called'; return 1; }; globalThis.v = 0; 0");
+realm.evaluate("if (true) v = f\\nlog\\n0");
+console.log(realm.evaluate("typeof v + log"), realm.evaluate("let m = 1; if (m) m = 5\\nelse m = 6\\nm"));
+const typeOf = realm.evaluate("(function (x) { return typeof x; })");
+const unnamed = () => 1;
+Object.defineProperty(unnamed, "name", { get() { throw 1; } });
+console.log(nameOf(() => typeOf(unnamed)));
+Object.defineProperty(Array.prototype, "0", { configurable: true, set() { console.log("setter"); } });
+console.log(typeOf(5));
+delete Array.prototype[0];
+try { globalThis.eval("..."); } catch {}
+console.log(nameOf(() => realm.evaluate(["..", "."].join(""))));`;
+      expect(await printed(source)).toEqual(["function 5", "TypeError", "number", "SyntaxError"]);
+    },
+    SLOW,
+  );
+
+  it(
     "gives the realm every global, each configurable",
     async () => {
       const source = `${NAME_OF_ERROR}
@@ -105,11 +130,11 @@ console.log(realm.evaluate(\`
   );
 
   it(
-    "stops at a text that the compiler has not seen",
+    "stops at a text that the compiler has not seen, or whose eval would see the compiler's own function",
     async () => {
       const source = `${NAME_OF_ERROR}
 console.log("start");
-realm.evaluate(String(1 + Math.floor(Math.random())) + "+1");`;
+realm.evaluate(Math.random() < 2 ? "eval('typeof arguments')" : String(Math.random()));`;
       const [start, stop] = await printed(source);
       expect([start, stop]).toEqual(["start", expect.stringContaining("in __js2wasm_realm_code")]);
     },
@@ -129,11 +154,12 @@ const failed = (error) => console.log(own(error));
   const next = await realm.importValue("./values.js", "next");
   console.log(next(), next(), await realm.importValue("./values.js", "again"));
   console.log((await other.importValue("./values.js", "next"))());
+  await realm.importValue("./values.js", "calls").then(log, failed);
   await realm.importValue("./values.js", "hidden").then(log, failed);
   await realm.importValue("./values.js", "Made").then((made) => console.log(typeof made), failed);
   await realm.importValue("./throws.js", "x").then(log, failed);
 })();`;
-const IMPORTED = ["21", "20", "1 2 2", "1", "TypeError", "function", "TypeError"];
+const IMPORTED = ["21", "20", "1 2 2", "1", "0", "TypeError", "function", "TypeError"];
 
 describe("#10175 ShadowRealm.prototype.importValue", () => {
   it(

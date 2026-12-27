@@ -48,6 +48,9 @@ export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly stri
 export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boolean =>
   sources.some((source) => librarySources.get(source)?.freezesBuiltIns === true);
 
+/** Whether `source` is analysed apart from the program's own. */
+export const standsApart = (source: ts.SourceFile): boolean => isLibrarySource(source) || isRealmCodeFile(source);
+
 type Sources = readonly ts.SourceFile[];
 let partsOf = new WeakMap<Sources, readonly Sources[]>();
 
@@ -64,10 +67,9 @@ export const isRealmCodeFile = ({ fileName }: ts.SourceFile): boolean => fileNam
 export function programParts(sources: Sources): readonly [Sources, ...Sources[]] {
   let parts = partsOf.get(sources);
   if (parts === undefined) {
-    const standsApart = (source: ts.SourceFile) => isLibrarySource(source) || isRealmCodeFile(source);
-    const libraries = sources.filter(standsApart);
-    const own = libraries.length ? sources.filter((source) => !standsApart(source)) : sources;
-    partsOf.set(sources, (parts = [own, ...libraries.map((library) => [library])]));
+    const apart = sources.filter(standsApart);
+    const own = apart.length ? sources.filter((source) => !standsApart(source)) : sources;
+    partsOf.set(sources, (parts = [own, ...apart.map((source) => [source])]));
   }
   return parts as readonly [Sources, ...Sources[]];
 }
@@ -77,10 +79,10 @@ export const ownSources = (sources: Sources): Sources => programParts(sources)[0
 
 /** The part of `sources` that `node` belongs to. */
 export function partOf(sources: Sources, node: ts.Node): Sources {
-  const [own, ...libraries] = programParts(sources);
-  if (libraries.length === 0) return own;
+  const [own, ...apart] = programParts(sources);
+  if (apart.length === 0) return own;
   const file = node.getSourceFile();
-  return libraries.find((part) => part.includes(file)) ?? own;
+  return apart.find((part) => part.includes(file)) ?? own;
 }
 
 /** `answer` of the part of `sources` a node belongs to. */
@@ -94,5 +96,5 @@ export function perPart<N extends ts.Node, T>(
   return (node) => answers.get(partOf(sources, node))!(node);
 }
 
-/** The libraries' sources, which startup runs before the program's. */
+/** The sources of the other parts, which startup runs before the program's. */
 export const sourcesOfLibraries = (sources: Sources): Sources => programParts(sources).slice(1).flat();

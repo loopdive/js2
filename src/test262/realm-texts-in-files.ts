@@ -28,10 +28,13 @@ export function withRealmTexts(
   const text = (scriptGoal ? withRealmCode : realmCodeFile)(entryKey, entry, sloppyScriptOrError, findModule);
   if (text === undefined || text === files[holder]) return files;
   // What only a ShadowRealm imports is in that text.
-  const imports = Object.values(files).some((each) => /\bimport\s*[.(]/.test(each));
+  const imports = Object.values(files).some((each) => IMPORT_AT_RUN_TIME.test(each));
   const kept = Object.entries(files).filter(([name]) => imports || !importable.has(normalizeMultiFileName(name)));
   return { ...Object.fromEntries(kept), [holder]: text };
 }
+
+/** An `import()` or `import.…` in code or in a text of it, which may load any of the modules. */
+const IMPORT_AT_RUN_TIME = /\bimport(?:\s|\/\*[^]*?\*\/|\/\/.*)*[.(]/;
 
 /** The file of `files` that holds that function, or would. */
 export const realmCodeHolder = (files: Files, entryKey: string): string =>

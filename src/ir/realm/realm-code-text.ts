@@ -80,20 +80,25 @@ function armsOf(
   const arms = new Set<string>();
   // The realm's `eval` runs a Script's text too, and does not see whose it is.
   const ofScripts = new Set(texts.flatMap(({ kind, pieces }) => (kind === "evalScript" ? pieces : [])));
-  const evaluated = texts.flatMap(({ kind, pieces }) => (kind === "evaluate" ? pieces : []));
-  if (source.text.includes(SHADOW_REALM)) arms.add(noProgramArm(evaluated.filter((it) => parse(it) === "error")));
+  if (source.text.includes(SHADOW_REALM)) {
+    const evaluated = new Set(texts.flatMap(({ kind, pieces }) => (isForEval(kind) ? pieces : [])));
+    arms.add(noProgramArm([...evaluated].filter((it) => parse(it) === "error")));
+  }
   const imported = texts.flatMap(({ kind, pieces }) => (kind === "importValue" ? pieces.slice(0, 1) : []));
   for (const made of moduleArms(bound, new Set(imported), findModule)) arms.add(made);
   for (const { kind, pieces } of texts) {
     if (kind === "importValue") continue;
-    const made =
-      kind === "%eval%" || kind === "evalScript" || kind === "evaluate"
-        ? evalArm(bound, pieces, parse, !pieces.some((piece) => ofScripts.has(piece)), texts)
-        : functionArm(bound, kind, pieces);
+    const made = isForEval(kind)
+      ? evalArm(bound, pieces, parse, !pieces.some((piece) => ofScripts.has(piece)), texts)
+      : functionArm(bound, kind, pieces);
     if (made !== undefined) arms.add(made);
   }
   return [...arms];
 }
+
+/** Whether the realm's `eval` takes the text. */
+const isForEval = (kind: RealmText["kind"]): kind is "%eval%" | "evalScript" | "evaluate" =>
+  kind === "%eval%" || kind === "evalScript" || kind === "evaluate";
 
 /** §19.2.1.1 PerformEval step 2: what is no string is the answer. */
 const EVAL_OF_VALUE = `if (kind === "%eval%" && typeof ${REALM_CODE_ARGUMENTS[0]} !== "string") return ${REALM_CODE_ARGUMENTS[0]};`;
@@ -189,6 +194,10 @@ function evalArm(
   if (file === "error") return throwingArm("%eval%", pieces);
   if (!file) return undefined;
   const isShared = (name: string) => texts.some((other) => other.pieces.some((it) => it !== text && it.includes(name)));
-  const made = evalCode(bound, file, declares, isShared, (it) => parse(it) === "error");
+  const made = evalCode(bound, file, declares, {
+    isShared,
+    isNoProgram: (it) => parse(it) === "error",
+    replacesEval: texts.some(({ pieces }) => pieces.some((it) => /\beval\b(?!\s*\()/.test(it))),
+  });
   return made && arm("%eval%", pieces, made.code, made.once || holdsTaggedTemplate(file));
 }
