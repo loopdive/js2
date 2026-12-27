@@ -83,6 +83,12 @@ export function exceptionPayload(error, instance) {
 }
 
 /**
+ * Whether only the module may know what `payload` is: a WasmGC reference, or (#9881) an address in linear memory,
+ * which JavaScript receives as a bigint.
+ */
+const moduleReads = (payload) => ["object", "function", "bigint"].includes(typeof payload);
+
+/**
  * A `Name: message` text for a thrown value, used by the npm-compat report, the dogfood lanes and the local
  * runner's compile-crash detail. No runtime-negative verdict reads it: those read `readThrownValue`'s kinds.
  *
@@ -93,7 +99,7 @@ export function exceptionPayload(error, instance) {
 export function renderHarnessThrownText(error, instance) {
   const payload = exceptionPayload(error, instance);
   if (payload !== undefined) {
-    if (payload != null && (typeof payload === "object" || typeof payload === "function")) {
+    if (payload != null && moduleReads(payload)) {
       const name = payload.name;
       const message = payload.message;
       if (typeof name === "string") return `${name}${message ? `: ${String(message)}` : ""}`;
@@ -176,19 +182,20 @@ export function renderHostError(err, abortBodies = [], abortSite) {
  * constructor is not an instance of it). A runtime-negative verdict compares these and never the message, so
  * `new Error("expected a TypeError")` is an `Error`.
  *
- * A host-opaque WasmGC payload has neither; its kinds are then the ones a module that knows its layout answers
- * (`thrownKinds`, #7453) — the first of `modules` that answers any — never its rendered text: a thrown string
- * or an object whose `toString` returns "TypeError: x" has no kind.
+ * A host-opaque WasmGC payload has neither, nor does an address in linear memory; its kinds are then the ones a module
+ * that knows its layout answers (`thrownKinds`, #7453) — the first of `modules` that answers any — never its rendered
+ * text: a thrown string or an object whose `toString` returns "TypeError: x" has no kind.
  *
  * @param {unknown} value
  * @param {readonly any[]} [modules] the instances (or `{ exports }` of linked peers) to ask, the one that rendered it first
  * @returns {string[]}
  */
 function thrownErrorKinds(value, modules = []) {
-  if (value === null || typeof value !== "object") return [];
+  if (value === null || typeof value === "function" || !moduleReads(value)) return [];
   let kinds;
   try {
-    kinds = [value.name, value.constructor?.name].filter((kind) => typeof kind === "string");
+    const readable = typeof value === "bigint" ? undefined : value;
+    kinds = [readable?.name, readable?.constructor?.name].filter((kind) => typeof kind === "string");
   } catch {
     // A throwing `name`/`constructor` getter: the kind was not read.
     return [];
@@ -274,7 +281,7 @@ export function readThrownValue(error, { instance, peers = [], abortBodies = [],
     // (#7453) — asked whether or not any of them could render it.
     const modules = [instance, ...peers.map((exports) => ({ exports }))];
     const renderedBy = (renderer) => [renderer, ...modules.filter((module) => module !== renderer)];
-    if (typeof payload === "object" || typeof payload === "function") {
+    if (moduleReads(payload)) {
       const native = tryNativeExnRender(instance, payload);
       observation?.("consumer-native", native);
       // (#6723 D4) The consumer renders a PROVIDER-minted `Test262Error`

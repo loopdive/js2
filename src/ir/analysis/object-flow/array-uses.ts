@@ -11,7 +11,11 @@ import type { AbstractObject } from "./objects.js";
 import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
 /** The methods that such an array answers. */
-const METHODS = { "Array.prototype.push": "push", "Array.prototype.pop": "pop" } as const;
+const METHODS = {
+  "Array.prototype.push": "push",
+  "Array.prototype.pop": "pop",
+  "Array.prototype.map": "map",
+} as const;
 export type ArrayMethod = (typeof METHODS)[keyof typeof METHODS];
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -23,14 +27,37 @@ export const onlyBuiltIn = ({ types, open }: Known): string | undefined => {
   return typeof type.origin.at === "string" ? type.origin.at : undefined;
 };
 
+/**
+ * Whether `node` spells the function `path` of the language, as in `Array.from`, by a name that the file does not declare.
+ * Reading it has no effect then, so nobody has to.
+ */
+export function isSpelled(node: ts.Expression, path: string, known: KnownTypes): boolean {
+  if (onlyBuiltIn(known.expression(node)) !== path) return false;
+  const [owner, name] = path.split(".");
+  if (name === undefined) return api.isIdentifier(node) && node.text === owner && !known.declarationOf(node);
+  return api.isPropertyAccessExpression(node) && node.name.text === name && isSpelled(node.expression, owner!, known);
+}
+
 /** The method that the call runs on its receiver, where it can be nothing but one of `METHODS`. */
 export function methodOf(call: ts.CallExpression, known: KnownTypes): ArrayMethod | undefined {
   const { expression: callee, arguments: args } = call;
   if (!api.isPropertyAccessExpression(callee) || api.isOptionalChain(callee) || call.questionDotToken) return undefined;
   if (args.some(api.isSpreadElement)) return undefined;
   const path = onlyBuiltIn(known.expression(callee));
-  return path !== undefined && path in METHODS ? METHODS[path as keyof typeof METHODS] : undefined;
+  const method = path !== undefined && path in METHODS ? METHODS[path as keyof typeof METHODS] : undefined;
+  return method === "map" && !isOwnCallback(args, known) ? undefined : method;
 }
+
+/** (#9848) Whether the call hands one function of the program over, whose own uses show what it does with the array. */
+const isOwnCallback = ([callback, ...others]: readonly ts.Expression[], known: KnownTypes): boolean =>
+  callback !== undefined && others.length === 0 && isOwnCode(known.expression(callback));
+
+const isOwnCode = (value: Known): boolean =>
+  areFunctions(value) && objectsOf(value).every(({ isBuiltIn }) => !isBuiltIn);
+
+/** Whether every value is a function. */
+export const areFunctions = ({ types, open }: Known): boolean =>
+  !open && types.size > 0 && [...types].every((type) => typeof type !== "string" && type.code !== undefined);
 
 /** What the file does with the values of its expressions. */
 export class ArrayUses {
@@ -38,6 +65,8 @@ export class ArrayUses {
   readonly others = new Set<AbstractObject>();
   /** What the accesses find that such an array answers. */
   readonly receivers: Known[] = [];
+  /** (#9848) The calls of `map`. */
+  readonly mapped: ts.CallExpression[] = [];
   /** (#9480) What a store or a method can change. */
   readonly changed = new Set<AbstractObject>();
   /** Objects whose `length` some code sets, or that lose their last element. */
@@ -52,6 +81,7 @@ export class ArrayUses {
     private readonly known: KnownTypes,
     /** Whether iterating an array reads one index after the other and runs no other code. */
     private readonly iteratesByIndex: boolean,
+    private readonly methodAt: (call: ts.CallExpression) => ArrayMethod | undefined,
   ) {
     const prototypes = objectsOf(known.flow.builtIns.prototype("Function"));
     this.#aboveFunctions = new Set(prototypes.flatMap((each) => [...each.chain()]));
@@ -110,13 +140,19 @@ export class ArrayUses {
     if (isReceiver) {
       if (this.#isAnswered(parent)) this.#answered(parent, value);
       else this.#add(value);
-    } else if (!this.#isHandedOn(outer, parent)) this.#add(value);
+    } else if (this.#isIterated(outer, parent)) this.receivers.push(value);
+    else if (!this.#isHandedOn(outer, parent)) this.#add(value);
+  }
+
+  /** (#9848) Whether a loop reads its elements one after the other. */
+  #isIterated(node: ts.Expression, parent: ts.Node): boolean {
+    return this.iteratesByIndex && api.isForOfStatement(parent) && parent.expression === node && !parent.awaitModifier;
   }
 
   /** Whether it is an access of an element or of the length, or the call of a method. */
   #isAnswered(access: Access): boolean {
     const { parent } = outermostParenthesized(access);
-    if (api.isCallExpression(parent) && parent.expression === access) return methodOf(parent, this.known) !== undefined;
+    if (api.isCallExpression(parent) && parent.expression === access) return this.methodAt(parent) !== undefined;
     const isCalled =
       (api.isCallExpression(parent) || api.isNewExpression(parent)) && skipsTo(parent.expression, access);
     if (access.questionDotToken || isDeleteOperand(access) || isCalled) return false;
@@ -133,6 +169,11 @@ export class ArrayUses {
   #answered(access: Access, receiver: Known): void {
     this.receivers.push(receiver);
     if (!isChange(access)) return;
+    const { parent } = outermostParenthesized(access);
+    if (!isStoreTarget(access) && this.methodAt(parent as ts.CallExpression) === "map") {
+      this.mapped.push(parent as ts.CallExpression);
+      return;
+    }
     for (const object of objectsOf(receiver)) {
       this.changed.add(object);
       if (this.#mayShorten(access)) this.shortened.add(object);
@@ -143,7 +184,7 @@ export class ArrayUses {
   #mayShorten(access: Access): boolean {
     if (!api.isPropertyAccessExpression(access)) return false;
     const { parent } = outermostParenthesized(access);
-    return isStoreTarget(access) || methodOf(parent as ts.CallExpression, this.known) !== "push";
+    return isStoreTarget(access) || this.methodAt(parent as ts.CallExpression) !== "push";
   }
 
   #storesNumber(store: ts.Node): boolean {
@@ -198,7 +239,7 @@ export class ArrayUses {
 
   /** Whether the call adds its arguments to an array, whose own uses then show what becomes of them. */
   #isStoredIn(call: ts.CallExpression | ts.NewExpression): boolean {
-    return api.isCallExpression(call) && methodOf(call, this.known) !== undefined;
+    return api.isCallExpression(call) && this.methodAt(call) !== undefined;
   }
 
   /** Whether the call runs functions of the program and no others. */
