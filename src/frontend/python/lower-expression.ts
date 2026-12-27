@@ -6,7 +6,7 @@ import { askAny, hasAny, withMethod } from "./any.js";
 import { SUMS } from "./any-code.js";
 import { boundArguments, refuseKeywords } from "./arguments.js";
 import type { Lowering, PythonBody, PythonValue } from "./body.js";
-import { builtin, LIBRARY, print } from "./builtins.js";
+import { builtin, LIBRARY, type LibraryModule, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { comparison } from "./comparisons.js";
 import { comprehension, isGenerator } from "./comprehensions.js";
@@ -156,6 +156,15 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   attribute: (body, at) => {
     const typed = at.name === "__name__" ? callOf(body, at.object, "type") : undefined;
     if (typed?.args.length === 1) return nameOfType(body, lowerExpression(body, typed.args[0]!), at);
+    const library = libraryNamed(body, at.object);
+    if (library)
+      return {
+        type: "float",
+        id: floatConstant(
+          body,
+          memberOf(library, at, ({ constants }) => constants),
+        ),
+      };
     const own = body.unfinished(at.object);
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
     return readField(body, own?.self ?? lowerExpression(body, at.object), at.name, at);
@@ -399,20 +408,36 @@ function argumentsOf(
   });
 }
 
+/** The module of the library that `object` names. */
+function libraryNamed(body: PythonBody, object: Expression): string | undefined {
+  if (object.kind !== "name" || !body.module.imports.has(object.name) || body.isOwnName(object.name)) return undefined;
+  body.useOfModule(object.name, object);
+  return object.name;
+}
+
+/** What `name` stands for in `membersOf` the module `library`. */
+function memberOf<Member>(
+  library: string,
+  { name, position }: ExpressionOf<"attribute">,
+  membersOf: (library: LibraryModule) => Readonly<Record<string, Member>>,
+): Member {
+  const members = Object.hasOwn(LIBRARY, library) ? membersOf(LIBRARY[library]!) : {};
+  return Object.hasOwn(members, name) ? members[name]! : refuse(`${library}.${name} is not supported`, { position });
+}
+
 function lowerAttributeCall(
   body: PythonBody,
   at: ExpressionOf<"call">,
-  { object, name }: ExpressionOf<"attribute">,
+  callee: ExpressionOf<"attribute">,
 ): PythonValue | undefined {
-  const args = (): PythonValue[] => at.args.map((arg) => lowerExpression(body, arg));
-  if (object.kind === "name" && body.module.imports.has(object.name) && !body.isOwnName(object.name)) {
-    body.useOfModule(object.name, object);
-    const generic = body.module.library(object.name)?.offered(name);
+  const { object, name } = callee;
+  const library = libraryNamed(body, object);
+  if (library) {
+    const generic = body.module.library(library)?.offered(name);
     if (generic) return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
     refuseKeywords(at);
-    const library = LIBRARY[object.name] ?? {};
-    if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);
-    return library[name]!(body, args(), at);
+    const args = at.args.map((arg) => lowerExpression(body, arg));
+    return memberOf(library, callee, ({ functions }) => functions)(body, args, at);
   }
   if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);

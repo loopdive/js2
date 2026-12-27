@@ -14,6 +14,7 @@ import { forEachInstrDeep } from "../src/ir/core/nodes.js";
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
 const FIXTURES = [
   "algorithms",
+  "angles",
   "classes",
   "dictionaries",
   "exceptions",
@@ -67,6 +68,7 @@ describe.each(["wasmgc", "linear"] as const)("Python on %s", (backend) => {
       "print('ab'[2])": "IndexError: string index out of range",
       "x = [1]\nx.pop()\nx.pop()": "IndexError: pop from empty list",
       "import math\nprint(math.sqrt(-1))": "ValueError: math domain error",
+      "import math\nprint(math.sin(-math.inf))": "ValueError: math domain error",
       "print(int(1e308 * 10.0))": "OverflowError: cannot convert float infinity to integer",
       "def check(n: int) -> int:\n    if n < 0:\n        raise ValueError(f'negative: {n}')\n    return n\ncheck(-1)":
         "ValueError: negative: -1",
