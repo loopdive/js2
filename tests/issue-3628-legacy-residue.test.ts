@@ -5,7 +5,7 @@ import { runTest262File } from "./test262-runner.js";
 
 const residue = [
   "language/expressions/assignment/S11.13.1_A7_T4.js",
-  "language/expressions/compound-assignment/S11.13.2_A7.8_T4.js",
+  "language/expressions/compound-assignment/S11.13.2_A7.8_T3.js",
   "language/expressions/compound-assignment/S11.13.2_A7.9_T3.js",
 ] as const;
 

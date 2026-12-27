@@ -380,14 +380,12 @@ function bindingContainer(declaration: ts.VariableDeclaration): ts.Node | undefi
 }
 
 /**
- * B.3.3.1: whether a block function of function code also assigns a var binding of its name when it is evaluated. Not
- * for `arguments`, whose binding is the entry's own.
+ * B.3.3.1: whether a block function of function code also assigns a var binding of its name when it is evaluated.
  */
 export function annexBApplies(declaration: ts.FunctionDeclaration): boolean {
   const body = enclosingFunctionBody(declaration);
   return (
     body !== undefined &&
-    declaration.name?.text !== "arguments" &&
     annexBBlockFunctions(body.parent).some((entry) => entry.declaration === declaration && entry.writesVar)
   );
 }

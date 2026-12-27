@@ -67,7 +67,8 @@ import {
   type SourceDynamicLocals,
   sourceDynamicLocals,
 } from "./source-dynamic-locals.js";
-import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
+import { loweringTrace } from "../lowering/lowering-trace.js";
+import { memberIsRealms, prototypeRoutes } from "../realm/pristine-prototypes.js";
 import { sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
@@ -106,9 +107,12 @@ const stringMethodFacts = (
   dynamicCarrier: boolean,
   freezesBuiltIns: boolean,
 ): StringMethodFacts => ({
-  stringMethodsArePristine: () =>
-    dynamicCarrier &&
-    prototypesArePristine("String", freezesBuiltIns ? sourcesOfLibraries(sourceFiles) : sourceFiles, isNumber),
+  stringMethodsArePristine: () => {
+    if (!dynamicCarrier) return false;
+    const routes = prototypeRoutes("String", freezesBuiltIns ? sourcesOfLibraries(sourceFiles) : sourceFiles, isNumber);
+    loweringTrace.changesStringMethods(routes);
+    return routes.length === 0;
+  },
   memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isNumber)),
 });
 

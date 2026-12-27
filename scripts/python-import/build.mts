@@ -16,21 +16,24 @@ import { makeSolutions, SOLUTIONS } from "./solutions.mts";
 
 const CPYTHON = "python3.14";
 
+/** The page and the playground show and run the same file. */
+const READINGS = resolve(import.meta.dirname, "../../website/playground/programs/python/readings/readings.py");
 const DEMO = resolve(import.meta.dirname, "../../website/public/demos/python-import");
 const BUILDS = join(DEMO, "builds");
 const INDEX = join(DEMO, "index.json");
 
-const main = readFileSync(join(DEMO, "program/main.ts"), "utf8");
-const python = { "main.ts": main, "readings.py": readFileSync(join(DEMO, "program/readings.py"), "utf8") };
+const sourceOf = (file: string): string => readFileSync(join(import.meta.dirname, file), "utf8");
+const main = sourceOf("main.ts");
+const python = { "main.ts": main, "readings.py": readFileSync(READINGS, "utf8") };
 /** The loop over the rounds is in Python too, so the list stays there. */
 const inside = {
   "main.ts": `import { measure as inPython } from "./readings.py";
 export function measure(rounds: number): number { return inPython(rounds); }`,
-  "readings.py": `${python["readings.py"]}\n${readFileSync(join(import.meta.dirname, "measure.py"), "utf8")}`,
+  "readings.py": `${python["readings.py"]}\n${sourceOf("measure.py")}`,
 };
 const typescript = {
   "main.ts": main.replace("./readings.py", "./readings.js"),
-  "readings.ts": readFileSync(join(import.meta.dirname, "readings.ts"), "utf8"),
+  "readings.ts": sourceOf("readings.ts"),
 };
 
 async function compile(files: Record<string, string>, options: CompileOptions): Promise<Uint8Array> {
@@ -66,7 +69,7 @@ const index = {
     python: await build("python.wasm", python, "standalone"),
     linear: await build("python-linear.wasm", python, "linear"),
     inside: await build("python-inside.wasm", inside, "standalone"),
-    ...makeSolutions(inside["readings.py"]),
+    ...makeSolutions(inside["readings.py"], sourceOf("annotated.py")),
   },
 };
 const save = (content: object) => writeFileSync(INDEX, `${JSON.stringify(content, null, 2)}\n`);
