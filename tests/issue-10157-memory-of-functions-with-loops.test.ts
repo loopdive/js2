@@ -48,6 +48,15 @@ describe("#10157 a function whose loop builds something", () => {
     expect(await bytesOf(source)).toBeLessThan(200 * MEGABYTE);
   });
 
+  it("leaves nothing behind when a helper's helper filled its array", { timeout: 60_000 }, async () => {
+    const source = `
+      function fill(all, n, k) { for (let i = 0; i < n; i++) all.push({ a: i + k, b: "x" + i }); return n; }
+      function fillAll(all, n, k) { return fill(all, n, k) + 1; }
+      function phase(n, k) { const all = []; return fillAll(all, n, k) + all[n - 1].a; }
+      function run(n) { let total = 0; ${inARow(12, (index) => `phase(n, ${index})`)} return total; }`;
+    expect(await bytesOf(source)).toBeLessThan(200 * MEGABYTE);
+  });
+
   /** Where a function leaves the last tenth of what it has built, and how the program reads that after other calls. */
   const PLACES: readonly (readonly [place: string, leave: string, read: string])[] = [
     ["its result", "return part;", "sum(kept)"],

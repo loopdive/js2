@@ -45,7 +45,7 @@ functions. The functions that may have built much are found in the same place, a
 
 | Module in `src/backend/linear/` | Change |
 |---|---|
-| `memory-at-end.ts` (new) | what each function does with its memory at its end: give back, collect, collect rarely, or nothing. Takes in `recursive-functions.ts` and `AllocatingCode.atEnd` |
+| `memory-at-end.ts` (new) | what each function does with its memory at its end: give back, collect, collect in recursion, or nothing. Takes in `recursive-functions.ts` and `AllocatingCode.atEnd` |
 | `call-graph.ts` | `callers`, which the graph already had inside |
 | `collector.ts` | the rule for functions that are not recursive, beside the one for those that are |
 | `memory-regions.ts` | `collectingAtEnd` passes on which of the two rules counts |
@@ -55,9 +55,9 @@ and get an object from it. The last group matters: the garbage of a function is 
 
 **When it collects:** the function has allocated 32 MB, and what is new is at least half of the work, which is to read what
 lies in front and to copy what the function has. New is what no collection at the end of a function has kept yet. What the
-last one kept was often the result of a callee, and garbage by now, so it counts as new **once** more, unless it may be in
-the results of this function, too. Only once, because an older object may keep it: then each function around this one would
-copy it again.
+last one kept was often the result of a callee, and garbage by now, so it counts as new, too, unless it may be in the
+results of this function. An older object may keep it, and then each function around this one would copy it again. So only
+the first, second, fourth, eighth and so on of them do.
 
 **Reused:** the collector, the end of regions, the exit code of #9205 and #10017.
 
@@ -106,6 +106,13 @@ it 2 to 8 % slower. The other seven programs of the speed guard have the same co
 ## Review
 
 A review with fresh context found that the first rule copied data that an older object keeps at the end of each enclosing
-function: 28 s instead of 0.5 s for a recursion through function values, 100 deep. The rule above counts it once; the program
-now takes 0.6 s, and a test covers it. It also found a duplicate of `returnsReference`, now in `DeclaredTypes`, a misleading
+function: 28 s instead of 0.5 s for a recursion through function values, 100 deep. With the rule above the program takes 1.5 s,
+and a test covers it. A first form of that rule counted data once more only, and never freed an array that the helper of a
+helper had filled; that has a test, too. It also found a duplicate of `returnsReference`, now in `DeclaredTypes`, a misleading
 name, and tests whose data did not move; all fixed. It found no way to lose an object that is in use.
+
+## Not part of it
+
+With much data in use in front of a function, reading all of it costs more than the function's garbage brings. Such garbage
+stays until a function around it ends, as before this change. It needs a list of the older objects that were written since,
+so that a collection reads only those. That is the next step for short pauses.

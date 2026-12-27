@@ -103,8 +103,8 @@ const START = {
   settled: (): number => 0,
   /** So many bytes before that it kept. */
   survived: (): number => 0,
-  /** 1 if it looked mostly at what an earlier one had kept. */
-  isRepeated: (): number => 0,
+  /** So many such functions have ended since then that had allocated little else. */
+  repeats: (): number => 0,
   /** Objects from this address on move. */
   from: (): number => 0,
   /** While objects move, a copy lies so many bytes behind its place. */
@@ -254,14 +254,14 @@ export class Collector {
    * front of `start`, unless there would soon be no room for the copies, and to copy what the function has allocated.
    *
    * New is what no collection at the end of a function has kept yet. What the last one kept was often the result of a
-   * function that this one called, and nobody needs it any more. So it counts as new once more, unless it may be in the
-   * results of this function, too. Only once: something else may keep it, and then each function around this one would
-   * copy it again.
+   * function that this one called, and nobody needs it any more. So it counts as new, unless it may be in the results of
+   * this function, too. But something else may keep it, and each function around this one would copy it again. So only the
+   * first, second, fourth, eighth and so on of them do.
    */
   #isDueAfterResult(): Instr {
     const { top } = this.#allocator;
     const [start, newest, allocated, survived, work] = [0, 1, 2, 3, 4];
-    const [settled, isRepeated] = [this.#read("settled"), this.#read("isRepeated")];
+    const [settled, repeats] = [this.#read("settled"), this.#read("repeats")];
     const isHalf = [get(work), i32(1), op("i32.shr_u"), op("i32.ge_u")];
     const body = (): Instr[] => [
       ...[top, get(start), op("i32.sub"), set(allocated)],
@@ -276,11 +276,16 @@ export class Collector {
         set(survived),
       ]),
       ...[get(allocated), get(survived), op("i32.sub"), ...isHalf],
-      when([i32(0), this.#write("isRepeated"), i32(1), op("return")]),
-      ...[get(newest), get(start), op("i32.lt_u"), isRepeated, op("i32.eqz"), op("i32.and")],
-      ...[get(allocated), ...isHalf, op("i32.and")],
-      when([i32(1), this.#write("isRepeated"), i32(1), op("return")]),
-      i32(0),
+      when([i32(0), this.#write("repeats"), i32(1), op("return")]),
+      ...[get(newest), get(start), op("i32.lt_u"), get(allocated), ...isHalf, op("i32.and")],
+      when(
+        [
+          ...[repeats, i32(1), op("i32.add"), this.#write("repeats")],
+          ...[repeats, repeats, i32(1), op("i32.sub"), op("i32.and"), op("i32.eqz")],
+        ],
+        [i32(0)],
+        I32,
+      ),
     ];
     return call(this.#sink.helper("__collect_is_due_at_end", [I32, I32], [I32], [I32, I32, I32], body));
   }
