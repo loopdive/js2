@@ -34,13 +34,19 @@ const KEEPS =
 /** (#9765) These store what they get in a typed array, which converts it. */
 const CONVERTS = /^%TypedArray%\.(of|prototype\.fill)$/;
 
+/** These read `then` and the constructor of their object, and only hand on or call what they get. */
+const ON_PROMISES = /^Promise\.prototype\.(then|catch|finally)$/;
+
+/** These call what they get after the pattern, where it is a function. */
+const REPLACES = /^String\.prototype\.replace(All)?$/;
+
 /**
  * (#9902) These turn what they get into text at most itself, as a key or as `this`, but nothing that it holds. For any
  * other, all it holds counts.
  */
 const LEAVES_HELD: readonly RegExp[] = [
   /^(Reflect|Math|WeakMap|WeakSet|Map|Set|Number)(\.|$)/,
-  /^Promise\.prototype\.(then|catch|finally)$/,
+  ON_PROMISES,
   // These two make a key of what a list holds.
   /^Object(\.(?!fromEntries$|groupBy$).*)?$/,
   /^(Function\.prototype\.toString|JSON\.stringify|Array\.isArray|parseFloat|parseInt)$/,
@@ -49,15 +55,6 @@ const LEAVES_HELD: readonly RegExp[] = [
   /^String\.prototype\.(pad\w+|repeat|slice|substr|substring|to\w+|trim\w*)$/,
   /^RegExp\.prototype\.(exec|test)$/,
 ];
-
-/** The position from which on these built-ins only call a function that they get. */
-const FIRST_CALLED: Readonly<Record<string, number>> = {
-  "Promise.prototype.catch": 0,
-  "Promise.prototype.finally": 0,
-  "Promise.prototype.then": 0,
-  "String.prototype.replace": 1,
-  "String.prototype.replaceAll": 1,
-};
 
 /** The position of the first argument that is an index, for those of them that take one. */
 const FIRST_INDEX: Readonly<Record<string, number>> = {
@@ -77,6 +74,8 @@ const likeArrays = (value: Known): Known => ({
 const isOnlyArray = ({ types, open }: Known): boolean =>
   !open && [...types].every((type) => typeof type !== "string" && type.isBuiltIn && type.origin.at === "Array");
 
+const isNoFunction = (type: Type): boolean => typeof type === "string" || type.code === undefined;
+
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype, or the object that gets the properties, stays as it is.
@@ -85,12 +84,8 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   if (path === `Error.${ERROR_CAPTURE_STACK_TRACE}`) return argument(args, 0);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
-  const firstCalled = FIRST_CALLED[path];
-  if (firstCalled !== undefined) {
-    const isTaken = (type: Type): boolean => typeof type === "string" || type.code === undefined;
-    const taken = args.listed.map((each, index) => (index < firstCalled ? each : keep(each, isTaken)));
-    return join(self, ...taken, args.more ?? NONE);
-  }
+  if (ON_PROMISES.test(path)) return self;
+  if (REPLACES.test(path)) return join(self, argument(args, 0), keep(argumentsFrom(args, 1), isNoFunction));
   const like = asOfArray(path);
   if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];

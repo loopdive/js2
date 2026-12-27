@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of promises give, store and call.
-import { join, type Known, NONE, objectsOf, only, open, STRING, UNDEFINED } from "../known.js";
+import { From, join, type Known, NONE, objectsOf, only, open, STRING, UNDEFINED } from "../known.js";
 import { argument } from "../objects.js";
-import { type Call, first, PROMISE, type Row } from "./calls.js";
+import { type Call, callAdded, first, PROMISE, type Row } from "./calls.js";
 
 const settledElements = (call: Call): Known =>
   call.in.machine.settled(call.in.machine.iterate(first(call), call.at), call.at);
@@ -23,11 +23,15 @@ function afterwards(call: Call, fulfilled: Known, rejected: Known): Known {
   return builtIns.promise(at, join(value, ...results));
 }
 
-/** `catch` and `finally` give what the `then` of another object gives. */
-const ownThen = ({ self, at }: Call): Known =>
-  [...self.types].every((type) => typeof type !== "string" && type.name === PROMISE)
-    ? NONE
-    : open("result of a then that is not that of a promise", at);
+/** `catch` and `finally` call the `then` of the file with these, and give what it gives. */
+function ownThen(call: Call, ...listed: readonly Known[]): Known {
+  const { self, at } = call;
+  const isPromise = [...self.types].every((type) => typeof type !== "string" && type.name === PROMISE);
+  return join(
+    callAdded(call, self, "then", { listed }),
+    isPromise ? NONE : open("result of a then that is not that of a promise", at),
+  );
+}
 
 export const PROMISES: Record<string, Row> = {
   "Promise.resolve": (call) => {
@@ -60,9 +64,12 @@ export const PROMISES: Record<string, Row> = {
   "Promise.race": (call) => call.in.promise(call.at, settledElements(call)),
   "Promise.any": (call) => call.in.promise(call.at, settledElements(call)),
   "Promise.prototype.then": (call) => afterwards(call, argument(call.args, 0), argument(call.args, 1)),
-  "Promise.prototype.catch": (call) => join(afterwards(call, UNDEFINED, first(call)), ownThen(call)),
+  "Promise.prototype.catch": (call) =>
+    join(afterwards(call, UNDEFINED, first(call)), ownThen(call, UNDEFINED, first(call))),
   "Promise.prototype.finally": (call) => {
     call.in.machine.call(first(call), UNDEFINED, { listed: [] }, call.at);
-    return join(call.in.promise(call.at, call.self), ownThen(call));
+    // It hands on what is no function, and otherwise a function of its own that calls it.
+    const passed = join(first(call), open("function that finally makes", call.at, From.given));
+    return join(call.in.promise(call.at, call.self), ownThen(call, passed, passed));
   },
 };
