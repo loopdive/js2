@@ -8,6 +8,7 @@ import { declaredFlow, foundTypes } from "../ir/functions/found-types.js";
 import { createModuleExports } from "../ir/modules/module-export-resolution.js";
 import { type ProgramGoal, provenTypes } from "../ir/functions/proven-types.js";
 import { isLibrarySource, ownSources } from "../ir/realm-library/program-parts.js";
+import { declareOnly } from "../shared/script-global-names.js";
 
 /**
  * How the standalone lane of the Prepared path analyzes the sources of a program. (#8948) With `isScript`, the entry is a
@@ -40,6 +41,7 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}): AnalyzeOpti
     // (#8886) An unannotated parameter is the dynamic value there, unless every call passes one primitive type.
     provenTypes: (program, sources, entry) => {
       sourceFiles = sources;
+      if (goal.globalNames) declareOnly(entry, goal.globalNames);
       return provenTypes(boundNames(program), sources, entry, goal, flows);
     },
     // (#9554) What a value of a JavaScript file is does not come from TypeScript's inference. Like that, the flow takes

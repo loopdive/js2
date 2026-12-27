@@ -97,6 +97,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly importableModules?: Record<string, string>;
   /** (#8635) The sources are a library, or a program on one. */
   readonly sharesRealm?: true;
+  /** (#9912) `ProgramGoal.globalNames`. */
+  readonly globalNames?: readonly string[];
   /** (#9504) `IrWholeProgramPreparationInput.joinSources`. */
   readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
   /** The run-time checks that miss, so that their slow paths run. */
@@ -664,6 +666,7 @@ function present(
             isScript: scriptGoal,
             sharesRealm: options.sharesRealm,
             guardsKeys: options.guardKeys,
+            globalNames: options.globalNames,
           })),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
