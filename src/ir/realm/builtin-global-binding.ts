@@ -375,25 +375,23 @@ function builtinGlobalFacts(
     writtenKeys?.has(member.name.text) === false &&
     !escaped.has(name) &&
     (!(written.has(name) || writesArraysByKey) || isDirectMathCallee(member));
-  // The TS binder can expose a cancelled block function as a global in another Script.
-  // Its declaration still belongs to that other Script's block, never this read's scope.
   const hasBinding = (id: ts.Identifier): boolean => {
     const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
-    return (
-      !symbol.declarations?.length ||
-      !symbol.declarations.every(
-        (d) =>
-          // A lib's `process` beside the program's `globalThis.process = …`: neither binds the name.
-          d.getSourceFile().isDeclarationFile ||
-          isGlobalPropertyWrite(d, id.text) ||
-          (ts.isFunctionDeclaration(d) &&
-            !!d.name &&
-            d.getSourceFile() !== id.getSourceFile() &&
-            sourceFiles.includes(d.getSourceFile()) &&
-            !mayIntroduceGlobal(d.name)),
-      )
-    );
+    // (#10105) TypeScript invents a declarationless symbol for an unbound JS require call.
+    // In an ES module function the name is looked up at execution. Top-level imports still need linking.
+    if (!symbol.declarations?.length)
+      return (
+        symbol.name !== "require" || !isModuleSourceFile(id.getSourceFile()) || !ts.findAncestor(id, ts.isFunctionLike)
+      );
+    return symbol.declarations.some((d) => {
+      const file = d.getSourceFile();
+      if (file.isDeclarationFile || isGlobalPropertyWrite(d, id.text)) return false;
+      // The checker can expose a cancelled block function in another Script as a global.
+      if (ts.isFunctionDeclaration(d) && d.name && file !== id.getSourceFile() && sourceFiles.includes(file))
+        return mayIntroduceGlobal(d.name);
+      return true;
+    });
   };
   const isLive = (name: string): boolean => live.has(name) || liveFunctions.has(name);
   const facts: BuiltinGlobalFacts = {

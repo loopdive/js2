@@ -48,7 +48,7 @@ print(counts, twice("x"), name, __name__)
   it.each([
     [
       "another file",
-      { "main.py": "from tools import f\nf([2])", "tools.py": "def f(x):\n    x.sort()" },
+      { "main.py": "from tools import f\nf([2])", "tools.py": "def f(x):\n    x.index()" },
       "tools.py",
       2,
       5,

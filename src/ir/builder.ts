@@ -102,6 +102,10 @@ const NAN_BLIND_OPERATORS: ReadonlySet<string> = new Set([
   "i32.trunc_sat_f64_s",
 ]);
 
+/** What an instruction of the kind is made of. */
+type InstrInput<K extends IrInstr["kind"]> = Omit<Extract<IrInstr, { kind: K }>, "kind" | "result" | "resultType">;
+type ProducingInstr = { [K in IrInstr["kind"]]: { readonly kind: K } & InstrInput<K> }[IrInstr["kind"]];
+
 export class IrFunctionBuilder {
   private readonly allocator = new IrValueIdAllocator();
   private readonly params: IrParam[] = [];
@@ -558,16 +562,11 @@ export class IrFunctionBuilder {
   }
 
   emitStringEq(lhs: IrValueId, rhs: IrValueId, negate: boolean): IrValueId {
-    const result = this.freshValue(irBool());
-    this.pushInstr({ kind: "string.eq", lhs, rhs, negate, result, resultType: irBool() });
-    return result;
+    return this.produce({ kind: "string.eq", lhs, rhs, negate }, irBool());
   }
 
   emitStringLen(value: IrValueId, inputEncoding?: IrStringEncoding): IrValueId {
-    const resultType: IrType = { kind: "val", val: { kind: "f64" } };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "string.len", value, result, resultType, inputEncoding });
-    return result;
+    return this.produce({ kind: "string.len", value, inputEncoding }, irVal({ kind: "f64" }));
   }
 
   emitStringCharAt(
@@ -592,10 +591,7 @@ export class IrFunctionBuilder {
   }
 
   emitStringCharCodeAt(value: IrValueId, index: IrValueId, inputEncoding: IrStringEncoding): IrValueId {
-    const resultType: IrType = { kind: "val", val: { kind: "f64" } };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "string.char_code_at", value, index, inputEncoding, result, resultType });
-    return result;
+    return this.produce({ kind: "string.char_code_at", value, index, inputEncoding }, irVal({ kind: "f64" }));
   }
 
   // --- dynamic value ops (#2949 S5.0) -------------------------------------
@@ -1818,6 +1814,13 @@ export class IrFunctionBuilder {
     return value;
   }
 
+  /** Emits an instruction whose result is a value of `resultType`. */
+  private produce(instr: ProducingInstr, resultType: IrType): IrValueId {
+    const result = this.freshValue(resultType);
+    this.pushInstr({ ...instr, result, resultType });
+    return result;
+  }
+
   /** The result of a call-like instruction: a fresh value, or none where the callee returns nothing. */
   private freshResult(resultType: IrType | null): IrValueId | null {
     return resultType === null ? null : this.freshValue(resultType);
@@ -1890,18 +1893,12 @@ export class IrFunctionBuilder {
 
   /** Read `vec.length` (returned as f64 to match JS Number semantics). */
   emitVecLen(vec: IrValueId): IrValueId {
-    const resultType = irVal({ kind: "f64" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "vec.len", vec, result, resultType });
-    return result;
+    return this.produce({ kind: "vec.len", vec }, irVal({ kind: "f64" }));
   }
 
   /** Read a proven vector length without the JavaScript-number promotion. */
   emitVecLenI32(vec: IrValueId): IrValueId {
-    const resultType = irVal({ kind: "i32" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "vec.len", vec, integer: true, result, resultType });
-    return result;
+    return this.produce({ kind: "vec.len", vec, integer: true }, irVal({ kind: "i32" }));
   }
 
   /**
@@ -1909,9 +1906,7 @@ export class IrFunctionBuilder {
    * (not f64). `elemType` is the element's IrType, and the result carries it.
    */
   emitVecGet(vec: IrValueId, indexI32: IrValueId, elemType: IrType, access: IrVecAccess = {}): IrValueId {
-    const result = this.freshValue(elemType);
-    this.pushInstr({ kind: "vec.get", vec, index: indexI32, ...access, result, resultType: elemType });
-    return result;
+    return this.produce({ kind: "vec.get", vec, index: indexI32, ...access }, elemType);
   }
 
   /** Store one value into a planned dense-vector element. */
@@ -1921,18 +1916,12 @@ export class IrFunctionBuilder {
 
   /** Read an element the number buffer has. */
   emitBufferGet(buffer: IrNumberBuffer, index: IrValueId): IrValueId {
-    const resultType = irVal({ kind: BUFFER_LAYOUTS[buffer.element].value });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "buffer.get", buffer, index, result, resultType });
-    return result;
+    return this.produce({ kind: "buffer.get", buffer, index }, irVal({ kind: BUFFER_LAYOUTS[buffer.element].value }));
   }
 
   /** The number buffer as a value. */
   emitBufferValue(buffer: IrNumberBuffer): IrValueId {
-    const resultType = typedArrayType(buffer);
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "buffer.value", buffer, result, resultType });
-    return result;
+    return this.produce({ kind: "buffer.value", buffer }, typedArrayType(buffer));
   }
 
   /** Store into an element the number buffer has. */
@@ -1943,9 +1932,7 @@ export class IrFunctionBuilder {
   /** Read a number `offset` bytes behind `address` in the memory that the program addresses itself. */
   emitMemoryLoad(access: MemoryAccess, address: IrValueId, offset = 0, alias: MemoryAlias = "any"): IrValueId {
     const resultType = irVal({ kind: MEMORY_ACCESSES[access].value });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "memory.load", access, alias, address, offset, result, resultType });
-    return result;
+    return this.produce({ kind: "memory.load", access, alias, address, offset }, resultType);
   }
 
   emitMemoryStore(
@@ -1963,10 +1950,7 @@ export class IrFunctionBuilder {
   }
 
   emitMemoryGrow(pages: IrValueId): IrValueId {
-    const resultType = irVal({ kind: "i32" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "memory.grow", pages, result, resultType });
-    return result;
+    return this.produce({ kind: "memory.grow", pages }, irVal({ kind: "i32" }));
   }
 
   /** Update the logical i32 length of an already-allocated vector. */
@@ -2039,32 +2023,8 @@ export class IrFunctionBuilder {
     this.requireBlock().instrs.unshift(...this.collectBodyInstrs(emit));
   }
 
-  emitForOfVec(args: {
-    vec: IrValueId;
-    elementType: IrType;
-    counterSlot: number;
-    lengthSlot: number;
-    vecSlot: number;
-    dataSlot: number;
-    elementSlot: number;
-    body: readonly IrInstr[];
-    /** #2952 slice 2 — loop identity for `br.label` targeting. */
-    loopLabel?: IrLabelId;
-  }): void {
-    this.pushInstr({
-      kind: "forof.vec",
-      vec: args.vec,
-      elementType: args.elementType,
-      counterSlot: args.counterSlot,
-      lengthSlot: args.lengthSlot,
-      vecSlot: args.vecSlot,
-      dataSlot: args.dataSlot,
-      elementSlot: args.elementSlot,
-      body: args.body,
-      ...(args.loopLabel !== undefined ? { loopLabel: args.loopLabel } : {}),
-      result: null,
-      resultType: null,
-    });
+  emitForOfVec(args: InstrInput<"forof.vec">): void {
+    this.pushInstr({ kind: "forof.vec", ...args, result: null, resultType: null });
   }
 
   // --- coercion + iterator protocol (slice 6 part 3 — #1182) -----------
@@ -2205,28 +2165,8 @@ export class IrFunctionBuilder {
    * responsible for emitting the `__str_charAt` calls + counter
    * arithmetic; this builder method just records the structured node.
    */
-  emitForOfString(args: {
-    str: IrValueId;
-    counterSlot: number;
-    lengthSlot: number;
-    strSlot: number;
-    elementSlot: number;
-    body: readonly IrInstr[];
-    /** #2952 slice 2 — loop identity for `br.label` targeting. */
-    loopLabel?: IrLabelId;
-  }): void {
-    this.pushInstr({
-      kind: "forof.string",
-      str: args.str,
-      counterSlot: args.counterSlot,
-      lengthSlot: args.lengthSlot,
-      strSlot: args.strSlot,
-      elementSlot: args.elementSlot,
-      body: args.body,
-      ...(args.loopLabel !== undefined ? { loopLabel: args.loopLabel } : {}),
-      result: null,
-      resultType: null,
-    });
+  emitForOfString(args: InstrInput<"forof.string">): void {
+    this.pushInstr({ kind: "forof.string", ...args, result: null, resultType: null });
   }
 
   // --- exception handling (slice 9 — #1169h) ------------------------------
