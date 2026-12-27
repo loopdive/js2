@@ -67,7 +67,7 @@ import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-patter
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
 import { detectI32LoopVar, type CheckedBounds } from "./loop-counter.js";
-import { isRelationalOperator, numberCompoundBinaryOperator } from "./operand-admissibility.js";
+import { isRelationalOperator, jsBitwiseBinop, numberCompoundBinaryOperator } from "./operand-admissibility.js";
 
 const I32_MIN = -2147483648;
 const I32_MAX = 2147483647;
@@ -593,21 +593,6 @@ export function makePlannedI32Probe(slots: ReadonlySet<ts.VariableDeclaration>):
 // ---------------------------------------------------------------------------
 // Pure token/op tables shared with `from-ast.ts`'s emitter
 // ---------------------------------------------------------------------------
-
-/** The `js.bit*` IrBinop of each bitwise operator token. */
-export const JS_BITWISE_BINOPS = {
-  [ts.SyntaxKind.AmpersandToken]: "js.bitand",
-  [ts.SyntaxKind.BarToken]: "js.bitor",
-  [ts.SyntaxKind.CaretToken]: "js.bitxor",
-  [ts.SyntaxKind.LessThanLessThanToken]: "js.shl",
-  [ts.SyntaxKind.GreaterThanGreaterThanToken]: "js.shr_s",
-  [ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken]: "js.shr_u",
-} as const satisfies Partial<Record<ts.SyntaxKind, IrBinop>>;
-
-/** The `js.bit*` IrBinop for a bitwise operator token, or null. */
-export function jsBitwiseBinop(k: ts.SyntaxKind): IrBinop | null {
-  return JS_BITWISE_BINOPS[k as keyof typeof JS_BITWISE_BINOPS] ?? null;
-}
 
 /** Signed native i32 magnitude compare for a relational operator token. */
 export const I32_COMPARE_BINOPS = {
