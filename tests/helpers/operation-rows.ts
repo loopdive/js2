@@ -22,8 +22,10 @@ export const OF_KIND: Readonly<Record<string, IrType>> = {
 };
 const buffer = { id: 1, name: "b", element: "int32" } as unknown as IrNumberBuffer;
 
+const LISTS: ReadonlySet<string> = new Set(["elements", "args", "values", "captures", "captureArgs"]);
+
 /** An instruction of the kind whose operands are the values 0, 1, 2, … and whose result is value 9. */
-export function sample(kind: DescribedInstr["kind"], resultType: IrType | null): DescribedInstr {
+export function sample(kind: DescribedInstr["kind"], resultType: IrType | null, fields: object = {}): DescribedInstr {
   const { operands, slots } = rowOf(kind);
   return {
     kind,
@@ -41,11 +43,10 @@ export function sample(kind: DescribedInstr["kind"], resultType: IrType | null):
     target: { name: "F", binding: { kind: "unit" } },
     ...(/load|store/.test(kind) && { access: "int32", alias: "same", offset: 0 }),
     ...Object.fromEntries(slots.map((name) => [name, 0])),
-    ...Object.fromEntries(
-      operands.map(({ name }, value) => [name, name === "elements" || name === "args" ? [value] : value]),
-    ),
+    ...Object.fromEntries(operands.map(({ name }, value) => [name, LISTS.has(name) ? [value] : value])),
     result: resultType && 9,
     resultType,
+    ...fields,
   } as unknown as DescribedInstr;
 }
 
@@ -77,16 +78,16 @@ function isLegal(instr: DescribedInstr, backend: IrPartialBackend): boolean {
 type Facts = string;
 /** The types of its operands and of its result. A dash stands for one that depends on the instruction, or is not checked. */
 type Types = string;
+export type RowTable<Kind extends DescribedKind> = Readonly<
+  Record<Kind, readonly [Facts, Types, fields?: Readonly<Record<string, unknown>>]>
+>;
 
 /** Compares the rows with tables that do not come from them, and what the readers make of a row with the row. */
-export function describeRows<Kind extends DescribedKind>(
-  issue: string,
-  table: Readonly<Record<Kind, readonly [Facts, Types]>>,
-): void {
+export function describeRows<Kind extends DescribedKind>(issue: string, table: RowTable<Kind>): void {
   describe.each(Object.keys(table) as Kind[])(`${issue} the row of %s`, (kind) => checkRow(kind, ...table[kind]));
 }
 
-function checkRow(kind: DescribedKind, facts: Facts, types: Types): void {
+function checkRow(kind: DescribedKind, facts: Facts, types: Types, fields?: object): void {
   const { operands, result } = rowOf(kind);
   const right = operands.map(({ type }) => (type ? OF_KIND[type] : undefined));
   const made = kind === "buffer.value" ? typedArrayType(buffer) : null;
@@ -95,8 +96,8 @@ function checkRow(kind: DescribedKind, facts: Facts, types: Types): void {
   it("is plain data", () => expect(structuredClone(rowOf(kind))).toEqual(rowOf(kind)));
 
   it("touches, keeps and runs on what the table says", () => {
-    const instr = sample(kind, produced);
-    const { reads, writes, throws, creates } = ownEffectsOf(instr);
+    const instr = sample(kind, produced, fields);
+    const { reads, writes, throws, creates, readSlots, writeSlots } = ownEffectsOf(instr);
     const named = (memory: IrMemory): string => (memory === "any" ? memory : [...memory].join());
     const legal = (["linear", "bytecode", "porffor"] as const).filter((backend) => isLegal(instr, backend));
     const row = [
@@ -104,9 +105,10 @@ function checkRow(kind: DescribedKind, facts: Facts, types: Types): void {
         .map(({ fate }) => fate)
         .join(),
       ...[`reads ${named(reads)}`, `writes ${named(writes)}`, throws && "throws", creates && "creates"],
-      ...[`slots ${stateSlotsOf(instr).length}`, legal.join()],
+      ...[`slots ${stateSlotsOf(instr).length}`, `reads slot ${[...readSlots]}`, `writes slot ${[...writeSlots]}`],
+      legal.join(),
     ];
-    expect(row.filter((fact) => fact && !/^(reads|writes) $|^slots 0$/.test(fact)).join("; ")).toBe(facts);
+    expect(row.filter((fact) => fact && !/^(reads|writes) (slot )?$|^slots 0$/.test(fact)).join("; ")).toBe(facts);
   });
 
   it("names the types in the table", () => {
@@ -114,21 +116,21 @@ function checkRow(kind: DescribedKind, facts: Facts, types: Types): void {
   });
 
   it("accepts the types it names, and what it does not know", () => {
-    expect(problems(sample(kind, produced), [])).toEqual([]);
-    expect(problems(sample(kind, produced), right)).toEqual([]);
+    expect(problems(sample(kind, produced, fields), [])).toEqual([]);
+    expect(problems(sample(kind, produced, fields), right)).toEqual([]);
   });
 
   it("finds each operand and the result of another type", () => {
     for (const [place, { name, type }] of operands.entries()) {
       if (!type) continue;
       for (const other of Object.keys(OF_KIND).filter((candidate) => candidate !== type))
-        expect(problems(sample(kind, produced), right.with(place, OF_KIND[other]))).toContain(
+        expect(problems(sample(kind, produced, fields), right.with(place, OF_KIND[other]))).toContain(
           `${kind} ${name} must be ${type}, got ${other}`,
         );
     }
     if (!result) return;
     const other = result === "dynamic" ? "f64" : "dynamic";
-    expect(problems(sample(kind, OF_KIND[other]!), right)).toContain(
+    expect(problems(sample(kind, OF_KIND[other]!, fields), right)).toContain(
       result === "none" ? `${kind} must not produce a value` : `${kind} resultType must be ${result}, got ${other}`,
     );
   });

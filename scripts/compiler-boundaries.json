@@ -3755,6 +3755,16 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/operations/objects.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/operations/variables.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/operations/arrays.ts",
       "state": "clean",
       "layer": "ir-core"

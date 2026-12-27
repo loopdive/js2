@@ -388,13 +388,11 @@ export class IrFunctionBuilder {
   }
 
   emitGlobalGet(target: IrGlobalRef, resultType: IrType): IrValueId {
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "global.get", target, result, resultType });
-    return result;
+    return this.produce({ kind: "global.get", target }, resultType);
   }
 
   emitGlobalSet(target: IrGlobalRef, value: IrValueId): void {
-    this.pushInstr({ kind: "global.set", target, value, result: null, resultType: null });
+    this.emitVoid({ kind: "global.set", target, value });
   }
 
   emitBinary(op: IrBinop, lhs: IrValueId, rhs: IrValueId, resultType: IrType): IrValueId {
@@ -984,17 +982,8 @@ export class IrFunctionBuilder {
       );
     }
     const resultType: IrType = { kind: "object", shape };
-    const result = this.freshValue(resultType);
     const alloc = this.allocId("object", resultType);
-    this.pushInstr({
-      kind: "object.new",
-      shape,
-      values: [...values],
-      result,
-      resultType,
-      alloc,
-    });
-    return result;
+    return this.produce({ kind: "object.new", shape, values: [...values], alloc }, resultType);
   }
 
   /**
@@ -1003,34 +992,19 @@ export class IrFunctionBuilder {
    * field type without a second lookup at lowering time.
    */
   emitObjectGet(value: IrValueId, name: string, resultType: IrType): IrValueId {
-    const result = this.freshValue(resultType);
-    this.pushInstr({
-      kind: "object.get",
-      value,
-      name,
-      result,
-      resultType,
-    });
-    return result;
+    return this.produce({ kind: "object.get", value, name }, resultType);
   }
 
   /** (#9568) Nothing reaches the object `value` any more when the function ends. */
   emitObjectTemporary(value: IrValueId): void {
-    this.pushInstr({ kind: "object.temporary", value, result: null, resultType: null });
+    this.emitVoid({ kind: "object.temporary", value });
   }
 
   /**
    * Emit `object.set` to write a named field. Void result.
    */
   emitObjectSet(value: IrValueId, name: string, newValue: IrValueId): void {
-    this.pushInstr({
-      kind: "object.set",
-      value,
-      name,
-      newValue,
-      result: null,
-      resultType: null,
-    });
+    this.emitVoid({ kind: "object.set", value, name, newValue });
   }
 
   // --- function-style constructor ops (#3521) ---------------------------
@@ -1065,19 +1039,11 @@ export class IrFunctionBuilder {
       );
     }
     const resultType = irFnctor(shape);
-    const result = this.freshValue(resultType);
     const alloc = this.allocId("object", resultType);
-    this.pushInstr({
-      kind: "fnctor.new",
-      shape,
-      captureArgs: [...captureArgs],
-      args: [...args],
-      constructorIdentity,
-      result,
+    return this.produce(
+      { kind: "fnctor.new", shape, captureArgs: [...captureArgs], args: [...args], constructorIdentity, alloc },
       resultType,
-      alloc,
-    });
-    return result;
+    );
   }
 
   /** Emit a named field read from a nominal function-style constructor. */
@@ -1090,9 +1056,7 @@ export class IrFunctionBuilder {
     if (receiverType.kind !== "fnctor" || !irFnctorShapeEquals(receiverType.shape, shape)) {
       throw new Error(`IrFunctionBuilder: fnctor.get receiver shape mismatch (func ${this.id.name})`);
     }
-    const result = this.freshValue(field.type);
-    this.pushInstr({ kind: "fnctor.get", shape, value, fieldName, result, resultType: field.type });
-    return result;
+    return this.produce({ kind: "fnctor.get", shape, value, fieldName }, field.type);
   }
 
   // --- closure / ref-cell ops (#1169c) -----------------------------------
@@ -1117,22 +1081,21 @@ export class IrFunctionBuilder {
       );
     }
     const resultType: IrType = { kind: "closure", signature };
-    const result = this.freshValue(resultType);
     const alloc = this.allocId("closure", resultType);
-    this.pushInstr({
-      kind: "closure.new",
-      liftedFunc,
-      signature,
-      captureFieldTypes: [...captureFieldTypes],
-      captures: [...captures],
-      ...(options.prototypeMethod && { prototypeMethod: options.prototypeMethod }),
-      ...(options.hostOneShot ? { hostOneShot: true } : {}),
-      ...(options.domCallbackAuthority ? { domCallbackAuthority: options.domCallbackAuthority } : {}),
-      result,
+    return this.produce(
+      {
+        kind: "closure.new",
+        liftedFunc,
+        signature,
+        captureFieldTypes: [...captureFieldTypes],
+        captures: [...captures],
+        ...(options.prototypeMethod && { prototypeMethod: options.prototypeMethod }),
+        ...(options.hostOneShot ? { hostOneShot: true } : {}),
+        ...(options.domCallbackAuthority ? { domCallbackAuthority: options.domCallbackAuthority } : {}),
+        alloc,
+      },
       resultType,
-      alloc,
-    });
-    return result;
+    );
   }
 
   /**
@@ -1141,15 +1104,7 @@ export class IrFunctionBuilder {
    * stable without a second resolver lookup at lowering time.
    */
   emitClosureCap(self: IrValueId, index: number, resultType: IrType): IrValueId {
-    const result = this.freshValue(resultType);
-    this.pushInstr({
-      kind: "closure.cap",
-      self,
-      index,
-      result,
-      resultType,
-    });
-    return result;
+    return this.produce({ kind: "closure.cap", self, index }, resultType);
   }
 
   /**
@@ -1158,15 +1113,7 @@ export class IrFunctionBuilder {
    */
   emitClosureCall(callee: IrValueId, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null {
     this.calledSource = true;
-    const result = this.freshResult(resultType);
-    this.pushInstr({
-      kind: "closure.call",
-      callee,
-      args: [...args],
-      result,
-      resultType,
-    });
-    return result;
+    return this.produce({ kind: "closure.call", callee, args: [...args] }, resultType);
   }
 
   /**
@@ -1177,16 +1124,8 @@ export class IrFunctionBuilder {
    */
   emitRefCellNew(value: IrValueId, inner: IrType): IrValueId {
     const resultType: IrType = { kind: "boxed", inner };
-    const result = this.freshValue(resultType);
     const alloc = this.allocId("refcell", resultType);
-    this.pushInstr({
-      kind: "refcell.new",
-      value,
-      result,
-      resultType,
-      alloc,
-    });
-    return result;
+    return this.produce({ kind: "refcell.new", value, alloc }, resultType);
   }
 
   /**
@@ -1207,27 +1146,14 @@ export class IrFunctionBuilder {
    */
   emitRefCellGet(cell: IrValueId, inner: IrType): IrValueId {
     const resultType: IrType = inner;
-    const result = this.freshValue(resultType);
-    this.pushInstr({
-      kind: "refcell.get",
-      cell,
-      result,
-      resultType,
-    });
-    return result;
+    return this.produce({ kind: "refcell.get", cell }, resultType);
   }
 
   /**
    * Write a new value through the ref cell. Void result.
    */
   emitRefCellSet(cell: IrValueId, value: IrValueId): void {
-    this.pushInstr({
-      kind: "refcell.set",
-      cell,
-      value,
-      result: null,
-      resultType: null,
-    });
+    this.emitVoid({ kind: "refcell.set", cell, value });
   }
 
   /**
@@ -1253,21 +1179,20 @@ export class IrFunctionBuilder {
       );
     }
     const resultType: IrType = { kind: "class", shape };
-    const result = this.freshValue(resultType);
     // The ctor body allocates internally (black-box per #1586 non-goals); the
     // site is the constructing call, kind "object".
     const alloc = this.allocId("object", resultType);
-    this.pushInstr({
-      kind: "class.new",
-      shape,
-      ...(isTemporary && { isTemporary }),
-      ...(shape.constructorTarget ? { target: shape.constructorTarget } : {}),
-      args: [...args],
-      result,
+    return this.produce(
+      {
+        kind: "class.new",
+        shape,
+        ...(isTemporary && { isTemporary }),
+        ...(shape.constructorTarget ? { target: shape.constructorTarget } : {}),
+        args: [...args],
+        alloc,
+      },
       resultType,
-      alloc,
-    });
-    return result;
+    );
   }
 
   /**
@@ -1276,15 +1201,7 @@ export class IrFunctionBuilder {
    * the SSA def's static type matches without a second resolver lookup.
    */
   emitClassGet(value: IrValueId, fieldName: string, resultType: IrType): IrValueId {
-    const result = this.freshValue(resultType);
-    this.pushInstr({
-      kind: "class.get",
-      value,
-      fieldName,
-      result,
-      resultType,
-    });
-    return result;
+    return this.produce({ kind: "class.get", value, fieldName }, resultType);
   }
 
   /**
@@ -1293,14 +1210,7 @@ export class IrFunctionBuilder {
    * checks happen at the AST→IR layer.
    */
   emitClassSet(value: IrValueId, fieldName: string, newValue: IrValueId): void {
-    this.pushInstr({
-      kind: "class.set",
-      value,
-      fieldName,
-      newValue,
-      result: null,
-      resultType: null,
-    });
+    this.emitVoid({ kind: "class.set", value, fieldName, newValue });
   }
 
   /** Invoke an instance member while keeping semantic kind separate from its
@@ -1314,18 +1224,10 @@ export class IrFunctionBuilder {
     resultType: IrType | null,
     target?: IrFuncRef,
   ): IrValueId | null {
-    const result = this.freshResult(resultType);
-    this.pushInstr({
-      kind: "class.call",
-      receiver,
-      memberKind,
-      methodName,
-      ...(target ? { target } : {}),
-      args: [...args],
-      result,
+    return this.produce(
+      { kind: "class.call", receiver, memberKind, methodName, ...(target ? { target } : {}), args: [...args] },
       resultType,
-    });
-    return result;
+    );
   }
 
   /**
@@ -1335,14 +1237,12 @@ export class IrFunctionBuilder {
    * lowering. `self` is the subclass instance (a WasmGC subtype of the parent).
    */
   emitClassSuperInit(parentShape: IrClassShape, self: IrValueId, args: readonly IrValueId[]): void {
-    this.pushInstr({
+    this.emitVoid({
       kind: "class.super_init",
       parentShape,
       ...(parentShape.constructorInitTarget ? { target: parentShape.constructorInitTarget } : {}),
       self,
       args: [...args],
-      result: null,
-      resultType: null,
     });
   }
 
@@ -1365,19 +1265,18 @@ export class IrFunctionBuilder {
     target?: IrFuncRef,
     memberKind?: Exclude<IrClassMemberKind, "static">,
   ): IrValueId | null {
-    const result = this.freshResult(resultType);
-    this.pushInstr({
-      kind: "class.super_call",
-      parentShape,
-      receiver,
-      methodName,
-      ...(memberKind ? { memberKind } : {}),
-      ...(target ? { target } : {}),
-      args: [...args],
-      result,
+    return this.produce(
+      {
+        kind: "class.super_call",
+        parentShape,
+        receiver,
+        methodName,
+        ...(memberKind ? { memberKind } : {}),
+        ...(target ? { target } : {}),
+        args: [...args],
+      },
       resultType,
-    });
-    return result;
+    );
   }
 
   /**
@@ -1386,15 +1285,7 @@ export class IrFunctionBuilder {
    */
   emitClassInstanceOf(value: IrValueId, targetShape: IrClassShape): IrValueId {
     const resultType = irBool();
-    const result = this.freshValue(resultType);
-    this.pushInstr({
-      kind: "class.instanceof",
-      value,
-      targetShape,
-      result,
-      resultType,
-    });
-    return result;
+    return this.produce({ kind: "class.instanceof", value, targetShape }, resultType);
   }
 
   /**
@@ -1409,17 +1300,10 @@ export class IrFunctionBuilder {
     resultType: IrType | null,
     target?: IrFuncRef,
   ): IrValueId | null {
-    const result = this.freshResult(resultType);
-    this.pushInstr({
-      kind: "class.static_call",
-      shape,
-      methodName,
-      ...(target ? { target } : {}),
-      args: [...args],
-      result,
+    return this.produce(
+      { kind: "class.static_call", shape, methodName, ...(target ? { target } : {}), args: [...args] },
       resultType,
-    });
-    return result;
+    );
   }
 
   // --- extern class ops (#1169i — slice 10) -------------------------------
@@ -1431,18 +1315,8 @@ export class IrFunctionBuilder {
    */
   emitExternNew(className: string, args: readonly IrValueId[], importPrefix = className): IrValueId {
     const resultType: IrType = { kind: "extern", className };
-    const result = this.freshValue(resultType);
     const alloc = this.allocId("extern", resultType);
-    this.pushInstr({
-      kind: "extern.new",
-      className,
-      importPrefix,
-      args: [...args],
-      result,
-      resultType,
-      alloc,
-    });
-    return result;
+    return this.produce({ kind: "extern.new", className, importPrefix, args: [...args], alloc }, resultType);
   }
 
   /**
@@ -1457,21 +1331,10 @@ export class IrFunctionBuilder {
     args: readonly IrValueId[],
     resultType: IrType | null,
   ): IrValueId | null {
-    const result = this.freshResult(resultType);
     // #1588 Phase 2: string-returning extern call (e.g. TextDecoder.decode) is
     // a string allocation site — inert id for the encoding analysis.
     const alloc = resultType?.kind === "string" ? this.allocId("string", resultType) : undefined;
-    this.pushInstr({
-      kind: "extern.call",
-      className,
-      method,
-      receiver,
-      args: [...args],
-      result,
-      resultType,
-      alloc,
-    });
-    return result;
+    return this.produce({ kind: "extern.call", className, method, receiver, args: [...args], alloc }, resultType);
   }
 
   /**
@@ -1479,16 +1342,7 @@ export class IrFunctionBuilder {
    * extern-class receiver.
    */
   emitExternProp(className: string, property: string, receiver: IrValueId, resultType: IrType): IrValueId {
-    const result = this.freshValue(resultType);
-    this.pushInstr({
-      kind: "extern.prop",
-      className,
-      property,
-      receiver,
-      result,
-      resultType,
-    });
-    return result;
+    return this.produce({ kind: "extern.prop", className, property, receiver }, resultType);
   }
 
   /**
@@ -1496,15 +1350,7 @@ export class IrFunctionBuilder {
    * extern-class receiver. Void result.
    */
   emitExternPropSet(className: string, property: string, receiver: IrValueId, value: IrValueId): void {
-    this.pushInstr({
-      kind: "extern.propSet",
-      className,
-      property,
-      receiver,
-      value,
-      result: null,
-      resultType: null,
-    });
+    this.emitVoid({ kind: "extern.propSet", className, property, receiver, value });
   }
 
   /** The source plan supplies the realm carrier type for a native literal. */
@@ -1512,10 +1358,8 @@ export class IrFunctionBuilder {
     literal: Pick<IrInstrRegExpLiteral, "pattern" | "flags" | "shared">,
     resultType: IrType = { kind: "extern", className: "RegExp" },
   ): IrValueId {
-    const result = this.freshValue(resultType);
     const alloc = this.allocId("extern", resultType);
-    this.pushInstr({ kind: "extern.regex", ...literal, result, resultType, alloc });
-    return result;
+    return this.produce({ kind: "extern.regex", ...literal, alloc }, resultType);
   }
 
   // --- finalize -----------------------------------------------------------
@@ -1661,11 +1505,17 @@ export class IrFunctionBuilder {
     return value;
   }
 
-  /** Emits an instruction whose result is a value of `resultType`. */
-  private produce(instr: ProducingInstr, resultType: IrType): IrValueId {
-    const result = this.freshValue(resultType);
+  /** Emits an instruction whose result is a value of `resultType`, or that has none. */
+  private produce(instr: ProducingInstr, resultType: IrType): IrValueId;
+  private produce(instr: ProducingInstr, resultType: IrType | null): IrValueId | null;
+  private produce(instr: ProducingInstr, resultType: IrType | null): IrValueId | null {
+    const result = this.freshResult(resultType);
     this.pushInstr({ ...instr, result, resultType });
     return result;
+  }
+
+  private emitVoid(instr: ProducingInstr): void {
+    this.pushInstr({ ...instr, result: null, resultType: null });
   }
 
   /** The result of a call-like instruction: a fresh value, or none where the callee returns nothing. */
@@ -1719,15 +1569,13 @@ export class IrFunctionBuilder {
    */
   emitSlotReadAs(slotIndex: number, asType: IrType): IrValueId {
     this.slotDef(slotIndex, "read");
-    const result = this.freshValue(asType);
-    this.pushInstr({ kind: "slot.read", slotIndex, result, resultType: asType });
-    return result;
+    return this.produce({ kind: "slot.read", slotIndex }, asType);
   }
 
   /** Write a value to a slot by its index. */
   emitSlotWrite(slotIndex: number, value: IrValueId): void {
     this.slotDef(slotIndex, "write");
-    this.pushInstr({ kind: "slot.write", slotIndex, value, result: null, resultType: null });
+    this.emitVoid({ kind: "slot.write", slotIndex, value });
   }
 
   private slotDef(slotIndex: number, op: "read" | "write"): IrSlotDef {

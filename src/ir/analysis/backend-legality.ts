@@ -194,18 +194,6 @@ function linearInstrError(instr: IrInstr): string | null {
     case "select":
     case "if":
     case "call":
-    // #2956 L2: aggregates and primitive ref-cells use i32 arena pointers,
-    // with field access emitted as typed linear-memory loads/stores.
-    case "object.new":
-    case "object.get":
-    case "object.set":
-    case "refcell.new":
-    case "refcell.get":
-    case "refcell.set":
-    case "global.get":
-    case "global.set":
-    case "slot.read":
-    case "slot.write":
     case "loop.param":
     case "while.loop":
     case "for.loop":
@@ -249,13 +237,8 @@ function bytecodeInstrError(instr: IrInstr): string | null {
     case "intrinsic":
       return `bytecode backend does not support semantic intrinsic '${instr.id}'`;
     case "call":
-    case "global.get":
-    case "global.set":
     case "select":
     case "if":
-    case "object.new":
-    case "object.get":
-    case "object.set":
     case "throw":
       return null;
     default:
@@ -287,13 +270,6 @@ function porfforInstrError(instr: IrInstr): string | null {
     case "intrinsic":
       return `porffor backend does not support semantic intrinsic '${instr.id}'`;
     case "call":
-    case "global.get":
-    case "global.set":
-    case "object.new":
-    case "object.get":
-    case "object.set":
-    case "slot.read":
-    case "slot.write":
     case "select":
     case "if":
     case "early.return":

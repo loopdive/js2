@@ -104,7 +104,7 @@ describe("#4523 desync detection (AC 2 — removing a rule must fail loudly)", (
   it("a kind carrying a skip reason legitimately reaches default: (no error)", () => {
     // `if` was in this list until #4603 gave it a rule; `early.return` replaces
     // it as the sample of a kind whose rule lives outside `checkInstr`.
-    for (const kind of ["early.return", "try", "throw", "await", "extern.call"] as const) {
+    for (const kind of ["early.return", "try", "throw", "await", "iter.next"] as const) {
       expect(typeRuleCoverageProblem(kind, TYPE_RULE_STATUS[kind]), kind).toBeNull();
     }
   });

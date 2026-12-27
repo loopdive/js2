@@ -245,13 +245,13 @@ describe("#4603 object.new — values parallel to shape.fields", () => {
 
   it("rejects an arity mismatch", () => {
     expect(verify(voidFn("objBadArity", [constF64(1), objectNew(3, [{ name: "a", type: F64 }], [1, 1])]))).toContain(
-      "object.new value count 2 != shape field count 1",
+      "object.new values count must be 1, got 2",
     );
   });
 
   it("rejects a value whose carrier disagrees with the field type", () => {
     expect(verify(voidFn("objBadField", [constI32(1), objectNew(3, [{ name: "a", type: F64 }], [1])]))).toContain(
-      "object.new value for field 'a' must be f64, got i32",
+      "object.new values 0 must be f64, got i32",
     );
   });
 });
@@ -276,13 +276,13 @@ describe("#4603 closure.new — captures parallel to captureFieldTypes", () => {
 
   it("rejects an arity mismatch", () => {
     expect(verify(voidFn("cloBadArity", [constF64(1), closureNew(2, [F64, I32], [1])]))).toContain(
-      "closure.new capture count 1 != captureFieldTypes count 2",
+      "closure.new captures count must be 2, got 1",
     );
   });
 
   it("rejects a capture whose carrier disagrees with its field type", () => {
     expect(verify(voidFn("cloBadType", [constI32(1), closureNew(2, [F64], [1])]))).toContain(
-      "closure.new capture 0 must be f64, got i32",
+      "closure.new captures 0 must be f64, got i32",
     );
   });
 });
@@ -324,7 +324,7 @@ describe("#4603 class.new / class.super_init — args vs the shape's constructor
       resultType: { kind: "class", shape },
     };
     expect(verify(voidFn("classBadArity", [constF64(1), instr]))).toContain(
-      "class.new arg count 1 != constructor arity 2 (class Point)",
+      "class.new Point args count must be 2, got 1",
     );
   });
 
@@ -347,7 +347,7 @@ describe("#4603 class.new / class.super_init — args vs the shape's constructor
       exported: false,
       valueCount: 64,
     };
-    expect(verify(fn)).toContain("class.super_init arg 0 must be f64, got i32 (class Base)");
+    expect(verify(fn)).toContain("class.super_init Base args 0 must be f64, got i32");
   });
 
   it("class.instanceof must produce the i32 boolean carrier", () => {
@@ -369,7 +369,7 @@ describe("#4603 class.new / class.super_init — args vs the shape's constructor
       valueCount: 64,
     });
     expect(verify(shell("instOk", ok))).toEqual([]);
-    expect(verify(shell("instBad", bad))).toContain("class.instanceof resultType must be i32 (bool), got f64");
+    expect(verify(shell("instBad", bad))).toContain("class.instanceof resultType must be i32, got f64");
   });
 });
 

@@ -8,6 +8,7 @@
 import type { IrInstr, IrValueId } from "./nodes.js";
 import { ARRAY_OPERATIONS } from "./operations/arrays.js";
 import { COERCIONS, DYNAMIC_OPERATIONS } from "./operations/dynamic-values.js";
+import { EXTERN_OPERATIONS, OBJECT_OPERATIONS } from "./operations/objects.js";
 import type {
   BufferField,
   BufferList,
@@ -22,16 +23,21 @@ import type {
 } from "./operations/operation.js";
 import { SEQUENCE_LOOPS } from "./operations/sequence-loops.js";
 import { STRING_OPERATIONS } from "./operations/strings.js";
+import { GLOBAL_OPERATIONS, SLOT_OPERATIONS } from "./operations/variables.js";
 
 export type { BufferValue, OperandValue } from "./operations/operation.js";
 
 /** (#10053) The operations with a whole row. Of the others, only the operands and the buffers are listed below. */
 const DESCRIBED = {
+  ...GLOBAL_OPERATIONS,
   ...DYNAMIC_OPERATIONS,
   ...STRING_OPERATIONS,
   ...ARRAY_OPERATIONS,
   ...SEQUENCE_LOOPS,
   ...COERCIONS,
+  ...OBJECT_OPERATIONS,
+  ...EXTERN_OPERATIONS,
+  ...SLOT_OPERATIONS,
 };
 export type DescribedKind = keyof typeof DESCRIBED;
 export const DESCRIBED_KINDS = Object.keys(DESCRIBED) as readonly DescribedKind[];
@@ -51,8 +57,7 @@ const IR_INSTR_FIELDS = {
   const: none,
   call: { operands: ["args"] },
   intrinsic: { operands: ["args"] },
-  "global.get": none,
-  "global.set": value,
+  ...GLOBAL_OPERATIONS,
   binary: { operands: ["lhs", "rhs"] },
   unary: { operands: ["rand"] },
   select: { operands: ["condition", "whenTrue", "whenFalse"] },
@@ -60,28 +65,8 @@ const IR_INSTR_FIELDS = {
   "raw.wasm": none,
   ...DYNAMIC_OPERATIONS,
   ...STRING_OPERATIONS,
-  "fnctor.new": { operands: ["captureArgs", "args", "constructorIdentity"] },
-  "fnctor.get": value,
-  "object.new": { operands: ["values"] },
-  "object.get": value,
-  "object.set": { operands: ["value", "newValue"] },
-  "object.temporary": value,
-  "closure.new": { operands: ["captures"] },
-  "closure.cap": { operands: ["self"] },
-  "closure.call": { operands: ["callee", "args"] },
-  "refcell.new": value,
-  "refcell.get": { operands: ["cell"] },
-  "refcell.set": { operands: ["cell", "value"] },
-  "class.new": { operands: ["args"] },
-  "class.super_init": { operands: ["args", "self"] },
-  "class.super_call": { operands: ["receiver", "args"] },
-  "class.get": value,
-  "class.set": { operands: ["value", "newValue"] },
-  "class.call": { operands: ["receiver", "args"] },
-  "class.instanceof": value,
-  "class.static_call": { operands: ["args"] },
-  "slot.read": none,
-  "slot.write": value,
+  ...OBJECT_OPERATIONS,
+  ...SLOT_OPERATIONS,
   ...ARRAY_OPERATIONS,
   "forof.vec": SEQUENCE_LOOPS["forof.vec"],
   ...COERCIONS,
@@ -101,11 +86,7 @@ const IR_INSTR_FIELDS = {
   throw: value,
   try: { buffers: ["body", "catchClause", "finallyBody"] },
   "early.return": value,
-  "extern.new": { operands: ["args"] },
-  "extern.call": { operands: ["receiver", "args"] },
-  "extern.prop": { operands: ["receiver"] },
-  "extern.propSet": { operands: ["receiver", "value"] },
-  "extern.regex": none,
+  ...EXTERN_OPERATIONS,
   "loop.param": none,
   "while.loop": { operands: ["inits", "condValue", "nexts"], buffers: ["params", "cond", "body"] },
   "for.loop": { operands: ["inits", "condValue", "nexts"], buffers: ["params", "cond", "body", "update"] },
@@ -157,6 +138,8 @@ export const kindNumber = (kind: IrInstrKind): number => KIND_NUMBERS.get(kind)!
 export interface OperationRow extends Pick<Operation, "result" | "throws" | "creates" | "backends"> {
   readonly operands: readonly (OperandRule & { readonly name: string })[];
   readonly slots: readonly string[];
+  readonly slotRead?: string;
+  readonly slotWritten?: string;
   readonly runsCode?: true | string;
   readonly reads?: MemoryRule;
   readonly writes?: MemoryRule;
@@ -185,8 +168,8 @@ export const fieldOf = <T>(instr: { readonly kind: IrInstrKind }, name: string):
   (instr as unknown as Record<string, T>)[name]!;
 /** The values of the operand `name` of `instr`, which is one or a list. */
 export function valuesOf(instr: { readonly kind: IrInstrKind }, name: string): readonly IrValueId[] {
-  const operand = fieldOf<IrValueId | readonly IrValueId[]>(instr, name);
-  return typeof operand === "number" ? [operand] : operand;
+  const operand = fieldOf<OperandValue>(instr, name);
+  return typeof operand === "number" ? [operand] : (operand ?? []);
 }
 
 export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands;

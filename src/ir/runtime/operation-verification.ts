@@ -11,6 +11,7 @@ import {
   tagProblems,
   toExternrefProblems,
 } from "./dynamic-verification.js";
+import { aggregateProblems, classCallProblems, fnctorProblems } from "./object-verification.js";
 import { stringRepeatProblems } from "./string-repeat-verification.js";
 import { describeKind } from "./value-kinds.js";
 import { vectorProblems } from "./vector-verification.js";
@@ -36,8 +37,12 @@ export function slotProblems(instr: IrInstr, names: readonly string[], numSlots:
 
 const NONE: readonly string[] = [];
 
-/** Any other kind without a rule of its own does not compile below. */
+/** Any other kind without a rule of its own does not compile below. The rule of `global.*` looks at the whole function. */
 type RowSaysAll =
+  | `${"global" | "slot" | "refcell" | "extern"}.${string}`
+  | `object.${"get" | "set" | "temporary"}`
+  | `closure.${"cap" | "call"}`
+  | `class.${"get" | "set" | "instanceof" | "static_call" | "super_call"}`
   | `string.${"const" | "concat" | "eq" | "len" | "char_at" | "char_code_at"}`
   | `memory.${"bulk" | "grow"}`
   | "forof.string"
@@ -64,6 +69,16 @@ function ownProblems(instr: DescribedInstr, { typeOf, definitions, domain }: Kno
       return toExternrefProblems(instr, typeOf, definitions);
     case "coerce.from_externref":
       return fromExternrefProblems(instr, typeOf);
+    case "object.new":
+    case "closure.new":
+    case "class.new":
+    case "class.super_init":
+      return aggregateProblems(instr, typeOf);
+    case "class.call":
+      return classCallProblems(instr, typeOf);
+    case "fnctor.new":
+    case "fnctor.get":
+      return fnctorProblems(instr, typeOf);
     case "string.repeat":
       return stringRepeatProblems(instr, definitions);
     case "memory.load":
@@ -97,7 +112,7 @@ function resultProblems({ kind, result, resultType }: IrInstr, wanted: Operation
 
 /** Hands each problem to `report`. The type of an operand that is not known is none. */
 export function checkDescribed(instr: DescribedInstr, known: KnownValues, report: (problem: string) => void): void {
-  const { operands, result, slots } = rowOf(instr.kind);
+  const { operands, result, slots, slotRead, slotWritten } = rowOf(instr.kind);
   for (const { name, type: wanted } of operands) {
     if (!wanted) continue;
     for (const value of valuesOf(instr, name)) {
@@ -108,5 +123,7 @@ export function checkDescribed(instr: DescribedInstr, known: KnownValues, report
   }
   resultProblems(instr, result).forEach(report);
   if (slots.length > 0) slotProblems(instr, slots, known.numSlots).forEach(report);
+  const slot = slotRead ?? slotWritten;
+  if (slot) slotProblems(instr, [slot], known.numSlots).forEach(report);
   ownProblems(instr, known).forEach(report);
 }

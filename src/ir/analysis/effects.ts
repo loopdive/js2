@@ -33,8 +33,9 @@ import {
   type DescribedInstr,
   type DescribedKind,
 } from "../core/instruction-fields.js";
-import { forEachNestedBuffer, type IrInstr, type IrInstrIf, type IrValueId } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrInstr } from "../core/nodes.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
+import type { IrGlobalRef } from "../core/value-references.js";
 import type { MemoryRule } from "../core/operations/operation.js";
 import { hasNestedBuffers } from "../core/node-questions.js";
 import { RUN_TIME_ABORT_INTRINSICS } from "../core/intrinsics.js";
@@ -135,6 +136,8 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     fx.writes = isAnyCode ? "any" : writes(instr);
     fx.throws = row.throws === true;
     fx.creates = row.creates === true;
+    if (row.slotRead) fx.readSlots.add(fieldOf<number>(instr, row.slotRead));
+    if (row.slotWritten) fx.writeSlots.add(fieldOf<number>(instr, row.slotWritten));
     return fx;
   }
   switch (instr.kind) {
@@ -147,48 +150,6 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
       break;
     case "intrinsic":
       fx.throws = RUN_TIME_ABORT_INTRINSICS.has(instr.id);
-      break;
-    case "object.temporary": // (#9568) It never does, but only an instruction with an effect stays without a result.
-      fx.throws = true;
-      break;
-    case "object.new":
-    case "refcell.new":
-    case "closure.new":
-      fx.creates = true;
-      break;
-    case "extern.regex": // `RegExp_new` throws for a bad pattern
-      fx.creates = fx.throws = true;
-      break;
-    case "global.get":
-      fx.reads = memoryOf(globalMemory(instr.target));
-      break;
-    case "global.set":
-      fx.writes = memoryOf(globalMemory(instr.target));
-      break;
-    case "object.get":
-      fx.reads = memoryOf(fieldMemory(instr.name));
-      break;
-    case "object.set":
-      fx.writes = memoryOf(fieldMemory(instr.name));
-      break;
-    case "class.get":
-    case "fnctor.get":
-      fx.reads = memoryOf(fieldMemory(instr.fieldName));
-      break;
-    case "class.set":
-      fx.writes = memoryOf(fieldMemory(instr.fieldName));
-      break;
-    case "class.instanceof": // (#3144) reads the receiver's __tag struct field
-      fx.reads = memoryOf(fieldMemory("__tag"));
-      break;
-    case "refcell.get":
-      fx.reads = memoryOf("cell");
-      break;
-    case "refcell.set":
-      fx.writes = memoryOf("cell");
-      break;
-    case "closure.cap":
-      fx.reads = memoryOf("capture");
       break;
     // Call-like: may read AND write arbitrary heap state. `extern.prop` can
     // trigger a host getter; iterator ops advance host iterator state.
@@ -208,17 +169,6 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
       } else fx.reads = fx.writes = "any";
       break;
     }
-    case "class.call":
-    case "class.super_init": // #3000-E — runs parent `_init` (writes parent fields on self)
-    case "class.super_call": // #3000-E — static-dispatched parent method (arbitrary heap effect)
-    case "class.static_call": // (#3144) — static method body, arbitrary heap effect
-    case "closure.call":
-    case "extern.call":
-    case "class.new":
-    case "fnctor.new":
-    case "extern.new":
-    case "extern.prop":
-    case "extern.propSet":
     case "iter.new":
     case "iter.next":
     case "iter.return":
@@ -254,12 +204,6 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "raw.wasm":
       fx.reads = fx.writes = "any";
       fx.allSlots = true;
-      break;
-    case "slot.read":
-      fx.readSlots.add(instr.slotIndex);
-      break;
-    case "slot.write":
-      fx.writeSlots.add(instr.slotIndex);
       break;
     // A loop gives its parameters their values, so none can leave it or stand for another one of the same type.
     case "loop.param":
@@ -299,6 +243,8 @@ function memoryReader(rule: MemoryRule = []): MemoryReader {
   if (rule === "copied")
     return (instr) => ("operation" in instr && instr.operation === "copy" ? addressedMemory() : NO_MEMORY);
   if ("buffer" in rule) return (instr) => memoryOf(bufferMemory(fieldOf<IrNumberBuffer>(instr, rule.buffer)));
+  if ("global" in rule) return (instr) => memoryOf(globalMemory(fieldOf<IrGlobalRef>(instr, rule.global)));
+  if ("field" in rule) return (instr) => memoryOf(fieldMemory(fieldOf<string>(instr, rule.field)));
   const named = memoryOf(...rule);
   return () => named;
 }

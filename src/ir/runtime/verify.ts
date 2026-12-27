@@ -23,7 +23,6 @@
 import type {
   IrBlock,
   IrInstr,
-  IrInstrClassCall,
   IrInstrForLoop,
   IrInstrWhileLoop,
   IrLabelId,
@@ -31,7 +30,7 @@ import type {
   IrValueId,
 } from "../core/nodes.js";
 import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
-import type { IrClassShape, IrType } from "../core/types.js";
+import type { IrType } from "../core/types.js";
 import { collectTerminatorUses, directUses, entryUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
 import { asVal, irTypeEquals } from "../core/types.js";
 import { irSupportRef } from "../core/types.js";
@@ -50,7 +49,6 @@ import { PLAN_FUNC_KIND } from "../core/async-plan.js";
 import { NUMBER_OPERATORS } from "../core/number-operators.js";
 import { DESCRIBED_KINDS, isDescribed, type DescribedKind } from "../core/instruction-fields.js";
 import { checkDescribed, slotProblems } from "./operation-verification.js";
-import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import { parseIrCountedStringAppendSiteId } from "../../shared/contracts/ir-counted-string-site-id.js";
 // #4418 — shared, cached dominance analysis (formerly a private set-based
 // computation in this file, #1850).
@@ -646,7 +644,7 @@ function returnTypeAssignable(actual: IrType, declared: IrType, stringIsExternre
 
 /**
  * Per-instruction structural (type-system) rules: loop/if condValue i32
- * contracts, switch shape rules and the fnctor rules. Extracted from the `walkBuffer` scope walk (#2952
+ * contracts and switch shape rules. Extracted from the `walkBuffer` scope walk (#2952
  * slice 4) — these need only the instruction and its operand types
  * (including block arguments), none of the walk state
  * (label envs, buffer position), so the walk calls this once per
@@ -710,104 +708,6 @@ function verifyInstrStructure(
     if (instr.tests.filter((t) => t === null).length > 1) {
       errors.push({
         message: `switch has more than one default clause`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-
-  // #3521 — nominal function-style constructor operations stay structural
-  // until a backend resolver is installed. Never let a malformed shape or
-  // an arity/field mismatch reach lowering, where it could otherwise become
-  // an ambiguous legacy constructor call.
-  if (instr.kind === "fnctor.new") {
-    const shapeError = validateIrFnctorShape(instr.shape);
-    if (shapeError) {
-      errors.push({ message: `fnctor.new invalid shape: ${shapeError}`, func: func.name, block: block.id as number });
-    }
-    const captureArity = instr.shape.captures.reduce((count, capture) => count + (capture.hasTdzFlag ? 2 : 1), 0);
-    if (instr.captureArgs.length !== captureArity) {
-      errors.push({
-        message: `fnctor.new capture count ${instr.captureArgs.length} != ABI count ${captureArity}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.args.length !== instr.shape.userParamTypes.length) {
-      errors.push({
-        message: `fnctor.new arg count ${instr.args.length} != constructor arity ${instr.shape.userParamTypes.length}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.shape.hiddenIdentity !== (instr.constructorIdentity !== null)) {
-      errors.push({
-        message: `fnctor.new hidden identity ${instr.shape.hiddenIdentity ? "must be present" : "must be absent"}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    // Match the synthesized constructor ABI: every capture value is followed
-    // by the complete TDZ-flag segment, never an interleaved value/flag pair.
-    const expectedCaptureTypes: IrType[] = instr.shape.captures.map((capture) => capture.type);
-    for (const capture of instr.shape.captures) {
-      if (capture.hasTdzFlag) expectedCaptureTypes.push({ kind: "val", val: { kind: "i32" } });
-    }
-    for (let i = 0; i < expectedCaptureTypes.length && i < instr.captureArgs.length; i++) {
-      const actual = operandIrType(operandTypes, block, instr.captureArgs[i]!);
-      if (actual && !irTypeEquals(actual, expectedCaptureTypes[i]!)) {
-        errors.push({
-          message: `fnctor.new capture ${i} type does not match the nominal capture ABI`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    for (let i = 0; i < instr.args.length && i < instr.shape.userParamTypes.length; i++) {
-      const actual = operandIrType(operandTypes, block, instr.args[i]!);
-      if (actual && !irTypeEquals(actual, instr.shape.userParamTypes[i]!)) {
-        errors.push({
-          message: `fnctor.new argument ${i} type does not match the nominal constructor ABI`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (
-      instr.resultType === null ||
-      instr.resultType.kind !== "fnctor" ||
-      !irFnctorShapeEquals(instr.resultType.shape, instr.shape)
-    ) {
-      errors.push({
-        message: "fnctor.new resultType must be the exact nominal fnctor shape",
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  if (instr.kind === "fnctor.get") {
-    const shapeError = validateIrFnctorShape(instr.shape);
-    if (shapeError) {
-      errors.push({ message: `fnctor.get invalid shape: ${shapeError}`, func: func.name, block: block.id as number });
-    }
-    const field = instr.shape.fields.find((candidate) => candidate.name === instr.fieldName);
-    if (!field) {
-      errors.push({
-        message: `fnctor.get unknown field '${instr.fieldName}'`,
-        func: func.name,
-        block: block.id as number,
-      });
-    } else if (instr.resultType === null || !irTypeEquals(instr.resultType, field.type)) {
-      errors.push({
-        message: `fnctor.get resultType does not match field '${instr.fieldName}'`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    const receiverType = operandIrType(operandTypes, block, instr.value);
-    if (receiverType && (receiverType.kind !== "fnctor" || !irFnctorShapeEquals(receiverType.shape, instr.shape))) {
-      errors.push({
-        message: "fnctor.get receiver is not the exact nominal fnctor shape",
         func: func.name,
         block: block.id as number,
       });
@@ -1188,20 +1088,12 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   // --- checked here --------------------------------------------------------
   binary: "checked",
   intrinsic: "checked",
-  "slot.read": "checked",
-  "slot.write": "checked",
   unary: "checked",
 
   // --- checked-elsewhere -------------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
   // index and the current block, which `checkInstr`
   // does not have. Re-implementing them here would duplicate, not add.
-  "fnctor.new": {
-    skip: "checked-elsewhere: nominal shape, capture/user arity, and fnctor result type in verifyInstrStructure (#3521)",
-  },
-  "fnctor.get": {
-    skip: "checked-elsewhere: nominal receiver/field/result type in verifyInstrStructure (#3521)",
-  },
   "while.loop": { skip: "checked-elsewhere: condValue-must-be-i32 rule in verifyInstrStructure (#1980)" },
   "for.loop": { skip: "checked-elsewhere: condValue-must-be-i32 rule in verifyInstrStructure (#1980)" },
   "if.stmt": { skip: "checked-elsewhere: cond-must-be-i32 rule in verifyInstrStructure (#2952 slice 2)" },
@@ -1222,27 +1114,12 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   },
   "labeled.block": { skip: "structural: label + body buffer, no value operands" },
   "gen.epilogue": { skip: "structural: no value operands; only an optional provider ref" },
-  "extern.regex": { skip: "structural: pattern/flags are string literals, no value operands" },
 
   // --- resolver-typed (23) -----------------------------------------------
   // The operand/result carrier is decided at lowering from data that is NOT
   // on the instruction (a shape, a signature, an iterator protocol, the CPS
   // transform). The mid-end cannot derive the expected type to compare against.
   "raw.wasm": { skip: "resolver-typed: opaque backend op sequence; only stackDelta is mid-end-visible" },
-  "object.get": { skip: "resolver-typed: field type comes from the receiver's shape at lowering, not from the instr" },
-  "object.temporary": { skip: "carrier-opaque: a mark; its backend tests at run time what the value is (#9568)" },
-  "object.set": { skip: "resolver-typed: field type comes from the receiver's shape at lowering, not from the instr" },
-  "closure.cap": { skip: "resolver-typed: capture slot type comes from the closure signature at lowering" },
-  "closure.call": { skip: "resolver-typed: callee signature is resolved from the closure value at lowering" },
-  "refcell.new": { skip: "resolver-typed: cell struct type is allocated by the resolver at lowering" },
-  "refcell.get": { skip: "resolver-typed: payload type comes from the cell's resolver-allocated struct" },
-  "refcell.set": { skip: "resolver-typed: payload type comes from the cell's resolver-allocated struct" },
-  "class.super_call": { skip: "resolver-typed: method signature resolved from parentShape + methodName at lowering" },
-  "class.get": { skip: "resolver-typed: field type comes from the receiver's class shape at lowering" },
-  "class.set": { skip: "resolver-typed: field type comes from the receiver's class shape at lowering" },
-  // (#7000) Target identity is checked; the signature stays resolver-typed.
-  "class.call": "checked",
-  "class.static_call": { skip: "resolver-typed: static method signature resolved from shape + methodName at lowering" },
   "iter.new": { skip: "resolver-typed: iterator carrier chosen by the iteration-protocol lowering" },
   "iter.next": { skip: "resolver-typed: result object carrier chosen by the iteration-protocol lowering" },
   "iter.value": { skip: "resolver-typed: yielded value type is whatever the iterator produces (boxed at lowering)" },
@@ -1259,27 +1136,14 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   // --- dynamic-by-design (5) ---------------------------------------------
   // Boxed / host values that carry no static type constraint to check.
   throw: { skip: "dynamic-by-design: the thrown value is any JS value on the boxed carrier" },
-  "extern.new": {
-    skip: "dynamic-by-design: host constructor args are externref-boxed, no static arity/type available",
-  },
-  "extern.call": { skip: "dynamic-by-design: host method args are externref-boxed, no static signature available" },
-  "extern.prop": { skip: "dynamic-by-design: host property read, result is externref by construction" },
-  "extern.propSet": { skip: "dynamic-by-design: host property write, value is externref-boxed" },
 
   // --- #4523's rule-worth-adding roadmap, retired by #4603 ---------------
   // 16 of the 17 kinds now carry a real rule in `checkInstr`. The 17th
   // (`early.return`) turned out to be checked already — see below.
   const: "checked",
   call: "checked",
-  "global.get": "checked",
-  "global.set": "checked",
   select: "checked",
   if: "checked",
-  "object.new": "checked",
-  "closure.new": "checked",
-  "class.new": "checked",
-  "class.super_init": "checked",
-  "class.instanceof": "checked",
   "iter.done": "checked",
   "forof.iter": "checked",
   // (#4603) NOT a rule-worth-adding gap — a MISCLASSIFICATION in #4523's
@@ -1354,14 +1218,6 @@ type RoadmapCarrierInstr = Extract<
   }
 >;
 
-/** Kinds whose rule compares a value LIST against a declaration on the instr. */
-type RoadmapAggregateInstr = Extract<
-  IrInstr,
-  {
-    kind: "object.new" | "closure.new" | "class.new" | "class.super_init" | "forof.iter";
-  }
->;
-
 /** Kinds that resolve through a symbolic ref with no declared type in scope. */
 type RoadmapSymbolicInstr = Extract<IrInstr, { kind: "call" | "global.get" | "global.set" }>;
 
@@ -1385,55 +1241,18 @@ function checkRoadmapRule(instr: IrInstr, blockId: number, ctx: RoadmapRuleCtx):
     case "const":
     case "select":
     case "if":
-    case "class.instanceof":
     case "iter.done":
       checkRoadmapCarrierRule(instr, blockId, ctx);
       return true;
-    case "object.new":
-    case "closure.new":
-    case "class.new":
-    case "class.super_init":
     case "forof.iter":
-      checkRoadmapAggregateRule(instr, blockId, ctx);
+      for (const problem of slotProblems(instr, ["iterSlot", "resultSlot", "elementSlot"], ctx.numSlots))
+        roadmapError(ctx, blockId, problem);
       return true;
     case "call":
-    case "global.get":
-    case "global.set":
       checkSymbolicRefCoherence(instr, blockId, ctx);
-      return true;
-    case "class.call":
-      checkClassCallTarget(instr, blockId, ctx);
       return true;
     default:
       return false;
-  }
-}
-
-/**
- * (#7000) `class.call` is a STATIC call of the member resolved on the
- * receiver's class-shape chain (from-ast `findClassMember`). An exact `target`
- * must be that member's own target: one bound to any other class's member is a
- * wrong-body call (the devirtualisation drift #7000 fixed in the selector). A
- * receiver that is not class-shaped, or a member the walk cannot see, stays
- * resolver-typed and is not judged here.
- */
-function checkClassCallTarget(instr: IrInstrClassCall, blockId: number, ctx: RoadmapRuleCtx): void {
-  const receiver = ctx.typeOf.get(instr.receiver);
-  if (!instr.target || receiver?.kind !== "class") return;
-  for (let shape: IrClassShape | undefined = receiver.shape; shape; shape = shape.parent) {
-    const member = shape.methods.find(
-      (candidate) => candidate.name === instr.methodName && (candidate.memberKind ?? "method") === instr.memberKind,
-    );
-    if (!member) continue;
-    const want = member.target ? bindingKey(member.target.binding) : null;
-    const got = bindingKey(instr.target.binding);
-    if (want !== null && got !== null && want !== got)
-      roadmapError(
-        ctx,
-        blockId,
-        `class.call ${instr.methodName} target ${got} is not ${receiver.shape.className}'s ${want}`,
-      );
-    return;
   }
 }
 
@@ -1491,7 +1310,6 @@ function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ct
       );
       return;
     }
-    case "class.instanceof":
     case "iter.done": {
       // Both produce a JS boolean on the i32 carrier — fixed, no lookup.
       if (instr.result === null || !instr.resultType) return;
@@ -1527,98 +1345,6 @@ function checkArmsAgainstResult(
     if (k !== null && k !== want) {
       roadmapError(ctx, blockId, `${kind} ${label} must be ${want} (the resultType), got ${k} (value ${v})`);
     }
-  }
-}
-
-/**
- * #4603 — a value LIST checked against a declaration carried by the same
- * instruction (a shape's fields / constructor params, a closure's capture
- * field types), plus the `forof.*` loop-state slot bounds.
- */
-function checkRoadmapAggregateRule(instr: RoadmapAggregateInstr, blockId: number, ctx: RoadmapRuleCtx): void {
-  switch (instr.kind) {
-    case "object.new": {
-      // `values` is parallel to `shape.fields` — both are ON the instr, so the
-      // arity and the per-field carrier are fully derivable here.
-      if (instr.values.length !== instr.shape.fields.length) {
-        roadmapError(
-          ctx,
-          blockId,
-          `object.new value count ${instr.values.length} != shape field count ${instr.shape.fields.length}`,
-        );
-        return;
-      }
-      for (let i = 0; i < instr.values.length; i++) {
-        const field = instr.shape.fields[i]!;
-        checkDeclaredCarrier(field.type, instr.values[i]!, `object.new value for field '${field.name}'`, blockId, ctx);
-      }
-      return;
-    }
-    case "closure.new": {
-      if (instr.captures.length !== instr.captureFieldTypes.length) {
-        roadmapError(
-          ctx,
-          blockId,
-          `closure.new capture count ${instr.captures.length} != captureFieldTypes count ${instr.captureFieldTypes.length}`,
-        );
-        return;
-      }
-      for (let i = 0; i < instr.captures.length; i++) {
-        checkDeclaredCarrier(instr.captureFieldTypes[i]!, instr.captures[i]!, `closure.new capture ${i}`, blockId, ctx);
-      }
-      return;
-    }
-    case "class.new":
-    case "class.super_init": {
-      // The constructor signature lives on the shape carried BY the instr
-      // (`shape` for a `new`, `parentShape` for a derived `super(...)`).
-      const shape = instr.kind === "class.new" ? instr.shape : instr.parentShape;
-      const declared = shape.constructorParams;
-      if (instr.args.length !== declared.length) {
-        roadmapError(
-          ctx,
-          blockId,
-          `${instr.kind} arg count ${instr.args.length} != constructor arity ${declared.length} (class ${shape.className})`,
-        );
-        return;
-      }
-      for (let i = 0; i < instr.args.length; i++) {
-        checkDeclaredCarrier(
-          declared[i]!,
-          instr.args[i]!,
-          `${instr.kind} arg ${i}`,
-          blockId,
-          ctx,
-          ` (class ${shape.className})`,
-        );
-      }
-      return;
-    }
-    default:
-      for (const problem of slotProblems(instr, ["iterSlot", "resultSlot", "elementSlot"], ctx.numSlots))
-        roadmapError(ctx, blockId, problem);
-  }
-}
-
-/** One declared-vs-actual carrier comparison, skipped unless both are known. */
-function checkDeclaredCarrier(
-  declared: IrType,
-  value: IrValueId,
-  label: string,
-  blockId: number,
-  ctx: RoadmapRuleCtx,
-  suffix = "",
-): void {
-  const actual = ctx.typeOf.get(value);
-  if (declared?.kind === "support-ref" || actual?.kind === "support-ref") {
-    if (!actual || !declared || !irTypeEquals(actual, declared))
-      roadmapError(ctx, blockId, `${label} support-ref identity/nullability mismatch${suffix}`);
-    return;
-  }
-  const want = asVal(declared)?.kind ?? null;
-  const got = valKindOf(ctx.typeOf, value);
-  if (want !== null && got !== null && got !== want) {
-    roadmapError(ctx, blockId, `${label} must be ${want}, got ${got}${suffix}`);
   }
 }
 
@@ -1837,6 +1563,8 @@ function verifyInstrTypeRules(
     if (misuse) roadmapError(roadmap, blockId, misuse);
     if (isDescribed(instr)) {
       checkDescribed(instr, roadmap, (problem) => roadmapError(roadmap, blockId, problem));
+      if (instr.kind === "global.get" || instr.kind === "global.set")
+        checkSymbolicRefCoherence(instr, blockId, roadmap);
       return;
     }
     if (checkRoadmapRule(instr, blockId, roadmap)) return;
@@ -1870,19 +1598,6 @@ function verifyInstrTypeRules(
         if (result && got && got !== result) mismatches.push(`resultType must be ${result}, got ${got}`);
         for (const mismatch of mismatches) {
           errors.push({ message: `${instr.op} ${mismatch}`, func: func.name, block: blockId });
-        }
-        break;
-      }
-      // Slot discipline: read/write indices must be within `func.slots` bounds.
-      case "slot.read":
-      case "slot.write": {
-        const idx = instr.slotIndex;
-        if (idx < 0 || idx >= numSlots) {
-          errors.push({
-            message: `${instr.kind} slot index ${idx} out of bounds (function has ${numSlots} slots)`,
-            func: func.name,
-            block: blockId,
-          });
         }
         break;
       }

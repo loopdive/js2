@@ -37,12 +37,6 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
   if (isDescribed(instr)) return describedUses(instr);
   const all = (fate: OperandFate): OperandUse[] => directUses(instr).map((value) => ({ value, fate }));
   switch (instr.kind) {
-    case "object.get":
-    case "fnctor.get":
-    case "class.get":
-    case "class.instanceof":
-    case "refcell.get":
-    case "closure.cap":
     case "if.stmt":
     case "switch":
     case "while.loop":
@@ -68,24 +62,6 @@ export function operandUses(instr: IrInstr): readonly OperandUse[] {
         { value: instr.thenValue, fate: "carried" },
         { value: instr.elseValue, fate: "carried" },
       ];
-    case "slot.write": // the slot carries it to its reads
-      return all("carried");
-    case "object.set":
-    case "class.set":
-      return [
-        { value: instr.value, fate: "write" },
-        { value: instr.newValue, fate: "stored" },
-      ];
-    case "refcell.set":
-      return [
-        { value: instr.cell, fate: "write" },
-        { value: instr.value, fate: "stored" },
-      ];
-    case "object.new":
-    case "refcell.new":
-      return all("stored");
-    case "closure.new":
-      return all("captured");
     case "early.return":
     case "async.return":
       return all("returned");

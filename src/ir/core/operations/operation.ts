@@ -7,6 +7,7 @@
 import type { IrMemoryKind } from "../call-effects.js";
 import type { IrInstr, IrInstrBase, IrValueId } from "../nodes.js";
 import type { IrNumberBuffer } from "../number-buffers.js";
+import type { IrGlobalRef } from "../value-references.js";
 
 export type IrInstrKind = IrInstr["kind"];
 export type IrInstrOf<K extends IrInstrKind> = Extract<IrInstr, { readonly kind: K }>;
@@ -53,16 +54,26 @@ export interface OperandRule {
 }
 
 /**
- * Kinds of memory by name, all memory (`any`), the buffer in a field of the instruction, or what a program addresses
- * itself: the place of the `access`, or all of it without one. `copied` is `addressed` for an instruction that copies.
+ * Kinds of memory by name, all memory (`any`), the buffer, the global or the field of an object that a field of the
+ * instruction names, or what a program addresses itself: the place of the `access`, or all of it without one. `copied` is `addressed` for an instruction that copies.
  */
-export type MemoryRule<BufferName extends string = string> =
+export type MemoryRule<
+  BufferName extends string = string,
+  GlobalName extends string = string,
+  FieldName extends string = string,
+> =
   | "any"
   | "addressed"
   | "copied"
   | readonly IrMemoryKind[]
-  | { readonly buffer: BufferName };
-type MemoryOf<K extends IrInstrKind> = MemoryRule<FieldOf<K, IrNumberBuffer>>;
+  | { readonly buffer: BufferName }
+  | { readonly global: GlobalName }
+  | { readonly field: FieldName };
+type MemoryOf<K extends IrInstrKind> = MemoryRule<
+  FieldOf<K, IrNumberBuffer>,
+  FieldOf<K, IrGlobalRef>,
+  FieldOf<K, string>
+>;
 
 export type IrPartialBackend = "linear" | "bytecode" | "porffor";
 
@@ -75,6 +86,9 @@ export type Operation<K extends IrInstrKind = IrInstrKind> = {
   readonly runsCode?: true | FieldOf<K, boolean>;
   readonly reads?: MemoryOf<K>;
   readonly writes?: MemoryOf<K>;
+  /** The slot of the function that a field names, which any other instruction may use too. */
+  readonly slotRead?: FieldOf<K, number>;
+  readonly slotWritten?: FieldOf<K, number>;
   /** It may throw or end the program. */
   readonly throws?: true;
   /** It makes an object with an identity of its own. */
