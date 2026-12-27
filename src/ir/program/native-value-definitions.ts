@@ -37,13 +37,13 @@ export interface NativeValueDefinitions {
   get(value: IrValueId): NativeValueOccurrence | undefined;
 }
 
-interface DefinitionColumn extends NativeValueDefinitions {
+interface OwnerDefinitions extends NativeValueDefinitions {
   /** Whether two instructions produce one value. */
   readonly isAmbiguous: boolean;
 }
 
 /** Asked for the same owner by several requirements, and for each value that one of them has to prove. */
-const columns = new WeakMap<NativeStringValueOwnerIndex, Map<string, DefinitionColumn>>();
+const known = new WeakMap<NativeStringValueOwnerIndex, Map<string, OwnerDefinitions>>();
 
 /** Index value-producing instructions in one owner's current representation. */
 export function indexNativeValueDefinitions(
@@ -54,22 +54,22 @@ export function indexNativeValueDefinitions(
   ambiguous: () => never,
   representation: NativeValueRepresentation = "execution",
 ): NativeValueDefinitions {
-  let known = columns.get(index);
-  if (!known) columns.set(index, (known = new Map()));
+  let ofIndex = known.get(index);
+  if (!ofIndex) known.set(index, (ofIndex = new Map()));
   const key = `${view}:${representation}:${unit}`;
-  let column = known.get(key);
-  if (!column) known.set(key, (column = definitionColumn(demands, index, unit, view, representation)));
-  if (column.isAmbiguous) ambiguous();
-  return column;
+  let definitions = ofIndex.get(key);
+  if (!definitions) ofIndex.set(key, (definitions = definitionsOfOwner(demands, index, unit, view, representation)));
+  if (definitions.isAmbiguous) ambiguous();
+  return definitions;
 }
 
-function definitionColumn(
+function definitionsOfOwner(
   demands: NativeStringValueDemands,
   index: NativeStringValueOwnerIndex,
   unit: IrUnitId,
   view: NativeStringValueView,
   representation: NativeValueRepresentation,
-): DefinitionColumn {
+): OwnerDefinitions {
   /** For each value the occurrence that produces it. */
   const producers = new Map<IrValueId, number>();
   let isAmbiguous = false;

@@ -6,7 +6,7 @@
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { askedByPart } from "../packed/by-part.js";
 import { Part } from "../packed/fixed-parts.js";
-import { entryUseCount, loopBuffersOf } from "../packed/regions.js";
+import { entryUseCount, latchOf } from "../packed/regions.js";
 import { RowEffects } from "../packed/row-effects.js";
 import { changesAnything, effectsArePure } from "./effects.js";
 
@@ -113,10 +113,10 @@ export class ValuePlaces {
       this.#use(results + 1, results + 2, regions + 1, NONE);
       return;
     }
-    const loop = loopBuffersOf(packed, row);
-    if (loop === null) return;
+    const latch = latchOf(packed, row);
+    if (latch === NONE) return;
     this.#use(results, results + 1, NO_SINGLE_REGION, NONE);
-    this.#use(results + 1, uses + packed.useCount[row]!, regions + loop.latch, NONE);
+    this.#use(results + 1, uses + packed.useCount[row]!, regions + latch, NONE);
   }
 
   /** Counts the operands from `start` to `end` as uses by the row `user`, or at the end of `region`. */

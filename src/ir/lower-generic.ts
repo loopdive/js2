@@ -249,7 +249,7 @@ export function lowerIrFunctionBody<S, Slot>(
     paramIdx.set(p.value, idx);
     paramTypeOf.set(p.value, p.type);
   });
-  const { packed, place, definition, useCount } = places;
+  const { packed, place, definition } = places;
   const definitionOf = (v: IrValueId): IrInstr | undefined => {
     const row = definition[v] ?? NONE;
     return row === NONE ? undefined : packed.sources[row];
@@ -564,7 +564,7 @@ export function lowerIrFunctionBody<S, Slot>(
       else if (place[value] === Place.stored) {
         emitInstrTree(instr, out);
         storeValue(value, out);
-      } else if (useCount[value] === 0 && places.isDropped(definition[value]!, value)) {
+      } else if (places.isDropped(definition[value]!, value)) {
         emitInstrTree(instr, out);
         emitter.emitDrop(out);
       }

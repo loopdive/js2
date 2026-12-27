@@ -1,7 +1,8 @@
 ---
 id: 9921
 title: "The checks before the output and the Wasm output read the columns of a function"
-status: in-progress
+status: done
+completed: 2026-12-27
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
@@ -70,3 +71,7 @@ plain loops over numbers, so that they read the same in any C-like language.
 - 805 programs of `scripts/prepared-byte-identity.mts` with `JS2WASM_VALIDATE_PREPARED=1`: same output.
 - Left: a projected function is read into columns again after the freeze has copied its types (about 0.4 s for Acorn).
   Keeping the columns from the last optimizer step to the output removes it, once all steps work on them.
+- One intended difference, in no program above: a pure value that a loop reads as its condition and once more at the end
+  of the same buffer (`do { n += was ? y : x } while ((was = x > y * 2))`) was computed twice and is now kept in a local.
+- The search for the consumer of a value (`consumes`) and the independent check of the schedule still use a small set for
+  each question.

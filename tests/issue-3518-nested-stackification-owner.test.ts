@@ -126,11 +126,14 @@ describe("nested stackification", () => {
     expect(stackified(branch, call(null, [RESULT]))).toEqual(expected);
   });
 
-  it("keeps a value stored that a loop reads as its condition and in the same buffer", () => {
+  it.each([
+    ["an effectful", call(VALUE)],
+    ["a pure", add(VALUE, OTHER, OTHER)],
+  ])("keeps %s value stored that a loop reads as its condition and in the same buffer", (_label, defined) => {
     const loop: IrInstr = {
       kind: "while.loop",
       label: 0,
-      cond: [call(VALUE), slotWrite(5, VALUE)],
+      cond: [defined, slotWrite(5, VALUE)],
       condValue: asValueId(VALUE),
       body: [],
       ...value(null),
