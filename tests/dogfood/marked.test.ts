@@ -1,11 +1,9 @@
 // Thin vitest wrapper around the marked dogfood harness (#3716).
 //
-// This asserts the harness contract, not full marked conformance:
-//   - the pinned-tarball integrity gate holds,
-//   - the plain-JavaScript entry compiles and validates despite checker-only
-//     diagnostics (the #3715 evolving-array issue remains a compiler gap),
-//   - runtime rendering failures remain recorded for separate triage.
+// Keep the published entry, its callable data exports and the complete HTML output
+// of the pinned fixtures together. The upstream suite is measured separately.
 
+import { readdirSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,14 +37,20 @@ describe("marked dogfood harness (#3716)", () => {
       expect(report.validation).toBeTruthy();
       expect(report.summary?.headline).toBeTypeOf("string");
 
-      // Marked is plain published JavaScript. The harness deliberately skips
-      // checker-only semantic diagnostics, so #3715 must not prevent a binary
-      // from being emitted and validated. Runtime failures are measured below
-      // the compile/validation boundary and belong to separate issues.
       expect(report.compile.success).toBe(true);
       expect(report.compile.binaryBytes).toBeGreaterThan(0);
       expect(report.validation.validates).toBe(true);
       expect(report.diff.runnable).toBe(true);
+      expect(report.diff.exports).toEqual(
+        expect.arrayContaining(["getDefaults", "lexer", "marked", "parse", "parseInline", "parser", "walkTokens"]),
+      );
+      const fixtures = readdirSync(join(HERE, "fixtures", "marked-inputs"))
+        .filter((name) => name.endsWith(".md"))
+        .sort();
+      expect(fixtures.length).toBeGreaterThanOrEqual(8);
+      expect(
+        report.diff.fixtures.map(({ fixture, status }: { fixture: string; status: string }) => [fixture, status]),
+      ).toEqual(fixtures.map((name) => [name, "equal"]));
     },
   );
 });

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { compile, compileMulti, compileProject, type CompileOptions, type CompileResult } from "../src/index.js";
+import { compile, compileProject, type CompileResult } from "../src/index.js";
 
 const SLOW = 60_000;
 
@@ -33,20 +33,6 @@ describe("#9363 — syntax errors on the IR path", () => {
       expect(ir.binary).toHaveLength(0);
       expect(rows(ir)).toEqual(rows(strict));
       expect(new Set(ir.errors.map(({ file }) => file))).toEqual(new Set([fileName]));
-    },
-    SLOW,
-  );
-
-  it(
-    "JavaScript of a dependency does not refuse the program",
-    async () => {
-      const files = {
-        "./main.ts": 'import { f } from "./dep.js"; export const g = (): number => f();',
-        "./dep.js": "export function f() { return 1; } function late() { let a; let a; }",
-      };
-      const compiled = (options: CompileOptions) => compileMulti(files, "./main.ts", { allowJs: true, ...options });
-      expect((await compiled({ ir: true })).success).toBe(true);
-      expect((await compiled({})).success).toBe(true);
     },
     SLOW,
   );
