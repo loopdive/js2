@@ -7,6 +7,7 @@ import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { BORDERS } from "./characters.js";
 import { isOwnCode } from "./library.js";
+import { OBJECT_CALLS } from "./objects/prelude.js";
 import { refuse } from "./diagnostics.js";
 import type { Node } from "./syntax.js";
 import { EXTERNREF, F64, I32, I64, irTypeOf, STRING } from "./types.js";
@@ -171,13 +172,12 @@ export function runtimeCall(
   args: readonly PythonValue[],
   at: Node,
 ): PythonValue | undefined {
+  const ids = args.map(({ id }) => id);
+  if (body.module.isPrelude && Object.hasOwn(OBJECT_CALLS, name)) return OBJECT_CALLS[name]!(body, ids);
   if (!(body.module.isPrelude || isOwnCode(body.module.name)) || !Object.hasOwn(RUNTIME_CALLS, name)) return undefined;
   args.forEach(({ type }, index) => {
     const isWanted = index < (TEXTS[name] ?? 0) ? type === "str" : type === "int" || type === "float";
     if (!isWanted) refuse(`${name}() with a value of type ${type} is not supported`, at);
   });
-  return RUNTIME_CALLS[name]!(
-    body,
-    args.map(({ id }) => id),
-  );
+  return RUNTIME_CALLS[name]!(body, ids);
 }

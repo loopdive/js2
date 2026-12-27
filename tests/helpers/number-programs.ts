@@ -30,6 +30,8 @@ export async function buildNumberProgram(source: string, backend: Backend, excep
     realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => Buffer.from(result.binary).includes(name)),
     // A store into an object.
     storesMembers: Buffer.from(result.binary).includes("__member_set"),
+    // (#10062) The quick test whether an array is iterated by its indices.
+    testsIteration: Buffer.from(result.binary).includes("iterates-by-indices"),
   };
 }
 
