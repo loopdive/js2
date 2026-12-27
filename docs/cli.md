@@ -412,6 +412,20 @@ A program that has to change built-ins first can freeze them later, by calling `
 js2wasm main.js --freeze-built-ins --guard-keys
 ```
 
+### `--omit-function-source`
+
+Leaves the source text of the program's functions out of the module. Every function converted to a string is then
+`function () { [native code] }`, which the language allows. From JavaScript: `{ omitFunctionSource: true }`. On the IR
+path only: with `--no-ir` it does nothing.
+
+Without the flag, js2 already leaves the texts out of a program that holds no code that can convert a function to a
+string. One `String(value)` of a value that may be anything keeps them all, so most larger programs gain. Do not use the
+flag with a program that reads its functions' texts, for example to find the names of parameters.
+
+```bash
+js2wasm main.js --omit-function-source
+```
+
 ### `--js-string-builtins`
 
 On the IR path with `--target standalone`: a string that JavaScript passes to an export
@@ -534,13 +548,16 @@ to the OS user cache directory (`$XDG_CACHE_HOME` or `~/.cache` on Linux,
 With `--ir` the directory also keeps the optimized functions of a build, and
 later builds link them instead of making them again. The output is the same.
 
-With `--ir -O0`, a build for development, a program that prints objects is
-linked to a console library that is compiled once. The first such build takes
-about a minute longer, and later ones about half the time of a build without
-the cache. The module has about 2 MB, or 3 MB where the program picks
-built-ins by names made at run time (`Math[name]()`). `--emit-wat` compiles without the library.
-A program that does not fit on the library is compiled as without the cache,
-and a warning says why.
+With `--ir` and `-O0` or `--prefer quick-build`, a build for development, a
+program that prints objects is linked to a compiled console library, and one
+that uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
+`structuredClone` and so on) to a compiled library of these. Such a build takes
+less than half the time. The npm package brings both libraries; in a checkout of js2 the first
+build makes the one it needs, which takes about a minute. The module has 2 to
+5 MB, more with the web classes or where the program picks built-ins by names
+made at run time (`Math[name]()`). `crypto`, `Temporal`, `Intl` and
+`--emit-wat` compile without a library. A program that does not fit on the
+library is compiled as without the cache, and a warning says why.
 
 ### `--host-bridge <auto|always|off>`
 

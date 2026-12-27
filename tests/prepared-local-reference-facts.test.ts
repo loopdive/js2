@@ -444,6 +444,35 @@ function cells(mutable: boolean, type: ValType = any, locals: ValType[] = [owner
   return mod;
 }
 
+it.each(["call", "tail", "shared"])("joins indirect exits and forgets mutable fields (%s)", (mode) => {
+  const mod = cells(true, any, [owner, any, ref]);
+  const write = add(mod, "write", [owner], [ref], [get(0), nil, clear, ...record]);
+  mod.tables.push({ elementType: "funcref", min: 1 });
+  mod.elements.push({ tableIdx: 0, offset: [n(0)], funcIndices: [write] });
+  const target = { typeIdx: mod.functions[write]!.typeIdx, tableIdx: 0 };
+  const invoke: NeutralInstr[] = [get(0), n(0)];
+  if (mode === "call") invoke.push({ op: "call_indirect", ...target }, { op: "return" });
+  else invoke.push({ op: "return_call_indirect", ...target });
+  const branch = (value: number): NeutralInstr[] => [
+    get(1),
+    n(value),
+    { op: "i32.eq" },
+    { op: "if", blockType: empty, then: invoke },
+  ];
+  const body = mode === "shared" ? [...branch(1), ...branch(2), nil] : [...branch(1), nil];
+  const bridge = add(mod, "bridge", [owner, i32], [ref], body);
+
+  // The indirect exit returns a record and clears the previously read field.
+  const save = [...record, box, tee(1), load, set(2)];
+  const returned = [get(1), get(0), call(bridge), tee(3), isNull];
+  mod.functions[0]!.body = [...save, ...returned, get(1), load, isNull, { op: "i32.sub" }];
+  const before = runner(mod);
+  const after = runner(carryLocalReferenceFacts(mod));
+  const expected = mode === "shared" ? [1, -1, -1] : [1, -1, 1];
+  expect([before(0), before(1), before(2)]).toEqual(expected);
+  expect([after(0), after(1), after(2)]).toEqual(expected);
+});
+
 it("keeps a trapping struct.get when its declared non-null field makes the result test constant", () => {
   const mod = cells(false, { kind: "ref", typeIdx: 0 });
   mod.functions[0]!.body = [

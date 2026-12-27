@@ -39,6 +39,7 @@ export interface ReceiverArgumentLayout {
   readonly field: number;
   readonly misses: number;
   readonly receiver: number;
+  readonly sloppyReceiver?: number;
   readonly propMap: number;
   readonly cursorReceivers?: ReadonlyMap<number, number>;
   readonly wordProof?: AsciiWordProofLayout;
@@ -248,11 +249,12 @@ function layoutLoad(ops: readonly NeutralInstr[], i: number, owner: number, d: R
 // reference points at live cells. Retiring a binding clears the same vector.
 function receiverView(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, d: ReceiverArgumentLayout, target: Target) {
   const [arg, receiver, owner, , , , save] = fn.body;
+  const normalizer = target(receiver);
   const n = sig.params.length;
   if (
     arg?.op !== "local.get" ||
     sig.params[arg.index]?.kind !== "anyref" ||
-    target(receiver) !== d.receiver ||
+    (normalizer !== d.receiver && normalizer !== d.sloppyReceiver) ||
     owner?.op !== "local.set" ||
     fn.locals[owner.index - n]?.type.kind !== "anyref" ||
     !layoutLoad(fn.body, 5, owner.index, d) ||
@@ -261,19 +263,27 @@ function receiverView(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, d: Recei
   )
     return;
   const rest = fn.body.slice(7);
+  const isSloppy = normalizer !== d.receiver;
   let unsafe = false,
     used = false;
   walkInstructionDag(rest, (op) => {
     if (isTailCall(op)) unsafe = true;
     if (!isLocalAccess(op)) return;
+    // The entry takes the receiver of the function in the place of the argument.
+    if (isSloppy && op.index === arg.index) unsafe = true;
     if (op.op !== "local.get" && (op.index === owner.index || op.index === save.index || op.index === arg.index))
       unsafe = true;
     used ||= op.index === save.index;
   });
   if (unsafe || !used) return;
-  return { fn, sig, owner: owner.index, argument: arg.index, layout: save.index, rest };
+  // Sloppy code can have another receiver than its caller passed.
+  const same = isSloppy ? [owner.index] : [owner.index, arg.index];
+  return { fn, sig, owner: owner.index, argument: arg.index, layout: save.index, rest, same, isSloppy };
 }
 type View = NonNullable<ReturnType<typeof receiverView>>;
+
+/** The entry of a sloppy function takes an object. Sloppy code always has one as its receiver, strict code may not. */
+const mayEnter = (caller: Pick<View, "isSloppy">, callee: View): boolean => caller.isSloppy || !callee.isSloppy;
 
 // Require the private method-tag test and both original miss branches.
 // The original dispatcher and the closure argument remain untouched.
@@ -320,7 +330,7 @@ export function operand(
 // Preserve a copied receiver only where the copy dominates. A shared
 // instruction buffer can have multiple entry paths, so never inherit facts
 // into it. Assignments from a child do not establish facts at its join.
-function receiverAliases({ rest, owner, argument }: Pick<View, "rest" | "owner" | "argument">) {
+function receiverAliases({ rest, same }: Pick<View, "rest" | "same">) {
   const writes = new Map<number, number>();
   const shared = sharedIn(rest);
   for (const row of rowsOf(rest, LOCAL_WRITES)) {
@@ -347,7 +357,7 @@ function receiverAliases({ rest, owner, argument }: Pick<View, "rest" | "owner" 
       if (
         (op.op === "local.set" || op.op === "local.tee") &&
         writes.get(op.index) === 1 &&
-        (local(ops[i - 1], owner) || local(ops[i - 1], argument))
+        same.some((receiver) => local(ops[i - 1], receiver))
       ) {
         assignments.set(op.index, i);
         next = { local: op.index, before: next };
@@ -358,7 +368,7 @@ function receiverAliases({ rest, owner, argument }: Pick<View, "rest" | "owner" 
   return (ops: NeutralInstr[], source: ReturnType<typeof operand>) => {
     if (!source) return false;
     const { local, at } = source;
-    if (local === owner || local === argument) return true;
+    if (same.includes(local)) return true;
     const facts = starts.get(ops);
     if ((facts?.assignments.get(local) ?? Infinity) < at) return true;
     for (let alias = facts?.inherited; alias; alias = alias.before) {
@@ -655,6 +665,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
       if (
         id === undefined ||
         !bridge ||
+        !mayEnter(v, views.get(bridge.entry)!) ||
         !sameReceiver(ops, operand(ops, k, bridge.sig.params.length, signature, target))
       )
         return false;
@@ -771,7 +782,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
       locals: extra.map((l) => v.fn.locals[l - n]!),
       body: [
         ...remapReceiverLocals(v.fn.body.slice(0, 7), (l) => (l < n ? l : n + extra.indexOf(l))),
-        ...v.sig.params.map((_, j) => get(j)),
+        ...v.sig.params.map((_, j) => get(v.isSloppy && j === v.argument ? n : j)),
         get(n + 1),
         pairCall({ op: "call", funcIdx: entry }, i, "projected"),
       ],
@@ -783,10 +794,10 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
   }
 
   function profiledCalls(written: ReadonlyMap<number, number> | undefined): ProfiledReceiverCalls {
-    const sources = new Map<number, { argument: number; layout: number }>();
+    const sources = new Map<number, Pick<View, "argument" | "layout" | "isSloppy">>();
     for (const [original, entry] of entries) {
       const v = views.get(original)!;
-      const source = { argument: v.argument, layout: v.sig.params.length };
+      const source = { argument: v.argument, layout: v.sig.params.length, isSloppy: v.isSloppy };
       sources.set(entry, source);
       const writtenEntry = written?.get(entry);
       if (writtenEntry !== undefined) sources.set(writtenEntry, source);
@@ -801,8 +812,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
         if (!sameReceiver) {
           sameReceiver = receiverAliases({
             rest: functions[caller]!.body,
-            owner: source.argument,
-            argument: source.argument,
+            same: [source.argument],
           });
           aliases.set(caller, sameReceiver);
         }
@@ -815,17 +825,16 @@ export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, 
           layout: source.layout,
           record: (invoke: Extract<NeutralInstr, { op: "call" }>) => pairCall(invoke, caller, "forwarded"),
         });
-        let entry = entries.get(callee);
-        if (entry !== undefined) {
-          if (views.get(callee)?.argument !== receiverArgument) return;
-          return forward(entry);
-        }
         const previous = planned.get(callee);
-        if (previous) return previous.view.argument === receiverArgument ? forward(previous.entry) : undefined;
+        const known = entries.get(callee) ?? previous?.entry;
         const sig = signature(callee);
-        const view = sig && receiverView(functions[callee]!, sig, d, target);
-        if (!view || view.argument !== receiverArgument) return;
-        entry = functions.push(view.fn) - 1;
+        const view =
+          known === undefined
+            ? sig && receiverView(functions[callee]!, sig, d, target)
+            : (previous?.view ?? views.get(callee));
+        if (view?.argument !== receiverArgument || !mayEnter(source, view)) return;
+        if (known !== undefined) return forward(known);
+        const entry = functions.push(view.fn) - 1;
         planned.set(callee, { view, entry });
         return forward(entry);
       },

@@ -27,12 +27,13 @@ const TESTS = seek(["object.is_null", "object.is", "object.same"]);
 const FIELD_ACCESSES = seek(["record.get", "record.set"]);
 const STORES = seek(["record.set"]);
 const EXITS = seek(["br", "br_if", "br_table", "br_on_non_null", "try_table"]);
-const RETURNS = seek(["return", "return_call", "function.tail_call"]);
+const RETURNS = seek(["return", "return_call", "return_call_indirect", "function.tail_call"]);
 /** What reaches another function or writes a field that others can see. */
 const CALLS_AND_STORES = seek([
   "call",
   "return_call",
   "call_indirect",
+  "return_call_indirect",
   "function.call",
   "function.tail_call",
   "record.set",
@@ -1135,6 +1136,7 @@ function referenceScanner(ctx: FunctionFacts) {
           result(last && fact(state, last));
           state = undefined;
           break;
+        case "return_call_indirect":
         case "function.tail_call":
           result();
           state = undefined;

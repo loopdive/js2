@@ -27,7 +27,7 @@ import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bo
 
 const STORES = seek(["record.set"]);
 
-const STORES_AND_EXITS = seek(["record.set", "return", "return_call", "function.tail_call"]);
+const STORES_AND_EXITS = seek(["record.set", "return", "return_call", "return_call_indirect", "function.tail_call"]);
 
 const writesRecords = holding("record.set");
 

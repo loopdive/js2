@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as path from "path";
+import { parseJsonConfigFileContent, readConfigFile, resolveModuleName, sys } from "./type-checker.js";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
 import { rewriteCjsRequire } from "./cjs-rewrite.js";
@@ -10,6 +11,7 @@ import {
 } from "./cjs-standalone-env-fold.js";
 import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
+import { BrowserFiles, type BrowserManifest } from "./resolve/browser-files.js";
 import { resolveConsumerDrivenImports } from "./resolve/consumer-driven-barrels.js";
 import {
   importSpecifier,
@@ -25,7 +27,7 @@ export { type KeyedProjectGraph, keyedProjectGraph } from "./resolve/keyed-proje
 interface PackageScope {
   readonly directory: string;
   /** What the manifest's JSON holds: null, or a value whose members may have any type. */
-  readonly manifest: { readonly imports?: unknown; readonly type?: unknown } | null;
+  readonly manifest: (BrowserManifest & { readonly imports?: unknown; readonly type?: unknown }) | null;
 }
 
 export interface ModuleResolutionDiagnostic {
@@ -82,6 +84,8 @@ export class ModuleResolver {
    */
   private readonly esmPackageExports: boolean;
   private readonly conditions: ExportConditions;
+  /** What packages name for a page, for a program that runs on one. */
+  readonly browserFiles: BrowserFiles | undefined;
   /**
    * Create a resolver rooted at a directory.
    *
@@ -98,7 +102,9 @@ export class ModuleResolver {
     const define = options?.define;
     const target = requestedCompileTarget(options);
     this.esmPackageExports = target === "standalone";
-    this.conditions = options?.platform === "web" ? PAGE_CONDITIONS : NODE_CONDITIONS;
+    const isForPage = options?.platform === "web";
+    this.conditions = isForPage ? PAGE_CONDITIONS : NODE_CONDITIONS;
+    this.browserFiles = isForPage ? new BrowserFiles((filePath) => this.packageScope(filePath)) : undefined;
     this.foldEnvironment = (source, others) => foldStandaloneProcessEnv(source, define, others);
     this.foldSource =
       target === "standalone"
@@ -179,10 +185,10 @@ export class ModuleResolver {
       return {};
     }
 
-    const configFile = ts.readConfigFile(tsconfigPath, (p) => getFs()!.readFileSync(p, "utf-8"));
+    const configFile = readConfigFile(tsconfigPath, (p) => getFs()!.readFileSync(p, "utf-8"));
     if (configFile.error || !configFile.config) return {};
 
-    const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, this.rootDir);
+    const parsed = parseJsonConfigFileContent(configFile.config, sys, this.rootDir);
     const result: Partial<ts.CompilerOptions> = {};
     if (parsed.options.paths) {
       result.paths = parsed.options.paths;
@@ -257,7 +263,7 @@ export class ModuleResolver {
     }
 
     // Use TypeScript's module resolution
-    const result = ts.resolveModuleName(specifier, resolutionContainingFile, this.compilerOptions, this.host);
+    const result = resolveModuleName(specifier, resolutionContainingFile, this.compilerOptions, this.host);
 
     let resolved: string | null = null;
     if (result.resolvedModule) {

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8537) Loops over the places of a vector: i32 indices that need no check, since the loop itself bounds them. */
 import type { IrFunctionBuilder } from "../builder.js";
+import { irBool } from "../numeric/boolean-brand.js";
 import { IN_BOUNDS, type IrLabelId, irVal, type IrType, type IrValueId } from "../nodes.js";
 
 export const I32: IrType = irVal({ kind: "i32" });
@@ -55,6 +56,34 @@ export function numbersInTurn(b: IrFunctionBuilder, vector: IrValueId) {
     element: () => b.emitVecGet(vector, b.emitSlotRead(place), irVal({ kind: "f64" }), IN_BOUNDS),
     update: () => advance(b, place),
   };
+}
+
+/** What a loop reads of an array: its length, and the element under an index below that. */
+export interface ElementsByIndex {
+  length(): IrValueId;
+  at(index: IrValueId): IrValueId;
+}
+
+/** The parts of a loop over such elements, whose number may be any length of an array. */
+export function elementsInTurn(b: IrFunctionBuilder, { length, at }: ElementsByIndex) {
+  const F64 = irVal({ kind: "f64" });
+  const number = (value: number) => b.emitConst({ kind: "f64", value }, F64);
+  const index = b.declareSlot("__forof_i", { kind: "f64" });
+  b.emitSlotWrite(index, number(0));
+  return {
+    cond: () => b.emitBinary("f64.lt", b.emitSlotRead(index), length(), irBool()),
+    element: () => at(b.emitSlotRead(index)),
+    update: () => b.emitSlotWrite(index, b.emitBinary("f64.add", b.emitSlotRead(index), number(1), F64)),
+  };
+}
+
+/** Runs `body` for each index below `length`. */
+export function indexLoop(b: IrFunctionBuilder, length: IrValueId, body: (index: IrValueId) => void): void {
+  const { cond, element, update } = elementsInTurn(b, { length: () => length, at: (index) => index });
+  whileLoop(b, cond, () => {
+    body(element());
+    update();
+  });
 }
 
 /** An i32 slot that holds `start`. */
