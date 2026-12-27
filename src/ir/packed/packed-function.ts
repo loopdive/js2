@@ -162,7 +162,9 @@ export class PackedFunction {
 
   /** A value that nothing has yet. */
   newValue(): number {
-    return this.valueCount++;
+    const value = this.valueCount++;
+    if (value >= this.valueRange) this.valueRange = value + 1;
+    return value;
   }
 
   /** Calls `visit` with every instruction, in program order. */
