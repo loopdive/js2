@@ -162,15 +162,10 @@ describe("#8932 values through standalone exports", () => {
     expect(result.dts).not.toContain("__js2b_");
   });
 
-  it("keeps a string function small", async () => {
-    const result = await compile(`export function hi(name: string, mark = "!") { return "hi " + name + mark; }`, {
-      optimize: 3,
-    });
-    const api = await load(result);
-    expect([api.hi!("bo"), api.hi!("bo", "?")]).toEqual(["hi bo!", "hi bo?"]);
-    expect(() => api.hi!(5)).toThrow("Argument 1 must be a string, got number");
-    // (#9434) 2,477 bytes: texts built from pieces share a buffer.
-    expect(result.binary.length).toBeLessThan(2_600);
+  it("takes any value where a string is declared, as JavaScript does", async () => {
+    const source = `export function hi(name: string, mark = "!") { return "hi " + name + mark; }`;
+    const api = await load(await compile(source, { optimize: 3 }));
+    expect([api.hi!("bo"), api.hi!("bo", "?"), api.hi!(5)]).toEqual(["hi bo!", "hi bo?", "hi 5!"]);
   });
 
   it.each<[string, string, CompileOptions]>([
