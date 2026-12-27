@@ -4,6 +4,7 @@ import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
+import { localGet as get, localSet as set, i32Const as n } from "./emit-idioms.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { buildOrdinaryObjectNewDataEntry } from "./ordinary-object-descriptor-data.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
@@ -12,15 +13,13 @@ import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 import { withPlaceForHash } from "./string-literal-bodies.js";
 
 const empty = { kind: "empty" } as const;
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const n = (value: number): PlainInstr => ({ op: "i32.const", value });
-
-/** A cut-out piece of a text has no place for its hash: the key (local 1) becomes a string that keeps one. */
-function keepHashOfKey(
-  d: Pick<BuiltinFunctionPrototypeOperands, "flatStringType" | "hashedStringType" | "hashKey">,
+/** A cut-out piece of a text has no place for its hash: the key becomes a string that keeps one. */
+export function keepHashOfKey(
+  index: number,
+  d: Pick<BuiltinFunctionPrototypeOperands, "flatStringType" | "hashedStringType">,
+  onPromotion: NeutralInstr[] = [],
 ): NeutralInstr[] {
-  const key: NeutralInstr[] = [get(1), { op: "value.to_object" }];
+  const key: NeutralInstr[] = [get(index), { op: "value.to_object" }];
   const layout = { nativeStrTypeIdx: d.flatStringType, hashedStrTypeIdx: d.hashedStringType };
   return [
     ...key,
@@ -35,10 +34,8 @@ function keepHashOfKey(
       then: [
         ...withPlaceForHash(layout, [...key, { op: "object.as", type: d.flatStringType }]),
         { op: "value.from_object" },
-        set(1),
-        get(1),
-        { op: "call", funcIdx: d.hashKey },
-        { op: "drop" },
+        set(index),
+        ...onPromotion,
       ],
     },
   ];
@@ -142,7 +139,8 @@ export function inheritedSetCheck(
               objectField(OBJECT_FIELD.flags),
               uncertain(0),
               ...excludeString(0),
-              ...keepHashOfKey(d),
+              // The absence check reads the field directly, so fill a new slot now.
+              ...keepHashOfKey(1, d, [get(1), { op: "call", funcIdx: d.hashKey }, { op: "drop" }]),
               get(1),
               { op: "value.to_object" },
               { op: "object.is", type: d.hashedStringType },

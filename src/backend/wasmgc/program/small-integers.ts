@@ -101,5 +101,8 @@ function keepsSmallIntegers(fn: WasmFunction<NeutralInstr>, native: NumericProje
 
 export function keepSmallIntegers<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, closed: M): M {
   const native = numericProjection(original, closed);
-  return native?.canBox ? native.finish(closed.functions.map((fn) => keepsSmallIntegers(fn, native))) : closed;
+  if (!native?.canBox) return closed;
+  return native.finish(
+    closed.functions.map((fn) => (native.readsNumbers(fn.body) ? keepsSmallIntegers(fn, native) : fn)),
+  );
 }

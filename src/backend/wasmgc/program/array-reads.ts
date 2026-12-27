@@ -17,10 +17,11 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren, walkInstructionDag, withBody } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { projectionRewriter } from "./closed-projection.js";
@@ -85,13 +86,10 @@ export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInst
     if (sameLocal(ops[i - 3], ops[i - 1]) && isRead(ops[i]!, general.get)) return general.get;
     return;
   };
+  const reads = callersOf(mod, [general.fused, general.get]);
   const functions = mod.functions.map((fn, index) => {
     if (index === general.get || index === general.fused) return fn;
-    let reads = false;
-    walkInstructionDag(fn.body, (op) => {
-      reads ||= isRead(op, general.fused) || isRead(op, general.get);
-    });
-    if (!reads) return fn;
+    if (!reads(fn.body)) return fn;
     const literalKey = literalKeys(fn);
     const rewrite = projectionRewriter((ops, child) =>
       ops.map((op, i) => {

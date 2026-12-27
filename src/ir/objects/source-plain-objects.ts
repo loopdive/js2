@@ -615,6 +615,23 @@ function writtenFamily(
   return makesArray ? "array" : undefined;
 }
 
+/** {@link writtenFamily}, and the family of the global functions where `node` reads one as a value. */
+function writtenFamilies(node: ts.Node, globals: SurveyedGlobals): readonly RealmFamily[] {
+  const written = writtenFamily(node, globals);
+  const families: readonly RealmFamily[] = written === undefined ? [] : [written];
+  return written === "function" || readsHeldGlobalFunction(node, globals) ? [...families, "globalFunction"] : families;
+}
+
+/** The families whose members `node` reaches without a constructor's name: off a chain, a pattern or a `with` object. */
+function familiesReached(node: ts.Node): readonly RealmFamily[] {
+  const reachesRoot = deletesRootConversion(node) || namesInheritedGlobal(node);
+  return [
+    ...(reachesRoot ? (["object"] as const) : []),
+    ...rootFamiliesTaken(node),
+    ...(asksArrayUnscopables(node) ? (["symbol"] as const) : []),
+  ];
+}
+
 /** Whether evaluating `node` makes a function value. */
 const makesFunction = (node: ts.Node): boolean =>
   mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
@@ -814,10 +831,7 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || isWrittenObject(node as ts.Identifier);
     }
-    const written = writtenFamily(node, globals);
-    if (written !== undefined) realmFamilies.add(written);
-    // A written "function" is a global function read as a value.
-    if (written === "function" || readsHeldGlobalFunction(node, globals)) realmFamilies.add("globalFunction");
+    for (const family of writtenFamilies(node, globals)) realmFamilies.add(family);
     if (lane.generatorObjects) {
       coroutineFamilies(node).forEach((family) => realmFamilies.add(family));
       syncGenerators ||= isSyncGeneratorFunction(node);
@@ -844,15 +858,13 @@ export function programObjects(
     copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
-    if (deletesRootConversion(node) || namesInheritedGlobal(node)) realmFamilies.add("object");
-    for (const family of rootFamiliesTaken(node)) realmFamilies.add(family);
+    for (const family of familiesReached(node)) realmFamilies.add(family);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     functionPrototypes.note(node, objectStatic, use === "value" ? ctor : undefined);
     setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);
     for (const name of wellKnownSymbolsRead(node)) symbolKeys.add(name);
-    if (asksArrayUnscopables(node)) realmFamilies.add("symbol");
     iteratorKey ||= spreadCall || symbolKeys.has("iterator");
     namesSymbol ||= namesSymbolValue(node, isolatedSymbolBinding);
     globalObject ||= readsGlobalObject(node, globals, topLevelThis, readsScriptProperty);
@@ -914,6 +926,7 @@ export function programObjects(
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
   iteratorKey = (iterates && reserveTrappedIteration(realmFamilies, computedRead, methods)) || iteratorKey;
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
+    argumentsObjects,
     held: iterableCollections.size > 0,
     iterated: iterates || namesIteratingStatic(memberNames),
     yieldsEntries: iterableCollections.has("Map") || memberNames.has("entries"),
@@ -1330,20 +1343,22 @@ function reserveTrappedIteration(
  * The iterators the program may create. (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an
  * array iterator; (#8119) so does its @@iterator, which is their `values` read as a value: `namesKind`. (#8126) A Map or
  * a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values` read as a value), and
- * by an iteration that may reach a Map or a Set (Array.from included).
+ * by an iteration that may reach a Map or a Set (Array.from included). (#9838) An arguments object iterates by the
+ * `values` of an array (§10.4.4.6), also in a program without arrays.
  */
 function reserveIterators(
   realmFamilies: Set<RealmFamily>,
   methodValues: Set<string>,
   iteratorKey: boolean,
   namesKind: boolean,
-  /** `yieldsEntries`: the default iterator of a Map is its `entries`. */
-  collections: { readonly held: boolean; readonly iterated: boolean; readonly yieldsEntries: boolean },
+  /** `held`: a Map or a Set; `yieldsEntries`: the default iterator of a Map is its `entries`. */
+  iteration: Readonly<Record<"argumentsObjects" | "held" | "iterated" | "yieldsEntries", boolean>>,
 ): void {
-  if (collections.held && (namesKind || collections.iterated)) {
+  if (iteration.argumentsObjects && (iteratorKey || iteration.iterated)) realmFamilies.add("array");
+  if (iteration.held && (namesKind || iteration.iterated)) {
     realmFamilies.add("collectionIterator");
     // An entry is an Array, which the program may iterate in its turn.
-    if (collections.yieldsEntries) realmFamilies.add("array");
+    if (iteration.yieldsEntries) realmFamilies.add("array");
     if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
   if (namesKind && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {

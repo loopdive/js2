@@ -38,6 +38,7 @@ import {
   emitAsciiTokenRegionAt,
   emitAsciiWordEntryAt,
 } from "./strings/ascii-prefix-lowering.js";
+import { vectorMethodCall } from "./arrays/vector-methods.js";
 import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
 import { emitBackwardArrayScan, type BackwardMaskBinding } from "./arrays/backward-array-scan.js";
 import { emitScopeScanGuards } from "./arrays/scope-scan-lowering.js";
@@ -57,6 +58,7 @@ import {
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
+import { numbersInTurn } from "./arrays/place-loops.js";
 import { lowerSizedVector } from "./arrays/sized-vector-lowering.js";
 import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
 import { vectorNumberForUser } from "./dynamic/vector-number-uses.js";
@@ -3068,7 +3070,7 @@ type LeafBinder = (leaf: BindingLeaf) => (value: IrValueId) => void;
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf) => (value) => {
     const boxed = () => boxDynamicStoreOperand(value, leaf.name, cx);
-    if (hoisting.matchingVarBinding(leaf, cx.scope)) return assignmentTargetReference(leaf.name, cx)(boxed());
+    if (hoisting.writesExistingBinding(leaf, cx)) return assignmentTargetReference(leaf.name, cx)(boxed());
     if (initializeEntryLexical(leaf, boxed, cx)) return;
     if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
@@ -4003,6 +4005,13 @@ function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
     cx.logicalVectorConsumed?.add(expr);
   }
   return value;
+}
+
+/** A call that the facts of the whole program know, unless its receiver is a number vector. */
+function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
+  const called = vectorMethodCall(expr);
+  if (called && cx.resolver?.numberVectors?.isVector(called.receiver)) return undefined;
+  return functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
 }
 
 /** (#9115) The array `expr` makes, where the program uses it only as such and no vector stands for it. */
@@ -6436,7 +6445,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // (#8587) A discarded call enters here directly. It may continue a chain without a `?.` of its own (`o?.f()();`).
   const chain = lowerPreparedOptionalChain(expr, cx);
   if (chain !== undefined) return chain;
-  const sealed = functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
+  const sealed = lowerCallOffVectors(expr, cx);
   if (sealed !== undefined) return sealed;
   const ownPropertyMethod = admittedOwnPropertyCallMethod(expr);
   if (ownPropertyMethod !== undefined) return lowerOwnPropertyMethodCall(expr, ownPropertyMethod, cx);
@@ -7757,7 +7766,7 @@ function lowerMethodCallWithSourcePlan(
 ): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerMethodCallWithSourcePlan(expr, cx, statementPosition));
-  const sealed = functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
+  const sealed = lowerCallOffVectors(expr, cx);
   if (sealed !== undefined) return sealed;
   if (!ts.isPropertyAccessExpression(expr.expression)) {
     demoteToLegacy("method-call-unsupported", `ir/from-ast: malformed method call in ${cx.funcName}`);
@@ -9708,6 +9717,11 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
     return;
   }
 
+  if (iterableT.kind === "vec" && cx.resolver?.numberVectors?.isVector(stmt.expression)) {
+    lowerForOfNumbers(stmt, cx, iterableV);
+    return;
+  }
+
   // 2. Resolve the loop-variable name. The selector enforces a single
   //    Identifier-named decl in `(const|let)` form. Shared between vec
   //    and iter-host arms.
@@ -10845,6 +10859,17 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
       );
     },
   });
+}
+
+/** (#9562) The loop over a number vector. */
+function lowerForOfNumbers(stmt: ts.ForOfStatement, cx: LowerCtx, vector: IrValueId): void {
+  const head = forOfHeadStore(stmt, cx);
+  const { cond, element, update } = numbersInTurn(cx.builder, vector);
+  const step = (bodyCx: LowerCtx): void => {
+    head(element(), bodyCx);
+    lowerStmt(stmt.statement, bodyCx);
+  };
+  lowerLoopFrame(stmt, cx, { cond, step, update });
 }
 
 /** The assignment of a step's `value` to a loop head that is no declaration: its pattern, or its reference's PutValue. */
@@ -13116,6 +13141,8 @@ function additiveLaneOf(cx: LowerCtx): AdditiveLane {
  */
 function additiveOperandProof(node: ts.Expression, cx: LowerCtx): AdditiveProof | null {
   if (addsAsCarrier(node, cx)) return "dynamic";
+  // (#9562) What `pop` answers may be `undefined` for the checker.
+  if (cx.resolver?.numberVectors?.readsNumber(node)) return "number";
   if (nativeStaticRegExpBuilt(peelParensExpr(node), cx.resolver)) return "regexp";
   const proof = proveAdditiveOperand(node, cx);
   return proof === "no-checker" ? null : proof;

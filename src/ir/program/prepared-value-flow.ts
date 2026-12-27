@@ -3,6 +3,7 @@ import { dominanceOf } from "../analysis/dominance.js";
 import { preparedReturnedArguments } from "../analysis/prepared-call-effects.js";
 import { slotSsaOf, type SlotDef } from "../analysis/slot-ssa.js";
 import { irValueTypes } from "../analysis/value-types.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import {
   flatMapArray,
@@ -364,8 +365,6 @@ export function knownKinds(
   return graph.solve()(0);
 }
 
-export { valueDefinitions } from "../analysis/value-types.js";
-
 export const preparedCarrier = isPlainCarrier;
 
 export const preparedTagTests: ReadonlyMap<IntrinsicId, CarrierKind> = new Map([
@@ -672,12 +671,6 @@ function preparedValueFact(i: IrInstr, definitions: Definitions): Fact | undefin
   }
 }
 
-function indexedValues(fn: IrFunction) {
-  const definitions = new Map<IrValueId, IrInstr>();
-  const types = irValueTypes(fn, definitions);
-  return { types, definitions };
-}
-
 export interface PreparedValues extends KnownKinds {
   readonly definitions: Definitions;
   readonly fn: IrFunction;
@@ -718,12 +711,13 @@ export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (v
   };
   for (const { fn, offset, returned, aliases } of bodies) {
     const prepared = { directReturn, aliases, fresh: () => next++ };
-    addKindFlow(graph, { fn, ...indexedValues(fn), offset, returned, prepared });
+    addKindFlow(graph, { fn, types: irValueTypes(fn), definitions: definitionsOf(fn), offset, returned, prepared });
   }
   const lookup = graph.solve();
   return bodies.map(({ fn, offset, aliases }) => {
     const facts = lookup(offset);
-    const { types, definitions } = indexedValues(fn);
+    const types = irValueTypes(fn);
+    const definitions = definitionsOf(fn);
     // Argument and return summaries need no branch or dominance information.
     let path: PreparedValues["path"] | undefined;
     return visit({

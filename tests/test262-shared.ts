@@ -245,18 +245,20 @@ let pool: CompilerPool | null = null;
 // CI fork-pool contention makes tests show `compile_timeout` (30 s, exec
 // 0 ms) when in isolation they pass in <300 ms. Per the #1589 investigation,
 // 95/100 baseline timeouts are this kind of flake. On a `compile_timeout`
-// result, we re-run the test serially with a tighter ceiling. If it
+// result, we re-run the test serially (`retryTimeoutMs`). If it
 // passes, we record `pass` with `retried: true`. If it still times out or
 // fails, we record the (new) failure. A per-shard counter caps retries at
 // MAX_RETRIES_PER_SHARD so a systemically broken pool doesn't add
-// MAX_RETRIES * RETRY_TIMEOUT_MS of wall time.
+// MAX_RETRIES times the ceiling of wall time.
 const MAX_RETRIES_PER_SHARD = 10;
-// #8908 — the IR path compiles the Temporal library into every program that
-// names Temporal: 43 s at most beside three other workers, 22 s alone.
-const RETRY_TIMEOUT_MS = REQUIRED_PREPARED ? 40_000 : 10_000;
 // #7537 — the per-compile ceiling. The single-worker re-check of a watched
 // compile_timeout sets its own (scripts/test262-recheck.sh).
 const COMPILE_TIMEOUT_MS = Number(process.env.TEST262_COMPILE_TIMEOUT_MS) || (REQUIRED_PREPARED ? 120_000 : 30_000);
+// #9837 — on the IR path a program can need more than a tighter ceiling: `Intl.DateTimeFormat` in a program with a
+// second realm takes 51 s alone, and beside linear memory its first run shares one ceiling with that compile. Linear
+// memory keeps the tighter one: hundreds of its files time out, and each retry would hold up its shard.
+const retryTimeoutMs = ({ target }: Lane): number =>
+  !REQUIRED_PREPARED ? 10_000 : target === "linear" ? 40_000 : COMPILE_TIMEOUT_MS;
 // Mutex (serial Promise chain) — only one retry runs at a time so retries
 // are truly isolated from each other on the fork pool.
 let retryMutex: Promise<void> = Promise.resolve();
@@ -903,7 +905,7 @@ async function runTest262File({
   /** Run `compileSource` once more, alone, and record that verdict. */
   const recordRetry = async (kind: string): Promise<void> => {
     const retry = await runRetrySerial(() =>
-      runWorkerTest(compileSource, workerOptions(`${relPath} [${kind}]`), RETRY_TIMEOUT_MS),
+      runWorkerTest(compileSource, workerOptions(`${relPath} [${kind}]`), retryTimeoutMs(lane)),
     );
     const error = retry.error ? adjustErrorLines(retry.error, lineAdjustOffset) : undefined;
     const executed = retry.status === "pass" || retry.status === "fail";
@@ -999,8 +1001,8 @@ async function runTest262File({
 
     // #1589 — auto-retry compile_timeout in isolation. Most CI
     // timeouts are fork-pool contention flakes that pass in <300 ms
-    // when not competing with siblings. Retry once with a tighter
-    // ceiling, serialized via a per-shard mutex. Capped at
+    // when not competing with siblings. Retry once
+    // (`retryTimeoutMs`), serialized via a per-shard mutex. Capped at
     // MAX_RETRIES_PER_SHARD so a broken pool doesn't blow up the
     // shard's wall time.
     if (r.status === "compile_timeout" && lane.retriesUsed < MAX_RETRIES_PER_SHARD) {
