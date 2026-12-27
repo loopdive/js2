@@ -14,7 +14,6 @@ import { assignedNames, returnsValue } from "./names.js";
 import { MODULE } from "./objects/knowledge.js";
 import { isObjectType } from "./objects/names.js";
 import type { ObjectRuntime } from "./objects/runtime.js";
-import { holdsObjects } from "./type-parts.js";
 import { type ArgumentType, type Constant, type GenericFunction, argumentKey, isConstant } from "./generic.js";
 import type {
   Annotation,
@@ -35,7 +34,7 @@ import type { SetName, SetType, SetTypes } from "./sets.js";
 import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireExceptionClass, requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
-import { isScalar, keyOf, listOf, OBJECT, type ResultType, type ValueType } from "./types.js";
+import { isScalar, keyOf, listOf, OBJECT, type ResultType, type ValueType, holdsObjects } from "./types.js";
 import { codeOfVersion, isUntyped, MAX_VERSIONS, UNFINISHED } from "./versions.js";
 
 /** What a function is before it has a place in the program. */
@@ -344,7 +343,8 @@ export class PythonModule {
     const { knowledge } = this.objects!;
     const written = this.definitions.get(name) as FunctionDefinition;
     const count = this.versionCounts.get(name) ?? 0;
-    const isKnown = written.parameters.some(({ annotation }, index) => !annotation && types[index] !== OBJECT);
+    const open = types.filter((_, index) => !written.parameters[index]!.annotation);
+    const isKnown = !open.length || open.some((type) => type !== OBJECT);
     if (!isKnown || count === MAX_VERSIONS || knowledge.isRefused(key)) return this.function(name)!;
     const definition = codeOfVersion(written, key);
     const receiver = receiverOf(name, definition, types);
@@ -401,7 +401,7 @@ export class PythonModule {
       for (const method of definition.methods) this.define(method, methodName(name, method.name));
   }
 
-  /** Whether `name` is a function with parameters without types, which gets a version for each call. */
+  /** Whether `name` is a function with parameters or a result without a type, which gets a version for each call. */
   isUntyped(name: string): boolean {
     const definition = this.definitions.get(name);
     return this.objects !== undefined && definition?.kind === "function" && isUntyped(definition);

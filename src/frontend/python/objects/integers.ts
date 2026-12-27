@@ -196,6 +196,23 @@ function power(
   return body.ownership.borrowed([base], () => raised(exponent));
 }
 
+/** What `integerConstant` takes at a time. */
+const LIMB = 2n ** 48n;
+
+/** The integer `value`, which no number holds. */
+export function integerConstant(body: PythonBody, value: bigint): PythonValue {
+  const make = (start: PythonBody): IrValueId => {
+    const calculate = (operator: "+" | "*", left: PythonValue, right: bigint): PythonValue =>
+      checked(start, operator, left, intConstant(start, Number(right)));
+    const made = (rest: bigint): PythonValue =>
+      rest < LIMB
+        ? intConstant(start, Number(rest))
+        : calculate("+", calculate("*", made(rest / LIMB), LIMB), rest % LIMB);
+    return start.ownership.claim(made(value));
+  };
+  return body.objects!.constant(body, `int ${value}`, make, INTEGER);
+}
+
 /** The comparison of two numbers, one of which can be a long integer. */
 export const comparedExactly = (
   body: PythonBody,

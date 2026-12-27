@@ -4,31 +4,12 @@
  * elements have, and the program is translated again with that knowledge (`objects/knowledge.ts`). Until then an
  * element is of an `OpenType`, which stands for the type of the first value that comes there.
  */
-import type { PythonBody, PythonValue } from "./body.js";
-import { isInstance } from "./classes.js";
-import { type DictType, isDict } from "./dictionaries.js";
 import type { PythonModule } from "./module.js";
-import { isOptional, NONE } from "./optionals.js";
-import { isSet, type SetType } from "./sets.js";
 import type { ObjectKnowledge } from "./objects/knowledge.js";
+import { isOptional } from "./optionals.js";
 import type { Node } from "./syntax.js";
-import { isTuple, type TupleType } from "./tuples.js";
-import { holdsObjects, partsOf } from "./type-parts.js";
-import {
-  canBeKey,
-  F64,
-  INTEGER,
-  isCounted,
-  isInt,
-  isList,
-  keyOf,
-  listOf,
-  type ListType,
-  OBJECT,
-  ReferenceType,
-  type ValueType,
-} from "./types.js";
-import { adapted, isAny, isUnion } from "./unions.js";
+import { isTuple } from "./tuples.js";
+import { F64, INTEGER, isInt, keyOf, OBJECT, partsOf, ReferenceType, type ValueType } from "./types.js";
 
 export class OpenType extends ReferenceType {
   readonly irType = F64;
@@ -50,7 +31,8 @@ export class OpenType extends ReferenceType {
   }
 }
 
-const isOpen = (type: ValueType): type is OpenType => type instanceof OpenType;
+const isContainer = (type: ValueType): boolean => typeof type !== "string" && type.containing !== undefined;
+export const isOpen = (type: ValueType): type is OpenType => type instanceof OpenType;
 const holds = (type: ValueType, inside: ValueType): boolean =>
   type === inside || partsOf(type).some((part) => holds(part, inside));
 
@@ -64,7 +46,7 @@ export function match(knowledge: ObjectKnowledge | undefined, one: ValueType, ot
   if (isOpen(other)) other.decide(holds(one, other) ? OBJECT : one);
   if (isOptional(one)) match(knowledge, one.element, isOptional(other) ? other.element : other);
   else if (isOptional(other)) match(knowledge, one, other.element);
-  else if (isContainer(one) && isContainer(other) && one.constructor === other.constructor) {
+  else if (isContainer(one) && one.constructor === other.constructor) {
     const [parts, others] = [partsOf(one), partsOf(other)];
     if (parts.length !== others.length) return;
     parts.forEach((part, index) => {
@@ -75,25 +57,14 @@ export function match(knowledge: ObjectKnowledge | undefined, one: ValueType, ot
   }
 }
 
-/** `value` as the part `index` of a container of `type`, as far as that can hold it. */
-export function heldBy(body: PythonBody, type: ValueType, index: number, value: PythonValue): PythonValue {
-  const part = partsOf(type)[index]!;
-  if (value.type === INTEGER && part === "int") body.runtime?.knowledge.lengthen(keyOf(type), index);
-  return adapted(body, value, part);
-}
-
-type ContainerType = ListType | DictType | SetType | TupleType;
-const isContainer = (type: ValueType): type is ContainerType =>
-  isList(type) || isDict(type) || isSet(type) || isTuple(type);
-
 /** `type`, of a container of the program, with integers of any length where the program puts such in one of that type. */
 export function lengthened<T extends ValueType>(module: PythonModule, type: T, at: Node): T {
-  if (!isContainer(type)) return type;
+  if (typeof type === "string" || !type.containing) return type;
   const long = module.runtime?.knowledge.longParts(keyOf(type));
   const parts = partsOf(type);
   const inside = parts.map((part, index) => (long?.has(index) ? INTEGER : lengthened(module, part, at)));
   const isSame = inside.every((part, index) => part === parts[index]);
-  return isSame ? type : lengthened(module, containerOf(module, type, inside, at) as T, at);
+  return isSame ? type : lengthened(module, type.containing(module, inside, at) as T, at);
 }
 
 /** The type for an integer or a tuple of the type `one` or `other`, where one can be longer than the other; else undefined. */
@@ -103,38 +74,4 @@ export function widest(module: PythonModule, one: ValueType, other: ValueType): 
   if (!isTuple(one) || !isTuple(other) || one.elements.length !== other.elements.length) return undefined;
   const elements = one.elements.map((element, index) => widest(module, element, other.elements[index]!));
   return elements.every((element) => element !== undefined) ? module.tupleOf(elements) : undefined;
-}
-
-/** The type of a container like one of `type` with these `parts`. */
-function containerOf(module: PythonModule, type: ContainerType, parts: readonly ValueType[], at: Node): ContainerType {
-  if (isTuple(type)) return module.tupleOf(parts);
-  const [first, second] = parts;
-  if (isList(type)) return listOf(first!);
-  return isSet(type) ? module.setOf(type.name, first!, at) : module.dictOf(first!, second!, at);
-}
-
-/**
- * The types of the `count` parts of the empty literal `at`, as far as the program tells; undefined where they need a
- * declaration or the literal has to be an object.
- */
-export function typesInside(body: PythonBody, at: Node, count: number): readonly ValueType[] | undefined {
-  const { objects, module } = body;
-  if (!objects || module.origin !== "program") return undefined;
-  const { knowledge } = objects;
-  /** `type`, which can be from an earlier translation, with what is known about the open types in it. */
-  const current = (type: ValueType): ValueType => {
-    if (typeof type === "string" || isCounted(type)) return type;
-    if (isOpen(type)) {
-      const found = knowledge.typeFor(type);
-      return found ? current(found) : type;
-    }
-    if (isAny(type)) return isOptional(type) ? module.any : OBJECT;
-    if (isContainer(type)) return lengthened(module, containerOf(module, type, partsOf(type).map(current), at), at);
-    if (isUnion(type)) return module.unionOf(type.arms.map(current));
-    if (isOptional(type) && type.nothing === NONE) return module.optionalOf(current(type.element));
-    const { name } = isInstance(type) ? type.definition : { name: "" };
-    return (isInstance(type) && type.module.origin === "program" && module.class(name)) || OBJECT;
-  };
-  const types = knowledge.openTypes(at, count).map(current);
-  return types.some(holdsObjects) || (count > 1 && !canBeKey(types[0]!)) ? undefined : types;
 }

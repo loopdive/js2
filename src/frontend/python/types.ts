@@ -4,7 +4,9 @@ import { asVal, irVal, irVec, type IrType } from "../../ir/core/types.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { InstanceType } from "./classes.js";
 import type { IteratorType } from "./iterators.js";
+import type { PythonModule } from "./module.js";
 import type { OpenType } from "./open-types.js";
+import type { Node } from "./syntax.js";
 import type { OptionalType } from "./optionals.js";
 import type { UnionType } from "./unions.js";
 import type { DictType, ViewType } from "./dictionaries.js";
@@ -71,6 +73,14 @@ export abstract class ReferenceType {
     return this.listed;
   }
 
+  /** The types of what a value has inside. Those of an `Any` never have code of the program. */
+  get inside(): readonly ValueType[] {
+    return [];
+  }
+
+  /** The type of a container like those of this type with `inside`. Only types of containers have this. */
+  containing?(module: PythonModule, inside: readonly ValueType[], at: Node): ValueType;
+
   /** Whether its values have a hash. */
   get canBeKey(): boolean {
     return false;
@@ -119,6 +129,11 @@ export const isInt = (type: ValueType): boolean => type === "int" || type === IN
 /** The type where nothing can hold a reference to an object: an integer has to be a short one there. */
 export const shortType = (type: ValueType): ValueType => (type === INTEGER ? "int" : type);
 
+export const partsOf = (type: ValueType): readonly ValueType[] => (typeof type === "string" ? [] : type.inside);
+
+/** Whether a value of `type` is an object of CPython or has one inside, which only another object can hold. */
+export const holdsObjects = (type: ValueType): boolean => type === OBJECT || partsOf(type).some(holdsObjects);
+
 /** Whether a value of `type` can be a reference to one of CPython's objects, which these count. */
 export const isCounted = (type: unknown): boolean => type === OBJECT || type === INTEGER;
 
@@ -128,6 +143,14 @@ export class ListType extends ReferenceType {
   constructor(readonly element: ValueType) {
     super();
     this.irType = irVec(elementStorage(element));
+  }
+
+  override get inside(): readonly ValueType[] {
+    return [this.element];
+  }
+
+  override containing(_: PythonModule, [element]: readonly ValueType[]): ListType {
+    return listOf(element!);
   }
 
   override get key(): string {

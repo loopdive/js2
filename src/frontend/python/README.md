@@ -57,7 +57,7 @@ classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c)
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`; from `math`
 `sqrt`, `floor`, `sin`, `cos`, `tan`, `atan`, `atan2`, `pi`, `tau`, `e`, `inf`, `nan` (the angle functions are those of js2's own math
 library, so their last digit can differ from CPython's, which takes them from the operating system);
-generators, list comprehensions, slices without a step, all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
+generators, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, empty tuples, closures, and everything else.
 
@@ -342,12 +342,19 @@ that only the run knows.
 ## Values without a known type
 
 With the option `objects` (`pnpm run python` sets it, `--typed` leaves it out), the compiler finds types that the program
-does not write. A function with a parameter without a type gets one version for each combination of types that the program
+does not write. A function with a parameter or a result without a type gets one version for each combination of types that the program
 calls it with, at most 8 ([#10087](../../../plan/issues/10087-python-types-from-calls.md)). `versions.ts` makes them, in the way
 of `generic.ts` for Python's library, and an attempt that is thrown away finds the type of the result. In a version, or
 where a value starts as an integer without a bound, `INTEGER` is an integer of any length: a number up to ±(2^53 − 1), else
 a NaN with the address of CPython's integer in it (`objects/integers.ts`). A function without types that nobody calls
 is not translated, so its errors are not reported.
+
+A list, a dictionary or a set that starts empty has the type of what the program first puts into it
+([#10150](../../../plan/issues/10150-python-types-of-empty-containers.md)). `open-types.ts` gives it an `OpenType` until two types meet and
+one of them says what is open in the other (`match`). In the same way a list, a dictionary, a set or a tuple holds integers of any length as
+soon as the program puts one into any container of the same type, also where that type is declared. Known limit: Wasm's
+garbage collector tells nobody when a container dies, so the integers beyond 2^53 − 1 in it are never freed. One whose
+place in a list another value takes is.
 
 What is still not proven is an object of CPython 3.14 ([#9882](../../../plan/issues/9882-cpython-objects-for-untyped-python.md),
 [ADR-0025](../../../docs/adr/0025-cpython-objects-for-untyped-python.md)): a variable that gets values of two types,
@@ -376,8 +383,8 @@ functions, instances and iterators as objects, `lambda`, functions as values, `*
 two underscores in front, `hash`, the linear backend.
 
 The module's own code and functions with all their types keep the bound of `int`. In a version of a function, what
-operators, `sum()`, `int()` and `round()` give can have any length, and so can the variables and the lists that nobody
-declared. Bounded are fields, what `range()` counts, `math.floor()` and the arguments of the library's other functions:
+operators, `sum()`, `int()` and `round()` give can have any length, and so can the variables that nobody declared and what
+containers hold. Bounded are fields, what `range()` counts, `math.floor()` and the arguments of the library's other functions:
 beyond the bound they raise `OverflowError`.
 
 Where it differs from CPython:

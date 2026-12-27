@@ -2,6 +2,7 @@
 /** `set` and `frozenset`: what their types are and how they are made. What they do is Python code (`set-code.ts`). */
 import type { IrType } from "../../ir/core/types.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import type { PythonModule } from "./module.js";
 import { truthConstant } from "./constants.js";
 import { hashOf, newParts } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
@@ -11,8 +12,7 @@ import type { ArithmeticOperator, Node } from "./syntax.js";
 import type { TupleType } from "./tuples.js";
 import { canBeKey, INTEGER, irTypeOf, keyOf, listOf, ReferenceType, unique, type ValueType } from "./types.js";
 import { hashOfInteger } from "./objects/integers.js";
-import { heldBy } from "./open-types.js";
-import { eachArm, isUnionValue } from "./unions.js";
+import { eachArm, heldBy, isUnionValue } from "./unions.js";
 
 export type SetName = "set" | "frozenset";
 export const isSetName = (name: string): name is SetName => name === "set" || name === "frozenset";
@@ -33,6 +33,14 @@ export class SetType extends ReferenceType {
 
   override get canBeKey(): boolean {
     return this.name === "frozenset";
+  }
+
+  override get inside(): readonly ValueType[] {
+    return [this.element];
+  }
+
+  override containing(module: PythonModule, [element]: readonly ValueType[], at: Node): SetType {
+    return module.setOf(this.name, element!, at);
   }
 
   override get key(): string {

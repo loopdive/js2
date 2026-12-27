@@ -32,8 +32,9 @@ export function callDictMethod(
   if (at.args.length > most) refuse(`${name}() takes at most ${most} arguments, not ${at.args.length}`, at);
   return callGeneric(body, generic, { ...at, args: [object, ...at.args] }, (arg) => {
     if (arg === object) return dict;
-    const expected = name === "update" ? type : arg === standard ? type.value : type.keyType;
-    const mayDiffer = arg !== key && name !== "setdefault";
-    return mayDiffer ? body.value(arg, expected) : body.valueAs(arg, expected, `the argument of ${name}()`);
+    if (name === "update")
+      return arg === key ? body.valueAs(arg, type, "the argument of update()") : body.value(arg, type);
+    if (arg === standard && name !== "setdefault") return body.value(arg, type.value);
+    return body.partOf(arg, type, arg === key ? 0 : 1, `the argument of ${name}()`);
   });
 }

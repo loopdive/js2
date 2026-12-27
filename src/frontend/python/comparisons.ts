@@ -13,8 +13,7 @@ import { type InstanceValue, isInstanceValue, isPresent, isSame, present } from 
 import type { PythonFunction } from "./module.js";
 import { textsOrdered } from "./numbers.js";
 import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
-import { heldBy } from "./open-types.js";
-import { eachArm, isUnion, isUnionValue, type UnionValue } from "./unions.js";
+import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import type { ComparisonOperator, Expression, Node, OrderComparison } from "./syntax.js";

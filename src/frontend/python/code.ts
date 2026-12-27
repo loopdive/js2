@@ -375,8 +375,8 @@ export class PythonCode implements ModuleStorage {
     return globalRef;
   }
 
-  objectVariable(name: string): IrGlobalRef {
-    return this.variableRef(this.prelude, name, OBJECT);
+  objectVariable(name: string, type: ValueType): IrGlobalRef {
+    return this.variableRef(this.prelude, name, type);
   }
 
   libraryFunction: ObjectStorage["libraryFunction"] = (name, parameters, result, write) =>

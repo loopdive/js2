@@ -13,8 +13,7 @@ import type { ComprehensionClause, Expression, ExpressionOf } from "./syntax.js"
 import { lengthened } from "./open-types.js";
 import { isSet, newSet, runSet, type SetType } from "./sets.js";
 import { store } from "./targets.js";
-import { holdsObjects } from "./type-parts.js";
-import { EXTERNREF, I32, irTypeOf, listOf, type ListType, type ValueType } from "./types.js";
+import { EXTERNREF, I32, irTypeOf, listOf, type ListType, type ValueType, holdsObjects } from "./types.js";
 
 type Comprehension = ExpressionOf<"comprehension">;
 

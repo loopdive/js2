@@ -15,10 +15,8 @@ import { isIterator } from "./iterators.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { clampedInteger, shortInteger } from "./objects/integers.js";
 import { isOptionalValue, mapped } from "./optionals.js";
-import { callInstance } from "./generic.js";
 import { LISTS_MODULE } from "./library.js";
-import { heldBy } from "./open-types.js";
-import { adapted, eachArm, isAny, isUnionValue } from "./unions.js";
+import { adapted, eachArm, heldBy, isAny, isUnionValue } from "./unions.js";
 import { truth as truthOfObject, unpacked as partsOfObject } from "./objects/operations.js";
 import { i32 } from "./objects/runtime.js";
 import { partOfText } from "./runtime-calls.js";
@@ -132,7 +130,7 @@ export function sliced(
   if (!isListValue(of) && of.type !== "str") refuse(`a slice of ${of.type} is not supported`, at);
   if (step) {
     const args = [bounds[0], stop].map((bound) => bound ?? ({ kind: "none" } as const));
-    return callInstance(body, body.module.library(LISTS_MODULE)!.generic("_stepped")!, [of, ...args, step], at)!;
+    return body.callLibrary(LISTS_MODULE, "_stepped", [of, ...args, step], at)!;
   }
   const last = stop ?? lengthOf(body, of, at);
   return isListValue(of)

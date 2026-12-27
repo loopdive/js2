@@ -17,8 +17,7 @@ import { eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
 import { valuesOf } from "./names.js";
 import { shortInteger } from "./objects/integers.js";
 import type { Expression, ExpressionOf, FunctionDefinition, Node, Statement, StatementOf } from "./syntax.js";
-import { holdsObjects } from "./type-parts.js";
-import { keyOf, ReferenceType, type ValueType } from "./types.js";
+import { keyOf, ReferenceType, type ValueType, holdsObjects } from "./types.js";
 
 /** What a parameter always is in the function made for a call. */
 export type Constant =
@@ -33,7 +32,7 @@ export interface GenericFunction {
   readonly definition: FunctionDefinition;
 }
 
-type Argument = PythonValue | Constant;
+export type Argument = PythonValue | Constant;
 export type ArgumentType = ValueType | Constant;
 
 export const isConstant = (type: ArgumentType): type is Constant =>

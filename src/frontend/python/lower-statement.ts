@@ -15,7 +15,7 @@ import { isOwnCode } from "./library.js";
 import { iteratorOf, lowerIterable } from "./iteration.js";
 import { advance, current } from "./iterators.js";
 import { forEach, whileLoop } from "./loops.js";
-import { lowerAs, lowerCall, lowerCondition, lowerExpression, operated } from "./lower-expression.js";
+import { lowerAs, lowerCall, lowerCondition, lowerExpression, lowerPart, operated } from "./lower-expression.js";
 import { assignedNames } from "./names.js";
 import { factsWhere } from "./narrowing.js";
 import { boxed } from "./objects/conversions.js";
@@ -23,7 +23,7 @@ import { callWithObjects } from "./objects/expressions.js";
 import { typedOr } from "./objects/fallback.js";
 import { arithmetic, deleteItem } from "./objects/operations.js";
 import { nothingOf } from "./optionals.js";
-import { isDictValue, removeItem } from "./dictionaries.js";
+import { isDict, isDictValue, removeItem } from "./dictionaries.js";
 import { raise } from "./raising.js";
 import type {
   ArithmeticOperator,
@@ -36,7 +36,7 @@ import type {
 } from "./syntax.js";
 import { isForeignField, isPattern, objectTargetOf, store, type Target, targetOf, targetType } from "./targets.js";
 import { INTEGER, isList, OBJECT, type ValueType } from "./types.js";
-import { adapted } from "./unions.js";
+import { adapted, isAny } from "./unions.js";
 import { resultTypes, UNFINISHED } from "./versions.js";
 import { deleteFrom, extend } from "./list-methods.js";
 import { isListValue } from "./lists.js";
@@ -269,7 +269,7 @@ function remove(body: PythonBody, target: ExpressionOf<"index">): void {
   if (hasAny(object)) runAny(body, "_delete_item", [object, lowerExpression(body, target.index)], target);
   else if (isListValue(object)) deleteFrom(body, object, target.index);
   else if (!isDictValue(object)) refuse(ONLY_ELEMENTS, target);
-  else removeItem(body, object, lowerAs(body, target.index, object.type.keyType, "the key"), target);
+  else removeItem(body, object, lowerPart(body, target.index, object.type, 0, "the key"), target);
 }
 
 /** `target operator= value` */
@@ -330,10 +330,13 @@ function valueFor(body: PythonBody, target: Expression, value: Expression): Pyth
   return typedOr(
     body,
     target,
-    () =>
-      body.objects && target.kind === "index" && isInferredList(body, target)
+    () => {
+      const container = target.kind === "index" && targetType(body, target.object);
+      if (!container || isAny(container)) return lowerAs(body, value, known, "the value", isForeignField(body, target));
+      return body.objects && isInferredList(body, target as ExpressionOf<"index">)
         ? lowerExpression(body, value, known)
-        : lowerAs(body, value, known, "the value", isForeignField(body, target)),
+        : lowerPart(body, value, container, isDict(container) ? 1 : 0, "the value");
+    },
     () => body.value(value, OBJECT),
   );
 }

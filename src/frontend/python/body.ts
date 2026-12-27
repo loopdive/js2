@@ -11,12 +11,13 @@ import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
 import type { Suspension } from "./generators.js";
 import { Initialization } from "./initialization.js";
-import type { Constant, GenericFunction } from "./generic.js";
+import type { Argument, Constant, GenericFunction } from "./generic.js";
 import type { BodyOwner, PythonFunction, PythonModule } from "./module.js";
 import { type Bound, type Fact, Known } from "./known.js";
 import { LocalVariables, type Place } from "./variables.js";
 import type { Annotation, Expression, ExpressionOf, Node } from "./syntax.js";
 import { boxed } from "./objects/conversions.js";
+import { isUntyped } from "./versions.js";
 import { TRANSLATE_AGAIN } from "./objects/knowledge.js";
 import { Ownership } from "./objects/ownership.js";
 import type { ObjectRuntime } from "./objects/runtime.js";
@@ -73,8 +74,9 @@ export interface Lowering {
   value(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue;
   /** The value of `expression`, which has to be of the type `type`; `what` names it. */
   valueAs(body: PythonBody, expression: Expression, type: ValueType, what: string): PythonValue;
+  partOf(body: PythonBody, expression: Expression, container: ValueType, index: number, what: string): PythonValue;
   /** Call a function without types with a value for each parameter. */
-  call(body: PythonBody, callee: GenericFunction, args: readonly PythonValue[], at: Node): PythonValue | undefined;
+  call(body: PythonBody, callee: GenericFunction, args: readonly Argument[], at: Node): PythonValue | undefined;
   /** Call the function that `at` names; undefined if it returns None. */
   callFunction(body: PythonBody, at: ExpressionOf<"call">): PythonValue | undefined;
   /** Whether `expression` is true. */
@@ -139,11 +141,11 @@ export class PythonBody {
   }
 
   /**
-   * Whether the code here is that of a function with a parameter without a type. Its author says nothing about how large
+   * Whether the code here is that of a function with a parameter or a result without a type. Its author says nothing about how large
    * integers get, so one that can be too long for a number is an `INTEGER`.
    */
   get hasLongIntegers(): boolean {
-    return this.module.origin === "program" && !!this.owner?.definition.parameters.some((each) => !each.annotation);
+    return this.module.origin === "program" && !!this.owner && isUntyped(this.owner.definition);
   }
 
   /** The variables of the code here that hold objects, as far as that is known. */
@@ -201,6 +203,10 @@ export class PythonBody {
 
   valueAs(expression: Expression, type: ValueType, what: string): PythonValue {
     return this.lowering.valueAs(this, expression, type, what);
+  }
+
+  partOf(expression: Expression, container: ValueType, index: number, what: string): PythonValue {
+    return this.lowering.partOf(this, expression, container, index, what);
   }
 
   callFunction(at: ExpressionOf<"call">): PythonValue | undefined {
@@ -487,7 +493,7 @@ export class PythonBody {
   }
 
   /** Call the function `name` of the library's module `module`, whose code has no types; undefined if it returns None. */
-  callLibrary(module: string, name: string, args: readonly PythonValue[], at: Node): PythonValue | undefined {
+  callLibrary(module: string, name: string, args: readonly Argument[], at: Node): PythonValue | undefined {
     return this.lowering.call(this, this.module.library(module)!.generic(name)!, args, at);
   }
 

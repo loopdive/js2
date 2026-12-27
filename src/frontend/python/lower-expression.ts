@@ -29,7 +29,14 @@ import { calculated, floatConstant, intConstant, isCalculable, MAX_INT, negated,
 import { boxed, numberOfObject, unboxed } from "./objects/conversions.js";
 import { lowerDisplay, lowerWithObjects, objectArguments } from "./objects/expressions.js";
 import { typedOr } from "./objects/fallback.js";
-import { calculatedExactly, floatOfInteger, isInteger, isNumber, shortInteger } from "./objects/integers.js";
+import {
+  calculatedExactly,
+  floatOfInteger,
+  integerConstant,
+  isInteger,
+  isNumber,
+  shortInteger,
+} from "./objects/integers.js";
 import { typeNamed } from "./objects/names.js";
 import { attribute, callBuiltin, callMethod } from "./objects/operations.js";
 import {
@@ -43,7 +50,7 @@ import {
   unboxed as present,
 } from "./optionals.js";
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
-import { adapted, isAny, isUnion } from "./unions.js";
+import { adapted, heldBy, isAny, isUnion } from "./unions.js";
 import { callDictMethod } from "./dictionary-methods.js";
 import { internalDictCall, isDict, isDictValue } from "./dictionaries.js";
 import { isOwnCode } from "./library.js";
@@ -62,8 +69,17 @@ import { textOf } from "./texts.js";
 import { match } from "./open-types.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
-import { holdsObjects } from "./type-parts.js";
-import { INTEGER, irTypeOf, isCounted, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
+import {
+  INTEGER,
+  irTypeOf,
+  isCounted,
+  isList,
+  isNumeric,
+  OBJECT,
+  type ValueType,
+  holdsObjects,
+  partsOf,
+} from "./types.js";
 
 type Lower<K extends Expression["kind"]> = (
   body: PythonBody,
@@ -101,8 +117,12 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   lambda: unsupported("lambda is"),
   yield: unsupported("'yield' as a value or outside of a function is"),
   formatted: unsupported("a format outside of an f-string is"),
-  int: (body, at) =>
-    at.value <= MAX_INT ? intConstant(body, at.value) : refuse("an integer beyond 2**53 - 1 is not supported", at),
+  int: (body, at, expected) => {
+    if (at.value <= MAX_INT) return intConstant(body, at.value);
+    if (!body.objects || expected === "int" || !at.text)
+      return refuse("an integer beyond 2**53 - 1 is not supported", at);
+    return integerConstant(body, BigInt(at.text));
+  },
   float: (body, { value }) => ({
     type: "float",
     id: floatConstant(body, value),
@@ -290,7 +310,30 @@ export function lowerAs(
     const values = expression.elements.map((each) => lowerAs(body, each, element, `an element of ${what}`, true));
     return newList(body, type, values);
   }
-  const given = lowerExpression(body, expression, type);
+  return declared(body, lowerExpression(body, expression, type), type, expression, what, isForeign);
+}
+
+/** The value of `expression` as the part `index` of `container`, for which that can become one with long integers. */
+export function lowerPart(
+  body: PythonBody,
+  expression: Expression,
+  container: ValueType,
+  index: number,
+  what: string,
+): PythonValue {
+  const type = partsOf(container)[index]!;
+  const given = heldBy(body, container, index, lowerExpression(body, expression, type));
+  return declared(body, given, type, expression, what);
+}
+
+function declared(
+  body: PythonBody,
+  given: PythonValue,
+  type: ValueType,
+  expression: Expression,
+  what: string,
+  isForeign = false,
+): PythonValue {
   if (given.type === OBJECT) return type === OBJECT ? given : unboxed(body, given, type, expression);
   // The declaration has the bound of `int`.
   const short = isInteger(given) && type !== INTEGER ? adapted(body, shortInteger(body, given), type) : given;
@@ -566,6 +609,7 @@ function lowerAttributeCall(
 export const LOWERING: Lowering = {
   value: lowerExpression,
   valueAs: lowerAs,
+  partOf: lowerPart,
   call: callInstance,
   callFunction: lowerCall,
   condition: lowerCondition,

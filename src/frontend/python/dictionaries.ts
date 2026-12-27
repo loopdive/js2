@@ -3,14 +3,14 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrType } from "../../ir/core/types.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
+import type { PythonModule } from "./module.js";
 import { itemAt, newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { floatConstant, intConstant, numberOf } from "./numbers.js";
 import type { IteratorValue } from "./iterators.js";
 import { DICTIONARIES_MODULE, internalCalls, SETS_MODULE } from "./library.js";
 import { hashOfInteger } from "./objects/integers.js";
-import { heldBy } from "./open-types.js";
-import { eachArm, isUnionValue } from "./unions.js";
+import { eachArm, heldBy, isUnionValue } from "./unions.js";
 import type { SetType } from "./sets.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, newTuple, type TupleType } from "./tuples.js";
@@ -43,6 +43,14 @@ export class DictType extends ReferenceType {
 
   get irType(): IrType {
     return this.parts.irType;
+  }
+
+  override get inside(): readonly ValueType[] {
+    return [this.keyType, this.value];
+  }
+
+  override containing(module: PythonModule, [key, value]: readonly ValueType[], at: Node): DictType {
+    return module.dictOf(key!, value!, at);
   }
 
   override get key(): string {

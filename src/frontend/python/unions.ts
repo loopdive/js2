@@ -18,6 +18,7 @@ import {
   INTEGER,
   isNumeric,
   keyOf,
+  partsOf,
   ReferenceType,
   unique,
   type ValueType,
@@ -55,6 +56,10 @@ export class UnionType extends ReferenceType {
 
   override get canBeKey(): boolean {
     return this.arms.every(canBeKey);
+  }
+
+  override get inside(): readonly ValueType[] {
+    return this.containsItself ? [] : this.arms;
   }
 
   override get key(): string {
@@ -146,6 +151,13 @@ export function adapted(body: PythonBody, value: PythonValue, type: ValueType): 
   return isUnionValue(value)
     ? eachArm(body, value, wide, (inside) => united(body, wide, inside).id)
     : united(body, wide, value);
+}
+
+/** `value` as the part `index` of a container of `type`, as far as that can hold it. */
+export function heldBy(body: PythonBody, type: ValueType, index: number, value: PythonValue): PythonValue {
+  const part = partsOf(type)[index]!;
+  if (value.type === INTEGER && part === "int") body.runtime?.knowledge.lengthen(keyOf(type), index);
+  return adapted(body, value, part);
 }
 
 /** `value`, an `Any`, where the program declares the type `type`: Python goes on with any value there, this program ends. */
