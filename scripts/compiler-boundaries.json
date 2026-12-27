@@ -7814,6 +7814,14 @@
       "nextBoundary": "Moves to the TypeScript frontend together with the description of the exports it completes."
     },
     {
+      "path": "src/ir-option/export-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with result-types.ts, which it asks for TypeScript files."
+    },
+    {
       "path": "src/ir-option/member-sites.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
