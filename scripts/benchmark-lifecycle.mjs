@@ -505,7 +505,7 @@ function validateWasmtimeModuleSizeRows(rows) {
 }
 
 /** (#8054) The lanes `benchmarks/run.ts` measures; `Strategy` in `benchmarks/harness.ts` is the same list. */
-const INTERNAL_STRATEGIES = new Set(["js", "gc-native", "linear-memory"]);
+const INTERNAL_STRATEGIES = new Set(["js", "gc-native", "linear-memory", "native"]);
 /** A lane that ended with the JS-host sunset (#8054): it stays readable in history points from before the switch. */
 const RETIRED_HISTORY_STRATEGIES = new Set(["host-call"]);
 
