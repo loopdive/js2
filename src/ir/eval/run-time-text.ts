@@ -185,20 +185,20 @@ function callsArgument({ expression }: ts.CallExpression): boolean {
   );
 }
 
-const anyNode = (source: ts.SourceFile, is: (node: ts.Node) => boolean): boolean => {
-  const visit = (node: ts.Node): boolean => is(node) || ts.forEachChild(node, visit) === true;
-  return /eval|Function|constructor/.test(source.text) && visit(source);
-};
+function firstNode(source: ts.SourceFile, is: (node: ts.Node) => boolean): ts.Node | undefined {
+  const visit = (node: ts.Node): ts.Node | undefined => (is(node) ? node : ts.forEachChild(node, visit));
+  return /eval|Function|constructor/.test(source.text) ? visit(source) : undefined;
+}
 
 /**
  * Whether `source` holds the realm's `eval` or `Function` as a value, so that a call of any value may be one of a text:
  * `const run = eval`, `globalThis.Function`, `(async () => {}).constructor`.
  */
-export const holdsTextRunner = (source: ts.SourceFile): boolean => anyNode(source, isTextRunner);
+export const holdsTextRunner = (source: ts.SourceFile): boolean => firstNode(source, isTextRunner) !== undefined;
 
-/** Whether `source` may run a text that only run time knows. The rewrite still finds that it knows some of them. */
-export const mayRunTexts = (source: ts.SourceFile): boolean =>
-  anyNode(source, (node) => {
+/** Where `source` may run a text that only run time knows. The rewrite still finds that it knows some of them. */
+export const runTimeTextIn = (source: ts.SourceFile): ts.Node | undefined =>
+  firstNode(source, (node) => {
     if (isTextRunner(node)) return true;
     if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return false;
     const name = globalNameOf(skipOuterExpressions(node.expression));

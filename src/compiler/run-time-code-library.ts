@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10218) The library that gives texts to QuickJS, and brings the engine into a program that has it. */
-import { globalNamesIn, holdsTextRunner, mayRunTexts } from "../ir/eval/run-time-text.js";
+import { globalNamesIn, holdsTextRunner, runTimeTextIn } from "../ir/eval/run-time-text.js";
 import { RUN_IN_FUNCTION, RUN_TEXTS } from "../shared/contracts/engine-abi.js";
 import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
 import { GUEST, RUN_TIME_CODE, RUN_TIME_CODE_REFUSED } from "../stdlib/generated/run-time-code-library.js";
@@ -11,6 +11,8 @@ import { librarySupply, type SourceSupply } from "./realm-library-supply.js";
 const guest = `(function (engine) { ${GUEST} return guest(engine); })`;
 
 interface RunTimeCode {
+  /** The first code that may run such a text. */
+  readonly at: ts.Node;
   readonly library: SourceSupply;
   /** Undefined where the program may not run texts: then they throw. */
   readonly engine?: Uint8Array;
@@ -21,9 +23,10 @@ export async function runTimeCode(
   sources: readonly ts.SourceFile[],
   isAllowed: boolean,
 ): Promise<RunTimeCode | undefined> {
-  if (!sources.some(mayRunTexts)) return undefined;
-  if (!isAllowed) return { library: supplyOf(RUN_TIME_CODE_REFUSED) };
-  return { library: libraryFor(sources), engine: await loadEngine() };
+  const [at] = sources.flatMap((source) => runTimeTextIn(source) ?? []);
+  if (!at) return undefined;
+  if (!isAllowed) return { at, library: supplyOf(RUN_TIME_CODE_REFUSED) };
+  return { at, library: libraryFor(sources), engine: await loadEngine() };
 }
 
 let engine: Uint8Array | undefined;

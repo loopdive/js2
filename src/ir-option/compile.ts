@@ -405,7 +405,7 @@ const WHOLE_ANYWAY =
 
 /** (#10218) What makes the module larger than its source suggests. */
 const HAS_ENGINE =
-  "The module contains QuickJS (0.5 MB, and as much of js2's runtime): an eval or Function here may get a text that is known only at run time (docs/cli.md, --no-quickjs).";
+  "The module contains QuickJS (0.5 MB, and as much of js2's runtime): this eval or Function may get a text that is known only at run time (docs/cli.md, --no-quickjs).";
 
 /** The library beside a program, optimized as the program is. */
 async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {
@@ -591,7 +591,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   );
   const isWhole = libraryLink === "dynamic" && result.success && !result.libraryModule;
   const linkWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
-  if (hasEngine) linkWarnings.push(entryRow(given.entry, HAS_ENGINE, "warning"));
+  if (evals && hasEngine) linkWarnings.push({ ...entryRow(given.entry, HAS_ENGINE, "warning"), ...placeOf(evals.at) });
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
   const present = (result: CompileResult): CompileResult => ({
