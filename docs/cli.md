@@ -147,6 +147,15 @@ edits, not for shipping: Acorn parses about 9 times slower linked than compiled 
 slower for linear memory. `-O0` leaves out Binaryen, which would
 optimize the joined program as a whole and take most of the time that linking saves.
 
+`--optimize-after` gives you both: js2 writes the linked program, then compiles the program as a whole with your other
+options and replaces the files. Until then you can run the linked one. The command ends after the second build.
+With `--cache-dir`, both builds are kept. If you start another build in the meantime and it writes the
+module first, the older command leaves it alone. Not with `--native`, `--beside-native`, `--wat` or `explain`.
+
+```sh
+js2wasm example.js --package-link static --optimize-after --cache-dir .js2-cache
+```
+
 This works for WasmGC (the default target) and for linear memory (`--target linear`), where the finished parts are kept
 before their objects get addresses. No library for linear memory is shipped, so the first such build on a computer
 compiles it, which takes about half a minute; it is kept for all later ones. A program for WASI is compiled whole. A program is also compiled whole, with a

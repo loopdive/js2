@@ -4025,6 +4025,14 @@
       "nextBoundary": "The performance report on the command line (#9476): moves with src/cli.ts, its only caller."
     },
     {
+      "path": "src/cli-whole-build.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10213",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/cli.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -9,6 +9,7 @@ import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory } from "./cli-cache-directory.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
+import { OPTIMIZE_AFTER, replaceByWholeBuild } from "./cli-whole-build.js";
 import { isPackageLink, PACKAGE_LINKS, type PackageLink } from "./shared/contracts/package-link.js";
 import { type ReachRequest, reachRequest, runReach } from "./reach/command-line.js";
 import { isLibraryLink, LIBRARY_LINKS, type LibraryLink } from "./shared/contracts/library-link.js";
@@ -202,6 +203,8 @@ Options:
                     compiles each once and joins the finished parts, so a
                     build after an edit takes seconds. The program runs
                     slower where it calls its packages often.
+  --optimize-after  With --package-link static: once the linked program is
+                    written, compile it whole too and replace it.
   --cache-dir <dir> Keep this build and its optimized functions here. A later
                     build of the same program takes the whole of it, another
                     one links the functions that did not change. The
@@ -277,6 +280,7 @@ let optimize: boolean | 1 | 2 | 3 | 4 = 3;
 let prefer: BuildPreference | undefined;
 let libraryLink: LibraryLink | undefined;
 let packageLink: PackageLink | undefined;
+let optimizesAfter = false;
 let target: "linear" | "wasi" | "standalone" = "standalone";
 let quiet = false;
 let ir = false;
@@ -392,6 +396,8 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     packageLink = value;
+  } else if (arg === "--optimize-after") {
+    optimizesAfter = true;
   } else if (arg === "--beside-linear") {
     besideLinear = true;
   } else if (arg === "--beside-native") {
@@ -531,6 +537,18 @@ if (besideNative) {
     console.error("error: --beside-native requires --target wasi");
     process.exit(1);
   }
+}
+
+if (optimizesAfter) {
+  const other = args.find((arg) => /^--(native|native-webgpu|beside-native|wat)(=|$)/.test(arg));
+  if (packageLink !== "static" || other || explainMode !== undefined) {
+    const reason =
+      packageLink === "static" ? `cannot be combined with ${other ?? "explain"}` : "requires --package-link static";
+    console.error(`error: ${OPTIMIZE_AFTER} ${reason}`);
+    process.exit(1);
+  }
+  // wasm-opt is for the build that stays.
+  optimize = false;
 }
 
 const absInput = resolve(inputPath);
@@ -845,4 +863,14 @@ if (toProvide.length > 0) {
   console.log("\nTo run it with more threads: startHelpers from @loopdive/js2/threads, in Node or a web page");
 } else if (!quiet && emittedWasmPath && !libraryModule) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
+}
+
+if (optimizesAfter && emittedWasmPath) {
+  const linked = { directory: dir, wasmPath: emittedWasmPath, binary: result.binary };
+  try {
+    console.log(await replaceByWholeBuild(args, linked));
+  } catch (error) {
+    console.error(`${absInput}: error: ${(error as Error).message}`);
+    process.exit(1);
+  }
 }
