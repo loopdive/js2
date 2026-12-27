@@ -11,7 +11,7 @@ import {
 import { DYNAMIC_CODE_NAMES, sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
-import { isInitializedAt, lexicalVariableDeclarationOf, nameBoundBelow } from "../analysis/ast-scope.js";
+import { isHiddenBelow, isInitializedAt, lexicalVariableDeclarationOf, nameBoundBelow } from "../analysis/ast-scope.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import { evalTextSite, rejectsEvalSite } from "./literal-eval-site.js";
@@ -102,7 +102,7 @@ export function findUse(
   owner: ts.Node,
   name: string,
   skips: (node: ts.Node) => boolean,
-  isHidden = nameBoundBelow,
+  isHidden: typeof isHiddenBelow = nameBoundBelow,
 ): ts.Node | undefined {
   const isUse = (): boolean => {
     if (ts.isIdentifier(node) && node.text === name) {
