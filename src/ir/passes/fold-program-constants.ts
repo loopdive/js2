@@ -5,6 +5,7 @@
  */
 import { arePairedIrModuleGlobalBindingIds } from "../abi-bindings.js";
 import { FunctionEvaluator } from "../analysis/evaluate-function.js";
+import { functionContents } from "../analysis/function-contents.js";
 import { directTargets } from "../analysis/prepared-call-effects.js";
 import {
   mapArray,
@@ -64,8 +65,10 @@ function constantGlobals(
   const writes = new Map<string, number>();
   const constants = new Map<string, IrConst>();
   for (const fn of functions) {
+    if (functionContents(fn).ofKind("global.set").length === 0) continue;
     const values = new Map<IrValueId, IrConst>();
     let previous: IrInstrGlobalSet | undefined;
+    // The states of a suspended function write as well, and are not in its columns.
     forEachBodyInstruction(fn, (instr) => {
       if (instr.kind === "const" && HELD_AS_NUMBERS.has(instr.value.kind)) values.set(instr.result!, instr.value);
       if (instr.kind !== "global.set") return;

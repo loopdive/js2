@@ -523,12 +523,8 @@ function isExternalCapabilityBoundary(instr: IrInstr): boolean {
 
 /** The instructions of `fn`, nested ones included, that `counts` accepts. */
 export function countInstrs(fn: IrFunction, counts: (instr: IrInstr) => boolean = () => true): number {
-  let count = 0;
-  const visit = (instr: IrInstr): void => {
-    if (counts(instr)) count++;
-  };
-  for (const { instrs } of fn.blocks) for (const instr of instrs) forEachInstrDeep(instr, visit);
-  return count;
+  const packed = readingOf(fn);
+  return packed.inOrder().reduce((count, instr) => count + (counts(packed.sources[instr]!) ? 1 : 0), 0);
 }
 
 function mapId(rename: ReadonlyMap<IrValueId, IrValueId>, v: IrValueId): IrValueId {

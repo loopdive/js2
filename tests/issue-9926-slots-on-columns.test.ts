@@ -3,11 +3,10 @@
 // #9926 — the passes on slots and strings change a function in its columns.
 import { describe, expect, it } from "vitest";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
-import { readFunction } from "../src/ir/packed/read-function.js";
-import { readingOf } from "../src/ir/packed/reading.js";
 import { batchStringConcat } from "../src/ir/passes/batch-string-concat.js";
 import { slotsToValues } from "../src/ir/passes/slots-to-values.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { expectSameAsRead } from "./helpers/packed-columns.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-9926");
 const F64 = irVal({ kind: "f64" });
@@ -31,19 +30,6 @@ const functionOf = (instrs: IrInstr[], more: Partial<IrFunction> = {}): IrFuncti
   ],
   ...more,
 });
-
-/** What the columns of `fn` say, whoever filled them. */
-const columnsOf = (packed: ReturnType<typeof readingOf>) =>
-  [...packed.inOrder()].map((instr) => {
-    const operands: number[] = [];
-    packed.forEachOperand(instr, (value) => operands.push(value));
-    return [packed.part[instr], packed.result[instr], packed.bufferCount[instr], operands];
-  });
-
-const expectSameAsRead = (fn: IrFunction): void => {
-  const kept = readingOf(fn);
-  expect(columnsOf(kept)).toEqual(columnsOf(readFunction(fn, kept.parts)));
-};
 
 describe("#9926 passes on columns", () => {
   it("fuses a sum of many texts", () => {

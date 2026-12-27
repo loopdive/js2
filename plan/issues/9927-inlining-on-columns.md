@@ -39,8 +39,10 @@ a record that can go (measured 2026-12-27, base 1fd53519a): 72 ms. Inlining take
 - A body of several blocks (`planInlineCfg`) becomes a function of one block, so the copier knows one form only.
 - **`scalar-records.ts`** looks for a record in the columns first and collects facts only if there is one. The facts are
   arrays by value or by row, and the change happens in place.
-- **`static-arrays.ts`, `fold-program-constants.ts`, `monomorphize.ts`** read and change rows. `tagged-unions.ts` only
-  checks, and becomes one loop over the rows.
+- **`static-arrays.ts` and `monomorphize.ts`** read and change rows. `tagged-unions.ts` only checks, and becomes one loop
+  over the rows. `packed/places.ts` (new) says where a row stands, for records and arrays.
+- **`fold-program-constants.ts`** answers no function itself. It keeps its walk over the objects, because the states of a
+  suspended function are not in the columns, and skips functions without a write.
 
 Acceptance: the 805 programs of `scripts/prepared-byte-identity.mts` and Acorn on both backends give the same bytes, the
 tests of these passes stay as they are, no pass of this issue answers new objects to the next one, and what is shared by
