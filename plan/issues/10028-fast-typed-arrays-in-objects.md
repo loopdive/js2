@@ -1,10 +1,11 @@
 ---
 id: 10028
 title: "Typed arrays in fields and in parameters of methods keep their fast memory"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
+completed: 2026-12-27
 priority: high
 horizon: m
 complexity: L
@@ -69,13 +70,24 @@ Quality criterion: no second lowering of element accesses, and no new kind of va
 
 ## Result
 
-RESULTTABLE
+Median time in ms, the best of three runs each on f044b0e13f with this change, 2026-12-27 (`.tmp/ta/speed.mts`, a busy cloud
+machine):
 
-- **The matrix is 1.7 to 2.5 times as slow as in V8.** Each pass of its loop reads `this.n`, `this.data`, the length and
-  the vector of two objects again, with four tests for null. Moving these in front of the loop is a step of its own: a
-  first attempt failed because the tests for null are no operations that `hoist-invariants.ts` can move.
+| Program | V8 | linear | standalone |
+|---|---|---|---|
+| matrix class, `get` and `set` | 2.11 | 5.43 | 3.72 |
+| blur of a grid in a method | 1.83 | 2.62 | 4.40 |
+| particles, one array per value | 1.09 | 1.59 | 1.03 |
+| buffers handed to a method | 1.77 | 1.85 | 1.10 |
+| bytes with a cursor | 0.77 | 1.01 | 1.58 |
+| the blur as a plain function, for comparison | 1.45 | 0.85 | 1.34 |
+
+- **The matrix is 1.8 to 2.6 times as slow as in V8, and the blur on standalone 2.4 times.** Each pass of these loops reads
+  `this.n`, `this.data`, the length and the vector of the objects again, with tests for null. Moving these in front of the
+  loop is a step of its own: a first attempt failed because the tests for null are no operations that
+  `hoist-invariants.ts` can move. The cursor of the bytes is an f64 on standalone (2.1 times), as nothing bounds the field.
 - **198 programs of the glorp suite** (functions and typed arrays, hardly any class), linear: 192 have the same code. Of
-  the other six, `document-edit-path` takes 3.5 ms instead of 9.3, and none is slower. Total size -0.04 %. Standalone:
+  the other six, `document-edit-path` takes 3.6 ms instead of 9.3, and none is slower. Total size -0.04 %. Standalone:
   two differ, the same one takes 4.1 ms instead of 9.3.
 - **Threads:** a field copied to another, the length of a field as the bound, fields that change places, parameters of
   methods, rows and columns, an element read by a method, and a field that was null at first.
@@ -101,3 +113,14 @@ RESULTTABLE
 - Views of a buffer, and arrays that a `Map` holds.
 - An array that is stored into and read under a key that may be undefined.
 - An array made of a literal with a hole, of an iterable, or of another array.
+
+### Checks
+
+- Both backends against Node: `tests/issue-10028-*.test.ts`, random programs with typed arrays in objects, a program in
+  TypeScript (`this.b![i]`, `as`, optional fields) and one of two modules.
+- The parser Acorn with a program that parses its own source: the same bytes and the same compile time.
+- `issue-10028-indexes-past-int32.test.ts` proved too little at first: with a bound of `index-numbers.ts` taken out it
+  still passed. Now each bound has a program that answers wrongly without it.
+- A review with fresh context (about 90 programs) found one fault, a literal with a hole in a field, and ten points about
+  the code. All are changed but for one: arrays that are never null are opened before the stored value is evaluated, the
+  others after it. The language asks for that order, and opening all of them late made one program 1.5 times as slow.
