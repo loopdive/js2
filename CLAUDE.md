@@ -421,6 +421,7 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 - `--guard-keys` — `object[key]` finds only what the program stored, never a prototype or a built-in; implies the IR path (#9190)
 - `--freeze-built-ins` — freeze `Array.prototype`, `Object.prototype`, `Math` and all other built-ins before the program runs; implies the IR path (#9262)
 - `--reach`, `--accept-reach <file>`, `--check-reach <file>` — list what each npm package can reach, write that list, or refuse a build where it grew (#9859, `docs/package-reach.md`)
+- `--omit-function-source` — leave the source texts of functions out; `toString` then answers `function () { [native code] }`; IR path only (#9894)
 - `--utf8-storage` — dual i8/i16 string storage; implies `nativeStrings` on the WasmGC backend
 
 `nativeStrings` (WasmGC i16 arrays instead of `wasm:js-string`) is a compile
