@@ -2,8 +2,12 @@
 import { describe, expect, it } from "vitest";
 import { type Instr, SOURCE_POS } from "../src/wasm/model/instructions.js";
 import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
+import { withoutScans } from "../src/wasm/physical/neutral-to-gc.js";
 import { opNumber } from "../src/wasm/physical/operation-numbers.js";
-import { type CodeForm, PackedCode } from "../src/wasm/physical/packed-code.js";
+import { type CodeForm, PackedCode, type PackedStorage } from "../src/wasm/physical/packed-code.js";
+import { toGcModule } from "../src/wasm/physical/packed-gc-form.js";
+
+const I32_RESULT = { kind: "val", type: { kind: "i32" } } as const;
 
 const at = (line: number) => ({ file: "a.js", line, column: 0 });
 const packedOnce = (body: LoweredInstr[], form: CodeForm = "gc") => {
@@ -65,6 +69,24 @@ describe("#10007 code in columns", () => {
       { op: "local.set", index: 4 },
       { op: "return" },
     ]);
+  });
+
+  it("(#10030) writes out a rare arm at the end of another arm as a rewrite of the whole body does", () => {
+    const constant = (value: number): LoweredInstr => ({ op: "i32.const", value });
+    const rare = (then: LoweredInstr[], other: LoweredInstr[]): LoweredInstr[] => [
+      { op: "local.get", index: 0 },
+      { op: "if", blockType: I32_RESULT, then: then as Instr[], else: other as Instr[], rare: "then" },
+    ];
+    const nested = rare([constant(1)], [constant(2)]);
+    const bodies = [rare(nested, [constant(3)]), rare([constant(3)], nested)];
+    for (const inner of bodies) {
+      const body: LoweredInstr[] = [{ op: "block", blockType: I32_RESULT, body: inner as Instr[] }];
+      const code = new PackedCode(false, "neutral", 1);
+      const { functions } = toGcModule({ code, functions: [{ list: code.pack(body) }] } as unknown as PackedStorage);
+      const written = code.unpack(functions[0]!.list, new Map());
+      expect(written).not.toEqual(body);
+      expect(written).toEqual(withoutScans(body));
+    }
   });
 
   it("holds a shared list once, and refuses one that contains itself", () => {
