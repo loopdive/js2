@@ -41,6 +41,11 @@ function make() { var n = arguments.length; return function () { return n + ":" 
 var bound = count.bind(null, 1, 2); put(bound(3)); put(Reflect.apply(count, null, [1, 2, 3])); put(count(...[1, 2], 3, ...[]));
 class A { constructor(...a) { this.k = a.length + count(...a); } } class B extends A { constructor() { super(...arguments, 1); } } class C extends A {} put(new B(1, 2).k); put(new C(5).k);`,
   ],
+  [
+    "a small function whose body stands in place of its call",
+    `function same(o) { return o; } function all(x) { return same(arguments); } function last(x) { return arguments[1]; }
+var a = all(1, 2); put(a.length + "," + a[1]); var b = all(), c = all(3, 4, 5); put(b.length + "," + c.length + c[2]); put(last(6, 7)); put(last(8));`,
+  ],
 ];
 describe("published arguments", () => {
   it.each(ROWS)("%s", async (_, source) => agreesWithNode(HEAD + source, false, runnerOptions(), freshRealmOut), SLOW);

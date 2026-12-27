@@ -102,7 +102,10 @@ export function liftInvocationContext<
             {
               const callee = physicalFunctionIndex(mod, op.funcIdx);
               out.push(...pass(functionMasks[callee]!, plan!.semanticMasks[callee]!));
-              if (op.op === "call" && (plan!.consumers.has(callee) || publishes?.has(op))) {
+              if (
+                op.op === "call" &&
+                (plan!.consumers.has(callee) || (publishes?.has(op) && !plan!.extrasReaders.has(callee)))
+              ) {
                 out.push(op, ...consumed);
                 continue;
               }

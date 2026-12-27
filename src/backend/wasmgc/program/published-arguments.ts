@@ -75,13 +75,14 @@ export function inlinePublishers<M extends PhysicalModuleStorage<NeutralInstr>>(
 }
 
 /**
- * The calls in `body` that take what was published right before them, where `reads` says that a callee may read the
- * context. Undefined where another use of the two fields is possible.
+ * The calls in `body` that read what was published right before them: `reads` says what a callee may read. One that may
+ * read all takes it. Where the callee's body stands in place of its call, helpers that only read the further arguments
+ * come first. Undefined where another use of the two fields is possible.
  */
 export function publishedCalls(
   body: NeutralInstr[],
   globals: readonly number[],
-  reads: (call: NeutralInstr) => boolean,
+  reads: (call: NeutralInstr) => "nothing" | "extras" | "all",
 ): Set<NeutralInstr> | undefined {
   const calls = new Set<NeutralInstr>();
   const others = new Set<NeutralInstr>();
@@ -96,10 +97,11 @@ export function publishedCalls(
       if (field > 0) published |= 1 << field;
       else if (CALLS.has(op.op)) {
         // An operand of the call can need a helper that knows nothing of the context.
-        if (!reads(op)) continue;
+        const read = reads(op);
+        if (read === "nothing") continue;
         (published ? calls : others).add(op);
         valid &&= !published || published === PUBLISHED;
-        published = 0;
+        if (read === "all") published = 0;
       } else valid &&= !published || isPlain(op);
       walkChildren(op, scan);
     }

@@ -67,6 +67,7 @@ export function planInvocationContext(
       .map((h) => physicalFunctionIndex(mod, h))
       .filter((f) => consumesArguments(mod.functions[f]!.body, slots.globals)),
   );
+  const extrasReaders = new Set((slots.extrasReaders ?? []).map((h) => physicalFunctionIndex(mod, h)));
   const ownedBodies = new Map<number, NeutralInstr[]>();
   let privateMask = 7;
   const entrySites = slots.sourceMethods && guardedEntrySites(slots.sourceMethods, profile);
@@ -143,7 +144,11 @@ export function planInvocationContext(
   const published = new Map<number, Set<NeutralInstr>>();
   for (const f of publishing) {
     const { body } = mod.functions[f]!;
-    const calls = publishedCalls(body, slots.globals, (i) => (need[target(i)]! & PUBLISHED) !== 0);
+    const calls = publishedCalls(body, slots.globals, (i) => {
+      const callee = target(i);
+      if ((need[callee]! & PUBLISHED) === 0) return "nothing";
+      return extrasReaders.has(callee) ? "extras" : "all";
+    });
     if (!calls) {
       privateMask &= ~PUBLISHED;
       break;
@@ -221,6 +226,7 @@ export function planInvocationContext(
     semanticTypeMasks,
     ownedBodies,
     consumers,
+    extrasReaders,
     published,
   };
 }
