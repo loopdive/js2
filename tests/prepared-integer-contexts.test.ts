@@ -419,3 +419,29 @@ it("does not fold a predicate based on an unresolved recursive result", () => {
   expect(ops.at(-1)).toMatchObject({ kind: "unary", op: "i32.eqz" });
   expect(ops.filter((i) => i.kind === "call")).toHaveLength(1);
 });
+
+it.each([false, true])(
+  "tracks sparse SSA values and keeps unknown arguments distinct when folding (profile=%s)",
+  (profile) => {
+    const predicate = new IrFunctionBuilder(ids.next("below"), [i32]);
+    const x = predicate.addParam("x", f64);
+    predicate.openBlock();
+    const below = finish(predicate, predicate.emitBinary("f64.lt", x, lit(predicate, 256), i32));
+    const b = new IrFunctionBuilder(ids.next("sparse"), [i32]);
+    const input = b.addParam("input", f64);
+    b.openBlock();
+    // Removed instructions leave holes between the parameter and the next live values.
+    for (let i = 0; i < 128; i++) lit(b, i);
+    const known = b.emitBinary("js.bitand", input, lit(b, 255), f64);
+    const bounded = b.emitCall(irUnitFuncRef(below), [known], i32);
+    const arbitrary = b.emitCall(irUnitFuncRef(below), [input], i32);
+    const before = finish(b, b.emitBinary("i32.add", bounded, arbitrary, i32));
+    const block = before.blocks[0]!;
+    const caller = { ...before, blocks: [{ ...block, instrs: block.instrs.slice(128) }] };
+    expect(verifyIrFunction(caller)).toEqual([]);
+    const ops = specialize(caller, [below], profile);
+    expect(ops.filter((op) => op.kind === "const" && op.value.kind === "i32")).toMatchObject([{ value: { value: 1 } }]);
+    expect(ops.filter((op) => op.kind === "binary" && op.op === "f64.lt")).toHaveLength(1);
+    expect(ops.some((op) => op.kind === "call")).toBe(false);
+  },
+);

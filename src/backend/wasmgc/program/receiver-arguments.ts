@@ -21,6 +21,18 @@ import { forwardAsciiWordProofs, type AsciiWordProofLayout, type AsciiWordValueS
 import { nativeCursorReceiver } from "./receiver-helper-sites.js";
 import { cursorLiteralArguments } from "./cursor-literal-arguments.js";
 import { asciiClassTables } from "./ascii-class-table.js";
+import {
+  codeRows,
+  LOCAL_WRITES,
+  localsWritten,
+  rowsOf,
+  seek,
+  sharedIn,
+  siteAt,
+  valuesIn,
+} from "../../../wasm/physical/code-columns.js";
+
+const CALLS_AND_VALUES = seek(["call", "return_call", "function.value"]);
 
 export interface ReceiverArgumentLayout {
   readonly receiverType: number;
@@ -143,17 +155,15 @@ function receiverPairCensus(
   if (mod.startFuncIdx !== undefined) roots.add(index(mod.startFuncIdx));
   for (const elem of mod.elements) for (const id of elem.funcIndices) roots.add(index(id));
   for (const id of mod.declaredFuncRefs) roots.add(index(id));
-  const expose = (op: NeutralInstr) => {
-    if (op.op === "function.value") roots.add(index(op.function));
-  };
-  for (const { init } of mod.globals) walkInstructionDag(init, expose);
+  for (const { init } of mod.globals) for (const id of valuesIn(init)) roots.add(index(id));
   const edges = mod.functions.map((fn, owner) => {
     if (fn.exported) roots.add(owner);
     const direct: { op: NeutralInstr; target: number }[] = [];
-    walkInstructionDag(fn.body, (op) => {
-      expose(op);
-      if (op.op === "call" || op.op === "return_call") direct.push({ op, target: index(op.funcIdx) });
-    });
+    for (const row of rowsOf(fn.body, CALLS_AND_VALUES)) {
+      const { op } = siteAt(row);
+      if (op.op === "function.value") roots.add(index(op.function));
+      else if (op.op === "call" || op.op === "return_call") direct.push({ op, target: index(op.funcIdx) });
+    }
     return direct;
   });
   const live = new Set(roots);
@@ -166,11 +176,9 @@ function receiverPairCensus(
     if (!live.has(id)) continue;
     const sig = types[mod.functions[id]!.typeIdx]?.definition;
     if (sig?.kind !== "func" || !layoutType(sig.params[pair.view], layout)) continue;
-    let unknownEntry = roots.has(id);
-    walkInstructionDag(mod.functions[id]!.body, (op) => {
-      if (isLocalAccess(op) && op.op !== "local.get" && (op.index === pair.receiver || op.index === pair.view))
-        unknownEntry = true;
-    });
+    const unknownEntry =
+      roots.has(id) ||
+      localsWritten(mod.functions[id]!.body).some((local) => local === pair.receiver || local === pair.view);
     entries[id] = { pair, arity: sig.params.length, layoutId: layout.receiverType, unknownEntry, incoming: [] };
   }
   for (const caller of live)
@@ -364,15 +372,11 @@ export function operand(
 // into it. Assignments from a child do not establish facts at its join.
 function receiverAliases({ rest, same }: Pick<View, "rest" | "same">) {
   const writes = new Map<number, number>();
-  const seen = new WeakSet<NeutralInstr[]>([rest]);
-  const shared = new WeakSet<NeutralInstr[]>();
-  walkInstructionDag(rest, (op) => {
-    if (op.op === "local.set" || op.op === "local.tee") writes.set(op.index, (writes.get(op.index) ?? 0) + 1);
-    walkChildren(op, (ops) => {
-      if (seen.has(ops)) shared.add(ops);
-      else seen.add(ops);
-    });
-  });
+  const shared = sharedIn(rest);
+  for (const row of rowsOf(rest, LOCAL_WRITES)) {
+    const written = codeRows().operand[row]!;
+    writes.set(written, (writes.get(written) ?? 0) + 1);
+  }
   interface Alias {
     local: number;
     before: Alias | undefined;
@@ -556,11 +560,7 @@ function findBridges(
       !guardedBridge(block, types)
     )
       continue;
-    let changed = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (isLocalAccess(op) && op.index === 0 && op.op !== "local.get") changed = true;
-    });
-    if (changed) continue;
+    if (localsWritten(fn.body).includes(0)) continue;
     for (const [call, op] of block.body.entries()) {
       if (call < 10) continue;
       const callee = target(op);
