@@ -8,7 +8,7 @@ import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding
 import { ts } from "../../ts-api.js";
 import { handedOnOperands } from "../analysis/carrier-expression.js";
 import { onlyBuiltIn } from "../analysis/object-flow/array-uses.js";
-import { isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
+import { isNothing, isNumber, isPrimitive, onlyHolds, type Known, type Type } from "../analysis/object-flow/known.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
@@ -80,10 +80,30 @@ export function foundTypes(flow: KnownTypes | undefined, checker: ts.TypeChecker
     const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
     return !declaration || holdsOwnBigInt(declaration);
   });
+  /** (#9987) Whether the expression gives numbers, or would: an operand that only throws leaves the flow with nothing. */
+  const wouldBeNumber = solved((expression: ts.Expression): boolean => {
+    const node = skipOuterExpressions(expression);
+    const known = flow.expression(node);
+    if (!isNothing(known)) return onlyHolds(known, isNumber);
+    if (isToNumericOperation(node)) return true;
+    const operands = handedOnOperands(node);
+    if (operands.length > 0) return operands.every(wouldBeNumber);
+    const declaration = ts.isIdentifier(node) ? flow.declarationOf(node) : undefined;
+    return declaration !== undefined && wouldHoldNumber(declaration);
+  });
+  const wouldHoldNumber = (declaration: ts.Declaration): boolean =>
+    ts.isVariableDeclaration(declaration) && !!declaration.initializer && wouldBeNumber(declaration.initializer);
   return {
-    ofValue: (node) => oneType(flow.expression(node), givesUndefined(node), givesOwnBigInt(node)),
-    ofDeclaration: (declaration) =>
-      oneType(flow.declared(declaration), startsUndefined(declaration), holdsOwnBigInt(declaration)),
+    ofValue: (node) => {
+      const known = flow.expression(node);
+      if (isNothing(known)) return wouldBeNumber(node) ? "number" : undefined;
+      return oneType(known, givesUndefined(node), givesOwnBigInt(node));
+    },
+    ofDeclaration: (declaration) => {
+      const known = flow.declared(declaration);
+      if (isNothing(known)) return wouldHoldNumber(declaration) ? "number" : undefined;
+      return oneType(known, startsUndefined(declaration), holdsOwnBigInt(declaration));
+    },
     ofResult: (fn) => (isFunction(fn) ? oneType(flow.declared(fn), answersUndefined(fn), true) : undefined),
   };
 }

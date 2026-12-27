@@ -3,13 +3,13 @@
 // #7354 slice O, step O7 — a compound write of a dynamic value's named member (`o.x op= v`, `o.x++`) on the Prepared
 // lane (`lowerDynamicMemberCompound` in src/ir/from-ast.ts): one `[[Get]]`, the RHS, the dynamic binary producer (or
 // `++` / `--`'s ToNumeric step), one `[[Set]]` with the plain write's strict/sloppy failure rule. Every program asserts
-// node's answer (must return) and a wrong one (must throw). A computed key, `**=` and a script-var array refuse by
-// name (the array at its literal); the ordinary pipeline keeps its refusal.
+// node's answer (must return) and a wrong one (must throw). A computed key and a script-var array refused then
+// and run now (tests/issue-7579-array-literals.test.ts); the ordinary pipeline keeps its refusal.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile as compileOrdinary } from "../src/index.js";
-import { agreesWithNode, refusal, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { assembleOriginalHarness } from "./test262-original-harness.js";
 import { parseMeta } from "./test262-runner.js";
 
@@ -51,6 +51,7 @@ var out = o.a + "," + p.a;`,
 o.x++; o.y--; o.z += 1; ++o.w; --o.w; --o.w;
 var out = typeof o.x + o.x + "," + o.y + "," + typeof o.z + o.z + "," + o.w;`,
   ],
+  ["**=", `var o = { x: 2, s: "3" }; o.x **= 3; o.s **= 2; var out = o.x + "," + typeof o.s + o.s;`],
   ["+= with a string operand", `var o = { s: 1, n: "a" }; o.s += "x"; o.n += 2; var out = o.s + "|" + o.n;`],
   [
     "a getter/setter pair: one get and one set per write",
@@ -102,15 +103,6 @@ if (f(undefined) !== out) out = "differs";`,
 describe("#7354 O7 — a compound write of a dynamic value's member", () => {
   // The runner's options: a test262 script writes values its lib types do not admit (`o.s += "x"` on a number).
   it.each(PROGRAMS)("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
-
-  // (#7579) A computed key's compound and B4's script-var array (`a.length += 1`) run now
-  // (tests/issue-7579-array-literals.test.ts).
-  it.each([["**=", "var o = { x: 2 }; o.x **= 2;", "dynamic compound **= of"]])(
-    "refuses %s by name",
-    async (_label, source, reason) => {
-      expect(await refusal(source)).toContain(reason);
-    },
-  );
 
   // B3: no new JS-host work; the ordinary pipeline demotes the function with today's text, on both targets.
   it.each([undefined, "standalone" as const])(

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8886, #8951) Programs about arrays of numbers: each runs compiled and in the JS engine. */
 import { createContext, runInContext } from "node:vm";
+import { expect } from "vitest";
 import { compileMulti } from "../../src/test262/test262-prepared-entry.js";
 import { laneOptions } from "./backend-parity.js";
 import type { Backend } from "./neutral-programs.js";
@@ -46,3 +47,9 @@ export const seen = (module: string, body: string): NumberProgram => [
    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
    return hash;`,
 ];
+
+/** `program` answers the same number compiled as in the JS engine. */
+export async function expectSameNumber(program: NumberProgram, backend: Backend): Promise<void> {
+  const source = numberProgramSource(program);
+  expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));
+}
