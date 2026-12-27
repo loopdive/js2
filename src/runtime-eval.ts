@@ -70,6 +70,7 @@
  */
 
 import { programTypeChecker } from "./checker/program-type-checker.js";
+import { createProgram } from "./type-checker.js";
 import { ts } from "./ts-api.js";
 
 import { compileSourceSync } from "./compiler.js";
@@ -237,7 +238,7 @@ function makeAssertProbeProgram(source: string): { sourceFile: ts.SourceFile; ch
     directoryExists: () => true,
     getDirectories: () => [],
   };
-  const program = ts.createProgram(
+  const program = createProgram(
     [ASSERT_PROBE_FILE_NAME],
     { allowJs: true, checkJs: false, noLib: true, noResolve: true, target: ts.ScriptTarget.Latest, types: [] },
     host,

@@ -66,6 +66,8 @@ console.log(to.d.getTime(), to.m.get(1)[0], to.m !== from.m); try { structuredCl
     `new ReadableStream({ start(c) { c.enqueue("a"); c.enqueue("b"); c.close(); } }).getReader().read()
   .then(({ value, done }) => console.log(value, done)); queueMicrotask(() => console.log("job"));`,
     `const f = new FormData(); f.append("f", new Blob(["abc"])); console.log(f.get("f").lastModified > 1e12);`,
+    `const bytes = crypto.getRandomValues(new Uint8Array(32)); console.log(new Set(bytes).size > 8, crypto.randomUUID().length);
+crypto.subtle.digest("SHA-256", new Uint8Array([97])).then((d) => console.log(new Uint8Array(d).subarray(0, 4).join()));`,
     `const name = ["sq", "rt"].join(""); console.log(Math[name](9), new Headers([["a", "b"]]).get("a"));`,
     `setTimeout(() => console.log("late", performance.now() > 0), 5); console.log(new TextDecoder().decode(new TextEncoder().encode("é")));`,
   ])("prints on the image what node prints: %s", async (source) => {
@@ -92,6 +94,8 @@ console.log(to.d.getTime(), to.m.get(1)[0], to.m !== from.m); try { structuredCl
   it.each([
     [`console.log(new URL("https://x.example").host);`, []],
     [`console.log(new URL("https://x.example").host, Date.now() > 0);`, ["__date_now"]],
+    [`console.log(performance.now() >= 0);`, ["__date_now", "__monotonic_now", "__wake_after"]],
+    [`console.log(crypto.randomUUID().length);`, ["__date_now", "__monotonic_now", "__wake_after", "__random_bits"]],
   ])("asks its host only for what it needs: %s", async (source, imports) => {
     expect((await onImage(source)).names).toEqual(imports);
   });

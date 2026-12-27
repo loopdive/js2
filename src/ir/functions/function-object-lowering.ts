@@ -287,7 +287,7 @@ export function emitFunctionObjectInit(
   builder: IrFunctionBuilder,
   closure: IrValueId,
   fn: FunctionObjectSource,
-  resolver: Pick<IrFromAstResolver, "closureCodeStrictness"> | undefined,
+  resolver: Pick<IrFromAstResolver, "closureCodeStrictness" | "becomesText"> | undefined,
   name: FunctionObjectName = ownFunctionName(fn),
 ): void {
   const type = builder.typeOf(closure);
@@ -298,6 +298,10 @@ export function emitFunctionObjectInit(
   const object = builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature));
   const source = identity ? undefined : functionSourceTextOf(fn, name);
   const metadata = identity ?? source;
+  // (#9902) A text that nothing can read is null. Another initializer without one would cost a further test at every read
+  // of a function's properties (`pending-function-objects.ts`).
+  const isRead = identity !== undefined || resolver?.becomesText?.(fn) !== false;
+  const absent = irVal({ kind: "externref" });
   builder.emitCall(
     irIntrinsicFuncRef(
       identity ? "js.object.init-ascii-method" : source ? "js.object.init-source-function" : "js.object.init-function",
@@ -311,7 +315,13 @@ export function emitFunctionObjectInit(
       ),
       builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
-      ...(metadata ? [builder.emitCoerceToExternref(builder.emitStringConst(metadata))] : []),
+      ...(metadata
+        ? [
+            isRead
+              ? builder.emitCoerceToExternref(builder.emitStringConst(metadata))
+              : builder.emitConst({ kind: "null", ty: absent }, absent),
+          ]
+        : []),
     ],
     null,
   );
@@ -633,6 +643,7 @@ export function lowerSealedCall(expr: ts.CallExpression, cx: FunctionObjectLower
   return cx.sealedSites?.call(expr, cx.builder, {
     value: (source) => functionObjectDynamicValue(cx.lowerExpression(source), source, cx),
     readMethod: (key, receiver) => void namedMemberRead(cx.builder, receiver, key),
+    callFunction: (callee, args) => callWithoutThis(cx.builder, callee, args),
     throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
   });
 }
@@ -1081,6 +1092,15 @@ export function callFunctionObject(
   if (result === null) throw new Error("native closure call returned void");
   return result;
 }
+
+/** Calls it with undefined as `this`, and with dynamic values. */
+export const callWithoutThis = (builder: IrFunctionBuilder, callee: IrValueId, args: readonly IrValueId[]): IrValueId =>
+  callFunctionObject(
+    builder,
+    callee,
+    builder.emitDynUndefined(),
+    args.map((value) => builder.emitCoerceToExternref(value)),
+  );
 
 /** The same per-AST proof is required on expression and discarded call paths. */
 export function isPreparedFunctionObjectAccess(

@@ -123,7 +123,7 @@ function copySites(
       },
       isHot: (call) => call.kind === "call" && selected.has(call),
       isRare: () => false,
-      bodiesOf: (call) => {
+      bodiesOf: (_, call) => {
         const plan = call.kind === "call" ? selected.get(call) : undefined;
         return plan ? [plan.body] : [];
       },

@@ -46,7 +46,7 @@ import { irBool } from "../numeric/boolean-brand.js";
 import { coerceIrToNumber } from "../numeric/numeric-slot-coercion.js";
 import { REALM_DRAIN_JOBS_HELPER, REALM_RESUME_HELPER } from "../program/dynamic-realm-calls.js";
 import { isNodeLibraryFile } from "../../shared/contracts/node-library-files.js";
-import { isLibrarySource } from "../realm-library/program-parts.js";
+import { holdsBuiltins } from "../realm-library/program-parts.js";
 
 interface CompilerCallHost {
   readonly builder: IrFunctionBuilder;
@@ -161,7 +161,7 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
 ]);
 
 const isCompilerSource = (source: ts.SourceFile): boolean =>
-  isLibrarySource(source) || isValueBridgeFile(source.fileName) || isNodeLibraryFile(source.fileName);
+  holdsBuiltins(source) || isValueBridgeFile(source.fileName) || isNodeLibraryFile(source.fileName);
 
 /** The call's result, null when it has none, or `undefined` for a call that is no {@link CompilerCall}. */
 export function lowerCompilerCall<Host extends CompilerCallHost>(

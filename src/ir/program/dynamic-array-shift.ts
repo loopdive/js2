@@ -10,7 +10,7 @@ import {
   setLength,
   setOrThrow,
   stringMutation,
-  unlessRemovedByRealm,
+  unlessAnsweredByRealm,
   wherePositive,
 } from "./dynamic-array-like.js";
 import { insertArguments } from "./dynamic-array-push.js";
@@ -75,13 +75,9 @@ export function arrayShift(b: ObjectStaticBuilders, call: BuiltinCall, result: I
         ),
       ];
     };
-  return unlessRemovedByRealm(
-    b,
-    call,
-    "js.object.try-array-shift",
-    (r) => arrayLikeReceiver(b, call, "shift", stringMutation(b, instr, "shift"), shift, r),
-    result,
-  );
+  return unlessAnsweredByRealm(b, "js.object.try-array-shift", call.receiver, (r) =>
+    arrayLikeReceiver(b, call, "shift", stringMutation(b, instr, "shift"), shift, r),
+  )(result);
 }
 
 /**

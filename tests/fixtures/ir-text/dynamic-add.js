@@ -12,7 +12,7 @@ function join(a, b) {          //| func @join(%0: externref a, %1: externref b) 
                                //|     %10: f64 = binary f64.add %8, %9
                                //|     %11: externref = intrinsic js.number.box (%10)
                                //|   } else {
-                               //|     %12: externref = call @__dynamic_add (%2, %3)
+                               //|     %12: externref = call @__dynamic_add (%2, %3) effects={reads=["call frame", "object state", "vector elements", "vector length"], writes=["call frame", "object state", "vector elements", "vector length"], throws=true, creates=true, runsClosures=true}
                                //|   } thenValue=%11 elseValue=%12
                                //|   %13: string = intrinsic js.value.as_string (%7)
                                //|   return %13
@@ -27,11 +27,11 @@ join(1, "2"); join("1", 2);    //| func @<module-init>() {
                                //|   %4: externref = intrinsic js.number.box (%3)
                                //|   %5: string = string.const "2"
                                //|   %6: externref = coerce.to_externref %5
-                               //|   %7: string = call @join (%4, %6)
+                               //|   %7: string = call @join (%4, %6) effects={reads=["call frame", "object state", "vector elements", "vector length"], writes=["call frame", "object state", "vector elements", "vector length"], throws=true, creates=true, runsClosures=true}
                                //|   %8: string = string.const "1"
                                //|   %9: externref = coerce.to_externref %8
                                //|   %10: f64 = const f64 2
                                //|   %11: externref = intrinsic js.number.box (%10)
-                               //|   %12: string = call @join (%9, %11)
+                               //|   %12: string = call @join (%9, %11) effects={reads=["call frame", "object state", "vector elements", "vector length"], writes=["call frame", "object state", "vector elements", "vector length"], throws=true, creates=true, runsClosures=true}
                                //|   return
                                //| }
