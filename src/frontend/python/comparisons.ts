@@ -11,17 +11,18 @@ import { isListValue } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { type InstanceValue, isInstanceValue, isPresent, isSame, present } from "./instances.js";
 import type { PythonFunction } from "./module.js";
-import { compared, textsOrdered } from "./numbers.js";
+import { textsOrdered } from "./numbers.js";
 import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
-import { adapted, eachArm, isUnion, isUnionValue, type UnionValue } from "./unions.js";
+import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import type { ComparisonOperator, Expression, Node, OrderComparison } from "./syntax.js";
 import { boxed, requireIdentity } from "./objects/conversions.js";
+import { comparedExactly, isNumber } from "./objects/integers.js";
 import { comparison as comparisonOfObjects } from "./objects/operations.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { nameOf, nameOfType } from "./type-names.js";
-import { irTypeOf, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
+import { irTypeOf, isInt, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
 
 export function comparison(
   body: PythonBody,
@@ -80,7 +81,7 @@ function equal(
   right: PythonValue,
   at: Expression,
 ): IrValueId {
-  if (isNumeric(left.type) && isNumeric(right.type)) return compared(body, operator, left, right);
+  if (isNumber(left) && isNumber(right)) return comparedExactly(body, operator, left, right, at);
   const isNegated = operator === "!=";
   if (hasAnyOutside(body, left, right)) return unless(body, isNegated, askAny(body, "_same", [left, right], at).id);
   if (left.type === "str" && right.type === "str") return body.builder.emitStringEq(left.id, right.id, isNegated);
@@ -112,12 +113,17 @@ function inOrder(
   at: Expression,
 ): IrValueId {
   if (hasAny(left, right)) return askAny(body, ORDERS[operator], [left, right], at).id;
-  if (isNumeric(left.type) && isNumeric(right.type)) return compared(body, operator, left, right);
+  if (isNumber(left) && isNumber(right)) return comparedExactly(body, operator, left, right, at);
   if (left.type === "str" && right.type === "str") return textsOrdered(body, operator, left, right);
   if (isTupleValue(left) && isTupleValue(right)) return orderedTuples(body, operator, left, right, at);
   if (isSetValue(left) && isSetValue(right)) {
     const [less, more] = operator[0] === "<" ? [left, right] : [right, left];
     return askSet(body, operator.length === 1 ? "_less" : "_at_most", [less, more], at).id;
+  }
+  if (isListValue(left) && isListValue(right)) {
+    const [less, more] = operator[0] === "<" ? [left, right] : [right, left];
+    const orSame = truthConstant(body, operator.length === 2);
+    return body.callLibrary(ITERABLES_MODULE, "_is_before", [less, more, orSame], at)!.id;
   }
   if (isInstanceValue(left) && left.type === right.type)
     return ordered(body, operator, left, { ...right, type: left.type }, at) ?? refused(operator, left, right, at);
@@ -129,8 +135,7 @@ function contains(body: PythonBody, container: PythonValue, given: PythonValue, 
   const canBeUnlike = isList(type) || isSet(type) || type === "str" || (isDict(type) && type.keyType === "str");
   if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;
   if (isSetValue(container)) return setContains(body, container, given, at);
-  const wanted = isDict(type) ? type.keyType : isList(type) ? type.element : given.type;
-  const value = adapted(body, given, wanted);
+  const value = isDict(type) || isList(type) ? heldBy(body, type, 0, given) : given;
   if (isDictValue(container) && value.type === container.type.keyType)
     return askDict(body, "_contains", [container, value], at).id;
   if (isListValue(container) && value.type === container.type.element)
@@ -227,7 +232,7 @@ function areUnlike(left: ValueType, right: ValueType): boolean {
 }
 
 function kindOf(type: ValueType): string {
-  if (isNumeric(type)) return "number";
+  if (isNumeric(type) || isInt(type)) return "number";
   return isInstance(type) ? "instance" : nameOf(type);
 }
 

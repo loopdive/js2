@@ -152,7 +152,7 @@ export const localeStringRungs = (program: LegalizationProgram): BuiltinRung[] =
 ];
 
 /**
- * The kinds the `this` of a built-in's call may hold: any for a `detached` call (the built-in caller's); else never
+ * The kinds the `this` of a built-in's call may hold: any for a `detached` call (one through a value); else never
  * `undefined` or `null`, since the [[Get]] that read the callee of a method call threw for them and ToPrimitive
  * converts an object.
  */
@@ -415,7 +415,7 @@ function objectPrototypeMethodTest(
 
 /**
  * A call of a conversion method read as `method`: its `this`, the argument Number.prototype.toString reads as its
- * radix, and (#7557) whether `this` may be any value (`detached`: the built-in caller's).
+ * radix, and (#7557) whether `this` may be any value (`detached`: the call is through a value).
  */
 export interface ConversionCall {
   readonly instr: IrInstr;

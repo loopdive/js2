@@ -17,6 +17,15 @@ def _failure() -> Exception:
 def _object_error() -> None:
     raise _failure()
 
+def _integer_too_long() -> None:
+    raise OverflowError("an integer beyond 2**53 - 1 does not fit a value of type int")
+
+def _index_too_long() -> None:
+    raise IndexError("cannot fit 'int' into an index-sized integer")
+
+def _count_too_long() -> None:
+    raise OverflowError("cannot fit 'int' into an index-sized integer")
+
 def _object_of_text(text: str) -> object:
     size = len(text)
     units = _units(size)
@@ -82,18 +91,18 @@ const unitAddress = (body: PythonBody, units: IrValueId, place: IrValueId): IrVa
 const failureText =
   (symbol: string): Call =>
   (body) =>
-    body.callPrelude("_text_of_object", body.ownership.own(body.objects!.call(body, symbol)));
+    body.callPrelude("_text_of_object", body.ownership.own(body.runtime!.call(body, symbol)));
 
 const number =
   (symbol: string): Call =>
-  (body, [value]) => ({ type: "float", id: body.objects!.call(body, symbol, value!) });
+  (body, [value]) => ({ type: "float", id: body.runtime!.call(body, symbol, value!) });
 
 export const OBJECT_CALLS: Readonly<Record<string, Call>> = {
   _failure_name: failureText("js2_failure"),
   _failure_text: failureText("js2_failure_text"),
-  _units: (body, [size]) => fromI32(body, body.objects!.call(body, "js2_units", toI32(body, size!))),
-  _take_units: (body, [value]) => fromI32(body, body.objects!.checked(body, "js2_as_text", value!)),
-  _object_of_units: (body, [size]) => body.objects!.object(body, "js2_text", toI32(body, size!)),
+  _units: (body, [size]) => fromI32(body, body.runtime!.call(body, "js2_units", toI32(body, size!))),
+  _take_units: (body, [value]) => fromI32(body, body.runtime!.checked(body, "js2_as_text", value!)),
+  _object_of_units: (body, [size]) => body.runtime!.object(body, "js2_text", toI32(body, size!)),
   _unit_at: (body, [units, place]) =>
     fromI32(body, body.builder.emitMemoryLoad("uint16", unitAddress(body, units!, place!))),
   _put_unit: (body, [units, place, unit]) => {
@@ -113,6 +122,6 @@ export const OBJECT_CALLS: Readonly<Record<string, Call>> = {
   _as_int: number("js2_as_int"),
   _as_float: number("js2_as_float"),
   _as_number: number("PyFloat_AsDouble"),
-  _as_bool: (body, [value]) => ({ type: "bool", id: body.objects!.checked(body, "js2_as_bool", value!) }),
-  _has_failed: (body) => ({ type: "bool", id: body.objects!.call(body, "js2_has_failed") }),
+  _as_bool: (body, [value]) => ({ type: "bool", id: body.runtime!.checked(body, "js2_as_bool", value!) }),
+  _has_failed: (body) => ({ type: "bool", id: body.runtime!.call(body, "js2_has_failed") }),
 };
