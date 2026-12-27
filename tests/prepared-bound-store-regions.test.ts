@@ -68,6 +68,9 @@ function probe(row) {
 }
 function read(value) { return value.tag; }
 read(new Number(1)); read(new Boolean(false)); read(new String("s"));
+// Regions of stores are for programs with compact records; those with wide records write fields another way (#9685).
+function Small() { this.a = 1; this.b = 2; this.c = 3; this.d = 4; }
+new Small();
 ${Array.from({ length: 130 }, (_, i) => `methods.slot${i} = ${i};`).join("\n")}
 `;
 
