@@ -44,7 +44,8 @@ one:
 - **Heritage** (`dynamic-class-heritage.ts`). Get(proxy, "prototype") runs its trap; the links are the ones of a function.
   `super()` through a proxy is `proxyConstruct` with new.target.
 - **Calls and constructions** take such a function for itself: `wrapsFunction` (`prototype-chain-links.ts`), asked by the
-  realm's caller and by the walk to a constructor's target.
+  realm's caller and by the walk to a constructor's target. An object that inherits from a function has a link too and no
+  [[Call]]: the caller answers it with the TypeError (`Function/prototype/call/S15.3.4.4_A1_T2.js`).
 - **A second change.** An object that already inherits from a proxy could not change its prototype. It can now, with
   OrdinarySetPrototypeOf's search for a cycle up to the first proxy (`js.object.closes-cycle` of #9723).
 - **`Function` as a parent.** `super()` asks the constructors of functions too, by the arm `Reflect.construct` has
