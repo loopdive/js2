@@ -18,6 +18,7 @@ import { askDict, isDict, isDictValue } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import type { ComparisonOperator, Expression, Node, OrderComparison } from "./syntax.js";
 import { boxed, requireIdentity } from "./objects/conversions.js";
+import { comparedExactly, isNumber } from "./objects/integers.js";
 import { comparison as comparisonOfObjects } from "./objects/operations.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { nameOf, nameOfType } from "./type-names.js";
@@ -80,7 +81,7 @@ function equal(
   right: PythonValue,
   at: Expression,
 ): IrValueId {
-  if (isNumeric(left.type) && isNumeric(right.type)) return compared(body, operator, left, right);
+  if (isNumber(left) && isNumber(right)) return comparedExactly(body, operator, left, right, at);
   const isNegated = operator === "!=";
   if (hasAnyOutside(body, left, right)) return unless(body, isNegated, askAny(body, "_same", [left, right], at).id);
   if (left.type === "str" && right.type === "str") return body.builder.emitStringEq(left.id, right.id, isNegated);
@@ -112,7 +113,7 @@ function inOrder(
   at: Expression,
 ): IrValueId {
   if (hasAny(left, right)) return askAny(body, ORDERS[operator], [left, right], at).id;
-  if (isNumeric(left.type) && isNumeric(right.type)) return compared(body, operator, left, right);
+  if (isNumber(left) && isNumber(right)) return comparedExactly(body, operator, left, right, at);
   if (left.type === "str" && right.type === "str") return textsOrdered(body, operator, left, right);
   if (isTupleValue(left) && isTupleValue(right)) return orderedTuples(body, operator, left, right, at);
   if (isSetValue(left) && isSetValue(right)) {

@@ -35,7 +35,8 @@ import type {
   StatementOf,
 } from "./syntax.js";
 import { isForeignField, isPattern, objectTargetOf, store, type Target, targetOf, targetType } from "./targets.js";
-import { isList, OBJECT } from "./types.js";
+import { INTEGER, isList, OBJECT, type ValueType } from "./types.js";
+import { resultTypes, UNFINISHED } from "./versions.js";
 import { deleteFrom, extend } from "./list-methods.js";
 import { isListValue } from "./lists.js";
 import { changesSet, isSetValue } from "./sets.js";
@@ -179,7 +180,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     const { suspension } = body;
     if (!suspension?.isIn(statements)) {
       forEach(body, iterable, (value) => {
-        body.ownership.within(() => store(body, target, value, true), value);
+        body.ownership.within(() => store(body, target, value, true), body.ownership.take([value]));
         lowerStatements(body, statements, true);
       });
       return;
@@ -207,12 +208,15 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     if (inferred) {
       const nothing = at.value ? nothingOf(body, at.value) : "None";
       if (at.value && isEmptyList(at.value)) inferred.addEmpty(at);
-      else if (nothing === undefined) inferred.add(lowerExpression(body, at.value!).type, at);
-      else inferred.addNothing(nothing, at);
+      else if (nothing === undefined) {
+        const types = resultTypes(body, at.value!);
+        for (const type of types) inferred.add(type, at);
+        inferred.isPartial ||= !types.length;
+      } else inferred.addNothing(nothing, at);
       builder.emitEarlyReturn(null);
     } else if (returns !== "None") {
       const value = at.value ?? derived(at, ({ position }): Expression => ({ kind: "none", position }));
-      body.returnValue(lowerAs(body, value, returns, "the returned value"), (id) => builder.emitEarlyReturn(id));
+      body.returnValue(returnedValue(body, value, returns), (id) => builder.emitEarlyReturn(id));
     } else if (at.value && at.value.kind !== "none")
       refuse(`${owner.name}() has to declare the type of what it returns: def f() -> int`, at);
     else {
@@ -241,6 +245,14 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     body.bound = undefined;
   },
 };
+
+function returnedValue(body: PythonBody, value: Expression, type: ValueType): PythonValue {
+  const { versionOf, definition, name } = body.owner!;
+  if (!versionOf || definition.returns) return lowerAs(body, value, type, "the returned value");
+  const returned = lowerExpression(body, value, type);
+  if (returned.type === type) return returned;
+  return body.objects!.knowledge.widenResult(name, type === "int" && returned.type === INTEGER ? INTEGER : OBJECT);
+}
 
 /** `first = second = value` */
 function assignToAll(body: PythonBody, targets: readonly Expression[], value: Expression, once: boolean): void {
@@ -360,9 +372,28 @@ function conditionOf(
 /** Translate `statements` up to the first that control does not get to. */
 export function lowerStatements(body: PythonBody, statements: readonly Statement[], nested: boolean): void {
   const lower = (statement: Statement): void =>
-    body.ownership.within(() => (LOWER[statement.kind] as Lower<Statement["kind"]>)(body, statement, nested));
+    body.ownership.within(() =>
+      unlessUnfinished(body, statement, () =>
+        (LOWER[statement.kind] as Lower<Statement["kind"]>)(body, statement, nested),
+      ),
+    );
   if (body.suspension?.isIn(statements)) body.suspension.lower(statements, lower);
   else for (const statement of statements) if (body.bound) lower(statement);
+}
+
+/** While only types are looked for, go on behind a `statement` that gives no variable its type and needs a missing one. */
+function unlessUnfinished(body: PythonBody, statement: Statement, lower: () => void): void {
+  const { bound } = body;
+  try {
+    lower();
+  } catch (thrown) {
+    const isKnown =
+      statement.kind === "expression" ||
+      statement.kind === "augmented" ||
+      (statement.kind === "assign" && statement.target.kind === "name" && bound?.has(statement.target.name));
+    if (thrown !== UNFINISHED || !body.inferred || !isKnown) throw thrown;
+    body.bound = bound;
+  }
 }
 
 const lowerBlock = (body: PythonBody, statements: readonly Statement[]): IrInstr[] =>

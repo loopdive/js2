@@ -8,7 +8,19 @@ import { isInstanceValue, isPresent } from "./instances.js";
 import { floatConstant, numberOf } from "./numbers.js";
 import { boxed, isMissing, isOptional, isOptionalValue, mapped, nothing, unboxed } from "./optionals.js";
 import { structOf, type StructTypes, structTypes } from "./structs.js";
-import { canBeKey, EXTERNREF, F64, I32, isNumeric, keyOf, ReferenceType, unique, type ValueType } from "./types.js";
+import { rangeOf } from "./numbers.js";
+import {
+  canBeKey,
+  EXTERNREF,
+  F64,
+  I32,
+  INTEGER,
+  isNumeric,
+  keyOf,
+  ReferenceType,
+  unique,
+  type ValueType,
+} from "./types.js";
 
 const FIELDS = [
   { name: "arm", type: I32 },
@@ -109,6 +121,7 @@ export function united(body: PythonBody, type: UnionType, value: PythonValue): P
 /** `value` as a value of `type`, if that has room for each value of its own type or if it is `Any`; else as it is. */
 export function adapted(body: PythonBody, value: PythonValue, type: ValueType): PythonValue {
   if (value.type === type) return value;
+  if (type === INTEGER && value.type === "int") return { ...value, type, range: rangeOf(value) };
   if (!canHold(type, value.type)) return isAny(value.type) ? narrowed(body, value, type) : value;
   if (isOptional(type)) {
     if (!isOptionalValue(value)) return boxed(body, type, adapted(body, value, type.element));

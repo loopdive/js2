@@ -8,6 +8,7 @@ import { refuse } from "./diagnostics.js";
 import { readField, writeField } from "./instances.js";
 import { boxed } from "./objects/conversions.js";
 import { typedOr } from "./objects/fallback.js";
+import { shortInteger } from "./objects/integers.js";
 import { item, setItem, unpacked as partsOfObject } from "./objects/operations.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { isList, OBJECT, type ValueType } from "./types.js";
@@ -69,7 +70,8 @@ export function objectTargetOf(body: PythonBody, target: Expression): Target {
 
 function storeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Expression): void {
   const type = isInstance(object.type) ? object.type.field(name) : undefined;
-  writeField(body, object, name, type ? adapted(body, value, type) : value, at);
+  const short = type === "int" ? shortInteger(body, value) : value;
+  writeField(body, object, name, type ? adapted(body, short, type) : value, at);
 }
 
 /** The type of what `target` holds, without evaluating it; undefined if that is not known yet. */
