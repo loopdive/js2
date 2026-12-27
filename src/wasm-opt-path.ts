@@ -6,18 +6,29 @@ import { getSyncNodeLoader } from "./env.js";
 
 type Load = (name: string) => unknown;
 
-/** `bin/<file>` of the package `name`, if the package resolves from `anchor` and the file runs. */
-function packagedExecutable(load: Load, name: string, file: string, anchor: string): string | undefined {
-  try {
-    const { createRequire } = load("node:module") as typeof import("node:module");
-    const { join } = load("node:path") as typeof import("node:path");
-    const { execFileSync } = load("node:child_process") as typeof import("node:child_process");
-    const executable = join(createRequire(anchor).resolve(`${name}/package.json`), "..", "bin", file);
-    execFileSync(executable, ["--version"], { stdio: ["ignore", "ignore", "ignore"], timeout: 5_000 });
-    return executable;
-  } catch {
-    return undefined;
-  }
+/**
+ * `bin/<file>` of the package `name` that resolves from one of the `anchors` and runs. By default it is looked for from
+ * this file: a globally installed js2 has its dependencies beside itself, not beside the program it compiles.
+ */
+function packagedExecutable(load: Load, name: string, file: string, anchors = [import.meta.url]): string | undefined {
+  const { createRequire } = load("node:module") as typeof import("node:module");
+  const { join } = load("node:path") as typeof import("node:path");
+  const { execFileSync } = load("node:child_process") as typeof import("node:child_process");
+  const executables = anchors.flatMap((anchor) => {
+    try {
+      return [join(createRequire(anchor).resolve(`${name}/package.json`), "..", "bin", file)];
+    } catch {
+      return [];
+    }
+  });
+  return [...new Set(executables)].find((executable) => {
+    try {
+      execFileSync(executable, ["--version"], { stdio: ["ignore", "ignore", "ignore"], timeout: 5_000 });
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** The programs called `file` on PATH, in its order. `packaged`: an npm package put it there, not the user. */
@@ -43,11 +54,9 @@ function findWasmOpt(load: Load): string | undefined {
   const found = onPath(load, file);
   return (
     found.find(({ packaged }) => !packaged)?.path ??
-    // Resolved from this file: a globally installed js2 has its dependencies
-    // beside itself, not beside the program it compiles.
-    packagedExecutable(load, `@wasm-opt/${process.platform}-${process.arch}`, file, import.meta.url) ??
+    packagedExecutable(load, `@wasm-opt/${process.platform}-${process.arch}`, file) ??
     found[0]?.path ??
-    packagedExecutable(load, "binaryen", "wasm-opt", `file://${process.cwd()}/`)
+    packagedExecutable(load, "binaryen", "wasm-opt", [`file://${process.cwd()}/`, import.meta.url])
   );
 }
 
@@ -66,7 +75,9 @@ let resolved: { envPath: string | undefined; path: string | null } | undefined;
  *      JavaScript build of that version;
  *   3. one an npm package put on PATH, usually binaryen's JavaScript build
  *      under `node_modules/.bin`;
- *   4. the `binaryen` package beside the program, for a run without npx (#1580).
+ *   4. the `binaryen` package beside the program, for a run without npx (#1580),
+ *      else the one beside js2, for a run from another folder with a Node that is
+ *      too old for the native build (#9826).
  */
 export function resolveWasmOptPath(): string | null {
   const load = getSyncNodeLoader();
