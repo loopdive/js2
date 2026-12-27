@@ -5,7 +5,7 @@ import { isBranch } from "../core/node-questions.js";
 import { effectsOf, type IrEffects } from "./effects.js";
 import { joinMemory, memoryOverlaps, NO_MEMORY } from "./memory-kinds.js";
 import { neverFails, receiverOf } from "./speculation.js";
-import { hasRareArm, usualArm } from "./usual-turns.js";
+import { hasRareArm, usualArm } from "./usual-arms.js";
 
 /**
  * The instructions of `steps` that answer the same in each turn, and the branches with a rare arm whose test does. They

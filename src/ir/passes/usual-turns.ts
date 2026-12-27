@@ -16,14 +16,13 @@
  */
 import { CopyBudget, LabelRanges, LoopCopy, type CopyLabels } from "../analysis/loop-copies.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
-import { hasRareArm, usualArm, usualTurnsIn, type UsualTurns } from "../analysis/usual-turns.js";
+import { hasRareArm, usualArm, type IrBranch } from "../analysis/usual-arms.js";
+import { usualTurnsIn, type UsualTurns } from "../analysis/usual-turns.js";
 import {
   forEachInstrDeep,
   forEachNestedBuffer,
   type IrFunction,
   type IrInstr,
-  type IrInstrIf,
-  type IrInstrIfStmt,
   type IrInstrSlotRead,
   type IrSlotDef,
   type IrValueId,
@@ -220,7 +219,7 @@ class TurnCopy extends LoopCopy {
     return [];
   }
 
-  private copyUsualArm(branch: IrInstrIf | IrInstrIfStmt, out: IrInstr[], copyArm: () => void, test = out): void {
+  private copyUsualArm(branch: IrBranch, out: IrInstr[], copyArm: () => void, test = out): void {
     const { holds, value } = usualArm(branch);
     this.leaveUnless(this.valueOf(branch.cond), holds, branch, test);
     copyArm();
