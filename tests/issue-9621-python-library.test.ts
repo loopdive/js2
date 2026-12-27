@@ -17,7 +17,7 @@ it("ships the files of third_party/cpython", () => {
 
 it("makes one function for each combination of types, and none for a module that is not used", () => {
   const functionsOf = (source: string) =>
-    pythonProgram(source, "m.py").ir.functions.flatMap(({ name }) => (name.startsWith("heapq.") ? [name] : []));
+    pythonProgram(source, "m.py").input.ir.functions.flatMap(({ name }) => (name.startsWith("heapq.") ? [name] : []));
   const twice = "from heapq import heappush\na = [1]\nb = [1.5]\nheappush(a, 2)\nheappush(a, 3)\nheappush(b, 2.5)";
   expect(functionsOf(twice).sort()).toEqual([
     "heapq._siftdown(list[float],int,int)",
