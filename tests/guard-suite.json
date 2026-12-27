@@ -119,6 +119,11 @@
       "path": "tests/issue-9559-test262-worker-bundle.test.ts",
       "guards": "the npm package builds: the test262 worker bundles and holds no copy of the compiler",
       "broken_by": "#9316 made scripts/test262-native-drain.mjs read src/shared/contracts/native-output.ts, and `pnpm run build`, which the publish workflow runs, stopped with an error for a day without a red check. Under 1 s"
+    },
+    {
+      "file": "tests/issue-10108-browser-bundle.test.ts",
+      "guards": "the compiler bundles for browsers with the website's stand-ins for Node's modules",
+      "broken_by": "#8896 (PR 9719) imported `createHash` by name from node:crypto, and the website was not deployed until #10108. Under 2 s"
     }
   ]
 }
