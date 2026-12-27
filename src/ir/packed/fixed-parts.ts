@@ -5,16 +5,18 @@
  * ask about an instruction is a look into a column.
  */
 import { changesAnything, ownEffectsOf, type IrEffects } from "../analysis/effects.js";
-import type { IrMemory, IrMemoryKind } from "../analysis/memory-kinds.js";
+import type { IrMemory } from "../analysis/memory-kinds.js";
 import { isFoldable, isNaNConstant } from "../analysis/operator-results.js";
 import { asksKind } from "../analysis/runtime-operations.js";
 import { mayAnswerRead } from "../analysis/stored-reads.js";
+import type { IrMemoryKind } from "../core/call-effects.js";
 import { isBufferList, operandFields, bufferFields, type BufferValue } from "../core/instruction-fields.js";
 import { labelOf } from "../core/labels.js";
 import { hasNestedBuffers, isBranch, isComparison, isLoop } from "../core/node-questions.js";
-import type { IrInstr } from "../core/nodes.js";
-import { irTypeIsBoolean } from "../core/types.js";
+import { mapNestedBuffers, type IrInstr } from "../core/nodes.js";
+import { containsDynamic, irTypeIsBoolean } from "../core/types.js";
 import { GrowingWords } from "./growing-words.js";
+import { ValueNumbers } from "./value-numbers.js";
 
 export const NO_LABEL = -1;
 
@@ -22,7 +24,7 @@ export const NO_LABEL = -1;
 export const Part = {
   /** It runs even if nothing reads its result. */
   hasEffect: 1 << 0,
-  /** It does more than answer a value: it writes, jumps, may throw, touches a slot or makes an object. */
+  /** It does more than answer a value or throw: it writes, jumps, touches a slot or makes an object. */
   isNoValue: 1 << 1,
   readsAnyMemory: 1 << 2,
   writesAnyMemory: 1 << 3,
@@ -52,6 +54,11 @@ export const Part = {
   isFoldable: 1 << 17,
   /** A write that a read behind it may see, see `readAnsweredBy`. */
   mayAnswerRead: 1 << 18,
+  mayThrow: 1 << 19,
+  /** An operation of the JS dialect, which only the legalization knows. */
+  isDynamicOperation: 1 << 20,
+  /** A type or a constant of it has the dynamic value in it. */
+  namesDynamic: 1 << 23,
 } as const;
 
 const JUMPS: ReadonlySet<IrInstr["kind"]> = new Set(["br.label", "early.return", "throw"]);
@@ -71,6 +78,10 @@ const jsonOf = (value: unknown): string =>
     return typeof field === "number" && !Number.isFinite(field) ? String(field) : field;
   });
 
+/** In the place of a value: there is one operand or one buffer, or a list of `count`. No value has such a number. */
+const ONE = -1;
+const listOf = (count: number): number => -2 - count;
+
 export class FixedParts {
   readonly flags = new GrowingWords();
   /** The label of a loop or of a jump, or `NO_LABEL`. */
@@ -82,25 +93,30 @@ export class FixedParts {
   readonly writeCount = new GrowingWords();
   readonly kinds = new GrowingWords();
 
-  /** How many characters the texts have that tell the parts apart. */
-  textLength = 0;
+  /** How much is kept to tell the parts apart: characters of texts, and words. */
+  size = 0;
 
   readonly #numbers = new WeakMap<IrInstr, number>();
+  /** The part with the fields that the key lists: for each its name and its value, as numbers. */
+  readonly #byFields = new ValueNumbers();
+  /** The number of each name and of each value that is no object. */
+  readonly #values = new Map<unknown, number>();
   readonly #byText = new Map<string, number>();
-  readonly #kindNumbers = new Map<IrMemoryKind, number>();
   /** Types and references are shared by many instructions, so each is written out once. */
-  readonly #objects = new WeakMap<object, string>();
+  readonly #objects = new WeakMap<object, number>();
+  #valueCount = 0;
+  readonly #kindNumbers = new Map<IrMemoryKind, number>();
 
   numberOf(instr: IrInstr): number {
     const known = this.#numbers.get(instr);
     if (known !== undefined) return known;
-    const text = this.#textOf(instr);
-    let number = text === undefined ? undefined : this.#byText.get(text);
+    const hasKey = this.#listFields(instr);
+    let number = hasKey ? this.#byFields.find() : undefined;
     if (number === undefined) {
       number = this.#add(instr);
-      if (text !== undefined) {
-        this.#byText.set(text, number);
-        this.textLength += text.length;
+      if (hasKey) {
+        this.#byFields.add(number);
+        this.size += this.#byFields.key.length;
       }
     }
     this.#numbers.set(instr, number);
@@ -112,39 +128,56 @@ export class FixedParts {
     this.#numbers.set(instr, number);
   }
 
-  /** Each field with its length in front, so that no text runs into the next. Undefined for data that refers to itself. */
-  #textOf(instr: IrInstr): string | undefined {
+  /** Makes the fields of `instr` the key of `#byFields`. False for data that refers to itself. */
+  #listFields(instr: IrInstr): boolean {
+    const { key } = this.#byFields;
     const operands = operandFields(instr.kind);
     const buffers = bufferFields(instr.kind);
-    let text = "";
+    key.length = 0;
     try {
       for (const name in instr) {
         const field = (instr as unknown as Record<string, unknown>)[name];
         if (field === undefined || IDENTITY.has(name)) continue;
-        let part: string;
-        if (buffers.includes(name)) part = this.#aroundBuffer(name, field as BufferValue);
-        else if (field === null || !operands.includes(name)) part = this.#fieldText(field);
-        else part = Array.isArray(field) ? `#${field.length}` : "#";
-        text += `${name}:${part.length}:${part}`;
+        key.push(this.#valueNumber(name));
+        if (buffers.includes(name)) key.push(this.#aroundBuffer(name, field as BufferValue));
+        else if (field === null || !operands.includes(name)) key.push(this.#valueNumber(field));
+        else key.push(Array.isArray(field) ? listOf(field.length) : ONE);
       }
     } catch {
-      return undefined;
+      return false;
     }
-    return text;
+    return true;
   }
 
-  #fieldText(field: unknown): string {
-    if (typeof field === "string") return `"${field}`;
-    if (typeof field !== "object" || field === null) return jsonOf(field) + typeof field;
-    let text = this.#objects.get(field);
-    if (text === undefined) this.#objects.set(field, (text = jsonOf(field)));
-    return text;
+  #valueNumber(value: unknown): number {
+    if (typeof value === "object" && value !== null) {
+      let number = this.#objects.get(value);
+      if (number === undefined) this.#objects.set(value, (number = this.#textNumber(jsonOf(value))));
+      return number;
+    }
+    // A map takes -0 for 0.
+    if (Object.is(value, -0)) return this.#textNumber("-0");
+    let number = this.#values.get(value);
+    if (number === undefined) {
+      this.#values.set(value, (number = this.#valueCount++));
+      if (typeof value === "string") this.size += value.length;
+    }
+    return number;
+  }
+
+  #textNumber(text: string): number {
+    let number = this.#byText.get(text);
+    if (number === undefined) {
+      this.#byText.set(text, (number = this.#valueCount++));
+      this.size += text.length;
+    }
+    return number;
   }
 
   /** What a field says around its buffers. How many instructions they hold changes. */
-  #aroundBuffer(name: string, field: BufferValue): string {
-    if (isBufferList(name, field)) return `@${field.length}`;
-    return "body" in field ? jsonOf({ ...field, body: undefined }) : "@";
+  #aroundBuffer(name: string, field: BufferValue): number {
+    if (isBufferList(name, field)) return listOf(field.length);
+    return "body" in field ? this.#textNumber(jsonOf({ ...field, body: undefined })) : ONE;
   }
 
   #add(instr: IrInstr): number {
@@ -171,7 +204,7 @@ function flagsOf(instr: IrInstr, effects: IrEffects): number {
   const hasEffect = changesAnything(effects);
   const answers: { readonly [flag in keyof typeof Part]: boolean } = {
     hasEffect,
-    isNoValue: hasEffect || effects.creates || effects.readSlots.size > 0,
+    isNoValue: changesAnything({ ...effects, throws: false }) || effects.creates || effects.readSlots.size > 0,
     readsAnyMemory: effects.reads === "any",
     writesAnyMemory: effects.writes === "any",
     staysAtItsUse: instr.kind === "coerce.to_externref" || asksKind(instr),
@@ -189,6 +222,9 @@ function flagsOf(instr: IrInstr, effects: IrEffects): number {
     isLiteral: instr.kind === "const" || (instr.kind === "string.const" && !instr.message),
     isFoldable: isFoldable(instr),
     mayAnswerRead: mayAnswerRead(instr),
+    mayThrow: effects.throws,
+    namesDynamic: containsDynamic(mapNestedBuffers(instr, () => [])),
+    isDynamicOperation: instr.kind.startsWith("dyn."),
   };
   let flags = 0;
   for (const name of Object.keys(Part) as (keyof typeof Part)[]) if (answers[name]) flags |= Part[name];

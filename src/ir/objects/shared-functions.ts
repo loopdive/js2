@@ -50,8 +50,8 @@ function liftShared(host: LiftedFunctionHost, symbol: string): IrFuncRef | undef
     sharedDefaultPrototype(symbol) ??
     sharedPropertyError(symbol);
   if (shared === undefined) return undefined;
-  const { name, parameters, result: resultType, parameterTypes, realmOfParameter } = shared;
-  return liftHelperFunction(host, name, symbol, parameters, { resultType, parameterTypes, realmOfParameter });
+  const { name, parameters, result: resultType, ...facts } = shared;
+  return liftHelperFunction(host, name, symbol, parameters, { resultType, ...facts });
 }
 
 /**

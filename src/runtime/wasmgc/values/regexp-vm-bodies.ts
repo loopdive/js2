@@ -17,8 +17,15 @@ import {
   REGEX_STEP_CAP_PER_UNIT,
 } from "../../contracts/regexp-bytecode.js";
 import {
+  I32,
+  block,
+  brIf,
+  loop,
+  resolveLabels,
+  sel,
+  add,
+  gt,
   inc,
-  between,
   eq,
   lt,
   xor,
@@ -40,16 +47,15 @@ import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   type RegExpRunOperands,
-  acceptsChar,
-  acceptsChoiceUnit,
-  advance1,
   anchorArm,
   anyArm,
+  charArm,
+  choiceUnitMatches,
   backrefArm,
   classArm,
   clearArm,
   cpClassArm,
-  foldCh,
+  foldedCharArm,
   frameField,
   lookaroundArm,
   readProg,
@@ -68,11 +74,15 @@ import {
   CH,
   DIR,
   ENTRYPC,
+  EXIT_PC,
+  EXIT_UNIT,
   FAILED,
   FRAME,
   INB,
   OP,
   PC,
+  REPEAT_COST,
+  PENDING_FIRST,
   PENDING_PC,
   PENDING_SP,
   PROG,
@@ -308,43 +318,22 @@ function stackCheckout(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
 }
 
 function currentUnit(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const { strDataTypeIdx: strDataIdx } = operands;
-  return [
-    // Direction-aware bounds + unit read (#1911):
-    // inb = dir>0 ? sp<slen : sp>0
-    { op: "local.get", index: DIR },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "local.get", index: SP }, { op: "local.get", index: SLEN }, { op: "i32.lt_s" }],
-      else: [{ op: "local.get", index: SP }, { op: "i32.const", value: 0 }, { op: "i32.gt_s" }],
-    },
-    { op: "local.set", index: INB },
-    // ch = inb ? strData[soff + sp + (dir>0 ? 0 : -1)] : -1
-    // The offset term is (dir-1)>>1: +1 → 0, -1 → -1.
-    { op: "local.get", index: INB },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: SDATA },
-        { op: "local.get", index: SOFF },
-        { op: "local.get", index: SP },
-        { op: "i32.add" },
-        { op: "local.get", index: DIR },
-        { op: "i32.const", value: 1 },
-        { op: "i32.sub" },
-        { op: "i32.const", value: 1 },
-        { op: "i32.shr_s" },
-        { op: "i32.add" },
-        { op: "sequence.get_unsigned", type: strDataIdx },
-      ],
-      else: [{ op: "i32.const", value: -1 }],
-    },
-    { op: "local.set", index: CH },
+  // The selected unit is at sp forward and sp - 1 in lookbehind.
+  // An unsigned comparison also rejects -1 at the left boundary.
+  const legacy = operands.deferBacktrackFrames === false;
+  const position = add(get(SP), [...get(DIR), ...c(31), { op: "i32.shr_s" }]);
+  const inBounds = legacy
+    ? sel(I32, gt(get(DIR), c(0)), lt(get(SP), get(SLEN)), gt(get(SP), c(0)))
+    : [...tee(CH, position), ...get(SLEN), { op: "i32.lt_u" as const }];
+  const index = legacy
+    ? add(add(get(SOFF), get(SP)), [...sub(get(DIR), c(1)), ...c(1), { op: "i32.shr_s" }])
+    : add(get(SOFF), get(CH));
+  const read: NeutralInstr[] = [
+    ...get(SDATA),
+    ...index,
+    { op: "sequence.get_unsigned", type: operands.strDataTypeIdx },
   ];
+  return [...set(INB, inBounds), ...set(CH, sel(I32, get(INB), read, c(-1)))];
 }
 
 type Arm = readonly [op: ReOp, code: NeutralInstr[]];
@@ -361,18 +350,13 @@ function executeStep(operands: Readonly<RegExpRunOperands>, spill: NeutralInstr[
     ...c(1),
     { op: "return" },
   ];
-  const character: Arm = [ReOp.CHAR, if_(acceptsChar(get(A)), advance1(), set(FAILED, c(1)))];
-  const folded: Arm = [
-    ReOp.CHARI,
-    if_(and(get(INB), eq([...get(CH), ...foldCh()], get(A))), advance1(), set(FAILED, c(1))),
-  ];
+  const character: Arm = [ReOp.CHAR, charArm()];
+  const folded: Arm = [ReOp.CHARI, foldedCharArm()];
   const unit: Arm[] = [
     [ReOp.ANY, anyArm()],
     [ReOp.CLASS, classArm(operands)],
   ];
   const point: Arm = [ReOp.CPCLASS, cpClassArm(operands)];
-  const split: Arm = [ReOp.SPLIT, splitArm(operands)];
-  const jump: Arm = [ReOp.JMP, set(PC, get(A))];
   const rest: Arm[] = [
     [ReOp.SAVE, saveArm(operands)],
     [ReOp.BOL, anchorArm(operands, false)],
@@ -383,8 +367,11 @@ function executeStep(operands: Readonly<RegExpRunOperands>, spill: NeutralInstr[
     [ReOp.PROGRESS, progressArm(operands)],
     [ReOp.CLEAR, clearArm(operands)],
   ];
-  if (operands.deferBacktrackFrames === false)
+  if (operands.deferBacktrackFrames === false) {
+    const split: Arm = [ReOp.SPLIT, [...saveAlternative(operands, B, SP), ...set(PC, get(A))]];
+    const jump: Arm = [ReOp.JMP, set(PC, get(A))];
     return dispatch([character, folded, ...unit, point, split, jump, ...rest], match);
+  }
   // SAVE consumes no input. When the following CHAR fails, the saved value
   // cannot reach a successful path. Keep both steps and the budget handoff.
   const next = (word: number) => readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH + word);
@@ -398,31 +385,105 @@ function executeStep(operands: Readonly<RegExpRunOperands>, spill: NeutralInstr[
     [...spill, ...dispatch([...rest, folded, point], match)],
   );
   // These frequent arms never write a capture or need the general spill check.
-  return dispatch([split, character, ...unit, jump], slow);
+  return dispatch([character, ...unit], slow);
 }
 
-const pending = () => ge(get(PENDING_PC), c(0));
+// Recognize CHAR and SAVE CHAR. Only a failed test can skip the save.
+// The caller passes the cost of the other steps in its cycle.
+function literalExit(operands: Readonly<RegExpRunOperands>, base: number, done: string): NeutralInstr[] {
+  const at = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, EXIT_PC);
+  const literal = (saves: 0 | 1) => [
+    ...brIf(done, ne(at(saves * INSTR_WIDTH), c(ReOp.CHAR))),
+    ...set(REPEAT_COST, c(base + saves + 1)),
+    ...set(EXIT_UNIT, at(saves * INSTR_WIDTH + 1)),
+  ];
+  return if_(eq(at(0), c(ReOp.SAVE)), literal(1), literal(0));
+}
 
-/** SPLIT costs one step. If its preferred arm starts with CHAR, ANY or CLASS,
- * spend the next step here while the subject unit is still in hand. A miss
- * resumes the second arm immediately, leaving the previous choice intact. */
-function splitArm(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  if (operands.deferBacktrackFrames === false) return [...saveAlternative(operands, B, SP), ...set(PC, get(A))];
+// A lazy repetition of alternatives can return to this choice through
+// JMP -> SPLIT exit, here. A literal miss rules out the exit before any
+// observable effect. A single preceding SAVE is restored on that miss.
+// Keep every right-hand alternative, even when it overlaps the unit.
+function repeatCost(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  const at = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, EXIT_PC);
+  const after = (offset: number) => readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH + offset, A);
+  return block("cost", [
+    ...set(REPEAT_COST, c(2)),
+    ...brIf("cost", eq(add(get(A), c(1)), get(PC))),
+    ...set(REPEAT_COST, c(0)),
+    ...brIf("cost", ne(after(0), c(ReOp.JMP))),
+    ...if_(eq(tee(EXIT_PC, after(1)), get(PC)), set(REPEAT_COST, c(3))),
+    ...brIf("cost", get(REPEAT_COST)),
+    ...brIf("cost", ne(at(0), c(ReOp.SPLIT))),
+    ...brIf("cost", ne(at(2), get(PC))),
+    ...set(EXIT_PC, at(1)),
+    // Jump, lazy split, original split, preferred unit, plus the failed exit.
+    ...literalExit(operands, 4, "cost"),
+  ]);
+}
+
+// A branch does not consume input. Only read the subject when the
+// preferred path starts with an instruction we can execute here.
+function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  if (operands.deferBacktrackFrames === false) return [];
+  const jump = () => set(PC, get(A));
+  const next = readProg(operands.i32ArrayTypeIdx, 0, A);
+  // Opcodes 0 through CLASS consume exactly one unit on success. Leave
+  // the last available step to SPLIT itself and let the loop handle exhaustion.
+  const fuse = andThen(lt(get(STEPS), get(BUDGET)), lt(tee(OP, next), c(ReOp.CLASS + 1)));
+  // The preferred path can repeat directly (x+), through a jump (x*)
+  // or through a failed lazy exit. Charge the unit alone on entry,
+  // then the whole cycle. All three paths advance by DIR.
+  const scan = resolveLabels([
+    ...set(REPEAT_COST, c(1)),
+    ...set(EXIT_UNIT, c(-2)), // neither a UTF-16 unit nor the boundary sentinel
+    ...block(
+      "done",
+      loop("units", [
+        ...currentUnit(operands),
+        // A possible exit must run normally, including any capture save.
+        // PC still names the jump, with no part of this cycle charged.
+        ...brIf("done", eq(get(CH), get(EXIT_UNIT))),
+        ...set(STEPS, add(get(STEPS), get(REPEAT_COST))),
+        ...if_(
+          choiceUnitMatches(operands),
+          [
+            ...if_(eq(get(REPEAT_COST), c(1)), [...repeatCost(operands), ...set(PC, add(get(A), c(1)))]),
+            ...set(SP, add(get(SP), get(DIR))),
+            ...brIf("units", and(ne(get(REPEAT_COST), c(0)), ge(get(BUDGET), add(get(STEPS), get(REPEAT_COST))))),
+          ],
+          [...set(PC, get(B)), ...set(FAILED, eq(get(SP), get(TMPI)))],
+        ),
+      ]),
+    ),
+  ]);
+  // A miss goes straight to B. Remember only the successful units,
+  // newest first. An unfused split keeps just the original position.
+  // If a full cycle would cross the budget, PC already points at the
+  // next instruction, so ordinary dispatch charges the remaining steps.
+  const remember = [
+    ...spillChoice(operands),
+    ...set(PENDING_PC, get(B)),
+    ...set(PENDING_FIRST, get(TMPI)),
+    ...set(PENDING_SP, sel(I32, eq(get(SP), get(TMPI)), get(SP), sub(get(SP), get(DIR)))),
+  ];
   return [
-    ...set(PC, get(A)),
-    ...set(A, readProg(operands.i32ArrayTypeIdx, 0)),
-    ...set(OP, and(between(get(A), ReOp.CHAR, ReOp.CLASS), lt(get(STEPS), get(BUDGET)))),
-    ...if_(andThen(get(OP), [...inc(STEPS), ...eqz(acceptsChoiceUnit(operands))]), set(PC, get(B)), [
-      ...if_(pending(), saveAlternative(operands, PENDING_PC, PENDING_SP)),
-      ...set(PENDING_PC, get(B)),
-      ...set(PENDING_SP, get(SP)),
-      ...if_(get(OP), advance1()),
+    ...if_(eq(get(OP), c(ReOp.JMP)), [...jump(), { op: "br", depth: 1 }]),
+    ...if_(eq(get(OP), c(ReOp.SPLIT)), [
+      ...set(TMPI, get(SP)),
+      ...if_(fuse, scan, jump()),
+      ...if_(eqz(get(FAILED)), remember),
+      { op: "br", depth: 1 },
     ]),
   ];
 }
 
-// Only writes and potentially writing assertions must protect live captures.
-// A split keeps the previous choice itself, after its first test.
+const pendingChoice = () => ge(get(PENDING_PC), c(0));
+
+function spillChoice(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  return if_(pendingChoice(), saveAlternative(operands, PENDING_PC, PENDING_SP));
+}
+
 const SPILL_OPS = (1 << ReOp.SAVE) | (1 << ReOp.CLEAR) | (1 << ReOp.LOOKAROUND);
 
 function popFrame(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
@@ -445,8 +506,29 @@ function popFrame(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   ];
 }
 
-/** The pending pair is always newer than every entry on the stack. Its
- * captures are live and need no restoration until the pair spills. */
+// All positions in a saved range consumed a unit. While restoring that
+// range, advance past proven misses without redispatching the same exit.
+// Let the ordinary VM try the last position and handle partial budgets.
+function skipLiteralMisses(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  return resolveLabels(
+    block("resume", [
+      ...brIf("resume", eq(get(SP), get(PENDING_FIRST))),
+      ...set(EXIT_PC, get(PC)),
+      ...literalExit(operands, 0, "resume"),
+      ...loop("retry", [
+        ...currentUnit(operands),
+        ...brIf("resume", eq(get(CH), get(EXIT_UNIT))),
+        ...brIf("resume", gt(add(get(STEPS), get(REPEAT_COST)), get(BUDGET))),
+        ...set(STEPS, add(get(STEPS), get(REPEAT_COST))),
+        ...set(SP, sub(get(SP), get(DIR))),
+        ...brIf("retry", ne(get(SP), get(PENDING_FIRST))),
+      ]),
+    ]),
+  );
+}
+
+/** The newest run shares live captures until it spills. After a pop,
+ * restore them once and keep any remaining positions in locals again. */
 function backtracking(operands: Readonly<RegExpRunOperands>) {
   const pop = popFrame(operands);
   if (operands.deferBacktrackFrames === false) return { init: [], spill: [], resume: pop };
@@ -457,11 +539,19 @@ function backtracking(operands: Readonly<RegExpRunOperands>) {
   const changesState = or(ne(get(OP), c(ReOp.LOOKAROUND)), eqz(and(get(B), c(LOOKAROUND_READ_ONLY))));
   return {
     init: clear(),
-    spill: if_(andThen(candidate, changesState), [
-      ...if_(pending(), [...saveAlternative(operands, PENDING_PC, PENDING_SP), ...clear()]),
-      ...protectCaptures(operands),
-    ]),
-    resume: if_(pending(), [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP)), ...clear()], pop),
+    spill: if_(andThen(candidate, changesState), [...spillChoice(operands), ...clear(), ...protectCaptures(operands)]),
+    resume: [
+      ...if_(
+        pendingChoice(),
+        [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP))],
+        [...pop, ...set(PENDING_FIRST, frameField(operands.frameTypeIdx, 3))],
+      ),
+      ...skipLiteralMisses(operands),
+      ...if_(eq(get(SP), get(PENDING_FIRST)), clear(), [
+        ...set(PENDING_PC, get(PC)),
+        ...set(PENDING_SP, sub(get(SP), get(DIR))),
+      ]),
+    ],
   };
 }
 
@@ -560,6 +650,7 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
         ...readProg(i32Arr, 2),
         { op: "local.set", index: B },
         // dispatch (sets PC/SP/CAPS/FAILED or returns 1 on MATCH)
+        ...branchStep(operands),
         ...currentUnit(operands),
         ...executeStep(operands, alternatives.spill),
         ...if_(get(FAILED), alternatives.resume),

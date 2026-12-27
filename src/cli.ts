@@ -205,11 +205,12 @@ Options:
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
                     The exception is --ir with -O0 or --prefer quick-build:
-                    a program that prints objects or uses timers or web
-                    classes such as URL and Response, but no crypto,
-                    Temporal, Intl or WASI, is linked to a compiled library
-                    that ships with js2. The build takes less than half the
-                    time and the file has 2 to 5 MB. Not with --emit-wat.
+                    a program that prints objects or uses timers, web
+                    classes such as URL and Response or Node's modules, but
+                    no Temporal, Intl or WASI, is linked to a compiled
+                    library that ships with js2. The build takes less than
+                    half the time and the file has 2 to 5 MB, or 17 MB with
+                    Node's modules. Not with --emit-wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -229,6 +230,8 @@ Options:
                     'production' sets process.env.NODE_ENV="production" and
                     typeof process / typeof window to "undefined".
                     'development' sets process.env.NODE_ENV="development".
+  --check-types     Report the type errors of TypeScript files, as tsc does.
+                    Without it a wrong type behaves as in JavaScript.
   --skip-semantic-diagnostics
                     Skip TypeScript SEMANTIC checking (syntax errors still
                     fail). Intended for compiling plain JavaScript packages,
@@ -323,6 +326,7 @@ const defines: Record<string, string> = {};
 // `js2wasm <plain-js-package>` died at the diagnostic gate below on noise that
 // never reaches codegen.
 let skipSemanticDiagnostics = false;
+let checkTypes = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i]!;
@@ -357,6 +361,8 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     prefer = value;
+  } else if (arg === "--check-types") {
+    checkTypes = true;
   } else if (arg === "--skip-semantic-diagnostics") {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
@@ -655,6 +661,7 @@ const compileOptions = {
   ...(packageCacheDir ? { packageCacheDir } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
   ...(emitPerformanceReport ? {} : { performanceReport: false }),
+  ...(checkTypes ? { checkTypes } : {}),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
   ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),

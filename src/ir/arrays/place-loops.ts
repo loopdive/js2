@@ -14,12 +14,12 @@ export function when(b: IrFunctionBuilder, cond: IrValueId, then: () => void, ot
   b.emitIfStmt({ cond, then: b.collectBodyInstrs(then), else: otherwise ? b.collectBodyInstrs(otherwise) : [] });
 }
 
-export function whileLoop(b: IrFunctionBuilder, cond: () => IrValueId, body: () => void): void {
+export function whileLoop(b: IrFunctionBuilder, cond: () => IrValueId, body: () => void, loopLabel?: IrLabelId): void {
   let condValue!: IrValueId;
   const condition = b.collectBodyInstrs(() => {
     condValue = cond();
   });
-  b.emitWhileLoop({ cond: condition, condValue, body: b.collectBodyInstrs(body) });
+  b.emitWhileLoop({ cond: condition, condValue, body: b.collectBodyInstrs(body), loopLabel });
 }
 
 /** Runs `body` at each place in `[start, end)`. The loop's label and the slot of the place are for a body that leaves it. */
@@ -65,11 +65,11 @@ export interface ElementsByIndex {
 }
 
 /** The parts of a loop over such elements, whose number may be any length of an array. */
-export function elementsInTurn(b: IrFunctionBuilder, { length, at }: ElementsByIndex) {
+export function elementsInTurn(b: IrFunctionBuilder, { length, at }: ElementsByIndex, start?: IrValueId) {
   const F64 = irVal({ kind: "f64" });
   const number = (value: number) => b.emitConst({ kind: "f64", value }, F64);
   const index = b.declareSlot("__forof_i", { kind: "f64" });
-  b.emitSlotWrite(index, number(0));
+  b.emitSlotWrite(index, start ?? number(0));
   return {
     cond: () => b.emitBinary("f64.lt", b.emitSlotRead(index), length(), irBool()),
     element: () => at(b.emitSlotRead(index)),
@@ -77,13 +77,20 @@ export function elementsInTurn(b: IrFunctionBuilder, { length, at }: ElementsByI
   };
 }
 
-/** Runs `body` for each index below `length`. */
-export function indexLoop(b: IrFunctionBuilder, length: IrValueId, body: (index: IrValueId) => void): void {
-  const { cond, element, update } = elementsInTurn(b, { length: () => length, at: (index) => index });
-  whileLoop(b, cond, () => {
-    body(element());
+/** Runs `body` for each index from `start` on below `length`, or until it leaves the loop. */
+export function indexLoop(
+  b: IrFunctionBuilder,
+  length: IrValueId,
+  body: (index: IrValueId, leave: () => void) => void,
+  start?: IrValueId,
+): void {
+  const { cond, element, update } = elementsInTurn(b, { length: () => length, at: (index) => index }, start);
+  const loop = b.freshLoopLabel();
+  const step = () => {
+    body(element(), () => b.emitBrLabel(loop, "break"));
     update();
-  });
+  };
+  whileLoop(b, cond, step, loop);
 }
 
 /** An i32 slot that holds `start`. */

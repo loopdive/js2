@@ -20,7 +20,14 @@ import {
   sourceWritesMemberNamed,
 } from "../shared/intrinsic-prototype-writes.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
-import { applyEdits, isBroughtIn, markWrittenOver, type TextEdit, type WrittenOver } from "../shared/written-over-source.js";
+import {
+  applyEdits,
+  isBroughtIn,
+  markWrittenOver,
+  type TextEdit,
+  unmaskedText,
+  type WrittenOver,
+} from "../shared/written-over-source.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { globalEvalCallee } from "../eval-call-shape.js";
 import { ts } from "../ts-api.js";
@@ -114,6 +121,7 @@ export function markedAsWritten(ast: MultiTypedAST, writtenOver: ReadonlyMap<str
 /** The graph with the edits of each source, analyzed again; undefined where there are none. */
 function written(
   { files, ast, writtenOver: before }: Graph,
+  sourceKeys: ReadonlyMap<string, string>,
   editsOf: (source: ts.SourceFile) => readonly TextEdit[],
   analyze: Analyze,
 ): Graph | undefined {
@@ -121,13 +129,12 @@ function written(
   let isEdited = false;
   const writtenOver = new Map(before);
   for (const source of ast.sourceFiles) {
-    const name = Object.keys(files).find(
-      (key) => normalizeMultiFileName(key) === normalizeMultiFileName(source.fileName),
-    );
-    const edits = name ? editsOf(source) : [];
+    const name = sourceKeys.get(normalizeMultiFileName(source.fileName));
+    if (!name) continue;
+    const edits = editsOf(source);
     if (edits.length === 0) continue;
-    inlined[name!] = applyEdits(source.text, edits);
-    writtenOver.set(source.fileName, { source: source.text, edits, before: before.get(source.fileName) });
+    inlined[name] = applyEdits(source.text, edits);
+    writtenOver.set(source.fileName, { source: unmaskedText(source), edits, before: before.get(source.fileName) });
     isEdited = true;
   }
   if (!isEdited) return undefined;
@@ -149,8 +156,14 @@ export function withWrittenForms(
   analyze: Analyze,
   options: Test262CompileOptions,
 ): Graph {
+  // Rewrites replace text but keep the same keys. Keep the first spelling of a normalized path, as in the original scan.
+  const sourceKeys = new Map<string, string>();
+  for (const key of Object.keys(files)) {
+    const path = normalizeMultiFileName(key);
+    if (!sourceKeys.has(path)) sourceKeys.set(path, key);
+  }
   const rewrite: Rewrite = (graph, editsOf) => {
-    const made = written(graph, editsOf, analyze);
+    const made = written(graph, sourceKeys, editsOf, analyze);
     return made?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, made.ast, options)) ? undefined : made;
   };
   const facts = factsOf(ast, options);

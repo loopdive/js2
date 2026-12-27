@@ -23,7 +23,13 @@ import {
   buildForInKeysDefinition,
   type PartialOwnKeyReceiver,
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
-import { buildPlainOwnElements, buildPlainOwnValues } from "../../../runtime/wasmgc/values/plain-own-values.js";
+import { buildPlainOwnAssign } from "../../../runtime/wasmgc/values/plain-own-assign.js";
+import { buildPlainOwnCopy } from "../../../runtime/wasmgc/values/plain-own-copy.js";
+import {
+  buildPlainOwnElements,
+  buildPlainOwnList,
+  type OwnElements,
+} from "../../../runtime/wasmgc/values/plain-own-values.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { scopeScanGuardParameters } from "../../../shared/contracts/scope-scan-guard.js";
 import type {
@@ -315,12 +321,6 @@ export const nativeRowPartialReceivers = (
 ): PartialOwnKeyReceiver[] => nativePartialOwnKeyReceivers(d, kernel, PARTIAL_RECEIVER_ROWS[feature](kernel.requests));
 const refusesPartialReceivers = (feature: string): feature is PartialReceiverRow => feature in PARTIAL_RECEIVER_ROWS;
 
-/**
- * (#8781) The prototypes the front end refuses by identity before it lists their own keys (`PARTIAL_PROTOTYPES`,
- * `ir/program/own-property-guards.ts`): it knows the program's realm's only.
- */
-const FRONT_END_PARTIALS: readonly string[] = [OBJECT_PROTOTYPE_ID, FUNCTION_PROTOTYPE_ID];
-
 export { STRING_KEY_LISTS };
 /** (#9011) Whether the operation `feature` lists the string keys of an object. */
 const listsStringKeys = (feature: string): boolean => STRING_KEY_LISTS.includes(feature);
@@ -344,7 +344,6 @@ export function nativePartialReceiverRefusals(
     const listed = list !== undefined && OWN_KEY_LISTS[list].keys !== "enumerable-strings";
     const ids = [
       ...PARTIAL_RECEIVER_ROWS[feature](kernel.requests),
-      ...(listed ? FRONT_END_PARTIALS : []),
       ...(listed && listsStringKeys(feature) ? [GLOBAL_OBJECT_ID] : []),
     ];
     const receivers = held.flatMap(({ id, receiver, abort }) =>
@@ -479,19 +478,33 @@ const builtInListRow = (
   },
 });
 
-/** (#9968) The elements of a list of values. The compact records answer theirs in it (`compact-record-values.ts`). */
-export const OWN_VALUE_ELEMENTS: NativeSourceObjectOwnHelper = {
-  name: "own-value-elements",
+/**
+ * (#9968, #10006) The values or the entries of a plain object in a sequence (`plain-own-values.ts`). The compact
+ * records answer their values in it (`compact-record-values.ts`).
+ */
+const ownElements = (listed: OwnElements): NativeSourceObjectOwnHelper => ({
+  name: `own-elements:${listed}`,
   signature: ({ arrays }) => ({
     params: [{ kind: "anyref" }],
     results: [nullable(arraysFor("a list of values", arrays).dense.types.elementsTypeIdx)],
   }),
-  body: ({ kernel, arrays }, tx) =>
-    buildPlainOwnElements({
-      ...nativeBuiltinFunctionOperands(tx, kernel),
-      elementsTypeIdx: arraysFor("a list of values", arrays).dense.types.elementsTypeIdx,
-    }),
-};
+  body: ({ kernel, arrays }, tx) => {
+    const { create, dense } = arraysFor("a list of values", arrays);
+    const operands = nativeBuiltinFunctionOperands(tx, kernel);
+    return buildPlainOwnElements({ ...operands, createArray: create.handle, dense: dense.types }, listed);
+  },
+});
+export const OWN_VALUE_ELEMENTS: NativeSourceObjectOwnHelper = ownElements("values");
+
+/** The array over these elements. */
+const ownPropertyListRow = (elements: NativeSourceObjectOwnHelper): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  own: [elements],
+  body: ({ arrays }, _tx, _records, [listed]) => {
+    const { create, dense } = arraysFor("a list of values", arrays);
+    return buildPlainOwnList({ createArray: create.handle, dense: dense.types }, listed!);
+  },
+});
 
 export const KEY_LIST_ROWS: Record<
   | "js.object.own-names"
@@ -499,6 +512,9 @@ export const KEY_LIST_ROWS: Record<
   | "js.object.own-symbols"
   | "js.object.own-keys"
   | "js.object.try-own-values"
+  | "js.object.try-own-entries"
+  | "js.object.try-copy-own"
+  | "js.object.try-assign-own"
   | "js.object.built-ins"
   | "js.object.built-in-keys"
   | "js.object.for-in-keys"
@@ -510,13 +526,15 @@ export const KEY_LIST_ROWS: Record<
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
   "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
-  "js.object.try-own-values": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    own: [OWN_VALUE_ELEMENTS],
-    body: ({ arrays }, _tx, _records, [ownElements]) => {
-      const { create, dense } = arraysFor("a list of values", arrays);
-      return buildPlainOwnValues(dense.types, create.handle, ownElements!);
-    },
+  "js.object.try-own-values": ownPropertyListRow(OWN_VALUE_ELEMENTS),
+  "js.object.try-own-entries": ownPropertyListRow(ownElements("entries")),
+  "js.object.try-copy-own": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => buildPlainOwnCopy(nativeBuiltinFunctionOperands(tx, kernel)),
+  },
+  "js.object.try-assign-own": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => buildPlainOwnAssign(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.built-ins": builtInListRow([], buildBuiltInsDefinition),
   "js.object.built-in-keys": builtInListRow([EXTERNREF], buildBuiltInKeysDefinition),

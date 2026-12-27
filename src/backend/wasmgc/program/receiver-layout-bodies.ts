@@ -31,6 +31,7 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import { registerReceiverFactory } from "./realm-state.js";
 import type { ModuleFieldStorage } from "./module-field-storage.js";
 import { sameObject } from "./receiver-paths.js";
+import { seek } from "../../../wasm/physical/code-columns.js";
 
 export interface ReceiverReadTargets {
   readonly get: number;
@@ -114,6 +115,8 @@ export interface NativeReceiverSlots {
   readonly stringWrapper?: number;
   readonly insert: number;
   readonly grow: number;
+  /** (#10000) The copy of a whole table onto an object that has no property yet. */
+  readonly copyOwn?: number;
   readonly initializers: readonly number[];
   readonly arrays?: ArrayReadSlots & { readonly dense: DenseArrayTypes; readonly tail?: number };
   readonly sourceCallProbe?: {
@@ -130,6 +133,13 @@ export interface NativeReceiverSlots {
     readonly delete: number;
   };
 }
+
+/**
+ * Whether the function gives an object another table without detaching an entry that something can still refer to: `grow`
+ * moves the same entries, and `copyOwn` changes only an object that never had one.
+ */
+export const mayReplaceTable = ({ grow, copyOwn }: Pick<NativeReceiverSlots, "grow" | "copyOwn">, index: number) =>
+  index === grow || index === copyOwn;
 
 export const receiverViewType = (slots: Pick<NativeReceiverSlots, "propMap" | "viewMap">) =>
   slots.viewMap ?? slots.propMap;
@@ -359,8 +369,9 @@ export function lowerBoundFieldReads<M extends PhysicalModuleStorage<NeutralInst
   fields?: ModuleFieldStorage,
 ): M {
   if (!binders.size) return mod;
+  const bindings = seek([], mod, { calls: binders });
   const lower = (leftLocal: () => number | undefined) =>
-    projectionRewriter((current, child) => {
+    projectionRewriter(bindings, (current, child) => {
       const out: NeutralInstr[] = [];
       for (let i = 0; i < current.length; i++) {
         const op = current[i]!;

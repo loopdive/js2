@@ -14,7 +14,6 @@ import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
-import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { withDeclaredTypes } from "./declared-types.js";
 import { nodePartOf } from "./node-library.js";
 import type { ProvenDeclaration } from "../shared/proven-types.js";
@@ -27,6 +26,7 @@ import { withoutTypeHints } from "./type-hints.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
+import { shadowedLibTypes, withoutLibTypes } from "./shadowed-lib-types.js";
 import { separateWrittenDefaultExport } from "./written-default-export.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
@@ -390,13 +390,14 @@ export function isCurrentCompilerLibrarySourceFile(source: ts.SourceFile): boole
 export function getLibSourceFile(
   name: string,
   languageVersion: ts.ScriptTarget | ts.CreateSourceFileOptions,
+  shadowed: readonly string[] = [],
 ): ts.SourceFile | undefined {
   const content = getLibSource(name);
   if (content === undefined) return undefined;
-  const key = `${name}:${JSON.stringify(languageVersion)}`;
+  const key = [name, JSON.stringify(languageVersion), ...shadowed].join(":");
   let sf = LIB_SOURCE_FILES.get(key);
   if (!sf) {
-    sf = ts.createSourceFile(name, content, languageVersion);
+    sf = ts.createSourceFile(name, withoutLibTypes(content, shadowed), languageVersion);
     LIB_SOURCE_FILES.set(key, sf);
   }
   return sf;
@@ -507,12 +508,8 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   jsDocIsComment?: boolean;
-  /**
-   * (#8573) No CommonJS loader exists: a variable bound to `require("…")` is a variable, not an import alias.
-   *
-   * Only consumed by `analyzeMultiSource`.
-   */
-  requireIsOrdinary?: boolean;
+  /** Called for each file before it is bound and after its syntax is checked. Only consumed by `analyzeMultiSource`. */
+  prepareSource?: (source: ts.SourceFile, isEntry: boolean) => void;
   /**
    * (#8894) Each of these files is a Module (§16.2), even one that imports and exports nothing: its top level is
    * strict, its bindings are its own, and `await` is a keyword there, so `await /1/` awaits a regular expression.
@@ -1098,9 +1095,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
       if (injectJsCollections && name === JS_COLLECTION_INFERENCE_DTS_NAME) {
         return jsCollectionInferenceSourceFile(languageVersion);
       }
-      const libSf = getLibSourceFile(name, languageVersion);
-      if (libSf) return libSf;
-      return undefined;
+      return getLibSourceFile(name, languageVersion);
     },
     getDefaultLibFileName: () => defaultLibName,
     writeFile: () => {},
@@ -1219,6 +1214,8 @@ export function analyzeMultiSource(
   const projectResolutionLookup = buildProjectModuleResolutionLookup(projectResolutions);
 
   const jsDocParsingMode = analyzeOptions?.jsDocIsComment ? ts.JSDocParsingMode.ParseNone : undefined;
+  const defaultLib = defaultLibNameForPlatform(analyzeOptions);
+  const shadowed = shadowedLibTypes(normalizedFiles, multiFileScriptKind, defaultLib, getLibSource);
   const compilerHost: ts.CompilerHost = {
     // createProgram forwards this into the options each source is parsed with.
     jsDocParsingMode,
@@ -1228,12 +1225,10 @@ export function analyzeMultiSource(
         const goal = moduleGoal?.has(name) ? asModule(languageVersion) : languageVersion;
         return separateWrittenDefaultExport(parseUserSource(name, userContent, goal, true, multiFileScriptKind(name)));
       }
-      const libSf = getLibSourceFile(name, languageVersion);
-      if (libSf) return libSf;
-      return undefined;
+      return getLibSourceFile(name, languageVersion, shadowed);
     },
     // #2528 — select the DOM-free composite under `--platform node`.
-    getDefaultLibFileName: () => defaultLibNameForPlatform(analyzeOptions),
+    getDefaultLibFileName: () => defaultLib,
     writeFile: () => {},
     getCurrentDirectory: () => "",
     getCanonicalFileName: (f) => f,
@@ -1277,7 +1272,7 @@ export function analyzeMultiSource(
   const syntacticDiagnostics = written.getSyntacticDiagnostics();
   // The program's files, not the root names: TypeScript leaves a `.js` root out without `allowJs` (#8717).
   const prepare = (source: ts.SourceFile): ts.SourceFile => {
-    if (analyzeOptions?.requireIsOrdinary) bindRequireResultsAsVariables(source);
+    analyzeOptions?.prepareSource?.(source, source.fileName === normalizedEntry);
     return source;
   };
   written.getSourceFiles().forEach(prepare);

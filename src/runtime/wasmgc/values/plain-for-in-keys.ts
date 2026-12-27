@@ -60,7 +60,7 @@ function admitReceiver(d: PlainObjectOperands, at: Slots): NeutralInstr[] {
   const plain = { objectType: d.objectTypeIdx, stringWrapperType: d.stringWrapperType };
   const fail = (depth: number): NeutralInstr => ({ op: "br_if", depth });
   return [
-    ...admitPlainObject(d, [get(0), { op: "value.to_object" }], owner),
+    ...admitPlainObject(d, owner),
     get(owner),
     set(parent),
     eachOrdinaryParent(

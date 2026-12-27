@@ -63,6 +63,7 @@ import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js
 import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
+import { GivenUp } from "../ir/analysis/object-flow/given-up.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import {
   type CompileBackend,
@@ -91,12 +92,16 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly realmLibraries?: readonly RealmLibrarySupply[];
   /** (#9482) For a build whose size does not count: a program goes on one of them where it holds what the program needs. */
   readonly libraryImages?: readonly LibraryImage[];
+  /** (#9294) The program stands on such an image alone: where it does not fit, the compile fails. */
+  readonly needsImage?: boolean;
   /** (#8722) The sources have the Module goal by their metadata, even those that import and export nothing. */
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
   /** (#8635) The sources are a library, or a program on one. */
   readonly sharesRealm?: true;
+  /** (#9912) `ProgramGoal.globalNames`. */
+  readonly globalNames?: readonly string[];
   /** (#9504) `IrWholeProgramPreparationInput.joinSources`. */
   readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
   /** The run-time checks that miss, so that their slow paths run. */
@@ -650,7 +655,8 @@ function present(
     libraries: [],
     writtenOver: new Map(),
   };
-  const analyze = (graph: Record<string, string>) => {
+  const givenUp = new GivenUp();
+  const analyze = (graph: Record<string, string>, holdsEvals = analysis.writtenOver.size > 0) => {
     const ast = analyzeMultiSource(
       graph,
       entryFile,
@@ -660,49 +666,61 @@ function present(
         skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
         ...(standalone &&
-          standaloneSourceAnalysis({
-            isScript: scriptGoal,
-            sharesRealm: options.sharesRealm,
-            guardsKeys: options.guardKeys,
-          })),
+          standaloneSourceAnalysis(
+            {
+              isScript: scriptGoal,
+              sharesRealm: options.sharesRealm,
+              guardsKeys: options.guardKeys,
+              globalNames: options.globalNames,
+            },
+            givenUp,
+          )),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
-    if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
+    if (readable && !holdsEvals) keepSourcePlaces(ast.entryFile, source, readable);
     return withoutDiagnostics(
       markedAsWritten(ast, analysis.writtenOver),
       (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryName(analysis.libraries, diagnostic),
     );
   };
-  // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
-  const { files: parserFiles, ast: suppliedAst } = linkedGraph(
-    readable ? { ...exactFiles, [entryFile]: readable.source } : exactFiles,
-    importable,
-    analyze,
-    options,
-  );
-  const unlinked = linkError(suppliedAst, options);
-  if (unlinked)
-    return failed(
-      { kind: "adapter-unsupported", detail: unlinked.message },
-      [unlinked],
-      frontendFailure("resolution", [unlinked], profile, suppliedAst.sourceFiles, exactFiles),
-    );
-  const deferringFiles = withDeferredModules(parserFiles, suppliedAst);
-  if (deferringFiles !== parserFiles) importable.add(deferredModulesFile(suppliedAst.entryFile.fileName));
-  const deferringAst = deferringFiles === parserFiles ? suppliedAst : analyze(deferringFiles);
   // Module code is strict, so no direct eval in it runs as a sloppy Script, but a `Function` text is one everywhere.
   // A text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
-  // (#9218) The texts the Script gives other realms join it at its end, where no place of its own moves.
-  const givesTexts = standalone && scriptGoal && options.allowJs === true;
-  const unelided = elide(deferringFiles, deferringAst, profile, options, importable);
-  const elidedFiles = givesTexts ? withRealmTexts(unelided, entryFile) : unelided;
-  const elidedAst = elidedFiles === deferringFiles ? deferringAst : analyze(elidedFiles);
+  // The gates and elision need the original graph. When they change its texts, finish with that
+  // checker before analyzing the replacement. The fallback for written forms uses the elided graph.
+  const selectSources = (): CompileResult | { files: Record<string, string>; checked?: MultiTypedAST } => {
+    // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
+    const { files: parserFiles, ast: suppliedAst } = linkedGraph(
+      readable ? { ...exactFiles, [entryFile]: readable.source } : exactFiles,
+      importable,
+      analyze,
+      options,
+    );
+    const unlinked = linkError(suppliedAst, options);
+    if (unlinked)
+      return failed(
+        { kind: "adapter-unsupported", detail: unlinked.message },
+        [unlinked],
+        frontendFailure("resolution", [unlinked], profile, suppliedAst.sourceFiles, exactFiles),
+      );
+    const deferringFiles = withDeferredModules(parserFiles, suppliedAst);
+    if (deferringFiles !== parserFiles) importable.add(deferredModulesFile(suppliedAst.entryFile.fileName));
+    const deferringAst = deferringFiles === parserFiles ? suppliedAst : analyze(deferringFiles);
+    // (#9218) The texts the Script gives other realms join it at its end, where no place of its own moves.
+    const givesTexts = standalone && scriptGoal && options.allowJs === true;
+    const unelided = elide(deferringFiles, deferringAst, profile, options, importable);
+    const elidedFiles = givesTexts ? withRealmTexts(unelided, entryFile) : unelided;
+    return { files: elidedFiles, checked: elidedFiles === deferringFiles ? deferringAst : undefined };
+  };
+  const selected = selectSources();
+  if ("success" in selected) return selected;
+  const elidedFiles = selected.files;
+  const elidedAst = selected.checked ?? analyze(elidedFiles);
   const compileWritten = (graph: Graph): CompileResult => {
     const joins = (libraries: readonly SourceSupply[]) =>
       Object.assign(analysis, { libraries, writtenOver: graph.writtenOver });
@@ -712,7 +730,7 @@ function present(
   const asSupplied: Graph = { files: elidedFiles, ast: elidedAst, writtenOver: new Map() };
   if (!standalone || options.allowJs !== true) return compileWritten(asSupplied);
   // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
-  const inlined = withWrittenForms(elidedFiles, elidedAst, analyze, options);
+  const inlined = withWrittenForms(elidedFiles, elidedAst, (graph) => analyze(graph, true), options);
   const result = compileWritten(inlined);
   if (result.success || inlined.writtenOver.size === 0) return result;
   const supplied = compileWritten(asSupplied);
@@ -805,6 +823,7 @@ function presentWithTexts(
     } catch (error) {
       misfit = imageMisfit(entryFile, error instanceof Error ? error.message : String(error));
     }
+    if (options.needsImage) return failResult([misfit ?? imageMisfit(entryFile, "no compiled library holds all it needs")]);
     return compileWith({ sources }, meetAbort);
   };
   const compileDemanded = (meetAbort?: PresentRequest["meetAbort"]): CompileResult =>
@@ -814,11 +833,13 @@ function presentWithTexts(
   const inspected = [...beside, inspection];
   if (holdsNodeLibrary(analyzedAst)) return compileWithSources(inspected);
   const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.environment === "wasi");
-  try {
-    const result = compileDemanded(aborts.meet);
-    if (result.startedWhileCompiling || !aborts.met) return result;
-  } catch (error) {
-    if (!aborts.met) throw error;
+  if (aborts.trialPays) {
+    try {
+      const result = compileDemanded(aborts.meet);
+      if (result.startedWhileCompiling || !aborts.met) return result;
+    } catch (error) {
+      if (!aborts.met) throw error;
+    }
   }
   const inspecting = compileWithSources(inspected);
   return inspecting.success ? inspecting : compileWith(demanded);

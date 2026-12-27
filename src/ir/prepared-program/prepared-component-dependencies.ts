@@ -679,6 +679,8 @@ function implicitSupportRequirement(
     case "buffer.value":
     case "buffer.get":
     case "buffer.set":
+    case "buffer.fill":
+    case "buffer.copy":
     case "buffer.matches":
     case "memory.load":
     case "memory.store":

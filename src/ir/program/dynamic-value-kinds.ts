@@ -18,6 +18,7 @@ import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
+import type { SourceBuiltinCalls } from "./dynamic-builtin-call.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
 import {
   FUNCTION_KINDS,
@@ -260,8 +261,9 @@ export interface ProgramObjects {
   readonly functions: boolean;
   readonly namesSymbol: boolean;
   /**
-   * (#8389, #9842) The well-known symbols the program may hold (`reachableSymbols`). Under any other one a property is as
-   * the realm made it ({@link reachesSymbol}).
+   * (#8389, #9842) The well-known symbols the program may hold (`reachableSymbols`), and (#9774) those of @@replace and
+   * @@split where a RegExp may have an `exec` or flags of the program's, which only their steps read. Under any other
+   * one a property is as the realm made it ({@link reachesSymbol}).
    */
   readonly reachableSymbols: ReadonlySet<WellKnownSymbolName>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
@@ -311,6 +313,8 @@ export interface ProgramObjects {
   readonly argumentLists?: true;
   /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
   readonly listsOwnKeys?: true;
+  /** (#9741) The source lists the own names of an object and reads a member by a computed key: `__proto__` may be one. */
+  readonly readsListedNames?: true;
   /**
    * (#8972) An operation of the program queries every own key of a value: it lists them (`listsOwnKeys`) or copies its
    * properties (an object spread or rest, `Object.assign`, a keyed Promise combinator). The rows such a query can reach
@@ -466,6 +470,8 @@ export interface SharedNames {
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
+  /** (#9967) Only the source units of a single realm share its built-in call choices. */
+  readonly sourceBuiltins?: () => SourceBuiltinCalls;
   /** Program-private call target and the retained lowering products that use it. */
   readonly propertyReadBase?: { readonly ref: IrFuncRef; readonly usedBy: WeakSet<IrFunction> };
   /** (#7557) Module-init installs the realm's built-in caller; (#8720) without it a built-in reached by value aborts. */
