@@ -9,7 +9,7 @@ import { CARRIER, STRING, carried } from "./dynamic-value-types.js";
 import { byLiteral } from "./string-operands.js";
 
 /** The forms, each at its number: 1 for one that stays decomposed, plus 2 for one of compatibility. */
-const NORMALIZATION_FORMS = ["NFC", "NFD", "NFKC", "NFKD"] as const;
+export const NORMALIZATION_FORMS = ["NFC", "NFD", "NFKC", "NFKD"] as const;
 
 /**
  * ToString of the receiver and of the form (absent or `undefined`, "NFC"), a RangeError for no form, then the string in
