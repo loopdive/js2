@@ -6,6 +6,7 @@ import { createEmptyModule } from "../src/ir/types.js";
 import { PYTORCH_KERNELS } from "../src/frontend/python/staged/torch/generated/pytorch-kernels.js";
 import { joinFunctions, placeFunctions } from "../src/link/compiled-functions.js";
 import { defineFunction, openModule } from "../src/runtime/platform/host-functions.js";
+import { expectClose } from "./helpers/close-numbers.js";
 
 const compiled = (text: string) => compileEvaluatedPython({ name: "main.py", text }, () => undefined);
 const place = (...called: string[]) => placeFunctions(PYTORCH_KERNELS, called, () => 1024);
@@ -58,6 +59,24 @@ for rows in ${JSON.stringify(factors)}:
     const none = compiled("import torch\nprint(torch.ones(1).item())");
     const one = compiled("import torch\nprint(torch.nn.functional.softmax(torch.ones(3), 0).tolist())");
     expect(one.length - none.length).toBeLessThan(10_000);
+  });
+
+  it("draw PyTorch's random numbers for a seed", async () => {
+    const draws =
+      "print(torch.empty(5).normal_(1, 2).tolist())\nprint(torch.empty(19).normal_(1, 2).tolist())\nprint(torch.empty(3).uniform_(-1, 1).tolist())";
+    const { output } = await runPython(compiled(`import torch\ntorch.manual_seed(7)\n${draws}`));
+    // PyTorch 2.9.1 on x86.
+    expectClose(
+      output,
+      `[0.7064098119735718, 2.572282552719116, 2.8936431407928467, -1.2286880016326904, 4.381580352783203]
+[2.218946933746338, -0.1622675657272339, 1.0980877876281738, 2.0071277618408203, 0.8329435586929321, 0.9530441164970398, 1.3487507104873657, 5.596685409545898, 2.9142043590545654, -0.3237351179122925, -0.6569041013717651, 3.8117058277130127, -1.8025016784667969, 3.5946717262268066, 4.281866550445557, -1.113368272781372, 0.476826548576355, 0.4997347593307495, 2.0022430419921875]
+[-0.12908482551574707, 0.4737248420715332, -0.9337790012359619]\n`,
+    );
+  });
+
+  it("draw random numbers without a seed too", async () => {
+    const { output } = await runPython(compiled("import torch\nprint(torch.empty(3).uniform_(0, 1).tolist())"));
+    expect(new Set(JSON.parse(output)).size).toBe(3);
   });
 
   it("have to be declared as they were compiled", () => {

@@ -6,10 +6,10 @@
  *
  * It needs clang with WASI's C and C++ libraries. On Ubuntu 26.04: `apt-get source --download-only pytorch xnnpack`,
  * the `.orig.tar.xz` of both, and the packages clang-20 lld-20 wasi-libc libc++-20-dev-wasm32 libc++abi-20-dev-wasm32
- * libclang-rt-20-dev-wasm32. PyTorch makes some of its headers with Python 3, `pyyaml` and `typing_extensions`.
+ * libclang-rt-20-dev-wasm32 libsimde-dev. PyTorch makes some of its headers with Python 3, `pyyaml` and `typing_extensions`.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +36,9 @@ import type {
 } from "../src/shared/contracts/compiled-functions.js";
 import { WasmEncoder } from "../src/emit/encoder.js";
 
-const FUNCTIONS = ["multiply", "softmax", "gelu", "gelu_tanh", "layer_norm"];
+const KERNELS = ["multiply", "softmax", "gelu", "gelu_tanh", "layer_norm"];
+const RANDOM = ["seed", "uniform", "uniform_double", "normal"];
+const FUNCTIONS = [...KERNELS, ...RANDOM];
 const SOURCES = fileURLToPath(new URL("pytorch-kernels", import.meta.url));
 const OUTPUT = fileURLToPath(
   new URL("../src/frontend/python/staged/torch/generated/pytorch-kernels.ts", import.meta.url),
@@ -59,6 +61,7 @@ function makeHeaders(directory: string): void {
   run("python3", [...generator, "--install_dir", join(directory, "ATen")], { PYTHONPATH: source });
   const config = readFileSync(at("aten/src/ATen/Config.h.in"), "utf8");
   writeFileSync(join(directory, "ATen/Config.h"), config.replace(/@\w+@/g, "0"));
+  symlinkSync("/usr/include/simde", join(directory, "simde"));
   // XNNPACK's headers only name its type.
   writeFileSync(join(directory, "pthreadpool.h"), "typedef struct pthreadpool* pthreadpool_t;\n");
   const macros = "torch/headeronly/macros";
@@ -77,7 +80,9 @@ function compile(directory: string): ParsedObject {
     ".c": ["-DNDEBUG", ...included(join(xnnpack!, "src"), join(xnnpack!, "include"))],
     ".cpp": [
       ...["-std=c++20", "-fignore-exceptions", "-include", join(SOURCES, "for-wasm.h")],
-      ...["CPU_CAPABILITY=DEFAULT", "CPU_CAPABILITY_DEFAULT", "AT_PER_OPERATOR_HEADERS"].map((name) => `-D${name}`),
+      ...["CPU_CAPABILITY=DEFAULT", "CPU_CAPABILITY_DEFAULT", "AT_PER_OPERATOR_HEADERS", "STRIP_ERROR_MESSAGES"].map(
+        (name) => `-D${name}`,
+      ),
       ...["SIGNAL", "MMAN", "PROCESS_CLOCKS"].map((name) => `-D_WASI_EMULATED_${name}`),
       ...included(join(source!, "aten/src"), source!),
     ],

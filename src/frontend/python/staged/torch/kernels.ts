@@ -69,6 +69,10 @@ void kernel_lower_triangle(float *at, int rows, int columns) {
  */
 void __pytorch_multiply(float *to, const float *a, const float *b, int rows, int inner, int columns, int by_rows, float *block);
 void __pytorch_softmax(float *to, const float *x, int rows, int n);
+void __pytorch_seed(double seed);
+double __pytorch_uniform_double(void);
+void __pytorch_uniform(float *to, int count, float from, float end);
+void __pytorch_normal(float *to, int count, double mean, double deviation);
 void __pytorch_gelu(float *to, const float *x, int count);
 void __pytorch_gelu_tanh(float *to, const float *x, int count);
 void __pytorch_layer_norm(float *to, const float *x, const float *scale, const float *offset, int rows, int n, float epsilon);
@@ -174,70 +178,10 @@ void kernel_topk(float *values, int *indices, const float *from, int rows, int n
     }
 }
 
-/* The random numbers of PyTorch on a CPU: the Mersenne Twister of Matsumoto and Nishimura (mt19937). */
-#define WORDS 624
-static unsigned state[WORDS];
-static int position = WORDS;
-static int has_spare;
-static double spare;
-
-void kernel_manual_seed(double seed) {
-  state[0] = (unsigned)(unsigned long long)(long long)seed;
-  for (int i = 1; i < WORDS; i++) state[i] = 1812433253u * (state[i - 1] ^ (state[i - 1] >> 30)) + i;
-  position = WORDS;
-  has_spare = 0;
-}
-static unsigned random_bits(void) {
-  if (position == WORDS) {
-    for (int i = 0; i < WORDS; i++) {
-      unsigned both = (state[i] & 0x80000000u) | (state[(i + 1) % WORDS] & 0x7fffffffu);
-      state[i] = state[(i + 397) % WORDS] ^ (both >> 1) ^ (both & 1 ? 0x9908b0dfu : 0);
-    }
-    position = 0;
-  }
-  unsigned bits = state[position++];
-  bits ^= bits >> 11;
-  bits ^= (bits << 7) & 0x9d2c5680u;
-  bits ^= (bits << 15) & 0xefc60000u;
-  return bits ^ (bits >> 18);
-}
-static float random_float(void) { return (random_bits() & 0xffffff) * (1.0f / 16777216); }
-static double random_double(void) {
-  unsigned long long high = random_bits();
-  return (((high << 32) | random_bits()) & 9007199254740991ull) * (1.0 / 9007199254740992.0);
-}
-void kernel_uniform(float *at, int count, float from, float to) {
-  for (int i = 0; i < count; i++) at[i] = random_float() * (to - from) + from;
-}
-/* Sixteen uniform numbers become normal ones, two and two (Box and Muller). */
-static void normal_block(float *at, float mean, float deviation) {
-  for (int i = 0; i < 8; i++) {
-    float radius = sqrtf(-2 * logf(1 - at[i])), angle = 2.0f * (float)M_PI * at[i + 8];
-    at[i] = radius * cosf(angle) * deviation + mean;
-    at[i + 8] = radius * sinf(angle) * deviation + mean;
-  }
-}
-static double random_normal(void) {
-  if (has_spare) {
-    has_spare = 0;
-    return spare;
-  }
-  double angle = 2 * M_PI * random_double(), radius = sqrt(-2 * log1p(-random_double()));
-  spare = radius * sin(angle);
-  has_spare = 1;
-  return radius * cos(angle);
-}
+void kernel_manual_seed(double seed) { __pytorch_seed(seed); }
+void kernel_uniform(float *at, int count, float from, float to) { __pytorch_uniform(at, count, from, to); }
 void kernel_normal(float *at, int count, double mean, double deviation) {
-  if (count < 16) {
-    for (int i = 0; i < count; i++) at[i] = random_normal() * deviation + mean;
-    return;
-  }
-  kernel_uniform(at, count, 0, 1);
-  for (int i = 0; i + 16 <= count; i += 16) normal_block(at + i, mean, deviation);
-  if (count % 16) {
-    kernel_uniform(at + count - 16, 16, 0, 1);
-    normal_block(at + count - 16, mean, deviation);
-  }
+  __pytorch_normal(at, count, mean, deviation);
 }
 /*
  * One sample of each row: the largest quotient of a weight and an exponential number. 1 for a weight that is none, 2 for
@@ -256,7 +200,7 @@ int kernel_multinomial(int *to, const float *weights, int rows, int n) {
   for (int row = 0; row < rows; row++, weights += n) {
     float most = -1;
     for (int i = 0; i < n; i++) {
-      float quotient = weights[i] / (float)-log1p(-random_double());
+      float quotient = weights[i] / (float)-log1p(-__pytorch_uniform_double());
       if (quotient > most) {
         most = quotient;
         to[row] = i;

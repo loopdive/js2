@@ -168,6 +168,8 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
 - Integers in tensors have 32 bits, and results beyond that wrap around; PyTorch has 64.
 - Results of `exp`, `erf` and the like can differ from PyTorch's in the last bit, since it uses vector code of its own.
+- Without `torch.manual_seed`, every run draws the same random numbers (those of PyTorch's constant
+  `default_rng_seed_val`), where PyTorch asks the system for a seed.
 - An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
   the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
 - The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// What `at::parallel_for` asks for, where there is one thread.
+// What PyTorch's kernels ask of its library: there is one thread, and arguments are checked before a kernel is called.
 #include <ATen/Parallel.h>
 
 namespace at {
@@ -9,6 +9,9 @@ void set_thread_num(int) {}
 }
 }
 namespace c10 {
+namespace detail {
+void torchCheckFail(const char*, const char*, uint32_t, const char*) { __builtin_trap(); }
+}
 ParallelGuard::ParallelGuard(bool) {}
 ParallelGuard::~ParallelGuard() {}
 }

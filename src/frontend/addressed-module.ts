@@ -23,6 +23,9 @@ export const STACK_ALIGNMENT = 16;
 /** The variable that holds it. A program without a frame in the memory has none. */
 export const STACK_POINTER = "stack pointer";
 
+/** The access that reads a number of the kind as it is. */
+const WHOLE = { i32: "int32", i64: "int64", f32: "float32", f64: "float64" } as const;
+
 export interface DataSegment {
   readonly offset: number;
   readonly bytes: Uint8Array;
@@ -139,7 +142,7 @@ export abstract class AddressedModule {
 
   /**
    * A function that the host's takes the place of in the finished module. Its body is one that no caller learns
-   * anything from: raw instructions are not looked at, and the result is read from a variable.
+   * anything from: raw instructions are not looked at, and the result is read from the memory.
    */
   protected placeHost(
     { host, name, from }: HostStub,
@@ -151,7 +154,8 @@ export abstract class AddressedModule {
       parameters.forEach((kind, index) => builder.addParam(`arg${index}`, irTypeOf(kind)));
       builder.openBlock();
       builder.emitRawWasm([{ op: "nop" }], 0);
-      const values = result ? [builder.emitGlobalGet(this.stackPointer, I32)] : [];
+      const address = () => builder.emitGlobalGet(this.stackPointer, I32);
+      const values = result ? [builder.emitMemoryLoad(WHOLE[result], address())] : [];
       builder.terminate({ kind: "return", values });
     });
   }
