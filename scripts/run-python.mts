@@ -36,7 +36,7 @@ const [file] = positionals;
 const isBackend = backend === "linear" || (backend === "wasmgc" && !native);
 if (!file || !isBackend || (hostKernels && !(evaluate && (torch ? native : out && !native)))) {
   console.error(
-    "usage: run-python.mts <file.py> [--evaluate] [--backend wasmgc|linear] [--typed] [--out <file.wasm>]\n" +
+    "usage: run-python.mts <file.py> [--evaluate | --typed] [--backend wasmgc|linear] [--out <file.wasm>]\n" +
       "       run-python.mts <file.py> --evaluate --host-kernels --out <file.wasm>\n" +
       "       run-python.mts <file.py> --native <program> [--evaluate [--native-torch <python>]]",
   );
@@ -57,7 +57,7 @@ try {
     ? compileEvaluatedPython({ name: file, text }, besides, { hostKernels, backend })
     : compilePython(text, { backend, fileName: file, objects: typed || backend === "linear" ? undefined : library() });
   if (out) writeFileSync(out, module);
-  if (native && torch) withTorch(torch, (library) => buildExecutable(module, native, { library }, PYTHON_MAIN));
+  if (native && torch) withTorch(torch, (linked) => buildExecutable(module, native, { library: linked }, PYTHON_MAIN));
   else if (native) buildExecutable(module, native, {}, PYTHON_MAIN);
   else if (!hostKernels) {
     const { output, error } = await runPython(module);
