@@ -9,7 +9,10 @@ import type { IrInstr, IrInstrBinary, IrValueId } from "../core/nodes.js";
 
 const MATH: ReadonlySet<string> = new Set(PURE_MATH_INTRINSIC_IDS);
 
-type Definitions = ReadonlyMap<IrValueId, IrInstr>;
+/** What gives a value. */
+export interface Definitions {
+  get(value: IrValueId): IrInstr | undefined;
+}
 
 /** Whether `instr` gives a result for all operands. A kind or an intrinsic that is not listed may fail. */
 export function neverFails(instr: IrInstr, definitions: Definitions): boolean {

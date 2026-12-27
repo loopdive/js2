@@ -3,19 +3,13 @@
  * Which conversions of a number to an i32 only make an index (#8964): each user either tests that the i32 is below a
  * length, or runs only where such a test holds. What the conversion answers for a number outside is never seen.
  */
-import {
-  collectTerminatorUses,
-  directUses,
-  forEachNestedBuffer,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrBinary,
-  type IrInstrUnary,
-  type IrValueId,
-} from "../core/nodes.js";
-import { effectsOf, effectsOnlyRead } from "./effects.js";
-import { decidedComparisons } from "./slot-tests.js";
-import { definitionsOf, type IrDefinitions } from "./value-ranges.js";
+import { directUses, type IrFunction, type IrInstrBinary, type IrValueId } from "../core/nodes.js";
+import { Kind, Op } from "../packed/codes.js";
+import { type Definitions, definitionsIn } from "../packed/definitions.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+import { readingOf } from "../packed/reading.js";
+import { IndexUses } from "./index-uses.js";
+import { decidedComparisons, type DefinitionOf } from "./slot-tests.js";
 
 /** An i32 that is never negative, or a constant of either size. */
 export interface TestedLength {
@@ -24,7 +18,7 @@ export interface TestedLength {
 }
 
 /** `length` of the test `index < length`, which reads the index without its sign. */
-export function testedLength({ op, rhs }: IrInstrBinary, defs: IrDefinitions): TestedLength | undefined {
+export function testedLength({ op, rhs }: IrInstrBinary, defs: DefinitionOf): TestedLength | undefined {
   const bound = defs.get(rhs);
   // (#10028) What a vector has is below 2^31.
   if (op === "i32.lt_u" && bound?.kind === "vec.len") return { value: rhs };
@@ -34,38 +28,43 @@ export function testedLength({ op, rhs }: IrInstrBinary, defs: IrDefinitions): T
   return constant > 0 ? { value: rhs, constant } : undefined;
 }
 
+/** The same for the instruction that answers `value`. */
+function lengthTestedBy(value: IrValueId, defs: Definitions): TestedLength | undefined {
+  const def = defs.get(value);
+  return def?.kind === "binary" ? testedLength(def, defs) : undefined;
+}
+
 export interface IndexTest {
   readonly number: IrValueId;
   readonly length: TestedLength;
 }
 
 /**
- * The number that `instr` asks to be an index below `length`. A number that may be a fraction or NaN is asked to be an
- * integer first: `trunc(x) == x && i32(x) < length`, an `if` whose branch only reads: it can run for a fraction too.
+ * The number that `value` tells to be an index below `length`. A number that may be a fraction or NaN is asked to be an
+ * integer first: `trunc(x) == x && i32(x) < length`, an `if` whose branch may do more than that.
  */
-export function indexTestOf(instr: IrInstr, defs: IrDefinitions): IndexTest | undefined {
-  if (instr.kind === "binary") {
-    const length = testedLength(instr, defs);
-    const index = defs.get(instr.lhs);
-    const isConverted = index?.kind === "unary" && index.op === "i32.trunc_sat_f64_s";
-    return length && isConverted ? { number: index.rand, length } : undefined;
+export function indexTestOf(value: IrValueId, defs: Definitions): IndexTest | undefined {
+  const kind = defs.kindOf(value);
+  if (kind === Kind.binary) {
+    const length = lengthTestedBy(value, defs);
+    if (!length) return undefined;
+    const number = defs.operandUnder(Op["i32.trunc_sat_f64_s"], defs.operandOf(value, 0));
+    return number === undefined ? undefined : { number, length };
   }
-  if (instr.kind !== "if" || instr.cond !== instr.elseValue) return undefined;
-  if (![...instr.then, ...instr.else].every((each) => effectsOnlyRead(effectsOf(each)))) return undefined;
-  const [isInteger, isBelow] = [defs.get(instr.cond), defs.get(instr.thenValue)];
-  const test = isBelow && indexTestOf(isBelow, defs);
-  if (!test || isInteger?.kind !== "binary" || isInteger.op !== "f64.eq") return undefined;
-  const whole = defs.get(isInteger.lhs);
-  const isSame = whole?.kind === "unary" && whole.op === "f64.trunc" && whole.rand === test.number;
-  return isSame && isInteger.rhs === test.number ? test : undefined;
+  if (kind !== Kind.if) return undefined;
+  const [isInteger, isBelow] = [defs.operandOf(value, 0), defs.operandOf(value, 1)];
+  if (isInteger !== defs.operandOf(value, 2) || defs.operationOf(isInteger) !== Op["f64.eq"]) return undefined;
+  const test = indexTestOf(isBelow, defs);
+  if (!test || defs.operandOf(isInteger, 1) !== test.number) return undefined;
+  return defs.operandUnder(Op["f64.trunc"], defs.operandOf(isInteger, 0)) === test.number ? test : undefined;
 }
 
 /** (#10028) What the function computes for such tests: their answers, what these compare, and the length. */
 export function valuesOfIndexTests(fn: IrFunction): ReadonlySet<IrValueId> {
-  const defs = definitionsOf(fn);
+  const defs = definitionsIn(fn);
   const found = new Set<IrValueId>();
-  for (const [answer, instr] of defs) {
-    const test = indexTestOf(instr, defs);
+  for (const answer of defs.order as Iterable<IrValueId>) {
+    const test = indexTestOf(answer, defs);
     if (!test) continue;
     const add = (value: IrValueId): void => {
       if (value === test.number || found.has(value)) return;
@@ -77,34 +76,28 @@ export function valuesOfIndexTests(fn: IrFunction): ReadonlySet<IrValueId> {
   return found;
 }
 
-export function indexConversionsOf(fn: IrFunction, defs: IrDefinitions): ReadonlySet<IrInstrUnary> {
-  const conversionOf = (value: IrValueId): IrInstrUnary | undefined => {
-    const def = defs.get(value);
-    return def?.kind === "unary" && def.op === "i32.trunc_sat_f64_s" ? def : undefined;
-  };
-  const conversions = new Set([...defs.keys()].flatMap((value) => conversionOf(value) ?? []));
-  const visit = (buffer: readonly IrInstr[], inside: ReadonlySet<IrValueId>): void => {
-    for (const instr of buffer) {
-      const isTest = instr.kind === "binary" && testedLength(instr, defs) !== undefined;
-      for (const use of isTest ? [] : directUses(instr)) {
-        if (!inside.has(use)) conversions.delete(conversionOf(use)!);
-      }
-      forEachNestedBuffer(instr, (nested) => {
-        const isThen = (instr.kind === "if" || instr.kind === "if.stmt") && nested === instr.then;
-        visit(nested, isThen ? new Set([...inside, ...testedWhere(instr.cond, defs)]) : inside);
-      });
-    }
-  };
-  for (const block of fn.blocks) {
-    visit(block.instrs, new Set());
-    for (const use of collectTerminatorUses(block)) conversions.delete(conversionOf(use)!);
-  }
-  return conversions;
-}
-
-/** The i32 that are below a length where `condition` holds. */
-function testedWhere(condition: IrValueId, defs: IrDefinitions): readonly IrValueId[] {
-  return decidedComparisons(condition, true, defs).flatMap(([comparison, holds]) =>
-    holds && testedLength(comparison, defs) !== undefined ? [comparison.lhs] : [],
+/** 1 for the i32 of each such conversion. */
+export const indexConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Array =>
+  new UsesBelowLength(readingOf(fn), defs).among(
+    [...(defs.order as Iterable<IrValueId>)].filter((value) => defs.operationOf(value) === Op["i32.trunc_sat_f64_s"]),
   );
+
+class UsesBelowLength extends IndexUses {
+  constructor(
+    packed: PackedFunction,
+    private readonly defs: Definitions,
+  ) {
+    super(packed, defs.range);
+  }
+
+  /** The i32 that are below a length where `condition` holds. */
+  protected knownWhere(condition: IrValueId): readonly IrValueId[] {
+    return decidedComparisons(condition, true, this.defs).flatMap(([comparison, holds]) =>
+      holds && testedLength(comparison, this.defs) !== undefined ? [comparison.lhs] : [],
+    );
+  }
+
+  protected isPartOfTest(user: number): boolean {
+    return lengthTestedBy(this.packed.result[user]! as IrValueId, this.defs) !== undefined;
+  }
 }
