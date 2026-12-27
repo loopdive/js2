@@ -132,10 +132,12 @@ f().then(() => { print(r.map((f) => f()).join()); print(r.map((f) => f()).join()
     ["a name read by its own initializer", `for (let i = i + 1; i < 1; i++);`],
     ["a closure before its name's declarator", `for (let f = () => i, i = 0; i < 1; i++) f();`],
   ])(
-    "is refused for %s",
+    "agrees with node on %s",
     (_name, loop) =>
-      abortsAtRunTime(`(function () { try { ${loop} } catch (e) { return e.name; } })();`, runnerOptions()).then(
-        () => {},
+      agreesWithNode(
+        `var out = (function () { try { ${loop} } catch (e) { return e.name; } })() + "";`,
+        true,
+        runnerOptions(),
       ),
     SLOW,
   );

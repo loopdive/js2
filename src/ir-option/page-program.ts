@@ -234,7 +234,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     ts.forEachChild(node, visit);
   };
   own.forEach(visit);
-  for (const name of given) members.set(name, "property");
+  for (const name of given) members.set(name, "assignedMethod");
   if (statics.size > 0) parts.add("statics");
   if (extendsPageClass(own, isPageClass)) parts.add("subclasses");
   if (mayDelete && (parts.has("prototypes") || parts.has("subclasses"))) parts.add("names");

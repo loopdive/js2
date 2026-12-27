@@ -661,6 +661,18 @@ const VERDICTS = {
     why: "The store that belongs to `buffer.get`. It keeps the low bits of an i32, and the surrounding IR turns a JS number into that i32.",
     evidence: [{ file: NODES, quote: "Store an i32, of which a packed element keeps the low bits" }],
   },
+  "buffer.fill": {
+    verdict: "neutral",
+    why: "As many stores of one value as a count says, which all lie in the buffer. The surrounding IR compares the places with the length.",
+    evidence: [
+      { file: NODES, quote: "Store `value`, as `buffer.set` does, into `count` (i32) elements from `index` on" },
+    ],
+  },
+  "buffer.copy": {
+    verdict: "neutral",
+    why: "Moves raw elements between two buffers of the same storage, or within one. The surrounding IR compares the places with the lengths and the order of overlapping ranges with that of the loop.",
+    evidence: [{ file: NODES, quote: "both buffers have the same storage, and the two ranges may overlap" }],
+  },
   "buffer.matches": {
     verdict: "neutral",
     why: "Counts how many of the next int32 elements, which all lie in the buffer, are in an ordered relation to an i32. The surrounding IR proves that they do and that the loop asks for nothing else.",

@@ -83,6 +83,8 @@
     "build:compiled-libraries": "node --max-old-space-size=14000 --max-semi-space-size=128 --stack-size=4000 --import tsx scripts/build-compiled-libraries.mts",
     "build:jsr": "vite build --config vite.config.lib.ts --mode jsr && node scripts/prepare-jsr-dist.mjs",
     "build:test262-cli": "node scripts/build-test262-cli.mjs",
+    "build:pytorch-files": "node --import tsx scripts/build-pytorch-files.mts",
+    "build:pytorch-kernels": "node --import tsx scripts/build-pytorch-kernels.mts",
     "build:playground": "vite build --config website/playground/vite.config.ts",
     "build:acorn-wasm": "node --max-old-space-size=6144 --import tsx scripts/build-acorn-wasm.mjs",
     "check:acorn-wasm": "node --max-old-space-size=6144 --import tsx scripts/build-acorn-wasm.mjs --check",

@@ -4,6 +4,7 @@ import * as nodeModule from "node:module";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
+import { ensureHeapFor } from "./cli-heap.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
@@ -189,6 +190,8 @@ Options:
                     'production' sets process.env.NODE_ENV="production" and
                     typeof process / typeof window to "undefined".
                     'development' sets process.env.NODE_ENV="development".
+  --check-types     Report the type errors of TypeScript files, as tsc does.
+                    Without it a wrong type behaves as in JavaScript.
   --skip-semantic-diagnostics
                     Skip TypeScript SEMANTIC checking (syntax errors still
                     fail). Intended for compiling plain JavaScript packages,
@@ -264,6 +267,7 @@ const defines: Record<string, string> = {};
 // `js2wasm <plain-js-package>` died at the diagnostic gate below on noise that
 // never reaches codegen.
 let skipSemanticDiagnostics = false;
+let checkTypes = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i]!;
@@ -290,6 +294,8 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     prefer = value;
+  } else if (arg === "--check-types") {
+    checkTypes = true;
   } else if (arg === "--skip-semantic-diagnostics") {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
@@ -465,6 +471,7 @@ try {
   console.error(`Error: cannot read input file ${inputPath}: ${reason}`);
   process.exit(1);
 }
+await ensureHeapFor(source);
 
 // #2603 — auto-enable Node API emulation when the source imports a `node:`
 // builtin (e.g. `import { readFile } from "node:fs"` / `require("node:path")`),
@@ -516,6 +523,7 @@ const compileOptions = {
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
   ...(emitPerformanceReport ? {} : { performanceReport: false }),
+  ...(checkTypes ? { checkTypes } : {}),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),

@@ -214,6 +214,7 @@
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
         "src/ir/analysis/search-loops.ts",
+        "src/ir/analysis/bulk-loops.ts",
         "src/ir/analysis/zero-signs.ts",
         "src/ir/analysis/number-choices.ts",
         "src/ir/analysis/number-places.ts",
@@ -3862,6 +3863,14 @@
       "nextBoundary": "Import the static TypeScript namespace of src/frontend/typescript.ts with the other checker modules; importing it alone makes a new two-way directory pair of value imports."
     },
     {
+      "path": "src/checker/shadowed-lib-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9741",
+      "nextBoundary": "New #9741 leaf of src/checker/index.ts (renames a library alias that a JavaScript class or function shadows); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
       "path": "src/checker/source-edits.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3916,6 +3925,14 @@
       "destination": "compiler",
       "owner": "9188",
       "nextBoundary": "Move with src/cli.ts: the store contract it implements lies beside the stages of src/ir/function-objects."
+    },
+    {
+      "path": "src/cli-heap.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9989",
+      "nextBoundary": "Move with src/cli.ts."
     },
     {
       "path": "src/cli-performance-report.ts",
@@ -7368,6 +7385,14 @@
       "nextBoundary": "Separate TypeScript/safe-mode frontend validation and diagnostic capture from source-free prepared output-profile association before compiler-layer activation."
     },
     {
+      "path": "src/benchmarks/native-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Follows src/native/build-executable.ts, whose executable it gives a main program of its own."
+    },
+    {
       "path": "src/benchmarks/prepared-compile.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8440,6 +8465,22 @@
       "destination": "frontend-ts",
       "owner": "9218",
       "nextBoundary": "Writes the code a program gives another realm as text (#9218); clean once the scope and realm-entry queries it asks under src/ir are."
+    },
+    {
+      "path": "src/ir/realm/realm-eval-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9741",
+      "nextBoundary": "Split from src/ir/realm/realm-code-text.ts (#9741): how one text of an eval becomes code of a function; clean once the scope queries it asks under src/ir are."
+    },
+    {
+      "path": "src/ir/realm/realm-script-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9741",
+      "nextBoundary": "New #9741 leaf of src/ir/realm/realm-code-text.ts (the names a Script binds that its texts read or write); clean once the scope queries it asks under src/ir are."
     },
     {
       "path": "src/ir/realm/realm-texts.ts",

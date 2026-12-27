@@ -193,7 +193,7 @@ export function g(o: any, s: string): string { return s + o.x + (o === s); }
 function nope(): number { switch (1 as 1 | 2) { case 3: return 1; } return 0; }`;
     /** What a caller sees of a compile, but for the bytes and their WAT. */
     const seen = async (options: CompileOptions) => {
-      const result = await compile(source, { ir: true, ...options });
+      const result = await compile(source, { ir: true, checkTypes: true, ...options });
       expect(result.success).toBe(true);
       const module = new WebAssembly.Module(result.binary as BufferSource);
       return {
@@ -227,8 +227,8 @@ function nope(): number { switch (1 as 1 | 2) { case 3: return 1; } return 0; }`
 
   it("honours emulateNode: the types of Node's globals", async () => {
     const source = "const n: number = process.env.X; export function f() { return n; }";
-    expect((await compile(source, { ir: true })).success).toBe(true);
-    const { success, errors } = await compile(source, { ir: true, emulateNode: true });
+    expect((await compile(source, { ir: true, checkTypes: true })).success).toBe(true);
+    const { success, errors } = await compile(source, { ir: true, checkTypes: true, emulateNode: true });
     expect(success).toBe(false);
     expect(errors).toMatchObject([{ code: 2322, severity: "error" }]);
   }, 60_000);

@@ -78,7 +78,13 @@ export const PACKAGE_ENTRY_COMPILE_OPTIONS = Object.freeze({
 /** `hostBridge: "off"` leaves out the exports that JavaScript would call with objects. The suites import them. */
 const NOT_EXPORTED = /^js2 does not export /;
 
-export function createPackageEntryHarness({ name, setup, issue = null, timeoutMs = 900_000 }) {
+// TypeScript needs 11 GB, and webpack's graph is deeper than the usual stack.
+export const PACKAGE_ENTRY_LIMITS = Object.freeze({
+  timeoutMs: 900_000,
+  nodeArgs: Object.freeze(["--max-old-space-size=12288", "--stack-size=4000"]),
+});
+
+export function createPackageEntryHarness({ name, setup, issue = null, timeoutMs = PACKAGE_ENTRY_LIMITS.timeoutMs }) {
   return async function runHarness({ quiet = false } = {}) {
     const log = quiet ? () => {} : (...values) => console.log(...values);
     const { entryModulePath, entryExists = true, version, pin } = setup();
@@ -89,9 +95,7 @@ export function createPackageEntryHarness({ name, setup, issue = null, timeoutMs
       ? spawnSync(
           process.execPath,
           [
-            // TypeScript needs 11 GB, and webpack's module graph is deeper than the usual stack.
-            "--max-old-space-size=12288",
-            "--stack-size=4000",
+            ...PACKAGE_ENTRY_LIMITS.nodeArgs,
             "--import",
             "tsx",
             COMPILE_PROJECT_PROBE,

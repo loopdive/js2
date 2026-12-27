@@ -30,8 +30,6 @@ const options = {
   allowJs: true,
 } as Test262CompileOptions;
 
-/** (#9226) The rewritten call asks for the callee, which a write of `globalThis.eval` alone does not give a home. */
-const noCallee = (owner: string) => `ir/from-ast: identifier "eval" is not in scope in ${owner}`;
 const INVARIANT = "certified global eval lost an owning predicate";
 const ordinaryCall = (owner: string) => `ir/from-ast: direct call to "eval" has no exact AST-site plan in ${owner}`;
 const EARLY_READ = "script var 'eval' binds the global's existing eval, which this path does not read through it";
@@ -60,17 +58,17 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     expect(await gaps('var s = "1";\neval(s);')).toEqual([]);
   });
 
-  // The rebinding rows call from a function: a top-level site would add a source, and then a script `var` has no
-  // home until #7363 A3, so the compile would stop at the `var` first.
   it.each([
-    // Not lexical: what the global binding holds when the call runs is slice 2's question.
-    ["a write through globalThis", 'function f() { eval("1"); }\nglobalThis.eval = function (x) { return x; };', "f"],
-    ["a computed source beside such a write", "function f(s) { eval(s); }\nglobalThis.eval = f;", "f"],
-    // (#7354 C2) "a write through this" (`this.eval = …` beside `f()`) now refuses first at the receiverless direct
-    // call of f, which reads `this` through the eval.
-  ])("refuses %s", async (_label, source, owner) => {
-    expect(await gaps(source)).toEqual([noCallee(owner)]);
-  });
+    // Not lexical: the call asks what the global object holds when it runs (#9812).
+    [
+      "a write through globalThis",
+      'function f() { return eval("1"); }\nglobalThis.eval = function (x) { return "own" + x; };\nvar out = f();',
+    ],
+    [
+      "a computed source beside such a write",
+      'function f(s) { return eval(s); }\nglobalThis.eval = (x) => "own" + x;\nvar out = f("1") + f("2");',
+    ],
+  ])("runs %s", (_label, source) => agreesWithNode(source));
 
   // (#8958) Nothing writes `eval`, so the caller holds the text.
   it.each([
