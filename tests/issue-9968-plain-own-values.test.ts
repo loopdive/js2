@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9968) `Object.values` of a plain object, and what a for-of asks a usual array, are answered without the general steps. */
 import { describe, expect, it } from "vitest";
-import { type Backend, buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
+import { type Backend, buildNumberProgram } from "./helpers/number-programs.js";
+import { textBodies } from "./helpers/value-list-programs.js";
 
 /** Bodies that return a text; each is a function of one program. */
 const BODIES: Record<string, string> = {
@@ -29,18 +30,7 @@ const BODIES: Record<string, string> = {
   "another next of all arrays": `const p = Object.getPrototypeOf([][Symbol.iterator]()), old = p.next; p.next = function () { const r = old.call(this); if (!r.done) r.value += "n"; return r; }; const s = each([1, 2]); p.next = old; return s + each([1, 2]);`,
 };
 
-const names = Object.keys(BODIES);
-const SOURCE = `function each(o) { let text = ""; for (const x of o) text += x + ","; return text; }
-function list(o) { let text = ""; const values = Object.values(o); for (let i = 0; i < values.length; i++) { const x = values[i]; text += typeof x + (Object.is(x, -0) ? "-0" : x) + ","; } return text; }
-function numberOf(text) { let n = 0; for (let i = 0; i < text.length; i++) n = (n * 31 + text.charCodeAt(i)) % 1000000007; return n; }
-${names.map((name, index) => `function body${index}() { ${BODIES[name]} }`).join("\n")}`;
-/** One program for all bodies: each call of `run` answers the hash of what the next body returns. */
-const PROGRAM = `${SOURCE}
-const bodies = [${names.map((_, index) => `body${index}`).join()}];
-let at = 0;
-export function run() { return numberOf(bodies[at++]()); }`;
-/** What the calls of `run` answer in the JS engine. */
-const EXPECTED = names.map((_, index) => expectedNumber(PROGRAM.replace("at = 0", `at = ${index}`)));
+const { names, expected, answers } = textBodies(BODIES);
 
 /** Listing the values of a namespace reads its bindings, one of which has no value yet. */
 const NAMESPACE = `import * as self from "./main.js";
@@ -50,14 +40,11 @@ export let late = 1;
 export function run() { return result * 10 + Object.values(self).length; }`;
 
 describe.each<Backend>(["wasmgc", "linear"])("#9968 the values of an ordinary object (%s)", (backend) => {
-  const answers = buildNumberProgram(PROGRAM, backend).then(({ value, run }) => [
-    value,
-    ...names.slice(1).map(() => run()),
-  ]);
+  const compiled = answers(backend);
 
   it.each(names)("%s", async (name) => {
     const index = names.indexOf(name);
-    expect((await answers)[index]).toBe(EXPECTED[index]);
+    expect((await compiled)[index]).toBe(expected[index]);
   });
 
   it("a module namespace with a binding before its declaration", async () => {
