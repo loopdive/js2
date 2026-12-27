@@ -62,6 +62,7 @@ import {
   legalizeDynamicValues,
   refuseUnadmittedThrows,
 } from "../program/dynamic-value-legalization.js";
+import { sourceBuiltinCalls } from "../program/dynamic-builtin-call.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
 import { copyInBlocks } from "../program/block-copy-loops.js";
@@ -999,6 +1000,7 @@ export function programDynamicContracts(
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
+  const sourceBuiltins = sourceBuiltinCalls(legalizationProgram);
   const arrayType = arrayTypes(provenance.numberVectors);
   return {
     ...provenance,
@@ -1079,6 +1081,7 @@ export function programDynamicContracts(
         // (`legalizeDerived`): only this legalization may call it, or (#9600) a shared named access, which needs it.
         {
           ...legalizationProgram(),
+          sourceBuiltins,
           sharedNames,
           ownDataGroups: nativeDynamicLane(policy),
           ...(readBase ? { propertyReadBase: readBase } : {}),

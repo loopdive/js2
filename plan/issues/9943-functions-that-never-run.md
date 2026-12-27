@@ -82,6 +82,10 @@ lose what the value carries, so that a function that runs looked dead:
 - own properties and accessors with the name `__proto__`; symbols where a copy does not spell its keys
 - conversions of what bound functions and generators give, and of what a replaced `exec` gives
 
+Node cannot show what it does not have: `Iterator.prototype.join`, `Iterator.zip` and seven more were taken for absent, so
+their callbacks counted as dead. A compiled sample of test262 found it. The table of names now has them, and a test
+compares it with the catalog of js2's realm (`tests/issue-8944-object-flow-in-compiler.test.ts`).
+
 Not covered, because it would cost much and only code written against the analysis does it:
 
 - a key `__proto__` that the program puts together or cuts out of a longer text. Taking each text that contains the word
