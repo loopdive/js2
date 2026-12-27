@@ -51,6 +51,8 @@ const PROGRAM = `${ACCESSES}
   export function heard(): number { return later; }
   export function wake(name: number, count: number): number { return Atomics.notify(words(name), 5, count); }`;
 
+const NAMES_BYTES = "export function f() { return __js2wasm_shared_buffer_name(new SharedArrayBuffer(8)); }";
+
 interface Program {
   make(length: number): number;
   get(name: number, at: number): number;
@@ -79,7 +81,11 @@ const start: (...parts: [WebAssembly.Module, WebAssembly.Module, WebAssembly.Mem
 it(
   "is not for a program that must not tell the time",
   async () => {
-    const { errors } = await compile(PROGRAM, { fileName: "shared.ts", hideTime: true, skipSemanticDiagnostics: true });
+    const { errors } = await compile(NAMES_BYTES, {
+      fileName: "shared.js",
+      hideTime: true,
+      skipSemanticDiagnostics: true,
+    });
     expect(errors.map(({ message }) => message)).toEqual([
       "'hideTime' forbids this program, which uses memory of other threads: that could tell it the time.",
     ]);
@@ -91,6 +97,8 @@ describe.each(["standalone", "linear"] as const)("#10122 programs that share buf
   let result: Awaited<ReturnType<typeof compile>>;
   let module: WebAssembly.Module;
   beforeAll(async () => {
+    // Lets the test runner hear from this thread between two long compilations.
+    await new Promise((resume) => setTimeout(resume, 10));
     result = await compile(PROGRAM, { target, fileName: "shared.ts", skipSemanticDiagnostics: true });
     expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
     module = new WebAssembly.Module(result.binary as BufferSource);
