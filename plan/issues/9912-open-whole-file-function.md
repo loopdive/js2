@@ -29,8 +29,8 @@ Acorn takes 54 ms a parse, the same program without the function 23 ms. Its sour
 - It refuses what would differ: arguments, a name, `this` of the call, `arguments`, `new.target`, `return`, `using`,
   `await`, direct eval, `caller`, a second such function, strict code beside sloppy code, a block function in sloppy
   code, a declared name that exists twice, that is used outside the function or that a built-in has, and a Script with
-  `import()`, whose other files would see the names.
-- It refuses a loop in the body that calls no function of the program. Such a loop computes on locals, which would become
+  `import()`, whose other files would see the names. A free `module` or `exports` too, except after `typeof`.
+- It refuses a loop in the body unless one of the loop's statements is a call. Such a loop computes on locals, which would become
   module variables: summing an array took 2205 ms instead of 115. A loop over calls may stay (Acorn's fills its tables).
 - A Script stays a Script. The names from the function are no properties of the global object:
   `src/shared/script-global-names.ts` states the ones that are, before the binder sees the file, and the few places that
@@ -53,10 +53,11 @@ Parse of Acorn's own text in V8, median of the later rounds, 2026-12-27, togethe
 
 Small programs whose loops are in functions, in ms, function kept / opened: a counter 379 / 214, an array that `var`
 holds 222 / 40, one that `const` holds 195 / 212, a class that makes objects 501 / 38, `fib` 131 / 27, a map of strings
-115 / 86, a closure called 3e7 times 94 / 37, a loop over calls 49 / 29, a typed array and a string the same.
+115 / 86, a closure called 3e7 times 94 / 37, a typed array and a string the same.
 
 A review with fresh context compared about 100 programs with Node. It found the loops, `globalThis.Lib = Lib`, `using`,
-`await`, `import()`, `caller` and `++function () {}()`. All have a rule and a test now.
+`await`, `import()`, `caller` and `++function () {}()`. All have a rule and a test now. Its second round, 64 programs, found the
+lost write to an unknown `exports` and loops that call only now and then.
 
 Test: `tests/issue-9912-whole-file-function.test.ts` compares with Node. Not covered: a program behind a bridge to the
 host, which makes a module of it, and a wrapper that returns or takes arguments.

@@ -10,12 +10,7 @@
 import { parseDiagnosticsOf } from "../checker/misread-syntax.js";
 import { lexicalNamesOf } from "../ir/analysis/ast-scope.js";
 import { canReturn } from "../ir/analysis/object-flow/start-up.js";
-import {
-  isBindingSiteName,
-  isNonReferenceName,
-  isStoreTarget,
-  skipOuterExpressions,
-} from "../shared/binding-writes.js";
+import { isBindingSiteName, isNonReferenceName, skipOuterExpressions } from "../shared/binding-writes.js";
 import { blankText } from "../shared/blank-text.js";
 import { forEachOwnScopeUse, isOfTheCall } from "../shared/body-references-own-this.js";
 import { isProvidedGlobalName } from "../shared/contracts/provided-global-name.js";
@@ -96,7 +91,7 @@ const isAwait = (node: ts.Node): boolean =>
 const isUsing = (statement: ts.Statement): boolean =>
   ts.isVariableStatement(statement) && isResourceDeclarationList(statement.declarationList);
 
-/** Whether the body of `fn` asks how it was called, returns, disposes or awaits, which the code of a file cannot or may. */
+/** Whether the body of `fn` asks how it was called, returns, disposes of a resource or awaits. */
 const needsFunction = ({ body }: CalledFunction): boolean =>
   forEachOwnScopeUse(
     [body],
@@ -140,22 +135,35 @@ const names = (node: ts.Node, isOne: (name: string) => boolean): boolean =>
   ts.forEachChild(node, (child) => names(child, isOne)) === true;
 
 /**
- * Whether each loop that the body of the function runs itself calls a function of the program. A loop that only
- * computes is faster in a function: its variables are locals there, and at the top level of a file they are not.
+ * Whether code that runs once in `node` uses the `module` or `exports` of a CommonJS file, which a Script has not. At the
+ * top level TypeScript takes a write to them for an export, and the error for the unknown name would be lost.
  */
-function onlyLoopsOverCalls(node: ts.Node, isOwn: (name: string) => boolean): boolean {
-  const calls = (at: ts.Node): boolean =>
-    ((ts.isCallExpression(at) || ts.isNewExpression(at)) &&
-      ts.isIdentifier(at.expression) &&
-      isOwn(at.expression.text)) ||
-    (!ts.isFunctionLike(at) && ts.forEachChild(at, calls) === true);
+function usesCommonJs(node: ts.Node, isDeclared: (name: string) => boolean): boolean {
+  if (ts.isFunctionLike(node) || (ts.isTypeOfExpression(node) && ts.isIdentifier(node.expression))) return false;
+  if (!ts.isIdentifier(node)) return ts.forEachChild(node, (child) => usesCommonJs(child, isDeclared)) === true;
+  const isCommonJsName = node.text === "module" || node.text === "exports";
+  return isCommonJsName && !isDeclared(node.text) && !isNonReferenceName(node);
+}
+
+/**
+ * Whether each loop that `node` runs itself is there to call functions: a statement of the loop's body is a call by a
+ * name. A loop that computes is faster in a function, where its variables are locals.
+ */
+function onlyLoopsOverCalls(node: ts.Node): boolean {
+  const isCall = (each: ts.Statement): boolean =>
+    ts.isExpressionStatement(each) &&
+    ts.isCallExpression(each.expression) &&
+    ts.isIdentifier(each.expression.expression);
   if (ts.isFunctionLike(node)) return true;
-  if (ts.isIterationStatement(node, false) && !calls(node.statement)) return false;
-  return ts.forEachChild(node, (child) => !onlyLoopsOverCalls(child, isOwn)) !== true;
+  if (ts.isIterationStatement(node, false)) {
+    const { statement } = node;
+    if (!(ts.isBlock(statement) ? statement.statements : [statement]).some(isCall)) return false;
+  }
+  return ts.forEachChild(node, (child) => !onlyLoopsOverCalls(child)) !== true;
 }
 
 /** The names that `file`, opened, declares outside of what `statement` was; undefined if one would mean another thing. */
-function namesOutside(file: ts.SourceFile, { statement, fn, others }: Wrapper): readonly string[] | undefined {
+function namesOutside(file: ts.SourceFile, { statement, others }: Wrapper): readonly string[] | undefined {
   const from = statement.getStart();
   const isInside = (each: ts.Node) => each.getStart(file) >= from && each.getStart(file) < statement.end;
   const inner = declaredNames(file, file.statements.filter(isInside));
@@ -171,7 +179,7 @@ function namesOutside(file: ts.SourceFile, { statement, fn, others }: Wrapper): 
   const own = new Set(inner.names);
   const isOwn = (name: string) => own.has(name);
   if (others.some((each) => names(each, isOwn))) return undefined;
-  return onlyLoopsOverCalls(fn.body, isOwn) ? outer.names : undefined;
+  return usesCommonJs(file, (name) => all.includes(name)) ? undefined : outer.names;
 }
 
 const parse = (text: string): ts.SourceFile | undefined => {
@@ -189,7 +197,8 @@ export function openWholeFileFunction(text: string, isModuleOnly: boolean): Open
   const given = parse(text);
   if (!given || (isModuleOnly && !ts.isExternalModule(given)) || sourceRunsDynamicCode(given)) return undefined;
   const wrapper = wrapperOf(given);
-  if (!wrapper || needsFunction(wrapper.fn) || !mayGo(given, wrapper)) return undefined;
+  if (!wrapper || !onlyLoopsOverCalls(wrapper.fn.body) || needsFunction(wrapper.fn) || !mayGo(given, wrapper))
+    return undefined;
   const result = opened(text, wrapper);
   const file = parse(result);
   const globalNames = file && namesOutside(file, wrapper);

@@ -47,6 +47,8 @@ describe("#9912 a function that wraps the whole file", () => {
     ['(() => { "use strict"; { function f() {} } })();'],
     ["(() => { var list = [1]; function add(x) {} for (var i = 0; i < list.length; i++) add(list[i]); })();"],
     ["(() => { function f() { var s = 0; for (var i = 0; i < 9; i++) s += i; } })();"],
+    ["(() => { var wrap = { a(exports, module) { module.exports = 1 } }, kind = typeof module; })();"],
+    ["(() => { var module = {}; module.exports = 1; })();"],
     ["(() => { var Lib = {}; globalThis.Lib = Lib; })();"],
     ["(() => { function f() { return this; } f(); })();"],
   ])("opens %s", (text) => expect(opens(text)).toBe(true));
@@ -77,6 +79,13 @@ describe("#9912 a function that wraps the whole file", () => {
     ["an inner name outside", "typeof a; (() => { var a; })();"],
     ["an inner name of a built-in", "(() => { var Array = 1; })();"],
     ["a loop that only computes", "(() => { var s = 0; for (var i = 0; i < 9; i++) s += i; })();"],
+    ["one that calls now and then", "(() => { function f() {} for (var i = 0; i < 9; i++) if (i > 5) f(); })();"],
+    [
+      "one that computes with a call",
+      "(() => { function f() {} var s = 0; for (var i = 0; i < 9; i++) s += f(); })();",
+    ],
+    ["an unknown `exports`", "(() => { var a = 1; exports.a = a; })();"],
+    ["an unknown `module`", "(() => { var a = 1; module.exports = a; })();"],
     ["one in a loop over calls", "(() => { function f() {} for (;;) { f(); while (1); } })();"],
     ["a resource", "(() => { using a = null; })();"],
     ["a Script that imports", "(() => { var a; import('./b.mjs'); })();"],

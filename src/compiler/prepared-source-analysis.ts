@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { bindRequireResultsAsVariables } from "../checker/ordinary-require.js";
+import { hideNamesFromGlobals } from "../checker/private-script-names.js";
 import { ts } from "../ts-api.js";
 import { boundNames } from "../checker/binder-names.js";
 import type { AnalyzeOptions } from "../checker/index.js";
@@ -41,7 +42,9 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}): AnalyzeOpti
     prepareSource: (source, isEntry) => {
       // (#8573) No CommonJS loader exists: a variable bound to `require("…")` is a variable, not an import alias.
       bindRequireResultsAsVariables(source);
-      if (isEntry && goal.globalNames) declareOnly(source, goal.globalNames);
+      if (!isEntry || !goal.globalNames) return;
+      declareOnly(source, goal.globalNames);
+      hideNamesFromGlobals(source);
     },
     // (#8886) An unannotated parameter is the dynamic value there, unless every call passes one primitive type.
     provenTypes: (program, sources, entry) => {
