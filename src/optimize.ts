@@ -691,24 +691,26 @@ const WASM_OPT_DEFAULT_TIMEOUT_MS = 600_000;
 /**
  * (#6985) Keep the compiler's module-init chunks out of Binaryen's FULL
  * inliner. A large module initializer is deliberately emitted as bounded
- * `__module_init_chunk_*` helpers (`src/codegen/module-init-chunks.ts`, whose
+ * `__module_init_chunk_*` helpers (`shared/module-init-chunk-plan.ts`, whose
  * prefix this pattern mirrors), but each chunk has exactly one caller and
  * Binaryen's one-caller rule (`-ocimfs`, unlimited by default) inlines every
  * one of them back. lodash-es then re-optimized a 985 KB `__module_init` in
  * `inlining-optimizing`, serially: 402 s of the -O4 pipeline, against 72 s
- * with the chunks kept opaque — the same boundary the in-tree inliner already
- * draws (`moduleInitInlineBoundary`, `codegen/ir-inline.ts`). Initializers run
- * once, so the call boundary costs nothing measurable. The same pattern
- * keeps explicitly outlined `__module_cold_chunk_*` tails out of hot frames.
+ * with the chunks kept opaque. Initializers run once, so the call boundary
+ * costs nothing measurable. The same pattern keeps explicitly outlined
+ * `__module_cold_chunk_*` tails out of hot frames.
  *
  * (#8493) `__same_bytes` of linear memory has one caller, too, in a program that
  * only compares strings. Inlined, it takes string equality past the 500 bytes
  * up to which V8 inlines a function, and most comparisons end before it.
+ * (#10125) The write to an element that an array does not hold yet does the same
+ * to every write by an index, most of which replace an element.
  *
  * Each run of the pass takes ONE pattern. Must precede `-O<level>` — these are
  * passes, run in command order. A module without such a function matches nothing.
  */
-const NO_FULL_INLINE_ARGS = ["__module_*_chunk_*", "__same_bytes"].flatMap((pattern) => [
+const NO_FULL_INLINE = ["__module_*_chunk_*", "__same_bytes", "native-realm:arrays:dense:fill"];
+const NO_FULL_INLINE_ARGS = NO_FULL_INLINE.flatMap((pattern) => [
   "--no-full-inline",
   `--pass-arg=no-full-inline@${pattern}`,
 ]);

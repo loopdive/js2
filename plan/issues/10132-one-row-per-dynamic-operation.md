@@ -43,7 +43,7 @@ Reuses the readers of #10053. Quality criterion: no rule about one operand or on
 ## Results (2026-12-27, on top of #10053)
 
 - 805 of 805 programs give the same bytes, or the same refusal, as before.
-- 34,000 samples of the 24 kinds with right and wrong types, results and tags: effects, slots, `operandUses`, the answers of
+- 8,600 samples of the 24 kinds with right and wrong types, results and tags: effects, slots, `operandUses`, the answers of
   the four backends and the order of the kinds are the same. The verifier accepts nothing that it refused.
 - It now also refuses a wrong result of `tag.test`, `dyn.truthy`, `dyn.typeof`, `dyn.to_string`, `dyn.object_tag`,
   `dyn.to_number` and `dyn.eq`, and any result of an operation that has none, those of #10053 included. A row that names

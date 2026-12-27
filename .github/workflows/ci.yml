@@ -258,6 +258,7 @@ jobs:
         run: |
           node scripts/npm-corpus/install.mjs
           pnpm run check:npm
+          pnpm run check:npm-command
 
       - name: Temporal, Intl and linear memory pass their fixed test262 files (#9796)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'library' && steps.compiler.outputs.run == 'true'
