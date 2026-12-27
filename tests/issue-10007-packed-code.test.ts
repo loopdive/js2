@@ -192,4 +192,24 @@ describe("#10007 code in columns", () => {
     expect(parts.slice(3).every((part, row) => part === parts[row])).toBe(true);
     expect(new Set(parts).size).toBe(3);
   });
+
+  it("keeps wrong operands apart, for the encoder to report", () => {
+    const body: LoweredInstr[] = [NaN, Infinity, -Infinity].map((value) => ({ op: "i32.const", value }));
+    body.push({ op: "call", funcIdx: 1n as unknown as number });
+    expect(packedOnce(body).read()).toEqual(body);
+  });
+
+  it("copies nested code while the columns grow", () => {
+    let body: Instr[] = [{ op: "nop" }];
+    for (let depth = 0; depth < 40; depth++)
+      body = [
+        { op: "local.get", index: depth },
+        { op: "if", blockType: { kind: "empty" }, then: body, else: [{ op: "br", depth }] },
+      ];
+    const { code, list, read } = packedOnce(body);
+    const copy = code.copyOf(list);
+    code.extend(copy, [], [{ op: "return" }]);
+    expect(code.unpack(copy, new Map())).toEqual([...body, { op: "return" }]);
+    expect(read()).toEqual(body);
+  });
 });
