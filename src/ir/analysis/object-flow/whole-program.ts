@@ -77,7 +77,9 @@ function lastRun(
   const last = runs.get(entry);
   if (last?.isScript === isScript && last.guardsKeys === guardsKeys && isSameList(last.parts, parts)) return last.found;
   const modules = programModules({ sources, entry, isScript }, checker, exports);
-  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, mostCalls: MOST_CALLS };
+  const hasLibrary = sourceFiles.length > sources.length;
+  const known = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, hasLibrary };
+  const assumptions = { ...known, mostCalls: MOST_CALLS };
   const arePossible = whileLayoutsArePossible();
   let hasLayouts = true;
   const goesOn = (...state: Parameters<typeof arePossible>): boolean => {

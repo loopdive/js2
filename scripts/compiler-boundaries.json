@@ -200,6 +200,8 @@
         "src/ir/analysis/inline-cfg.ts",
         "src/ir/analysis/prepared-call-effects.ts",
         "src/ir/analysis/program-effects.ts",
+        "src/ir/analysis/closure-runs.ts",
+        "src/ir/analysis/guarded-recursion.ts",
         "src/ir/analysis/prepared-integer-contexts.ts",
         "src/ir/analysis/prepared-trial-cost.ts",
         "src/ir/analysis/prepared-call-frequency.ts",
@@ -389,7 +391,6 @@
         "src/runtime/contracts/host-capability-schema.ts",
         "src/runtime/contracts/async-provider-schema.ts",
         "src/runtime/contracts/provider-policy.ts",
-        "src/runtime/contracts/timer-capability.ts",
         "src/runtime/contracts/js-value-tags.ts",
         "src/runtime/contracts/native-realm-catalog.ts",
         "src/runtime/contracts/method-aliases.ts",
@@ -2268,6 +2269,10 @@
       "issue": 8896
     },
     {
+      "path": "src/runtime/contracts/timer-capability.ts",
+      "issue": 10117
+    },
+    {
       "path": "src/runtime/wasmgc/async/frame-defaults.ts",
       "issue": 8896
     },
@@ -3850,14 +3855,6 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
-      "path": "src/boundary-policy.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
-    },
-    {
       "path": "src/capability-registry.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4248,14 +4245,6 @@
     },
     {
       "path": "src/derivation-flags.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
-    },
-    {
-      "path": "src/dom-capability-contract.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -6387,23 +6376,7 @@
       "layer": "foundation"
     },
     {
-      "path": "src/string-surrogate.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
-    },
-    {
       "path": "src/target-profile.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "compiler",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
-    },
-    {
-      "path": "src/timer-capability-contract.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -6695,11 +6668,6 @@
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
-    },
-    {
-      "path": "src/runtime/host-plain-copy.ts",
-      "state": "unmigrated",
-      "layer": "legacy-host"
     },
     {
       "path": "src/runtime/page-elements.ts",
