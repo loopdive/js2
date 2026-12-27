@@ -2,30 +2,13 @@
 //
 // (#9943) A function that nothing runs has no code in the module, also in a bundle of CommonJS modules.
 import { afterEach, describe, expect, it } from "vitest";
+import { BUNDLER } from "./helpers/bundler-helpers.js";
 import { comparedWithNode } from "./helpers/functions-that-run.js";
 import { BACKENDS, compiled, keepsText, runs } from "./helpers/whole-program.js";
 
 const SLOW = 120_000;
 const both = <T>(programs: Record<string, T>) =>
   BACKENDS.flatMap((backend) => Object.entries(programs).map(([name, code]) => [backend, name, code] as const));
-
-/** Esbuild's wrapper, and the copy that an import of such a module gets. */
-const BUNDLER = `
-var { defineProperty: define, getOwnPropertyDescriptor: describe, getOwnPropertyNames: names } = Object;
-var hasOwn = Object.prototype.hasOwnProperty;
-var commonJS = (cb, mod) => function require() {
-  return mod || (0, cb[names(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
-};
-var copy = (to, from, except, desc) => {
-  if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of names(from))
-      if (!hasOwn.call(to, key) && key !== except)
-        define(to, key, { get: () => from[key], enumerable: !(desc = describe(from, key)) || desc.enumerable });
-  }
-  return to;
-};
-var toESM = (mod) => copy(define(Object.create(Object.getPrototypeOf(mod)), "default", { value: mod, enumerable: true }), mod);
-`;
 
 /** Nothing runs the function that holds "unused", and the program still sees its object. */
 const DROPS: Record<string, string> = {
