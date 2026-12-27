@@ -11,6 +11,7 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
+import { choiceInSlot } from "../core/statements.js";
 
 /**
  * V8 compiles a function with thousands of locals and branches in time and memory that grow with their product. A
@@ -67,20 +68,11 @@ function inSlots(fn: IrFunction, values: ReadonlySet<IrValueId>) {
     ops.flatMap((op): IrInstr[] => {
       const instr = mapNestedBuffers(op, rewrite);
       if (instr.kind !== "if" || !values.has(instr.result!)) return [instr];
-      const { cond, rare, result, resultType, site } = instr;
       const slotIndex = slots.length;
       slots.push({ index: slotIndex, name: `join${slotIndex}`, type: { kind: "externref" } });
-      slotOf.set(result!, slotIndex);
-      const arm = (body: readonly IrInstr[], value: IrValueId): IrInstr[] => [
-        ...body,
-        { kind: "slot.write", slotIndex, value, result: null, resultType: null, site },
-      ];
-      const then = arm(instr.then, instr.thenValue);
-      const otherwise = arm(instr.else, instr.elseValue);
-      return [
-        { kind: "if.stmt", cond, then, else: otherwise, ...(rare && { rare }), result: null, resultType: null, site },
-        { kind: "slot.read", slotIndex, result, resultType, site },
-      ];
+      slotOf.set(instr.result!, slotIndex);
+      const { statement, read } = choiceInSlot(instr, slotIndex);
+      return [statement, read];
     });
   const blocks = fn.blocks.map((block) => ({ ...block, instrs: rewrite(block.instrs) }));
   return { fn: { ...fn, blocks, slots }, slotOf };
