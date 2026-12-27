@@ -244,9 +244,25 @@ class Tensor:
                 strides.append(stride)
         return self._view(shape, strides)
 
+    def expand(self, *shape):
+        shape = _shape(shape)
+        missing = len(shape) - len(self.shape)
+        shape = [self.shape[index - missing] if size is -1 else size for index, size in enumerate(shape)]
+        return recorded(self._expanded(shape), (self,), lambda gradient: (gradient._summed_to(self.shape),))
+
+    def repeat(self, *sizes):
+        sizes = _shape(sizes)
+        own = [1] * (len(sizes) - len(self.shape)) + list(self.shape)
+        rows = self.reshape([part for size in own for part in (1, size)])
+        rows = rows.expand([part for pair in zip(sizes, own) for part in pair])
+        return rows.reshape([times * size for times, size in zip(sizes, own)])
+
+    def repeat_interleave(self, repeats, dim=None):
+        assert dim is None and isinstance(repeats, int), "repeat_interleave takes one number and no dimension"
+        return self.reshape(-1, 1).expand(-1, repeats).reshape(-1)
+
     def view(self, *shape):
-        if len(shape) == 1 and isinstance(shape[0], tuple):
-            shape = shape[0]
+        shape = _shape(shape)
         total = self.numel()
         if _has(shape, -1):
             rest = _staged.product([size for size in shape if size is not -1])
@@ -757,6 +773,11 @@ def zeros(*size, dtype=None, device=None):
 
 def ones(*size, dtype=None, device=None):
     return empty(*size, dtype=dtype, device=device).fill_(1.0)
+
+
+def full(size, fill_value, *, dtype=None, device=None):
+    dtype = dtype or (float32 if isinstance(fill_value, _staged.float) else long)
+    return empty(size, dtype=dtype, device=device).fill_(fill_value)
 
 
 def arange(start, end=None, dtype=None, device=None):

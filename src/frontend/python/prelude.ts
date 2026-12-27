@@ -117,6 +117,41 @@ def _float_text(value: float) -> str:
         digits += "." + _part(text, start + 1, stop)
     return sign + digits + (f"e+{length - 1}" if start == 0 else f"e-0{start - 1}")
 
+def _fixed_text(value: float, digits: int) -> str:
+    size = _size(value)
+    if value != value or size > 1.7976931348623157e308:
+        return _float_text(value)
+    scale = 1.0
+    for _ in range(digits):
+        scale *= 10.0
+    product = size * scale
+    if product >= 9007199254740992.0:
+        raise OverflowError("a format of a number with more than 15 digits is not supported")
+    # What the product lost when it was rounded, from the halves of its factors (Dekker).
+    high = size * 134217729.0
+    high -= high - size
+    scale_high = scale * 134217729.0
+    scale_high -= scale_high - scale
+    low = size - high
+    scale_low = scale - scale_high
+    lost = high * scale_high - product + high * scale_low + low * scale_high + low * scale_low
+    whole = _int_of_float(product)
+    beyond = product - whole - 0.5
+    if beyond > 0.0 or (beyond == 0.0 and (lost > 0.0 or (lost == 0.0 and whole % 2 == 1))):
+        whole += 1
+    text = str(whole)
+    while len(text) <= digits:
+        text = "0" + text
+    if digits > 0:
+        point = len(text) - digits
+        text = _part(text, 0, point) + "." + _part(text, point, len(text))
+    return "-" + text if _with_sign(1.0, value) < 0.0 else text
+
+def _right_aligned(text: str, size: int) -> str:
+    while len(text) < size:
+        text = " " + text
+    return text
+
 def _list_text(items: list[T]) -> str:
     text = "["
     place = 0

@@ -21,7 +21,7 @@ import {
 } from "./numbers.js";
 import { runtimeCall } from "./runtime-calls.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
-import { textOf } from "./texts.js";
+import { formattedText, textOf } from "./texts.js";
 import { irTypeOf, isList, isNumeric, listOf, type ValueType } from "./types.js";
 
 type Lower<K extends Expression["kind"]> = (
@@ -49,7 +49,12 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   slice: unsupported("slices are"),
   comprehension: unsupported("comprehensions are"),
   lambda: unsupported("lambda is"),
-  formatted: unsupported("a format in an f-string is"),
+  formatted: (body, at) => {
+    const [spec, ...rest] = at.spec.kind === "format" ? at.spec.parts : [];
+    if (at.conversion !== undefined || spec?.kind !== "str" || rest.length > 0)
+      return refuse("this format in an f-string is not supported", at);
+    return { type: "str", id: formattedText(body, lowerExpression(body, at.value), spec.value, at) };
+  },
   int: (body, at) =>
     at.value <= MAX_INT ? intConstant(body, at.value) : refuse("an integer beyond 2**53 - 1 is not supported", at),
   float: (body, { value }) => ({

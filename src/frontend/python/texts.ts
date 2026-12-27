@@ -6,7 +6,7 @@ import { type InstanceType, isInstance } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import { type InstanceValue, isNotNone, isPresent, present } from "./instances.js";
 import type { PythonFunction } from "./module.js";
-import { rangeOf } from "./numbers.js";
+import { asFloat, intConstant, rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
 import { isList, type ListType, type ScalarType, STRING, type ValueType } from "./types.js";
@@ -42,6 +42,27 @@ const SCALAR_TEXTS: Readonly<Record<ScalarType, (body: PythonBody, value: Python
     ),
   float: (body, value) => body.callPrelude("_float_text", value).id,
 };
+
+/** The formats of a number that is only known at run time: `6`, `6d`, `.4f` and `8.4f`. */
+const NUMBER_FORMAT = /^([1-9]\d*)?(?:d|\.(\d|1\d)f)?$/;
+
+export const isNumberFormat = (spec: string, type: string): boolean => {
+  const [, , digits] = NUMBER_FORMAT.exec(spec) ?? [];
+  return type === "float" ? digits !== undefined : type === "int" && NUMBER_FORMAT.test(spec);
+};
+
+/** `format(value, spec)`. */
+export function formattedText(body: PythonBody, value: PythonValue, spec: string, at: Node): IrValueId {
+  if (!isNumberFormat(spec, String(value.type))) refuse(`the format '${spec}' of a ${value.type} is not supported`, at);
+  const [, size, digits] = NUMBER_FORMAT.exec(spec)!;
+  const id =
+    digits === undefined
+      ? textOf(body, value, at)
+      : body.callPrelude("_fixed_text", asFloat(body, value), intConstant(body, Number(digits))).id;
+  return size === undefined
+    ? id
+    : body.callPrelude("_right_aligned", { type: "str", id }, intConstant(body, Number(size))).id;
+}
 
 const NO_REPR_OF_STR = "the text of a str with its quotes, as in a list, is not supported";
 

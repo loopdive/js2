@@ -2,6 +2,7 @@
 /** The texts of values: `str`, `repr`, f-strings and `%`. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import { isNumberFormat } from "../texts.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import {
@@ -13,6 +14,7 @@ import {
   ListObject,
   type Scalar,
   str,
+  typeName,
   type Value,
 } from "./values.js";
 
@@ -135,7 +137,7 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   const [, fill = " ", align, sign = "", zero, width, separator, precision, type] =
     SPEC.exec(spec) ?? refuse(`the format '${spec}' is not supported`, at);
   if (zero && separator) refuse("zeros with a separator are not supported", at);
-  if (!isConstant(value)) return refuse("a format of a value known only at run time is not supported", at);
+  if (!isConstant(value)) return formattedLater(run, value, spec, at);
   const body = formattedNow(
     value,
     { separator, type, precision: precision === undefined ? undefined : Number(precision) },
@@ -152,6 +154,15 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   if (side === ">") return str(signed.padStart(size, fill));
   const before = Math.floor(Math.max(0, size - signed.length) / 2);
   return str((fill.repeat(before) + signed).padEnd(size, fill));
+}
+
+function formattedLater(run: Evaluator, value: Value, spec: string, at: Node): Scalar {
+  if (!isScalar(value) || !isNumberFormat(spec, typeName(value)))
+    return refuse(`the format '${spec}' of a value known only at run time is not supported`, at);
+  const { residual } = run;
+  const format = residual.make({ kind: "format", parts: [residual.of(str(spec))] });
+  const formatted = { kind: "formatted", value: residual.of(value), conversion: undefined, spec: format } as const;
+  return residual.hold("str", residual.make(formatted));
 }
 
 interface Format {

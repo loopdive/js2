@@ -37,3 +37,17 @@ page trains in Chromium with WebGPU and on the CPU without it; imported sibling 
 
 `src/compiler.ts` grows by the option and its call in the shared end of the pipeline: there is no other place behind all
 passes.
+
+## Results (2026-12-27)
+
+- The page trains 1,251 parameters for 600 steps in Chromium in a cloud container: 24 s with WebGPU on its software
+  driver, 8 s on the CPU without WebGPU. Compiling takes 4.2 s, the module has 456 to 479 kB. No real graphics processor
+  was measured.
+- Its printed text is that of PyTorch 2.15.0 (`tests/fixtures/python/training/notebook.txt`).
+- The slider and the drawing work during the training. Without WebGPU that needs JavaScript Promise Integration
+  (`page-breaks.ts`); a browser without both shows only the end.
+
+## Limits
+
+- The cells are one program: a run starts from the first one, and no value outlives it.
+- `torch` is the part that #9883, #9887 and #9916 bring. What is missing is an error with its name.

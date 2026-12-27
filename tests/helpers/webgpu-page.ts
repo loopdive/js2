@@ -76,6 +76,6 @@ export async function runOnWebgpu(chromium: string, module: Uint8Array): Promise
     await closed;
     server.closeAllConnections();
     server.close();
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 20 });
   }
 }

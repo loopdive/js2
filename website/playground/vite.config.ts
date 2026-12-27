@@ -64,6 +64,7 @@ export default defineConfig(async () => {
         ],
       },
     },
+    worker: { format: "es" },
     build: {
       // Absolute so the artifact lands at <repo-root>/dist/playground even
       // though `root` is website/ (dist/ stays at the repo root).
@@ -74,6 +75,7 @@ export default defineConfig(async () => {
         input: {
           index: resolve(import.meta.dirname, "../index.html"),
           playground: resolve(import.meta.dirname, "index.html"),
+          notebook: resolve(import.meta.dirname, "../demos/notebook/index.html"),
         },
         output: {
           manualChunks(id) {
