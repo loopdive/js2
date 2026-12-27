@@ -106,7 +106,9 @@ export enum ReOp {
   SPLIT = 3,
   /** `[JMP, x, 0]` — unconditional jump to pc=x. */
   JMP = 4,
-  /** `[SAVE, slot, 0]` — record current input position into capture slot. */
+  /** `[SAVE, slot, excluded]` — record current input position into capture slot.
+   * In the initial SAVE only, a set bit n rules out each of the ASCII units
+   * 4n..4n+3 as a start. Zero leaves every start to the ordinary scan. */
   SAVE = 5,
   /** `[MATCH, 0, 0]` — accept. */
   MATCH = 6,
