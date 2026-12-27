@@ -11,4 +11,4 @@ async function compileGivenPart({ job, cacheDirectory }: ThreadStart): Promise<v
   parentPort!.postMessage(await answerJob(job));
 }
 
-await compileGivenPart(workerData);
+void compileGivenPart(workerData);
