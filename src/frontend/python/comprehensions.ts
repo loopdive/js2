@@ -12,6 +12,7 @@ import { factsWhere } from "./narrowing.js";
 import type { ComprehensionClause, Expression, ExpressionOf } from "./syntax.js";
 import { isSet, newSet, runSet, type SetType } from "./sets.js";
 import { store } from "./targets.js";
+import { holdsObjects } from "./type-parts.js";
 import { EXTERNREF, I32, irTypeOf, listOf, type ListType, type ValueType } from "./types.js";
 
 type Comprehension = ExpressionOf<"comprehension">;
@@ -68,6 +69,8 @@ export function comprehension(body: PythonBody, at: Comprehension, expected?: Va
       const [ofKey, ofValue] = expected && isDict(expected) ? [expected.keyType, expected.value] : [];
       const place = key && body.value(key, ofKey);
       const value = body.value(element, ofValue ?? (expected && elementOf(expected)));
+      if ([place, value].some((each) => each && holdsObjects(each.type)))
+        refuse("a comprehension with values of an unknown type needs objects", at);
       if (place) setItem(body, made(module.dictOf(place.type, value.type, at)), place, value, element);
       else if (result === "set") runSet(body, "add", [made(module.setOf("set", value.type, at)), value], element);
       else append(body, made(listOf(value.type)), value, element);
@@ -80,15 +83,19 @@ export function comprehension(body: PythonBody, at: Comprehension, expected?: Va
   return body.fromStorage(type, builder.emitSlotReadAs(slot, EXTERNREF));
 }
 
-function forClauses(body: PythonBody, [clause, ...inner]: readonly ComprehensionClause[], lower: () => void): void {
+export function forClauses(
+  body: PythonBody,
+  [clause, ...inner]: readonly ComprehensionClause[],
+  lower: () => void,
+): void {
   const { target, iterable, conditions } = clause!;
   const clauses = [clause!, ...inner];
   // The first iterable is evaluated outside; the names of all clauses are the comprehension's own.
   forEach(body, iterable, (value) => {
     const names = new Set(clauses.flatMap((each) => namesIn(each.target)));
-    body.withOwnNames(names, () => {
-      store(body, target, value, true);
-      when(body, conditions, () => (inner.length ? forClauses(body, inner, lower) : lower()));
+    body.withOwnNames(names, target, () => {
+      body.ownership.within(() => store(body, target, value, true), body.ownership.take([value]));
+      when(body, conditions, () => (inner.length ? forClauses(body, inner, lower) : body.ownership.within(lower)));
     });
   });
 }
@@ -99,7 +106,7 @@ function when(body: PythonBody, [condition, ...others]: readonly Expression[], l
     return;
   }
   const { builder } = body;
-  const cond = body.condition(condition);
+  const cond = body.ownership.within(() => body.condition(condition));
   const facts = factsWhere(body, condition, true);
   const then = builder.collectBodyInstrs(() => body.where(facts, () => when(body, others, lower)));
   builder.emitIfStmt({ cond, then, else: [] });

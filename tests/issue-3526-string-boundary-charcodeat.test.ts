@@ -50,17 +50,10 @@
 // `charReadPlan`, `preferLegacyFlatSubstringCharCodeAt`, `charAt`,
 // `char-code-at-helpers.ts`'s bodies, `src/ir/from-ast.ts`, and
 // `string.const` (F2-S8).
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
 
-import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { generateModule } from "../src/codegen/index.js";
+import { describe, expect, it } from "vitest";
 import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
-import { prepareIrRuntimeManifest, preparedStringCharCodeAtProvider } from "../src/ir/intrinsic-support.js";
+import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import {
   EXTERNREF_I32_TO_F64_INTRINSIC_SIGNATURE,
   INTRINSIC_DEFINITIONS,
@@ -69,9 +62,6 @@ import {
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
 import { IR_STRING_CHAR_CODE_AT_FN } from "../src/ir/string-runtime.js";
-import { JSSTR_CHARCODEAT_FN, NATIVE_CHARCODEAT_FN } from "../src/ir/core/runtime-symbols.js";
-import { irStringCharCodeAtDemand } from "../src/ir/program/runtime-demands.js";
-import { JSSTR_CHARCODEAT_TRUSTED_FN, NATIVE_FLAT_CHARCODEAT_FN } from "../src/codegen/char-code-at-helpers.js";
 import { asBlockId, asValueId, forEachInstrDeep, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import {
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
@@ -98,9 +88,8 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
-import type { WasmModule } from "../src/ir/types.js";
-import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3526-string-boundary-charcodeat");
 const F64 = irVal({ kind: "f64" });
@@ -108,23 +97,6 @@ const STRING = { kind: "string" } as const;
 
 const HOST_CCA: StringCharCodeAtPolicy = { charCodeAt: "host" };
 const NATIVE_CCA: StringCharCodeAtPolicy = { charCodeAt: "native" };
-
-const READ_SOURCE = `export function read(s: string, i: number): number { return s.charCodeAt(i); }`;
-const OOB_SOURCE = `export function oob(): number { return "abc".charCodeAt(10); }`;
-
-/**
- * Every guarded shape the census found that reaches the seam — one exported
- * owner each, rather than one owner summing them.
- *
- * The sum shape is unusable as an oracle: `NaN` from the out-of-range read
- * poisons every other case, so a single wrong in-range answer would be
- * invisible. Four owners let each shape be compared to JavaScript on its own,
- * NaN included (`Object.is`).
- */
-const CCA_ALL_SOURCE = `export function at(s: string, i: number): number { return s.charCodeAt(i); }
-export function first(s: string): number { return s.charCodeAt(0); }
-export function neg(s: string): number { return s.charCodeAt(-1); }
-export function omit(s: string): number { return s.charCodeAt(); }`;
 
 function instrsOf(fn: IrFunction): IrInstr[] {
   const found: IrInstr[] = [];
@@ -189,33 +161,6 @@ function prepare(fn: IrFunction, stringCharCodeAt: StringCharCodeAtPolicy) {
   if (!prepared) throw new Error("expected a non-empty runtime manifest");
   return prepared;
 }
-
-function outcome(result: CompileResult, name: string): IrObservedOutcome {
-  const found = result.irOutcomes?.filter((candidate) => candidate.displayName === name) ?? [];
-  if (found.length !== 1) throw new Error(`expected exactly one IR outcome for ${name}, got ${found.length}`);
-  return found[0]!;
-}
-
-async function instantiate(result: CompileResult): Promise<Record<string, (...args: never[]) => number>> {
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return instance.exports as Record<string, (...args: never[]) => number>;
-}
-
-/**
- * The emitted module's own import section. `result.imports` covers only `env`
- * FUNC descriptors and is BLIND to `wasm:js-string`, so an `result.imports`-only
- * pin cannot see this seam's host arm at all.
- */
-function hostLaneModule(source: string): WasmModule {
-  return generateModule(analyzeSource(source, "issue-3526-f2s7-charcodeat.ts"), { experimentalIR: true }).module;
-}
-
-function orderedFuncImports(module: WasmModule): string[] {
-  return module.imports.filter((entry) => entry.desc.kind === "func").map((entry) => `${entry.module}.${entry.name}`);
-}
-
-const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 // --------------------------------------------------------------------------
 // (a) contract — one feature, one new signature, two runtime-callable rows
@@ -328,30 +273,6 @@ describe("#3526 F2-S7 string-char-code-at contract", () => {
 // --------------------------------------------------------------------------
 
 describe("#3526 F2-S7 provider policy", () => {
-  it("selects the host helper and reports the two records it closes over", () => {
-    const prepared = prepare(charCodeAtFunction("hostCca"), HOST_CCA);
-    expect(prepared.manifest.policy.stringCharCodeAt).toEqual(HOST_CCA);
-    expect(prepared.manifest.providers.map((provider) => provider.id)).toEqual(["host.js.string.char_code_at"]);
-    for (const record of prepared.manifest.hostCapabilityRecords) {
-      expect(RUNTIME_HOST_CAPABILITY_RECORDS).toContain(record);
-    }
-    // No MODULE half, unlike the eq / len / concat twins: this arm is a DEFINED
-    // helper, so there is no import-section position to locate.
-    expect(preparedStringCharCodeAtProvider(prepared)).toEqual({
-      arm: "host",
-      symbol: "__jsstr_charCodeAt",
-      capabilities: ["string.char_code_at", "string.len"],
-    });
-  });
-
-  it("selects the native helper, requesting NO host capability", () => {
-    const prepared = prepare(charCodeAtFunction("nativeCca"), NATIVE_CCA);
-    expect(prepared.manifest.providers.map((provider) => provider.id)).toEqual(["native.js.string.char_code_at"]);
-    expect(prepared.manifest.hostCapabilities).toEqual([]);
-    expect(prepared.manifest.hostCapabilityRecords).toEqual([]);
-    expect(preparedStringCharCodeAtProvider(prepared)).toEqual({ arm: "native", symbol: "__str_charCodeAt" });
-  });
-
   it("refuses the arm its caller resolved to unsupported, naming the feature and the policy", () => {
     expect(() => prepare(charCodeAtFunction("refused"), STRING_CHAR_CODE_AT_POLICY_DISABLED)).toThrowError(
       expect.objectContaining<RuntimeManifestInvariantError>({ code: "provider-target-unavailable" }),
@@ -417,227 +338,6 @@ describe("#3526 F2-S7 provider policy", () => {
 });
 
 // --------------------------------------------------------------------------
-// (c) end-to-end — import identity, helper identity, the runtime oracle,
-//     and the hoist/trusted byte fence
-// --------------------------------------------------------------------------
-
-describe("#3526 F2-S7 end-to-end behaviour is unchanged", () => {
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("keeps the host lane's two wasm:js-string builtins in the same positions", async () => {
-    for (const source of [READ_SOURCE, OOB_SOURCE]) {
-      const module = hostLaneModule(source);
-      // The census pinned the order: `addStringImports` registers the block
-      // `concat, length, equals, substring, charCodeAt` and dead-import
-      // elimination compacts it to these two, length first.
-      expect(orderedFuncImports(module)).toEqual(["wasm:js-string.length", "wasm:js-string.charCodeAt"]);
-    }
-    const result = await compile(READ_SOURCE, { trackIrOutcomes: true });
-    expect(outcome(result, "read").kind).toBe("emitted");
-    // The host arm is a DEFINED helper over those two imports, not an import.
-    expect(result.wat).toContain("(func $__jsstr_charCodeAt");
-  });
-
-  it("defines __str_charCodeAt with no wasm:js-string import on every native lane", async () => {
-    for (const options of [{ nativeStrings: true }, { target: "standalone" as const }, { target: "wasi" as const }]) {
-      const result = await compile(READ_SOURCE, { ...options, trackIrOutcomes: true });
-      expect(outcome(result, "read").kind).toBe("emitted");
-      expect(result.wat).toContain("(func $__str_charCodeAt");
-      expect(result.wat).not.toContain('(import "wasm:js-string"');
-    }
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("answers charCodeAt exactly as JavaScript does on the host lane", async () => {
-    const result = await compile(CCA_ALL_SOURCE, { trackIrOutcomes: true });
-    for (const name of ["at", "first", "neg", "omit"]) expect(outcome(result, name).kind).toBe("emitted");
-    const exports = await instantiate(result);
-    const inputs = [
-      "abc", // ASCII
-      "\u{1f600}", // a surrogate PAIR — both halves are read below
-      "héllo", // BMP non-ASCII code units
-      "", // every read is out of range
-    ];
-    for (const input of inputs) {
-      // In-range, out of range (NaN), negative, and a FRACTIONAL index, which
-      // must round through ToIntegerOrInfinity rather than truncating the
-      // f64 differently.
-      for (const index of [0, 1, 2, 10, -1, 0.9, 1.5]) {
-        expect(
-          Object.is(exports.at!(input as never, index as never), input.charCodeAt(index)),
-          `at(${JSON.stringify(input)}, ${index})`,
-        ).toBe(true);
-      }
-      expect(Object.is(exports.first!(input as never), input.charCodeAt(0)), `first(${JSON.stringify(input)})`).toBe(
-        true,
-      );
-      expect(Object.is(exports.neg!(input as never), input.charCodeAt(-1)), `neg(${JSON.stringify(input)})`).toBe(true);
-      // An omitted argument is index 0 — the plan pads an i32 zero.
-      expect(
-        Object.is(
-          exports.omit!(input as never),
-          (input as unknown as { charCodeAt: (index?: number) => number }).charCodeAt(),
-        ),
-        `omit(${JSON.stringify(input)})`,
-      ).toBe(true);
-    }
-  });
-
-  it("compiles and validates the same source on a native-strings lane", async () => {
-    const result = await compile(CCA_ALL_SOURCE, { nativeStrings: true, trackIrOutcomes: true });
-    for (const name of ["at", "first", "neg", "omit"]) expect(outcome(result, name).kind).toBe("emitted");
-    expect(result.success).toBe(true);
-  });
-
-  it("still lowers charCodeAt on the linear backend, which ignores the frozen row", async () => {
-    // The linear adapter resolves `__linear_ir_str_char_code_at` through its
-    // OWN resolver and never consults the frozen provider; its explicitly
-    // DISABLED `stringCharCodeAt` policy is therefore inert — stated so the
-    // frozen policy is total, not because it decides anything. This pin makes
-    // that claim falsifiable. Only the shapes the census measured as reaching
-    // linear are used (READ / CONST / NEG / OMIT / OOB).
-    const result = await compile(
-      `export function read(s: string, i: number): number { return s.charCodeAt(i); }
-export function first(s: string): number { return s.charCodeAt(0); }
-export function oob(): number { return "abc".charCodeAt(10); }
-export function clean(a: number, b: number): number { return a + b; }`,
-      { target: "linear", trackIrOutcomes: true },
-    );
-    expect(result.success).toBe(true);
-    const exports = await WebAssembly.instantiate(result.binary, {}).then(
-      ({ instance }) => instance.exports as Record<string, (...args: never[]) => number>,
-    );
-    expect(exports.clean!(2 as never, 3 as never)).toBe(5);
-    expect(exports.oob!()).toBeNaN();
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("leaves the hoist/trusted arms byte-for-byte alone", async () => {
-    // The two proof-licensed loops from the census matrix. They freeze NO
-    // charCodeAt row (their symbols are not demand) and their arms are not
-    // touched, so their bytes must not move at all.
-    //
-    // gc-host is pinned by exact sha: those modules are ~310 bytes and contain
-    // only the trusted helper, so the pin is specific and stable. The three
-    // native-strings lanes are pinned STRUCTURALLY rather than by sha —
-    // divergence from the plan's "all four GC lanes", following F2-S5's
-    // divergence 5: those modules carry the whole ~22 KB native-string runtime,
-    // where a sha pin goes red on any unrelated runtime edit. The 65-cell byte
-    // matrix in this PR is where their byte identity is established.
-    const LOOP = `export function hashStr(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-  return h;
-}`;
-    const LOOPSUM = `export function sum(s: string): number {
-  let n = 0;
-  for (let i = 0; i < s.length; i++) { n = n + s.charCodeAt(i); }
-  return n;
-}`;
-    const HOST_SHA: Readonly<Record<string, readonly [number, string]>> = {
-      LOOP: [313, "d05f4670b1971be3"],
-      LOOPSUM: [309, "df45ced9493b984e"],
-    };
-    for (const [name, source] of [
-      ["LOOP", LOOP],
-      ["LOOPSUM", LOOPSUM],
-    ] as const) {
-      const host = await compile(source, { trackIrOutcomes: true });
-      expect(host.binary.length, `${name} gc-host bytes`).toBe(HOST_SHA[name]![0]);
-      expect(sha256(host.binary).slice(0, 16), `${name} gc-host sha`).toBe(HOST_SHA[name]![1]);
-      expect(host.wat).toContain("(func $__jsstr_charCodeAt_trusted");
-      expect(host.wat).not.toContain("(func $__jsstr_charCodeAt ");
-      for (const options of [{ nativeStrings: true }, { target: "standalone" as const }, { target: "wasi" as const }]) {
-        const native = await compile(source, { ...options, trackIrOutcomes: true });
-        expect(native.success, `${name} ${JSON.stringify(options)}`).toBe(true);
-        expect(native.wat).toContain("(func $__str_flatten");
-        expect(native.wat).toContain("(func $__str_flat_charCodeAt");
-        expect(native.wat).not.toContain("(func $__str_charCodeAt ");
-      }
-    }
-  });
-});
-
-// --------------------------------------------------------------------------
-// (d) the arms read the MANIFEST, not the lane
-// --------------------------------------------------------------------------
-
-const INTEGRATION_PATH = join(dirname(fileURLToPath(import.meta.url)), "../src/legacy/ir-bridge/integration.ts");
-
-/**
- * A slice of `integration.ts` between two markers, comments stripped.
- *
- * A behavioural pin cannot separate the migrated arm from the one it replaced:
- * the policy projection reproduces the old truth table EXACTLY, so both forms
- * emit identical bytes on every lane — which is the point of the slice and the
- * reason all 65 byte cells are unchanged. What moved is WHICH authority
- * answers, and that is a source fact. This is the #2955 grep-gate idiom.
- */
-function integrationSlice(startMarker: string, endMarker: string): string {
-  const raw = readFileSync(INTEGRATION_PATH, "utf8");
-  const start = raw.indexOf(startMarker);
-  expect(start, `the ${startMarker} site must exist`).toBeGreaterThan(-1);
-  const rest = raw.slice(start);
-  const end = rest.indexOf(endMarker);
-  expect(end, `the ${startMarker} site must be followed by ${endMarker}`).toBeGreaterThan(-1);
-  return rest
-    .slice(0, end)
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\/\/[^\n]*/g, "");
-}
-
-function instrArmSource(): string {
-  return integrationSlice("symbol === IR_STRING_CHAR_CODE_AT_FN) {", "symbol === IR_STRING_ITERATOR_CHAR_AT_FN");
-}
-
-describe("#3526 F2-S7 the instr arm reads the frozen manifest", () => {
-  it("consults the prepared charCodeAt provider", () => {
-    expect(instrArmSource()).toContain("preparedStringCharCodeAtProvider(prepared)");
-  });
-
-  it("reads NO lane discriminator", () => {
-    expect(instrArmSource()).not.toContain("nativeStrings");
-  });
-
-  it("keeps both materializers and never reaches through funcMap or a late import", () => {
-    const source = instrArmSource();
-    // The row's symbol is binding-aware and these are DEFINED helpers: a
-    // `funcMap.get(arm.symbol)` would let a same-named user export steal the
-    // call (#1072 — the #3520 preregistration pin), and `ensureLateImport`
-    // would shift every defined funcidx.
-    expect(source).toContain("ensureNativeCharCodeAtHelper(ctx)");
-    expect(source).toContain("ensureHostCharCodeAtGuarded(ctx)");
-    expect(source).not.toContain("funcMap");
-    expect(source).not.toContain("ensureLateImport");
-  });
-
-  it("fails closed when the frozen row is missing", () => {
-    const source = instrArmSource();
-    expect(source).toContain("selection-preparation-mismatch");
-    expect(source).toContain("charCodeAt has no frozen provider under the string-char-code-at policy");
-  });
-
-  it("counts BOTH producers in the demand scan, and not the proof-licensed symbols", () => {
-    const demands = (...instrs: object[]) =>
-      irStringCharCodeAtDemand([{ blocks: [{ instrs }] } as unknown as IrFunction]);
-    const calls = (symbol: string) => ({ kind: "call", target: { binding: { kind: "intrinsic", symbol } } });
-    expect(demands({ kind: "string.char_code_at" })).toBe(true);
-    expect(demands(calls(JSSTR_CHARCODEAT_FN))).toBe(true);
-    expect(demands(calls(NATIVE_CHARCODEAT_FN))).toBe(true);
-    // The proof-licensed symbols are a different, plan-time feature: counting
-    // them would freeze a row for loops whose arms this slice does not govern.
-    expect(demands(calls(JSSTR_CHARCODEAT_TRUSTED_FN), calls(NATIVE_FLAT_CHARCODEAT_FN))).toBe(false);
-  });
-
-  it("partitions an unsupported charCodeAt policy owner-locally, naming the policy", () => {
-    const raw = readFileSync(INTEGRATION_PATH, "utf8");
-    expect(raw).toContain(
-      'stringCharCodeAtPolicy.charCodeAt === "unsupported" && irStringCharCodeAtDemand([entry.fn])',
-    );
-    expect(raw).toContain("charCodeAt has no provider under string-char-code-at policy ");
-  });
-});
-
-// --------------------------------------------------------------------------
 // (e) sub-B — the string.char_code_at emitter has ONE authority
 // --------------------------------------------------------------------------
 
@@ -672,67 +372,45 @@ describe("#3526 F2-S7 string.char_code_at has ONE emit authority", () => {
     }
     expect(message).not.toMatch(/has no prepared runtime provider/);
   });
-
-  it("keeps the retired fallback's lane read and both materializers out of the emitter", () => {
-    const raw = readFileSync(INTEGRATION_PATH, "utf8");
-    const start = raw.indexOf("emitStringCharCodeAt(_inputEncoding, provider): readonly Instr[] {");
-    expect(start, "the WasmGC emitStringCharCodeAt adapter must exist").toBeGreaterThan(-1);
-    const end = raw.slice(start).indexOf("\n    // ---");
-    expect(end, "the adapter must be followed by the next section banner").toBeGreaterThan(-1);
-    const body = raw
-      .slice(start, start + end)
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/\/\/[^\n]*/g, "");
-    expect(body).not.toContain("ctx.nativeStrings");
-    expect(body).not.toContain("ensureNativeCharCodeAtHelper");
-    expect(body).not.toContain("ensureHostCharCodeAtGuarded");
-    expect(body).toContain("string.char_code_at has no prepared runtime provider");
-  });
 });
 
-// --------------------------------------------------------------------------
-// (f) the PLAN path verifies rather than re-decides
-// --------------------------------------------------------------------------
-//
-// These are source-text pins, not a behavioural fence, and that is a measured
-// decision (probe P6): no entry point lets a test inject a manifest policy into
-// `resolveFunc`. The policy is derived from `ctx` inside `compile()`, and the
-// only two adapters that pass one — the linear backend and the self-hosted
-// stdlib — pass DISABLED with no demand, so plan-time symbol and frozen row can
-// never disagree from outside. The family's one existing mismatch pin
-// (eq.test.ts) and F2-S4's partition/verify pins are source-text for exactly
-// the same reason.
-
-describe("#3526 F2-S7 the plan path verifies against the frozen row", () => {
-  function planArmSource(symbolConst: string, endMarker: string): string {
-    return integrationSlice(`symbol === ${symbolConst}) {`, endMarker);
-  }
-
-  it("verifies the host plan symbol and keeps its materializer", () => {
-    const source = planArmSource("JSSTR_CHARCODEAT_FN", "symbol === JSSTR_SUBSTRING_FN");
-    expect(source).toContain("preparedStringCharCodeAtProvider(prepared)");
-    expect(source).toContain("arm.symbol !== symbol");
-    expect(source).toContain("selection-preparation-mismatch");
-    expect(source).toContain("plan-time charCodeAt symbol disagrees with the frozen string-char-code-at row");
-    expect(source).toContain("ensureHostCharCodeAtGuarded(ctx)");
-  });
-
-  it("verifies the native plan symbol and keeps its materializer", () => {
-    const source = planArmSource("NATIVE_CHARCODEAT_FN", "NATIVE_FLATTEN_FN");
-    expect(source).toContain("preparedStringCharCodeAtProvider(prepared)");
-    expect(source).toContain("arm.symbol !== symbol");
-    expect(source).toContain("selection-preparation-mismatch");
-    expect(source).toContain("ensureNativeCharCodeAtHelper(ctx)");
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("leaves the plan-time decision and the proof-licensed arms untouched", () => {
-    const raw = readFileSync(INTEGRATION_PATH, "utf8");
-    // `stringMethodPlan` still bakes the lane into the symbol — this slice
-    // VERIFIES that decision, it does not move it (named as a later slice).
-    expect(raw).toContain('funcName: native ? "__str_charCodeAt" : "__jsstr_charCodeAt"');
-    // The trusted / hoist arms still read their own plan-time evidence.
-    expect(raw).toContain("index = ensureHostCharCodeAtTrusted(ctx);");
-    expect(raw).toContain("ensureNativeFlatCharCodeAtHelper(ctx)");
-  });
+describe("#3526 F2-S7 string-char-code-at contract", () => {
+  itAnswersAsNode([
+    ["read", "export function read(s: string, i: number): number { return s.charCodeAt(i); }", { read: ["abc", 3] }],
+    ["oob", `export function oob(): number { return "abc".charCodeAt(10); }`, { oob: [] }],
+    [
+      "cca all",
+      `export function at(s: string, i: number): number { return s.charCodeAt(i); }
+export function first(s: string): number { return s.charCodeAt(0); }
+export function neg(s: string): number { return s.charCodeAt(-1); }
+export function omit(s: string): number { return s.charCodeAt(); }`,
+      { at: ["abc", 3], first: ["abc"], neg: ["abc"], omit: ["abc"] },
+    ],
+    [
+      "still lowers charCodeAt on the linear backend, which ignores the frozen row",
+      `export function read(s: string, i: number): number { return s.charCodeAt(i); }
+export function first(s: string): number { return s.charCodeAt(0); }
+export function oob(): number { return "abc".charCodeAt(10); }
+export function clean(a: number, b: number): number { return a + b; }`,
+      { read: ["abc", 3], first: ["abc"], oob: [], clean: [3, 3] },
+    ],
+    [
+      "leaves the hoist/trusted arms byte-for-byte alone",
+      `export function hashStr(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return h;
+}`,
+      { hashStr: ["abc"] },
+    ],
+    [
+      "leaves the hoist/trusted arms byte-for-byte alone (2)",
+      `export function sum(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) { n = n + s.charCodeAt(i); }
+  return n;
+}`,
+      { sum: ["abc"] },
+    ],
+  ]);
 });

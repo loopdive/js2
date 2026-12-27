@@ -304,23 +304,21 @@ function validateRuntimeRows(rows, label, keyOf, expectedMode) {
   });
 }
 
+/** (#10056) What tells the rows of an Octane run apart. Runs before #10056 measured WasmGC alone and name no target. */
+const octaneBuild = ({ name, target = "standalone" }) => name && `${name} (${target})`;
+
 /** (#9435) Every Octane program has figures or says why not. A program that ran warm says the same about cold. */
 function validateOctane(document) {
   const label = "benchmarks/results/octane.json";
   if (!isIsoTimestamp(document?.generatedAt)) throw new Error(`${label}.generatedAt must be an ISO 8601 UTC timestamp`);
   validateSourceSha(document.js2Commit);
   assertPreparedRow(document, label);
-  validateUniqueRows(
-    document.programs,
-    `${label}.programs`,
-    (row) => row.bench,
-    (row, rowLabel) => {
-      if (row.error !== undefined) return assertFailedError(row, rowLabel);
-      for (const field of ["wasmUs", "jsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
-      if (typeof row.coldError === "string") return;
-      for (const field of ["coldWasmUs", "coldJsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
-    },
-  );
+  validateUniqueRows(document.programs, `${label}.programs`, octaneBuild, (row, rowLabel) => {
+    if (row.error !== undefined) return assertFailedError(row, rowLabel);
+    for (const field of ["wasmUs", "jsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
+    if (typeof row.coldError === "string") return;
+    for (const field of ["coldWasmUs", "coldJsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
+  });
   validateOctaneHistory(document, `${label}.history`);
 }
 
@@ -334,7 +332,7 @@ function validateOctaneHistory({ history = [], generatedAt }, label) {
       throw new Error(`${runLabel} is out of timestamp order`);
     }
     previous = run.generatedAt;
-    validateRuntimeRows(run.programs, `${runLabel}.programs`, ({ name }) => name);
+    validateRuntimeRows(run.programs, `${runLabel}.programs`, octaneBuild);
   }
 }
 
@@ -505,7 +503,7 @@ function validateWasmtimeModuleSizeRows(rows) {
 }
 
 /** (#8054) The lanes `benchmarks/run.ts` measures; `Strategy` in `benchmarks/harness.ts` is the same list. */
-const INTERNAL_STRATEGIES = new Set(["js", "gc-native", "linear-memory"]);
+const INTERNAL_STRATEGIES = new Set(["js", "gc-native", "linear-memory", "native"]);
 /** A lane that ended with the JS-host sunset (#8054): it stays readable in history points from before the switch. */
 const RETIRED_HISTORY_STRATEGIES = new Set(["host-call"]);
 

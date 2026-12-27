@@ -6,6 +6,7 @@
 // ordinary assertions. ES2015 semantic assertions remain ordinary; the
 // separately measured later-edition accessor residual is inverted only at its
 // value assertion, never around compilation or instantiation.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -28,8 +29,8 @@ async function runStandalone(source: string): Promise<StandaloneResult> {
   const module = await WebAssembly.compile(result.binary);
   const hostImports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   expect(hostImports, "standalone Symbol(description) must have zero host imports").toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  const exports = instance.exports as Record<string, unknown>;
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, unknown>;
   (exports.__module_init as (() => void) | undefined)?.();
   return { hostImports, value: (exports.test as () => number)() };
 }

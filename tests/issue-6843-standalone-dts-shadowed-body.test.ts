@@ -1,50 +1,26 @@
-// #6843 — stylelint's standalone lane retained `env.isDynamicPattern`. The
-// producer was not globby's import: fast-glob's compiled CommonJS does
-// `require("./pattern")`, TypeScript resolves that extensionless relative edge
-// to the sibling `pattern.d.ts`, and the graph contains the declaration file in
-// place of `pattern.js`. Each `export declare function` in it became a
-// free-global `env.<name>` host import, and each `export declare class`
-// (postcss's `Result`, `Stringifier`, …) an `env.<Class>_*` extern class.
-//
-// On `--target standalone` a package declaration file's declarations without
-// a body in the program are a warning and a throwing use, never a host import.
-// The JS-host lane is unchanged.
+// #6843 — fast-glob's compiled CommonJS does `require("./pattern")`, TypeScript resolves that to the sibling
+// `pattern.d.ts`, and the program got the declaration file in place of `pattern.js`: each function declared in it
+// became an import `env.<name>`. A declaration never becomes an import: without a body the use is an error that names
+// it, and with `ir: true` a warning and a call that throws.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compileProject } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
-type Target = "standalone" | "gc";
-
-async function compileFiles(files: Record<string, string>, target: Target) {
+async function compileFiles(files: Record<string, string>, ir?: true) {
   const dir = mkdtempSync(join(tmpdir(), "issue-6843-"));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), text);
   }
-  // The large npm-compat lanes compile through the bundled fallback; pin it.
-  const result = await compileProject(join(dir, "main.js"), {
+  const { ...result } = await compileProject(join(dir, "main.js"), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target,
-    packageLinking: false,
+    ir,
   });
-  expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const module = await WebAssembly.compile(result.binary);
-  return {
-    result,
-    module,
-    imports: WebAssembly.Module.imports(module)
-      .map((i) => `${i.module}.${i.name}`)
-      .filter((name) => !name.startsWith("string_constants.")),
-  };
-}
-
-async function run(module: WebAssembly.Module) {
-  const instance = await WebAssembly.instantiate(module, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return instance.exports as Record<string, (...args: unknown[]) => unknown>;
+  return { ...result, messages: result.errors.map(({ severity, message }) => `${severity}: ${message}`) };
 }
 
 // fast-glob's / postcss's shape: a typed CommonJS package whose body requires
@@ -86,48 +62,45 @@ import { isDynamicPattern } from '${specifier}';
 export function f(x) { return isDynamicPattern(x) ? 1 : 0; }
 export function guarded(x) { try { return f(x); } catch (e) { return 7; } }
 `;
+const DECLARED = { ...DECLARATION_ONLY_PKG, "main.js": main("declonly") };
 
-const MAIN_WITH_CLASS = `
-import { isDynamicPattern, matches } from 'fakeglob';
-export function guarded(x) { try { return isDynamicPattern(x) ? 1 : 0; } catch (e) { return 7; } }
-export function guardedClass() { try { return matches("a", "a") ? 1 : 0; } catch (e) { return 7; } }
-`;
-
-describe("#6843 — package declaration files never become standalone host imports", () => {
-  it("declarations of a body shadowed by a sibling .d.ts are warnings, not env imports", async () => {
-    const { imports, module, result } = await compileFiles(
-      { ...SHADOWED_BODY_PKG, "main.js": MAIN_WITH_CLASS },
-      "standalone",
-    );
-    expect(imports).toEqual([]);
-    const warnings = result.errors.filter((e) => e.message.includes("#6843"));
-    expect(warnings.every((w) => w.severity === "warning")).toBe(true);
-    expect(warnings.some((w) => w.message.includes('"isDynamicPattern"') && w.message.includes("pattern.d.ts"))).toBe(
-      true,
-    );
-    expect(warnings.some((w) => w.message.includes('"Matcher"') && w.message.includes("matcher.d.ts"))).toBe(true);
-    const ex = await run(module);
-    expect(ex.guarded("a*")).toBe(7);
-    expect(ex.guardedClass()).toBe(7);
+describe("#6843 — a package's declaration file never becomes an import of the module", () => {
+  it("runs the body next to its declaration", async () => {
+    const result = await compileFiles({
+      ...SHADOWED_BODY_PKG,
+      "main.js": `import { isDynamicPattern, matches } from "fakeglob";
+        export const pattern = (x) => (isDynamicPattern(x) ? 1 : 0);
+        export const matched = (p, x) => (matches(p, x) ? 1 : 0);`,
+    });
+    expect(result.messages).toEqual([]);
+    const module = await WebAssembly.compile(result.binary);
+    expect(WebAssembly.Module.imports(module)).toEqual([]);
+    const api = wrapCompiledExports(result, await WebAssembly.instantiate(module, {}));
+    expect([api.pattern!("a*"), api.pattern!("a"), api.matched!("a", "a"), api.matched!("a", "b")]).toEqual([
+      1, 0, 1, 0,
+    ]);
   });
 
-  it("a declaration-only package binding is a warning and a throwing call, not env.<name>", async () => {
-    const { imports, module, result } = await compileFiles(
-      { ...DECLARATION_ONLY_PKG, "main.js": main("declonly") },
-      "standalone",
-    );
-    expect(imports).toEqual([]);
-    const warning = result.errors.find((e) => e.message.includes("#6843"));
-    expect(warning?.severity).toBe("warning");
-    expect(warning?.message).toContain("isDynamicPattern");
-    expect(warning?.message).toContain("index.d.ts");
-    const ex = await run(module);
-    expect(ex.guarded("a*")).toBe(7);
+  it("names a function that has only a declaration", async () => {
+    const { success, messages } = await compileFiles(DECLARED);
+    expect(success).toBe(false);
+    expect(messages).toEqual([expect.stringContaining("error: js2 does not support 'isDynamicPattern' yet.")]);
   });
 
-  it("an import from an unresolvable package has no host import and no #6843 warning (control)", async () => {
-    const { imports, result } = await compileFiles({ "main.js": main("missing-pkg-6843") }, "standalone");
-    expect(imports).toEqual([]);
-    expect(result.errors.some((e) => e.message.includes("#6843"))).toBe(false);
+  it("names a package that is not there", async () => {
+    const { success, messages } = await compileFiles({ "main.js": main("missing-pkg-6843") });
+    expect(success).toBe(false);
+    expect(messages).toEqual([
+      expect.stringContaining("error: js2 does not support the module 'missing-pkg-6843' yet."),
+    ]);
+  });
+
+  it("throws in place of the missing function with `ir: true`", async () => {
+    const result = await compileFiles(DECLARED, true);
+    expect(result.messages).toEqual([expect.stringMatching(/^warning: .*isDynamicPattern/)]);
+    const module = await WebAssembly.compile(result.binary);
+    expect(WebAssembly.Module.imports(module)).toEqual([]);
+    const api = wrapCompiledExports(result, await WebAssembly.instantiate(module, {}));
+    expect(api.guarded!("a*")).toBe(7);
   });
 });

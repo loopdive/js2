@@ -2,31 +2,13 @@
 import { ts } from "../ts-api.js";
 import type { TypedAST } from "../checker/index.js";
 import type { JavaScriptAdapterManifestV1 } from "../adapter-manifest.js";
-import type { CabiExportInfo, ParamDef, TsSemanticType } from "../codegen-linear/c-abi.js";
-import { emitCabiWrappers, inferSemantic, mapParamsToCabi, mapResultToCabi } from "../codegen-linear/c-abi.js";
-import { absoluteFuncIndexCached } from "../emit/resolve-layout.js"; // (#1916 S3)
-import { extractCHeaderExports, generateCHeader } from "../emit/c-header.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Instr, ValType, WasmModule } from "../ir/types.js";
 import { hasExportModifier } from "./validation.js";
 import { isValueBridgeName } from "../shared/contracts/value-bridge-abi.js";
 
-export type FailureTelemetry = Pick<
-  CompileResult,
-  "fallbackCounts" | "irPostClaimErrors" | "irCompiledFuncs" | "irFirstSkipped" | "irOutcomes" | "irBodyRouteAudit"
->;
-
-export const EMPTY_FAILURE_TELEMETRY: Partial<FailureTelemetry> = Object.freeze({
-  fallbackCounts: undefined,
-  irPostClaimErrors: undefined,
-  irCompiledFuncs: undefined,
-  irFirstSkipped: undefined,
-  irOutcomes: undefined,
-  irBodyRouteAudit: undefined,
-});
-
 /** Existing public failure contract; never used to disguise a prepared-driver refusal. */
-export function failResult(errors: CompileError[], telemetry: Partial<FailureTelemetry> = {}): CompileResult {
+export function failResult(errors: CompileError[]): CompileResult {
   return {
     binary: new Uint8Array(0),
     wat: "",
@@ -38,119 +20,7 @@ export function failResult(errors: CompileError[], telemetry: Partial<FailureTel
     imports: [],
     hasMain: false,
     hasTopLevelStatements: false,
-    ...telemetry,
   };
-}
-
-/** TS-level type text for an exported function's params + return. */
-interface CabiTsTypes {
-  paramTypes: (string | undefined)[];
-  returnType: string | undefined;
-}
-
-/**
- * Collect TS param/return type text for each exported top-level function so
- * the C ABI transform can classify string/array aggregates (which lower to
- * an i32 header pointer indistinguishable from a plain number at the Wasm
- * level). Keyed by exported function name (#1835).
- */
-function collectCabiTsTypes(ast: TypedAST): Map<string, CabiTsTypes> {
-  const map = new Map<string, CabiTsTypes>();
-  const sf = ast.sourceFile;
-  for (const stmt of sf.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && hasExportModifier(stmt)) {
-      const paramTypes = stmt.parameters.map((p) => p.type?.getText(sf));
-      map.set(stmt.name.text, {
-        paramTypes,
-        returnType: stmt.type?.getText(sf),
-      });
-    }
-  }
-  return map;
-}
-
-/**
- * Apply C ABI transformation to a compiled WasmModule.
- * Rewrites exported function signatures for C compatibility and generates a C header.
- */
-function applyCabiTransform(mod: WasmModule, moduleName: string, ast?: TypedAST): { cHeader: string } {
-  const numImportFuncs = mod.imports.filter((i) => i.desc.kind === "func").length;
-  const tsTypes = ast ? collectCabiTsTypes(ast) : new Map<string, CabiTsTypes>();
-
-  // Build CabiExportInfo for each exported function
-  const exportInfos: CabiExportInfo[] = [];
-  for (const exp of mod.exports) {
-    if (exp.desc.kind !== "func") continue;
-    if (exp.name === "memory") continue;
-
-    // (#1916 S3) normalize a possibly-stable handle to the absolute index.
-    const funcIdx = absoluteFuncIndexCached(mod, numImportFuncs, exp.desc.index);
-    const localIdx = funcIdx - numImportFuncs;
-    if (localIdx < 0 || localIdx >= mod.functions.length) continue;
-
-    const func = mod.functions[localIdx];
-    const typeDef = mod.types[func.typeIdx];
-    if (!typeDef || typeDef.kind !== "func") continue;
-
-    // String/array params + returns lower to i32 header pointers, so we can
-    // only distinguish them from plain numbers using the TS source types.
-    // Only apply TS-type inference when the declared param count matches the
-    // Wasm param count — otherwise a prepended `this`/closure param would skew
-    // the mapping, so we fall back to scalar treatment (#1835).
-    const declared = tsTypes.get(exp.name);
-    const useTsTypes = declared !== undefined && declared.paramTypes.length === typeDef.params.length;
-
-    // Build ParamDefs from the function type
-    const paramDefs: ParamDef[] = typeDef.params.map((wt, i) => {
-      let semantic: TsSemanticType;
-      if (useTsTypes) {
-        semantic = inferSemantic(wt, declared!.paramTypes[i]);
-        // string/array lower to i32; if the TS type disagrees with the Wasm
-        // type (e.g. a number that happens to be i32), inferSemantic already
-        // reconciles via the wasmType, so the result is consistent.
-      } else {
-        semantic = wt.kind === "f64" ? "number_f64" : "number_i32";
-      }
-      return { name: `p${i}`, wasmType: wt, semantic };
-    });
-
-    const cabiParams = mapParamsToCabi(paramDefs);
-
-    let resultSemantic: TsSemanticType | "void";
-    if (typeDef.results.length === 0) {
-      resultSemantic = "void";
-    } else if (useTsTypes && declared!.returnType) {
-      const inferred = inferSemantic(typeDef.results[0], declared!.returnType);
-      // A string/array return must be backed by an i32 header pointer.
-      resultSemantic =
-        (inferred === "string" || inferred === "array") && typeDef.results[0].kind !== "i32"
-          ? typeDef.results[0].kind === "f64"
-            ? "number_f64"
-            : "number_i32"
-          : inferred;
-    } else {
-      resultSemantic = typeDef.results[0].kind === "f64" ? "number_f64" : "number_i32";
-    }
-    const cabiResult = mapResultToCabi(typeDef.results.length > 0 ? typeDef.results[0] : null, resultSemantic);
-
-    const cabiName = exp.name; // mangleCabiName is identity for simple names
-
-    exportInfos.push({
-      tsName: exp.name,
-      cabiName,
-      params: cabiParams,
-      result: cabiResult,
-    });
-  }
-
-  // Apply wrappers for functions that need them
-  emitCabiWrappers(mod, exportInfos);
-
-  // Generate C header from the final module state
-  const headerExports = extractCHeaderExports(mod);
-  const cHeader = generateCHeader(moduleName, headerExports);
-
-  return { cHeader };
 }
 
 // ── .d.ts generation ─────────────────────────────────────────────────
@@ -202,7 +72,30 @@ function generateDts(
 
 // ── Imports helper generation ────────────────────────────────────────
 
-function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, separateRegExp = false): string {
+/** How a helper instantiates the module: `[from bytes, from a response]`. A program beside its library needs both files. */
+function instantiation(libraryName: string | undefined): readonly [string, string] {
+  if (libraryName === undefined) {
+    const constants = "imports.env, imports.string_constants, imports.string_constants16";
+    return [`await instantiateWasm(wasmBytes, ${constants})`, `await instantiateWasmStreaming(response, ${constants})`];
+  }
+  const name = JSON.stringify(libraryName);
+  const withLibrary = (program: string, library: string) =>
+    `{ instance: await instantiateBesideLibrary(${program}, ${library}, ${name}, imports, adapterManifest.imports) }`;
+  return [
+    withLibrary("wasmBytes", "options?.libraryModule"),
+    withLibrary(
+      "await (await response).arrayBuffer()",
+      `options?.libraryModule ?? (await libraryBeside(await response, ${name}))`,
+    ),
+  ];
+}
+
+function generateImportsHelper(
+  adapterManifest: JavaScriptAdapterManifestV1,
+  separateRegExp = false,
+  libraryName?: string,
+): string {
+  const [fromBytes, fromResponse] = instantiation(libraryName);
   const link = separateRegExp ? ["  linkRegExpModule(result.instance, options?.regExpModule);"] : [];
   const manifestJson = JSON.stringify(adapterManifest, null, 2);
   const hasOwnProtoKey =
@@ -221,6 +114,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, sep
     "// when you want the opaque WasmGC handles.",
     "",
     ...(separateRegExp ? ['import { linkRegExpModule } from "@loopdive/js2/runtime";'] : []),
+    ...(libraryName ? ['import { instantiateBesideLibrary, libraryBeside } from "@loopdive/js2/runtime";'] : []),
     'import { buildCompiledAdapterImports, instantiateWasm, instantiateWasmStreaming, wrapExports } from "@loopdive/js2/runtime";',
     "",
     `const adapterManifest = ${manifestExpression};`,
@@ -245,7 +139,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, sep
     "",
     "export async function instantiateBytes(wasmBytes, deps, options) {",
     "  const imports = createImports(deps, options);",
-    "  const result = await instantiateWasm(wasmBytes, imports.env, imports.string_constants, imports.string_constants16);",
+    `  const result = ${fromBytes};`,
     ...link,
     "  if (imports.setInstance) imports.setInstance(result.instance);",
     "  return { ...result, imports, exports: wrapInstance(result.instance, options?.wrap) };",
@@ -253,7 +147,7 @@ function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1, sep
     "",
     "export async function instantiateFromResponse(response, deps, options) {",
     "  const imports = createImports(deps, options);",
-    "  const result = await instantiateWasmStreaming(response, imports.env, imports.string_constants, imports.string_constants16);",
+    `  const result = ${fromResponse};`,
     ...link,
     "  if (imports.setInstance) imports.setInstance(result.instance);",
     "  return { ...result, imports, exports: wrapInstance(result.instance, options?.wrap) };",
@@ -281,17 +175,6 @@ function mapTypeForDts(typeNode: ts.TypeNode | undefined, sf: ts.SourceFile): st
     }
   }
   return "any";
-}
-
-// ── Object file compilation ─────────────────────────────────────────
-
-export interface ObjectCompileResult {
-  /** Relocatable Wasm object file (.o) */
-  object: Uint8Array;
-  /** true if compilation was successful */
-  success: boolean;
-  /** Error messages with line numbers */
-  errors: CompileError[];
 }
 
 /**
@@ -399,4 +282,4 @@ function widenBlockTypesInBody(
   }
 }
 
-export { applyCabiTransform, generateDts, generateImportsHelper, widenBlockTypesInBody, widenNonDefaultableTypes };
+export { generateDts, generateImportsHelper, widenBlockTypesInBody, widenNonDefaultableTypes };

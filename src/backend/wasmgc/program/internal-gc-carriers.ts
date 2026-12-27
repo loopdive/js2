@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { forgetCode, seek } from "../../../wasm/physical/code-columns.js";
+import { forgettingCode, seek } from "../../../wasm/physical/code-columns.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -44,12 +44,12 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
   profiling?: PropertyReadTrainingRequest<M>,
   compactRecordParentCache = false,
 ): M {
-  try {
-    return runPasses(program, profiling, compactRecordParentCache);
-  } finally {
-    forgetCode();
-  }
+  return forgettingCode(() => runPasses(program, profiling, compactRecordParentCache));
 }
+
+/** (#10013) For a program that gets no other pass, what its results depend on: its realms, and proper tail calls. */
+export const finalizeWithoutPasses = <M extends ClosedProjection>(program: M): M =>
+  forgettingCode(() => replaceTailFrames(copyRealms(program)));
 
 function runPasses<M extends ClosedProjection>(
   program: M,

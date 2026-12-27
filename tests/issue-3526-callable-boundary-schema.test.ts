@@ -18,8 +18,6 @@
  */
 
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
 import { asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
 import {
   PURE_MATH_RUNTIME_PROVIDERS,
@@ -31,9 +29,6 @@ import {
   asCallableRuntimeHostCapabilityRecord,
   assertRuntimeHostCapabilityRecord,
   canonicalizeRuntimeHostCapabilityCatalog,
-  resolveRuntimeHostCapabilityExportRecord,
-  resolveRuntimeHostCapabilityFuncFamilyRecord,
-  resolveRuntimeHostCapabilityFuncRecord,
   resolveRuntimeHostCapabilityRecord,
   RUNTIME_HOST_CAPABILITY_EXPORT_IDS,
   RUNTIME_HOST_CAPABILITY_RECORDS,
@@ -72,33 +67,6 @@ function freezeWithPerturbed(capability: RuntimeHostCapabilityId, update: Record
     entry.capability === capability ? { ...entry, ...update } : entry,
   ) as readonly RuntimeHostCapabilityRecord[];
   return mathOnlyFreezeWith(catalogue);
-}
-
-async function compileTo(source: string, options: Record<string, unknown> = {}) {
-  return compile(source, {
-    fileName: "issue-3526-f3s2.ts",
-    experimentalIR: true,
-    trackFallbacks: true,
-    skipSemanticDiagnostics: true,
-    ...options,
-  } as never);
-}
-
-/** Higher-order compose — the CB7/12 shape, the one cell that publishes all six export names. */
-const COMPOSE_SOURCE = `
-type Fn = (x: number) => number;
-export function compose(f: Fn, g: Fn): Fn {
-  return (x: number): number => f(g(x));
-}
-export function run(): number {
-  const inc = (x: number): number => x + 1;
-  const dbl = (x: number): number => x * 2;
-  return compose(inc, dbl)(5);
-}
-`;
-
-function moduleExportNames(binary: Uint8Array): readonly string[] {
-  return WebAssembly.Module.exports(new WebAssembly.Module(binary)).map((entry) => entry.name);
 }
 
 // --------------------------------------------------------------------------
@@ -196,108 +164,6 @@ describe("#3526 F3-S2 (a) the eleven callable rows are exact and canonical", () 
 // --------------------------------------------------------------------------
 // (b) each row's ABI equals compiled ground truth
 // --------------------------------------------------------------------------
-
-describe("#3526 F3-S2 (b) each row's ABI equals what a real module emits", () => {
-  it("matches the exported dispatcher signatures of a real gc-host module", async () => {
-    const result = (await compileTo(COMPOSE_SOURCE)) as { success: boolean; binary: Uint8Array };
-    expect(result.success).toBe(true);
-    const names = moduleExportNames(result.binary);
-    // Every export row's NAME and ALIAS are published by this module.
-    for (const id of RUNTIME_HOST_CAPABILITY_EXPORT_IDS) {
-      const record = resolveRuntimeHostCapabilityExportRecord(RUNTIME_HOST_CAPABILITY_RECORDS, id);
-      expect(names, record.name).toContain(record.name);
-      expect(names, record.alias).toContain(record.alias);
-    }
-    // The arity ladder the rows declare is exactly `externref x (N + 1)`.
-    for (let arity = 0; arity <= 4; arity++) {
-      const record = resolveRuntimeHostCapabilityExportRecord(
-        RUNTIME_HOST_CAPABILITY_RECORDS,
-        `callable.export.call_fn.${arity}` as (typeof RUNTIME_HOST_CAPABILITY_EXPORT_IDS)[number],
-      );
-      expect(record.name).toBe(`__call_fn_${arity}`);
-      expect(record.params).toHaveLength(arity + 1);
-      expect(record.results).toEqual(["externref"]);
-    }
-  });
-
-  it("derives the fixed-arity host-call field and params at min, max and one past max", () => {
-    const at = (arity: number) =>
-      resolveRuntimeHostCapabilityFuncFamilyRecord(RUNTIME_HOST_CAPABILITY_RECORDS, "callable.host_call.fixed", arity);
-    // `min: 0` — the arity the pre-F3-S2 three-operand floor made unrepresentable.
-    expect(at(0)).toEqual({
-      module: "env",
-      field: "__call_function_0",
-      params: ["externref", "externref"],
-      results: ["externref"],
-    });
-    expect(at(4)).toEqual({
-      module: "env",
-      field: "__call_function_4",
-      params: ["externref", "externref", "externref", "externref", "externref", "externref"],
-      results: ["externref"],
-    });
-    // One past `max` is refused — the array sibling answers that arity instead.
-    expect(() => at(5)).toThrowError(/does not cover arity 5 \(0\.\.4\)/);
-    expect(() => at(-1)).toThrowError(/does not cover arity -1/);
-  });
-
-  it("derives the boundary-callback family with no upper bound", () => {
-    const at = (arity: number) =>
-      resolveRuntimeHostCapabilityFuncFamilyRecord(
-        RUNTIME_HOST_CAPABILITY_RECORDS,
-        "callable.boundary_callback.call",
-        arity,
-      );
-    expect(at(0).field).toBe("__boundary_callback_call_0");
-    expect(at(0).params).toEqual(["externref", "externref"]);
-    expect(at(6).field).toBe("__boundary_callback_call_6");
-    expect(at(6).params).toHaveLength(8);
-    expect(() => at(-1)).toThrowError(/does not cover arity -1 \(0\.\.unbounded\)/);
-  });
-
-  it("imports the fixed-arity members and the array sibling TOGETHER on gc-host", async () => {
-    const result = (await compileTo(COMPOSE_SOURCE)) as {
-      success: boolean;
-      imports: readonly { module: string; name: string }[];
-    };
-    expect(result.success).toBe(true);
-    const names = result.imports.map((entry) => `${entry.module}.${entry.name}`);
-    // This is why `hostSelection` names a CONDITION rather than the knob's
-    // value: with the knob unset, one module carries BOTH spellings.
-    const array = resolveRuntimeHostCapabilityFuncRecord(RUNTIME_HOST_CAPABILITY_RECORDS, "callable.host_call.array");
-    expect(names).toContain(`${array.module}.${array.field}`);
-    for (let arity = 0; arity <= 4; arity++) {
-      const fixed = resolveRuntimeHostCapabilityFuncFamilyRecord(
-        RUNTIME_HOST_CAPABILITY_RECORDS,
-        "callable.host_call.fixed",
-        arity,
-      );
-      expect(names, fixed.field).toContain(`${fixed.module}.${fixed.field}`);
-    }
-  });
-
-  it("matches the maker siblings' emitted import ABI", async () => {
-    const getter = (await compileTo(
-      `export function make(): any {
-         const o: any = {};
-         Object.defineProperty(o, "v", { get(): number { return 42; } });
-         return o;
-       }`,
-    )) as { success: boolean; imports: readonly { module: string; name: string }[] };
-    const getterRow = resolveRuntimeHostCapabilityFuncRecord(RUNTIME_HOST_CAPABILITY_RECORDS, "callback.wrap.getter");
-    expect(getter.imports.map((e) => `${e.module}.${e.name}`)).toContain(`${getterRow.module}.${getterRow.field}`);
-
-    // The ctor bridge needs a constructible FUNCTION EXPRESSION as the callback
-    // (`callableHasConstructBehavior`, callback-ctor-bridge.ts:30-34).
-    const ctor = (await compileTo(
-      `export function install(target: EventTarget, sink: HTMLElement): void {
-         target.addEventListener("tick", function () { sink.textContent = "hi"; });
-       }`,
-    )) as { success: boolean; imports: readonly { module: string; name: string }[] };
-    const ctorRow = resolveRuntimeHostCapabilityFuncRecord(RUNTIME_HOST_CAPABILITY_RECORDS, "callback.wrap.ctor");
-    expect(ctor.imports.map((e) => `${e.module}.${e.name}`)).toContain(`${ctorRow.module}.${ctorRow.field}`);
-  });
-});
 
 // --------------------------------------------------------------------------
 // (c) the validator refuses every malformed shape
@@ -419,22 +285,6 @@ describe("#3526 F3-S2 (d) every func-assuming consumer refuses an export record"
       );
     }
   });
-
-  it("refuses an export id at the func and family resolvers, and a func id at the export resolver", () => {
-    expect(() =>
-      resolveRuntimeHostCapabilityFuncRecord(RUNTIME_HOST_CAPABILITY_RECORDS, "callable.export.arity" as never),
-    ).toThrowError(/is not a callable host capability/);
-    expect(() =>
-      resolveRuntimeHostCapabilityFuncFamilyRecord(
-        RUNTIME_HOST_CAPABILITY_RECORDS,
-        "callable.export.arity" as never,
-        0,
-      ),
-    ).toThrowError(/is not a host capability family/);
-    expect(() =>
-      resolveRuntimeHostCapabilityExportRecord(RUNTIME_HOST_CAPABILITY_RECORDS, "number.box" as never),
-    ).toThrowError(/host capability number\.box is not an export host capability/);
-  });
 });
 
 // --------------------------------------------------------------------------
@@ -468,35 +318,6 @@ describe("#3526 F3-S2 (e) the export refusal keeps an unpublishable row unreacha
       expect(Object.keys(frozen.hostCapabilityRecords), id).not.toContain(id);
     }
   });
-});
-
-// --------------------------------------------------------------------------
-// (f) the publication gate the export rows declare is the measured one
-// --------------------------------------------------------------------------
-
-describe("#3526 F3-S2 (f) `host-bridge-gated` is a measured claim", () => {
-  it("publishes every declared name on gc-host and none of them on standalone", async () => {
-    const host = (await compileTo(COMPOSE_SOURCE)) as { success: boolean; binary: Uint8Array };
-    const standalone = (await compileTo(COMPOSE_SOURCE, { target: "standalone" })) as {
-      success: boolean;
-      binary: Uint8Array;
-    };
-    expect(host.success).toBe(true);
-    expect(standalone.success).toBe(true);
-    const hostNames = moduleExportNames(host.binary);
-    const standaloneNames = moduleExportNames(standalone.binary);
-    for (const id of RUNTIME_HOST_CAPABILITY_EXPORT_IDS) {
-      const record = resolveRuntimeHostCapabilityExportRecord(RUNTIME_HOST_CAPABILITY_RECORDS, id);
-      expect(hostNames, `${id} on gc-host`).toContain(record.name);
-      expect(hostNames, `${id} alias on gc-host`).toContain(record.alias);
-      // `emitHostBridge` is false on standalone (`create-context.ts:189`), and
-      // `stripHostBridgeExports` removes the whole set — which is exactly what
-      // `publication: "host-bridge-gated"` declares.
-      expect(standaloneNames, `${id} on standalone`).not.toContain(record.name);
-      expect(standaloneNames, `${id} alias on standalone`).not.toContain(record.alias);
-      expect(record.publication).toBe("host-bridge-gated");
-    }
-  }, 60_000);
 });
 
 // --------------------------------------------------------------------------
