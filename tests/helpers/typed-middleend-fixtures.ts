@@ -60,16 +60,23 @@ export function duplicateFunction(): IrFunction {
   };
 }
 
-/** The getter is encountered only after the preceding real duplicate merged. */
+/** Value numbering asks for the parameters only at a write, after the preceding real duplicate merged. */
 export function throwingDuplicate(sentinel: object): IrFunction {
   const fn = duplicateFunction();
-  const tail = { ...fn.blocks[0]!.instrs[2]! };
-  Object.defineProperty(tail, "kind", {
+  const write: IrInstr = {
+    kind: "refcell.set",
+    cell: asValueId(0),
+    value: asValueId(1),
+    result: null,
+    resultType: null,
+  };
+  const throwing = { ...fn, blocks: [{ ...fn.blocks[0]!, instrs: [...fn.blocks[0]!.instrs, write] }] };
+  Object.defineProperty(throwing, "params", {
     get() {
       throw sentinel;
     },
   });
-  return { ...fn, blocks: [{ ...fn.blocks[0]!, instrs: [...fn.blocks[0]!.instrs.slice(0, 2), tail] }] };
+  return throwing;
 }
 
 /** Tiny fixture evaluator, not a compiler/backend or general IR interpreter. */

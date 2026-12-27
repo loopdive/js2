@@ -25,6 +25,7 @@ import {
   inc,
   lt,
   mul,
+  ne,
   or,
   sel,
   set,
@@ -261,57 +262,40 @@ export function foldCh(): NeutralInstr[] {
   ];
 }
 
+/** The ordinary arms and a choice with a consuming first step test the same current unit. */
+function acceptsAny(dotAll: NeutralInstr[]): NeutralInstr[] {
+  return and(get(INB), or(ne(dotAll, c(0)), eqz(isLineTerm(CH))));
+}
+
+function acceptsClass(operands: Operands, index: NeutralInstr[], negated: NeutralInstr[]): NeutralInstr[] {
+  return andThen(get(INB), call(operands.classMatchFuncIdx, get(CTAB), index, get(CH), negated));
+}
+
+export function acceptsChar(wanted: NeutralInstr[]): NeutralInstr[] {
+  return and(get(INB), eq(get(CH), wanted));
+}
+
+function consume(test: NeutralInstr[]): NeutralInstr[] {
+  return if_(test, advance1(), set(FAILED, c(1)));
+}
+
 export function anyArm(): NeutralInstr[] {
-  // matched = inb && (a!=0 || !isLineTerminator(ch))
-  return [
-    { op: "local.get", index: INB },
-    // (a != 0) | (!isLineTerm(ch))
-    { op: "local.get", index: A },
-    { op: "i32.const", value: 0 },
-    { op: "i32.ne" },
-    ...isLineTerm(CH),
-    { op: "i32.eqz" },
-    { op: "i32.or" },
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: advance1(),
-      else: [
-        { op: "i32.const", value: 1 },
-        { op: "local.set", index: FAILED },
-      ],
-    },
-  ];
+  return consume(acceptsAny(get(A)));
 }
 
 export function classArm(operands: Operands): NeutralInstr[] {
-  const { classMatchFuncIdx: classMatchIdx } = operands;
-  // matched = inb && class_match(ctab, a, ch, b)
-  return [
-    { op: "local.get", index: INB },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: CTAB },
-        { op: "local.get", index: A },
-        { op: "local.get", index: CH },
-        { op: "local.get", index: B },
-        { op: "call", funcIdx: classMatchIdx },
-      ],
-      else: [{ op: "i32.const", value: 0 }],
-    },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: advance1(),
-      else: [
-        { op: "i32.const", value: 1 },
-        { op: "local.set", index: FAILED },
-      ],
-    },
-  ];
+  return consume(acceptsClass(operands, get(A), get(B)));
+}
+
+/** PC now names the first arm. A holds its opcode and B still holds the other target. */
+export function acceptsChoiceUnit(operands: Operands): NeutralInstr[] {
+  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset);
+  return sel(
+    I32,
+    eq(get(A), c(ReOp.CHAR)),
+    acceptsChar(word(1)),
+    sel(I32, eq(get(A), c(ReOp.ANY)), acceptsAny(word(1)), acceptsClass(operands, word(1), word(2))),
+  );
 }
 
 /** Whether (an i32) the code unit in `local` is in `lo..hi`. */

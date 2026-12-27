@@ -99,7 +99,10 @@ export function sourceFunctionRows(
     "js.object.closes-cycle": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
       body: ({ kernel }, tx) =>
-        buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel), { endsAtProxy: true }),
+        buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel), {
+          fromFunction: true,
+          endsAtProxy: true,
+        }),
     },
     "js.object.init-ascii-method": {
       signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32, EXTERNREF], results: [] },
