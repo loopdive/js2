@@ -622,6 +622,7 @@ for (const file of [
   "benchmark-speeds.js",
   "benchmark-table.css",
   "benchmark-table.js",
+  "benchmark-targets.js",
   "benchmark-trend.js",
   "npm-compat-chart.js",
   "npm-sample-calls.js",

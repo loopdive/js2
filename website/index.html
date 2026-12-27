@@ -467,10 +467,18 @@
         --t262-trend-text-muted: var(--fg-faint);
       }
 
+      /* Below the navigation while the benchmarks scroll by. */
+      benchmark-targets {
+        position: sticky;
+        top: 76px;
+        z-index: 10;
+        width: fit-content;
+        margin: 40px auto 0;
+      }
       .speed-groups {
         display: grid;
         gap: 40px;
-        margin-top: 48px;
+        margin-top: 32px;
       }
       .speed-groups article:has(> benchmark-speeds[hidden]) {
         display: none;
@@ -3498,7 +3506,12 @@ match (value) {
             <strong>Warm</strong>
             (red) is the speed once the program has run often enough for V8 to optimize it.
           </p>
+          <p>
+            js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear
+            memory, or to a native executable.
+          </p>
         </div>
+        <benchmark-targets></benchmark-targets>
 
         <div class="speed-groups">
           <article id="acorn-speed">
