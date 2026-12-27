@@ -350,7 +350,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     undefined,
     {
       allowJs: true,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
+      skipSemanticDiagnostics: options.skipSemanticDiagnostics || (options.checkTypes ? "of-javascript" : true),
       platform: options.platform,
       emulateNode: options.emulateNode,
     },

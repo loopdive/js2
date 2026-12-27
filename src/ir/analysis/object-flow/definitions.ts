@@ -5,7 +5,7 @@ import type ts from "typescript";
 import { decoratorsOf } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
-import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
+import { From, join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
 import type { Key } from "./objects.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 
@@ -29,6 +29,12 @@ export class Definitions {
     this.#places.set(this.evaluation.flow.contexts.copy(node, node), this.evaluation.place);
   }
 
+  /** What a caller outside the file passes for the parameter. It may omit one that has a default. */
+  #fromOutside(parameter: ts.ParameterDeclaration, given: Known): Known {
+    const mayBeOmitted = parameter.questionToken ?? parameter.initializer;
+    return join(this.evaluation.refine(parameter.name, given), mayBeOmitted ? UNDEFINED : NONE);
+  }
+
   body(fn: FunctionNode): void {
     const { clock, contexts, functions } = this.evaluation.flow;
     const { statement } = this.evaluation.statements;
@@ -41,7 +47,7 @@ export class Definitions {
         const given = this.evaluation.names.isAliased(fn)
           ? join(passed, this.evaluation.flow.elements(only(activation.all), fn))
           : passed;
-        const value = this.evaluation.refine(parameter.name, given);
+        const value = given.open?.from === From.given ? this.#fromOutside(parameter, given) : given;
         this.evaluation.stores.assign(parameter.name, this.evaluation.stores.orDefault(value, parameter.initializer));
         // In sloppy code a store in a parameter shows in `arguments`.
         const held = !this.evaluation.flow.isStrict(fn) && this.evaluation.names.declared(parameter);

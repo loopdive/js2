@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9876) What the functions that a JavaScript file exports take and return, without TypeScript's inference: js2's own
- * type flow finds it, as it does for the program's values (`checker/flow-checker.ts`).
+ * (#9876, #9910) What the exported functions take and return, without TypeScript's inference: js2's own type flow finds it, as it does for the program's values (`checker/flow-checker.ts`).
  *
  * The flow over a large module takes seconds, so it is only asked where its answer changes how a function is called:
- * JavaScript calls a function that takes and returns nothing but numbers and Booleans without the value bridge. What any
+ * JavaScript calls a function that takes and returns nothing but scalars without the value bridge. What any
  * other one returns, the bridge finds out from the value; a build without the bridge leaves it out.
  */
 import type { MultiTypedAST } from "../checker/index.js";
@@ -21,7 +20,8 @@ import { outermostParenthesized, skipOuterExpressions } from "../shared/binding-
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, checkedExportTypes, type ExportTypes, scalarOf } from "../value-bridge-exports.js";
-import { otherResults } from "./result-types.js";
+import { enumValues } from "./typescript-text/enum-values.js";
+import { meanings } from "./typescript-text/meanings.js";
 
 type Doubts = Pick<BridgedExport, "mayAnswerOther" | "mayBeAbsent">;
 
@@ -31,75 +31,93 @@ interface Answer extends Doubts {
 }
 
 export interface ProgramExportTypes extends ExportTypes {
-  readonly doubtsAbout: (target: Pick<BridgedExport, "declaration" | "scalars">) => Doubts;
+  readonly doubtsAbout: (target: Pick<BridgedExport, "declaration">) => Doubts;
 }
 
-/** The types of the program's exports: a JavaScript file's by the flow and its JSDoc, all others by the checker. */
+/**
+ * The types of the program's exports. What a parameter is written as, a caller keeps to. A written result is only what
+ * the author expects, and the flow is believed.
+ */
 export function exportTypes({ entryFile, checker, sourceFiles }: MultiTypedAST): ProgramExportTypes {
   const checked = checkedExportTypes(checker, entryFile);
-  const mayAnswerOther = otherResults(checker, sourceFiles);
-  const typeOf = (parameter: ts.Symbol): ts.Type => {
-    const { valueDeclaration: declaration } = parameter;
-    const isWritten =
-      !isInJavaScriptFile(declaration) || !isFunction(declaration.parent) || ts.getJSDocType(declaration) !== undefined;
-    return isWritten ? checked.typeOf(parameter) : checker.getAnyType();
+  const bodyOf = (signature: Pick<ts.Signature, "declaration">): FunctionNode | undefined =>
+    functionWithBody(signature.declaration, checker);
+  const typeOf = (parameter: ts.Symbol): ts.Type =>
+    isWrittenParameter(parameter.valueDeclaration) ? checked.typeOf(parameter) : checker.getAnyType();
+
+  /** What the function takes that the program shows, where the variable that holds it has a written type. */
+  const signaturesOf = (symbol: ts.Symbol): readonly ts.Signature[] => {
+    const signatures = checked.signaturesOf(symbol);
+    const literal = signatures.some(bodyOf) ? undefined : exportedLiteral(symbol, checker);
+    const shown = literal && checker.getSignatureFromDeclaration(literal);
+    return shown ? [shown] : signatures;
   };
 
-  /** Callers pass a parameter a value of the type that its JSDoc says. The function may store another one in it. */
+  /** What JavaScript passes for the name of an exported function's parameter, which may hold something else later. */
   const passedType = (node: ts.Node): string | undefined => {
     if (!ts.isIdentifier(node) || !ts.isParameter(node.parent) || node.parent.name !== node) return undefined;
+    if (!exported().has(node.parent.parent)) return undefined;
     const parameter = checker.getSymbolAtLocation(node);
-    return parameter && numberOrBoolean(typeOf(parameter));
+    return parameter && scalarOf(typeOf(parameter), node.parent.questionToken !== undefined);
   };
+  const exported = once((): ReadonlySet<ts.Node | undefined> => {
+    const module = checker.getSymbolAtLocation(entryFile);
+    const symbols = module ? checker.getExportsOfModule(module) : [];
+    return new Set(symbols.flatMap((symbol) => signaturesOf(symbol).map(bodyOf)));
+  });
+  const meaningOf = meanings(checker);
+  const members = enumValues(meaningOf);
+  /** The type of an enum's member whose value the source tells. */
+  const memberType = (node: ts.Node): string | undefined => {
+    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
+    const member = meaningOf(node)?.valueDeclaration;
+    const value = member && ts.isEnumMember(member) ? members.valueOfMember(member) : undefined;
+    return value === undefined ? undefined : typeof value;
+  };
+  const flow = once(() => flowOver(entryFile, checker, sourceFiles, (node) => passedType(node) ?? memberType(node)));
 
-  let flow: { readonly known: KnownTypes | undefined } | undefined;
-  const answers = new Map<FunctionNode, Answer>();
-  const answerOf = (fn: FunctionNode, signature: ts.Signature): Answer => {
-    const functions = returnedExpressions(fn as ts.FunctionLikeDeclaration)?.map((value) => functionOf(value, checker));
+  const answers = new Map<ts.Node | undefined, Answer>();
+  const answerOf = (signature: ts.Signature): Answer => {
+    const fn = bodyOf(signature);
+    // The program does not show the function: its type is a guess.
+    if (!fn) return { type: checked.resultOf(signature), mayAnswerOther: true };
+    const isWritten = !isInJavaScriptFile(fn) || ts.getJSDocReturnType(fn) !== undefined;
+    const functions = returnedExpressions(fn)?.map((value) => functionOf(value, checker));
     const [handedOut] = functions ?? [];
     // The checker reads this type off the function: the export hands out what cannot cross.
     if (handedOut && functions!.every(Boolean)) return { type: checker.getTypeAtLocation(handedOut) };
-    if (!signature.parameters.every((parameter) => numberOrBoolean(typeOf(parameter))))
-      return { type: checker.getAnyType() };
-    flow ??= { known: flowOver(entryFile, checker, sourceFiles, passedType) };
+    const expected = isWritten ? checked.resultOf(signature) : checker.getAnyType();
+    if (!signature.parameters.every((parameter) => scalarOf(typeOf(parameter), true))) return { type: expected };
+    const known = flow();
     // A program that the flow cannot take as a whole: the checker's guess, for a caller without the bridge.
-    if (!flow.known) return { type: checked.resultOf(signature), mayAnswerOther: true };
-    const answer = scalarAnswer(flow.known.declared(fn), checker);
-    return isReplaced(fn, checker) || throwsLiteral(flow.known) ? { ...answer, mayAnswerOther: true } : answer;
+    if (!known) return { type: checked.resultOf(signature), mayAnswerOther: true };
+    const answer = scalarAnswer(known.declared(fn), checker, expected);
+    return isReplaced(fn, checker) || throwsLiteral(known) ? { ...answer, mayAnswerOther: true } : answer;
   };
-  /** The function whose result the flow finds: one of JavaScript, and no JSDoc writes its type. */
-  const foundIn = (declaration: ts.Node | undefined): FunctionNode | undefined =>
-    isInJavaScriptFile(declaration) && isFunction(declaration) && !ts.getJSDocReturnType(declaration)
-      ? declaration
-      : undefined;
   return {
     typeOf,
+    signaturesOf,
     resultOf(signature) {
-      const fn = foundIn(signature.declaration);
-      if (!fn) return checked.resultOf(signature);
-      const answer = answerOf(fn, signature);
-      answers.set(fn, answer);
+      const answer = answers.get(signature.declaration) ?? answerOf(signature);
+      answers.set(signature.declaration, answer);
       return answer.type;
     },
-    doubtsAbout(target) {
-      const fn = foundIn(target.declaration);
-      // `callableExports` has asked for the result of each target.
-      return fn ? answers.get(fn)! : { mayAnswerOther: mayAnswerOther(target) };
-    },
+    // `callableExports` has asked for the result of each target.
+    doubtsAbout: ({ declaration }) => answers.get(declaration)!,
   };
 }
 
-/** Of several types that a result may have, "number" is the one for a caller without the bridge. */
-function scalarAnswer({ types, open }: Known, checker: ts.TypeChecker): Answer {
+/** `expected` is for a caller without the bridge where the result is no certain scalar. So is "number" of several types. */
+function scalarAnswer({ types, open }: Known, checker: ts.TypeChecker, expected: ts.Type): Answer {
   const all = [...types];
   const values = all.filter((type) => type !== "undefined");
   const mayBeAbsent = values.length < all.length;
-  if (values.some(isNumber)) {
-    return { type: checker.getNumberType(), mayAnswerOther: !!open || !values.every(isNumber), mayBeAbsent };
-  }
   if (!open && values.length === 0) return { type: checker.getVoidType() };
+  if (!open && values.every(isNumber)) return { type: checker.getNumberType(), mayBeAbsent };
   if (!open && !mayBeAbsent && values.every((type) => type === "boolean")) return { type: checker.getBooleanType() };
-  return { type: checker.getAnyType() };
+  if (!open && !mayBeAbsent && values.every((type) => type === "string")) return { type: checker.getStringType() };
+  const isUntyped = (expected.flags & ts.TypeFlags.Any) !== 0;
+  return { type: isUntyped && values.some(isNumber) ? checker.getNumberType() : expected, mayAnswerOther: true };
 }
 
 /** The flow over all modules of the program; undefined where they cannot be taken together, or it takes too long. */
@@ -115,10 +133,41 @@ function flowOver(
   return modules && declaredFlow(entry, checker, { modules, proven });
 }
 
-const numberOrBoolean = (type: ts.Type): "number" | "boolean" | undefined => {
-  const scalar = scalarOf(type);
-  return scalar === "number" || scalar === "boolean" ? scalar : undefined;
-};
+/** The function that the program shows for a declaration, which may be one of its overloads. */
+function functionWithBody(declaration: ts.Node | undefined, checker: ts.TypeChecker): FunctionNode | undefined {
+  if (isFunction(declaration)) return declaration;
+  const name = declaration && ts.isFunctionLike(declaration) ? declaration.name : undefined;
+  return name && checker.getSymbolAtLocation(name)?.declarations?.find(isFunction);
+}
+
+/** The function literal that an exported variable starts with. */
+function exportedLiteral(exported: ts.Symbol, checker: ts.TypeChecker): FunctionNode | undefined {
+  const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+  const { valueDeclaration } = symbol;
+  const value =
+    valueDeclaration && ts.isVariableDeclaration(valueDeclaration) ? valueDeclaration.initializer : undefined;
+  const node = value && skipOuterExpressions(value);
+  return node && isFunctionLiteral(node) ? node : undefined;
+}
+
+/** The variable that starts with the function literal. */
+function variableOf(fn: ts.Node): ts.VariableDeclaration | undefined {
+  const holder = isFunctionLiteral(fn) ? outermostParenthesized(fn).parent : undefined;
+  return holder && ts.isVariableDeclaration(holder) ? holder : undefined;
+}
+
+/** TypeScript has a type for every parameter, JavaScript where JSDoc gives one to it or to the variable of the function. */
+function isWrittenParameter(declaration: ts.Declaration | undefined): boolean {
+  if (!declaration || !isInJavaScriptFile(declaration) || !isFunction(declaration.parent)) return true;
+  const variable = variableOf(declaration.parent);
+  return (ts.getJSDocType(declaration) ?? (variable && ts.getJSDocType(variable))) !== undefined;
+}
+
+/** A question that is answered once. */
+function once<T>(ask: () => T): () => T {
+  let answer: { readonly value: T } | undefined;
+  return () => (answer ??= { value: ask() }).value;
+}
 
 /** Whether the program throws an object or an array that it spells: only the bridge carries one to JavaScript. */
 const throwsLiteral = ({ flow }: KnownTypes): boolean =>
@@ -144,7 +193,6 @@ function functionOf(expression: ts.Expression, checker: ts.TypeChecker): ts.Node
 
 /** Whether the name of the function may hold another one later: `export let f = () => 1; f = () => "one";`. */
 function isReplaced(fn: FunctionNode, checker: ts.TypeChecker): boolean {
-  const holder = isFunctionLiteral(fn) ? outermostParenthesized(fn).parent : fn;
-  const name = ts.isVariableDeclaration(holder) || ts.isFunctionDeclaration(holder) ? holder.name : undefined;
+  const name = ts.isFunctionDeclaration(fn) ? fn.name : variableOf(fn)?.name;
   return name !== undefined && ts.isIdentifier(name) && preparedBindingRewritten(checker, name);
 }

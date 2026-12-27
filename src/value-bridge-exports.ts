@@ -36,7 +36,7 @@ export interface BridgedExport {
   readonly scalars?: { readonly params: readonly Scalar[]; readonly result: Scalar };
   /** The function, or its longest overload. */
   readonly declaration?: ts.SignatureDeclaration | ts.JSDocSignature;
-  /** The result may be of another type than `scalars` says, which the checker only infers (`ir-option/result-types.ts`). */
+  /** The result may be of another type than `scalars` says (`ir-option/export-types.ts`). */
   readonly mayAnswerOther?: boolean;
   /** (#9876) The number may be missing: `undefined`, as for an element past the end of an array. */
   readonly mayBeAbsent?: boolean;
@@ -101,12 +101,14 @@ export function scalarOf(type: ts.Type, optional = false): Scalar | undefined {
 
 /** What the functions a program exports take and return. */
 export interface ExportTypes {
+  readonly signaturesOf: (exported: ts.Symbol) => readonly ts.Signature[];
   readonly typeOf: (parameter: ts.Symbol) => ts.Type;
   readonly resultOf: (signature: ts.Signature) => ts.Type;
 }
 
 /** The checker's own answers, which it also infers. */
 export const checkedExportTypes = (checker: ts.TypeChecker, entry: ts.SourceFile): ExportTypes => ({
+  signaturesOf: (exported) => checker.getTypeOfSymbolAtLocation(exported, entry).getCallSignatures(),
   typeOf: (parameter) => checker.getTypeOfSymbolAtLocation(parameter, entry),
   resultOf: (signature) => signature.getReturnType(),
 });
@@ -207,7 +209,7 @@ export function callableExports(
 ): CallableExport[] {
   const module = checker.getSymbolAtLocation(entry);
   if (!module) return [];
-  const { typeOf, resultOf } = exportTypes;
+  const { signaturesOf, typeOf, resultOf } = exportTypes;
   const signatureTypes = (signature: ts.Signature): ts.Type[] => [
     resultOf(signature),
     ...signature.parameters.map(typeOf),
@@ -217,7 +219,7 @@ export function callableExports(
   const oracle = checkerOracleOf(checker);
   const exports: CallableExport[] = [];
   for (const exported of checker.getExportsOfModule(module)) {
-    const signatures = checker.getTypeOfSymbolAtLocation(exported, entry).getCallSignatures();
+    const signatures = signaturesOf(exported);
     // `export { f as "a name" }` has no wrapper: its name would have to be one.
     if (signatures.length === 0 || !/^[\p{ID_Continue}$]+$/u.test(exported.name)) continue;
     const types = signatures.flatMap(signatureTypes);
