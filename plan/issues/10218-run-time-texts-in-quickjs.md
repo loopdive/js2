@@ -45,7 +45,7 @@ needs a second way: WasmGC, linear memory, WASI and native programs take the sam
 
 1. The texts of `tests/issue-10218-run-time-texts.test.ts` answer as in Node, on WasmGC and on linear memory.
 2. A program whose texts are known has the same bytes as without the feature.
-3. Quality: no branch by target outside of `takeMemory`; the membrane exists once; no function over the size budget.
+3. Quality: the engine is joined in one way for all targets (`takeMemory` alone tells them apart); the membrane exists once; no function over the size budget.
 
 ## Decisions
 
@@ -55,7 +55,8 @@ needs a second way: WasmGC, linear memory, WASI and native programs take the sam
   program names stand for each other, and the generic methods of `Object`, `Array` and `Function` too.
 - **`with` for scopes**: a direct `eval` runs inside `with (scope)`, where `scope` reads and writes the function's variables.
 - `Function` as a member of a list or a record is taken for a type (`type: Function`) and brings no engine.
-- `isWholeProgram` of Binaryen is off for linear memory: it can split function types in a form that native programs refuse.
+- Binaryen gets a linear memory program with the engine as an open one: closed, it can split function types in a form that
+  native programs refuse.
 
 ## Result
 

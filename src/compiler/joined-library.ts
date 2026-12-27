@@ -49,7 +49,7 @@ export const valueType = (code: number): ValType => VALUE_TYPES[code]!;
 export const numberAt = (expression: Uint8Array): number => new ByteReader(expression, 1).i32();
 
 /** The body of a function that the program does without. */
-export const STOP = new Uint8Array([0, OP.unreachable, OP.end]);
+const STOP = new Uint8Array([0, OP.unreachable, OP.end]);
 
 /** The start of a function's code: its locals. */
 export function bodyWith({ locals }: Pick<CodeEntry, "locals">): WasmEncoder {

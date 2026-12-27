@@ -57,7 +57,6 @@ const REFUSED = {
 /** A value other than the default for every option that the table says has no effect. */
 const NO_EFFECT: CompileOptions = {
   strictNoHostImports: true,
-  runtimeEvalProvider: false,
   allowedGlobals: ["document"],
   allowedExternMembers: { Element: ["textContent"] },
   moduleName: "other.ts",

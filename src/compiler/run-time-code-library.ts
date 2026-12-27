@@ -1,16 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10218) The library that gives texts to QuickJS, and brings the engine into a program that has it. */
-import { holdsTextRunner } from "../ir/eval/run-time-text.js";
+import { globalNamesIn, holdsTextRunner, mayRunTexts } from "../ir/eval/run-time-text.js";
 import { RUN_IN_FUNCTION, RUN_TEXTS } from "../shared/contracts/engine-abi.js";
 import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
 import { GUEST, RUN_TIME_CODE, RUN_TIME_CODE_REFUSED } from "../stdlib/generated/run-time-code-library.js";
+import type { ts } from "../ts-api.js";
 import { librarySupply, type SourceSupply } from "./realm-library-supply.js";
 
 /** The engine calls it with what engine.c provides. */
 const guest = `(function (engine) { ${GUEST} return guest(engine); })`;
-
-/** Whether a program with this text could need it. */
-const MAY_RUN_TEXTS = /\beval\b|\bFunction\b|\bconstructor\b/;
 
 interface RunTimeCode {
   readonly library: SourceSupply;
@@ -18,11 +16,14 @@ interface RunTimeCode {
   readonly engine?: Uint8Array;
 }
 
-/** What the program of `texts` needs to run code that only run time knows, unless it certainly has none. */
-export async function runTimeCode(texts: readonly string[], isAllowed: boolean): Promise<RunTimeCode | undefined> {
-  if (!texts.some((text) => MAY_RUN_TEXTS.test(text))) return undefined;
+/** What the program of `sources` needs to run code that only run time knows, unless it certainly has none. */
+export async function runTimeCode(
+  sources: readonly ts.SourceFile[],
+  isAllowed: boolean,
+): Promise<RunTimeCode | undefined> {
+  if (!sources.some(mayRunTexts)) return undefined;
   if (!isAllowed) return { library: supplyOf(RUN_TIME_CODE_REFUSED) };
-  return { library: libraryFor(texts), engine: await loadEngine() };
+  return { library: libraryFor(sources), engine: await loadEngine() };
 }
 
 let engine: Uint8Array | undefined;
@@ -47,13 +48,10 @@ const CLASSES = `ArrayBuffer DataView Date Map Promise RegExp Set SharedArrayBuf
 /** Those whose values cross as they are. */
 const PRIMITIVES = "AggregateError BigInt Boolean Number String Symbol";
 
-/** The library for the program of `texts`: with the classes that those name and do not declare. */
-function libraryFor(texts: readonly string[]): SourceSupply {
-  const isShared = (name: string): boolean => {
-    const use = new RegExp(name === "RegExp" ? "\\bRegExp\\b|[=(,:[!&|?;{}]\\s*/[^/*]" : `\\b${name}\\b`);
-    const declaration = new RegExp(`\\b(?:class|function|var|let|const)\\s+${name}\\b`);
-    return texts.some((text) => use.test(text)) && !texts.some((text) => declaration.test(text));
-  };
+/** The library for the program of `sources`: with the classes that those name. */
+function libraryFor(sources: readonly ts.SourceFile[]): SourceSupply {
+  const named = sources.map(globalNamesIn);
+  const isShared = (name: string): boolean => named.some((names) => names.has(name));
   const classes = CLASSES.split(" ").filter(isShared);
   const shared = [...classes, ...PRIMITIVES.split(" ").filter(isShared)];
   const owners = ["%console%", ...classes.map((name) => `%${name}.prototype%`)];

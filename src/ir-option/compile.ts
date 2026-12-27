@@ -281,11 +281,14 @@ const mayRunLater = ({ sourceFiles }: MultiTypedAST): boolean =>
       !isDeclarationFile && (isNodeLibraryFile(fileName) ? NODE_RUNS_LATER : RUNS_LATER).test(text),
   );
 
-/** Joins the value bridge to the program and answers the new entry, which ends with `more`. */
+/**
+ * Joins the value bridge to the program and answers the new entry, which ends with `more`. `queues`: whether the program
+ * may queue jobs by such a word.
+ */
 function addBridge(
   program: JavaScriptProgram,
   targets: readonly BridgedExport[],
-  ast: MultiTypedAST,
+  queues: (word: RegExp) => boolean,
   { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
 ): string {
@@ -293,7 +296,7 @@ function addBridge(
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
-    (pattern) => names(ast, pattern),
+    queues,
     requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
     callsMain,
   );
@@ -402,7 +405,7 @@ const WHOLE_ANYWAY =
 
 /** (#10218) What makes the module larger than its source suggests. */
 const HAS_ENGINE =
-  "The module contains QuickJS (0.5 MB, and as much of js2's runtime): an eval or Function here gets a text that is known only at run time (docs/cli.md, --no-quickjs).";
+  "The module contains QuickJS (0.5 MB, and as much of js2's runtime): an eval or Function here may get a text that is known only at run time (docs/cli.md, --no-quickjs).";
 
 /** The library beside a program, optimized as the program is. */
 async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {
@@ -529,14 +532,18 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   // Behind a bridge the program is a module, so a Script keeps its goal only without one.
   const opened = openWholeFileFunction(javaScript.files[javaScript.entry]!, hasBridgeEntry);
   if (opened) javaScript.files[javaScript.entry] = opened.text;
-  const entry = hasBridgeEntry
-    ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
-    : javaScript.entry;
-  const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
   const evals = isPython
     ? undefined
-    : await runTimeCode(Object.values(javaScript.files), options.runtimeEvalProvider !== false);
+    : await runTimeCode(
+        ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile),
+        options.runtimeEvalProvider !== false,
+      );
   const engine = evals?.engine;
+  const queues = (word: RegExp): boolean => engine !== undefined || names(ast, word);
+  const entry = hasBridgeEntry
+    ? addBridge(javaScript, targets, queues, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
+    : javaScript.entry;
+  const exportsJobs = hasBridgeEntry ? runsLater || queues(QUEUES_JOBS) : runsLater && !isCommand;
   let hasEngine = false;
   const compileWith = async ({ files, waits, realmLibraries = [], ...onImage }: OnImage) =>
     compileMulti(
@@ -618,7 +625,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   });
-  const compiled = await withOptimizedLibrary(await applyOptimize(present(result), options, ast.entryFile), options);
+  // The optimizer may tell equal types of functions apart where it has the whole program. The engine's calls through its
+  // table make it do that, in a form that only engines with garbage collection read.
+  const optimized = (result: CompileResult, own: CompileOptions): Promise<CompileResult> =>
+    applyOptimize(present(result), own, ast.entryFile, !(hasEngine && own.target === "linear"));
+  const compiled = await withOptimizedLibrary(await optimized(result, options), options);
   if (!compiled.success) return compiled;
   let optimizedLinear: Promise<CompileResult> | undefined;
   const linearProgram = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
@@ -626,7 +637,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     const shared = linearResult(result, laneWidth);
     if (!shared) return compileOnIrPath(given, own);
     // Both programs start from this one module, and wide lanes are no matter of the optimizer.
-    return (optimizedLinear ??= applyOptimize(present(shared), own, ast.entryFile));
+    return (optimizedLinear ??= optimized(shared, own));
   };
   return {
     ...compiled,

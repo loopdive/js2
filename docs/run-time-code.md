@@ -25,16 +25,36 @@ export function calculate(formula, x) {
 
 ## Limits
 
-- A variable that a direct `eval` declares in a function with `var` is gone after the call. In JavaScript the function
-  could go on to use it. In strict code, so in every module, it is gone there too.
-- Of the globals that js2 adds to the language (`setTimeout`, `URL`, `TextDecoder` and the like) a text finds those that
-  the program itself names. `console` is always there, `Atomics` never.
+What a direct `eval` finds around it:
+
+- A variable or function that its text declares in a function is gone after the call. In JavaScript the function could go
+  on to use it. In strict code, so in every module, it is gone there too.
+- `super`, private names (`this.#name`) and `new.target` do not work in the text, and it does not see the object of a
+  `with` statement around the call.
+- In strict code a text gets a copy of `arguments`.
+
+Objects:
+
+- A constructor of a built-in class does not see the inside of an object from the other side. `new Date(date)` goes by the
+  date's text and loses the milliseconds, `new Uint8Array(buffer)` is empty and `new DataView(buffer)` throws. Their
+  methods work: write `new Date(date.getTime())`, or make the view on the side of the buffer.
+  `Object.prototype.toString.call(date)` answers `[object Object]`.
 - What a program changes in the built-ins (`Array.prototype.last = …`, `Date = FakeDate`) does not reach the arrays and
   dates that a text makes. `--freeze-built-ins` does not freeze those of QuickJS.
 - The program holds the objects that it got from a text until it ends. In the other direction they are freed.
+
+Everything else:
+
+- Of the globals that js2 adds to the language (`setTimeout`, `URL`, `TextDecoder` and the like) a text finds those that
+  the program itself names. `console` is always there, `Atomics` never.
+- `Function` brings QuickJS where the program calls it, extends it or stores it in a variable. As a member of a list or a
+  record (`{ type: Function }`), as an argument, and as the `constructor` of some function in a variable it does not: a
+  call of that with a text throws an error.
 - `import()` and `import` in a text do not work.
-- Code from a text is interpreted, about as fast as in QuickJS elsewhere, and each step from one side to the other takes
-  some microseconds. Do large loops on one side.
+- Calls that go back and forth between a function of the program and one of a text can nest some 50 times. Then they throw
+  a `RangeError`.
+- Code from a text is interpreted, and each step from one side to the other takes some microseconds. Do large loops on one
+  side.
 
 It is no sandbox: the code can do what the program can do.
 

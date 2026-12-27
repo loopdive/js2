@@ -21,6 +21,11 @@ const PROGRAM = `
   export function inFunction(text) {
     let local = 1; const constant = 2; const result = answer(() => eval(text)); return result + " " + local + " " + constant;
   }
+  export const receivers = (text) => answer(() => [function () { return eval(text); }, function () { return eval(text); }.bind(5)].map((run) => run()).join());
+  class Early extends Point { constructor(text) { const early = eval(text); super(early); } }
+  export const beforeSuper = (text) => answer(() => new Early(text).x);
+  export const later = () => String(globalThis.isLater);
+  export const revoked = (text) => answer(() => { const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); globalThis.revoked = proxy; return (0, eval)(text); });
   export function withArguments(text) { return String(eval(text)); }
   export const asValue = (text) => { const run = [eval, Function]; return run[0](text) + run[1]("return " + text)(); };
   export const constructs = (text) => answer(() => {
@@ -142,6 +147,8 @@ for (const [title, options] of Object.entries(TARGETS))
     it("sees the variables of the function around it", () => {
       for (const text of IN_FUNCTION)
         expect([text, compiled.inFunction!(text)]).toEqual([text, node.inFunction!(text)]);
+      agree("receivers", "typeof this");
+      agree("beforeSuper", "2 + 3");
       agree("withArguments", "arguments.length + arguments[0].length");
     });
     it("runs functions made of texts, and eval as a value", () => {
@@ -155,6 +162,19 @@ for (const [title, options] of Object.entries(TARGETS))
       agree("instance", "(class extends Point { double() { return super.double() + 1; } })");
       agree("callsBack", "(a, b) => b - a");
       agree("callsBack", "(a, b) => { throw new RangeError() }");
+      agree("revoked", "typeof revoked");
+    });
+    it("runs what a text leaves for later", async () => {
+      agree("globally", "Promise.resolve(1).then(() => { globalThis.isLater = true; }); 0");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      agree("later");
+    });
+    it("frees the program's objects that a text no longer uses", () => {
+      agree(
+        "globally",
+        "var refs = []; for (let i = 0; i < 3000; i++) refs.push(new WeakRef(new Point(i))); refs.length",
+      );
+      expect(Number(compiled.globally!("refs.filter((ref) => ref.deref()).length"))).toBeLessThan(10);
     });
   });
 
@@ -168,7 +188,7 @@ describe("#10218 scripts, and programs without QuickJS", () => {
   it("runs a sloppy text with the script's variables and leaves its own", async () => {
     const source = `${SHIFT}
       var shared = 1; let lexical = 2;
-      function sloppy(first) { eval(run(${shifted("first = 9")})); return first + arguments.length; }
+      function sloppy(first) { eval(run(${shifted("var first = 9; delete first")})); return first + arguments.length; }
       globalThis.report = [eval(run(${shifted("shared = 5; var fresh = lexical + 1; this === globalThis")})), shared, globalThis.fresh,
         sloppy(1), typeof eval(run(${shifted("(function () { return this })()")}))].join();
       if (report !== ${JSON.stringify("true,5,3,10,object")}) throw new Error(report);`;

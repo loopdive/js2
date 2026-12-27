@@ -561,6 +561,7 @@ export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
   anchor?: ts.SourceFile,
+  isWholeProgram = true,
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
@@ -588,13 +589,8 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
-    // (#10218) Linear memory has no objects with types, and there this could tell types of functions apart as only
-    // garbage collected ones are, which a native program refuses.
     isWholeProgram:
-      options.target !== "linear" &&
-      !result.regExpModule &&
-      !result.libraryModule &&
-      !result.runtimeRecGroupFingerprint,
+      isWholeProgram && !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {

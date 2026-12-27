@@ -48,9 +48,9 @@ export const PLAIN = 0;
 export const CALLABLE = 1;
 export const ARRAY = 2;
 
-/** The operations of both sides, those of an object first. */
-/** The engine's C code asks for this one, and gets the number alone. */
+/** The operations. The engine's C code asks for this one, and gets the number alone. */
 export const NOW = 0;
+/** Both sides ask these of an object: */
 export const GET = 1;
 export const SET = 2;
 export const HAS = 3;
@@ -66,10 +66,13 @@ export const CALL = 12;
 export const CONSTRUCT = 13;
 /** The other side has forgotten the object, which it got so many times. */
 export const RELEASE = 14;
-/** The program asks these: `(global object)`, `(kind, …texts)`, `(text, this, isStrict, get, set, …names)`, `()`. */
+/** The program asks these: `(global object, console, …names of the shared classes)`, */
 export const START = 15;
+/** `(kind, …texts)`, */
 export const RUN_TEXTS = 16;
+/** `(text, this, isInFunction, isStrict, writable, get, set, …names)`, */
 export const RUN_IN_FUNCTION = 17;
+/** `()`. */
 export const RUN_JOBS = 18;
 /** The engine asks this one. */
 export const RANDOM = 19;

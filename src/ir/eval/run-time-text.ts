@@ -13,6 +13,7 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { ownThisBinder } from "../../shared/body-references-own-this.js";
+import { classHeritage } from "../../shared/class-syntax.js";
 import { isModuleSourceFile, isStrictContext } from "../../shared/is-strict-function.js";
 import { constantStringValue, constantTexts } from "../../shared/literal-string-value.js";
 import type { TextEdit } from "../../shared/written-over-source.js";
@@ -43,7 +44,7 @@ function scopeOf(site: ts.CallExpression, checker: ts.TypeChecker): string {
     listed.map((name, place) => ` case ${place}: ${code(name)};`).join("");
   const isInFunction = ts.findAncestor(site, ts.isFunctionLike) !== undefined;
   return [
-    "this",
+    thisAt(site),
     String(isInFunction || isModuleSourceFile(site.getSourceFile())),
     String(isStrictContext(site)),
     JSON.stringify(names),
@@ -51,6 +52,13 @@ function scopeOf(site: ts.CallExpression, checker: ts.TypeChecker): string {
     `(place) => { switch (place) {${cases(names, (name) => `return ${name}`)} } }`,
     `(place, value) => { switch (place) {${cases(writable, (name) => `${name} = value; break`)} } }`,
   ].join(", ");
+}
+
+/** The constructor of a derived class has no `this` before its `super()`, and reading it throws. */
+function thisAt(site: ts.Node): string {
+  const binder = ownThisBinder(site);
+  const isDerived = binder && ts.isConstructorDeclaration(binder) && classHeritage(binder.parent);
+  return isDerived ? "(() => { try { return this; } catch {} })()" : "this";
 }
 
 /** The program's own variables that code at `site` reaches. Other globals the engine finds on the global object. */
@@ -89,8 +97,8 @@ function hasArguments(site: ts.Node): boolean {
 export function runTimeTextEdits(
   call: ts.CallExpression | ts.NewExpression,
   { isBuiltin, runTimeText }: InlineEvalFacts,
-): readonly TextEdit[] | undefined {
-  if (!runTimeText || !call.arguments?.length || constantTexts(call.arguments)) return undefined;
+): readonly TextEdit[] {
+  if (!runTimeText || !call.arguments?.length || constantTexts(call.arguments)) return [];
   const { pos } = call.arguments;
   const given = ([before, after]: readonly [string, string]): readonly TextEdit[] => [
     { pos: call.getStart(), end: pos, text: inPlaceOfName(call, before) },
@@ -98,8 +106,8 @@ export function runTimeTextEdits(
   ];
   if (isBuiltInFunction(call.expression, isBuiltin)) return given([`${RUN_TEXTS}("${FUNCTION_ID}", [`, "])"]);
   const callee = ts.isCallExpression(call) ? globalEvalCallee(call) : undefined;
-  if (!callee || !isBuiltin(callee.evalIdentifier)) return undefined;
-  if (!calleeIsUnshadowedGlobal(call, "eval", callee.evalIdentifier)) return undefined;
+  if (!callee || !isBuiltin(callee.evalIdentifier)) return [];
+  if (!calleeIsUnshadowedGlobal(call, "eval", callee.evalIdentifier)) return [];
   const [before, after] = runTimeText(call as ts.CallExpression, callee.direct);
   return given([`${before}[`, `][0]${after}`]);
 }
@@ -127,6 +135,19 @@ function accessedName(node: ts.Node): string | undefined {
   return ts.isElementAccessExpression(node) ? constantStringValue(node.argumentExpression) : undefined;
 }
 
+/** The names that `source` reads of the global object. */
+export function globalNamesIn(source: ts.SourceFile): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    const name = globalNameOf(node);
+    if (name !== undefined) names.add(name);
+    if (ts.isRegularExpressionLiteral(node)) names.add("RegExp");
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return names;
+}
+
 /** `(async () => {}).constructor`, `Object.getPrototypeOf(function* () {}).constructor`. */
 function isConstructorOfFunctions(node: ts.Node): boolean {
   if (accessedName(node) !== "constructor") return false;
@@ -142,6 +163,7 @@ function isTextRunner(node: ts.Node): boolean {
   if (name !== "eval" && name !== "Function" && !isConstructorOfFunctions(node)) return false;
   const value = outermostParenthesized(node as ts.Expression);
   const { parent } = value;
+  if (ts.isExpressionWithTypeArguments(parent)) return true;
   if (ts.isTypeOfExpression(parent) || (ts.isBinaryExpression(parent) && COMPARISONS.has(parent.operatorToken.kind)))
     return false;
   if (ts.isVariableDeclaration(parent)) return !(ts.isIdentifier(parent.name) && isPrivateName(parent.name.text));
@@ -151,14 +173,34 @@ function isTextRunner(node: ts.Node): boolean {
   if (name !== "Function") return true;
   // `Function` as a member of a list or a record, or as an argument, mostly names a type.
   const isStored = ts.isBinaryExpression(parent) || ts.isConditionalExpression(parent);
-  return isStored || (ts.isCallExpression(parent) && ts.isArrowFunction(skipOuterExpressions(parent.expression)));
+  return isStored || (ts.isCallExpression(parent) && callsArgument(parent));
 }
+
+/** Whether what `call` calls is known to call its argument: an arrow function of the rewrite, or a method of `Reflect`. */
+function callsArgument({ expression }: ts.CallExpression): boolean {
+  const callee = skipOuterExpressions(expression);
+  return (
+    ts.isArrowFunction(callee) ||
+    (ts.isPropertyAccessExpression(callee) && globalNameOf(callee.expression) === "Reflect")
+  );
+}
+
+const anyNode = (source: ts.SourceFile, is: (node: ts.Node) => boolean): boolean => {
+  const visit = (node: ts.Node): boolean => is(node) || ts.forEachChild(node, visit) === true;
+  return /eval|Function|constructor/.test(source.text) && visit(source);
+};
 
 /**
  * Whether `source` holds the realm's `eval` or `Function` as a value, so that a call of any value may be one of a text:
  * `const run = eval`, `globalThis.Function`, `(async () => {}).constructor`.
  */
-export function holdsTextRunner(source: ts.SourceFile): boolean {
-  const visit = (node: ts.Node): boolean => isTextRunner(node) || ts.forEachChild(node, visit) === true;
-  return /eval|Function|constructor/.test(source.text) && visit(source);
-}
+export const holdsTextRunner = (source: ts.SourceFile): boolean => anyNode(source, isTextRunner);
+
+/** Whether `source` may run a text that only run time knows. The rewrite still finds that it knows some of them. */
+export const mayRunTexts = (source: ts.SourceFile): boolean =>
+  anyNode(source, (node) => {
+    if (isTextRunner(node)) return true;
+    if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return false;
+    const name = globalNameOf(skipOuterExpressions(node.expression));
+    return (name === "eval" || name === "Function") && !!node.arguments?.length && !constantTexts(node.arguments);
+  });

@@ -50,7 +50,10 @@ const bind = Function.prototype.bind;
 const mapGet = Map.prototype.get;
 const mapSet = Map.prototype.set;
 const mapDelete = Map.prototype.delete;
+const mapForEach = Map.prototype.forEach;
 const MapClass = Map;
+const weakGet = WeakMap.prototype.get;
+const weakSet = WeakMap.prototype.set;
 
 const lookUp = <Value>(map: Map<unknown, Value>, key: unknown): Value | undefined => apply(mapGet, map, [key]);
 const store = (map: Map<unknown, unknown>, key: unknown, value: unknown): void => {
@@ -115,7 +118,7 @@ interface Sent {
   times: number;
 }
 
-/** The stand-in of an object of the other side. A side that finds out when nothing uses that any more keeps it weakly. */
+/** The stand-in of an object of the other side. A side may keep that weakly. */
 export interface Received {
   readonly id: number;
   times: number;
@@ -143,6 +146,16 @@ function descriptorOf(fields: readonly unknown[]): PropertyDescriptor {
   return descriptor;
 }
 
+function kindOf(value: object): number {
+  if (typeof value === "function") return CALLABLE;
+  try {
+    return isArray(value) ? ARRAY : PLAIN;
+  } catch {
+    // It is a revoked proxy.
+    return PLAIN;
+  }
+}
+
 /** A value that is sent as the list of its elements. */
 class Elements {
   readonly #list: readonly unknown[];
@@ -154,6 +167,9 @@ class Elements {
     return #list in value ? value.#list : undefined;
   }
 }
+
+/** So many stand-ins are not worth a search for unused ones. */
+const SWEEP_FROM = 1000;
 
 /** Where a request names no object. */
 export const NO_OBJECT = -1;
@@ -168,8 +184,9 @@ export class Membrane {
   readonly #received = new MapClass<number, Received>();
   /** The ids of own objects, and of what stands for one of the other side. */
   readonly #ids = new MapClass<unknown, number>();
-  readonly #otherIds = new MapClass<unknown, number>();
+  readonly #otherIds = new WeakMap<WeakKey, number>();
   #nextId = 0;
+  #sweepAt = SWEEP_FROM;
   #sharedId = NO_OBJECT;
 
   constructor(line: Line, keep: Keep, answer: (operation: number, values: readonly unknown[]) => unknown) {
@@ -185,19 +202,20 @@ export class Membrane {
     const id = --this.#sharedId;
     store(this.#sent, id, { value: own, times: Infinity });
     store(this.#received, id, { id, times: Infinity, standIn: () => own });
-    store(this.#otherIds, own, id);
+    apply(weakSet, this.#otherIds, [own, id]);
   }
 
   /** Lets what `make` gives stand for what `proxy` stands for. */
   replaceStandIn(proxy: object, make: (handler: StandIn) => object): object {
-    const id = lookUp(this.#otherIds, proxy)!;
+    const id = apply(weakGet, this.#otherIds, [proxy])!;
     const standIn = make(new StandIn(this, id));
     store(this.#received, id, { id, times: Infinity, standIn: () => standIn });
-    store(this.#otherIds, standIn, id);
+    apply(weakSet, this.#otherIds, [standIn, id]);
     return standIn;
   }
 
   request(operation: number, id: number, values: readonly unknown[]): unknown {
+    this.#sweep();
     const line = this.#line;
     line.begin();
     line.put(operation);
@@ -217,6 +235,7 @@ export class Membrane {
     const line = this.#line;
     const id = line.take();
     const values = this.#receive() as readonly unknown[];
+    this.#sweep();
     let isThrown = 0;
     let value: unknown;
     try {
@@ -335,7 +354,7 @@ export class Membrane {
 
   #sendReference(value: object | symbol): void {
     const line = this.#line;
-    const other = lookUp(this.#otherIds, value);
+    const other = apply(weakGet, this.#otherIds, [value]);
     if (other !== undefined) {
       line.put(YOURS);
       line.put(other);
@@ -356,7 +375,7 @@ export class Membrane {
     }
     line.put(MINE);
     line.put(id);
-    line.put(typeof value === "function" ? CALLABLE : isArray(value) ? ARRAY : PLAIN);
+    line.put(kindOf(value));
   }
 
   #receive(): unknown {
@@ -401,7 +420,7 @@ export class Membrane {
     if (known) return known.standIn() as unknown as symbol;
     const symbol = symbolOf(description);
     store(this.#received, id, { id, times: 1, standIn: () => symbol });
-    store(this.#otherIds, symbol, id);
+    apply(weakSet, this.#otherIds, [symbol, id]);
     return symbol;
   }
 
@@ -415,15 +434,27 @@ export class Membrane {
     // A bound function can be called and constructed, and it has no property that a proxy would have to keep.
     const shadow = kind === CALLABLE ? apply(bind, shadowed, [undefined]) : kind === ARRAY ? [] : {};
     const proxy = new ProxyClass(shadow, new StandIn(this, id));
-    store(this.#received, id, this.#keep(id, proxy));
-    store(this.#otherIds, proxy, id);
+    const received = this.#keep(id, proxy);
+    // The other side also counts how often it sent the object while there was another stand-in.
+    if (known) received.times += known.times;
+    store(this.#received, id, received);
+    apply(weakSet, this.#otherIds, [proxy, id]);
     return proxy;
   }
 
-  /** Forgets a stand-in that nothing uses. The object may have got another one since then. */
-  forget(entry: Received): void {
-    if (lookUp(this.#received, entry.id) === entry) apply(mapDelete, this.#received, [entry.id]);
-    this.request(RELEASE, entry.id, [entry.times]);
+  /** Forgets the stand-ins that nothing uses, once there are twice as many as the last time left. */
+  #sweep(): void {
+    const received = this.#received;
+    if (received.size < this.#sweepAt) return;
+    this.#sweepAt = Infinity;
+    apply(mapForEach, received, [
+      ({ id, times, standIn }: Received) => {
+        if (standIn()) return;
+        apply(mapDelete, received, [id]);
+        this.request(RELEASE, id, [times]);
+      },
+    ]);
+    this.#sweepAt = 2 * received.size + SWEEP_FROM;
   }
 }
 

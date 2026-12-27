@@ -2,7 +2,7 @@
 //
 // (#10218) The side of QuickJS: runs the texts of the program. Its global object has the built-ins only, all other globals
 // are the program's (quickjs.patch).
-import { type Keep, Membrane, NO_OBJECT, type Received } from "./membrane.js";
+import { type Keep, Membrane, NO_OBJECT } from "./membrane.js";
 import { type Line, RANDOM, RUN_IN_FUNCTION, RUN_JOBS, RUN_TEXTS, START } from "./wire.js";
 
 /** What engine.c provides. */
@@ -26,16 +26,16 @@ const own = {
 };
 
 /**
- * Of code with the `with` statement, which no module may have. The names are in the way of no program. A strict function
- * gets a copy of the arguments, a sloppy one's text finds the very object in the scope.
+ * Of code with the `with` statement, which no module may have. A text could see the names, so they are none that a program
+ * would use. A sloppy text stores into the variables of the scope that it declares again, and finds the very object
+ * `arguments` there. A strict one gets a copy of that.
  */
 const [inSloppyFunction, inStrictFunction] = [
-  "(() => eval(__js2_text))()",
-  '(function () { "use strict"; return eval(__js2_text); }).apply(this, __js2_arguments)',
-].map((run) => Function("__js2_scope", "__js2_text", "__js2_arguments", `with (__js2_scope) return ${run};`)) as [
-  Function,
-  Function,
-];
+  "eval(__js2_text)",
+  '(function () { "use strict"; return eval(__js2_text); }).apply(__js2_this, __js2_arguments)',
+].map((run) =>
+  Function("__js2_scope", "__js2_text", "__js2_this", "__js2_arguments", `with (__js2_scope) return ${run};`),
+) as [Function, Function];
 
 /** The variables that `text` declares there are the global object's. */
 function atTopLevel(scope: object, text: string): unknown {
@@ -44,12 +44,9 @@ function atTopLevel(scope: object, text: string): unknown {
 }
 
 export function guest(engine: Engine): () => void {
-  const unused = new FinalizationRegistry<Received>((entry) => membrane.forget(entry));
   const keep: Keep = (id, standIn) => {
     const weak = new WeakRef(standIn);
-    const entry = { id, times: 1, standIn: () => weak.deref() };
-    unused.register(standIn, entry);
-    return entry;
+    return { id, times: 1, standIn: () => weak.deref() };
   };
   const line = Object.assign(engine, { hasJobs: () => engine.jobs(false), noteJobs() {} });
 
@@ -86,6 +83,7 @@ export function guest(engine: Engine): () => void {
       {},
       {
         has: (_, name) => places.has(name),
+        deleteProperty: () => false,
         get: (_, name) => (places.has(name) ? get(places.get(name)) : undefined),
         set: (_, name, value) => {
           const place = places.get(name)!;
@@ -105,7 +103,7 @@ export function guest(engine: Engine): () => void {
       kind === "%eval%" ? evaluate(texts[0]!) : own[kind](...texts),
     [RUN_IN_FUNCTION]: (text, self, isInFunction, isStrict, writable, get, set, ...names) => {
       const scope = scopeOf(names, writable, get, set);
-      if (isStrict) return inStrictFunction.call(self, scope, text, names.includes("arguments") ? scope.arguments : []);
+      if (isStrict) return inStrictFunction(scope, text, self, names.includes("arguments") ? scope.arguments : []);
       return isInFunction ? inSloppyFunction.call(self, scope, text) : atTopLevel(scope, text);
     },
     [RUN_JOBS]: () => void engine.jobs(true),

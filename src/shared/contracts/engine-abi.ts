@@ -23,5 +23,5 @@ export const ENGINE_FILE = { export: "js2_engine", import: { module: "js2", name
  * stored into.
  */
 export const RUN_IN_FUNCTION = "__js2wasm_run_in_function";
-/** Its global that answers for the realm's `eval` and constructors of functions, with the parameters of `REALM_CODE`. */
+/** Its global that answers for the realm's `eval` and constructors of functions, `(kind, texts)`. */
 export const RUN_TEXTS = "__js2wasm_run_texts";

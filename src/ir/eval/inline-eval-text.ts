@@ -96,7 +96,7 @@ function editsWith(
     if (ts.isCallExpression(node) && callsOwnEval(node, facts)) {
       written.evals.add(node);
       edits.push(...abortsAtBuiltIn(node));
-    } else if (site) edits.push(...(runTimeTextEdits(site, facts) ?? []));
+    } else if (site) edits.push(...runTimeTextEdits(site, facts));
     ts.forEachChild(node, visit);
   };
   const madeByConstructor = (call: ts.CallExpression | ts.NewExpression): string | undefined =>
