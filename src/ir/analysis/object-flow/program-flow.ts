@@ -4,6 +4,7 @@
 // `evaluation.ts` walks the code and reports each value here.
 import type ts from "typescript";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
+import type { AnalysisWork } from "./analysis-work.js";
 import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
 import type { Machine } from "./machine.js";
@@ -100,6 +101,8 @@ export class ProgramFlow implements Machine {
   readonly takenApart = new Cell(this.growth);
   /** How many calls it still follows; at none it gives up, and what it knows is not all there is. */
   callsLeft = Number.POSITIVE_INFINITY;
+  /** (#9974) Counts for a report. */
+  work?: AnalysisWork;
   readonly conversions = new Conversions(this);
   /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
   readonly iterators = new Cell(this.growth);
@@ -117,12 +120,13 @@ export class ProgramFlow implements Machine {
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
+    refine: (node: ts.Node, value: Known) => Known,
     private readonly isScript: boolean,
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
     this.at = source;
-    this.outside = new Outside(this, source);
+    this.outside = new Outside(this, source, refine);
     this.builtIns = new BuiltIns(this, source, keysAt);
   }
 
@@ -235,7 +239,7 @@ export class ProgramFlow implements Machine {
     const runOn =
       (receiver: Known): Run =>
       (getter) =>
-        this.call(getter, self ?? receiver, { listed: [] }, at);
+        this.#runAccessor(getter, self ?? receiver, { listed: [] }, at);
     if (!isPrivate(key)) {
       found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
       if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
@@ -295,7 +299,12 @@ export class ProgramFlow implements Machine {
   }
 
   store(into: Known, key: Key, value: Known): void {
-    this.#put(into, key, value, (self) => (setter) => this.call(setter, self, { listed: [value] }, this.source));
+    this.#put(
+      into,
+      key,
+      value,
+      (self) => (setter) => this.#runAccessor(setter, self, { listed: [value] }, this.source),
+    );
   }
 
   /** The same for a property that code or the language creates, which runs no setter. */
@@ -325,10 +334,10 @@ export class ProgramFlow implements Machine {
   }
 
   /** The objects get an accessor. */
-  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known): void {
+  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void {
     const places = this.outside.changed(into, key);
     if (isPrivate(key)) places.push(this.outside.privateNames);
-    for (const object of places) object.define(accessor, key, fn);
+    for (const object of places) object.define(accessor, key, fn, at);
     // The language itself reads the properties of its own objects.
     if (into.open || objectsOf(into).some(({ isBuiltIn }) => isBuiltIn)) this.outside.handOutLoose(fn);
   }
@@ -406,6 +415,7 @@ export class ProgramFlow implements Machine {
   call(callee: Known, self: Known, args: Arguments, at: ts.Node, selfOutside = self): Known {
     if (this.callsLeft <= 0) return NONE;
     this.callsLeft -= callee.types.size;
+    this.work?.callsFrom(at, callee);
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open(Reason.answer, at);
@@ -414,6 +424,11 @@ export class ProgramFlow implements Machine {
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, selfOutside, args, at) : unknown));
     }
     return join(...results);
+  }
+
+  #runAccessor(accessor: Known, self: Known, args: Arguments, at: ts.Node): Known {
+    if (this.callsLeft > 0) this.work?.runs(accessor, at);
+    return this.call(accessor, self, args, at);
   }
 
   /** Each object that `of` can be runs the method it has itself. */
