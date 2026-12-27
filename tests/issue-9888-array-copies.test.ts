@@ -11,6 +11,21 @@ function thrown(f) { try { return f(); } catch (e) { return e instanceof TypeErr
 var p = new P(1, 2);
 `;
 
+/** One class for each call of `make`, so that the method has a copy for each. */
+const CLASSES = `${SHOW}
+function make() {
+  function Q(a) { this.a = a; }
+  Q.prototype.copy = function () { var a = this.a; if (a) { var c = [...a]; return all(c); } return "none"; };
+  Q.prototype.twice = function () { return [...this.a, ...this.a].length; };
+  Q.prototype.part = function () { return this.a.slice(1).length; };
+  return Q;
+}
+var A = make(), B = make();
+function test() {
+  var a = new A([1, 2]), b = new B(null);
+  return a.copy() + b.copy() + a.twice() + thrown(function () { return b.twice(); }) + a.part() + thrown(function () { return b.part(); });
+}`;
+
 /** The body of `result`, and the texts of exactly the arrays in it that are proven ones. */
 type Program = readonly [name: string, body: string, proven: readonly string[]];
 
@@ -78,6 +93,11 @@ const SLICED: readonly Program[] = [
     ["[3, 1]"],
   ],
   ["nothing", "const a = p.x > 5 ? [1] : null; return thrown(() => a.slice().length);", ["[1]", "a.slice()"]],
+  [
+    "one longer than the vector gets",
+    "const a = [1, 2]; a[9000000] = 3; const b = a.slice(0, 2); b.push(4); return all(b);",
+    ["[1, 2]", "a.slice(0, 2)"],
+  ],
   ["an undefined end", "const a = [1, 2]; return all(a.slice(0, undefined));", []],
   [
     "a species",
@@ -140,4 +160,8 @@ describe.each([
     for (const target of ["standalone", "linear"])
       expect((await run(source, "real", { target })).answer).toBe(engineAnswerOf(source));
   });
+});
+
+it.each(["standalone", "linear"])("#9888 lists that are only null in one copy of the code, on %s", async (target) => {
+  expect((await run(CLASSES, "real", { target })).answer).toBe(engineAnswerOf(CLASSES));
 });

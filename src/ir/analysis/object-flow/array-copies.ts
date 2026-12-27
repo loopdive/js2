@@ -36,3 +36,10 @@ export function withHoles(
   }
   return found;
 }
+
+/**
+ * Whether a proven array can only give its elements to another one at `node`: an ordinary literal cannot take them, and an
+ * ordinary array would have undefined where the array `mayLack` one.
+ */
+export const needsProvenCopy = (node: ArrayCopy["node"], mayLack: boolean): boolean =>
+  mayLack || api.isArrayLiteralExpression(node);

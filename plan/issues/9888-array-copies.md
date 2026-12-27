@@ -63,3 +63,16 @@ five times as fast; one list of what copies.
 
 The programs of `issue-9888-array-copies.test.ts` and random programs (`random-array-program.ts`, which now copies too) answer
 as Node does on both backends.
+
+## Review
+
+A review with fresh context compared about 1,000 random programs, 420 with several copies of one function, 45 kinds of
+holes in 14 uses, and 200 bounds of `slice` with Node, on both backends. It found one fault: `[...a]` alone, in a copy of a
+function where the list is only ever null, compiled to a trap for all copies. Repaired, with a test. Also worked in:
+
+- The proof visits refused copies from the last to the first. A chain of 2,000 copies takes 0.8 s instead of 2.6 s.
+- A part of an array that lies in the vector is copied as a block also where the array has elements outside of it.
+- `iteratedArray` has one contract, only the growing form can give a block, and names and comments say `slice` too.
+
+Not repaired: a whole copy of an array with an element behind index 2^23 goes one by one, and takes 20 s for 20 million
+places where a hash table takes 2 s.

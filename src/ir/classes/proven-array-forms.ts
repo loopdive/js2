@@ -87,15 +87,10 @@ export class ProvenArray {
   length(): IrValueId {
     return this.builder.emitVecLen(this.vector);
   }
-
-  /** (#9888) What `made` gives for a new vector of the elements in a range, or else `other`, for one after the other. */
-  part(_range: ElementRange, _made: (vector: IrValueId) => IrValueId, other: () => IrValueId): IrValueId {
-    return other();
-  }
 }
 
 /** The vector, and the second array or null: every index that the vector could hold is only there. */
-class GrowingArray extends ProvenArray {
+export class GrowingArray extends ProvenArray {
   constructor(
     builder: IrFunctionBuilder,
     private readonly array: IrValueId,
@@ -104,17 +99,15 @@ class GrowingArray extends ProvenArray {
     super(builder, builder.emitClassGet(array, ELEMENTS_SLOT, irVec(elements.type)), elements);
   }
 
-  override part(
-    { start, end }: ElementRange,
-    made: (vector: IrValueId) => IrValueId,
-    other: () => IrValueId,
-  ): IrValueId {
-    const { builder } = this;
+  /** (#9888) What `made` gives for a new vector of the elements in the range, or `other` where they are not all in this. */
+  part({ start, end }: ElementRange, made: (vector: IrValueId) => IrValueId, other: () => IrValueId): IrValueId {
+    const { builder, vector } = this;
     const { type } = this.elements;
-    const word = (place: IrValueId) => builder.emitUnary("i32.trunc_sat_f64_s", place, I32);
+    const place = (index: IrValueId) => builder.emitUnary("i32.trunc_sat_f64_s", index, I32);
     const slice = irIntrinsicFuncRef(irVecOperationSymbol("slice", type));
-    const own = () => made(builder.emitCall(slice, [this.vector, word(start), word(end)], irVec(type))!);
-    return builder.emitIfElseValue(this.#hasOthers(), other, own, irDynamic(), "then");
+    const own = () => made(builder.emitCall(slice, [vector, place(start), place(end)], irVec(type))!);
+    const isLonger = builder.emitBinary("f64.gt", end, builder.emitVecLen(vector), I32);
+    return builder.emitIfElseValue(isLonger, other, own, irDynamic(), "then");
   }
 
   #hasOthers(): IrValueId {

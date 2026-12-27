@@ -1,14 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9115) Which arrays are only used as such: made by the code of `array-makers.ts` or by `map` or `slice` on another, read and written under a number, asked
-// for or given their `length`, changed by the methods below, and otherwise handed from one place of the file to another.
-// Nothing can tell such an array from its elements and its length. It may have holes: a read then finds undefined,
-// because no index is found on its prototypes. (#9151) The elements are numbers, or any values whose types are known.
+// (#9115) Which arrays are only used as such: made by the code of `array-makers.ts` or by `map` or `slice` on
+// another, read and written under a number, asked for or given their `length`, changed by the methods below, and
+// otherwise handed from one place of the file to another. Nothing can tell such an array from its elements and its
+// length. It may have holes: a read then finds undefined, because no index is found on its prototypes. (#9151) The
+// elements are numbers, or any values whose types are known.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { isArrayMaker } from "./array-makers.js";
-import { inheritsIndexes, iteratesByIndex, mapsToArrays } from "./array-prototypes.js";
-import { isCopying, withHoles } from "./array-copies.js";
+import { inheritsIndexes, iteratesByIndex, copiesToArrays } from "./array-prototypes.js";
+import { isCopying, needsProvenCopy, withHoles } from "./array-copies.js";
 import { type ArrayMethod, ArrayUses, isNumberOrHole, methodOf } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, join, type Known, objectsOf, UNDEFINED } from "./known.js";
@@ -40,7 +41,7 @@ export interface ProvenArrays {
 export function provenArrays(known: KnownTypes): ProvenArrays {
   const { flow } = known;
   const isOrdinary = iteratesByIndex(flow);
-  const makesArrays = mapsToArrays(flow);
+  const makesArrays = copiesToArrays(flow);
   const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => {
     const method = methodOf(call, known);
     return isCopying(method) && !makesArrays ? undefined : method;
@@ -105,13 +106,10 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
     uses.receivers.forEach(agree);
     if (!isSettled) continue;
     const { size } = accepted;
-    for (const { node, taken } of uses.copies) {
-      // What takes the elements of another array makes another one.
-      if (!kindOf(taken)) madeAt.get(node)?.forEach(refuse);
-      // An ordinary literal cannot take those of a proven one, and an ordinary array would have undefined for a hole.
-      const isOrdinaryCopy = !kindOf(known.expression(node));
-      if (isOrdinaryCopy && (api.isArrayLiteralExpression(node) || isLacking(taken))) objectsOf(taken).forEach(refuse);
-    }
+    for (const { node, taken } of uses.copies) if (!kindOf(taken)) madeAt.get(node)?.forEach(refuse);
+    // The other way round, because one refused copy refuses those before it.
+    for (const { node, taken } of [...uses.copies].reverse())
+      if (!kindOf(known.expression(node)) && needsProvenCopy(node, isLacking(taken))) objectsOf(taken).forEach(refuse);
     isSettled = accepted.size === size;
   }
   const leastLengthOf = (array: AbstractObject): number => {

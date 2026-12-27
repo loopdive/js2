@@ -141,9 +141,9 @@ function explicit(functions: readonly IrFunction[], policy = POLICY) {
 }
 
 describe("complete canonical vector identity relocation", () => {
-  it("forwards the ten runtime objects of the canonical module through the compatibility facade", () => {
+  it("forwards the eleven runtime objects of the canonical module through the compatibility facade", () => {
     expect(Object.keys(compatibility).sort()).toEqual(Object.keys(canonical).sort());
-    expect(Object.keys(canonical)).toHaveLength(10);
+    expect(Object.keys(canonical)).toHaveLength(11);
     for (const key of Object.keys(canonical) as (keyof typeof canonical)[])
       expect(compatibility[key]).toBe(canonical[key]);
   });

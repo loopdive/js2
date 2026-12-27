@@ -6,8 +6,8 @@ import { indexLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { arrayElements } from "./proven-array-elements.js";
-import { iteratedArray, provenElements } from "./proven-array-iteration.js";
-import { type ElementRange, growingArray, type ProvenArray, provenArray } from "./proven-array-forms.js";
+import { iteratedArray, provenElements, throwsForNullish } from "./proven-array-iteration.js";
+import { type ElementRange, GrowingArray, growingArray, type ProvenArray, provenArray } from "./proven-array-forms.js";
 import { number } from "./proven-array-keys.js";
 import { type ArraySource, arrayToFill, growingStruct, growingVector } from "./proven-array-making.js";
 import type { SealedArray, SealedArrayCall, SealedArrays } from "./sealed-facts.js";
@@ -52,20 +52,22 @@ function partOf(
     indexLoop(builder, count, (index) => filled.store(index, at(builder.emitBinary("f64.add", start, index, F64))));
     return filled.value;
   };
-  if (made?.elements !== known.elements) return oneByOne();
+  if (made?.elements !== known.elements || !(array instanceof GrowingArray)) return oneByOne();
   return array.part(range, (vector) => growingStruct(builder, made, shapes, vector), oneByOne);
 }
 
-/** A literal with `...`, or undefined for any other. */
+export const joinsLists = (node: ts.Expression): node is ts.ArrayLiteralExpression =>
+  ts.isArrayLiteralExpression(node) && node.elements.some(ts.isSpreadElement);
+
+/** A literal with `...`. */
 export function joinArrays(
   builder: IrFunctionBuilder,
-  literal: ts.Expression,
+  literal: ts.ArrayLiteralExpression,
   made: SealedArray,
   { iterated }: SealedArrays,
   shapes: SealedShapes,
   source: ArraySource,
-): IrValueId | undefined {
-  if (!ts.isArrayLiteralExpression(literal) || !literal.elements.some(ts.isSpreadElement)) return undefined;
+): IrValueId {
   const elements = arrayElements(builder, made, shapes);
   /** The first list is copied as a whole. What follows it can already change that list. */
   let joined: IrValueId | undefined;
@@ -78,13 +80,18 @@ export function joinArrays(
     else if (!ts.isSpreadElement(element)) push(() => elements.into(source.lower(element)));
     else {
       const known = iterated(element.expression);
-      const array = iteratedArray(builder, source.value(element.expression), known, shapes);
-      if (!known || !array) continue;
+      const list = source.value(element.expression);
+      if (!known) {
+        // Only null or undefined gets here in this copy of the code.
+        throwsForNullish(builder, list);
+        continue;
+      }
+      const array = iteratedArray(builder, list, known, shapes);
       const { length, at } = provenElements(builder, array);
       const count = length();
       if (joined) indexLoop(builder, count, (index) => push(() => elements.into(at(index))));
       else joined = partOf(builder, array, known, { start: number(builder, 0), end: count }, made, shapes);
     }
   }
-  return joined;
+  return joined ?? growingStruct(builder, made, shapes, growingVector(builder, elements, []));
 }

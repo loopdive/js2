@@ -12,19 +12,20 @@ import { numberKey } from "./proven-array-keys.js";
 import type { SealedArray } from "./sealed-facts.js";
 import type { SealedShapes } from "./sealed-shapes.js";
 
-/** The array, or the exception for null and undefined, which have no iterator. Where it is no array, it is only those. */
+/** Throws for null and undefined, which have no iterator. */
+export const throwsForNullish = (builder: IrFunctionBuilder, iterated: IrValueId): void =>
+  void builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [iterated], irDynamic());
+
+/** The array, once null and undefined have thrown. */
 export function iteratedArray(
   builder: IrFunctionBuilder,
   iterated: IrValueId,
-  known: SealedArray | undefined,
+  known: SealedArray,
   shapes: SealedShapes,
-): ProvenArray | undefined {
-  const iterate = () => void builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [iterated], irDynamic());
-  if (!known) {
-    iterate();
-    return undefined;
-  }
-  const present = known.mayBeNullish ? throwIfNullish(builder, iterated, iterate) : iterated;
+): ProvenArray {
+  const present = known.mayBeNullish
+    ? throwIfNullish(builder, iterated, () => throwsForNullish(builder, iterated))
+    : iterated;
   return provenArray(builder, present, known, shapes);
 }
 
