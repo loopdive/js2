@@ -33,16 +33,16 @@ import {
   recordGet,
   recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { projectionRewriter } from "./closed-projection.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { sharedFunctionMetadata } from "./function-metadata.js";
 import { freeName } from "./function-names.js";
-import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+import { opNumber } from "../../../wasm/physical/operation-numbers.js";
+import { type Packed, type PackedFunction, packFunction, unpackFunction } from "../../../wasm/physical/packed-code.js";
 
-/** Where a function reads the bag of its closure, and where it initializes one. */
-const SITES = seek(["record.get", "call"]);
+const RECORD_GET = opNumber("record.get");
 
+type Code = readonly NeutralInstr[];
 type FunctionCode = Pick<WasmFunction<NeutralInstr>, "locals" | "body">;
 
 /** The closure root, and the initializers of a source function object: `(closure, ...what the object holds)`. */
@@ -61,26 +61,29 @@ interface Pending {
 }
 
 export function postponeFunctionObjects<
-  M extends PhysicalModuleStorage<NeutralInstr> & { readonly programTexts?: ProgramTextSlots },
+  M extends Packed<PhysicalModuleStorage<NeutralInstr>> & { readonly programTexts?: ProgramTextSlots },
 >(mod: M, { closureRoot, initializers, builtinTypes }: FunctionObjectSlots): M {
+  const { code } = mod;
   const table = indexPhysicalTypes(mod.types).entries;
   const bag = (table[closureRoot]!.definition as StructTypeDef).fields[CLOSURE_BAG_FIELD_IDX]!.type;
   const types: TypeDef[] = [...mod.types];
   const addType = (type: TypeDef): number => table.length - mod.types.length + types.push(type) - 1;
   const names = new Set(mod.functions.map(({ name }) => name));
-  const functions: WasmFunction<NeutralInstr>[] = [...mod.functions];
-  const addFunction = (name: string, params: ValType[], results: ValType[], code: FunctionCode): number =>
-    functions.push({
-      ...code,
-      name: freeName(names, name),
-      typeIdx: addType({ kind: "func", name: "", params, results }),
-      exported: false,
-    }) - 1;
+  const functions: PackedFunction[] = [...mod.functions];
+  const addFunction = (name: string, params: ValType[], results: ValType[], content: FunctionCode): number =>
+    functions.push(
+      packFunction(code, {
+        ...content,
+        name: freeName(names, name),
+        typeIdx: addType({ kind: "func", name: "", params, results }),
+        exported: false,
+      }),
+    ) - 1;
 
   const keeper = mod.programTexts?.keepSourceText;
   const sourceInitializer = keeper === undefined ? undefined : physicalFunctionIndex(mod, keeper);
   const pending = initializers.map((index): Pending => {
-    const fn = mod.functions[index]!;
+    const fn = unpackFunction(code, mod.functions[index]!);
     const [closure, ...held] = (table[fn.typeIdx]!.definition as FuncTypeDef).params;
     const type = addType({
       kind: "struct",
@@ -92,7 +95,7 @@ export function postponeFunctionObjects<
         ...(index === sourceInitializer && i === held.length - 1 && { keepsSourceText: true as const }),
       })),
     });
-    functions[index] = {
+    functions[index] = packFunction(code, {
       ...fn,
       locals: [],
       body: [
@@ -102,15 +105,15 @@ export function postponeFunctionObjects<
         { op: "record.new", type },
         recordSet(closureRoot, CLOSURE_BAG_FIELD_IDX),
       ],
-    };
-    const code = {
+    });
+    const makes = {
       locals: [...held.map((value, i) => ({ name: `held${i}`, type: value })), ...fn.locals],
       body: [
         ...held.flatMap((_, i) => [localGet(1), objectAs(type), recordGet(type, i), localSet(i + 2)]),
         ...publishedLast(fn, closureRoot).map(behindArguments),
       ],
     };
-    return { type, width: held.length, make: addFunction(`${fn.name}:make`, [closure!, bag], [], code) };
+    return { type, width: held.length, make: addFunction(`${fn.name}:make`, [closure!, bag], [], makes) };
   });
 
   const read = addFunction("__function_object", [nullableRef(closureRoot), bag], [bag], {
@@ -119,31 +122,51 @@ export function postponeFunctionObjects<
   });
   // Not only the root's reads: `record-construction.ts` reads a constructor's bag through the type of its captures.
   const closures = subtypesOf(table, canonicalTypes(mod.types, new Map(), { id: 0 }), closureRoot);
-  const isBagRead = (op: NeutralInstr) =>
-    op.op === "record.get" && op.field === CLOSURE_BAG_FIELD_IDX && closures.has(op.type) && !builtinTypes.has(op.type);
+  const isBagRead = (row: number): boolean =>
+    code.op[row] === RECORD_GET &&
+    code.second[row] === CLOSURE_BAG_FIELD_IDX &&
+    closures.has(code.first[row]!) &&
+    !builtinTypes.has(code.first[row]!);
   const sites = new Map(initializers.map((index, i) => [index, pending[i]!]));
   const metadata = sharedFunctionMetadata(mod.globals, closureRoot);
-  const initializer = (op: NeutralInstr) =>
-    op.op === "call" ? sites.get(physicalFunctionIndex(mod, op.funcIdx)) : undefined;
-  for (const [index, fn] of mod.functions.entries()) {
+  /** Replaces the call in `call` and the arguments in front of it, unless they are not all in its list, from `first`. */
+  const storeMetadata = (call: number, first: number, { type, width }: Pending, replaced: Map<number, Code>) => {
+    if (call - width < first) return;
+    const rows = Array.from({ length: width }, (_, at) => call - width + at);
+    const stored = metadata.share(
+      rows.map((row) => code.instruction(row) as NeutralInstr),
+      type,
+    );
+    if (!stored) return;
+    for (const row of rows) replaced.set(row, []);
+    replaced.set(call, stored);
+  };
+  const initializer = (callee: number) => sites.get(physicalFunctionIndex(mod, callee));
+  for (const [index, packed] of mod.functions.entries()) {
     if (sites.has(index)) continue;
-    const rows = rowsOf(fn.body, SITES);
-    const reads = rows.some((row) => isBagRead(siteAt(row).op));
-    if (!reads && !rows.some((row) => initializer(siteAt(row).op))) continue;
-    const { params } = table[fn.typeIdx]!.definition as FuncTypeDef;
-    const load = reads ? bagReader(closureRoot, bag, pending, read, params.length + fn.locals.length) : undefined;
-    const rewrite = projectionRewriter(SITES, (ops, child) => {
-      const out: NeutralInstr[] = [];
-      for (const op of ops) {
-        const site = initializer(op);
-        if (site && metadata.store(out, site)) continue;
-        if (load && isBagRead(op)) out.push(...load.body);
-        else out.push(rewriteChildren(op, child));
-      }
-      return out;
+    let reads = false;
+    let calls = false;
+    code.walk(packed.list, (row) => {
+      reads ||= isBagRead(row);
+      const callee = calls ? undefined : code.callee(row);
+      calls ||= callee !== undefined && initializer(callee) !== undefined;
     });
-    const body = rewrite(fn.body);
-    if (body !== fn.body) functions[index] = { ...fn, locals: load ? [...fn.locals, ...load.locals] : fn.locals, body };
+    if (!reads && !calls) continue;
+    const { params } = table[packed.typeIdx]!.definition as FuncTypeDef;
+    const load = reads ? bagReader(closureRoot, bag, pending, read, params.length + packed.locals.length) : undefined;
+    const list = code.copyOf(packed.list);
+    // The metadata is numbered in this order.
+    for (const inner of code.innerFirst(list)) {
+      const replaced = new Map<number, Code>();
+      for (let row = code.start(inner); row < code.end(inner); row++) {
+        const callee = code.callee(row);
+        const site = callee === undefined ? undefined : initializer(callee);
+        if (load && isBagRead(row)) replaced.set(row, load.body);
+        else if (site) storeMetadata(row, code.start(inner), site, replaced);
+      }
+      code.replaceRows(inner, (row) => replaced.get(row));
+    }
+    functions[index] = { ...packed, locals: load ? [...packed.locals, ...load.locals] : packed.locals, list };
   }
   return { ...mod, types, functions, globals: metadata.globals };
 }

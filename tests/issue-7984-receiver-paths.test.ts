@@ -12,6 +12,7 @@ import {
 } from "../src/backend/wasmgc/program/property-read-profile.js";
 import * as emitter from "../src/emit/binary.js";
 import type { WasmModule } from "../src/ir/types.js";
+import { unpackModule } from "../src/wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import {
   compile,
@@ -168,7 +169,7 @@ it("leaves a JS import boundary byte-identical", () => {
   mod.imports.push({ name: "read", module: "env", desc: { kind: "func", typeIdx: 0 } });
   mod.exports.push({ name: "read", desc: { kind: "func", index: 0 } });
   const control = emitGc(mod);
-  const projected = finalizeInternalGcProgram(mod);
-  expect(projected).toBe(mod);
+  const projected = unpackModule<typeof mod>(finalizeInternalGcProgram(mod, false));
+  expect(projected).toEqual(mod);
   expect(emitGc(projected)).toEqual(control);
 });

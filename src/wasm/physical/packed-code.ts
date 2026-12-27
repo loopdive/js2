@@ -13,7 +13,7 @@ import { isStructured, type OperandKind, operandsOf } from "../model/instruction
 import { nests, replaceChildren, walkChildren } from "../model/instruction-walk.js";
 import { type Instr, SOURCE_POS, type SourcePos } from "../model/instructions.js";
 import type { WasmFunction } from "../model/module-records.js";
-import type { LoweredInstr } from "../model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.js";
 import { isVaried, neutralOperandsOf } from "../model/neutral-operands.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { GC_FORMS, gcInstruction } from "./neutral-to-gc.js";
@@ -23,6 +23,7 @@ import { opName, opNumber } from "./operation-numbers.js";
 const KEPT = -1;
 
 const NO_LISTS: readonly number[] = [];
+const CALL = opNumber("call");
 
 /** Whether rows name object operations as such, or as the GC instructions that they are for WasmGC. */
 export type CodeForm = "neutral" | "gc";
@@ -147,6 +148,13 @@ export class PackedCode {
     return { instr: this.#kept[this.first[row]!]!, nested: this.#nested[this.first[row]!]! };
   }
 
+  /** The function that a `call` names. */
+  callee(row: number): number | undefined {
+    if (this.op[row] === CALL) return this.first[row];
+    const kept = this.op[row] === KEPT ? this.#kept[this.first[row]!]! : undefined;
+    return kept?.op === "call" ? kept.funcIdx : undefined;
+  }
+
   position(row: number): SourcePos | undefined {
     return this.#positions?.[row];
   }
@@ -172,6 +180,14 @@ export class PackedCode {
    * instructions share once.
    */
   walk(list: number, visit: (row: number) => void): void {
+    this.some(list, (row) => {
+      visit(row);
+      return false;
+    });
+  }
+
+  /** Whether `test` holds for a row that {@link walk} visits. */
+  some(list: number, test: (row: number) => boolean): boolean {
     const seen = new Set([list]);
     /** The rest of the lists to visit, the next one last: a row and the end of its list. */
     const waiting = [this.start(list), this.end(list)];
@@ -180,7 +196,7 @@ export class PackedCode {
       let row = waiting.pop()!;
       while (row < end) {
         const nested = this.op[row] === KEPT ? this.#nested[this.first[row]!]! : NO_LISTS;
-        visit(row++);
+        if (test(row++)) return true;
         if (!nested.length) continue;
         waiting.push(row, end);
         for (let at = nested.length - 1; at >= 0; at--) {
@@ -192,6 +208,17 @@ export class PackedCode {
         break;
       }
     }
+    return false;
+  }
+
+  /** `root` and the lists nested in it, each once and behind those nested in it, from the last row to the first. */
+  innerFirst(root: number, found: Set<number> = new Set()): Set<number> {
+    if (found.has(root)) return found;
+    for (let row = this.end(root) - 1; row >= this.start(root); row--) {
+      const nested = this.kept(row)?.nested ?? NO_LISTS;
+      for (let at = nested.length - 1; at >= 0; at--) this.innerFirst(nested[at]!, found);
+    }
+    return found.add(root);
   }
 
   /** Empties every list that is neither in `roots` nor below them. A step over all lists would count what it names. */
@@ -274,13 +301,14 @@ export class PackedCode {
     return wide === "i64" ? words.getBigInt64(0) : words.getFloat64(0);
   }
 
-  /** Puts `code` in front of `list`. */
-  prepend(list: number, code: readonly LoweredInstr[]): void {
+  /** Puts `before` in front of `list` and `after` behind it. */
+  extend(list: number, before: readonly LoweredInstr[], after: readonly LoweredInstr[] = []): void {
     const [from, to] = [this.start(list), this.end(list)];
-    let next = this.#claimRows(code.length + to - from);
+    let next = this.#claimRows(before.length + to - from + after.length);
     this.#start[list] = next;
-    for (const instr of code) this.#write(next++, instr);
+    for (const instr of before) this.#write(next++, instr);
     for (let row = from; row < to; row++) this.#copyRow(row, next++);
+    for (const instr of after) this.#write(next++, instr);
     this.#end[list] = next;
   }
 
@@ -400,6 +428,12 @@ export const packFunction = (code: PackedCode, { body, ...fn }: WasmFunction<Low
   ...fn,
   list: code.pack(body),
 });
+
+/** `fn` for a step that writes its body as objects. */
+export const unpackFunction = <I extends LoweredInstr = NeutralInstr>(
+  code: PackedCode,
+  { list, ...fn }: PackedFunction,
+): WasmFunction<I> => ({ ...fn, body: code.unpack(list, new Map()) as LoweredInstr[] as I[] });
 
 /** `keepsPositions`: whether a source map is wanted. */
 export function packModule<M extends PhysicalModuleStorage<LoweredInstr>>(

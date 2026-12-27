@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { forgetCode, seek } from "../../../wasm/physical/code-columns.js";
+import { type Packed, packModule, unpackModule } from "../../../wasm/physical/packed-code.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -38,14 +39,18 @@ type ClosedProjection = JavaScriptReadModule & {
   realmCopies?: RealmCopySlots;
 };
 
-/** The passes over a whole program, before its backend decides how objects are stored; proper tail calls (#8731) come last. */
+/**
+ * The passes over a whole program, before its backend decides how objects are stored; proper tail calls (#8731) come last.
+ * They answer the code in columns, with the positions of its instructions if `keepsPositions`.
+ */
 export function finalizeInternalGcProgram<M extends ClosedProjection>(
   program: M,
-  profiling?: PropertyReadTrainingRequest<M>,
+  keepsPositions: boolean,
+  profiling?: PropertyReadTrainingRequest<Packed<M>>,
   compactRecordParentCache = false,
-): M {
+): Packed<M> {
   try {
-    return runPasses(program, profiling, compactRecordParentCache);
+    return runPasses(program, keepsPositions, profiling, compactRecordParentCache);
   } finally {
     forgetCode();
   }
@@ -53,14 +58,18 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
 
 function runPasses<M extends ClosedProjection>(
   program: M,
-  profiling: PropertyReadTrainingRequest<M> | undefined,
+  keepsPositions: boolean,
+  request: PropertyReadTrainingRequest<Packed<M>> | undefined,
   compactRecordParentCache: boolean,
-): M {
+): Packed<M> {
+  const pack = (module: M) => packModule(module, keepsPositions, "neutral");
   const mod = copyRealms(program);
   const closed = internalGcCarriers(mod);
   if (closed === mod) {
-    const complete = replaceTailFrames(mod);
-    return profiling ? profileOwnDataReads(complete, profiling) : complete;
+    const complete = replaceTailFrames(pack(mod));
+    if (!request) return complete;
+    const profiling = { ...request, fingerprint: (baseline: M) => request.fingerprint(pack(baseline)) };
+    return pack(profileOwnDataReads(unpackModule<M>(complete), profiling));
   }
   const targetProfile = preparedCallTargets(mod.types);
   const singletonReads = planBuiltinSingletonReads(mod);
@@ -72,12 +81,12 @@ function runPasses<M extends ClosedProjection>(
   const finish = (literals: M) => {
     const physical = fuseBoundTypeTests(projectMethodSubtypes(literals));
     const facts = carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
-    const module = applyTruthinessProfile(mod, facts);
+    const module = pack(applyTruthinessProfile(mod, facts));
     return replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
   };
-  const training = profiling && {
-    ...profiling,
-    fingerprint: (baseline: M) => profiling.fingerprint(finish(baseline)),
+  const training = request && {
+    ...request,
+    fingerprint: (baseline: M) => request.fingerprint(finish(baseline)),
   };
   const projected = fusePropertyReads(
     mod,

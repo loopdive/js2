@@ -3,7 +3,7 @@
 // (#8446) A sealed Prepared program holds neutral operations. This is the one place that turns it into the form of its
 // backend, which decides how objects are stored.
 import type { CompileOptions } from "../index.js";
-import { type StartedModule, type StartModule, withEmptiedArray } from "../wasm/physical/started-module.js";
+import { type StartedModule, type StartModule, emptyArrayAtEnd } from "../wasm/physical/started-module.js";
 import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
@@ -68,17 +68,23 @@ function optimizeProgram(
   backend: CompileTargetProfile["backend"],
   options: PreparedProfileOptions,
   relocatableObject: boolean,
-  finish: (passed: NeutralProgram) => FinishedModule,
-): NeutralProgram {
+  keepsPositions: boolean,
+  finish: (passed: Packed<NeutralProgram>) => FinishedModule,
+): Packed<NeutralProgram> {
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
   let passed = finalizeInternalGcProgram(
     program,
+    keepsPositions,
     request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(finish(baseline))) },
     options.experimentalCompactRecordParentCache !== false,
   );
   // A cold arm is named by its place among the emitted `if`s, which only the WasmGC form shares with the program.
-  if (backend === "wasmgc" && coldRegionProfile?.schema === "wasmgc-cold-if-v1" && !passed.imports.length)
-    passed = outlineColdRegions(passed, coldRegionProfile, profiledBodies(coldRegionProfile, finish(passed)));
+  // These two still take the program as objects. `finish` changes the code that it gets.
+  const pack = (neutral: NeutralProgram) => packModule(neutral, keepsPositions, "neutral");
+  if (backend === "wasmgc" && coldRegionProfile?.schema === "wasmgc-cold-if-v1" && !passed.imports.length) {
+    const neutral = unpackModule<NeutralProgram>(passed);
+    passed = pack(outlineColdRegions(neutral, coldRegionProfile, profiledBodies(coldRegionProfile, finish(passed))));
+  }
   if (
     fieldOrderProfile &&
     !relocatableObject &&
@@ -86,7 +92,7 @@ function optimizeProgram(
     request?.mode !== "instrument" &&
     options.truthinessProfiling?.mode !== "map"
   )
-    passed = orderProfiledFields(passed, fieldOrderProfile);
+    passed = pack(orderProfiledFields(unpackModule<NeutralProgram>(passed), fieldOrderProfile));
   return passed;
 }
 
@@ -134,29 +140,32 @@ export function lowerPreparedProgram(
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
-  const finish = (passed: NeutralProgram, start?: StartModule): FinishedModule => {
-    const pack = (neutral: NeutralProgram) => packModule(neutral, keepsPositions, "neutral");
-    if (!optimizes) return backend === "linear" ? lowerToLinear(passed) : lowerToGc(pack(passed));
-    const shared = shareLocals(pack(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed));
+  const finish = (passed: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
+    if (start) emptyArrayAtEnd(passed, KEPT_INDEX_TEXTS);
+    const shared = optimizes ? shareLocals(passed) : passed;
     return backend === "linear" ? lowerToLinear(unpackModule(shared), start) : lowerToGc(shared, start);
   };
+  const pack = () => packModule(program, keepsPositions, "neutral");
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
-    if (backend === "linear") return { module: finish(program), started: false };
-    const placed = putOnLibrary(gcProgram(unpacked(finish(program))), library, options.hostServices === true);
+    if (backend === "linear") return { module: finish(pack()), started: false };
+    const placed = putOnLibrary(gcProgram(unpacked(finish(pack()))), library, options.hostServices === true);
     return { module: placed.module, started: false, emitOnLibrary: () => emitOnLibrary(placed) };
   }
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
-  const passed = passes ? optimizeProgram(program, backend, options, relocatableObject, finish) : program;
+  const passed = passes
+    ? optimizeProgram(program, backend, options, relocatableObject, keepsPositions, finish)
+    : pack();
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
   if (command) return { module: toWasiCommand(gcProgram(unpacked(finish(passed))), hidesTime), started: false };
   const services = options.hostServices;
-  const module = finish(passed, services ? (program) => startModule(trappingOnServices(program)) : startModule);
+  const start: StartModule = services ? (program) => startModule(trappingOnServices(program)) : startModule;
+  const module = finish(passed, optimizes ? start : undefined);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
-  const started = optimizes && passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
+  const started = passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
   if (!services && !separate) return { module, started };
   // Both renumber functions, and read the numbers from GC instructions.
   const lowered = gcProgram(unpacked(module));

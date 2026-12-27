@@ -7,7 +7,6 @@ import type { FuncHandle, Instr } from "../model/instructions.js";
 import type { GlobalDef, WasmFunction } from "../model/module-records.js";
 import type { NeutralInstr } from "../model/neutral-instructions.js";
 import { canonicalTypes } from "./canonical-types.js";
-import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { opNumber } from "./operation-numbers.js";
 import { type PackedCode, type PackedFunction, packFunction, type PackedStorage } from "./packed-code.js";
 import { indexPhysicalTypes } from "./type-layout.js";
@@ -76,7 +75,7 @@ export function withStepLimit(module: PackedStorage): PackedStorage {
         ? undefined
         : [{ op: "call", funcIdx: module.functions.length + charge }, code.instruction(row)];
     });
-  for (const list of paying) code.prepend(list, spend([{ op: "i64.const", value: BigInt(1 + steps[list]!) }]));
+  for (const list of paying) code.extend(list, spend([{ op: "i64.const", value: BigInt(1 + steps[list]!) }]));
   const typeIdx = indexPhysicalTypes(module.types).entries.length;
   const charges = COUNTED.map(({ steps }): PackedFunction => {
     const body: Instr[] = [
@@ -101,12 +100,12 @@ export function withStepLimit(module: PackedStorage): PackedStorage {
 }
 
 /**
- * `module`, whose start empties the array in the global `name` when it is done: the array only keeps what the program
- * can make again, and what a start leaves behind becomes part of the module.
+ * Lets the start of the module empty the array in the global `name` when it is done: the array only keeps what the
+ * program can make again, and what a start leaves behind becomes part of the module.
  */
-export function withEmptiedArray<M extends PhysicalModuleStorage<NeutralInstr>>(module: M, name: string): M {
+export function emptyArrayAtEnd({ code, ...module }: PackedStorage, name: string): void {
   const position = module.globals.findIndex((global) => global.name === name);
-  if (position < 0 || module.startFuncIdx === undefined) return module;
+  if (position < 0 || module.startFuncIdx === undefined) return;
   const { type } = module.globals[position]!;
   if (!("typeIdx" in type)) throw new Error(`${name} holds no array`);
   const { definition } = indexPhysicalTypes(module.types).entries[type.typeIdx]!;
@@ -121,8 +120,7 @@ export function withEmptiedArray<M extends PhysicalModuleStorage<NeutralInstr>>(
     { op: "sequence.fill", type: type.typeIdx },
   ];
   const start = physicalFunctionIndex(module, module.startFuncIdx) - importCount(module, "func");
-  const functions = module.functions.map((fn, at) => (at === start ? { ...fn, body: [...fn.body, ...empty] } : fn));
-  return { ...module, functions };
+  code.extend(module.functions[start]!.list, [], empty);
 }
 
 const MAKES_OBJECT = new Set([opNumber("struct.new"), opNumber("array.new_fixed")]);

@@ -5,6 +5,7 @@ import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.j
 import { readIdentityComparison } from "../src/backend/wasmgc/program/receiver-paths.js";
 import { emitWat } from "../src/emit/wat.js";
 import { forgetCode } from "../src/wasm/physical/code-columns.js";
+import { unpackModule } from "../src/wasm/physical/packed-code.js";
 import type { ValType } from "../src/ir/types.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { buildNativeWtf16LiteralInitializer } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
@@ -161,7 +162,7 @@ it("keeps an internal thrown value on the GC heap through its matching catch", (
   const projected = internalGcCarriers(m);
   expect(projected.types[1]).toEqual({ kind: "func", params: [any], results: [] });
   expect(read(projected)).toBe(27);
-  const final = finalizeInternalGcProgram(m);
+  const final = unpackModule<typeof m>(finalizeInternalGcProgram(m, false));
   expect(final.types[1]).toEqual({ kind: "func", params: [eq], results: [] });
   expect(read(final)).toBe(27);
 });
