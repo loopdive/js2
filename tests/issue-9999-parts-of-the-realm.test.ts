@@ -68,12 +68,18 @@ const KEEPS: readonly (readonly [name: string, part: string, code: string])[] = 
      if (Object.getPrototypeOf(lib) !== Function.prototype || lib.default() !== 1) throw 1;`,
   ],
   [
-    "one that a call gives which names no static",
+    "one that a static gives which code outside the file has",
     PROXY,
     `const api = { create: Object.create, proto: Object.getPrototypeOf }; globalThis.api = api;
      const text = globalThis.api.create(globalThis.api.proto(function () {}));
-     const key = ["cre"].map((x) => x + "ate")[0];
-     if (typeof text.call !== "function" || typeof Object[key](Object.getPrototypeOf(padding)).call !== "function") throw 1;`,
+     if (typeof text.call !== "function") throw 1;`,
+  ],
+  [
+    "one that a static under a computed key gives",
+    PROXY,
+    `const { create, getPrototypeOf } = Object; const copied = create(getPrototypeOf({ a: 1 }));
+     const key = ["cre"].map((x) => x + "ate")[0]; const made = Object[key](getPrototypeOf(padding));
+     if (typeof made.call !== "function" || typeof copied.call !== "undefined") throw 1;`,
   ],
 ];
 
@@ -86,6 +92,12 @@ const CONDITIONS = `function yes() { return "yes"; } function no() { return "no"
   function ofBlock(run) { if (run) { function inner() {} } return typeof inner === "function" ? yes() : no(); }
   if (ofBlock(1) !== "yes" || ofBlock(0) !== "no") throw 3;
   globalThis.late = 1;
+  const options = { silent: false }; const key = ["ver", "bose"].join("");
+  if ((options.verbose ? yes() : no()) !== "no") throw 5;
+  options[key] = true;
+  if ((options.verbose ? yes() : no()) !== "yes") throw 6;
+  class Base { get loud() { return undefined; } } class Loud extends Base { get loud() { return this; } }
+  if ([new Base(), new Loud()].filter((one) => (one.loud ? yes() : no()) === "yes").length !== 1) throw 7;
   if ((typeof late === "number" ? yes() : no()) !== "yes") throw 4;`;
 
 /** The only array is the one that a pattern makes of the rest: js2 took it for no array before too. */

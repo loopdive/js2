@@ -80,6 +80,8 @@ export class Outside {
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
   readonly #touched = new Set<AbstractObject>();
+  /** (#9999) The objects of the language among what was handed out, of which nothing else is kept. */
+  readonly #builtInsHandedOut = new Set<AbstractObject>();
   /** Functions that code outside the file calls, and that it can do nothing else with. */
   readonly #exported = new Set<AbstractObject>();
   /** Functions that the language calls by name, and those of them that not only a conversion does. */
@@ -112,7 +114,7 @@ export class Outside {
 
   /** Whether code that the file does not show can get the object. */
   has(object: AbstractObject): boolean {
-    return this.#handedOut.has(object);
+    return this.#handedOut.has(object) || this.#builtInsHandedOut.has(object);
   }
 
   /** Code that gets an object may read and write its properties, which runs the accessors. */
@@ -212,7 +214,10 @@ export class Outside {
   handOut(values: Known, self: Known = NONE): void {
     this.touch(values);
     for (const object of objectsOf(values)) {
-      if (object.isBuiltIn) continue;
+      if (object.isBuiltIn) {
+        this.#builtInsHandedOut.add(object);
+        continue;
+      }
       this.#give(object, this.#handedOut, () => {
         if (!this.#handedOut.has(object)) this.#handedOut.set(object, this.flow.cell());
         object.release(this.#anyHandedOut);

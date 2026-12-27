@@ -300,22 +300,29 @@ export class Evaluation {
     }
   }
 
-  /**
-   * (#9999) What decides in a compiled program: only that a name has no declaration, as `process` in `typeof process`.
-   * Without an audit, a value can lack a type that it may have: all symbols are one key.
-   */
-  readonly #absentName = (node: ts.Expression): Known => {
-    const isAbsent =
+  /** Nothing declares the name, as `process` in `typeof process`, or is stored in the property that it spells. */
+  #isAbsent(node: ts.Expression): boolean {
+    const { types, open } = this.valueOf(node);
+    if (api.isPropertyAccessExpression(node) && api.isIdentifier(node.name))
+      return !open && types.size === 1 && types.has("undefined");
+    return (
       api.isIdentifier(node) &&
-      isNothing(this.valueOf(node)) &&
+      isNothing({ types, open }) &&
       this.symbolOf(node) === undefined &&
-      !this.names.isDeclaredSomewhere(node.text);
-    return isAbsent ? UNDEFINED : open("value of a condition", node);
-  };
+      !this.names.isDeclaredSomewhere(node.text)
+    );
+  }
+
+  /**
+   * (#9999) What decides in a compiled program. Without an audit, a value can also be undefined where the analysis does
+   * not say so, as all symbols are one key. So only what is nothing but undefined decides.
+   */
+  readonly #absent = (node: ts.Expression): Known =>
+    this.#isAbsent(node) ? UNDEFINED : open("value of a condition", node);
 
   /** Whether a condition that was walked always holds, or never does. */
   decided(condition: ts.Expression): boolean | undefined {
-    return decided(condition, this.flow.audit ? this.valueOf : this.#absentName);
+    return decided(condition, this.flow.audit ? this.valueOf : this.#absent);
   }
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {

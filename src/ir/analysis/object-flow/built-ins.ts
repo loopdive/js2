@@ -404,8 +404,11 @@ export class BuiltIns {
 
   /** (#9999) Whether the method `name` of `owner` may run where the source does not say so. */
   mayRunUnseen(owner: string, name: string): boolean {
-    const method = this.machine.madeAt(`${owner}.${name}`, "built-in");
-    return this.#unspelled.has(owner) || (method !== undefined && this.machine.outside.has(method));
+    const isHandedOut = (path: string): boolean => {
+      const made = this.machine.madeAt(path, "built-in");
+      return made !== undefined && this.machine.outside.has(made);
+    };
+    return this.#unspelled.has(owner) || isHandedOut(owner) || isHandedOut(`${owner}.${name}`);
   }
 
   /** (#9765) Code outside the file gets the object: it can shorten a buffer, also that of a view. */

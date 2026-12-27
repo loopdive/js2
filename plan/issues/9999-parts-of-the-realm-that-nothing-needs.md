@@ -48,8 +48,9 @@ semver's bundle has 993 KB. Without optimization its 1,176 KB hold:
     alone answered before (#8361).
   - `mayInheritFromFunction`: whether an object that is no function may have one as its prototype. Asked only for a
     prototype that the program copies from another value. A function that the source itself gives counts as before.
-- `object-flow/evaluation.ts`: in a compiled program too, a condition decides what runs, but only where a name decides it
-  that nothing declares (`typeof process`). The analysis can lack a type that a value has, so nothing else may.
+- `object-flow/evaluation.ts`: in a compiled program too, a condition decides what runs, but only where a name that nothing
+  declares decides it (`typeof process`) or a property that nothing stores (`options.debug`). The analysis can fail to say
+  that a value may also be undefined, so nothing else decides.
 - Without the analysis (a small program, a library, a program that takes too long) all answers stay as they were.
 
 Simplified on the way: the bundler's helpers of the tests are one constant (`tests/helpers/bundler-helpers.ts`).
