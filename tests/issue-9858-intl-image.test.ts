@@ -4,9 +4,9 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { CONSOLE_IMAGE, INTL_IMAGE, WEB_IMAGE } from "../src/compiler/library-image.js";
-import { compile, type CompileResult } from "../src/index.js";
+import { compile } from "../src/index.js";
 import { useLibraryStore } from "../src/ir-option/compiled-library-store.js";
-import { compileOnStoredImage } from "../src/ir-option/on-stored-image.js";
+import { imageFor } from "../src/ir-option/on-stored-image.js";
 import { selectNativeStringLiteral } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { instantiateProject } from "./helpers/instantiate-project.js";
@@ -16,26 +16,20 @@ import { storedLibrary } from "./helpers/stored-library.js";
 afterEach(() => useLibraryStore(undefined));
 
 describe("the image a program asks for", () => {
-  const IMAGES = new Map([
-    [CONSOLE_IMAGE.text, "console"],
-    [WEB_IMAGE.text, "web"],
-    [INTL_IMAGE.text, "intl"],
+  const IMAGES = new Map<ReturnType<typeof imageFor>, string>([
+    [CONSOLE_IMAGE, "console"],
+    [WEB_IMAGE, "web"],
+    [INTL_IMAGE, "intl"],
   ]);
 
-  async function askedBy(source: string): Promise<string | undefined> {
-    const asked: string[] = [];
-    const read = (text: string): never => {
-      asked.push(text);
-      throw new Error("no library here");
-    };
-    useLibraryStore({ read, write: () => expect.unreachable("a build of the library") });
-    await compileOnStoredImage(
+  function askedBy(source: string): string | undefined {
+    const store = () => expect.unreachable("a library at this step");
+    useLibraryStore({ read: store, write: store });
+    const image = imageFor(
       analyzeMultiSource({ "input.js": source }, "input.js", undefined, { allowJs: true }),
-      false,
       undefined,
-      async () => ({}) as CompileResult,
     );
-    return asked[0] && IMAGES.get(asked[0]);
+    return image && IMAGES.get(image);
   }
 
   it.each([
@@ -54,8 +48,8 @@ describe("the image a program asks for", () => {
       "console",
     ],
     [`Iterator.zip([[1], [2]]); new Intl.NumberFormat();`, undefined],
-  ])("%s", async (source, image) => {
-    expect(await askedBy(source)).toBe(image);
+  ])("%s", (source, image) => {
+    expect(askedBy(source)).toBe(image);
   });
 });
 

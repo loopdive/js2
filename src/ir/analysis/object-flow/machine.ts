@@ -5,6 +5,7 @@ import type ts from "typescript";
 import type { Audit } from "./audit.js";
 import type { Clock } from "./clock.js";
 import type { Conversions } from "./conversions.js";
+import type { PrototypeKeySource } from "./keys.js";
 import type { Known } from "./known.js";
 import type { Growth } from "./facts.js";
 import type { AbstractObject, Accessor, Arguments, Cell, Key, Shape } from "./objects.js";
@@ -32,6 +33,7 @@ export interface Machine {
   define(into: Known, key: Key, value: Known): void;
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void;
   ownKey(key: Key): Key;
+  usePrototypeKey(source: PrototypeKeySource): void;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void;
@@ -52,5 +54,8 @@ export interface Machine {
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
   readonly conversions: Pick<Conversions, "answersAs">;
-  readonly outside: Pick<Outside, "anything" | "call" | "changed" | "has" | "touch" | "handOutLoose" | "mayStore">;
+  readonly outside: Pick<
+    Outside,
+    "anything" | "call" | "changed" | "has" | "leaves" | "touch" | "handOutLoose" | "mayStore"
+  >;
 }

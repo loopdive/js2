@@ -503,7 +503,8 @@ export class AbstractObject {
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
     if (inherent) {
       found.add(inherent);
-      if (!this.isRemoved(key as string) && !others?.isRemoved(key as string)) return;
+      // Where even the name is unknown, as on the global object, it can be a prototype's.
+      if (!inherent.open && !this.isRemoved(key as string) && !others?.isRemoved(key as string)) return;
     }
     const above = objectsOf(this.prototypes);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);
@@ -518,9 +519,14 @@ export class AbstractObject {
   }
 
   /** What a read of `name` can find that the file stored, and not the language; `run` says what a getter counts as. */
-  added(name: string, run: Run = (getter) => getter): Known {
+  added(name: string, run?: Run): Known {
+    return join(...[...this.chain()].map((each) => each.gained(name, run)));
+  }
+
+  /** The same without what the object inherits. */
+  gained(name: string, run: Run = (getter) => getter): Known {
     const { builtIns } = this.progress.outside;
-    const places = [...this.chain()].flatMap((each) => (each.isBuiltIn && builtIns ? [each, builtIns] : [each]));
+    const places = this.isBuiltIn && builtIns ? [this, builtIns] : [this];
     return join(
       ...places.flatMap((each) => [
         ...each.#held(name),

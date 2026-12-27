@@ -32,7 +32,7 @@ import type { LibraryRole } from "../program/prepared-contracts.js";
 import { GLOBAL_FUNCTION_IDS, GLOBAL_OBJECT_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
-import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { checkerOracleOf, makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import {
   identifierValueSymbol,
@@ -75,6 +75,8 @@ import {
   replacesByName,
 } from "./global-names-by-key.js";
 import { isMathUnreached } from "./unreached-math.js";
+import { asksUnspelledKey } from "./unspelled-keys.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /**
@@ -375,6 +377,15 @@ function builtinGlobalFacts(
     writtenKeys?.has(member.name.text) === false &&
     !escaped.has(name) &&
     (!(written.has(name) || writesArraysByKey) || isDirectMathCallee(member));
+  let asksAnyKey: boolean | undefined;
+  // (#10220) The compiler's own files mean the built-in, whatever the program stores. A call that isn't folded holds
+  // every method of the built-ins in the program, which one that asks for a key it doesn't spell relies on (#10221 is to say so where the realm is planned).
+  const foldsForItself = ({ fileName }: ts.SourceFile): boolean =>
+    isValueBridgeFile(fileName) &&
+    !(asksAnyKey ??= asksUnspelledKey(
+      sourceFiles.filter((file) => !isValueBridgeFile(file.fileName)),
+      checkerOracleOf(checker),
+    ));
   const hasBinding = (id: ts.Identifier): boolean => {
     const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
@@ -457,7 +468,9 @@ function builtinGlobalFacts(
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
         !runsAfterUnseenCode(identifier.getSourceFile()) &&
-        (isUnreached(identifier.text) || keepsMember(identifier.text, member)) &&
+        (foldsForItself(identifier.getSourceFile()) ||
+          isUnreached(identifier.text) ||
+          keepsMember(identifier.text, member)) &&
         pristine(identifier)
       );
     },

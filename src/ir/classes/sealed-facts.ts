@@ -9,7 +9,8 @@ import type { NumberBufferElement } from "../core/number-buffers.js";
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, type Known, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
+import { isGlobalObject } from "../analysis/object-flow/built-ins.js";
+import { isNullish, type Known, objectsOf, only, ownObjects, type Type } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import { type ArrayMethod, isVisiting, mostRead } from "../analysis/object-flow/array-methods.js";
 import { askedForArray } from "../analysis/object-flow/array-uses.js";
@@ -202,7 +203,9 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
   const receivesObject = (fn: ts.Node): boolean => {
     if (!known.covers(fn)) return false;
     const selves = contexts.each(fn, () => (functions.isReached(fn) ? functions.activation(fn).self : only()));
-    return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));
+    // A sloppy function gets the global object for undefined, which the call does not do for it.
+    const isBound = (type: Type): boolean => typeof type !== "string" && !isGlobalObject(type);
+    return selves.every(({ types, open }) => !open && [...types].every(isBound));
   };
   const code = { receivesObject, privateNames };
   const constructors = new SealedConstructors(

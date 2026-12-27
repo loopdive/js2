@@ -95,6 +95,8 @@ export interface ProgramObjectFacts {
   /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
   readonly becomesText?: (fn: ts.Node) => boolean;
   readonly needs?: RealmNeeds;
+  /** (#10174) Whether the program's own code leaves the methods of `String.prototype` as they are. */
+  readonly keepsStringMethods?: boolean;
 }
 
 type WholeProgramInput = Pick<
@@ -134,6 +136,7 @@ export function programObjectFacts(
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
     needs: realmNeeds(known.types, sourceFiles),
+    keepsStringMethods: known.types.flow.builtIns.keepsMethods("String.prototype"),
   };
   if (!known.hasLayouts) return uses;
   const facts = sealedFacts(known.types, typedArrayVectors(checker, sourceFiles, program.entry));

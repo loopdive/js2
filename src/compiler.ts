@@ -24,7 +24,7 @@ import {
 import type { LinearOnlyStep } from "./ir/prepared-program/linear-only-steps.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
-import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import { hostFor, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
 import {
   inLinearMemory,
   preparedPipelineArtifacts,
@@ -554,18 +554,22 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
  * points and {@link compileSource} all funnel through here so the optimize
  * behavior is defined once. A no-op when `requestedOptimization` finds no wish for it or the
- * compile already failed. `anchor` supplies the source file used to attribute a
+ * compile already failed. `anchor` supplies the source file or location used to attribute a
  * wasm-opt warning diagnostic; a single-source compile has none and reports it at the start.
  */
 export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
-  anchor?: ts.SourceFile,
+  anchor?: ts.SourceFile | Pick<CompileError, "line" | "column">,
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
-    if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning", OPTIMIZER_WARNING);
-    else result.errors.push({ message, line: 0, column: 0, severity: "warning", code: OPTIMIZER_WARNING });
+    if (anchor && "statements" in anchor)
+      pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning", OPTIMIZER_WARNING);
+    else {
+      const { line, column } = anchor ?? { line: 0, column: 0 };
+      result.errors.push({ message, line, column, severity: "warning", code: OPTIMIZER_WARNING });
+    }
   };
   const requested = requestedOptimization(options);
   if (!requested) {
@@ -711,7 +715,8 @@ export function compilePreparedLibrary(input: PreparedPipelineInput) {
   if (prepared.kind !== "request") return prepared;
   const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
   if (result.kind !== "library") return result;
-  const uses = { asksHost: input.options.hostServices === true, besideLinear: input.besideLinear === true };
+  const host = hostFor(prepared.targetProfile.environment, input.options);
+  const uses = { host, besideLinear: input.besideLinear === true };
   return { kind: "library" as const, library: presentLibrary(result, uses) };
 }
 

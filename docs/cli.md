@@ -119,7 +119,8 @@ optimizer on, the first `dynamic` build optimizes the library too, which takes s
 seconds, and keeps it in the cache directory. A program that needs no library, or more
 than one has, or one with WASI, linear memory, a source map, `--emit-wat`, `--regexp-link separate`,
 `--js-string-builtins`, `--freeze-built-ins`, `--guard-keys` or `--hide-time`, is
-compiled whole. With `dynamic`, a warning says so.
+compiled whole. With `dynamic`, a warning says so. Only `static` puts a WASI
+command that uses more of Node on a library (see `--cache-dir`).
 `--explain` and `--cpu-profile` always compile whole. Builds for development use
 `static` where you don't choose (see `--cache-dir`).
 
@@ -613,9 +614,14 @@ A program that imports modules of Node (`node:util`, `node:crypto` and the like)
 is linked to a fourth library, which holds them all and comes with the npm
 package only. Such a build takes about ten seconds instead of one to two
 minutes. The module has about 17 MB, and always asks its host for the time, a
-wake-up and random numbers. WASI commands get no library, nor does such a program
-whose first file neither imports nor exports anything, or that uses `Intl` or
-`Temporal` too.
+wake-up and random numbers. A program whose first file neither imports nor exports
+anything gets no such library, nor does one that uses `Intl` or `Temporal` too.
+
+A WASI command that needs more of Node than js2's own small `node:fs` and
+`node:process` is linked to a fifth library, with the modules that reach the
+system too (`node:http`, `node:net` and the like). Its module has about 23 MB and
+imports 33 functions of `wasi_snapshot_preview1`, also those that the program
+never calls. Other commands get no library, nor do those that import `node:vm`.
 
 `--emit-wat` compiles without a library. A program that needs more than a
 library holds is compiled as without the cache, and so is, with a warning, one
