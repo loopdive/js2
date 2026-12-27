@@ -11,13 +11,14 @@ import { isIterator } from "./iterators.js";
 import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
-import { isOptional, isOptionalValue, mapped } from "./optionals.js";
-import { eachArm, isAny, isUnion, isUnionValue } from "./unions.js";
-import { askDict, isDict, isDictValue, isView } from "./dictionaries.js";
-import { askSet, isSet, isSetValue } from "./sets.js";
+import { isInteger, textOfInteger } from "./objects/integers.js";
+import { isOptionalValue, mapped } from "./optionals.js";
+import { eachArm, isUnionValue } from "./unions.js";
+import { askDict, isDictValue, isView } from "./dictionaries.js";
+import { askSet, isSetValue } from "./sets.js";
 import type { Node } from "./syntax.js";
-import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
-import { isList, type ScalarType, STRING, type ValueType } from "./types.js";
+import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
+import { isList, type ScalarType, STRING, type ValueType, partsOf } from "./types.js";
 
 const REPR = ["__repr__"];
 const STR = ["__str__", ...REPR];
@@ -29,6 +30,7 @@ export const reprOf = (body: PythonBody, value: PythonValue, at: Node): IrValueI
 /** `methods`: those that can give an instance its text, the first choice first. */
 function textBy(methods: readonly string[], body: PythonBody, value: PythonValue, at: Node): IrValueId {
   const { type } = value;
+  if (isInteger(value)) return textOfInteger(body, value, at);
   if (isInstance(type)) return instanceText(body, { ...value, type }, textMethod(type, methods, at), at);
   const inner = (inside: PythonValue): IrValueId =>
     inside.type === "str" && methods === STR ? inside.id : textBy(methods, body, inside, at);
@@ -91,20 +93,6 @@ function requireText(body: PythonBody, type: ValueType, at: Node): void {
   if (isInstance(type)) body.useOfCallee(textMethod(type, REPR, at), at);
   else for (const each of partsOf(type)) requireText(body, each, at);
 }
-
-/** The types of the elements. Those of an `Any` never have code of the program. */
-const partsOf = (type: ValueType): readonly ValueType[] =>
-  isAny(type)
-    ? []
-    : isList(type) || isOptional(type) || isSet(type)
-      ? [type.element]
-      : isTuple(type)
-        ? type.elements
-        : isUnion(type)
-          ? type.arms
-          : isDict(type)
-            ? [type.keyType, type.value]
-            : [];
 
 /** Whether code of the program gives values of this type their text. */
 export const hasOwnText = (type: ValueType): boolean => isInstance(type) || partsOf(type).some(hasOwnText);

@@ -15,6 +15,25 @@ const dynamicComment = (staticInput, seed, index) =>
 const DEFAULT_DYNAMIC_SOURCE =
   '__npmCompatStaticInput + "\\n/* npm-compat-runtime:" + (seed % 7) + ":" + (index % 11) + " */"';
 
+// Keep this operation self-contained. The driver embeds its source and supplies
+// the same three public React functions that the native batch passes in.
+function reactElement(input, createElement, cloneElement, isValidElement) {
+  const original = createElement("span", { title: "initial" }, input);
+  const copy = cloneElement(original, { title: input });
+  if (
+    !isValidElement(copy) ||
+    copy === original ||
+    copy.type !== "span" ||
+    original.props.title !== "initial" ||
+    copy.props.title !== input ||
+    copy.props.children !== input
+  ) {
+    throw new Error("React element mismatch");
+  }
+  const text = copy.props.children;
+  return text.charCodeAt(text.length - 1);
+}
+
 const SPEC = (spec) => Object.freeze(spec);
 
 export const NPM_COMPAT_PERF_SPECS = Object.freeze({
@@ -61,14 +80,15 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
   }),
   eslint: SPEC({
     sampleOp: "Linter.verify(source).length",
-    importPath: "package/lib/api.js",
+    importPath: "eslint/universal",
+    observeFunctions: true,
     staticInput: "var answer = 42",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ Linter }",
-    operation: 'Linter ? new Linter().verify(input, { rules: { semi: ["error", "always"] } }).length : 0',
+    operation: 'new Linter().verify(input, { rules: { semi: ["error", "always"] } }).length',
     nativeOperation: (namespace, input) =>
-      namespace.Linter ? new namespace.Linter().verify(input, { rules: { semi: ["error", "always"] } }).length : 0,
+      new namespace.Linter().verify(input, { rules: { semi: ["error", "always"] } }).length,
   }),
   prettier: SPEC({
     sampleOp: "prettier.version.length + source.length",
@@ -81,14 +101,17 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
     nativeOperation: (namespace, input) => String(namespace.version ?? "").length + input.length,
   }),
   react: SPEC({
-    sampleOp: "react package import + text.length",
+    workloadId: "react-elements-v1",
+    sampleOp: "React.createElement + cloneElement + isValidElement",
     importPath: "package/index.js",
     staticInput: "hello",
     dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
-    importClause: "{ version }",
-    operation: "(version === undefined ? input.length : input.length + 1)",
-    nativeOperation: (namespace, input) => (namespace.version === undefined ? input.length : input.length + 1),
+    importClause: "{ createElement, cloneElement, isValidElement }",
+    helperSource: reactElement.toString(),
+    operation: "reactElement(input, createElement, cloneElement, isValidElement)",
+    nativeOperation: (namespace, input) =>
+      reactElement(input, namespace.createElement, namespace.cloneElement, namespace.isValidElement),
   }),
   hono: SPEC({
     sampleOp: "register route + path.length",
@@ -238,14 +261,15 @@ function __npmCompatPackageOperation(input) {
     nativeOperation: (namespace, input) => (typeof namespace.run === "function" ? 1 : 0) + input.length,
   }),
   "styled-components": SPEC({
-    sampleOp: "typeof css + text.length",
+    workloadId: "styled-css-v1",
+    sampleOp: "css tagged template with interpolation, joined length",
     importPath: "package/dist/styled-components.esm.js",
     staticInput: "color: red;",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ css }",
-    operation: '((typeof css === "function" ? 1 : 0) + input.length)',
-    nativeOperation: (namespace, input) => (typeof namespace.css === "function" ? 1 : 0) + input.length,
+    operation: 'css`& { ${input} }`.join("").length',
+    nativeOperation: (namespace, input) => namespace.css`& { ${input} }`.join("").length,
   }),
   moment: SPEC({
     sampleOp: "moment(date).format('YYYY-MM-DD').length (ESM)",
@@ -263,8 +287,8 @@ function __npmCompatPackageOperation(input) {
     staticInput: "a { color: red; }",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
-    importClause: "* as __pkgNs",
-    operation: '((typeof __pkgNs.lint === "function" ? 1 : 0) + input.length)',
+    importClause: "__pkg",
+    operation: '(typeof __pkg.lint === "function" ? 1 : 0) + input.length',
     nativeOperation: (namespace, input) => (typeof valueOf(namespace).lint === "function" ? 1 : 0) + input.length,
   }),
   three: SPEC({

@@ -10,6 +10,7 @@ import type { Node, Statement } from "../syntax.js";
 import { builtins } from "./builtins.js";
 import { Ended, Raised } from "./errors.js";
 import { Evaluator, positional } from "./evaluator.js";
+import { type FindForeign, foreignModule } from "./foreign.js";
 import { packageOf, parentOf } from "./imports.js";
 import { libraryWith } from "./libraries.js";
 import { mathModule } from "./math.js";
@@ -36,13 +37,18 @@ export interface ResidualProgram {
 }
 
 /** Lists of the residual program lose what the evaluation knows of their items, so a program that needs it does without. */
-export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
+export function residualProgram(
+  main: SourceFile,
+  find: FindModule,
+  accelerator?: Accelerator,
+  findForeign?: FindForeign,
+): ResidualProgram {
   try {
-    return evaluatedWith(true, main, find, accelerator);
+    return evaluatedWith(true, main, find, accelerator, findForeign);
   } catch (error) {
     if (!(error instanceof PythonCompileError)) throw error;
     try {
-      return evaluatedWith(false, main, find, accelerator);
+      return evaluatedWith(false, main, find, accelerator, findForeign);
     } catch (second) {
       // The first one knows more of what the program does.
       throw second instanceof PythonCompileError ? error : second;
@@ -55,6 +61,7 @@ function evaluatedWith(
   main: SourceFile,
   find: FindModule,
   accelerator: Accelerator | undefined,
+  findForeign: FindForeign | undefined,
 ): ResidualProgram {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
@@ -91,12 +98,19 @@ function evaluatedWith(
     if (library?.kernels) kernels.add(library.kernels);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const own = library ? { name, text: library.modules.get(name)! } : find(name);
-    if (!own && parent?.origin === "library") refuse(`cannot import '${name}'`, at);
-    if (!own && (parent ? parent.origin === "program" : !isStandard(name))) return undefined;
-    const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
+    const definitionOf = own ? undefined : findForeign?.(name);
+    if (!own && !definitionOf) {
+      if (parent?.origin === "library") refuse(`cannot import '${name}'`, at);
+      if (parent ? parent.origin === "program" : !isStandard(name)) return undefined;
+    }
+    const module = own
+      ? load(name, own, library !== undefined, at)
+      : definitionOf
+        ? foreignModule(name, definitionOf, () => run)
+        : new ModuleObject(name, new Cells(), "absent");
     run.heap.set(modules, name, module);
     if (parent) run.heap.set(parent.cells, name.slice(parentName.length + 1), module);
-    if (module.cells.has("_begin_loop")) run.memory = loopMemory(run, module);
+    if (library && module.cells.has("_begin_loop")) run.memory = loopMemory(run, module);
     return module;
   };
 

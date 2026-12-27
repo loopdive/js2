@@ -37,6 +37,7 @@ import {
   type ScalarType,
   tuple,
   typeName,
+  type Unclear,
   type Value,
 } from "./values.js";
 
@@ -247,11 +248,15 @@ function leaveIf({ residual }: Evaluator, condition: Expression): void {
 
 type LoopStatement = Parameters<Evaluator["residual"]["emit"]>[0];
 
+/** What a pass can start with. */
+type Clear = Value | LaterList;
+
 /** A place that the passes of a loop change, with what is there at the start of each. */
 interface Head {
   readonly cells: Cells;
   readonly name: string;
-  value: Value | LaterList;
+  /** Unclear where the first pass finds None and the next one an object: the program has to set it before it reads it. */
+  value: Clear | Unclear;
 }
 
 /**
@@ -283,7 +288,8 @@ function loop(
       if (!tried) return;
       const end = outcome.note(run, tried.end);
       const changes = heap.changesSince(inner);
-      first = changes.filter(({ before }) => !before);
+      // A module that the pass imported runs again for the next one who asks for it.
+      first = changes.filter(({ before, after }) => !before && after?.kind !== "module");
       requireSameKeys(heap, inner, changes, at);
       isStable = joinEnds(run, joiner, heads, changes, start && { start, newest }, at);
       if (isStable && traits().hasPass) isStable = !startWithPlaceholders(heads, first);
@@ -377,13 +383,22 @@ function joinEnds(
   for (const { cells, name, before } of changes)
     if (before && before.kind !== "unclear" && !heads.some((each) => each.cells === cells && each.name === name))
       heads.push({ cells, name, value: before });
-  const ends = heads.map(({ cells, name }) => {
+  let isStable = true;
+  const endOf = ({ cells, name }: Head): Clear => {
     const end = cells.peek(name) ?? refuse(`'${name}' has no value in the next pass`, at);
     return end.kind === "unclear" ? refuse(end.detail, end.at) : end;
-  });
-  const settled = memory ? settle(run, memory, heads, ends, at) : ends;
-  let isStable = true;
-  heads.forEach((head, index) => {
+  };
+  for (const head of heads) {
+    const { name, value } = head;
+    if (value.kind === "unclear" || (value.kind === "none") === (endOf(head).kind === "none")) continue;
+    const detail = `'${name}' is None in some passes of this loop: give it a value before it is used`;
+    head.value = { kind: "unclear", detail, at };
+    isStable = false;
+  }
+  const clear = heads.filter((head): head is Head & { value: Clear } => head.value.kind !== "unclear");
+  const ends = clear.map(endOf);
+  const settled = memory ? settle(run, memory, clear, ends, at) : ends;
+  clear.forEach((head, index) => {
     const joined = joiner.joinIn(head.cells, head.value, settled[index]!, `'${head.name}'`, at);
     isStable &&= isSame(joined, head.value);
     head.value = joined;
@@ -402,13 +417,13 @@ interface PassMemory {
 function settle(
   run: Evaluator,
   { start, newest }: PassMemory,
-  heads: readonly Head[],
-  ends: readonly Head["value"][],
+  heads: readonly { readonly value: Clear }[],
+  ends: readonly Clear[],
   at: Node,
-): readonly Head["value"][] {
+): readonly Clear[] {
   const kept = new Set<Instance>();
   const storages = new Set<string>();
-  const collect = (value: Head["value"], head: Head["value"] | undefined): void => {
+  const collect = (value: Clear, head: Clear | undefined): void => {
     if (head && isSame(value, head)) return;
     if (value.kind === "tuple") for (const item of value.items) collect(item, undefined);
     else if (value.kind === "instance" && value.type.isValue && !kept.has(value)) {
@@ -423,7 +438,7 @@ function settle(
   ends.forEach((value, index) => collect(value, heads[index]!.value));
   const moved = run.memory!.settle(start, [...kept], at);
   const places = new Map([...kept].map((value, index) => [value, moved[index]!]));
-  const replaced = <T extends Head["value"]>(value: T): T | Value =>
+  const replaced = <T extends Clear>(value: T): T | Value =>
     value.kind === "tuple"
       ? tuple(value.items.map((item) => replaced(item)))
       : (value.kind === "instance" && places.get(value)) || value;

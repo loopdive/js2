@@ -13,7 +13,8 @@
 // nominal for every OPERATION on a dynamic value.** A non-JS domain can define
 // its partitions, carriers, lattice and coercion rules; those partitions can
 // ride an `IrType`; and IR built against the domain's own carrier decisions
-// lowers through the production `lower.ts` and RUNS on the real bytecode VM.
+// lowers through the production `lower.ts` and RUNS (then on the bytecode VM,
+// which #10186 removed; now as Wasm).
 // But the instant the IR must *use* a dynamic value — `unbox` it, `tag.test`
 // it, or `box` with the partition proven — the node fields, the verifier and
 // the lowering pass all spoke `JsTag`, and the synthetic domain was bypassed.
@@ -23,8 +24,7 @@
 // verified against its own domain — including the Abacus-specific singleton and
 // carrier rules. What remains nominal is the LOWERING of a dynamic value: W2
 // and W6 are one move, gated on the review of the #3029-S1-frozen
-// `IrDynamicLowering` contract, and W1 is a backend-capability gap owned by
-// #1584.
+// `IrDynamicLowering` contract.
 //
 // Every wall below is asserted, not asserted-about: each `it` pins the exact
 // error or type-level refusal, so a future slice that closes one of them turns
@@ -32,11 +32,7 @@
 //
 // The walls, with their file:line as of the ORIGINAL run:
 //
-//   W1  src/ir/backend/legality.ts:451  OPEN. The bytecode backend rejects the
-//       `dynamic` IrType outright ("does not support IR type 'dynamic'"), and
-//       :300 rejects the `box`/`unbox`/`tag.test` instructions. Phase 3's
-//       literal vehicle therefore cannot carry a tag-bearing value AT ALL —
-//       for a backend-capability reason, not a seam reason. #1584's business.
+//   W1  Gone with the bytecode backend (#10186), which had no `dynamic` value.
 //   W2  src/ir/lower.ts:1764           OPEN, deliberately. `jsTagOf(
 //       instr.toType.tag)` — the box-to-dynamic hint crossing. Throws on a
 //       foreign partition. Closing it edits the frozen `IrDynamicLowering`
@@ -61,20 +57,19 @@
 
 import { describe, expect, it } from "vitest";
 
-import {
-  BytecodeEmitter,
-  BytecodeSink,
-  BytecodeTypeConverter,
-  OP,
-} from "../src/experimental/bytecode/bytecode-emitter.js";
 import type { IrDynamicLowering } from "../src/ir/backend/handles.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
-import { type FuncEntry, type Program, runProgram } from "../src/experimental/bytecode/bytecode-vm.js";
+import { emitBinary } from "../src/emit/binary.js";
 import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import type { JsTag } from "../src/ir/js-tag.js";
 import { JS_TAG_IDS } from "../src/ir/js-tag-domain.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { type IrLowerResolver, lowerIrFunctionBody, wasmValueTypeConverter } from "../src/ir/lower.js";
+import {
+  type IrLowerResolver,
+  lowerIrFunctionBody,
+  lowerIrFunctionToWasm,
+  wasmValueTypeConverter,
+} from "../src/ir/lower.js";
 import type { IrFunction, IrInstr, IrType } from "../src/ir/nodes.js";
 import { asBlockId, asValueId, irDynamic, irVal } from "../src/ir/nodes.js";
 import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
@@ -90,7 +85,7 @@ import {
   type TagNumericCoercion,
   type TagTruthiness,
 } from "../src/ir/tag-domain.js";
-import type { ValType } from "../src/ir/types.js";
+import { createEmptyModule, type ValType } from "../src/ir/types.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -252,15 +247,14 @@ describe("#3954 phase 3 — the synthetic domain is one JavaScript cannot produc
 
 // ───────────────────────────────────────────────────────────────────────────
 // PART 1 — what the seam DOES deliver: the domain's carrier decisions drive
-// real lowering, and the result runs on the real VM.
+// real lowering, and the result runs.
 // ───────────────────────────────────────────────────────────────────────────
 //
 // This is the strongest form of the phase-3 exercise that is actually
 // reachable. The IR's parameter and result types are DERIVED from
 // `ABACUS_TAG_DOMAIN.carrierKindOf`, not hand-written — so if the domain said
 // something different the program would lower differently. The production
-// `lowerIrFunctionBody` (the same entry point the WasmGC path uses) emits the
-// opcode stream, and the production `runProgram` executes it, and the answers
+// `lowerIrFunctionToWasm` lowers them, the engine runs the module, and the answers
 // are checked against Abacus's own semantics over `bigint` naturals.
 //
 // What this does NOT show: nothing here consults the domain INSIDE the
@@ -270,15 +264,9 @@ describe("#3954 phase 3 — the synthetic domain is one JavaScript cannot produc
 const irIdentities = createTestIrFunctionIdentityFactory("issue-3954-phase3");
 
 /**
- * The Abacus → bytecode-VM value representation, derived from the DOMAIN.
- *
- * The VM's value domain is homogeneous f64 (`bytecode-vm.ts` header), and it
- * already encodes references as f64 indices — `funcref ≡ f64(tableIndex)`,
- * struct ref ≡ `f64(heapIndex)`. A `"ref"`-carried Abacus partition therefore
- * rides an f64 HANDLE into the Abacus heap, exactly the convention the VM
- * documents for its own structs. That is a backend representation decision, and
- * it is the backend's to make: `TagCarrierKind` says "reference-shaped", not
- * which reference.
+ * The slot of an Abacus value, derived from the DOMAIN. A `"ref"`-carried partition rides an f64 HANDLE into the Abacus
+ * heap below. That is a backend representation decision, and it is the backend's to make: `TagCarrierKind` says
+ * "reference-shaped", not which reference.
  */
 function abacusSlotType(tag: TagId): ValType {
   const carrier = ABACUS_TAG_DOMAIN.carrierKindOf(tag);
@@ -290,7 +278,7 @@ function abacusSlotType(tag: TagId): ValType {
       // over `TagCarrierKind` rather than assuming this domain's shape.
       return { kind: "f64" };
     case "ref":
-      return { kind: "f64" }; // the VM's handle encoding
+      return { kind: "f64" }; // the handle into AbacusHeap
     case null:
       throw new Error(`abacus: ${abacusName(tag)} is payload-less and has no slot`);
   }
@@ -299,12 +287,12 @@ function abacusSlotType(tag: TagId): ValType {
 /** The Abacus runtime heap for this test: handle → arbitrary-precision value. */
 class AbacusHeap {
   private readonly cells: bigint[] = [];
-  /** Intern an exact natural, returning the f64 handle the VM will carry. */
+  /** Intern an exact natural, returning the f64 handle the program will carry. */
   alloc(value: bigint): number {
     this.cells.push(value);
     return this.cells.length - 1;
   }
-  /** Resolve a handle the VM produced back to the exact natural it denotes. */
+  /** Resolve a handle the program produced back to the exact natural it denotes. */
   read(handle: number): bigint {
     const cell = this.cells[handle];
     if (cell === undefined) throw new Error(`abacus: dangling handle ${handle}`);
@@ -312,36 +300,24 @@ class AbacusHeap {
   }
 }
 
-/**
- * Minimal resolver for the Abacus program. `resolveFunc` maps an Abacus
- * function name to its bytecode function-table index.
- */
-function abacusBytecodeResolver(table: ReadonlyMap<string, number>): IrLowerResolver {
-  let nextTypeIdx = 0;
-  return {
-    resolveFunc: (ref) => {
-      const idx = table.get(ref.name);
-      if (idx === undefined) throw new Error(`abacus: no table entry for ${ref.name}`);
-      return idx;
-    },
+/** A module of Abacus functions, in the order of their function indices. */
+function abacusModule(functions: readonly IrFunction[]): Uint8Array {
+  const module = createEmptyModule();
+  const resolver: IrLowerResolver = {
+    resolveFunc: (ref) => functions.findIndex(({ name }) => name === ref.name),
     resolveGlobal: () => {
       throw new Error("abacus: globals are not used by this program");
     },
     resolveType: () => {
       throw new Error("abacus: named types are not used by this program");
     },
-    internFuncType: () => nextTypeIdx++,
+    internFuncType: (type) => module.types.push(type) - 1,
   };
-}
-
-function toFuncEntry(sink: BytecodeSink, arity: number, nLocals: number): FuncEntry {
-  return {
-    code: sink.code.slice(),
-    constPool: sink.constPool.slice(),
-    arity,
-    nLocals,
-    exceptionTable: [],
-  };
+  functions.forEach((fn, index) => {
+    module.functions.push(lowerIrFunctionToWasm(fn, resolver).func);
+    module.exports.push({ name: fn.name, desc: { kind: "func", index } });
+  });
+  return emitBinary(module);
 }
 
 /**
@@ -446,36 +422,20 @@ function buildAbacusProgram(): { pick: IrFunction; share: IrFunction } {
 
 describe("#3954 phase 3 — PART 1: an Abacus program verifies, lowers and RUNS", () => {
   const { pick, share } = buildAbacusProgram();
-  const table = new Map([
-    ["pick", 0],
-    ["share", 1],
-  ]);
 
   it("the production verifier accepts it", () => {
     expect(verifyIrFunction(pick)).toEqual([]);
     expect(verifyIrFunction(share)).toEqual([]);
   });
 
-  it("the bytecode backend's legality gate accepts it", () => {
-    expect(verifyIrBackendLegality(pick, "bytecode")).toEqual([]);
-    expect(verifyIrBackendLegality(share, "bytecode")).toEqual([]);
+  it("both backends' legality gates accept it", () => {
+    for (const backend of ["wasmgc", "linear"] as const)
+      for (const fn of [pick, share]) expect(verifyIrBackendLegality(fn, backend)).toEqual([]);
   });
 
-  it("the real lower.ts + the real VM compute Abacus's answer, on bigints", () => {
-    const resolver = abacusBytecodeResolver(table);
-    const lowered = [pick, share].map((fn) =>
-      lowerIrFunctionBody(fn, resolver, new BytecodeEmitter(), new BytecodeTypeConverter()),
-    );
-    // Pin that the two-frame call path really ran: `pick` dispatches through
-    // OP.CALL in BOTH arms, so the answer below came from `share`'s frame.
-    expect(lowered[0]!.body.code.filter((op) => op === OP.CALL)).toHaveLength(2);
-    const program: Program = {
-      functions: [
-        toFuncEntry(lowered[0]!.body, 3, 3 + lowered[0]!.locals.length),
-        toFuncEntry(lowered[1]!.body, 1, 1 + lowered[1]!.locals.length),
-      ],
-      entry: 0,
-    };
+  it("the real lower.ts and Wasm compute Abacus's answer, on bigints", async () => {
+    const { instance } = await WebAssembly.instantiate(abacusModule([pick, share]) as BufferSource);
+    const run = instance.exports.pick as (rune: number, a: number, b: number) => number;
 
     // Two naturals far beyond IEEE-754's exact-integer range — the values are
     // never in an f64, only their HANDLES are, which is the whole point of a
@@ -484,11 +444,11 @@ describe("#3954 phase 3 — PART 1: an Abacus program verifies, lowers and RUNS"
     const big = heap.alloc(2n ** 200n + 1n);
     const bigger = heap.alloc(2n ** 300n - 7n);
 
-    expect(heap.read(runProgram(program, [GRINNING_FACE, big, bigger]))).toBe(2n ** 200n + 1n);
-    expect(heap.read(runProgram(program, [0x41, big, bigger]))).toBe(2n ** 300n - 7n);
+    expect(heap.read(run(GRINNING_FACE, big, bigger))).toBe(2n ** 200n + 1n);
+    expect(heap.read(run(0x41, big, bigger))).toBe(2n ** 300n - 7n);
     // U+1F600's high surrogate alone (0xD83D) is NOT the rune — a JS string
     // comparison over code units would see a match here and Abacus does not.
-    expect(heap.read(runProgram(program, [0xd83d, big, bigger]))).toBe(2n ** 300n - 7n);
+    expect(heap.read(run(0xd83d, big, bigger))).toBe(2n ** 300n - 7n);
   });
 });
 
@@ -525,43 +485,6 @@ function boxToAbacusNat(): IrFunction {
     valueCount: 2,
   };
 }
-
-describe("#3954 phase 3 — W1: the bytecode backend cannot carry a dynamic value at all", () => {
-  // This is the finding that most directly contradicts phase 3's own brief.
-  // The issue names `backend/bytecode-vm.ts` as the validation vehicle; that
-  // backend's legality gate rejects the `dynamic` IrType and the box/unbox/
-  // tag.test instructions outright, for a reason that has NOTHING to do with
-  // tag domains — the VM has no boxed-value representation. So no tag domain,
-  // JS or otherwise, can be exercised operationally through it.
-
-  it("rejects the `dynamic` IrType (legality.ts:451) — for JS and Abacus alike", () => {
-    const fn = boxToAbacusNat();
-    const errors = verifyIrBackendLegality(fn, "bytecode");
-    expect(errors.map((e) => e.message).join("\n")).toMatch(/bytecode backend does not support IR type 'dynamic'/);
-  });
-
-  it("rejects the `box` instruction itself (legality.ts:300)", () => {
-    const fn = boxToAbacusNat();
-    const errors = verifyIrBackendLegality(fn, "bytecode");
-    expect(errors.map((e) => e.message).join("\n")).toMatch(/bytecode backend does not support IR instruction 'box'/);
-  });
-
-  it("…and the same is true of a JS-domain dynamic — this is not about Abacus", () => {
-    // Control: swap the Abacus partition for an unrefined dynamic. Still
-    // rejected, so W1 is a backend-capability wall, not a seam wall. Naming it
-    // as such matters: closing the seam would not make this test pass.
-    const fn = boxToAbacusNat();
-    const jsFlavoured: IrFunction = {
-      ...fn,
-      resultTypes: [irDynamic()],
-      blocks: fn.blocks.map((b) => ({
-        ...b,
-        instrs: b.instrs.map((i) => (i.kind === "box" ? { ...i, toType: irDynamic(), resultType: irDynamic() } : i)),
-      })),
-    };
-    expect(verifyIrBackendLegality(jsFlavoured, "bytecode").length).toBeGreaterThan(0);
-  });
-});
 
 /**
  * A stand-in for the backend's dynamic-lowering handle.

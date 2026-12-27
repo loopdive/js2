@@ -15,6 +15,14 @@ export const CARRIER: IrType = Object.freeze({ kind: "val", val: Object.freeze({
 /** An unbranded i32: a selector, a flag or a sign. */
 export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
+/** The constant i32 `value` into `result`: a selector, or a flag a realm contract takes as one. */
+export const i32Const = (value: number, result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "i32", value },
+  result,
+  resultType: I32,
+});
+
 /** The JS Number, unboxed. */
 export const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 
