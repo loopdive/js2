@@ -10,15 +10,15 @@
 import { isLabelName } from "../shared/identifier-positions.js";
 import { ts } from "../ts-api.js";
 import { globalNames } from "./global-names.js";
+import type { CommonJsFile } from "./private-script-names.js";
 import { programTypeChecker } from "./program-type-checker.js";
 
 /** The binder's fields, which TypeScript's public types leave out. */
 type BoundSymbol = ts.Symbol & { readonly exportSymbol?: ts.Symbol };
-interface BoundNode extends ts.Node {
+interface BoundNode extends CommonJsFile {
   readonly locals?: ReadonlyMap<string, BoundSymbol>;
   readonly symbol?: BoundSymbol;
   readonly parent: BoundNode;
-  readonly commonJsModuleIndicator?: ts.Node;
 }
 
 type BoundFile = ts.SourceFile & BoundNode;
