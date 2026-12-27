@@ -6,10 +6,12 @@ import { mayPrintObjects } from "../compiler/console-uses.js";
 import { DEFERRING_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
 import { intlLibrary } from "../compiler/intl-library.js";
 import { CONSOLE_IMAGE, INTL_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
-import { FILES_ON_IMAGE, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
+import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
+import type { CompiledLibrary } from "../compiler/program-library.js";
 import { obtainableGlobals } from "../compiler/run-time-names.js";
 import { demandedLibraries } from "../compiler/realm-library-supply.js";
 import type { CompileError, CompileResult } from "../index.js";
+import type { ProgramFiles } from "../node-library/module-files.js";
 import { suppliesOf, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { compiledLibrary, ensureLibraryStore, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
@@ -55,18 +57,25 @@ const slowerBuild = ({ entryFile }: MultiTypedAST, message: string): CompileErro
   { message, line: 1, column: 1, severity: "warning", file: entryFile.fileName },
 ];
 
+/** What the compile of a program on Node's `library` has, and what `parts` say of it. */
+const onNode = (library: CompiledLibrary, parts: Pick<OnImage, "files" | "waits">): OnImage => ({
+  ...parts,
+  realmLibraries: [NODE_ON_IMAGE],
+  libraryImages: [{ source: NODE_IMAGE, load: () => library }],
+  needsImage: true,
+});
+
+/** (#10012) The same for a command whose modules of Node are the library's. It waits for its timers itself. */
+export const onCommandLibrary = ({ library, setsUpProcess }: NonNullable<ProgramFiles["onCompiledLibrary"]>): OnImage =>
+  onNode(library, { files: filesOnImage(setsUpProcess) });
+
 /** (#9294) On Node's library, where the store has it: to compile that takes minutes and more memory than a process has. */
-async function compileOnNode(ast: MultiTypedAST, compileWith: CompileWith): Promise<QuickCompile> {
-  // What wakes a program is exported by its entry, which makes a module of a script.
-  const library = ts.isExternalModule(ast.entryFile) ? storedLibrary(NODE_LIBRARY) : undefined;
-  if (!library) return { result: await compileWith({}), warnings: [] };
-  const quick = await compileWith({
-    files: FILES_ON_IMAGE,
-    waits: true,
-    realmLibraries: [NODE_ON_IMAGE],
-    libraryImages: [{ source: NODE_IMAGE, load: () => library }],
-    needsImage: true,
-  });
+async function compileOnNode(
+  ast: MultiTypedAST,
+  compileWith: CompileWith,
+  library: CompiledLibrary,
+): Promise<QuickCompile> {
+  const quick = await compileWith(onNode(library, { files: filesOnImage(), waits: true }));
   if (quick.success) return { result: quick, warnings: [] };
   const result = await compileWith({});
   // What the program's own fault is, that compile says too.
@@ -105,7 +114,12 @@ export async function compileOnStoredImage(
   if (!fitsNone && libraryLink !== "whole-program") {
     if (libraryLink) ensureLibraryStore();
     if (hasLibraryStore()) {
-      if (holdsNodeLibrary(ast)) return compileOnNode(ast, compileWith);
+      if (holdsNodeLibrary(ast)) {
+        // What wakes a program is exported by its entry, which makes a module of a script.
+        const library = ts.isExternalModule(ast.entryFile) ? storedLibrary(NODE_LIBRARY) : undefined;
+        if (library) return compileOnNode(ast, compileWith, library);
+        return { result: await compileWith({}), warnings: [] };
+      }
       const source = imageFor(ast);
       if (source) return compileOn(source, ast, compileWith);
     }

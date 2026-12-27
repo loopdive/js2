@@ -24,7 +24,7 @@ import {
 import type { LinearOnlyStep } from "./ir/prepared-program/linear-only-steps.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
-import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import { hostFor, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
 import {
   inLinearMemory,
   preparedPipelineArtifacts,
@@ -711,7 +711,8 @@ export function compilePreparedLibrary(input: PreparedPipelineInput) {
   if (prepared.kind !== "request") return prepared;
   const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
   if (result.kind !== "library") return result;
-  const uses = { asksHost: input.options.hostServices === true, besideLinear: input.besideLinear === true };
+  const host = hostFor(prepared.targetProfile.environment, input.options);
+  const uses = { host, besideLinear: input.besideLinear === true };
   return { kind: "library" as const, library: presentLibrary(result, uses) };
 }
 

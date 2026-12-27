@@ -17,6 +17,8 @@ tests/issue-9788-exported-functions-without-a-result.test.ts
 tests/issue-8530-local-records.test.ts
 tests/issue-3518-native-realm-requirements.test.ts
 tests/issue-9946-numbers-from-values-of-any-type.test.ts
+tests/issue-9294-program-on-node-library.test.ts
+tests/issue-10012-wasi-commands-on-node-library.test.ts
 tests/issue-9987-functions-in-functions.test.ts
 tests/issue-9268-stores-into-parameters.test.ts
 tests/issue-10147-stores-into-proven-parameters.test.ts

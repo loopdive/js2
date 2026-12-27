@@ -30,7 +30,7 @@ import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
-import { type CompiledLibrary, emitOnLibrary, libraryPart, putOnLibrary } from "./program-library.js";
+import { type CompiledLibrary, emitOnLibrary, hostFor, libraryPart, putOnLibrary } from "./program-library.js";
 import { emitBesideLibrary } from "./shared-library.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
@@ -144,13 +144,13 @@ export function lowerPreparedProgram(
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
     if (backend === "linear") return { module, started: false };
     const lowered = gcProgram(module);
-    const asksHost = options.hostServices === true;
+    const host = hostFor(environment, options);
     if (options.libraryLink === "dynamic") {
       // The library serves programs that reach other functions, too.
-      const beside = putOnLibrary(lowered, { ...library, onlyReached: false }, asksHost);
+      const beside = putOnLibrary(lowered, { ...library, onlyReached: false }, host);
       return { module: beside.module, started: false, emitOnLibrary: () => emitBesideLibrary(beside) };
     }
-    const placed = putOnLibrary(lowered, library, asksHost);
+    const placed = putOnLibrary(lowered, library, host);
     return { module: placed.module, started: false, emitOnLibrary: () => ({ binary: emitOnLibrary(placed) }) };
   }
   // What a caller asked to be told about property reads comes from those passes too.
