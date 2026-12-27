@@ -27,6 +27,18 @@ const compiled = async (source: string) => {
 describe("#10091 a program that uses Intl keeps the layouts of its objects", () => {
   it("answers as Node", () => agreesWithNode(PROGRAM, false, runnerOptions(), freshRealmOut), SLOW);
   it(
+    "makes an object of Intl whose prototype is a function",
+    () =>
+      agreesWithNode(
+        `var out = ""; function F() {} Object.defineProperty(F, "prototype", { value: function g(x, y) {} });
+var made = Reflect.construct(Intl.Locale, ["en"], F); out += made.length + typeof made.call;`,
+        false,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+  it(
     "holds wide records and no proxies",
     async () => {
       const functions = await compiled(PROGRAM);

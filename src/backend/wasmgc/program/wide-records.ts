@@ -19,15 +19,8 @@ import { chooseFixedKeys, useFixedFields } from "./wide-record-fixed-fields.js";
 import { assignmentRuns, fillRecords } from "./wide-record-runs.js";
 import { placedRead, wideKeyReader } from "./wide-record-key-reads.js";
 import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
-import {
-  allocateWideRecord,
-  wideAppend,
-  type WideLayout,
-  wideLoad,
-  wideMaterializer,
-  wideStore,
-  wideTypes,
-} from "./wide-record-layout.js";
+import { type WideLayout, wideTypes } from "./wide-record-layout.js";
+import { allocateWideRecord, wideAppend, wideLoad, wideMaterializer, wideStore } from "./wide-record-values.js";
 import { usePlaces } from "./wide-record-places.js";
 import { installShapeGlobals, wideAppends, wideRoot, wideSlot, wideStep, wideTable } from "./wide-record-shapes.js";
 

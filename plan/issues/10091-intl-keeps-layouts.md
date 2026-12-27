@@ -28,8 +28,12 @@ asks whether the object is a proxy (61,718 calls in the compiled checker), and n
 
 ## Implementation Plan
 
-- `src/ir/objects/function-prototypes.ts`: the survey leaves js2's own libraries out (`isLibrarySource`). They give
-  `Object.create` `null`, prototypes of built-ins and what the program's own code names, and that code is surveyed.
+- `src/ir/objects/function-prototypes.ts`: the survey leaves js2's own libraries out (`isLibrarySource`). The one
+  way from Intl to a function of the program is `newTarget.prototype`: a program with a `Reflect.construct` that gives a newTarget
+  keeps the carrier, as before.
+
+A known cost: `f.prototype = p`, where a parameter `p` holds a function, aborts by name also in a program with Intl. It always did
+in one without Intl (the header of `function-prototypes.ts` says so); the library hid it.
 
 ## Acceptance criteria
 

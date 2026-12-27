@@ -17,6 +17,9 @@ import {
   objectNull,
   recordGet,
   recordSet,
+  miss,
+  eqz,
+  block,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
   freshOrdinaryDataEntry,
@@ -29,13 +32,10 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/w
 import { lacksRoom } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-data.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { block } from "./wide-record-access.js";
 import { hashOf, PLACE, rootShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
 import { rememberPrototypes, unchangedPrototypes } from "./wide-record-shapes.js";
 import { flagsAre, GENERAL, loadTable, searchTable, tableLocals } from "./wide-record-tables.js";
 
-const miss = { op: "br_if", depth: 0 } as const;
-const eqz = { op: "i32.eqz" } as const;
 const isNull = { op: "object.is_null" } as const;
 const and = { op: "i32.and" } as const;
 const add = { op: "i32.add" } as const;

@@ -16,13 +16,17 @@ import {
   recordGet,
   recordSet,
   whileLoopInstrs,
+  miss,
+  eqz,
+  block,
+  unlessSame,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardExtensible } from "./record-table-reads.js";
-import { block } from "./wide-record-access.js";
-import { FILL, FIXED, publishShape, setFixed, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { FILL, FIXED, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { publishShape, setFixed } from "./wide-record-values.js";
 import { loadWideRecord } from "./wide-record-places.js";
 import { type Absence, unchangedPrototypes } from "./wide-record-shapes.js";
 
@@ -31,9 +35,6 @@ const LESSONS = 64;
 
 const anyref: ValType = { kind: "anyref" };
 const i32: ValType = { kind: "i32" };
-const miss = { op: "br_if", depth: 0 } as const;
-const eqz = { op: "i32.eqz" } as const;
-const unlessSame: NeutralInstr[] = [{ op: "object.same" }, eqz, miss];
 
 /** The fill of a run that assigns the keys in these globals. */
 export const fillGlobal = (d: WideLayout, keys: readonly number[]): GlobalDef<NeutralInstr> => ({

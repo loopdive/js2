@@ -13,16 +13,16 @@ import {
   objectAs,
   objectIs,
   recordGet,
+  eqz,
+  block,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { searchByIdentity } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD as E } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { block } from "./wide-record-access.js";
 import { hashOf, type WideLayout } from "./wide-record-layout.js";
 
-const eqz = { op: "i32.eqz" } as const;
 const and = { op: "i32.and" } as const;
 const [OBJECT, KEY] = [0, 1];
 

@@ -196,3 +196,10 @@ export function localSlotTable<K extends string>(
   });
   return { at, locals: keys.map((key) => table[key]) };
 }
+
+/** The code in one block: a `br 0` in it, such as {@link miss}, leaves it. */
+export const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
+export const miss = { op: "br_if", depth: 0 } as const;
+export const eqz = { op: "i32.eqz" } as const;
+/** Leaves the block unless the two objects on the stack are the same. */
+export const unlessSame: readonly NeutralInstr[] = [{ op: "object.same" }, eqz, miss];

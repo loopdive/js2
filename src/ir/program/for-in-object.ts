@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9343) The object that a for-in over a value of unknown kind walks. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { OBJECT_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
 import { createDataProperty } from "./dynamic-array-like.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
@@ -31,14 +32,14 @@ function indexKeysOf(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, 
 }
 
 /**
- * (#9343) The object a for-in walks: a string's String object, (#9741) a number's or a Boolean's own. The realm's key
- * list answers any other value. (#10076) Where the program holds no such object, it cannot reach the prototype either,
+ * (#9343) The object a for-in walks: a string's String object, (#9741) that of any other primitive. The realm's key list
+ * answers any other value. (#10079) Where the program holds no such object, it cannot reach the prototype either,
  * so an ordinary object with the same keys does.
  */
 export function dynamicForInObject(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const receiver = instr.args[0]!;
   const walked = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind !== "string" && kind !== "number" && kind !== "boolean") return [carried(receiver, r)];
+    if (!(kind in OBJECT_OF_PRIMITIVE)) return [carried(receiver, r)];
     const held = heldObjectOf(b, b.program.objects, receiver, kind, r);
     if (held) return held;
     return kind === "string" ? indexKeysOf(b, instr, receiver, r) : [realmCall("js.object.create-default", [], r)];

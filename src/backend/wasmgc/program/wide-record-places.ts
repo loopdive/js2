@@ -18,6 +18,9 @@ import {
   objectNull,
   recordGet,
   recordSet,
+  miss,
+  eqz,
+  block,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
@@ -29,12 +32,9 @@ import { projectionRewriter } from "./closed-projection.js";
 import { literalName } from "./literal-property-key.js";
 import { type SetSites, setKeys } from "./operand-start.js";
 import { literalKeyOperands } from "./receiver-helper-sites.js";
-import { accessLocals, block } from "./wide-record-access.js";
-import { hasRow, PLACE, rowOf, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { accessLocals } from "./wide-record-access.js";
+import { PLACE, SHAPE, type WideLayout, hasRow, rowOf } from "./wide-record-layout.js";
 import { contains, seek } from "../../../wasm/physical/code-columns.js";
-
-const miss = { op: "br_if", depth: 0 } as const;
-const eqz = { op: "i32.eqz" } as const;
 
 /** The record in parameter 0 and its shape. Leaves the block for anything else, also for a record without a shape. */
 export const loadWideRecord = (d: WideLayout, owner: number, shape: number): NeutralInstr[] => [

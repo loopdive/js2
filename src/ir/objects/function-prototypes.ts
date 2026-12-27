@@ -54,12 +54,18 @@ function spellsFunction(value: ts.Expression): boolean {
   return memberName(value) === "prototype" && isFunction((value as ts.PropertyAccessExpression).expression);
 }
 
+/** Whether `node` reads `Object.create` as a value, to call it by a name of the program. */
+const takesCreate = (node: ts.Node): boolean =>
+  memberName(node) === "create" &&
+  !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
+  !(ts.isExpression(node) && isStoreOnlyTarget(node));
+
 const isFunctionConstructor = ({ family }: RealmConstructor): boolean => family === "function";
 
 /**
  * Reads the nodes of a program one by one, then answers. `byName` are the constructors that the program reads off the
- * global object. (#10082) js2's own libraries make no function a prototype, but `Object.create` has a name in the one of
- * Intl, and the proxy carrier keeps every object of the program from a layout of its own.
+ * global object. (#10091) js2's own libraries make no function a prototype by themselves: the one of Intl, which has a name
+ * for `Object.create`, takes what a `Reflect.construct` of the program gives it as the newTarget's `prototype`.
  */
 export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
   const functionNames = new Set<string>();
@@ -67,12 +73,15 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
   let [givesFunction, readsPrototypes, createIsValue, reflectsNewTarget] = [false, false, false, false];
   let [setsLiterals, changesInstances] = [false, false];
   let functionIsValue = byName.some(isFunctionConstructor);
-  let inLibrary = false;
+  let libraryCreates = false;
   return {
     /** `objectStatic` is the static of `Object` that `node` calls, `value` the realm constructor it reads as a value. */
     note(node: ts.Node, objectStatic: string | undefined, value: RealmConstructor | undefined): void {
-      if (ts.isSourceFile(node)) inLibrary = isLibrarySource(node);
-      if (inLibrary) return;
+      if (isLibrarySource(node.getSourceFile())) {
+        libraryCreates ||= takesCreate(node);
+        return;
+      }
+      createIsValue ||= takesCreate(node);
       functionIsValue ||= value !== undefined && isFunctionConstructor(value);
       reflectsNewTarget ||= mayReflectNewTarget(node);
       const ofInstances = instancePrototype(node);
@@ -92,12 +101,7 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
           !!node.initializer &&
           spellsFunction(skipOuterExpressions(node.initializer)));
       if (isFunction && node.name && ts.isIdentifier(node.name)) functionNames.add(node.name.text);
-      const member = memberName(node);
-      readsPrototypes ||= member === "getPrototypeOf";
-      createIsValue ||=
-        member === "create" &&
-        !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
-        !(ts.isExpression(node) && isStoreOnlyTarget(node));
+      readsPrototypes ||= memberName(node) === "getPrototypeOf";
     },
     /**
      * Bundlers call both statics by names of their own: `__create(__getProtoOf(module))`. (#9567) What
@@ -106,7 +110,7 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
     mayLinkFunction: (): boolean =>
       givesFunction ||
       (createIsValue && readsPrototypes) ||
-      (functionIsValue && reflectsNewTarget) ||
+      ((functionIsValue || libraryCreates) && reflectsNewTarget) ||
       [...givenNames].some((name) => functionNames.has(name)),
     /**
      * (#9722) Whether the prototype of an object that a literal or a class makes may be a function or a proxy: only where

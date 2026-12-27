@@ -6,7 +6,8 @@ import { preparedValidationEnabled } from "../../../shared/contracts/prepared-va
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { GlobalVariableSlots } from "./global-variable-cells.js";
-import { globalVariableSlots, stringMethodSlots } from "./global-variable-slots.js";
+import { globalVariableSlots } from "./global-variable-slots.js";
+import { stringMethodSlots } from "./string-method-slots.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {

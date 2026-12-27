@@ -11,6 +11,8 @@ import {
   objectAs,
   objectIs,
   recordGet,
+  miss,
+  block,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
@@ -19,13 +21,12 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { seek } from "../../../wasm/physical/code-columns.js";
 import { projectionRewriter } from "./closed-projection.js";
-import { block } from "./wide-record-access.js";
-import { FIXED, setFixed, type WideLayout } from "./wide-record-layout.js";
+import { FIXED, type WideLayout } from "./wide-record-layout.js";
+import { setFixed } from "./wide-record-values.js";
 import type { PlacedAccess, PlacedKey } from "./wide-record-places.js";
 import { fixedKeysGlobal } from "./wide-record-shapes.js";
 
 const [OBJECT, VALUE] = [0, 2];
-const miss = { op: "br_if", depth: 0 } as const;
 
 /** The access of a literal key with a place, for the key with the fixed slot `fixed`. */
 function fixedAccess(

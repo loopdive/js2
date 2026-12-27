@@ -5,7 +5,13 @@
 // the same name gets another one.
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type {
+  FunctionReservation,
+  GlobalReservation,
+  PhysicalModuleReservations,
+  PhysicalModuleStorage,
+  TypeReservation,
+} from "../../../wasm/physical/module-reservations.js";
 
 export interface RealmCellSlots {
   /** The global that holds the object. */
@@ -15,6 +21,34 @@ export interface RealmCellSlots {
   readonly findOwn: number;
   /** The function that starts the realm, and so defines the properties. */
   readonly initialize: number;
+}
+
+/** The parts of the realm's kernel that an entry of one of its objects is found with. */
+export interface CellKernel {
+  readonly kernel: {
+    readonly objects: readonly { readonly id: string; readonly global: GlobalReservation }[];
+    readonly functions: { readonly initialize: FunctionReservation };
+  };
+  readonly layouts: { readonly object: TypeReservation; readonly propEntry: TypeReservation };
+  readonly lookup: { readonly findOwn: FunctionReservation };
+}
+
+/** What finds the entries of the object `id`, where the realm has it. */
+export function cellSlots(
+  tx: PhysicalModuleReservations,
+  { kernel, layouts, lookup }: CellKernel,
+  id: string,
+): RealmCellSlots | undefined {
+  const object = kernel.objects.find((candidate) => candidate.id === id);
+  return (
+    object && {
+      object: tx.physicalIndex(object.global),
+      objectType: layouts.object.typeIndex,
+      entryType: layouts.propEntry.typeIndex,
+      findOwn: tx.physicalIndex(lookup.findOwn),
+      initialize: tx.physicalIndex(kernel.functions.initialize),
+    }
+  );
 }
 
 export function realmCells(mod: PhysicalModuleStorage<NeutralInstr>, slots: RealmCellSlots) {

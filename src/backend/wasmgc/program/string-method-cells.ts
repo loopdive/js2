@@ -2,7 +2,14 @@
 //
 // (#9614) The methods of a text, `text.charCodeAt`, are read from their entries of String.prototype instead of searching
 // its table each time. A program can replace, delete or redefine a method: the entry says so.
-import { globalGet, localGet as get, objectIs, recordGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  eqz,
+  globalGet,
+  localGet as get,
+  miss,
+  objectIs,
+  recordGet,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
@@ -26,8 +33,6 @@ export interface StringMethodSlots extends RealmCellSlots {
   readonly hashedString: number;
 }
 
-const miss = { op: "br_if", depth: 0 } as const;
-
 /** (value, key, entry): the read of {@link StringMethodSlots.read}, which asks the entry of the key first. */
 const cellReader = (slots: StringMethodSlots, typeIdx: number): WasmFunction<NeutralInstr> => ({
   name: "__read_string_method",
@@ -39,7 +44,7 @@ const cellReader = (slots: StringMethodSlots, typeIdx: number): WasmFunction<Neu
       op: "block",
       blockType: { kind: "empty" },
       body: [
-        ...[get(0), objectIs(slots.text), { op: "i32.eqz" } as const, miss],
+        ...[get(0), objectIs(slots.text), eqz, miss],
         ...[get(2), { op: "object.is_null" } as const, miss],
         ...[...maskOwnDataEntryFlags(slots.entryType, 2), miss],
         ...[get(2), recordGet(slots.entryType, PROP_ENTRY_FIELD.value), { op: "return" } as const],

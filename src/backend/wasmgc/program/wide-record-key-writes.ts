@@ -10,16 +10,18 @@ import {
   objectAs,
   recordGet,
   recordSet,
+  block,
+  unlessSame,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardExtensible, guardLiveRecord } from "./record-table-reads.js";
-import { block, hashedKey, type WideCalls, writeBody } from "./wide-record-access.js";
-import { PLACE, SHAPE, storeRow, type WideLayout } from "./wide-record-layout.js";
+import { hashedKey, type WideCalls, writeBody } from "./wide-record-access.js";
+import { PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { storeRow } from "./wide-record-values.js";
 import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
 import { provenAbsent } from "./wide-record-shapes.js";
 
-const unlessSame: NeutralInstr[] = [{ op: "object.same" }, { op: "i32.eqz" }, { op: "br_if", depth: 0 }];
 const done: NeutralInstr[] = [n(1), { op: "return" }];
 
 const [OBJECT, KEY, VALUE, KEY_PLACE] = [0, 1, 2, 3];

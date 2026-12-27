@@ -7,7 +7,7 @@ function keys(o) { var r = []; for (var k in o) if (Object.prototype.hasOwnPrope
 function all(o) { var r = ""; for (var k in o) r += k + "."; return r; }
 function walk(v) { out += all(v) + "|" + keys(v) + ";"; }
 `;
-const VALUES = `["", "abc", "a\\u{1F600}", "0123456789ab", 5, NaN, true, false, null, undefined, { a: 1, b: 2 }, [7, 8], function () {}]`;
+const VALUES = `["", "abc", "a\\u{1F600}", "0123456789ab", 5, NaN, true, false, 7n, Symbol("s"), null, undefined, { a: 1, b: 2 }, [7, 8], function () {}]`;
 const ROWS: readonly (readonly [string, string])[] = [
   ["texts, numbers and Booleans beside objects", `${VALUES}.forEach(walk);`],
   ["where the program holds String objects", `walk(new String("xy")); ${VALUES}.forEach(walk);`],
