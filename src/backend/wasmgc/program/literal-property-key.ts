@@ -80,7 +80,7 @@ export function descriptorStoreKey(mod: KeyModule, op: NeutralInstr, slots: KeyL
 
 /**
  * The literal property key that a row of a function of `mod` loads, itself or through a local for which the writes of the
- * function say all.
+ * function say all. The same for instruction objects is `literalLocals` in `receiver-helper-sites.ts`.
  */
 export function literalKeyRows(mod: PackedStorage, hashedString: number) {
   const { code } = mod;

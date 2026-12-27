@@ -288,7 +288,7 @@ export function populateLiteralTables<M extends PhysicalModuleStorage<NeutralIns
   program: ReadonlySet<number>,
 ): Packed<M> {
   const { code } = mod;
-  const calls = rowCallMatcher(mod, code);
+  const calls = rowCallMatcher(mod);
   const maker = d.literal === undefined ? [] : code.rowsOf(mod.functions[d.literal]!.list);
   const [prototype, cast, make] = maker;
   const literal =

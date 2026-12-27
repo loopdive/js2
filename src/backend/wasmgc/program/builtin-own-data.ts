@@ -38,7 +38,7 @@ export function builtinOwnData(
     return;
   const probe = ownDataProbe(fast, getter);
   if (!probe) return;
-  const calls = rowCallMatcher(mod, code);
+  const calls = rowCallMatcher(mod);
   return (allocate: (slot: LocalDef) => number) => {
     const inline = ownDataInliner(probe, allocate);
     /** `load` reads the object that the getter in `row` answers. */

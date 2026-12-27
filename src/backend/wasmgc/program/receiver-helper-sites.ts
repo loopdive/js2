@@ -3,7 +3,7 @@
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import {
   codeRows,
   contains,

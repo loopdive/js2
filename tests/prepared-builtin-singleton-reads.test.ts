@@ -146,6 +146,16 @@ it("reads in place where another function has a copy of the program's code, but 
   expect(next.functions[6]!.body).toEqual(mod.functions[6]!.body);
 });
 
+it("reads in place wherever a function uses a list that it uses more than once", () => {
+  const mod = fixture();
+  const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
+  const shared = [call(1), { op: "drop" } as const];
+  mod.functions[3]!.body = [block(shared), block([block(shared)]), nil];
+  const [first, second] = inPlace(mod).functions[3]!.body as { body: NeutralInstr[] }[];
+  expect(first!.body.map(({ op }) => op)).toEqual(["global.get", "i32.const", "i32.eq", "if", "drop"]);
+  expect(second!.body).toEqual([first]);
+});
+
 it("uses the original initializer during reentry and after failure or a state write", () => {
   const mod = fixture();
   const next = inPlace(mod);

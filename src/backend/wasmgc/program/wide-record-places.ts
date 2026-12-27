@@ -27,7 +27,6 @@ import { literalKeyRows } from "./literal-property-key.js";
 import { type KeyRow, setKeyRows } from "./operand-start.js";
 import { accessLocals, block } from "./wide-record-access.js";
 import { PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
-import { contains, seek } from "../../../wasm/physical/code-columns.js";
 
 const miss = { op: "br_if", depth: 0 } as const;
 const eqz = { op: "i32.eqz" } as const;
@@ -119,7 +118,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   accesses: readonly PlacedAccess[],
 ): Packed<M> {
   const { code } = mod;
-  const calls = rowCallMatcher(mod, code);
+  const calls = rowCallMatcher(mod);
   const setKey = setKeyRows(mod);
   const keys = accesses.map((access) => ({ ...access, keyOf: access.keyOf(code, setKey) }));
   const literalKeys = literalKeyRows(mod, d.hashedString);

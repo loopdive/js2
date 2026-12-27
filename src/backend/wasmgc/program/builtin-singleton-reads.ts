@@ -106,7 +106,7 @@ interface Reader {
 /** The getters that still have the body they were made with. */
 function singletonReaders(mod: PackedStorage, slots: Sites, types: readonly PhysicalTypeEntry[]) {
   const { code } = mod;
-  const calls = rowCallMatcher(mod, code);
+  const calls = rowCallMatcher(mod);
   const readers = new Map<number, Reader>();
   for (const [getter, singleton] of slots.getters) {
     const fn = mod.functions[getter];
@@ -146,6 +146,38 @@ function singletonReaders(mod: PackedStorage, slots: Sites, types: readonly Phys
   return readers;
 }
 
+/** What is known at a place of the code about the realm being there. */
+interface Readiness {
+  /** The code only gets here with a finished realm. */
+  isProven: boolean;
+  /** Where the result of the first test of this stretch goes into a local, once a second read asks for it. */
+  test: number | "kept" | undefined;
+}
+
+/** Writes the reads of one function: the load of the object, behind a test where nothing proves the realm. */
+function readWriter(code: PackedCode, state: number, allocate: (slot: LocalDef) => number) {
+  let shared: number | undefined;
+  return (out: CodeEntry[], row: number, { load, list, blockType }: Reader, readiness: Readiness) => {
+    if (readiness.isProven) {
+      out.push(...load);
+      return;
+    }
+    if (readiness.test === undefined) {
+      out.push(globalGet(state), n(BUILTIN_REALM_INITIALIZED), { op: "i32.eq" });
+      readiness.test = out.length;
+    } else {
+      shared ??= allocate({ name: "builtinRealmReady", type: i32 });
+      if (readiness.test !== "kept") out.splice(readiness.test, 0, tee(shared));
+      readiness.test = "kept";
+      out.push(get(shared));
+    }
+    // A false cached result only takes the original getter. It cannot
+    // claim readiness after reentry or if only part of bootstrap ran.
+    const test: NeutralInstr = { op: "if", blockType, then: [], else: [] };
+    out.push({ of: test, nested: [list, code.add([row])] });
+  };
+}
+
 /** Reads the objects of the realm in place, behind one test for all of a stretch without branches and calls. */
 export function readBuiltinsInPlace<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: Packed<M>,
@@ -160,6 +192,13 @@ export function readBuiltinsInPlace<M extends PhysicalModuleStorage<NeutralInstr
     const callee = code.callee(row);
     return callee === undefined ? undefined : readers.get(physicalFunctionIndex(mod, callee));
   };
+  /** Whether the branch in `row` leaves unless the realm is there. */
+  const provesRealm = (row: number, start: number) =>
+    row - 3 >= start &&
+    code.is(row, "br_if") &&
+    code.is(row - 1, "i32.ne") &&
+    isReady(code, row - 2) &&
+    code.is(row - 3, "global.get", slots.state);
   const ownData = builtinOwnData(mod, types, slots);
   const isSought = code.holding((row) => !!readerOf(row));
   const functions = mod.functions.map((fn, index) => {
@@ -170,7 +209,7 @@ export function readBuiltinsInPlace<M extends PhysicalModuleStorage<NeutralInstr
     const extra: LocalDef[] = [];
     const allocate = (slot: LocalDef) => local + extra.push(slot) - 1;
     const inline = isOfProgram ? ownData?.(allocate) : undefined;
-    let shared: number | undefined;
+    const writeRead = readWriter(code, slots.state, allocate);
     let count = 0;
     const rewritten = new Map<number, number>();
     /** Lists in the order of the code, which decides on the numbers of the locals and which reads are within the limit. */
@@ -179,53 +218,32 @@ export function readBuiltinsInPlace<M extends PhysicalModuleStorage<NeutralInstr
       const known = rewritten.get(list);
       if (known !== undefined) return known;
       const [start, end] = [code.start(list), code.end(list)];
-      const before = count;
-      let knownReady = false;
-      let priorCheck: number | undefined;
+      let readiness: Readiness = { isProven: false, test: undefined };
+      let isChanged = false;
       const out: CodeEntry[] = [];
       for (let row = start; row < end; row++) {
         const reader = isOfProgram || code.isMarked(row, "readsBuiltin") ? readerOf(row) : undefined;
         if (!reader || count >= maxSitesPerFunction) {
-          if (!straightLine.has(code.name(row))) {
-            knownReady =
-              row - 3 >= start &&
-              code.is(row, "br_if") &&
-              code.is(row - 1, "i32.ne") &&
-              isReady(code, row - 2) &&
-              code.is(row - 3, "global.get", slots.state);
-            priorCheck = undefined;
-          }
-          const nested = Array.from(code.nestedIn(row), rewrite);
-          out.push(nested.length ? { of: row, nested } : row);
+          if (!straightLine.has(code.name(row))) readiness = { isProven: provesRealm(row, start), test: undefined };
+          const before = Array.from(code.nestedIn(row));
+          const nested = before.map(rewrite);
+          const isSame = nested.every((inner, i) => inner === before[i]);
+          out.push(isSame ? row : { of: row, nested });
+          isChanged ||= !isSame;
           continue;
         }
         count++;
-        if (knownReady) out.push(...reader.load);
-        else {
-          if (priorCheck !== undefined) {
-            shared ??= allocate({ name: "builtinRealmReady", type: i32 });
-            if (priorCheck >= 0) out.splice(priorCheck, 0, tee(shared));
-            priorCheck = -1;
-            out.push(get(shared));
-          } else {
-            out.push(globalGet(slots.state), n(BUILTIN_REALM_INITIALIZED), { op: "i32.eq" });
-            priorCheck = out.length;
-          }
-          // A false cached result only takes the original getter. It cannot
-          // claim readiness after reentry or if only part of bootstrap ran.
-          const test: NeutralInstr = { op: "if", blockType: reader.blockType, then: [], else: [] };
-          out.push({ of: test, nested: [reader.list, code.add([row])] });
-        }
+        isChanged = true;
+        writeRead(out, row, reader, readiness);
         const site = inline?.(row, end, reader.load[0]!);
         if (site) {
           out.push(...site.body);
           row = site.last;
           // The original Get can call user code on a miss.
-          knownReady = false;
-          priorCheck = undefined;
+          readiness = { isProven: false, test: undefined };
         }
       }
-      const result = count > before ? code.add(out) : list;
+      const result = isChanged ? code.add(out) : list;
       rewritten.set(list, result);
       return result;
     }

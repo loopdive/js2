@@ -33,7 +33,7 @@ wide records (`placeKeys`) and the reads of built-in objects in place (`planBuil
 - The program goes into columns right behind `outlineBuiltinArms`; the three steps read and write rows.
 - What the program's own code reads was known by the identity of call objects. It becomes a mark on the call
   (`readsBuiltin`), set before other steps copy calls into native functions.
-- `withChangedLists` (`packed-code.ts`) is the one way to change lists that functions can share; `literalKeyRows`,
+- `withChangedLists` (`packed-code.ts`) changes lists that functions can share, inner lists first; `literalKeyRows`,
   `rowCallMatcher` and `operandStart` by position replace the versions for objects where nothing on objects needs them.
 - The walk of the built-in reads stays in the order of the code: it numbers the locals and counts up to the limit.
 - Acceptance: same bytes in both backends, no slower. Quality: no search index in the three steps, one matcher for keys.
@@ -41,3 +41,12 @@ wide records (`placeKeys`) and the reads of built-in objects in place (`planBuil
 ## Result (2026-12-27)
 
 Same bytes for Acorn, the 805 programs and 28 builds for linear memory and with host services.
+
+A review compared about 100,000 random modules, old against new. It found one fault: a list that a function uses twice was
+only changed at its first use (repaired, with a test). Three differences stay. None occurs in the programs above, and
+the code stays right in each:
+
+- A copy of a marked call in an outlined arm keeps the mark, so the helper reads the object in place too.
+- Two equal arms, one in the program's code and one in native code, are no longer one group for outlining if they hold
+  such a call.
+- Where a function uses a list twice, globals for places of keys and array readers can get other numbers.

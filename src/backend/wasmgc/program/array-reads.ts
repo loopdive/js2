@@ -54,7 +54,7 @@ export function specializeArrayReads<M extends PhysicalModuleStorage<NeutralInst
   if (!s?.arrays) return mod;
   const { arrays } = s;
   const { code } = mod;
-  const calls = rowCallMatcher(mod, code);
+  const calls = rowCallMatcher(mod);
   const literalKeys = literalKeyRows(mod, s.hashedString);
   const readers: PackedFunction[] = [];
   const known = new Map<string, number>();
