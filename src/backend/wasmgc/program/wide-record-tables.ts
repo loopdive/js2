@@ -48,10 +48,6 @@ export const loadTable = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
   { op: "i32.sub" },
   set(at.mask),
 ];
-export const entryKey = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
-  get(at.entry),
-  recordGet(d.propEntry, E.key),
-];
 export const searchTable = (
   d: WideLayout,
   at: TableLocals,

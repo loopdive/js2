@@ -81,6 +81,18 @@ export type BuiltinMethodBuilders = ObjectStaticBuilders;
 
 const PRIMITIVES = Object.keys(WRAPPER_OF_PRIMITIVE) as CarrierKind[];
 
+/** Whether `method` is the realm's function object `id` (SameValue). */
+export function isRealmFunction(
+  b: ChainBuilders,
+  instr: IrInstr,
+  id: string,
+  method: IrValueId,
+): Omit<BuiltinMethodTest, "answer"> {
+  const [builtin, cond] = [b.fresh(), b.fresh()];
+  const equals = b.intrinsic(instr, "js.value.strict_eq", [method, builtin], cond);
+  return { instrs: [...b.realmIntrinsic(id, builtin), equals], cond };
+}
+
 /**
  * Whether `method` is the realm's function object `id` (SameValue), or (#8157) any of the function objects `id`,
  * answering `answer`.
@@ -92,12 +104,9 @@ export function identityTest(
   method: IrValueId,
   answer: Arm,
 ): BuiltinMethodTest {
-  const instrs: IrInstr[] = [];
-  const conds = (typeof id === "string" ? [id] : id).map((each) => {
-    const [builtin, cond] = [b.fresh(), b.fresh()];
-    instrs.push(...b.realmIntrinsic(each, builtin), b.intrinsic(instr, "js.value.strict_eq", [method, builtin], cond));
-    return cond;
-  });
+  const tests = (typeof id === "string" ? [id] : id).map((each) => isRealmFunction(b, instr, each, method));
+  const instrs = tests.flatMap((test) => test.instrs);
+  const conds = tests.map((test) => test.cond);
   const cond = conds.reduce((any, next) => {
     const either = b.fresh();
     instrs.push({ kind: "binary", op: "i32.or", lhs: any, rhs: next, result: either, resultType: BOOLEAN });
