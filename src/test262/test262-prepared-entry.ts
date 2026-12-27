@@ -63,6 +63,7 @@ import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js
 import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
+import { GivenUp } from "../ir/analysis/object-flow/given-up.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import {
   type CompileBackend,
@@ -654,6 +655,7 @@ function present(
     libraries: [],
     writtenOver: new Map(),
   };
+  const givenUp = new GivenUp();
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
       graph,
@@ -664,12 +666,15 @@ function present(
         skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
         ...(standalone &&
-          standaloneSourceAnalysis({
-            isScript: scriptGoal,
-            sharesRealm: options.sharesRealm,
-            guardsKeys: options.guardKeys,
-            globalNames: options.globalNames,
-          })),
+          standaloneSourceAnalysis(
+            {
+              isScript: scriptGoal,
+              sharesRealm: options.sharesRealm,
+              guardsKeys: options.guardKeys,
+              globalNames: options.globalNames,
+            },
+            givenUp,
+          )),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
