@@ -39,3 +39,9 @@ limit reached" for both speed lanes, and "731 executed, upstream count 1761, 170
 - Both TypeScript lanes compile, answer as Node does and have a time.
 - A program that reaches such code still fails its lane (`tests/issue-8054-prepared-benchmark-compile.test.ts`).
 - The card names the unit of each count (`tests/issue-10067-npm-coverage-view.test.ts`).
+
+## Follow-up: no text of the module
+
+`compilePreparedBenchmark` left `emitWat` at its default, so every benchmark also wrote its module as text, which nothing
+reads. TypeScript's program (46 MB) ran out of memory on 16 GB. Without the text a run gets past that point; whether 16 GB
+suffice for the whole lane is what the page's next refresh shows.
