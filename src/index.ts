@@ -329,7 +329,7 @@ export interface CompileError {
   /** Whether the diagnostic is fatal (`"error"`) or advisory (`"warning"`). */
   severity: "error" | "warning";
   /** TS diagnostic code (number), or a compiler-owned string code: `"invalid-module"` /
-   *  `"validation-skipped"` (see {@link CompileOptions.validate}). */
+   *  `"validation-skipped"` (see {@link CompileOptions.validate}), `"optimizer-warning"`. */
   code?: number | string;
   /**
    * Source file the diagnostic originated in (#1929). Populated from
@@ -750,6 +750,7 @@ import { failResult } from "./compiler/output.js";
 import { resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { printConsoleOutput } from "./runtime/console-output.js";
+import { keptBuild } from "./ir-option/build-store.js";
 import { compileOnIrPath, type IrPathProgram } from "./ir-option/compile.js";
 import { linkLibrary } from "./runtime/library-link.js";
 
@@ -775,7 +776,7 @@ export async function compile(source: string, options?: CompileOptions): Promise
 }
 
 const compileProgram = async (program: IrPathProgram, options: CompileOptions = {}): Promise<CompileResult> => {
-  const result = await compileOnIrPath(program, options);
+  const result = await keptBuild({ program, options }, () => compileOnIrPath(program, options));
   if (result.linear) withImportObject(result.linear);
   return withImportObject(result);
 };

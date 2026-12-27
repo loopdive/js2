@@ -521,6 +521,11 @@ itself, or from `<dir>`: ship the two files together.
 Keeps the optimized functions of a build in `<dir>` (safe to delete; `--cache-dir=<dir>` also works), and
 later builds link them instead of making them again. The output is the same.
 
+The finished build is kept too. While the program, its options, js2 and
+`wasm-opt` stay the same, the next build takes it from there: less than a second
+for a program that takes half a minute to compile. Builds that failed, or that
+`wasm-opt` gave up on, are not kept.
+
 With `-O0` or `--prefer quick-build`, a build for development, a
 program that prints objects is linked to a compiled console library, and one
 that uses timers or the web platform's classes (`URL`, `Headers`, `Response`,

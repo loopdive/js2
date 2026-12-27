@@ -22,6 +22,7 @@ import {
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
+import { OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
 import { type BridgedExport, callableExports, isIdentifierName } from "../value-bridge-exports.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
@@ -371,7 +372,14 @@ async function withOptimizedLibrary(result: CompileResult, options: CompileOptio
   const requested = requestedOptimization(options);
   if (!requested || !result.success || !result.libraryModule) return result;
   const { library, warning } = await optimizedLibrary(result.libraryModule, requested);
-  if (warning) result.errors.push({ message: `Library: ${warning}`, line: 0, column: 0, severity: "warning" });
+  if (warning)
+    result.errors.push({
+      message: `Library: ${warning}`,
+      line: 0,
+      column: 0,
+      severity: "warning",
+      code: OPTIMIZER_WARNING,
+    });
   return { ...result, libraryModule: library };
 }
 

@@ -9469,6 +9469,14 @@
       "layer": "foundation"
     },
     {
+      "path": "src/cli-build-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10100",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/cli-cache-directory.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9483,6 +9491,14 @@
       "destination": "compiler",
       "owner": "9580",
       "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/ir-option/build-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10100",
+      "nextBoundary": "Move with src/ir-option/compile.ts, whose results it keeps."
     },
     {
       "path": "src/ir-option/compiled-library-store.ts",
