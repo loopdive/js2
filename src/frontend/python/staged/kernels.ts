@@ -3,7 +3,7 @@
 import type { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../../../ir/builder.js";
 import { type PlacedFunctions, placeFunctions, segmentsOf } from "../../../link/compiled-functions.js";
-import { PYTORCH } from "../../../shared/contracts/compiled-functions.js";
+import { HOST_KERNELS, PYTORCH } from "../../../shared/contracts/compiled-functions.js";
 import type { HostStub } from "../../../shared/contracts/host-stub.js";
 import type { DataSegment, ModuleHome } from "../../addressed-module.js";
 import { Code, type CValue } from "../../c/code.js";
@@ -19,6 +19,11 @@ import { F64 } from "../types.js";
 import { PYTORCH_KERNELS } from "./torch/generated/pytorch-kernels.js";
 
 const FILE = "<kernels>";
+
+export interface KernelOptions {
+  /** The host calculates `HOST_KERNELS`, with the program's memory in place. */
+  readonly hostKernels?: boolean;
+}
 
 /** What the finished module needs for the kernels beside their functions. */
 export interface KernelImage {
@@ -50,17 +55,18 @@ export class KernelCode implements ForeignCode {
   }
 
   /** Translates all that was asked for. */
-  finish(): KernelImage {
+  finish({ hostKernels = false }: KernelOptions = {}): KernelImage {
     this.module.finish();
     const { hosts, segments, data } = this.module;
-    const compiledStubs = hosts.filter(({ from }) => from === PYTORCH);
+    const isInside = ({ from, host }: HostStub) => from === PYTORCH && !(hostKernels && HOST_KERNELS.has(host));
+    const compiledStubs = hosts.filter(isInside);
     const compiled = placeFunctions(
       PYTORCH_KERNELS,
       compiledStubs.map(({ host }) => host),
       (size, alignment) => data.reserve(size, alignment),
     );
     return {
-      hosts: hosts.filter(({ from }) => from !== PYTORCH),
+      hosts: hosts.filter((stub) => !isInside(stub)),
       compiled,
       compiledStubs,
       segments: [...segments, ...segmentsOf(compiled)],

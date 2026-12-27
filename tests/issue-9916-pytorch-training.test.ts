@@ -14,7 +14,7 @@ const { JS2_CHROMIUM } = process.env;
 const FIXTURES = new URL("fixtures/python/training/", import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, FIXTURES), "utf8");
 const compiled = (program: string, accelerator?: Accelerator) =>
-  compileEvaluatedPython({ name: "main.py", text: read(`${program}.py`) }, () => undefined, accelerator);
+  compileEvaluatedPython({ name: "main.py", text: read(`${program}.py`) }, () => undefined, { accelerator });
 
 describe("PyTorch programs that train", { timeout: 120_000 }, () => {
   it.each(["gradients", "spiral", "shapes", "long_list", "careful"])(

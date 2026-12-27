@@ -9,7 +9,7 @@ import { expectClose } from "./helpers/close-numbers.js";
 const read = (name: string): string =>
   readFileSync(new URL(`fixtures/python/evaluated/${name}`, import.meta.url), "utf8");
 const compiled = (text: string, accelerator?: Accelerator) =>
-  compileEvaluatedPython({ name: "main.py", text }, () => undefined, accelerator);
+  compileEvaluatedPython({ name: "main.py", text }, () => undefined, { accelerator });
 
 describe("PyTorch's own files", { timeout: 60_000 }, () => {
   it.each(["objects", "modules"])("print what the original prints: %s", async (name) => {
