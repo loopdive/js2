@@ -378,7 +378,7 @@ functions of Python's library keep one version for each combination of types and
 | `dynamic.ts` | the operations that `any.ts` asks for |
 | `names.ts` | the built-in functions and types |
 | `prelude.ts` | texts and errors on their way across, in Python |
-| `library.ts` | what a program takes from `third_party/cpython/objects.wasm` |
+| `library.ts` | what a program takes from `third_party/cpython/objects.wasm`, or from `integers.wasm` if it has integers and no other objects ([#10166](../../../plan/issues/10166-python-small-integer-library.md)) |
 
 Not supported yet: objects in fields, in generators, in lists with a declared type and as arguments of the library's
 functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with

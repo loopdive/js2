@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
 import { PythonCompileError } from "../src/frontend/python/diagnostics.js";
-import { ObjectLibrary } from "../src/frontend/python/objects/library.js";
+import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
 import type { SourceFile } from "../src/frontend/python/staged/program.js";
 
 const { values, positionals } = parseArgs({
@@ -39,8 +39,9 @@ function besides(name: string): SourceFile | undefined {
   return existsSync(path) ? { name: path, text: readFileSync(path, "utf8") } : undefined;
 }
 
-const library = (): ObjectLibrary =>
-  new ObjectLibrary(readFileSync(new URL("../third_party/cpython/objects.wasm", import.meta.url)));
+const compiled = (name: string): Uint8Array =>
+  readFileSync(new URL(`../third_party/cpython/${name}.wasm`, import.meta.url));
+const library = (): ObjectLibrary => new ObjectLibrary(compiled("objects"), new IntegerLibrary(compiled("integers")));
 
 try {
   const text = readFileSync(file, "utf8");

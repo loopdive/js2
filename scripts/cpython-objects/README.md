@@ -1,12 +1,15 @@
 # CPython's objects as a library
 
-`build.sh <work folder>` compiles the parts of CPython 3.14.6 that make and use objects to `third_party/cpython/objects.wasm`. It
+`build.sh <work folder>` compiles the parts of CPython 3.14.6 that make and use objects to `third_party/cpython/objects.wasm`, and
+the integers alone to `integers.wasm`. It
 downloads CPython's source and the wasi-sdk into the work folder, needs `python3.14` on the PATH, and takes about a minute with 4 cores (2 seconds the second
 time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-untyped-python.md).
 
 | File | |
 | --- | --- |
 | `objects.c` | the start of the library, and what compiled programs call beside CPython's own API |
+| `integers.c` | CPython's `longobject.c`, and the calculations with integers of any length that compiled programs call |
+| `alone.c` | what `integers.c` needs of CPython in `integers.wasm`: memory, exceptions and the text of digits |
 | `functions.c` | the built-in functions, without those that need the interpreter |
 | `replacements.c` | functions that take the place of CPython's, because theirs would bring in the interpreter, files or threads |
 | `exports.txt` | the functions that a program can call |
