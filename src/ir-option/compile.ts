@@ -336,7 +336,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
   const isCommand = isWasiCommand(options);
-  const program = await withNodeModules(python.program, isCommand ? { provided: providedModule } : undefined);
+  const program = await withNodeModules(python.program, {
+    isForNode: options.platform === "node",
+    provided: isCommand ? providedModule : undefined,
+  });
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
@@ -358,7 +361,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
 
   const targets = programExports(ast, options);
   const callsMain = isCommand && startsWithMain(ast);
-  const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
+  // The host gets the functions of a Python program. Its other names, and what a `main` is, mean nothing to it.
+  const isPython = isPythonFile(given.entry);
+  const lost = isPython ? [] : lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
   // A module without a function for the outside starts by itself.
   const hasFunctions = targets.length > 0 || callsMain || lost.some((symbol) => isFunction(symbol, ast));
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
@@ -404,8 +409,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins nor guarded keys, and has no library beside it.
-  const isOther = library !== undefined || options.freezeBuiltIns === true || options.guardKeys === true;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, and has no library beside it.
+  const { freezeBuiltIns = false, guardKeys = false, hideTime = false } = options;
+  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime;
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
@@ -436,7 +442,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       })),
     ],
     // The bridge adds a statement and exports of its own.
-    hasMain: callsMain || targets.some(({ exportName }) => exportName === "main"),
+    hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),

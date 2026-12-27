@@ -3,7 +3,8 @@
  * (#9750) What a name in a JavaScript file means, found in the tables that TypeScript's binder leaves at the nodes: a
  * scope's `locals`, a module's `exports` and a declaration's `symbol`. A name that no scope of the file declares is a
  * global (`global-names.ts`). TypeScript answers for the rest: `arguments`, `undefined`, `globalThis`, and the `require`,
- * `module` and `exports` of a CommonJS file.
+ * `module` and `exports` of a CommonJS file. (#9867) Not for a parameter or a local of these names, though: of the
+ * `module` in `module.exports = x` TypeScript says that it is the file's, whichever it is.
  */
 import { isLabelName } from "../shared/identifier-positions.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
@@ -91,7 +92,11 @@ export function boundNames(program: ts.Program): ts.TypeChecker {
     getSymbolAtLocation(node) {
       const other = () => checker.getSymbolAtLocation(node);
       if (!ts.isIdentifier(node) || !isInJavaScriptFile(node) || !isVariable(node)) return other();
-      return merged(symbolAt(node, () => global(node.text, SymbolFlags.Value) ?? other()));
+      if (!WRAPPER_NAMES.test(node.text))
+        return merged(symbolAt(node, () => global(node.text, SymbolFlags.Value) ?? other()));
+      // The binder has a variable of its own for the file's `module`.
+      const own = symbolAt(node, () => undefined);
+      return own && !(own.flags & SymbolFlags.ModuleExports) ? merged(own) : other();
     },
     resolveName(name, place, meaning, excludeGlobals) {
       const other = () => checker.resolveName(name, place, meaning, excludeGlobals);
@@ -101,6 +106,9 @@ export function boundNames(program: ts.Program): ts.TypeChecker {
     },
   };
 }
+
+/** The names of a CommonJS module's wrapper, which TypeScript gives meanings of their own. */
+const WRAPPER_NAMES = /^(?:require|module|exports)$/;
 
 /** What `node` declares or means. */
 function symbolAt(node: ts.Identifier, outside: () => ts.Symbol | undefined): ts.Symbol | undefined {
@@ -116,11 +124,10 @@ const NODE_IN_WITH = (ts.NodeFlags as unknown as Record<"InWithStatement", numbe
 
 /**
  * Whether `node` declares or uses a variable. It is none as a member, a label, the outer name of an import or export and
- * the key of a pattern, and TypeScript gives the names of a CommonJS module's wrapper meanings of their own.
+ * the key of a pattern.
  */
 function isVariable(node: ts.Identifier): boolean {
   const { parent } = node;
-  if (/^(?:require|module|exports)$/.test(node.text)) return false;
   if (ts.isPropertyAccessExpression(parent)) return parent.name !== node;
   if (ts.isBindingElement(parent)) return parent.propertyName !== node;
   return !(

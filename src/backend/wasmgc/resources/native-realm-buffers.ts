@@ -110,9 +110,9 @@ import {
   buildTypedArrayElementDefinition,
   buildTypedArrayGetDefinition,
   buildReadNumberContract,
-  buildTypedArrayReadNumberDefinition,
-  buildTypedArrayWriteNumberDefinition,
+  buildElementReadDefinition,
   buildWriteNumberContract,
+  buildWriteNumberDefinition,
   buildTypedArrayLengthDefinition,
   buildTypedArrayOutOfBoundsDefinition,
   buildTypedArraySetDefinition,
@@ -272,8 +272,10 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
  */
 interface TypedArrayFunctions {
   readonly elementGet: FunctionReservation;
-  /** (#9058) The Number elements' accesses behind their contracts. */
-  readonly numberElements: { readonly read: FunctionReservation; readonly write: FunctionReservation };
+  /** The read of a Number element at an index that is valid. */
+  readonly readElement: FunctionReservation;
+  /** (#9058) The write of a Number element behind its contract. */
+  readonly writeNumber: FunctionReservation;
   readonly ownElements: { readonly descriptor: FunctionReservation; readonly count: FunctionReservation };
   readonly define: FunctionReservation;
   readonly delete: FunctionReservation;
@@ -334,6 +336,7 @@ export function reserveNativeRealmBuffers(
     { name: "[[ByteLength]]", type: I32, mutable: true },
     { name: "[[TypedArrayName]]", type: I32, mutable: false },
   ]);
+  const viewType: ValType = { kind: "ref_null", typeIdx: carrier.typeIndex };
   const reserve = (name: string, params: readonly ValType[], results: readonly ValType[]) =>
     tx.reserveFunction(`${key}:buffers:${name}`, `__realm_buffer_${name}`, {
       params: [...params],
@@ -379,15 +382,13 @@ export function reserveNativeRealmBuffers(
     ),
     immutables,
     ...(varies && {
-      viewByteLength: reserve("view-byte-length", [{ kind: "ref_null", typeIdx: carrier.typeIndex }], [I32]),
+      viewByteLength: reserve("view-byte-length", [viewType], [I32]),
     }),
     ...(holdsTypedArrays && {
       typedArrays: Object.freeze({
         elementGet: reserve("typed-array-element-get", [EXT, F64], [EXT]),
-        numberElements: Object.freeze({
-          read: reserve("typed-array-number-read", [EXT, F64], [F64]),
-          write: reserve("typed-array-number-write", [EXT, F64, F64], [I32]),
-        }),
+        readElement: reserve("typed-array-element-read", [viewType, I32], [F64]),
+        writeNumber: reserve("typed-array-number-write", [EXT, F64, F64], [I32]),
         ownElements: Object.freeze({
           descriptor: reserve("typed-array-own-element", [EXT, EXT], [I32, EXT]),
           count: reserve("typed-array-own-element-count", [EXT], [I32]),
@@ -427,13 +428,8 @@ export const realmBufferCarrier = (buffers: NativeRealmBuffers): CarrierOperands
 
 const typedArrayFunctions = (typed?: TypedArrayFunctions): readonly FunctionReservation[] => {
   if (!typed) return [];
-  const { ownElements, numberElements, chain, ...functions } = typed;
-  return [
-    ...Object.values(functions),
-    ...Object.values(ownElements),
-    ...Object.values(numberElements),
-    ...(chain ? [chain.holder] : []),
-  ];
+  const { ownElements, chain, ...functions } = typed;
+  return [...Object.values(functions), ...Object.values(ownElements), ...(chain ? [chain.holder] : [])];
 };
 
 export const nativeRealmBufferInventory = (buffers: NativeRealmBuffers) => ({
@@ -516,8 +512,9 @@ export function fillNativeRealmBuffers(
       flatten: flatten.flatten.handle,
     },
     undecidedKey: typed.undecidedKey.handle,
+    readElement: typed.readElement.handle,
+    writeNumber: typed.writeNumber.handle,
     denseArrayTypeIdx: arrays?.dense.types.arrayTypeIdx,
-    numberElements: { read: typed.numberElements.read.handle, write: typed.numberElements.write.handle },
   };
   for (const name of TYPED_ARRAY_CONTRACTS)
     if (buffers.contracts[name]) fill(buffers.contracts[name], TYPED_ARRAY_BODIES[name](typedOperands));
@@ -525,8 +522,8 @@ export function fillNativeRealmBuffers(
     buffers.algorithms[bufferGetterId("TypedArray", "Symbol.toStringTag")],
     buildTypedArrayNameGetter(typedOperands),
   );
-  fill(typed.numberElements.read, buildTypedArrayReadNumberDefinition(typedOperands));
-  fill(typed.numberElements.write, buildTypedArrayWriteNumberDefinition(typedOperands));
+  fill(typed.readElement, buildElementReadDefinition(typedOperands));
+  fill(typed.writeNumber, buildWriteNumberDefinition(typedOperands));
   const numberGet = buildTypedArrayGetDefinition(typedOperands);
   const bigIntArrays = buffers.bigints && bigIntArrayOperands(buffers, buffers.bigints, values, typedOperands);
   fill(typed.elementGet, bigIntArrays ? buildElementGetDefinition(bigIntArrays, numberGet) : numberGet);

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { nativeRegExpSearches } from "./helpers/native-regexp-search.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 
 // Construct at run time to exercise the VM even for patterns with a direct literal matcher.
@@ -41,6 +42,20 @@ check("(?:a?)*ab", "aab", "g");
 check("(?:.x|.)b", "😀b", "gu");
 check("a*ab", "a".repeat(145) + "b", "g");
 check("a*ab", "a".repeat(145) + "c", "y");
+// #9793 Pop a newer choice before modifying an older one's live captures.
+check("^(?:a(?:x|(b))c|ab)d", "abd", "g");
+check("^(?:a(?:x|(?=(b)))bc|ab)d", "abd", "g");
+check("^(?:a(?:x|(b))c|ab)\\1d", "abd", "g");
+check("^(?:(a)|(b))+ac", "abac", "g");
+check("^(?:(a?)|b)*ac", "abac", "g");
+check("(?<=(ab)c|(?:x|b)(c))d", "bcd", "g");
+// The first exit writes a capture then fails. Resume from an unsaved slot
+// after stack growth, then reuse the pool with a larger capture vector.
+check("^(a+)(a+)b$", "a".repeat(145) + "b", "y");
+check("^(a+)(a)(a)(a)(a)(a)b$", "a".repeat(145) + "b", "y");
+check("^(a+)b|^(a+)$", "a".repeat(145), "g");
+check("(?<=x(a+))b|b", "yaab", "g");
+check("(?<=x(a+))b|b", "xaab", "g");
 // #9785 A read-only body may backtrack without copying any surrounding capture.
 check("^(a)(?=b(?:d|c)|bb)(b)c\\1", "abca", "g");
 check("^(a)(?!b(?:d|e)|bb)(b)c\\1", "abca", "g");
@@ -62,4 +77,17 @@ describe("#9736 #9745 capture storage across pending alternatives and pooled sta
       await agreesWithNode(body, true, { ...runnerOptions(), ...laneOptions(backend) }, freshRealmOut);
     });
   }
+});
+
+it("#9793 counts both SAVE and the failed CHAR at the step limit", () => {
+  // 3 setup + 7463 * 182 loop steps + 3 failed repeat + 7464 * 2
+  // exits = 1,373,200 steps, exactly the budget. A second ^ adds one.
+  // The lookahead excludes linear retry. The test VM traps at the cap.
+  const pattern = String.raw`^(?=a)(?:a(?:\B){179})*(b)`;
+  const programs = nativeRegExpSearches([pattern, "^" + pattern].map((pattern) => ({ pattern, flags: "" })));
+  const text = "a".repeat(7464);
+  expect(programs.map((program) => program.search("interpreter", { text, sticky: true }))).toEqual([
+    "no match",
+    "unreachable",
+  ]);
 });
