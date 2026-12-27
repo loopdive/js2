@@ -5,21 +5,11 @@
 // which keys name an element: the §10.4.2 index domain (for a number and for a
 // string key), the bounds on growing and indexing a backing vec array, and the
 // value of a key known before runtime.
+import { isArrayIndexNumber } from "./contracts/array-index.js";
 import { ts } from "../ts-api.js";
 import { skipTransparentExpressions } from "./transparent-expressions.js";
 
-/** 2^32 − 1 — the exclusive upper bound on array indices, itself not one (§10.4.2). */
-export const MAX_ARRAY_INDEX_EXCLUSIVE = 4294967295;
-
-/**
- * `true` when `n`'s property key (`ToString(n)`) is an array index.
- *
- * `-0` counts: `ToString(-0)` is `"0"`, and `0` is an index. `Number.isInteger`
- * accepts `-0` and `-0 >= 0` holds, so the plain arithmetic is already right.
- */
-export function isArrayIndexNumber(n: number): boolean {
-  return Number.isInteger(n) && n >= 0 && n < MAX_ARRAY_INDEX_EXCLUSIVE;
-}
+export { arrayIndexOfKey, isArrayIndexNumber, MAX_ARRAY_INDEX_EXCLUSIVE } from "./contracts/array-index.js";
 
 /** The value of an element key known before runtime: a record, because the value may be `undefined`. */
 export interface ElementKeyValue {
