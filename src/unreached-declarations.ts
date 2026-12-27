@@ -17,6 +17,7 @@ import { type Blank, isPureInitializer, withBlanks } from "./deadcode-elide.js";
 import { directExportNames, hasModifier } from "./resolve/module-specifiers.js";
 import { isBindingSiteName, isNonReferenceName } from "./shared/binding-writes.js";
 import { isDecorated, isStaticElement } from "./shared/class-syntax.js";
+import { importedNamespaces } from "./shared/module-requests.js";
 import { forEachChild, ts } from "./ts-api.js";
 
 /** A module's namespace object is used as a value, which reaches every export. */
@@ -173,10 +174,7 @@ function importedNames(
  * The exports a file reads of each namespace object it imports: `ns.name`, or any where the object itself is a value.
  */
 function namespaceReads(source: ts.SourceFile): ReadonlyMap<string, Set<string>> {
-  const bindings = source.statements.flatMap((statement) => {
-    const bound = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
-    return bound && ts.isNamespaceImport(bound) ? [bound.name] : [];
-  });
+  const bindings = importedNamespaces(source);
   const reads = new Map(bindings.map(({ text }) => [text, new Set<string>()]));
   const visit = (node: ts.Node): void => {
     const own = ts.isIdentifier(node) ? reads.get(node.text) : undefined;

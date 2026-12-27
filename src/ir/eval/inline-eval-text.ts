@@ -40,7 +40,7 @@ import {
   rejectsEvalSite,
   rejectsScript,
 } from "./literal-eval-site.js";
-import { withOwnEvals } from "./nested-eval-texts.js";
+import { onlyEvalText, withOwnEvals } from "./nested-eval-texts.js";
 import { OptionalVars, withOptionalReads } from "./optional-vars.js";
 import {
   declaringRun,
@@ -193,15 +193,18 @@ function textsAt(call: ts.CallExpression, isDirect: boolean, isHeld: boolean, re
     const site = siteOf(text);
     return site !== undefined && rejectsScript(call, site, facts.isValidScript);
   };
-  const run = (constant: string, kind: TextKind): string | undefined => {
-    const given = siteOf(constant);
+  const thrown = () => throws() ?? INVALID_TEXT;
+  const run = (text: string, kind: TextKind): string | undefined => {
+    const given = siteOf(text);
     if (!given) return undefined;
     // The later stages know this error of a plain call.
     const mayStay = kind === "eval" && !isHeld && !call.questionDotToken && !facts.mayReplaceEval;
     if (mayStay && rejectsEvalSite(call, given)) return undefined;
-    if (isRejected(constant)) return throws() ?? INVALID_TEXT;
+    if (isRejected(text)) return thrown();
+    const inner = isDirect && !isHeld && !facts.mayReplaceEval ? onlyEvalText(given.script.sourceFile) : undefined;
+    if (inner !== undefined) return isRejected(inner) ? thrown() : run(inner, kind);
     const strictness = given.script.evalIsStrict ? "strict" : undefined;
-    const site = siteOf(withOwnEvals(constant, rewrite, strictness, isDirect ? call : undefined));
+    const site = siteOf(withOwnEvals(text, rewrite, strictness, isDirect ? call : undefined));
     if (!site) return undefined;
     const vars = kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
     return vars

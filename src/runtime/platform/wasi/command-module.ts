@@ -149,6 +149,7 @@ class CommandModule {
     ] = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT, AGENT_REST, HOST_FLUSH, HOST_EXIT, HOST_STATUS, HOST_RANDOM].map(
       (contract) => contractPosition(module, contract),
     );
+    // The realm it belongs to starts its name.
     this.#randomState = position(globals, MATH_RANDOM_STATE, (name) => name.endsWith(MATH_RANDOM_STATE));
     this.#prints = position(module.functions, PREPARE) !== undefined;
     if (module.tags.length > 1) throw new Error("wasi command: the program must throw all its values with one tag");
@@ -198,17 +199,13 @@ class CommandModule {
     ];
   }
 
-  /** Starts the program behind `first`, but for the second time. */
+  /** Runs `first` and the program's start, where it has one; nothing the second time. */
   #start(first: Instr[]): Instr[] {
     const startUp = this.#exported(START_UP)?.desc.index;
-    if (startUp === undefined) return [];
+    if (startUp !== undefined) first.push({ op: "call", funcIdx: startUp });
+    if (first.length === 0) return [];
     const started = this.#module.globals.push({ name: "__started", type: I32, mutable: true, init: [i32Const(0)] }) - 1;
-    const once: Instr[] = [
-      i32Const(1),
-      { op: "global.set", index: started },
-      ...first,
-      { op: "call", funcIdx: startUp },
-    ];
+    const once: Instr[] = [i32Const(1), { op: "global.set", index: started }, ...first];
     const start = this.#define("__start_once", NOTHING, {
       locals: [],
       body: [{ op: "global.get", index: started }, { op: "i32.eqz" }, ifEmpty<Instr>(once)],

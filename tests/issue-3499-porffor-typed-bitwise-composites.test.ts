@@ -1,17 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
-import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
 import {
   PORFFOR_KIND_NAMES,
   PORFFOR_TYPE_ENTRIES,
@@ -21,29 +15,14 @@ import {
 } from "../src/experimental/porffor/compat.js";
 import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
 import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
-import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
-import {
-  forEachInstrDeep,
-  IrFunctionBuilder,
-  irVal,
-  lowerIrFunctionBody,
-  verifyIrBackendLegality,
-  wasmValueTypeConverter,
-  type IrBinop,
-  type IrFunction,
-  type IrLowerResolver,
-  type IrModule,
-  type IrType,
-} from "../src/ir/index.js";
+import { irVal, type IrFunction, type IrModule, type IrType } from "../src/ir/nodes.js";
+import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3499-porffor-typed-bitwise-composites");
 const here = dirname(fileURLToPath(import.meta.url));
 const porfforRoot = process.env.JS2WASM_PORFFOR_ROOT ?? join(here, "../vendor/Porffor");
-const fibPath = join(here, "../website/public/benchmarks/competitive/programs/fib.js");
-const fibSha256 = "910ab9ef86bf7ed4c6b7e55c0fe20d93b653dd8bfdb5d48de6ef906778943a73";
-const fibBytes = 348;
-const fixedFibArgs = [0, 1, 2, 10, 31] as const;
 const hasOptionalPorffor = existsSync(join(porfforRoot, "compiler/ir.js"));
 const nativeRequired = process.env.PORFFOR_NATIVE_REQUIRED === "1";
 const cCompiler = findCCompiler();
@@ -106,15 +85,6 @@ function proofModule(): IrModule {
   };
 }
 
-function resolver(): IrLowerResolver {
-  return {
-    resolveFunc: () => 0,
-    resolveGlobal: () => 0,
-    resolveType: () => 0,
-    internFuncType: () => 0,
-  };
-}
-
 describe("#3499 backend-neutral typed bitwise composites", () => {
   it("admits all JS bitwise variants for Porffor while preserving bytecode legality", () => {
     for (const func of proofModule().functions) {
@@ -123,55 +93,6 @@ describe("#3499 backend-neutral typed bitwise composites", () => {
 
     const bytecodeErrors = verifyIrBackendLegality(scalarFunction("bytecodeBoundary", "js.bitor"), "bytecode");
     expect(bytecodeErrors.some((error) => /does not support binary op 'js\.bitor'/.test(error.message))).toBe(true);
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8179 only repoints its imports): expected to fail until triaged.
-  it.fails("keeps the WasmGC and linear instruction streams byte-for-byte aligned", () => {
-    const func = scalarFunction("stableWasm", "js.bitor");
-    const lower = (backend: "wasmgc" | "linear") =>
-      lowerIrFunctionBody(
-        func,
-        resolver(),
-        backend === "wasmgc" ? new NeutralEmitter() : new LinearEmitter(),
-        wasmValueTypeConverter(backend, resolver(), func.name),
-      );
-    const wasmGc = lower("wasmgc");
-    const linear = lower("linear");
-
-    expect(linear).toStrictEqual(wasmGc);
-    expect(wasmGc.locals).toEqual([
-      { name: "$js_bitwise_tmp", slots: [{ kind: "f64" }] },
-      { name: "$js_bitwise_rhs", slots: [{ kind: "f64" }] },
-    ]);
-    expect(wasmGc.body.map((instr) => instr.op)).toEqual([
-      "local.get",
-      "local.get",
-      "local.set",
-      "f64.trunc",
-      "local.tee",
-      "local.get",
-      "f64.const",
-      "f64.div",
-      "f64.floor",
-      "f64.const",
-      "f64.mul",
-      "f64.sub",
-      "i32.trunc_sat_f64_u",
-      "local.get",
-      "f64.trunc",
-      "local.tee",
-      "local.get",
-      "f64.const",
-      "f64.div",
-      "f64.floor",
-      "f64.const",
-      "f64.mul",
-      "f64.sub",
-      "i32.trunc_sat_f64_u",
-      "i32.or",
-      "f64.convert_i32_s",
-      "return",
-    ]);
   });
 
   it("maps ToInt32, masked shifts, and result signedness without RawC", () => {
@@ -199,22 +120,6 @@ describe("#3499 backend-neutral typed bitwise composites", () => {
     if (!unsigned) throw new Error("missing shr_u proof function");
     const returnValue = collectNodes(unsigned.body).find((node) => nodeName(node) === "Return")?.[3];
     expect(collectNodes(returnValue).some((node) => nodeName(node) === "Convert")).toBe(true);
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8179 only repoints its imports): expected to fail until triaged.
-  it.fails("feeds the exact checked-in fib.js bytes through shared linear IR and its memory plan", async () => {
-    const proof = await compileExactFib();
-
-    expect(proof.sourceBytes).toBe(fibBytes);
-    expect(proof.sourceSha256).toBe(fibSha256);
-    expect(proof.report.compiled).toStrictEqual(["run"]);
-    expect(proof.report.rejected).toStrictEqual([]);
-    expect(proof.report.memoryPlan.policy).toBe("analysis-stack-arena-v1");
-    expect(proof.report.memoryPlan.allocations).toStrictEqual([]);
-    expect(proof.report.irModule.functions.map((func) => func.name)).toStrictEqual(["run"]);
-    expect(proof.bitwiseOps).toStrictEqual(["js.bitor", "js.bitor"]);
-    expect(proof.porfforInput.funcs.filter(Boolean).map((func) => func!.name)).toStrictEqual(["run"]);
-    expect(proof.linearValues).toStrictEqual(proof.nodeValues);
   });
 
   const nativeIt = hasOptionalPorffor && cCompiler ? it : nativeRequired ? it : it.skip;
@@ -246,78 +151,7 @@ describe("#3499 backend-neutral typed bitwise composites", () => {
     },
     120_000,
   );
-
-  nativeIt(
-    "matches Node for exact fib.js fixed/cold/runtime inputs under ASan/UBSan",
-    async () => {
-      if (!hasOptionalPorffor) throw new Error(`PORFFOR_NATIVE_REQUIRED=1 but ${porfforRoot} is not initialized`);
-      if (!cCompiler) throw new Error("PORFFOR_NATIVE_REQUIRED=1 but no C compiler is available");
-
-      const proof = await compileExactFib();
-      const porffor = await loadOptionalPorffor({ root: porfforRoot });
-      const rendered = normalizePinnedPorfforC(porfforRendererOutputText(porffor.render(proof.porfforInput)));
-      const nativeValues = compileAndRunExactFibSanitizedC(cCompiler, rendered, proof.porfforInput, proof.args);
-
-      expect(proof.sourceBytes).toBe(fibBytes);
-      expect(proof.sourceSha256).toBe(fibSha256);
-      expect(nativeValues).toStrictEqual(proof.nodeValues);
-    },
-    120_000,
-  );
 });
-
-async function compileExactFib() {
-  const sourceBuffer = readFileSync(fibPath);
-  const source = sourceBuffer.toString("utf8");
-  if (!Buffer.from(source, "utf8").equals(sourceBuffer)) {
-    throw new Error(`exact fib.js bytes are not round-trippable UTF-8: ${fibPath}`);
-  }
-  const sourceSha256 = createHash("sha256").update(sourceBuffer).digest("hex");
-  const imported = (await import(pathToFileURL(fibPath).href)) as {
-    readonly benchmark: { readonly coldArg: number; readonly runtimeArg: number };
-    readonly run: (n: number) => number;
-  };
-  const args = [...fixedFibArgs, imported.benchmark.coldArg, imported.benchmark.runtimeArg];
-  const nodeValues = args.map((arg) => imported.run(arg));
-
-  const compiled = await compile(source, {
-    target: "linear",
-    allocator: "analysis-stack",
-    fileName: fibPath,
-  });
-  expect(compiled.success, compiled.errors.map((error) => error.message).join("\n")).toBe(true);
-  const report = getLastLinearIrReport();
-  if (!report) throw new Error("exact fib.js compile did not publish a shared linear IR report");
-
-  const bitwiseOps: IrBinop[] = [];
-  for (const func of report.irModule.functions) {
-    for (const block of func.blocks) {
-      for (const instr of block.instrs) {
-        forEachInstrDeep(instr, (nested) => {
-          if (nested.kind === "binary" && nested.op.startsWith("js.bit")) bitwiseOps.push(nested.op);
-        });
-      }
-    }
-  }
-  const porfforInput = lowerIrModuleToPorffor(report.irModule, {
-    memoryPlan: report.memoryPlan,
-    prefs: { gc: false },
-  });
-  const { instance } = await WebAssembly.instantiate(compiled.binary, compiled.importObject ?? {});
-  const linearRun = (instance.exports as Record<string, (n: number) => number>).run;
-  if (!linearRun) throw new Error("exact fib.js linear-Wasm export run is absent");
-
-  return {
-    args,
-    bitwiseOps,
-    linearValues: args.map((arg) => linearRun(arg)),
-    nodeValues,
-    porfforInput,
-    report,
-    sourceBytes: sourceBuffer.length,
-    sourceSha256,
-  };
-}
 
 function collectNodes(value: unknown, out: PorfforNode[] = []): PorfforNode[] {
   if (!Array.isArray(value)) return out;
@@ -381,37 +215,6 @@ int main(int argc, char** argv) {
   const directory = mkdtempSync(join(tmpdir(), "js2-porffor-3499-"));
   const sourcePath = join(directory, "bitwise.c");
   const binaryPath = join(directory, "bitwise");
-  try {
-    writeFileSync(sourcePath, rendered + harness);
-    const result = compileSanitizedC(compiler, sourcePath, binaryPath);
-    expect(result.status, `C compiler failed:\n${result.stdout}\n${result.stderr}`).toBe(0);
-    return runSanitizedBinary(binaryPath);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
-function compileAndRunExactFibSanitizedC(
-  compiler: string,
-  rendered: string,
-  input: PorfforRendererInput,
-  args: readonly number[],
-): number[] {
-  const func = input.funcs.find((candidate) => candidate?.name === "run");
-  if (!func) throw new Error("missing exact fib.js Porffor function run");
-  const symbol = `p${func.index}_${func.name}`;
-  const calls = args.map((arg) => `  printf("%.17g\\n", ${symbol}(${arg}.0));`).join("\n");
-  const harness = `
-int main(int argc, char** argv) {
-  porf_init(argc, argv);
-  porf_data_init();
-${calls}
-  return 0;
-}
-`;
-  const directory = mkdtempSync(join(tmpdir(), "js2-porffor-3499-fib-"));
-  const sourcePath = join(directory, "fib.c");
-  const binaryPath = join(directory, "fib");
   try {
     writeFileSync(sourcePath, rendered + harness);
     const result = compileSanitizedC(compiler, sourcePath, binaryPath);

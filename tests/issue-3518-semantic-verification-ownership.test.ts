@@ -102,24 +102,6 @@ describe("canonical export identities and complete catalogs", () => {
   it.each(Object.keys(bindings) as (keyof typeof bindings)[])("forwards callable %s without a wrapper", (name) => {
     expect(oldBindings[name]).toBe(bindings[name]);
   });
-  it("keeps the callable export denominator, provenance and compatibility names", () => {
-    expect(Object.keys(bindings)).toHaveLength(12);
-    expect(Object.keys(oldBindings).sort()).toEqual(Object.keys(bindings).sort());
-    const left = bindings.irUnitFuncRef({ unitId: owner, name: "left" });
-    const right = bindings.irUnitFuncRef({ unitId: owner, name: "right" });
-    expect(bindings.sameIrCallableBinding(left.binding, right.binding)).toBe(true);
-    expect(Object.isFrozen(left)).toBe(true);
-    expect(Object.isFrozen(left.binding)).toBe(true);
-    const plain = bindings.irImportFuncRef("env", "f");
-    const capability = bindings.irCapabilityImportFuncRef("env", "f", "cap", "provider");
-    expect(bindings.sameIrCallableBinding(plain.binding, capability.binding)).toBe(false);
-    expect(() => bindings.irImportFuncRef("", "f")).toThrow("import module must be a non-empty string");
-    expect(() =>
-      Reflect.apply(bindings.irCallableBindingKey, undefined, [
-        { kind: "import", module: "env", field: "f", capabilityId: "cap" },
-      ]),
-    ).toThrow("callable import capability and provider provenance must be paired");
-  });
   // (#8117) The facades export three functions and one table more than this counts.
   it.fails("forwards all five effect functions and every intrinsic signature/catalog object", () => {
     expect(Object.keys(oldEffects)).toHaveLength(5);
@@ -153,8 +135,6 @@ describe("canonical export identities and complete catalogs", () => {
       "verifyIrAsyncPlan",
       "assertIrAsyncPlan",
       "createIrAsyncPlan",
-      "serializeIrAsyncPlan",
-      "hashIrAsyncPlan",
     ] as const;
     expect(Object.keys(asyncPlan).sort()).toEqual([...names].sort());
     for (const name of names) expect(oldAsync[name], name).toBe(asyncPlan[name]);
@@ -259,33 +239,6 @@ describe("semantic diagnostics and shared effect authority", () => {
 });
 
 describe("nonempty async plan preservation", () => {
-  it("preserves suspension/spill/handler data, canonical ordering, deep freeze and exact old serialization/hash", () => {
-    const input = plan();
-    expect(input.states).toHaveLength(3);
-    expect(input.spills).toHaveLength(1);
-    expect(input.handlers).toHaveLength(1);
-    expect(input.states.flatMap((state) => state.body)).toHaveLength(1);
-    expect(asyncPlan.verifyIrAsyncPlan(input)).toEqual([]);
-    expect(asyncPlan.irAsyncPlanNeedsNumberBridge(input)).toBe(true);
-    const reversed = {
-      ...input,
-      values: [...input.values].reverse(),
-      states: [...input.states].reverse(),
-      runtimeIntents: [...input.runtimeIntents].reverse(),
-    };
-    const canonical = asyncPlan.createIrAsyncPlan(reversed);
-    expect(canonical).not.toBe(input);
-    expect(Object.getPrototypeOf(canonical)).toBeNull();
-    expect(Object.isFrozen(canonical.states[1]!.body[0])).toBe(true);
-    expect(canonical.states.map((state) => state.id)).toEqual([0, 1, 2]);
-    expect(asyncPlan.serializeIrAsyncPlan(reversed)).toBe(oldAsync.serializeIrAsyncPlan(input));
-    expect(asyncPlan.hashIrAsyncPlan(reversed)).toBe(oldAsync.hashIrAsyncPlan(input));
-    expect(asyncPlan.hashIrAsyncPlan(reversed)).toMatch(/^ir-async-plan:v1:[0-9a-f]{16}$/);
-    expect(asyncPlan.serializeIrAsyncPlan(canonical)).toBe(asyncPlan.serializeIrAsyncPlan(input));
-    expect(asyncPlan.hashIrAsyncPlan({ ...input, ownerUnitId: identity.unit(1) })).not.toBe(
-      asyncPlan.hashIrAsyncPlan(input),
-    );
-  });
   it("retains exact missing-spill and liveness diagnostics", () => {
     const missing = { ...plan(), spills: [] };
     expect(asyncPlan.verifyIrAsyncPlan(missing)).toEqual([

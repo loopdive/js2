@@ -2,7 +2,7 @@
 
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { fusePropertyConsumers } from "../src/backend/wasmgc/program/fused-property-numbers.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { f64Const, i32Const, localGet, localSet } from "../src/runtime/wasmgc/values/emit-idioms.js";

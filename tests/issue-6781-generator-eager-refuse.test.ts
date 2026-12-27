@@ -54,7 +54,7 @@ async function expectNodeParity(src: string): Promise<void> {
 
 describe("#6781 — formerly refused: abrupt resumption now lowers natively", () => {
   // (#6979 S7-f / #7259) JSON.stringify of a native IteratorResult is `null`.
-  it.fails("probe 1: .throw() into the generator's own catch (result escapes to JSON.stringify)", async () => {
+  it("probe 1: .throw() into the generator's own catch (result escapes to JSON.stringify)", async () => {
     // Before: `boom` escaped `.throw()` uncaught. Node: caught:boom, then {value:2}.
     await expectNodeParity(
       `
@@ -74,7 +74,7 @@ describe("#6781 — formerly refused: abrupt resumption now lowers natively", ()
   });
 
   // (#6979 S7-f / #7259) JSON.stringify of a native IteratorResult is `null`.
-  it.fails("probe 2: .return() before the first next() — body and finally ran at creation", async () => {
+  it("probe 2: .return() before the first next() — body and finally ran at creation", async () => {
     // Before: "102;102;…". Node: "0;0;{value:7,done:true}".
     await expectNodeParity(
       `
@@ -93,7 +93,7 @@ describe("#6781 — formerly refused: abrupt resumption now lowers natively", ()
   });
 
   // (#6979 S7-f / #7259) JSON.stringify of a native IteratorResult is `null`.
-  it.fails("probe 3: .throw() through a try/finally — the finally ran before the first next()", async () => {
+  it("probe 3: .throw() through a try/finally — the finally ran before the first next()", async () => {
     // Before: "finally,created,…". Node: "created,{…},finally,caught:boom".
     await expectNodeParity(
       `
@@ -241,7 +241,7 @@ describe("#6781 — not refused", () => {
   });
 
   // (#6979 S7-f / #7259) JSON.stringify of a native IteratorResult is `null`.
-  it.fails("an eager generator with a guarded yield that is only ever next()-ed", async () => {
+  it("an eager generator with a guarded yield that is only ever next()-ed", async () => {
     // JSON.stringify(result) keeps it eager; the value sequence is still right.
     // (Creation-time side effects of the eager path are #1687's, not this gate's.)
     const src = `
@@ -256,12 +256,10 @@ describe("#6781 — not refused", () => {
   });
 
   // (#6979 S7-f / #7259) JSON.stringify of a native IteratorResult is `null`.
-  it.fails(
-    "an eager generator WITHOUT a guarded yield: .return() mid-way drops the body's deferred throw",
-    async () => {
-      // Before the runtime fix: the eager body's later throw ("late") still
-      // surfaced on the next() after .return(5). Node: {"done":true}.
-      await expectNodeParity(`
+  it("an eager generator WITHOUT a guarded yield: .return() mid-way drops the body's deferred throw", async () => {
+    // Before the runtime fix: the eager body's later throw ("late") still
+    // surfaced on the next() after .return(5). Node: {"done":true}.
+    await expectNodeParity(`
       function* g(): Generator<number, any, any> {
         yield 1;
         throw new Error("late");
@@ -278,14 +276,11 @@ describe("#6781 — not refused", () => {
         }
         return out.join(",");
       }`);
-    },
-  );
+  });
 
   // (#6979 S7-f / #7259) JSON.stringify of a native IteratorResult is `null`.
-  it.fails(
-    "an eager generator WITHOUT a guarded yield: next() after .throw() is {undefined, done}, not the body's return value",
-    async () => {
-      await expectNodeParity(`
+  it("an eager generator WITHOUT a guarded yield: next() after .throw() is {undefined, done}, not the body's return value", async () => {
+    await expectNodeParity(`
       function* g(): Generator<number, any, any> {
         yield 1;
         return 42;
@@ -302,8 +297,7 @@ describe("#6781 — not refused", () => {
         out.push(JSON.stringify(it.next()));
         return out.join(",");
       }`);
-    },
-  );
+  });
 
   it("an instance the scan cannot trace (a parameter) is not refused — documented residual", async () => {
     const r = await compileSrc(`

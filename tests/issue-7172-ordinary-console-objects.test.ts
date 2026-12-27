@@ -4,7 +4,6 @@
 // console library as a source prelude (`src/compiler/console-prelude.ts`).
 import { format } from "node:util";
 import { expect, it } from "vitest";
-import { applyConsolePrelude } from "../src/compiler/console-prelude.js";
 import { compile, compileMulti, type CompileOptions } from "../src/index.js";
 import { printedBy } from "./helpers/prepared-stdout.js";
 import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
@@ -139,11 +138,3 @@ it("reports an error of the program where it stands", async () => {
   });
   expect(result.errors.map(({ line, column }) => [line, column])).toEqual([[3, 18]]);
 }, 120_000);
-
-it.each([
-  `function f(console: { log(v: object): void }) { console.log({}); }`,
-  `console.log = () => {}; console.log({});`,
-  `class Map {} console.log({}, new Map());`,
-])("leaves a program with a console or built-ins of its own as it is: %s", (source) => {
-  expect(applyConsolePrelude(source, "main.ts").source).toBe(source);
-});

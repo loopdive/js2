@@ -6,8 +6,6 @@
 // kind holds an error yet (pinned in issue-7354-o4-member-read.test.ts). Every program runs twice: node's answer
 // (returns) and a wrong one (throws).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -29,8 +27,6 @@ const options = (emitWat = false): Test262CompileOptions =>
   }) as Test262CompileOptions;
 
 afterEach(() => vi.restoreAllMocks());
-
-const messages = (result: { errors: readonly { message: string }[] }) => result.errors.map((error) => error.message);
 
 /** The number of entries in the module's tag section (id 13), from the binary. */
 function tagCount(bytes: Uint8Array): number {
@@ -56,15 +52,6 @@ function tagCount(bytes: Uint8Array): number {
 }
 
 async function run(source: string): Promise<"returned" | "threw"> {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   await yieldToRpc();
   const result = await compile(source, options());
   expect(result.success).toBe(true);

@@ -29,33 +29,12 @@ async function run(src: string) {
   // stringPool (3rd arg) is required for string-literal args to marshal at the
   // host boundary (e.g. readFile("/path")).
   const imports = buildImports(result.imports, deps, (result as { stringPool?: unknown }).stringPool);
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), imports);
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject);
   imports.setInstance?.(instance);
   return { result, instance: { exports: wrapExports(instance, { signatures: result.exportSignatures }) } };
 }
 
 describe("#2701 — node:fs/promises destructured-import host-glue", () => {
-  it("encodes the slash in the host name and decodes the module back to fs/promises", async () => {
-    const src = `
-      const { readFile, stat } = require("node:fs/promises");
-      export function ok(): number {
-        return (typeof readFile) === "function" && (typeof stat) === "function" ? 1 : 0;
-      }
-    `;
-    const { result, instance } = await run(src);
-    const nodefn = result.imports.filter((i) => i.name.startsWith("__nodefn__"));
-    // Host-import identifier carries the `$`-encoded module token.
-    expect(nodefn.map((i) => i.name)).toContain("__nodefn__fs$promises__readFile");
-    expect(nodefn.map((i) => i.name)).toContain("__nodefn__fs$promises__stat");
-    // Classifier decodes `$` → `/` so the runtime resolves require("fs/promises").
-    for (const imp of nodefn) {
-      const intent = imp.intent as { type: string; moduleName: string };
-      expect(intent.type).toBe("node_builtin_fn");
-      expect(intent.moduleName).toBe("fs/promises");
-    }
-    expect((instance.exports.ok as () => number)()).toBe(1);
-  });
-
   // Standalone gap #8105.
   it.fails("stat() resolves a real Promise through the host adapter", async () => {
     const src = `

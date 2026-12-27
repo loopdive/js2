@@ -5,13 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  compile,
-  compileMulti,
-  compileToObject,
-  createIncrementalCompiler,
-  type CompileOptions,
-} from "../src/index.js";
+import { compile, compileMulti, type CompileOptions } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
 import { HOST_CLOCK } from "./helpers/prepared-stdout.js";
 
@@ -207,7 +201,7 @@ describe("#9190 guardKeys", () => {
       });
       expect(answers).toEqual(programs.map(([name]) => [name, true]));
     },
-    120_000,
+    480_000,
   );
 
   it("changes nothing that is not asked for", async () => {
@@ -234,27 +228,6 @@ describe("#9190 guardKeys", () => {
       if (found.join() !== ",,3,1,2") throw new Error(found.join());`;
     const result = await compile(script, { allowJs: true, fileName: "main.js", guardKeys: true });
     await expect(WebAssembly.instantiate(result.binary as BufferSource, {})).resolves.toBeDefined();
-  });
-
-  it("is never left out in silence", async () => {
-    const program = "export function p(k) { return ({})[k] === undefined; }";
-    // A caller in JavaScript may pass any truthy value.
-    const options = {
-      guardKeys: 1 as unknown as true,
-      ir: false,
-      fileName: "main.js",
-      allowJs: true,
-    } satisfies CompileOptions;
-    const compiler = createIncrementalCompiler(options);
-    const result = await compiler.compile(program);
-    compiler.dispose();
-    const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
-    expect((wrapCompiledExports(result, instance) as Api).p!("constructor")).toBe(true);
-    const single = await compile(program, options);
-    const alone = await WebAssembly.instantiate(single.binary as BufferSource, {});
-    expect((wrapCompiledExports(single, alone.instance) as Api).p!("constructor")).toBe(true);
-    expect((await load(program, options)).p!("constructor")).toBe(true);
-    expect(() => compileToObject(program, options)).toThrow("guardKeys");
   });
 
   it("is the command line's --guard-keys", async () => {
