@@ -26,7 +26,9 @@ export function valueSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Sy
   // (#9770) Of the key in `({ top: p }) => p` the checker answers the variable of that name.
   if (isPropertyKeyName(name) || isLabelName(name)) return "none";
   const symbol = checker.getSymbolAtLocation(name);
-  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  // A function may bear the name of an imported type: then the name is the function.
+  const isAlias = symbol && symbol.flags & ts.SymbolFlags.Alias && !(symbol.flags & ts.SymbolFlags.Value);
+  return isAlias ? checker.getAliasedSymbol(symbol) : symbol;
 }
 
 const SHORT_CIRCUITS: ReadonlySet<ts.SyntaxKind> = new Set([

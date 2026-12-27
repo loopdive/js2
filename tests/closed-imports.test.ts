@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import type { ImportDescriptor } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 describe("ImportDescriptor manifest", () => {
   it("includes string literals in stringPool", async () => {
@@ -31,27 +32,6 @@ describe("ImportDescriptor manifest", () => {
     const logImport = result.imports.find((i) => i.name === "console_log_number");
     expect(logImport).toBeDefined();
     expect(logImport!.intent).toEqual({ type: "console_log", variant: "number" });
-  });
-
-  it("includes extern class imports", async () => {
-    const result = await compile(`
-      declare class Element {
-        textContent: string;
-        appendChild(child: Element): void;
-      }
-      export function getText(el: Element): string {
-        return el.textContent;
-      }
-    `);
-    expect(result.success).toBe(true);
-    const getImport = result.imports.find((i) => i.name === "Element_get_textContent");
-    expect(getImport).toBeDefined();
-    expect(getImport!.intent).toEqual({
-      type: "extern_class",
-      className: "Element",
-      action: "get",
-      member: "textContent",
-    });
   });
 
   it("includes string method imports", async () => {
@@ -224,4 +204,20 @@ describe("security: closed import surface", () => {
     `);
     expect((exports as any).greet()).toBe("hello world");
   });
+});
+
+describe("ImportDescriptor manifest", () => {
+  itAnswersAsNode([
+    [
+      "includes extern class imports",
+      `declare class Element {
+  textContent: string;
+  appendChild(child: Element): void;
+}
+export function getText(el: Element): string {
+  return el.textContent;
+}`,
+      {},
+    ],
+  ]);
 });

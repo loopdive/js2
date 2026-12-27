@@ -10,6 +10,7 @@ import {
   HOST_ONLY_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
+import { isImportExpression } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
 import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
 import { isTypeScriptName, ownSources } from "./javascript-program.js";
@@ -186,9 +187,8 @@ export function programNeeds(
       if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node, checker))
         add({ what, at: node });
     }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
-      if (node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]))
-        missingModule(node.arguments[0], checker).forEach(add);
+    if (isImportExpression(node) && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]))
+      missingModule(node.arguments[0], checker).forEach(add);
     ts.forEachChild(node, visit);
   };
   for (const library of [system, webgpu]) library?.missing.forEach(add);

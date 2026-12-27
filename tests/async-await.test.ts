@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 // These tests previously instantiated with a bare `{ env: {} }` import object,
 // which no longer satisfies a compiled module's imports (it needs
@@ -67,15 +68,6 @@ describe("async/await support", () => {
     await expect(exports.sumTwo()).resolves.toBe(30);
   });
 
-  it("async void function compiles and runs", async () => {
-    const exports = await instantiate(`
-      export async function doWork(): Promise<void> {
-        const x = 1 + 2;
-      }
-    `);
-    expect(() => exports.doWork()).not.toThrow();
-  });
-
   it("Promise<number> return type maps correctly in .d.ts", async () => {
     const result = await compile(`
       export async function compute(): Promise<number> {
@@ -121,4 +113,16 @@ describe("async/await support", () => {
     // asyncFn should have Promise wrapper
     expect(result.dts).toContain("asyncFn(): Promise<number>;");
   });
+});
+
+describe("async/await support", () => {
+  itAnswersAsNode([
+    [
+      "async void function compiles and runs",
+      `export async function doWork(): Promise<void> {
+  const x = 1 + 2;
+}`,
+      { doWork: [] },
+    ],
+  ]);
 });

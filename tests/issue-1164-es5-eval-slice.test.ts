@@ -41,6 +41,7 @@ describe("#1164 ES5 eval slice — statements", () => {
   it("recognizes only the canonical statement spelling", () => {
     expect(exactGlobalEvalStatement(firstCall("(0, eval)(source);"))?.direct).toBe(false);
     expect(exactGlobalEvalStatement(firstCall("((0), (eval))(source);"))?.direct).toBe(false);
+    expect(exactGlobalEvalStatement(firstCall("(0, eval)?.(source);"))?.direct).toBe(false);
     // (#7106 A2c) the same statement shape also names a direct eval; the caller proves its scope.
     expect(exactGlobalEvalStatement(firstCall("eval(source);"))?.direct).toBe(true);
 
@@ -50,7 +51,6 @@ describe("#1164 ES5 eval slice — statements", () => {
       "(0, eval)();",
       "(0, eval)(source, source);",
       "(0, eval)(...sources);",
-      "(0, eval)?.(source);",
     ]) {
       expect(exactGlobalEvalStatement(firstCall(source)), source).toBeUndefined();
     }

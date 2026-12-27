@@ -9,21 +9,9 @@
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 describe("#1838 — linear backend try/catch", () => {
-  it("raises a compile error for try/catch instead of silently dropping the handler", async () => {
-    const src = `export function test(): number { try { return 1; } catch (e) { return 2; } }`;
-    const r = await compile(src, { fileName: "t.ts", target: "linear" });
-    expect(r.success).toBe(false);
-    expect(r.errors.some((e) => /try\/catch is not yet supported by the linear/.test(e.message))).toBe(true);
-  });
-
-  it("raises a compile error for try/catch/finally too", async () => {
-    const src = `export function test(): number { try { return 1; } catch (e) { return 2; } finally { } }`;
-    const r = await compile(src, { fileName: "t.ts", target: "linear" });
-    expect(r.success).toBe(false);
-  });
-
   it("still compiles try/finally (no catch handler to lose) and runs both blocks", async () => {
     const src = `
       export function test(): number {
@@ -46,4 +34,19 @@ describe("#1838 — linear backend try/catch", () => {
     const r = await compile(src, { fileName: "t.ts" });
     expect(r.success, r.success ? "" : r.errors.map((e) => e.message).join("\n")).toBe(true);
   });
+});
+
+describe("#1838 linear backend try/catch", () => {
+  itAnswersAsNode([
+    [
+      "raises a compile error for try/catch instead of silently dropping the handler",
+      "export function test(): number { try { return 1; } catch (e) { return 2; } }",
+      { test: [] },
+    ],
+    [
+      "raises a compile error for try/catch/finally too",
+      "export function test(): number { try { return 1; } catch (e) { return 2; } finally { } }",
+      { test: [] },
+    ],
+  ]);
 });

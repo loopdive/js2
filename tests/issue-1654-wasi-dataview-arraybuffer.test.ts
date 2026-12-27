@@ -53,7 +53,7 @@ function runWasiCaptureStdout(binary: Uint8Array): Uint8Array {
     env: {},
   });
   ref.mem = inst.exports.memory as WebAssembly.Memory;
-  (inst.exports.main as () => void)();
+  (inst.exports._start as () => void)();
   return Uint8Array.from(captured);
 }
 

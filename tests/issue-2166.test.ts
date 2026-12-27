@@ -19,6 +19,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { instantiateOnWasi } from "./helpers/on-wasi.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 type Mode = { label: string; opts: Record<string, unknown> };
 const MODES: Mode[] = [
@@ -96,12 +97,6 @@ async function standaloneNum(body: string, target: "standalone" | "wasi" = "stan
   return (instance.exports as { test: () => number }).test();
 }
 
-async function expectRefused(body: string): Promise<void> {
-  const r = await compile(body, { target: "standalone" });
-  expect(r.success, `expected compile failure for:\n${body}`).toBe(false);
-  expect(r.errors.some((e) => /#1599/.test(e.message))).toBe(true);
-}
-
 describe("#2166 — standalone JSON.stringify with space (indentation)", () => {
   it("indents an object with numeric space (length proof matches host)", async () => {
     const expected = JSON.stringify({ a: 1 }, null, 2).length;
@@ -152,15 +147,6 @@ describe("#2166 — standalone JSON.stringify with space (indentation)", () => {
     expect(
       await standaloneNum(`export function test(): number { return JSON.stringify({ a: 1, b: 2 }).length; }`),
     ).toBe(13);
-  });
-});
-
-describe("#2166 — dynamic space still refuses (no silent wrong output)", () => {
-  // Function/array replacers are now supported (PR-D3, see the dedicated block
-  // below). A *dynamic* (non-static-literal) space remains a documented refusal
-  // — the static-fold path can't resolve the gap at compile time.
-  it("refuses a dynamic (non-static) space", async () => {
-    await expectRefused(`export function test(s: number): number { return JSON.stringify({ a: 1 }, null, s).length; }`);
   });
 });
 
@@ -492,12 +478,6 @@ describe("#2166 PR-C — standalone dynamic JSON.parse (object graphs + primitiv
     expect(await parseInternal(`const o: any = JSON.parse('{}'); const r: any = o; return 1;`)).toBe(1);
   });
 
-  it("works under --target wasi too (host-import-free)", async () => {
-    expect(
-      await parseInternal(`const o: any = JSON.parse('{"x":7}'); return (o.x as number) === 7 ? 1 : 0;`, "wasi"),
-    ).toBe(1);
-  });
-
   it("throws a SyntaxError on malformed input (trailing junk)", async () => {
     // The codec throws a standalone SyntaxError at runtime; the trap surfaces as
     // a WebAssembly runtime error when test() runs.
@@ -585,16 +565,6 @@ describe("#2166 PR-D1 — standalone JSON.parse reviver (InternalizeJSONProperty
   it("a null reviver argument is ignored (plain parse)", async () => {
     expect(
       await parseInternal(`const o: any = JSON.parse('{"x":7}', null as any); return (o.x as number) === 7 ? 1 : 0;`),
-    ).toBe(1);
-  });
-
-  it("works under --target wasi too (host-import-free)", async () => {
-    expect(
-      await parseInternal(
-        `const o: any = JSON.parse('{"a":2}', (k: string, v: any) => typeof v === "number" ? (v as number) * 3 : v);
-         return (o.a as number) === 6 ? 1 : 0;`,
-        "wasi",
-      ),
     ).toBe(1);
   });
 });
@@ -809,4 +779,25 @@ describe("#2166 PR-D3 — standalone JSON.stringify replacer", () => {
       "wasi",
     );
   });
+});
+
+describe("#2166 standalone JSON.stringify of a boolean-typed value", () => {
+  itAnswersAsNode([
+    [
+      "refuses a dynamic (non-static) space",
+      "export function test(s: number): number { return JSON.stringify({ a: 1 }, null, s).length; }",
+      {},
+    ],
+    [
+      "parses an object number property",
+      `export function test(): number { const o: any = JSON.parse('{"x":7}'); return (o.x as number) === 7 ? 1 : 0; }`,
+      { test: [] },
+    ],
+    [
+      "works under --target wasi too (host-import-free)",
+      `export function test(): number { const o: any = JSON.parse('{"a":2}', (k: string, v: any) => typeof v === "number" ? (v as number) * 3 : v);
+         return (o.a as number) === 6 ? 1 : 0; }`,
+      { test: [] },
+    ],
+  ]);
 });

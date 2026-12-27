@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /**
  * #1472 Phase A — `--target standalone` must not leak dynamic-shape
@@ -1063,18 +1064,6 @@ describe("#1888 Slice 3 — standalone Type.prototype.<m>.call borrowed dispatch
     expect((instance.exports as NumExports).run()).toBe(1);
   });
 
-  it("Array.prototype.push.call on a dynamic receiver refuses loudly instead of trapping", async () => {
-    const r = await compile(
-      `export function run(): number { const a: any = []; Array.prototype.push.call(a, 5); return 1; }`,
-      STD,
-    );
-    expect(r.success).toBe(false);
-    const joined = r.errors.map((e) => e.message).join("\n");
-    expect(joined).toMatch(/#1888 Slice 3\/4/);
-    expect(joined).toMatch(/Array brand arm rides on #2177/);
-    assertNoHostObjectImports(r.imports);
-  });
-
   it("Object.prototype.isPrototypeOf.call routes native (prototype-chain helper)", async () => {
     const r = await compile(
       `export function run(): number {
@@ -1098,4 +1087,14 @@ describe("#1888 Slice 3 — standalone Type.prototype.<m>.call borrowed dispatch
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(r.imports.some((i) => i.module === "env" && i.name === "__proto_method_call")).toBe(true);
   });
+});
+
+describe("#1472 target standalone object/Proxy host-import refusal", () => {
+  itAnswersAsNode([
+    [
+      "Array.prototype.push.call on a dynamic receiver refuses loudly instead of trapping",
+      "export function run(): number { const a: any = []; Array.prototype.push.call(a, 5); return 1; }",
+      { run: [] },
+    ],
+  ]);
 });

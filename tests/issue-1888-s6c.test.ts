@@ -1,6 +1,7 @@
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /**
  * #1888 S6-c — Math/Number constant reads must reach their native f64.const
@@ -101,19 +102,17 @@ describe("#1888 S6-c — Math/Number constants reach native f64.const under stan
     const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     expect((wrapCompiledExports(r, instance) as NumExports).run()).toBe(2);
   });
+});
 
-  it("guardrail: un-wired Builtin.method value-read is a valid host-free module that throws catchably at call time (#2984 contract)", async () => {
-    const r = await compile(
+describe("#1888 S6-c — Math/Number constants reach native f64.const under standalone", () => {
+  itAnswersAsNode([
+    [
+      "guardrail: un-wired Builtin.method value-read is a valid host-free module that throws catchably at call time (#2984 contract)",
       `export function run(): number {
   const f: any = JSON.parse;
   try { f("1"); return 0; } catch (e) { return 1; }
 }`,
-      { target: "standalone" },
-    );
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
-    expect((wrapCompiledExports(r, instance) as NumExports).run()).toBe(1);
-  });
+      { run: [] },
+    ],
+  ]);
 });

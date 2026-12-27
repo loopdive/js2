@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
 import { compileAndRunHost } from "./helpers/compile.js";
 
 describe("#1058 nested optional-parameter ABI", () => {

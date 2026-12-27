@@ -51,14 +51,6 @@ describe("#1607 self-referential lexical initializer (TDZ) must not overflow the
 // fresh block-local was allocated WITHOUT a flag and the self-reference silently
 // read the zero/undefined-initialized slot instead of throwing.
 describe("#1607 block-scoped lexical self-reference emits a TDZ throw", () => {
-  const throwingCases = [
-    "function f(): number { { const x = x + 1; } return 0; }",
-    "function f(): number { { let x = x + 1; } return 0; }",
-  ];
-
-  for (const src of throwingCases) {
-  }
-
   it("does NOT inject a TDZ throw for a valid block-scoped const", async () => {
     const r = await compile("function f(): number { { const x = 5; return x; } }", {
       fileName: "test.ts",

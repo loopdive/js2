@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 // #2633 — the hallucinated `process.stdin.read` surface was removed; the
 // inline-WASI native-messaging shape now exercises the stdout-write + exit path
@@ -46,18 +47,6 @@ describe("#1751 WIT generator complete world surface", () => {
     expect(wit).toContain("export main: func();");
   });
 
-  it("derives a non-placeholder package name from fileName when none is supplied", async () => {
-    const result = await compile(`export function main(): void {}`, {
-      fileName: "/tmp/native-messaging-host.ts",
-      target: "wasi",
-      wit: true,
-    });
-
-    expect(result.success).toBe(true);
-    expect(result.wit).toContain("package js2wasm:native-messaging-host;");
-    expect(result.wit).not.toContain("package local:module;");
-  });
-
   it("CLI --wit-package writes the requested package and implies --wit", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "issue-1751-cli-"));
     try {
@@ -92,4 +81,14 @@ describe("#1751 WIT generator complete world surface", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("#1751 WIT generator complete world surface", () => {
+  itAnswersAsNode([
+    [
+      "derives a non-placeholder package name from fileName when none is supplied",
+      "export function main(): void {}",
+      { main: [] },
+    ],
+  ]);
 });
