@@ -44,6 +44,7 @@ import {
   isInYieldParamContext,
   isInsideGeneratorParams,
   isInsideIteration,
+  unlabelled,
   isInsideMethod,
   isInvalidAssignmentTarget,
   isStatementPosition,
@@ -453,8 +454,7 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
     // labels. `l1: l2: function f(){}` at top level is legal sloppy Annex B.
     if (parent && !ts.isLabeledStatement(parent) && isStatementPosition(parent, node)) {
       // Check if the innermost statement (through label nesting) is a function/class declaration
-      let inner: ts.Statement = node.statement;
-      while (ts.isLabeledStatement(inner)) inner = inner.statement;
+      const inner = unlabelled(node);
       if (ts.isFunctionDeclaration(inner)) {
         ctx.addError(node, "Function declaration in a labeled statement within iteration/if body is a SyntaxError");
       }

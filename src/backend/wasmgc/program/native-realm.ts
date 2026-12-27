@@ -1073,6 +1073,8 @@ export function fillNativeRealmResources(
         flatten: pack.strings.number!.flatten,
         storage: k.storage,
         values: pack.strings.number!.values,
+        equality: k.equality,
+        numberToString,
       });
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
     const toBoolean = pack.strings.number?.dynamicValues?.toBoolean;

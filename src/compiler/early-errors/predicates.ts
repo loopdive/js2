@@ -512,6 +512,12 @@ export function isIterationStatement(node: ts.Node): boolean {
   );
 }
 
+/** The statement that the labels of `statement`, if it has any, stand before. */
+export function unlabelled(statement: ts.Statement): ts.Statement {
+  while (ts.isLabeledStatement(statement)) statement = statement.statement;
+  return statement;
+}
+
 /** Check if `continue` is inside a valid iteration statement. Respects labels and function boundaries. */
 export function isInsideIteration(node: ts.Node, label?: string): boolean {
   let current: ts.Node | undefined = node.parent;
@@ -530,9 +536,9 @@ export function isInsideIteration(node: ts.Node, label?: string): boolean {
       return false;
     }
     if (label) {
-      // continue LABEL: the label must be on an iteration statement
+      // continue LABEL: the label must be in the label set of an iteration statement (§14.7.1.1 LoopContinues)
       if (ts.isLabeledStatement(current) && current.label.text === label) {
-        return isIterationStatement(current.statement);
+        return isIterationStatement(unlabelled(current));
       }
     } else {
       // continue (no label): any enclosing iteration statement

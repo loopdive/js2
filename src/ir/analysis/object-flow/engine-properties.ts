@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8944) The properties of the objects that the language makes, so that what the analysis finds does not depend on
-// the engine it runs in. Has what Node 22 and Node 25 have; a name that is missing here is
-// taken for a property that is not there.
+// the engine it runs in. Has what Node 22 and Node 25 have, and (#10096) what js2 has beside them; a name that is missing
+// here is taken for a property that is not there.
 
 /**
  * By path, the global object under the empty one. A name alone holds an object or a function, `:get` stands for a
@@ -24,7 +24,7 @@ const PROPERTIES: Readonly<Record<string, string>> = {
     "at concat copyWithin fill find findIndex findLast findLastIndex lastIndexOf pop push reverse shift unshift slice sort splice includes indexOf join keys entries values forEach filter flat flatMap map every some reduce reduceRight toReversed toSorted toSpliced with toLocaleString toString length:number @values",
   ArrayBuffer: "isView prototype @",
   "ArrayBuffer.prototype":
-    "slice resize transfer transferToFixedLength byteLength:get maxByteLength:get resizable:get detached:get @",
+    "slice resize transfer transferToFixedLength byteLength:get maxByteLength:get resizable:get detached:get transferToImmutable sliceToImmutable immutable:get @",
   "AsyncFunction.prototype": "@",
   "AsyncGeneratorFunction.prototype": "prototype @",
   "AsyncGeneratorFunction.prototype.prototype": "next return throw @",
@@ -89,7 +89,8 @@ const PROPERTIES: Readonly<Record<string, string>> = {
   "Intl.Segmenter": "supportedLocalesOf prototype",
   "Intl.Segmenter.prototype": "resolvedOptions segment @",
   Iterator: "concat from prototype",
-  "Iterator.prototype": "reduce toArray forEach some every find map filter take drop flatMap @",
+  "Iterator.prototype":
+    "reduce toArray forEach some every find includes join map filter take drop flatMap chunks windows @",
   JSON: "parse stringify rawJSON isRawJSON @",
   Map: "groupBy prototype @",
   "Map.prototype":
@@ -102,7 +103,7 @@ const PROPERTIES: Readonly<Record<string, string>> = {
     "assign getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames getOwnPropertySymbols hasOwn is preventExtensions seal create defineProperties defineProperty freeze getPrototypeOf setPrototypeOf isExtensible isFrozen isSealed keys entries fromEntries values groupBy prototype",
   "Object.prototype":
     "__defineGetter__ __defineSetter__ hasOwnProperty __lookupGetter__ __lookupSetter__ isPrototypeOf propertyIsEnumerable toString valueOf toLocaleString __proto__:get",
-  Promise: "try all allSettled any race resolve reject withResolvers prototype @",
+  Promise: "try all allKeyed allSettled allSettledKeyed any race resolve reject withResolvers prototype @",
   "Promise.prototype": "then catch finally @",
   Proxy: "revocable",
   RangeError: "prototype",
