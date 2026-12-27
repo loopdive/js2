@@ -99,10 +99,28 @@ export class DictCells extends Cells {}
 
 /** A dict, or a set, whose values are None. */
 export class DictObject {
-  readonly cells: DictCells = new DictCells();
-  /** The key that each name in `cells` stands for. */
+  /** The key that each name in `cells` stands for, if that is not the name itself. */
   readonly keys = new Map<string, Value>();
-  constructor(readonly kind: "dict" | "set" = "dict") {}
+  constructor(
+    readonly kind: "dict" | "set" = "dict",
+    /** Those of an instance for its `__dict__`. */
+    readonly cells = new DictCells(),
+    /** Of an `OrderedDict`, which can have attributes. */
+    readonly attributes?: Cells,
+  ) {}
+
+  private keyOf(name: string): Value {
+    return this.keys.get(name) ?? str(name);
+  }
+
+  /** The keys in Python's order. */
+  inOrder(): readonly Value[] {
+    return [...this.cells.keys()].map((name) => this.keyOf(name));
+  }
+
+  entries(): readonly (readonly [Value, Value])[] {
+    return [...this.cells].map(([name, value]) => [this.keyOf(name), value]);
+  }
 }
 
 /** What `iter`, `zip` or a generator gives: each value once. Its state is in cells, so that the heap can undo it. */
@@ -137,6 +155,8 @@ export class ClassObject {
     readonly definition?: ClassDefinition,
     private readonly isLibrary = false,
     readonly qualifiedName = name,
+    /** Its own class, if that is one of the program instead of `type`. */
+    readonly metaclass: ClassObject | undefined = bases.find((base) => base.metaclass)?.metaclass,
   ) {
     this.isValue = bases.some(({ isValue }) => isValue);
     this.order = [this, ...merged([...bases.map(({ order }) => order), bases], bases, definition)];
@@ -180,17 +200,28 @@ function merged(
 
 export class Instance {
   readonly kind = "instance";
-  readonly cells: Cells = new Cells();
+  readonly cells = new DictCells();
+  /** `__dict__`, which is the attributes themselves. */
+  readonly dict = new DictObject("dict", this.cells);
   constructor(readonly type: ClassObject) {}
 }
+
+interface BodyFacts {
+  /** The variables of the function itself. */
+  readonly locals: ReadonlySet<string>;
+  /** A call only makes something that gives the values of its `yield`s. */
+  readonly isGenerator: boolean;
+}
+
+/** By the body, which many functions can have in common: one that another function defines is new in each call. */
+const bodyFacts = new WeakMap<readonly Statement[], BodyFacts>();
 
 export class FunctionObject {
   readonly kind = "function";
   /** The class it is a method of. */
   owner: ClassObject | undefined;
-  readonly locals: ReadonlySet<string>;
-  /** A call only makes something that gives the values of its `yield`s. */
-  readonly isGenerator: boolean;
+  /** The attributes that the program gave it. */
+  readonly cells = new Cells();
   constructor(
     readonly name: string,
     readonly parameters: readonly Parameter[],
@@ -199,9 +230,17 @@ export class FunctionObject {
     readonly scope: Scope,
     readonly definition: FunctionDefinition | Node,
     readonly qualifiedName: string,
-  ) {
-    this.locals = localNames(body);
-    this.isGenerator = expressionsIn(body, "yield").length > 0;
+  ) {}
+
+  /** What only a function that runs needs to know. */
+  get facts(): BodyFacts {
+    const { body } = this;
+    let facts = bodyFacts.get(body);
+    if (!facts) {
+      facts = { locals: localNames(body), isGenerator: expressionsIn(body, "yield").length > 0 };
+      bodyFacts.set(body, facts);
+    }
+    return facts;
   }
 }
 
@@ -223,6 +262,8 @@ export interface Descriptor {
   readonly kind: "descriptor";
   readonly role: "property" | "classmethod" | "staticmethod";
   readonly callee: Value;
+  /** Of a property that an assignment can change. */
+  readonly setter?: Value;
 }
 
 export interface Arguments {
@@ -234,6 +275,8 @@ export interface Builtin {
   readonly kind: "builtin";
   readonly name: string;
   readonly call: (args: Arguments, at: Node) => Value;
+  /** What the original has under this name is missing here. */
+  readonly isAbsent?: boolean;
 }
 
 export class ModuleObject {
@@ -244,6 +287,14 @@ export class ModuleObject {
     /** Of a module that nobody has, the first use of a name is refused. */
     readonly origin: "program" | "library" | "absent",
   ) {}
+}
+
+/** What stands only for a type: `Any`, `list[int]`, `int | None`. */
+export interface AnnotationValue {
+  readonly kind: "annotation";
+  readonly name: string;
+  /** Of a union, as `isinstance` takes it. */
+  readonly union?: readonly Value[];
 }
 
 export type Value =
@@ -264,6 +315,7 @@ export type Value =
   | Builtin
   | ModuleObject
   | Super
+  | AnnotationValue
   | { readonly kind: "ellipsis" };
 
 export const NONE: None = { kind: "none" };
@@ -289,8 +341,15 @@ export function typeName(value: Value): string {
     return module?.kind === "str" ? `${module.value}.${type.name}` : type.name;
   }
   if (value.kind === "iterator" || value.kind === "view") return value.name;
+  if (value.kind === "dict" && value.attributes) return "OrderedDict";
   return value.kind === "none" ? "NoneType" : value.kind;
 }
+
+const TYPES: ReadonlySet<string> = new Set("bool bytes dict float int list range set slice str tuple type".split(" "));
+
+/** Whether `value` stands for a type: also a function such as `int`, which is a class in Python. */
+export const isType = (value: Value): boolean =>
+  value.kind === "class" || value.kind === "annotation" || (value.kind === "builtin" && TYPES.has(value.name));
 
 export const isNumber = (value: Value): value is Scalar =>
   isScalar(value) && ["int", "float", "bool"].includes(typeName(value));

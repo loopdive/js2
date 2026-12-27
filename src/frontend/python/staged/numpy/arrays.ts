@@ -292,6 +292,9 @@ def array2string(a, max_line_width=None, precision=None, suppress_small=None, se
 _TEXT_KINDS = {"?": 0, "q": 1, "d": 2}
 
 
+_IN_LOOPS = ndarray
+
+
 def _begin_loop():
     return _k.mark()
 

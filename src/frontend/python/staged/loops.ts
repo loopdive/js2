@@ -4,7 +4,7 @@ import { PythonCompileError, refuse } from "../diagnostics.js";
 import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
 import { Joiner } from "./branches.js";
 import { Ended, NeedsFirstPass, Raised } from "./errors.js";
-import type { Evaluator } from "./evaluator.js";
+import type { Evaluator, LoopMemory } from "./evaluator.js";
 import { truthOf, evaluate } from "./expressions.js";
 import type { Change, Heap, Mark } from "./heap.js";
 import { lengthOf } from "./operators.js";
@@ -227,7 +227,7 @@ interface Head {
  */
 function loop(run: Evaluator, at: Node, statement: (body: Statement[]) => LoopStatement, pass: Pass): void {
   const { heap, residual } = run;
-  const start = run.memory?.begin(at);
+  const starts = run.memories.map((memory) => memory.begin(at));
   const heads: Head[] = [];
   const joiner = new Joiner(run);
   for (let trials = 0; trials < MAX_TRIALS; trials++) {
@@ -242,7 +242,7 @@ function loop(run: Evaluator, at: Node, statement: (body: Statement[]) => LoopSt
       const changes = heap.changesSince(inner);
       first = changes.filter(({ before }) => !before);
       requireSameKeys(heap, inner, changes, at);
-      isStable = joinEnds(run, joiner, heads, changes, start && { start, newest }, at);
+      isStable = joinEnds(run, joiner, heads, changes, { starts, newest }, at);
       if (isStable) assignNext(run, joiner);
     });
     heap.undoTo(mark);
@@ -283,7 +283,7 @@ function joinEnds(
   joiner: Joiner,
   heads: Head[],
   changes: readonly Change[],
-  memory: PassMemory | undefined,
+  memory: PassMemory,
   at: Node,
 ): boolean {
   joiner.startPass();
@@ -291,7 +291,7 @@ function joinEnds(
     if (before && before.kind !== "unclear" && !heads.some((each) => each.cells === cells && each.name === name))
       heads.push({ cells, name, value: before });
   const ends = heads.map(({ cells, name }) => cells.get(name) ?? refuse(`'${name}' has no value in the next pass`, at));
-  const settled = memory ? settle(run, memory, heads, ends, at) : ends;
+  const settled = settle(run, memory, heads, ends, at);
   let isStable = true;
   heads.forEach((head, index) => {
     const joined = joiner.join(head.value, settled[index]!, `'${head.name}'`, at);
@@ -302,8 +302,8 @@ function joinEnds(
 }
 
 interface PassMemory {
-  /** Where the memory of the loop starts. */
-  readonly start: Value;
+  /** Where the memory of the loop starts, for each of the evaluator's `memories`. */
+  readonly starts: readonly Value[];
   /** The newest variable before the pass. */
   readonly newest: number;
 }
@@ -311,18 +311,23 @@ interface PassMemory {
 /** `ends` with their tensors at the start of the memory of the loop, where the next pass does not write. */
 function settle(
   run: Evaluator,
-  { start, newest }: PassMemory,
+  { starts, newest }: PassMemory,
   heads: readonly Head[],
   ends: readonly Value[],
   at: Node,
 ): readonly Value[] {
   const kept = new Set<Instance>();
   const storages = new Set<string>();
+  let owner: LoopMemory | undefined;
   const collect = (value: Value, head: Value | undefined): void => {
     if (head && isSame(value, head)) return;
     if (value.kind === "tuple") for (const item of value.items) collect(item, undefined);
-    else if (value.kind === "instance" && value.cells.has("_storage") && !kept.has(value)) {
-      const storage = run.memory!.storageOf(value);
+    else if (value.kind === "instance" && !kept.has(value)) {
+      const memory = run.memories.find((each) => each.owns(value));
+      if (!memory) return;
+      if (owner && memory !== owner) refuse("a loop that stays cannot go on with values of two libraries", at);
+      owner = memory;
+      const storage = memory.storageOf(value);
       // Moved, it would no longer share its elements with the other one.
       if (!run.residual.isNewer(storage, newest) || storages.has(storage.name))
         refuse("a loop that stays can only go on with tensors that it has made and nothing else holds", at);
@@ -331,7 +336,10 @@ function settle(
     }
   };
   ends.forEach((value, index) => collect(value, heads[index]!.value));
-  const moved = run.memory!.settle(start, [...kept], at);
+  // The libraries share the memory: one that keeps nothing would give back what the owner has just moved.
+  const moved = run.memories.flatMap((memory, index) =>
+    owner && memory !== owner ? [] : memory.settle(starts[index]!, [...kept], at),
+  );
   const places = new Map([...kept].map((value, index) => [value, moved[index]!]));
   const replaced = (value: Value): Value =>
     value.kind === "tuple"

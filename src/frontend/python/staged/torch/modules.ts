@@ -1,246 +1,166 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** `torch.nn`: the modules a model is made of. */
-export const MODULES = `import math
+/** `torch.nn`: which names PyTorch's own files behind it give, and the names of the core that those files ask for. */
+import { OPERATIONS } from "./operations.js";
 
+const NAMES: Readonly<Record<string, string>> = {
+  parameter: "Buffer Parameter UninitializedBuffer UninitializedParameter",
+  "modules.module": "Module",
+  "modules.container": "ModuleDict ModuleList ParameterDict ParameterList Sequential",
+  "modules.linear": "Bilinear Identity LazyLinear Linear",
+  "modules.sparse": "Embedding EmbeddingBag",
+  "modules.normalization": "CrossMapLRN2d GroupNorm LayerNorm LocalResponseNorm RMSNorm",
+  "modules.dropout": "AlphaDropout Dropout Dropout1d Dropout2d Dropout3d FeatureAlphaDropout",
+  "modules.activation": `CELU ELU GELU GLU Hardshrink Hardsigmoid Hardswish Hardtanh LeakyReLU LogSigmoid LogSoftmax
+    Mish MultiheadAttention PReLU ReLU ReLU6 RReLU SELU SiLU Sigmoid Softmax Softmax2d Softmin Softplus Softshrink
+    Softsign Tanh Tanhshrink Threshold`,
+};
+
+const MODULES = Object.entries(NAMES)
+  .map(([module, names]) => `from torch.nn.${module} import ${names.trim().split(/\s+/).join(", ")}\n`)
+  .join("");
+
+/** Nothing is traced, scripted or overridden here. */
+const CORE = `
 import _staged
 
-import torch
-from torch import Tensor
-from torch.nn import functional
-from torch.nn import init
+
+class ScriptMethod:
+    pass
 
 
-class Parameter(Tensor):
-    def __init__(self, data, requires_grad=True):
-        super().__init__(data.shape, data.dtype, data._address, data._strides, data._storage)
-        self.requires_grad = requires_grad
+class _TensorMeta(type):
+    pass
 
 
-def _joined(prefix, name):
-    return prefix + "." + name if prefix else name
+class _ScalingType:
+    pass
 
 
-def _add_once(found, name, value):
-    if any(value is other for _, other in found):
-        return False
-    found.append((name, value))
-    return True
+class _SwizzleType:
+    pass
 
 
-class Module:
-    training = True
-
-    def __init__(self):
-        self._persistent = []
-
-    def __call__(self, *args, **keywords):
-        return self.forward(*args, **keywords)
-
-    def register_buffer(self, name, tensor, persistent=True):
-        setattr(self, name, tensor)
-        if persistent:
-            self._persistent.append(name)
-
-    def register_parameter(self, name, parameter):
-        setattr(self, name, parameter)
-
-    def add_module(self, name, module):
-        setattr(self, name, module)
-
-    def _own(self, kind):
-        return [(name, value) for name, value in _staged.attributes(self).items() if isinstance(value, kind)]
-
-    def named_children(self):
-        found = []
-        for name, module in self._own(Module):
-            _add_once(found, name, module)
-        return found
-
-    def children(self):
-        return [module for _, module in self.named_children()]
-
-    def _visit(self, found, prefix, once):
-        """Itself and all modules in it, each once or under each of its names."""
-        if once and not _add_once(found, prefix, self):
-            return found
-        if not once:
-            found.append((prefix, self))
-        for name, module in self._own(Module):
-            module._visit(found, _joined(prefix, name), once)
-        return found
-
-    def named_modules(self):
-        return self._visit([], "", True)
-
-    def modules(self):
-        return [module for _, module in self.named_modules()]
-
-    def named_parameters(self):
-        found = []
-        for prefix, module in self.named_modules():
-            for name, parameter in module._own(Parameter):
-                _add_once(found, _joined(prefix, name), parameter)
-        return found
-
-    def parameters(self):
-        return [parameter for _, parameter in self.named_parameters()]
-
-    def state_dict(self):
-        found = {}
-        for prefix, module in self._visit([], "", False):
-            buffers = [(name, getattr(module, name)) for name in module._persistent]
-            for name, tensor in module._own(Parameter) + buffers:
-                if tensor is not None:
-                    found[_joined(prefix, name)] = tensor
-        return found
-
-    def load_state_dict(self, state, strict=True):
-        own = self.state_dict()
-        assert not strict or set(own.keys()) == set(state.keys()), "the names in the state do not fit the module"
-        for name, value in state.items():
-            if name in own:
-                own[name].copy_(value)
-
-    def apply(self, function):
-        for module in self.children():
-            module.apply(function)
-        function(self)
-        return self
-
-    def train(self, mode=True):
-        for module in self.modules():
-            module.training = mode
-        return self
-
-    def eval(self):
-        return self.train(False)
-
-    def to(self, target):
-        torch._require_known(target, torch.float32)
-        return self
-
-    def cpu(self):
-        return self
+_disabled_torch_function_impl = None
 
 
-class ModuleList(Module):
-    def __init__(self, modules=()):
-        super().__init__()
-        self._count = 0
-        for module in modules:
-            self.append(module)
-
-    def append(self, module):
-        setattr(self, str(self._count), module)
-        self._count += 1
-        return self
-
-    def __len__(self):
-        return self._count
-
-    def __iter__(self):
-        return iter(self.children())
-
-    def __getitem__(self, index):
-        return self.children()[index]
+def _add_docstr(object, text):
+    return object
 
 
-class Sequential(ModuleList):
-    def __init__(self, *modules):
-        super().__init__(modules)
-
-    def forward(self, input):
-        for module in self:
-            input = module(input)
-        return input
+def _get_privateuse1_backend_name():
+    return "privateuseone"
 
 
-class ModuleDict(Module):
-    def __init__(self, modules=None):
-        super().__init__()
-        for name, module in (modules or {}).items():
-            setattr(self, name, module)
-
-    def __getitem__(self, name):
-        return getattr(self, name)
-
-    def __contains__(self, name):
-        return hasattr(self, name)
+def _log_api_usage_once(event):
+    return None
 
 
-class Linear(Module):
-    def __init__(self, in_features, out_features, bias=True, device=None, dtype=None):
-        super().__init__()
-        self.in_features = in_features
-        self.out_features = out_features
-        self.weight = Parameter(torch.empty(out_features, in_features))
-        self.bias = Parameter(torch.empty(out_features)) if bias else None
-        bound = 1 / math.sqrt(in_features)
-        init.uniform_(self.weight, -bound, bound)
-        if bias:
-            init.uniform_(self.bias, -bound, bound)
-
-    def forward(self, input):
-        return functional.linear(input, self.weight, self.bias)
+def _get_tracing_state():
+    return None
 
 
-class Embedding(Module):
-    def __init__(self, num_embeddings, embedding_dim, device=None, dtype=None):
-        super().__init__()
-        self.num_embeddings = num_embeddings
-        self.embedding_dim = embedding_dim
-        self.weight = Parameter(torch.empty(num_embeddings, embedding_dim))
-        init.normal_(self.weight)
-
-    def forward(self, input):
-        return functional.embedding(input, self.weight)
-
-
-class LayerNorm(Module):
-    def __init__(self, normalized_shape, eps=1e-5, elementwise_affine=True, bias=True):
-        super().__init__()
-        self.normalized_shape = normalized_shape if isinstance(normalized_shape, tuple) else (normalized_shape,)
-        self.eps = eps
-        self.weight = Parameter(torch.ones(self.normalized_shape)) if elementwise_affine else None
-        self.bias = Parameter(torch.zeros(self.normalized_shape)) if elementwise_affine and bias else None
-
-    def forward(self, input):
-        return functional.layer_norm(input, self.normalized_shape, self.weight, self.bias, self.eps)
-
-
-class Dropout(Module):
-    def __init__(self, p=0.5, inplace=False):
-        super().__init__()
-        self.p = p
-
-    def forward(self, input):
-        return functional.dropout(input, self.p, self.training)
-
-
-class Identity(Module):
-    def forward(self, input):
-        return input
-
-
-class GELU(Module):
-    def __init__(self, approximate="none"):
-        super().__init__()
-        self.approximate = approximate
-
-    def forward(self, input):
-        return functional.gelu(input, self.approximate)
-
-
-class ReLU(Module):
-    def forward(self, input):
-        return functional.relu(input)
-
-
-class Softmax(Module):
-    def __init__(self, dim=None):
-        super().__init__()
-        self.dim = dim
-
-    def forward(self, input):
-        return functional.softmax(input, self.dim)
+def _is_tracing():
+    return False
 `;
+
+/** What the original has and this one has not can be mentioned by PyTorch's own files, but not used. */
+const lacking = (module: string): string => `
+import _staged
+
+
+def __getattr__(name):
+    return _staged.absent("${module}." + name)
+`;
+
+const INTERNAL = `
+import _staged
+
+
+def _unchanged(function):
+    return function
+
+
+_overload = unused = _copy_to_script_wrapper = _unchanged
+BroadcastingList1 = BroadcastingList2 = BroadcastingList3 = _staged.annotation("BroadcastingList")
+
+
+def boolean_dispatch(arg_name, arg_index, default, if_true, if_false, module_name, func_name):
+    def dispatched(*args, **kwargs):
+        flag = kwargs[arg_name] if arg_name in kwargs else args[arg_index] if arg_index < len(args) else default
+        return if_true(*args, **kwargs) if flag else if_false(*args, **kwargs)
+
+    return dispatched
+`;
+
+/** Parts of texts for people. */
+const DOCUMENTATION = `
+reproducibility_notes = {
+    "backward_reproducibility_note": "",
+    "cudnn_reproducibility_note": "",
+    "forward_reproducibility_note": "",
+    "undeterministic_note": "",
+}
+sparse_support_notes = {"sparse_beta_warning": "", "sparse_support_note": ""}
+tf32_notes = {"tf32_note": ""}
+`;
+
+const OVERRIDES = `
+from torch import Tensor
+
+
+def handle_torch_function(*_, **__):
+    raise NotImplementedError("nothing overrides the functions of torch here")
+
+
+def has_torch_function(relevant_args):
+    return False
+
+
+def has_torch_function_unary(input):
+    return False
+
+
+def has_torch_function_variadic(*relevant_args):
+    return False
+
+
+def is_tensor_like(value):
+    return isinstance(value, Tensor)
+`;
+
+const NOT_THERE = (name: string): string => `
+class ${name}:
+    pass
+`;
+
+const ANSWER = (name: string): string => `
+def ${name}(*_):
+    return False
+`;
+
+/** By the name of the module. */
+export const TORCH_NN: readonly (readonly [string, string])[] = [
+  ["torch.nn", MODULES],
+  ["torch.nn.modules", ""],
+  ["torch.nn.modules._functions", NOT_THERE("CrossMapLRN2d")],
+  ["torch._C", CORE],
+  ["torch._C._VariableFunctions", OPERATIONS],
+  [
+    "torch._C._nn",
+    lacking("torch._C._nn") +
+      "\n\nfrom torch import _parse_to\nfrom torch._C._VariableFunctions import cross_entropy_loss, gelu, linear, scaled_dot_product_attention\n",
+  ],
+  ["torch._VF", lacking("torch._VF") + "\n\nfrom torch._C._VariableFunctions import dropout\n"],
+  ["torch._jit_internal", INTERNAL],
+  ["torch._prims_common", `import _staged\n\nDeviceLikeType = _staged.annotation("DeviceLikeType")\n`],
+  ["torch._subclasses", ""],
+  ["torch._subclasses.fake_tensor", NOT_THERE("FakeTensor")],
+  ["torch._torch_docs", DOCUMENTATION],
+  ["torch.backends", ""],
+  ["torch.backends.cudnn", "enabled = False\n"],
+  ["torch.compiler", ANSWER("is_compiling")],
+  ["torch.jit", NOT_THERE("ScriptModule")],
+  ["torch.overrides", OVERRIDES],
+  ["torch.utils", ""],
+  ["torch.utils._python_dispatch", ANSWER("is_traceable_wrapper_subclass")],
+];

@@ -9,7 +9,7 @@ import type { Evaluator } from "./evaluator.js";
 import { keyName } from "./dicts.js";
 import { isPythonBuiltin } from "./python-names.js";
 import { itemOf } from "./items.js";
-import { enter, entriesOf } from "./dicts.js";
+import { enter } from "./dicts.js";
 import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
 import { collected, elementType } from "./loops.js";
 import { comparison, isKnownTrue, negation, operated, truth } from "./operators.js";
@@ -68,7 +68,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       const name = key && evaluate(run, scope, key);
       const given = evaluate(run, scope, value);
       if (name) enter(dict, name, given, key!);
-      else if (given.kind === "dict") for (const [name, one] of entriesOf(given)) enter(dict, name, one, at);
+      else if (given.kind === "dict") for (const [name, one] of given.entries()) enter(dict, name, one, at);
       else refuse(`'**' of a ${typeName(given)} is not supported`, value);
     }
     return dict;
@@ -172,7 +172,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
       };
       if (name !== undefined) named(name, given);
       else if (given.kind === "dict")
-        for (const [key, one] of entriesOf(given))
+        for (const [key, one] of given.entries())
           named(key.kind === "str" ? key.value : refuse("keywords must be strings", value), one);
       else refuse(`'**' of a ${typeName(given)} is not supported`, value);
     }

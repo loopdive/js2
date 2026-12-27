@@ -11,6 +11,7 @@ import {
   type DictObject,
   type Dynamic,
   int,
+  isType,
   ListObject,
   type Scalar,
   type ScalarType,
@@ -45,6 +46,13 @@ export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): V
     case "dict":
       if (index.kind === "dynamic") return fromTable(run, consecutive(object, at), index, at, true);
       return object.cells.get(keyName(index, at)) ?? missingKey(run, index, at);
+    case "annotation":
+      return object;
+    case "builtin":
+      if (isType(object)) return { kind: "annotation", name: object.name };
+      break;
+    case "class":
+      return { kind: "annotation", name: object.name };
     case "dynamic":
       if (object.type.startsWith("list") && typeName(index) === "int")
         return itemLater(run, object, object.type.slice(5, -1) as ScalarType, index as Scalar);
@@ -84,7 +92,8 @@ const indexIn = (run: Evaluator, index: Value, at: Node): Value =>
       }
     : indexOf(run, index, at);
 
-function position(index: Value, length: number, what: string, at: Node): number {
+/** The index in a list or text with `length` parts that `index` means. */
+export function position(index: Value, length: number, what: string, at: Node): number {
   if (index.kind !== "int" && index.kind !== "bool") {
     const [kinds, given] =
       what === "string" ? ["integers", `'${typeName(index)}'`] : ["integers or slices", typeName(index)];

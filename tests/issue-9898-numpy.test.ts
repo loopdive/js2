@@ -24,6 +24,13 @@ describe("NumPy", () => {
     expect(called).toEqual(new Set(["kernel_DOUBLE_add"]));
   });
 
+  it("shares its memory with PyTorch, each in its own loops", async () => {
+    const loops = ["x = np.zeros(3)", "for i in range(5000):", "    x = x + 1.5", "t = torch.zeros(2)"];
+    loops.push("for i in range(5000):", "    t = t + 1", "print(x, t.tolist())");
+    const { output } = await run(["import torch", "import numpy as np", ...loops].join("\n"));
+    expect(output).toBe("[7500. 7500. 7500.] [5000.0, 5000.0]\n");
+  });
+
   it.each([
     ["np.array([1], dtype='float32')", "only the types bool, int64 and float64 are supported"],
     ["np.arange(6).reshape(2, 3).ravel(order='F')", "only the order 'C' is supported"],
