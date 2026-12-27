@@ -15,8 +15,8 @@ const BUILDS = [
 
 /** Ways to run the Python file with the list kept in Python, measured outside the browser. */
 const SOLUTIONS = [
-  { id: "inside", title: "js2", about: "compiles typed Python" },
-  { id: "waspy", title: "Waspy 1.0", about: "compiles typed Python" },
+  { id: "inside", title: "js2", about: "compiles Python, with or without type annotations" },
+  { id: "waspy", title: "Waspy 1.0", about: "compiles Python with type annotations" },
   { id: "py2wasm", title: "py2wasm 2.6", about: "compiles with Nuitka, brings CPython 3.11 along" },
   { id: "pyodide", title: "Pyodide 314", about: "CPython 3.14, interpreted" },
   {
@@ -31,7 +31,7 @@ const SOLUTIONS = [
 
 const PROGRAM = [
   { title: "main.ts", about: "TypeScript: has the readings and prints the report", text: mainText },
-  { title: "readings.py", about: "Python: does the statistics", text: readingsText },
+  { title: "readings.py", about: "Python without type annotations: does the statistics", text: readingsText },
 ];
 
 const byId = (id) => document.getElementById(id);
