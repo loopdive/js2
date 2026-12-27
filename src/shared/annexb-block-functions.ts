@@ -477,7 +477,7 @@ export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.Funct
 
 /** Whether `node` is a var scope, or the block of one. */
 const isScopeBody = (node: ts.Node): boolean =>
-  isVarScopeBoundary(node) || (ts.isBlock(node) && isVarScopeBoundary(node.parent));
+  isVarScopeBoundary(node) || (ts.isBlock(node) && opensVarScope(node.parent));
 
 /** Whether a block around the one that declares `declaration` declares a function of its name too, lexically. */
 function outerBlockDeclaresFunction(declaration: ts.FunctionDeclaration): boolean {
