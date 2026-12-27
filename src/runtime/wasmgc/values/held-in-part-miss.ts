@@ -31,8 +31,8 @@ export function isOneOf(local: number, constants: readonly number[]): NeutralIns
 }
 
 /**
- * `(object, key) -> i32`: whether `object` is held in part, its table does not have the text `key`, and neither has what
- * the realm left out. The caller has looked into the table. A 0 proves nothing: two names may have one hash.
+ * `(object, key) -> i32`: whether `object` is held in part and the text `key` is none of the keys that the realm left out.
+ * Whether its table has the key is the caller's question. A 0 proves nothing: two names may have one hash.
  */
 export function buildHeldInPartMiss(
   d: Pick<

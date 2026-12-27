@@ -48,3 +48,9 @@ tell values apart (`val.constructor.isBuffer`, `val.toDateString`): 26 to 58 % o
 kind-of's calls on a RegExp, a Map and a Date are 1.55, 1.15 and 2.4 times as fast. The mean of 59 sample calls of 25
 packages is 1.018x, the others stay within the noise. A package grows by 1.5 to 2 kB (`acorn` 0.15 %, `clsx` 1.9 %).
 A second copy of the loop up the chain for functions cost 0.3 kB more and saved nothing.
+
+Checked: `tests/issue-10206-held-in-part-misses.test.ts` against Node (it fails when the function answers 1 for every key),
+77 related test files without a failure that the base does not have, and a fresh-context review that ran 25,633 reads
+with and without the change, among them names whose hash equals that of a left-out one: no difference. The related tests
+found that the read of Function.prototype alone must keep its plain test, which a later pass recognises. test262 was not
+run locally.

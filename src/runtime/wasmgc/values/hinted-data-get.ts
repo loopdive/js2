@@ -93,13 +93,16 @@ function hintedReadSteps(
           },
           miss,
         ];
+  const isIdentityOnly = (): NeutralInstr[] => [
+    ...objectField(OBJECT_FIELD.flags),
+    n(BUILTIN_IDENTITY_ONLY_FLAG),
+    { op: "i32.and" },
+  ];
   /** `holder` is the value whose properties the object in `base` holds: a function, whose bag that is, or the object. */
   const rejectIdentityOnly = (
     holder: readonly NeutralInstr[] = [get(base), { op: "value.from_object" }],
   ): NeutralInstr[] => [
-    ...objectField(OBJECT_FIELD.flags),
-    n(BUILTIN_IDENTITY_ONLY_FLAG),
-    { op: "i32.and" },
+    ...isIdentityOnly(),
     ...(d.heldInPartMiss === undefined
       ? [miss]
       : [ifEmpty([...holder, get(1), call(d.heldInPartMiss), { op: "i32.eqz" }, { op: "br_if", depth: 1 }])]),
@@ -183,6 +186,7 @@ function hintedReadSteps(
     ready,
     checkedKey,
     readTable,
+    isIdentityOnly,
     rejectIdentityOnly,
     requireAbsent,
     requireOwnMiss,
@@ -263,7 +267,18 @@ function readClosure(
   emitStatus: EmitStatus,
   closurePrototypeOnly: boolean,
 ): NeutralInstr {
-  const { base, map, miss, objectField, ready, checkedKey, readTable, rejectIdentityOnly, requireAbsent } = steps;
+  const {
+    base,
+    map,
+    miss,
+    objectField,
+    ready,
+    checkedKey,
+    readTable,
+    isIdentityOnly,
+    rejectIdentityOnly,
+    requireAbsent,
+  } = steps;
   // Source closures store own properties in a bag. Its null prototype is not
   // the closure's implicit Function.prototype, whose bag must be read live.
   const bag = (typeIdx: number, readOwn: boolean): NeutralInstr[] => [
@@ -292,6 +307,9 @@ function readClosure(
     ...isHeldObject([get(0), call(d.getPrototypeOf)], functionPrototype),
     { op: "i32.eqz" } as const,
   ];
+  // The read of Function.prototype alone keeps the plain test, which `source-closure-call-proof.ts` recognises.
+  const rejectPartOfBag = (): NeutralInstr[] =>
+    closurePrototypeOnly ? [...isIdentityOnly(), miss] : rejectIdentityOnly([get(0)]);
   const root = { op: "global.get", index: d.objectPrototype } as const;
   // Function.prototype's own parent is the root, unless the program changed it.
   const pastFunctionPrototype = (): NeutralInstr[] => [
@@ -327,7 +345,7 @@ function readClosure(
       get(base),
       { op: "object.as", type: d.rootTypeIdx },
       ...bag(d.rootTypeIdx, !closurePrototypeOnly),
-      ...(d.entries.some(({ identityOnly }) => identityOnly) ? rejectIdentityOnly([get(0)]) : []),
+      ...(d.entries.some(({ identityOnly }) => identityOnly) ? rejectPartOfBag() : []),
       // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
       ...(d.generatorFunctionPrototype !== undefined
         ? [...testBrand(objectField(OBJECT_FIELD.flags), REALM_BRAND.generatorFunction), miss]
