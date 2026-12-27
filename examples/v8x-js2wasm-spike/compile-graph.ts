@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { posix, resolve } from "node:path";
 import { compileMultiSource } from "../../src/compiler.ts";
 import type { CompileOptions } from "../../src/index.ts";
-import { ts } from "../../src/ts-api.ts";
+import ts from "typescript";
 
 interface Options {
   entry: string;

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** A C program with its library as the typed IR program that the shared preparation, optimizer and backends take. */
-import { type DataSegment, type HostStub, wholeProgramHome } from "../addressed-module.js";
+import type { HostStub } from "../../shared/contracts/host-stub.js";
+import { type DataSegment, wholeProgramHome } from "../addressed-module.js";
 import type { ProgramInput } from "../program-input.js";
 import { HEADERS } from "./library/headers.js";
 import { LIBRARY } from "./library/library.js";

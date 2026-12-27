@@ -6,7 +6,7 @@
  * read what the exports take and return, and the value bridge (`value-bridge-handles.ts`) carries everything else.
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
-import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
@@ -37,10 +37,11 @@ import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
-import { compileOnStoredImage } from "./on-stored-image.js";
+import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
+import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
 export interface IrPathProgram {
@@ -62,6 +63,21 @@ const withoutRoot = (name: string): string => name.replace(/^(?:\.{0,2}\/)+/, ""
 function placeIn(source: ts.SourceFile, position: number) {
   const { line, character } = source.getLineAndCharacterOfPosition(position);
   return { line: line + 1, column: character + 1, file: source.fileName };
+}
+
+/** The checker indexes sources by normalized path. Never let a later spelling replace an earlier file. */
+function duplicateSource(files: IrPathProgram["files"]): string | undefined {
+  const seen = new Map<string, string>();
+  for (const name of Object.keys(files)) {
+    const key = normalizeMultiFileName(name);
+    const prior = seen.get(key);
+    if (prior !== undefined) {
+      const [a, b] = [prior, name].sort();
+      return `The input paths '${a}' and '${b}' refer to the same module.`;
+    }
+    seen.set(key, name);
+  }
+  return undefined;
 }
 
 /** What the caller asked for and this path does not have. */
@@ -337,18 +353,24 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const python = await withPythonModules({ ...provided, files });
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
+  if (python.withKernels) {
+    const { compileWithKernels } = await import("../compiler/python-program.js");
+    return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
+  }
   const isCommand = isWasiCommand(options);
   const program = await withNodeModules(python.program, {
     isForNode: options.platform === "node",
     provided: isCommand ? providedModule : undefined,
   });
+  const duplicate = duplicateSource(program.files);
+  if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
     undefined,
     {
       allowJs: true,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+      skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
       platform: options.platform,
       emulateNode: options.emulateNode,
     },
@@ -371,7 +393,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
   // A command has no page: what it asks of one is an error, not a call that no host answers.
   const { joined: page, warnings }: PageUse = isCommand ? { warnings: [] } : pageUse(ast, options.platform === "web");
-  const joined = { page: page?.globals, library: library?.library.globals };
+  const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
+  const joined = { page: page?.globals, library: provides };
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
   if (lacks.length > 0) return failResult(lackRows(lacks));
   const plain = javaScriptProgram(program.files, program.entry, ast, program.resolutions);
@@ -384,14 +407,16 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
   // await at its top level, and the top-level bindings of a script that another file runs have no storage.
   const hasBridgeEntry = page !== undefined || (hasFunctions && ts.isExternalModule(ast.entryFile));
+  // Behind a bridge the program is a module, so a Script keeps its goal only without one.
+  const opened = openWholeFileFunction(javaScript.files[javaScript.entry]!, hasBridgeEntry);
+  if (opened) javaScript.files[javaScript.entry] = opened.text;
   const entry = hasBridgeEntry
     ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
     : javaScript.entry;
-  if (hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand)
-    javaScript.files[entry] += JOBS_EXPORTS;
-  const compileWith = (libraryImages: Test262CompileOptions["libraryImages"]) =>
+  const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
+  const compileWith = ({ files, waits, ...onImage }: OnImage) =>
     compileMulti(
-      javaScript.files,
+      { ...javaScript.files, ...files, [entry]: javaScript.files[entry]! + (exportsJobs || waits ? JOBS_EXPORTS : "") },
       entry,
       {
         allowJs: true,
@@ -399,21 +424,24 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...forwardedOptions(options),
         ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
+        ...(opened?.globalNames && { globalNames: opened.globalNames }),
         joinSources: python.joinSources,
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
         hostServices: true,
-        libraryImages,
         realmLibraries: library && [library],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
         besideLinear: options.besideLinear && !hasBridgeEntry,
+        ...onImage,
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, and has no library beside it.
-  const { freezeBuiltIns = false, guardKeys = false, hideTime = false } = options;
-  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, and
+  // leaves a program neither the host's strings nor a source map.
+  const { freezeBuiltIns = false, guardKeys = false, hideTime = false, jsStringBuiltins = false } = options;
+  const isOther =
+    library !== undefined || freezeBuiltIns || guardKeys || hideTime || jsStringBuiltins || !!options.sourceMap;
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];

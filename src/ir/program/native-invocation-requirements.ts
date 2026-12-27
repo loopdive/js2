@@ -37,10 +37,8 @@ import {
   reconcileNativeGetterInvocationRequirements,
   type NativeGetterInvocationUse,
 } from "./native-getter-invocation-requirements.js";
-import { NATIVE_INTRINSIC_SELECTORS } from "../../runtime/contracts/native-realm-catalog.js";
-import { PROGRAM_ACCESSOR_HALVES } from "../../runtime/contracts/program-accessors.js";
 import { REGEXP_LEGACY_SETTABLE } from "../../runtime/contracts/realm-regexp-legacy.js";
-import { definesAccessors } from "../runtime/ordinary-object-callables.js";
+import { bringsProgramAccessor } from "./program-accessors.js";
 import {
   BUILTIN_CALLER_CALLABLES,
   builtinCallerCallableSignature,
@@ -268,16 +266,6 @@ function undefinedScalarArguments(
   });
 }
 
-/** Whether the read `call` of a realm function names an accessor's that runs in the program. */
-const namesProgramAccessor = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, IrInstr>): boolean => {
-  const selector = definitions.get(call.args.at(-1)!);
-  return (
-    selector?.kind === "const" &&
-    selector.value.kind === "i32" &&
-    Object.hasOwn(PROGRAM_ACCESSOR_HALVES, NATIVE_INTRINSIC_SELECTORS[selector.value.value]!)
-  );
-};
-
 function calculate(
   source: NativeSourceClosureRequirements,
   objectAccess?: NativeObjectAccessRequirements,
@@ -326,9 +314,7 @@ function calculate(
     const call: IrInstrCall = instruction,
       binding = call.target.binding;
     if (binding.kind !== "intrinsic") continue;
-    realmAccessors ||=
-      definesAccessors(binding.symbol) ||
-      (binding.symbol === "js.object.intrinsic" && namesProgramAccessor(call, definitionsOf(buffer.ownerUnitId)));
+    realmAccessors ||= bringsProgramAccessor(call, (value) => definitionsOf(buffer.ownerUnitId).get(value));
     const kind = closureInvocationKind(binding.symbol);
     if (!kind) continue;
     const arity = closureMethodArity(binding.symbol);

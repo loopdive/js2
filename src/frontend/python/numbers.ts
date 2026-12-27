@@ -10,8 +10,8 @@ import { emitNumberRemainder } from "../../ir/numeric/remainder-fast-path.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { IntRange, PythonBody, PythonValue } from "./body.js";
 import { refuse } from "./diagnostics.js";
-import type { ArithmeticOperator, ComparisonOperator, Expression, NumberComparison } from "./syntax.js";
-import { F64, isNumeric } from "./types.js";
+import type { ComparisonOperator, Expression, NumberComparison, NumberOperator } from "./syntax.js";
+import { F64 } from "./types.js";
 
 export const MAX_INT = Number.MAX_SAFE_INTEGER;
 const ANY_INT: IntRange = { min: -MAX_INT, max: MAX_INT };
@@ -80,7 +80,7 @@ export function negated(body: PythonBody, operand: PythonValue): PythonValue {
 /** `left operator right` for two numbers. */
 export function calculated(
   body: PythonBody,
-  operator: ArithmeticOperator,
+  operator: NumberOperator,
   given: readonly [PythonValue, PythonValue],
   at: Expression,
 ): PythonValue {
@@ -115,7 +115,7 @@ const BINARY = { "+": "f64.add", "-": "f64.sub", "*": "f64.mul" } as const;
 
 type IntOperation = (body: PythonBody, left: PythonValue, right: PythonValue) => PythonValue;
 
-const INT_OPERATIONS: Readonly<Record<Exclude<ArithmeticOperator, "**" | "@">, IntOperation>> = {
+const INT_OPERATIONS: Readonly<Record<Exclude<NumberOperator, "**" | "@">, IntOperation>> = {
   "+": (body, left, right) => {
     const [a, b] = [rangeOf(left), rangeOf(right)];
     const id = body.builder.emitBinary("f64.add", left.id, right.id, F64);
