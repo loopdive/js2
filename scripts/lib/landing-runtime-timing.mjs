@@ -4,8 +4,6 @@ import { readFileSync } from "node:fs";
 import { Script, createContext } from "node:vm";
 import { spawnSync } from "node:child_process";
 
-import { landingWasmtimeRunArgs } from "./landing-wasmtime-runtime.mjs";
-
 export function landingAuxiliaryRuntimeSource(source, arg, iterations = 1) {
   if (typeof source !== "string" || !source) throw new Error("auxiliary source must be non-empty");
   if (!Number.isFinite(arg)) throw new Error("auxiliary runtime argument must be finite");
@@ -87,13 +85,13 @@ export function landingNodeWarmSample(childPath, sourcePath, arg) {
   return { ...parsed, command };
 }
 
-/** Existing #1764 warm-engine / fresh-store+instance Wasmtime methodology. */
-export function landingWasmtimeFreshInstanceSamples(hostPath, wasmPath, arg, runs, options = {}) {
-  return landingWasmtimeHostSamples(hostPath, wasmPath, arg, runs, options);
-}
-
-function landingWasmtimeHostSamples(hostPath, wasmPath, arg, runs, options) {
+/**
+ * Runs of `run(arg)` in one Wasmtime process with a warm engine: each in a fresh store and instance (#1764), or with
+ * `warm` all in the same instance (#10171).
+ */
+export function landingWasmtimeSamples(hostPath, wasmPath, arg, runs, options = {}) {
   const args = [];
+  if (options.warm) args.push("--warm");
   if (options.component) args.push("--component");
   for (const preload of options.preloads ?? []) args.push("--preload", `${preload.name}=${preload.path}`);
   args.push(wasmPath, String(arg), String(runs));
@@ -125,25 +123,6 @@ export function parseLandingWasmtimeColdHostOutput(stdout, runs) {
     );
   }
   return { samplesMs: parsed.samplesMs, outputs: parsed.outputs };
-}
-
-/** Existing #1760 appended in-module warm-driver methodology. */
-export function landingWasmtimeWarmSample(cwasmPath, arg) {
-  const args = landingWasmtimeRunArgs(cwasmPath, "warm", arg);
-  const command = ["wasmtime", ...args];
-  const result = spawnSync(command[0], command.slice(1), {
-    stdio: ["ignore", "pipe", "pipe"],
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  if (result.status !== 0) {
-    throw new Error(`Wasmtime warm failed (exit ${result.status}): ${(result.stderr ?? "").slice(0, 800)}`);
-  }
-  const perCallMs = Number(lastLine(result.stdout));
-  if (!Number.isFinite(perCallMs) || perCallMs <= 0) {
-    throw new Error(`Wasmtime warm did not return a positive per-call time: ${JSON.stringify(result.stdout)}`);
-  }
-  return { perCallMs, command };
 }
 
 function lastLine(value) {

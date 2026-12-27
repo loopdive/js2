@@ -75,7 +75,7 @@ function moduleWithKernels(
   { backend = "wasmgc", ...options }: ModuleOptions = {},
 ): CompletedModule {
   const { input, ...image } = evaluatedProgram(fileName, residual, options);
-  return withKernelImage(compileSourceProgram(input, fileName, backend, image.memorySize), image);
+  return withKernelImage(compileSourceProgram(input, fileName, backend), image);
 }
 
 /** What `compile` answers for a program that calls the kernels of a library: these are C and address the memory. */
