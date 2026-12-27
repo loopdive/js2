@@ -33,7 +33,7 @@ related: [9550, 9883, 9887, 9905]
 Acceptance: the outputs of the test programs are PyTorch's within the tolerance of `torch.testing.assert_close`, on both
 devices; nanoGPT's `model.py` trains unchanged.
 
-## Results (2026-12-27, PyTorch 2.12 CPU build as the reference)
+## Results (2026-12-27, PyTorch 2.15.0 on the CPU as the reference)
 
 | program | greatest relative difference, CPU | WebGPU (Chromium's software driver) |
 | --- | --- | --- |

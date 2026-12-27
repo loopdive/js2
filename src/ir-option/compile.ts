@@ -438,12 +438,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins nor guarded keys, and has no library beside it.
-  const isOther =
-    python.image !== undefined ||
-    library !== undefined ||
-    options.freezeBuiltIns === true ||
-    options.guardKeys === true;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, and has no library or kernels beside it.
+  const { freezeBuiltIns = false, guardKeys = false, hideTime = false } = options;
+  const hasLibrary = library !== undefined || python.image !== undefined;
+  const isOther = hasLibrary || freezeBuiltIns || guardKeys || hideTime;
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];

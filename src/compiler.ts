@@ -55,7 +55,7 @@ import {
 } from "./compiler/ir-program-presentation.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
-import { emitOnLibrary, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
 import {
   inLinearMemory,
   preparedPipelineArtifacts,
@@ -1218,7 +1218,8 @@ export function compilePreparedLibrary(input: PreparedPipelineInput) {
   const prepared = preparedPipelineRequest(input, undefined);
   if (prepared.kind !== "request") return prepared;
   const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
-  return result.kind === "library" ? { kind: "library" as const, library: presentLibrary(result) } : result;
+  if (result.kind !== "library") return result;
+  return { kind: "library" as const, library: presentLibrary(result, input.options.hostServices === true) };
 }
 
 /**
@@ -1350,13 +1351,15 @@ function finalizePipelineModule(
   let regExpModule: Uint8Array | undefined;
   let encodingModule = mod;
   let startedWhileCompiling = false;
+  let emitOnLibrary: (() => Uint8Array) | undefined;
   try {
     if (input.preparedStartup)
       ({
         module: encodingModule,
         started: startedWhileCompiling,
+        emitOnLibrary,
         regExpModule,
-      } = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, !!library, input.regExpSlots));
+      } = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
     encodingModule = input.completeModule?.(encodingModule) ?? encodingModule;
   } catch (e) {
@@ -1405,8 +1408,8 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let sourceMapJson: string | undefined;
   try {
-    if (library) {
-      binary = profilePhase("emit-binary", () => emitOnLibrary(encodingModule, library));
+    if (emitOnLibrary) {
+      binary = profilePhase("emit-binary", emitOnLibrary);
     } else if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {

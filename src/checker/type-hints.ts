@@ -6,6 +6,7 @@
  */
 import { erasedModuleSyntax } from "../shared/module-requests.js";
 import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
+import { isErased, isTypeOnly } from "../shared/type-only-syntax.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { planFixedWidthTypes } from "./fixed-width-types.js";
 import { appendHostEntries, dropReplacedExports, hostEntries } from "./host-functions.js";
@@ -82,26 +83,4 @@ const isAnnotated = (node: ts.Node): node is Annotated =>
 function erasedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isExpressionWithTypeArguments(node)) return ts.isHeritageClause(node.parent) ? undefined : node.expression;
   return unwrapTypeErasedExpression(node as ts.Expression);
-}
-
-const isTypeOnly = (node: ts.Node): boolean =>
-  ts.isInterfaceDeclaration(node) ||
-  ts.isTypeAliasDeclaration(node) ||
-  (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node));
-
-/** JavaScript has nothing in its place. */
-function isErased(node: ts.Node): boolean {
-  if (ts.isTypeNode(node)) return false;
-  if (isTypeOnly(node)) return true;
-  if (ts.isHeritageClause(node)) return node.token === ts.SyntaxKind.ImplementsKeyword;
-  if (ts.isParameter(node)) return ts.isIdentifier(node.name) && node.name.text === "this";
-  // The signature of an overload, an index signature.
-  if (ts.isFunctionLike(node) && (node as ts.FunctionLikeDeclaration).body === undefined) return true;
-  const { modifiers } = node as { modifiers?: ts.NodeArray<ts.ModifierLike> };
-  return (
-    modifiers?.some(
-      ({ kind }) =>
-        kind === ts.SyntaxKind.DeclareKeyword || (kind === ts.SyntaxKind.AbstractKeyword && !ts.isClassLike(node)),
-    ) === true
-  );
 }
