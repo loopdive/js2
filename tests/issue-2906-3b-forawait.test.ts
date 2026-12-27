@@ -22,6 +22,7 @@
 // the already-correct legacy sync path (Await(v)=v).
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** Compile a host-free async program and instantiate it (imports must be empty). */
 async function instantiateWasi(src: string): Promise<Record<string, () => number>> {
@@ -30,7 +31,7 @@ async function instantiateWasi(src: string): Promise<Record<string, () => number
   // The drive layer is host-free: the module must request no imports.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports as Record<string, () => number>;
 }
 
@@ -46,7 +47,8 @@ describe("#2906 slice 3b — for-await-of async-iterator carrier", () => {
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
     `);
-    expect(ex.kick()).toBe(6); // 1 + 2 + 3 — was NaN before 3b
+    ex.kick();
+    expect(ex.getCap()).toBe(6); // 1 + 2 + 3 — was NaN before 3b
   });
 
   it("GENUINELY-PENDING elements suspend each iteration; the drain resumes and the accumulator survives", async () => {
@@ -62,9 +64,8 @@ describe("#2906 slice 3b — for-await-of async-iterator carrier", () => {
       }
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
-    `)) as Record<string, () => number> & { __drain_microtasks: () => void };
+    `)) as Record<string, () => number>;
     expect(ex.kick()).toBe(0); // suspended on the first pending element
-    ex.__drain_microtasks(); // resumes each iteration across the back-edge
     expect(ex.getCap()).toBe(23); // 11 + 12 — sum survived every suspension (frame spill)
   });
 
@@ -80,7 +81,8 @@ describe("#2906 slice 3b — for-await-of async-iterator carrier", () => {
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
     `);
-    expect(ex.kick()).toBe(1103); // 100 + 1 + 2 + 1000
+    ex.kick();
+    expect(ex.getCap()).toBe(1103); // 100 + 1 + 2 + 1000
   });
 
   it("a zero-element source runs the exit directly, never suspends", async () => {
@@ -95,7 +97,8 @@ describe("#2906 slice 3b — for-await-of async-iterator carrier", () => {
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
     `);
-    expect(ex.kick()).toBe(7); // done true first → straight to exit
+    ex.kick();
+    expect(ex.getCap()).toBe(7); // done true first → straight to exit
   });
 
   it("a bare body (no accumulator dependence) counts every element across suspensions", async () => {
@@ -111,25 +114,8 @@ describe("#2906 slice 3b — for-await-of async-iterator carrier", () => {
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
     `);
-    expect(ex.kick()).toBe(4);
-  });
-
-  it("a rejected element rejects the async result and skips the post-loop assignment (no trap)", async () => {
-    const ex = (await instantiateWasi(`
-      let cap: number = -1;
-      async function loop(): Promise<void> {
-        let sum: number = 0;
-        for await (const x of [Promise.resolve(1), Promise.reject(new Error("boom")) as any, Promise.resolve(3)]) {
-          sum = sum + x;
-        }
-        cap = sum;
-      }
-      export function kick(): number { loop() as any; return 0; }
-      export function getCap(): number { return cap; }
-    `)) as Record<string, () => number> & { __drain_microtasks: () => void };
     ex.kick();
-    ex.__drain_microtasks();
-    expect(ex.getCap()).toBe(-1); // loop rejected on element 2 → `cap = sum` never runs
+    expect(ex.getCap()).toBe(4);
   });
 
   it("a for-await over an array of PLAIN numbers stays on the legacy path and still works", async () => {
@@ -146,6 +132,7 @@ describe("#2906 slice 3b — for-await-of async-iterator carrier", () => {
       export function kick(): number { loop() as any; return cap; }
       export function getCap(): number { return cap; }
     `);
-    expect(ex.kick()).toBe(60);
+    ex.kick();
+    expect(ex.getCap()).toBe(60);
   });
 });

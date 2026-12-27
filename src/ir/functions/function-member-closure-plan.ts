@@ -2,7 +2,7 @@
 
 import { ts } from "../../ts-api.js";
 import type { IrUnitId } from "../identity.js";
-import { forEachInstrDeep, type IrClosureSignature, type IrFunction, type IrInstr, type IrTypeRef } from "../nodes.js";
+import { type IrClosureSignature, type IrInstr, type IrTypeRef } from "../nodes.js";
 
 /** Compiler-local source sidecar; never part of transported IR or a generic type policy. */
 export interface IrFunctionMemberClosurePlan {
@@ -45,21 +45,4 @@ export function isPlannedScriptVarClosure(
   initializer: ts.Expression,
 ): boolean {
   return ts.isFunctionExpression(initializer) && closures?.resolve(initializer)?.site === "script-var";
-}
-
-/** Walk actual final allocation instructions, without guessing a layout array position. */
-export function notePreparedFunctionMemberClosures(
-  source: IrFunctionMemberClosures | undefined,
-  entries: readonly { readonly fn: IrFunction }[],
-  instructionRefs: ReadonlyMap<IrInstr, readonly IrTypeRef[]>,
-): void {
-  if (!source) return;
-  for (const { fn } of entries)
-    for (const block of fn.blocks)
-      for (const root of block.instrs) {
-        forEachInstrDeep(root, (instruction) => {
-          if (instruction.kind === "closure.new")
-            source.notePreparedAllocation(instruction, instructionRefs.get(instruction));
-        });
-      }
 }

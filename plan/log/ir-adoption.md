@@ -14,12 +14,7 @@ rows, which die with the direct path). See the "North star" section of the
 codegen-axes doc and `plan/goals/ir-full-coverage.md`; ratchet #2855,
 bucket work #2856–#2859.
 
-> **Generated file — do not edit by hand.** Regenerate with
-> `pnpm run gen:ir-adoption` after editing the curated data in
-> `scripts/gen-ir-adoption.mjs`. The quality CI job runs `--check` and fails
-> when this file is stale. Per-kind rows are curated; the selector-bucket
-> table is cross-checked against the `IrFallbackReason` union in
-> `src/shared/contracts/ir-preparation-failure.ts`, so a new rejection reason there forces an update here.
+> **History.** #8896 deleted the direct AST→Wasm compiler, and with it the generator of this file.
 
 ## Status legend
 

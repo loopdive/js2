@@ -75,3 +75,7 @@ plain loops over numbers, so that they read the same in any C-like language.
   of the same buffer (`do { n += was ? y : x } while ((was = x > y * 2))`) was computed twice and is now kept in a local.
 - The search for the consumer of a value (`consumes`) and the independent check of the schedule still use a small set for
   each question.
+
+After the removal of the older compiler (merged 2026-12-27), `src/ir/effects.ts`,
+which only passed names on, had no user left and is gone. The 805 programs and
+Acorn give the same bytes as main at b16cd780a.

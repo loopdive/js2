@@ -19,45 +19,35 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function instantiate(source: string, fileName: string) {
-  const result = await compile(source, { testRuntime: true, fileName, skipSemanticDiagnostics: true });
+  const result = await compile(source, { fileName, skipSemanticDiagnostics: true });
   expect(result.success).toBe(true);
   const importObject = (result as { importObject?: WebAssembly.Imports }).importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary!, importObject);
   (importObject as { __setInstance?: (i: WebAssembly.Instance) => void }).__setInstance?.(instance);
-  return wrapExports(instance, {
-    signatures: (result as { exportSignatures?: unknown }).exportSignatures,
-  }) as Record<string, (...args: unknown[]) => unknown>;
+  return wrapCompiledExports(result, instance) as Record<string, (...args: unknown[]) => unknown>;
 }
 
 describe("#4618 class-method writes to enclosing locals under name/pass hazards", () => {
   it("module-level `function test` does not block promotion of a shadowing local (try-wrapped async)", async () => {
-    (globalThis as Record<string, unknown>).__act4618mc = async (cb: () => void) => {
-      cb();
-    };
-    let grabbed: (new () => { m(): unknown }) | null = null;
-    (globalThis as Record<string, unknown>).__grab4618mc = (f: new () => { m(): unknown }) => {
-      grabbed = f;
-    };
-    (globalThis as Record<string, unknown>).__mk4618mc = () => {
-      const F = grabbed!;
-      new F().m();
-    };
     const exp = await instantiate(
       `
+      let grabbed: any = null;
+      const act = async (cb: any) => { cb(); };
+      const grab = (f: any) => { grabbed = f; };
+      const make = () => { new grabbed().m(); };
       export function test(): any { return "module-test"; }
       export async function t(): Promise<any> {
         "use strict";
         try {
-          const act: any = (globalThis as any).__act4618mc;
           let test: any;
           class Foo {
             m(): any { test = this; return null; }
             render(): any { return null; }
           }
-          await act(() => { (globalThis as any).__grab4618mc(Foo); (globalThis as any).__mk4618mc(); });
+          await act(() => { grab(Foo); make(); });
           return test == null ? "NULL" : "SET:" + (typeof test.m);
         } catch (e) {
           return "ERR:" + String(e);
@@ -69,43 +59,25 @@ describe("#4618 class-method writes to enclosing locals under name/pass hazards"
   });
 
   it("re-compiled async ARROW body (module-init double pass) keeps method writes visible", async () => {
-    (globalThis as Record<string, unknown>).__act4618mc2 = async (cb: () => void) => {
-      cb();
-    };
-    let grabbed: (new () => { m(): unknown }) | null = null;
-    (globalThis as Record<string, unknown>).__grab4618mc2 = (f: new () => { m(): unknown }) => {
-      grabbed = f;
-    };
-    (globalThis as Record<string, unknown>).__mk4618mc2 = () => {
-      const F = grabbed!;
-      new F().m();
-    };
-    let registered: (() => Promise<void>) | null = null;
-    (globalThis as Record<string, unknown>).__runner4618mc2 = (fn: () => Promise<void>) => {
-      registered = fn;
-    };
-    (globalThis as Record<string, unknown>).__kick4618mc2 = () => registered!();
-    const reports: string[] = [];
-    (globalThis as Record<string, unknown>).__report4618mc2 = (s: string) => {
-      reports.push(s);
-    };
     const exp = await instantiate(
       `
-      const runner: any = (globalThis as any).__runner4618mc2;
+      let grabbed: any = null, registered: any = null, report = "";
+      const act = async (cb: any) => { cb(); };
+      const grab = (f: any) => { grabbed = f; };
+      const make = () => { new grabbed().m(); };
+      const runner = (fn: any) => { registered = fn; };
       runner(async () => {
-        const act: any = (globalThis as any).__act4618mc2;
         let test: any = null;
         class Foo {
           m(): any { test = this; return null; }
           render(): any { return null; }
         }
-        await act(() => { (globalThis as any).__grab4618mc2(Foo); (globalThis as any).__mk4618mc2(); });
-        (globalThis as any).__report4618mc2(test === null ? "NULL" : "SET");
+        await act(() => { grab(Foo); make(); });
+        report = test === null ? "NULL" : "SET";
       });
-      export function kick(): any { return (globalThis as any).__kick4618mc2(); }`,
+      export async function kick(): Promise<any> { await registered(); return report; }`,
       "issue-4618-mc-recompile.ts",
     );
-    await exp.kick!();
-    expect(reports).toEqual(["SET"]);
+    expect(await exp.kick!()).toBe("SET");
   });
 });

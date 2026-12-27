@@ -6,6 +6,7 @@
 // therefore materialize that hidden rest-array argument before `call_ref`;
 // otherwise `__call_fn_0` supplies only closure self to a two-param funcref.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -72,9 +73,9 @@ describe("#1058 externref-backed closure rest host dispatch", () => {
     expect(WebAssembly.validate(result.binary)).toBe(true);
 
     const imports = result.importObject ?? {};
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    const exports = instance.exports as unknown as {
+    const exports = wrapCompiledExports(result, instance) as unknown as {
       makeArrow(bias: number): unknown;
       makeMethod(bias: number): unknown;
       makeNullableMethod(bias: number): unknown;

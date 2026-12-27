@@ -12,8 +12,6 @@ import { createJavaScriptAdapterManifest, validateJavaScriptAdapterManifest } fr
 import { validateExportBoundaryPolicies } from "../src/boundary-policy.js";
 import { buildCompiledAdapterImports, instantiateWasm, wrapExports, wrapCompiledExports } from "../src/runtime.js";
 import * as consumer from "../src/ir/prepared-program/program-consumer.js";
-import * as gcCodegen from "../src/codegen/index.js";
-import * as linearCodegen from "../src/codegen-linear/index.js";
 import { emitBinary } from "../src/emit/binary.js";
 import type { WasmModule, ExportSignature } from "../src/ir/types.js";
 import type { CompileOptions } from "../src/index.js";
@@ -237,15 +235,6 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
       });
     });
     it(`never falls back to any attached legacy generator for genuine Boolean ${backend}/standalone output`, () => {
-      const poison = () => {
-        throw new Error("attached Boolean legacy generator poison");
-      };
-      const spies = [
-        vi.spyOn(gcCodegen, "generateModule").mockImplementation(poison),
-        vi.spyOn(gcCodegen, "generateMultiModule").mockImplementation(poison),
-        vi.spyOn(linearCodegen, "generateLinearModule").mockImplementation(poison),
-        vi.spyOn(linearCodegen, "generateLinearMultiModule").mockImplementation(poison),
-      ];
       const result = artifacts("export function negate(flag:boolean):boolean{return !flag;}", backend);
       expect(
         generatedHelper(
@@ -253,7 +242,6 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
           `console.log(JSON.stringify({atTrue:result.exports.negate(true),atFalse:result.exports.negate(false),type:typeof result.exports.negate(false)}));`,
         ),
       ).toEqual({ atTrue: false, atFalse: true, type: "boolean" });
-      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     });
     it(`uses source ToBoolean including missing and truthy coercion counterexamples without hooks on ${backend}/standalone`, () => {
       const result = artifacts(BOOLEAN, backend);

@@ -204,6 +204,14 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "sequence.set", type: array, inBounds: true });
   }
 
+  emitBufferFill(type: number, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.fill", type });
+  }
+
+  emitBufferCopy(to: number, from: number, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.copy", to, from });
+  }
+
   emitBufferMatches(type: number, relation: OrderRelation, direction: 1 | -1, out: LoweredInstr[]): void {
     out.push({ op: "sequence.matches", type, relation, direction });
   }

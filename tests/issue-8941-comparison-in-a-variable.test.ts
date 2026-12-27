@@ -2,7 +2,6 @@
 /** #8941: a variable that holds comparisons holds booleans, also where a loop writes it. */
 import { describe, expect, it } from "vitest";
 import { annotateIr } from "../scripts/annotate-ir.mts";
-import { compile } from "../src/index.js";
 import { expected, runAll } from "./helpers/number-vector-programs.js";
 
 /** What a function does with `c`, which is the comparison of the last pass by then. */
@@ -84,25 +83,5 @@ describe("#8941 a comparison as a number", () => {
     const ir = annotateIr("main.js", `const A = new Int32Array(4); export function run(k) { ${body} }`);
     expect(ir).toContain("i32.add");
     expect(ir).not.toMatch(/f64\.add|js\.boolean\.box/);
-  });
-
-  it.each([
-    ["+= of a missing element", "const a = [true]; let s = 0; s += a[1] as any; return s;", NaN],
-    ["+= of a missing leaf", "const [, z] = [true]; let s = 0; s += z as any; return s;", NaN],
-    ["+= of an element that is there", "const a = [true]; let s = 4; s += a[0] as any; return s;", 5],
-    ["a cast comparison", "let s = 0; for (let i = 0; i < 4; i++) s = s + ((i > 1) as any); return s;", 2],
-  ])("is right on the ordinary path: %s", async (_, body, value) => {
-    const { success, binary } = await compile(`export function run(): number { ${body} }`, { target: "standalone" });
-    expect(success).toBe(true);
-    const { instance } = await WebAssembly.instantiate(binary as BufferSource, {});
-    expect((instance.exports.run as () => number)()).toBe(value);
-  });
-
-  it("still is an i32 there on the ordinary path", async () => {
-    const source = "export function two(a, b) { return ((a < 1) + (b < 2)) | 0; }";
-    const { success, wat } = await compile(source, { fileName: "main.js", allowJs: true, target: "standalone" });
-    expect(success).toBe(true);
-    const [, two] = wat.split("(func $two ");
-    expect(two!.split("(func ")[0]).toMatch(/^(?!.*f64\.add).*i32\.add/s);
   });
 });

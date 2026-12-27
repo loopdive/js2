@@ -67,16 +67,12 @@ it("keeps the typed entry and dependency's module bindings in a source graph", a
   );
 });
 
-it("does not give a markerless dependency the entry's top-level binding", async () => {
-  const result = await compileMulti(
-    { "entry.ts": 'import "./dep.js"; export function marker(): number { return 11; }', "dep.js": moduleCheck },
-    "entry.ts",
-    options,
-  );
-  expect(requiredPreparedEmission(result)).toBeUndefined();
-  expect(result.errors).toEqual([
-    expect.objectContaining({ message: expect.stringContaining("source goal is unknown for top-level 'this'") }),
-  ]);
+it("gives a dependency without import or export its own module binding", async () => {
+  const files = {
+    "entry.ts": 'import "./dep.js"; export function marker(): number { return 11; }',
+    "dep.js": moduleCheck,
+  };
+  initialize(await compileMulti(files, "entry.ts", options));
 });
 
 it.each(["script", "module"] as const)(

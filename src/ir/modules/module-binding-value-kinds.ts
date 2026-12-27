@@ -75,63 +75,6 @@ export type IrModuleCapabilityExternResolver = (
   writeValue?: ts.Expression,
 ) => IrModuleCapabilityExternCertification | undefined;
 
-/** (#7274) A script var certified as native-`ArrayBuffer` storage. */
-export function isIrModuleNativeBufferValueKind(valueKind: IrModuleBindingValueKind): boolean {
-  return valueKind.kind === "capability-extern" && valueKind.capability === "native-buffer";
-}
-
-/**
- * The capability a binding's global is ABI-pinned to: only the DOM
- * provider's slots are required capability globals (#4576); a native-buffer
- * slot is ordinary module storage.
- */
-export function abiPinnedCapability(valueKind: IrModuleBindingValueKind): "dom" | undefined {
-  return valueKind.kind === "capability-extern" && valueKind.capability === "dom" ? "dom" : undefined;
-}
-
-/** A provider that owns externref module slots (the DOM plan, the native-buffer plan). */
-export interface IrModuleCapabilityProvider {
-  readonly moduleBinding: IrModuleCapabilityExternResolver;
-  /** True when a read of one of its vars hands the handle to the provider's own operation. */
-  readonly consumesHandle?: (node: ts.Identifier) => boolean;
-}
-
-/**
- * (#7274) The module-binding resolver options for every provider present.
- * The first provider that certifies a declaration answers; both planning
- * sites (selection, lowering) build their options here so they agree.
- */
-export function capabilityExternBindingOptions(...providers: readonly (IrModuleCapabilityProvider | undefined)[]): {
-  readonly resolveCapabilityExternBinding?: IrModuleCapabilityExternResolver;
-  readonly consumesCapabilityHandle?: (node: ts.Identifier) => boolean;
-} {
-  const present = providers.filter((p): p is IrModuleCapabilityProvider => p !== undefined);
-  if (present.length === 0) return {};
-  return {
-    resolveCapabilityExternBinding: (declaration, writeValue) => {
-      for (const provider of present) {
-        const certified = provider.moduleBinding(declaration, writeValue);
-        if (certified) return certified;
-      }
-      return undefined;
-    },
-    consumesCapabilityHandle: (node) => present.some((provider) => provider.consumesHandle?.(node) === true),
-  };
-}
-
-/** True for either carrier of a builtin `Map` module binding (#4461). */
-export function isIrModuleMapValueKind(valueKind: IrModuleBindingValueKind): boolean {
-  return valueKind.kind === "native-map" || (valueKind.kind === "extern" && valueKind.className === "Map");
-}
-
-/**
- * A typed struct handle — (#7252) a class instance or (#7292) a vec: its uses
- * are the class or vec arms', neither scalar nor extern-like.
- */
-export function isIrModuleStructValueKind(valueKind: IrModuleBindingValueKind): boolean {
-  return valueKind.kind === "class-instance" || valueKind.kind === "vec";
-}
-
 /**
  * True when a binding exposes a reference carrier whose consumers need the
  * conservative extern discipline: ambient/capability externref, native Map, or

@@ -1,27 +1,6 @@
-// #4668 — a property read on a `number`/`boolean` PRIMITIVE must walk the
-// wrapper prototype chain.
-//
-// On the campaign tip (2026-08-24) `(5).x` did not merely answer the wrong
-// value: it emitted `finalizeStructAndDynamicMemberGet`'s terminal
-// `ref.null.extern` WITHOUT compiling the receiver at all, so an accessor on
-// `Object.prototype` was never invoked. Measured, one module per row:
-//
-//   | probe                                        | receiver type | before | after |
-//   | `(5).x` with a getter on Object.prototype    | `number`      | null, getter NOT run | getter runs |
-//   | `Object.prototype.z = 7; (5).z`              | `number`      | null   | 7     |
-//   | `function f(v){return v.x}; f(5)`            | `any`         | 42     | 42    |
-//   | `({}).x`                                     | object        | 42     | 42    |
-//
-// The `any`-typed row is why the fix is a DISPATCH arm and not a runtime
-// change: `__extern_get` already serviced a boxed-primitive receiver correctly
-// on the unmodified base.
-//
-// Every test here EXECUTES the read whose behaviour it guards (a getter that
-// increments a counter, or a value that is read and compared), and the
-// receiver in the loop test is loop-carried so no compile-time fold can answer
-// without performing the read. The three CONTROL tests pin shapes the arm must
-// NOT take over — they pass on both arms by construction, and their job is to
-// fail if the arm's gates ever widen.
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// (#4668) A property of a number is read from `Number.prototype` and `Object.prototype`; a getter there runs each time.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -29,25 +8,17 @@ const OPTS = {
   target: "standalone",
   allowJs: true,
   skipSemanticDiagnostics: true,
-  deferTopLevelInit: true,
-  hostBridge: "always",
   fileName: "test.ts",
 } as const;
 
-async function runStandalone(body: string, extra: Record<string, unknown> = {}): Promise<number> {
-  const result: any = await compile(`export function test(): any { ${body} }`, { ...OPTS, ...extra } as any);
+async function runStandalone(body: string): Promise<number> {
+  const result: any = await compile(`export function test(): any { ${body} }`, OPTS as any);
   expect(result.success).toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
-  return (instance.exports as any).test();
+  return (wrapCompiledExports(result, instance) as any).test();
 }
 
-// The harness's `export function test()` makes TypeScript call every module
-// here a MODULE, and module code is strict — which is the branch that hands the
-// accessor the raw primitive. `inferModuleStrictArguments: false` is the same
-// flag `tests/test262-runner.ts` passes for a `noStrict` script test; it is what
-// lets these pins reach the SLOPPY branch at all.
-const SLOPPY = { inferModuleStrictArguments: false } as const;
-
+// The file is a module, whose code is strict. A getter from `new Function` is sloppy.
 describe("#4668 — number/boolean primitive receivers walk the wrapper prototype chain", () => {
   it("an Object.prototype ACCESSOR is actually invoked for a primitive receiver", async () => {
     // `ran` is the discriminator the whole issue turned on: the base answered
@@ -80,10 +51,9 @@ describe("#4668 — number/boolean primitive receivers walk the wrapper prototyp
     // flipped three rows and regressed this one.
     expect(
       await runStandalone(
-        `Object.defineProperty(Object.prototype, "x", { get: function () { return this; } });` +
+        `Object.defineProperty(Object.prototype, "x", { get: new Function('return this;') });` +
           ` var n = 5;` +
           ` return (n.x === 5 ? 0 : 1) * (typeof n.x === "object" ? 1 : 0) * (n.x == 5 ? 1 : 0);`,
-        SLOPPY,
       ),
     ).toBe(1);
   });
@@ -91,10 +61,9 @@ describe("#4668 — number/boolean primitive receivers walk the wrapper prototyp
   it("§10.4.3 SLOPPY — a boolean receiver boxes to a Boolean wrapper", async () => {
     expect(
       await runStandalone(
-        `Object.defineProperty(Object.prototype, "x", { get: function () { return this; } });` +
+        `Object.defineProperty(Object.prototype, "x", { get: new Function('return this;') });` +
           ` var b = true;` +
           ` return (b.x === true ? 0 : 1) * (typeof b.x === "object" ? 1 : 0) * (b.x == true ? 1 : 0);`,
-        SLOPPY,
       ),
     ).toBe(1);
   });
@@ -148,11 +117,10 @@ describe("#4668 — number/boolean primitive receivers walk the wrapper prototyp
   });
 
   it("CONTROL — a CALL on a primitive receiver keeps the call lowering's this-binding", async () => {
-    // The arm declines for a call callee precisely so this stays as it is: the
-    // call path boxes, so a non-strict method sees an object.
+    // A module's code is strict, so the method sees the number itself.
     expect(
       await runStandalone(
-        `Number.prototype.m = function () { return typeof this; }; var n = 5; return n.m() === "object" ? 1 : 0;`,
+        `Number.prototype.m = function () { return typeof this; }; var n = 5; return n.m() === "number" ? 1 : 0;`,
       ),
     ).toBe(1);
   });

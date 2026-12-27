@@ -157,12 +157,16 @@ describe("BigInt arithmetic operations (#434)", () => {
     expect(exports.test()).toBe(63);
   });
 
-  it("bigint unsigned right shift", async () => {
+  it("bigint unsigned right shift throws", async () => {
     const exports = await compileToWasm(`
       export function test(): number {
-        let result = 0;
-        if ((16n >>> 2n) === 4n) result += 1;
-        return result;
+        const shift = (value: any): any => value >>> 2n;
+        try {
+          shift(16n);
+        } catch (error) {
+          return error instanceof TypeError ? 1 : 2;
+        }
+        return 0;
       }
     `);
     expect(exports.test()).toBe(1);

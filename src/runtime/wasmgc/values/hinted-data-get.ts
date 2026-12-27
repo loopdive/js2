@@ -128,7 +128,7 @@ export function buildHintedDataGet(
     miss,
     get(hash),
     set(probe),
-    proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2, closurePrototypeOnly ? 1 : 8),
+    proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2),
   ];
   const ordinary: NeutralInstr = {
     op: "block",

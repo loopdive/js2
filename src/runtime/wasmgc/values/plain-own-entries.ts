@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9968) The entries of a plain object, read off its table: what the quick answers of for-in (`plain-for-in-keys.ts`)
- * and `Object.values` (`plain-own-values.ts`) share. An entry holds the number it was
+ * (#9968) The entries of a plain object, read off its table: what the quick answers of for-in (`plain-for-in-keys.ts`),
+ * `Object.values` and `Object.entries` (`plain-own-values.ts`), a copy (`plain-own-copy.ts`) and `Object.assign`
+ * (`plain-own-assign.ts`) share. An entry holds the number it was
  * created by. Names have the order of these numbers, which have gaps where a property was deleted.
  */
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -11,10 +12,12 @@ import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-protot
 import {
   globalGet,
   i32Const as n,
+  i32Local,
   ifEmpty,
   localGet as get,
   localSet as set,
   localTee as tee,
+  nullableRef,
   objectAs,
   objectIs,
   recordGet,
@@ -31,11 +34,24 @@ export type PlainObjectOperands = BuiltinFunctionPrototypeOperands &
 /** The locals of a scan over the entries of an object. */
 export type EntryScanLocals = Readonly<Record<"map" | "entry" | "cursor" | "capacity", number>>;
 
+/** The object of a scan and the locals of {@link EntryScanLocals}. */
+export const scanSlots = (d: PlainObjectOperands) => ({
+  owner: { name: "owner", type: nullableRef(d.objectTypeIdx) },
+  map: { name: "map", type: nullableRef(d.mapTypeIdx) },
+  entry: { name: "entry", type: nullableRef(d.entryTypeIdx) },
+  cursor: i32Local("cursor"),
+  capacity: i32Local("capacity"),
+});
+
 /** Marks that change neither which keys an object has nor their order. */
 export const ALLOWED_MARKS = flags.nonExtensible | flags.sealed | flags.frozen | flags.nullPrototype;
 /** How many blocks lie around the body of a scan: its two tests, its loop and its block. */
 export const SCAN_DEPTH = 4;
 
+export const entryValue = (d: PlainObjectOperands, at: EntryScanLocals, index: number): NeutralInstr[] => [
+  ...entryField(d, at, index),
+  { op: "value.from_object" },
+];
 export const objectField = (d: PlainObjectOperands, object: number, index: number): NeutralInstr[] => [
   get(object),
   recordGet(d.objectTypeIdx, index),
@@ -79,20 +95,28 @@ export function eachEntry(
   ];
 }
 
-/** Leaves the block around it unless the first parameter is a plain object, which goes to `owner`. */
-export const admitPlainObject = (d: PlainObjectOperands, owner: number): NeutralInstr[] => {
+/**
+ * Leaves the block around it unless `parameter` is a plain object with no other mark than `allowed`; it goes to
+ * `owner`.
+ */
+export const admitPlainObject = (
+  d: PlainObjectOperands,
+  owner: number,
+  parameter = 0,
+  allowed: number = ALLOWED_MARKS,
+): NeutralInstr[] => {
   const leave: NeutralInstr = { op: "br_if", depth: 0 };
   return [
     globalGet(d.state),
     n(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     leave,
-    get(0),
+    get(parameter),
     { op: "value.to_object" },
     objectIs(d.objectTypeIdx),
     { op: "i32.eqz" },
     leave,
-    get(0),
+    get(parameter),
     { op: "value.to_object" },
     objectAs(d.objectTypeIdx),
     set(owner),
@@ -100,7 +124,7 @@ export const admitPlainObject = (d: PlainObjectOperands, owner: number): Neutral
       { objectType: d.objectTypeIdx, stringWrapperType: d.stringWrapperType },
       owner,
       leave,
-      ALLOWED_MARKS,
+      allowed,
     ),
     ...refuseGlobalObject(d, owner, 0),
   ];
@@ -114,4 +138,20 @@ export const refuseArrayIndex = (d: PlainObjectOperands, at: EntryScanLocals, de
   { op: "i64.const", value: 0n },
   { op: "i64.ge_s" },
   { op: "br_if", depth },
+];
+
+/** In a scan: leaves the block around it for a property that is no enumerable data property. */
+export const refuseUnlessData = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [
+  ...entryFlag(d, at, flags.enumerable | flags.accessor | flags.moduleBinding),
+  n(flags.enumerable),
+  { op: "i32.ne" },
+  { op: "br_if", depth },
+];
+
+/** In a scan: leaves the block around it for a key that is no name. Names alone have the order they were created in. */
+export const refuseUnlessName = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [
+  ...entryField(d, at, PROP_ENTRY_FIELD.key),
+  objectIs(d.propertySymbolType),
+  { op: "br_if", depth },
+  ...refuseArrayIndex(d, at, depth),
 ];

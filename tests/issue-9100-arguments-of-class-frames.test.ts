@@ -3,7 +3,6 @@
 // #9100 — the arguments object of a class's async methods, generators and async generators, and `arguments` as a name
 // like any other. Each program prints as node does, a settled promise with the number of its microtask (`TICKS`).
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { TICKS, prints, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -170,13 +169,8 @@ function u() { return (() => ({ [arguments[0]]() { return 5; } }))().z(); } prin
 function v() { return { [(() => arguments[0])()]() { return 4; } }.z(); } print(v("z"));`,
 );
 
-it(
-  "a labelled function named arguments stops the function",
-  () =>
-    abortsAtRunTime(
-      `function f() { l: function arguments() { return 8; } return arguments(); } f();`,
-      runnerOptions(),
-      undefined,
-    ).then(() => undefined),
-  SLOW,
+agrees(
+  "a labelled function of the name",
+  `function f() { var before = typeof arguments; l: function arguments() { return 8; } return before + arguments(); } print(f());
+function g() { return (() => arguments())(); l: function arguments() { return 9; } } print(g(1));`,
 );

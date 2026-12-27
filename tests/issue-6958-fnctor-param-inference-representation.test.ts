@@ -6,6 +6,7 @@
 // a top-level `var OUT = new Port()`). The guarded externref→struct cast at the
 // boundary then produced a silent null and `p.append(...)` threw "Cannot read
 // properties of undefined". Expected values are node's.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -18,8 +19,8 @@ async function runStandalone(src: string, watFns?: string[]): Promise<{ value: u
     ...(watFns ? { emitWatOnlyFunctions: watFns } : {}),
   });
   expect(result.success, (result.errors ?? []).map((e) => String(e.message)).join("; ")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const value = (instance.exports as { main: () => unknown }).main();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const value = (wrapCompiledExports(result, instance) as { main: () => unknown }).main();
   return { value, wat: result.wat };
 }
 

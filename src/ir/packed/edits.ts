@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9853) Changes that several passes make to a packed function. */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { asAllocSiteId, type IrInstr } from "../core/nodes.js";
-import { BufferWriter } from "./buffer-writer.js";
+import { asAllocSiteId, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { BufferWriter, readOperands } from "./buffer-writer.js";
 import { NONE, type PackedFunction } from "./packed-function.js";
 
 /** `instr` and all inside of it are gone. The caller takes it out of its buffer. */
@@ -18,11 +18,17 @@ export function dropBuffer(packed: PackedFunction, first: number, registry: Allo
   for (let instr = first; instr !== NONE; instr = packed.next[instr]!) dropInstruction(packed, instr, registry);
 }
 
-/** Puts `object`, which has no operands and no buffers, in the place of `instr`. */
+/** Puts `object`, which has the same result and no buffers, in the place of `instr`. */
 export function replaceInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
-  packed.part[instr] = packed.parts.numberOf(object);
   packed.alloc[instr] = object.alloc ?? NONE;
-  packed.useCount[instr] = packed.bufferCount[instr] = 0;
+  packed.bufferCount[instr] = 0;
+  readOperands(packed, instr, object);
+  recastInstruction(packed, instr, object);
+}
+
+/** All that `instr` says beside its operands, its buffers and its identity is what `object` says from now on. */
+export function recastInstruction(packed: PackedFunction, instr: number, object: IrInstr): void {
+  packed.part[instr] = packed.parts.numberOf(object);
   packed.sources[instr] = object;
 }
 
@@ -40,17 +46,24 @@ export function copyInstruction(packed: PackedFunction, instr: number, result: n
  * inside of it already are rewritten. One that is gone for good it hands to `dropInstruction` itself.
  */
 export function rewriteInstructions(packed: PackedFunction, rewrite: (instr: number, out: BufferWriter) => void): void {
-  const buffer = (first: number): number => {
-    const out = new BufferWriter(packed);
-    for (let instr = first; instr !== NONE; ) {
-      const following = packed.next[instr]!;
-      if (packed.bufferCount[instr]) packed.mapBuffers(instr, buffer);
-      rewrite(instr, out);
-      instr = following;
-    }
-    return out.first;
-  };
-  for (let block = 0; block < packed.blockCount; block++) packed.blockFirst[block] = buffer(packed.blockFirst[block]!);
+  for (let block = 0; block < packed.blockCount; block++)
+    packed.blockFirst[block] = rewriteBuffer(packed, packed.blockFirst[block]!, rewrite).first;
+}
+
+/** Rewrites the buffer that starts with `first`, and answers what the new one is written with, to go on at its end. */
+export function rewriteBuffer(
+  packed: PackedFunction,
+  first: number,
+  rewrite: (instr: number, out: BufferWriter) => void,
+): BufferWriter {
+  const out = new BufferWriter(packed);
+  for (let instr = first; instr !== NONE; ) {
+    const following = packed.next[instr]!;
+    if (packed.bufferCount[instr]) packed.mapBuffers(instr, (nested) => rewriteBuffer(packed, nested, rewrite).first);
+    rewrite(instr, out);
+    instr = following;
+  }
+  return out;
 }
 
 /** Leaves out the blocks that `stays` refuses. Those that stay must not lead to one of them. */

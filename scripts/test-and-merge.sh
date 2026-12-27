@@ -41,8 +41,6 @@ git -C "$WT" merge main --no-edit || { echo "MERGE CONFLICT — fix manually"; e
 echo "Building compiler from branch..."
 /workspace/node_modules/.bin/esbuild "$WT/scripts/compiler-bundle-entry.ts" --bundle --platform=node --format=esm \
   --outfile=/workspace/scripts/compiler-bundle.mjs --external:typescript --external:binaryen
-/workspace/node_modules/.bin/esbuild "$WT/scripts/runtime-bundle-entry.ts" --bundle --platform=node --format=esm \
-  --outfile=/workspace/scripts/runtime-bundle.mjs --external:typescript --external:binaryen
 
 # Run equivalence tests (non-zero exit is OK — pre-existing failures expected)
 echo "Running equivalence tests..."
