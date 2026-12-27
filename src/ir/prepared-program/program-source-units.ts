@@ -98,6 +98,7 @@ export interface SourceUnitLowering {
   readonly sealed?: SealedProgram;
   /** (#9568) For a backend that manages memory itself. */
   readonly temporaryConstructions?: ReadonlySet<ts.Node>;
+  readonly becomesText?: (fn: ts.Node) => boolean;
   /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   /** The unit that makes a source's function objects and namespace object (`instantiatingUnit`). */
@@ -397,6 +398,7 @@ function lowerUnitOnce(
     freezesBuiltIns: () => input.freezesBuiltIns === true && source === ownSources(startupSourcesOf(lowering))[0],
     ...(sealed && sealedResolver(sealed, codeStrictness, dynamicContracts.resolver)),
     temporaryConstructions: lowering.temporaryConstructions,
+    becomesText: lowering.becomesText,
     endsStartup: () => source === startupSourcesOf(lowering).at(-1),
     // A source that awaits is a module, also without an import or export: a Script that does is refused.
     errorEndsStartup: () =>
@@ -515,13 +517,13 @@ const refusalOwners = (
 /** Preserve exact original lifted provenance before admitting derived records. */
 export function appendLiftedSourceProvenance(
   provenanceRecords: readonly IrDerivedUnitProvenance[],
-  inventory: IrUnitInventory,
-  unit: IrUnitInventory["terminalUnits"][number],
+  units: SourceUnitLowering["identity"]["unitByUnitId"],
+  unit: TerminalUnit,
   derivedUnits: ProgramAbiDerivedUnitRecord[],
 ): void {
   for (const provenance of provenanceRecords) {
     if ("sourceUnit" in provenance) {
-      const sourceUnit = inventory.allUnits.find((record) => record.id === provenance.id);
+      const sourceUnit = units.get(provenance.id);
       if (
         !sourceUnit ||
         sourceUnit.sourceId !== unit.sourceId ||

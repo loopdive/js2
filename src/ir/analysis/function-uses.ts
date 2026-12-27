@@ -11,19 +11,23 @@ import {
 } from "../core/nodes.js";
 import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
 import { stateSlotsOf } from "./effects.js";
+import { ByValue } from "./by-value.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+import { readingOf } from "../packed/reading.js";
 import { rememberedByFunction } from "./function-answers.js";
 
-/** How often each value is used. */
-export function useCountsOf(fn: IrFunction): Map<IrValueId, number> {
-  const counts = new Map<IrValueId, number>();
-  const count = (value: IrValueId): unknown => counts.set(value, (counts.get(value) ?? 0) + 1);
-  for (const block of fn.blocks) {
-    for (const root of block.instrs) forEachInstrDeep(root, (instr) => directUses(instr).forEach(count));
-    collectTerminatorUses(block).forEach(count);
-  }
-  forEachStateUse(fn, count);
+/** How often each value is used, by the states of a suspended function too. */
+export function useCountsIn(packed: PackedFunction): Uint32Array {
+  // Some values occur only in the states, which are no part of the columns.
+  const counts = new Uint32Array(Math.max(packed.valueRange, packed.valueCount));
+  const count = (value: IrValueId): unknown => counts[value]!++;
+  packed.forEachInstruction((instr) => packed.forEachOperand(instr, count));
+  packed.forEachTerminatorUse(count);
+  forEachStateUse(packed.fn, count);
   return counts;
 }
+
+export const useCountsOf = (fn: IrFunction): Uint32Array => useCountsIn(readingOf(fn));
 
 /** Calls `count` with each use of a value in the states of a suspended function. */
 export function forEachStateUse(fn: IrFunction, count: (value: IrValueId) => void): void {
@@ -50,25 +54,18 @@ export interface FunctionUses {
 
 /** Where `fn` uses its values and its slots. */
 export const usesOf = rememberedByFunction((fn): FunctionUses => {
-  const users = new Map<IrValueId, IrInstr[]>();
+  const packed = readingOf(fn);
+  const users = new ByValue<IrInstr[]>(packed.valueRange);
   const reads = new Map<number, IrValueId[]>();
   const writes = new Map<number, IrValueId[]>();
   const state = new Set((fn.slots ?? []).flatMap((slot) => slot.stringBuilder?.presize?.boundSlot ?? []));
-  const add = <K, V>(lists: Map<K, V[]>, key: K, value: V): void => {
-    const list = lists.get(key);
-    if (list) list.push(value);
-    else lists.set(key, [value]);
-  };
-  for (const { instrs } of fn.blocks) {
-    for (const instr of instrs) {
-      forEachInstrDeep(instr, (nested) => {
-        for (const use of directUses(nested)) add(users, use, nested);
-        for (const slot of stateSlotsOf(nested)) state.add(slot);
-        if (nested.kind === "slot.read") add(reads, nested.slotIndex, nested.result!);
-        else if (nested.kind === "slot.write") add(writes, nested.slotIndex, nested.value);
-      });
-    }
-  }
+  packed.forEachInstruction((place) => {
+    const instr = packed.sources[place]!;
+    packed.forEachOperand(place, (use) => addTo(users, use, instr));
+    for (const slot of stateSlotsOf(instr)) state.add(slot);
+    if (instr.kind === "slot.read") addTo(reads, instr.slotIndex, instr.result!);
+    else if (instr.kind === "slot.write") addTo(writes, instr.slotIndex, instr.value);
+  });
   const slots = new Map<number, SlotUses>();
   for (const { index, type } of fn.slots ?? []) {
     const isPlain = type.kind === "f64" && !state.has(index);
@@ -76,6 +73,17 @@ export const usesOf = rememberedByFunction((fn): FunctionUses => {
   }
   return { users, slots, passedOn: passedOnBy(fn.blocks) };
 });
+
+interface Lists<Key, Item> {
+  get(key: Key): Item[] | undefined;
+  set(key: Key, list: Item[]): unknown;
+}
+
+function addTo<Key, Item>(lists: Lists<Key, Item>, key: Key, item: Item): void {
+  const list = lists.get(key);
+  if (list) list.push(item);
+  else lists.set(key, [item]);
+}
 
 /** What the terminators of `blocks` use. */
 export const passedOnBy = (blocks: readonly IrBlock[]): ReadonlySet<IrValueId> =>

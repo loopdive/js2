@@ -7,7 +7,8 @@ export type FoundType = "number" | "string" | "boolean" | "bigint" | "undefined"
 /**
  * What the flow finds in one file; `undefined` where a value has several of these types, or nothing is certain. An
  * element, a variable that starts with a value, and a call or function that returns one of them may also turn out
- * `undefined`: who relies on them asks for that.
+ * `undefined`: who relies on them asks for that. (#9946) What a numeric operator gives for values of any type is a number
+ * here, and so is a variable that holds only that: who builds the operator asks whether it may be a BigInt.
  */
 export interface FoundTypes {
   readonly ofValue: (expression: ts.Expression) => FoundType | undefined;

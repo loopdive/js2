@@ -1,5 +1,8 @@
 # Target architecture: the layered compiler & the backend contract
 
+> This design records the intended layers during migration. For current
+> directories and the execution order, follow [one compile](../compiler.md#follow-one-compile).
+
 > The **end-state module architecture** this compiler is migrating toward,
 > ratified 2026-07-04 (architect, Fable). Umbrella issues: **#3029** (clean
 > architecture / backend extensibility) and **#3030** (stable serializable IR

@@ -38,9 +38,14 @@ export function foldProgramConstants(
   }, globalValue);
   const answers: ProgramAnswers = (instr, constantOf) => {
     if (instr.kind !== "call") return globalValue(instr);
-    if (instr.result === null) return undefined;
-    const operands = instr.args.flatMap((arg) => constantOf(arg) ?? []);
-    return operands.length === instr.args.length ? evaluator.answerOf(instr, operands) : undefined;
+    if (instr.result === null || !targetOf(instr)) return undefined;
+    const operands: IrConst[] = [];
+    for (const arg of instr.args) {
+      const value = constantOf(arg);
+      if (value === undefined) return undefined;
+      operands.push(value);
+    }
+    return evaluator.answerOf(instr, operands);
   };
   // A constant can make another one: `const WEEK = 7 * DAY`.
   for (;;) {
