@@ -5,20 +5,12 @@ import type ts from "typescript";
 import { isDeleteOperand, isStoreTarget, outermostParenthesized } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { isAssignmentOperatorKind } from "../../bindings/assignment-statement-shape.js";
-import { type ArrayCopy, arraysTakenBy, isCopying } from "./array-copies.js";
+import { type ArrayCopy, arraysTakenBy } from "./array-copies.js";
+import { type ArrayMethod, arrayMethodAt, isChanging, isCopying, isVisiting, mostArguments } from "./array-methods.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 import { onlyNamesElements, takenApart } from "./pattern-parts.js";
-
-/** The methods that such an array answers. */
-const METHODS = {
-  "Array.prototype.push": "push",
-  "Array.prototype.pop": "pop",
-  "Array.prototype.map": "map",
-  "Array.prototype.slice": "slice",
-} as const;
-export type ArrayMethod = (typeof METHODS)[keyof typeof METHODS];
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
@@ -40,21 +32,20 @@ export function isSpelled(node: ts.Expression, path: string, known: KnownTypes):
   return api.isPropertyAccessExpression(node) && node.name.text === name && isSpelled(node.expression, owner!, known);
 }
 
-/** The method that the call runs on its receiver, where it can be nothing but one of `METHODS`. */
+/** The method that the call runs on its receiver, where it can be nothing but one of `array-methods.ts`. */
 export function methodOf(call: ts.CallExpression, known: KnownTypes): ArrayMethod | undefined {
   const { expression: callee, arguments: args } = call;
   if (!api.isPropertyAccessExpression(callee) || api.isOptionalChain(callee) || call.questionDotToken) return undefined;
   if (args.some(api.isSpreadElement)) return undefined;
-  const path = onlyBuiltIn(known.expression(callee));
-  const method = path !== undefined && path in METHODS ? METHODS[path as keyof typeof METHODS] : undefined;
-  if (method === "map" && !isOwnCallback(args, known)) return undefined;
+  const method = arrayMethodAt(onlyBuiltIn(known.expression(callee)));
+  if (isVisiting(method) && !(args.length <= mostArguments(method) && isOwnCallback(args, known))) return undefined;
   if (method === "slice" && !areBounds(args, known)) return undefined;
   return method;
 }
 
 /** (#9848) Whether the call hands one function of the program over, whose own uses show what it does with the array. */
-const isOwnCallback = ([callback, ...others]: readonly ts.Expression[], known: KnownTypes): boolean =>
-  callback !== undefined && others.length === 0 && isOwnCode(known.expression(callback));
+const isOwnCallback = ([callback]: readonly ts.Expression[], known: KnownTypes): boolean =>
+  callback !== undefined && isOwnCode(known.expression(callback));
 
 /** (#9888) Whether the arguments are where a part starts and ends. */
 const areBounds = (args: readonly ts.Expression[], known: KnownTypes): boolean =>
@@ -86,8 +77,8 @@ export class ArrayUses {
   readonly receivers: Known[] = [];
   /** (#9888) The code that makes an array of the elements of others. */
   readonly copies: ArrayCopy[] = [];
-  /** (#9848) What `map` runs on. */
-  readonly mapped: Known[] = [];
+  /** (#9848) What the methods run on that call a function for each element. */
+  readonly visited: Known[] = [];
   /** (#9480) What a store or a method can change. */
   readonly changed = new Set<AbstractObject>();
   /** Objects whose `length` some code sets, or that lose their last element. */
@@ -199,11 +190,9 @@ export class ArrayUses {
     if (!isChange(access)) return;
     const { parent } = outermostParenthesized(access);
     const method = isStoreTarget(access) ? undefined : this.methodAt(parent as ts.CallExpression);
-    if (method === "map") this.mapped.push(receiver);
-    if (isCopying(method)) {
-      this.#copy(parent as ts.CallExpression);
-      return;
-    }
+    if (isVisiting(method)) this.visited.push(receiver);
+    if (isCopying(method)) this.#copy(parent as ts.CallExpression);
+    if (method && !isChanging(method)) return;
     for (const object of objectsOf(receiver)) {
       this.changed.add(object);
       if (this.#mayShorten(access)) this.shortened.add(object);

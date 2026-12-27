@@ -15,7 +15,7 @@ import { irDynamic, type IrType, type IrValueId, irVal } from "../nodes.js";
 import { BOOLEAN } from "../program/dynamic-value-types.js";
 import { emitBindingReferenceError, emitThrowNativeError } from "../realm/throw-reference-error.js";
 import type { CaptureCellContext, LaneContext } from "./closure-captures.js";
-import { entryLexicals, lexicalListOf, type LexicalDeclaration } from "./entry-lexicals.js";
+import { declaringList, entryLexicals, type LexicalDeclaration, type LexicalList } from "./entry-lexicals.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 
 /** What a cell binding made at a block's entry knows of its declaration. */
@@ -40,10 +40,9 @@ export const dynamicCell = (first: IrValueId, builder: IrFunctionBuilder): CellB
   type: { kind: "boxed", inner: irDynamic() },
 });
 
-/** Bind the entry lexicals of the list `statements` stand in, before a function of the list is made. */
-export function bindEntryLexicals(statements: readonly ts.Statement[], cx: CaptureCellContext & LaneContext): void {
-  const list = lexicalListOf(statements[0]);
-  if (list === undefined || !cx.checker || !onPreparedDynamicLane(cx.resolver)) return;
+/** Bind the entry lexicals of `list`, before a function of the list is made. */
+export function bindEntryLexicals(list: LexicalList, cx: CaptureCellContext & LaneContext): void {
+  if (!cx.checker || !onPreparedDynamicLane(cx.resolver)) return;
   for (const [declaration, { checked }] of entryLexicals(list, cx.checker)) {
     const { name } = declaration;
     const { entry, ...cell } = bindUninitialized(name.text, checked, cx);
@@ -98,7 +97,7 @@ export function initializeEntryLexical(
   const binding = cx.scope.get(name.text);
   if (!binding || !isCell(binding) || binding.entry?.declaration !== declaration) return false;
   // The rest of a Block runs after the declaration; another clause of a switch may not.
-  const mayRunFirst = ts.isCaseBlock(lexicalListOf(ts.findAncestor(declaration, ts.isStatement))!);
+  const mayRunFirst = ts.isCaseBlock(declaringList(declaration)!);
   initializeCell(name.text, binding, value(), cx, mayRunFirst);
   return true;
 }

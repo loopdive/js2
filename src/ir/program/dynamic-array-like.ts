@@ -448,11 +448,15 @@ export function copyPresent(
 
 /**
  * What the realm answers at once for the usual `value`, or `null` before any change, where `ordinary` runs the specified
- * steps: pop and (#8512) shift of a dense array without a hole, the removed value, and (#9968) `Object.values`.
+ * steps: pop and (#8512) shift of a dense array without a hole, the removed value, and (#9968) `Object.values` and `Object.entries`.
  */
 export function unlessAnsweredByRealm(
   b: ObjectStaticBuilders,
-  attempt: "js.object.try-array-pop" | "js.object.try-array-shift" | "js.object.try-own-values",
+  attempt:
+    | "js.object.try-array-pop"
+    | "js.object.try-array-shift"
+    | "js.object.try-own-values"
+    | "js.object.try-own-entries",
   value: IrValueId,
   ordinary: Arm,
 ): Arm {
