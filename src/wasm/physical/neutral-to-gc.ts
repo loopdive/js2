@@ -8,7 +8,6 @@ import {
   ANY_OBJECT,
   COMPARABLE_OBJECT,
   type LoweredInstr,
-  type NeutralInstr,
   type ObjectOperation,
 } from "../model/neutral-instructions.js";
 import { keptList, nests, rewriteChildren } from "../model/instruction-walk.js";
@@ -88,9 +87,6 @@ export const gcProgram = <M extends PhysicalModuleStorage<LoweredInstr>>(program
   globals: program.globals.map((global) => ({ ...global, init: inGcForm(global.init, nothingWritten()) })),
   elements: program.elements.map((element) => ({ ...element, offset: inGcForm(element.offset, nothingWritten()) })),
 });
-
-/** GC instructions that GC code hands into a neutral body. They pass `neutralToGc` as they are. */
-export const gcFragment = (code: readonly Instr[]): NeutralInstr[] => code as NeutralInstr[];
 
 const isWrittenBack = (read: LoweredInstr | undefined, write: LoweredInstr | undefined): boolean =>
   read?.op === "local.get" && write?.op === "local.set" && read.index === write.index;

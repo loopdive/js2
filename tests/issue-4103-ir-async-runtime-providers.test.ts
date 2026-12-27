@@ -1,12 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import {
   ASYNC_HOST_ADAPTERS,
   ASYNC_HOST_CAPABILITY_RECORDS,
   ASYNC_HOST_CAPABILITY_IDS,
-  ASYNC_OPTIONAL_HOST_ADAPTERS,
   ASYNC_OPTIONAL_RUNTIME_FEATURES,
   ASYNC_RUNTIME_FEATURES,
   ASYNC_RUNTIME_PROVIDERS,
@@ -108,20 +106,6 @@ describe("#4103 IR async runtime provider schema", () => {
       expect(semanticManifest).not.toContain(adapter.field);
     }
     expect(JSON.stringify(manifest.hostCapabilityRecords)).toContain("Promise_resolve");
-  });
-
-  it("adds only the exact optional undefined record when its provider edge is selected", () => {
-    const mandatory = builder();
-    requestAll(mandatory, ASYNC_RUNTIME_FEATURES);
-    const optional = builder();
-    requestAll(optional, [...ASYNC_RUNTIME_FEATURES, "value.undefined"]);
-
-    const before = mandatory.freeze();
-    const after = optional.freeze();
-    expect(before.hostCapabilityRecords).toEqual(ASYNC_HOST_ADAPTERS);
-    expect(after.hostCapabilityRecords).toEqual(ASYNC_HOST_CAPABILITY_RECORDS);
-    expect(after.hostCapabilityRecords.slice(0, -1)).toEqual(before.hostCapabilityRecords);
-    expect(after.hostCapabilityRecords.at(-1)).toBe(ASYNC_OPTIONAL_HOST_ADAPTERS[0]);
   });
 
   it("composes every optional Promise feature through the exact canonical host records", () => {

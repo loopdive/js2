@@ -1,7 +1,7 @@
 // The IR standalone test262 measurements the site publishes (#7551, #7616).
 //
 // test262-sharded.yml's "merge complete IR standalone measurement" jobs upload these artifacts:
-//   test262-ir-standalone-measurement          the FULL corpus (the daily schedule, a full_run dispatch)
+//   test262-ir-standalone-measurement          the FULL corpus (the daily schedule, a dispatch)
 //   test262-ir-standalone-edition-measurement  the CURRENT edition only (every merge-queue group, and a
 //                                              direct push the queue did not measure)
 //   test262-ir-linear-measurement              the FULL corpus on linear memory, beside the first one (#9668)

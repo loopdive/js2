@@ -1,0 +1,89 @@
+Net(
+  (body): Sequential(
+    (one): Linear(in_features=4, out_features=6, bias=True)
+    (act): GELU(approximate='tanh')
+    (two): Linear(in_features=6, out_features=4, bias=False)
+  )
+  (norm): LayerNorm((4,), eps=1e-06, elementwise_affine=True, bias=True)
+  (extra): ParameterList(
+      (0): Parameter containing: [torch.float32 of size 2]
+      (1): Parameter containing: [torch.float32 of size 3]
+  )
+  (named): ParameterDict(  (a): Parameter containing: [torch.FloatTensor of size 1])
+)
+Sequential(
+  (0): Linear(in_features=2, out_features=2, bias=True)
+  (1): ReLU()
+  (2): Dropout(p=0.1, inplace=False)
+  (3): Embedding(3, 4, padding_idx=0)
+  (4): Softmax(dim=1)
+  (5): Identity()
+)
+ModuleList(
+  (0-1): 2 x Linear(in_features=2, out_features=3, bias=True)
+  (2): ReLU()
+)
+ModuleDict(
+  (x): ReLU()
+  (y): LayerNorm((2, 3), eps=1e-05, elementwise_affine=True, bias=False)
+)
+[('net.scale', (1,)), ('net.body.one.weight', (6, 4)), ('net.body.one.bias', (6,)), ('net.body.two.weight', (4, 6)), ('net.norm.weight', (4,)), ('net.norm.bias', (4,)), ('net.extra.0', (2,)), ('net.extra.1', (3,)), ('net.named.a', (1,))]
+['body', 'norm', 'extra', 'named'] None None
+torch.Size([4, 6]) torch.Size([6])
+2 GELU(approximate='none') ReLU True
+Sequential(
+  (0): Identity()
+  (1): Identity()
+  (2): GELU(approximate='none')
+  (3): Tanh()
+)
+2 3 ModuleList(
+  (0): ReLU()
+)
+['k', 'z'] True 2 ['ReLU', 'Identity']
+ModuleDict(
+  (z): Identity()
+)
+AttributeError 'Net' object has no attribute 'missing'
+KeyError "attribute 'body' already exists"
+KeyError 'buffer name can\'t contain "."'
+KeyError 'module name can\'t be empty string ""'
+NotImplementedError Module [Module] is missing the required "forward" function
+TypeError cannot assign 'int' as parameter 'scale' (torch.nn.Parameter or None expected)
+IndexError index 9 is out of range
+ValueError dropout probability has to be between 0 and 1, but got 1.5
+AttributeError Sequential has no attribute `nine`
+AttributeError cannot assign module before Module.__init__() call
+True False False True
+True False False
+torch.Size([2, 4]) [('pre', 1), ('post', ['twice'])]
+2
+True ['scale', 'body.one.weight', 'body.one.bias', 'body.two.weight', 'norm.weight', 'norm.bias', 'extra.0', 'extra.1', 'named.a'] [1.0]
+<All keys matched successfully> [0.0]
+RuntimeError Error(s) in loading state_dict for Net:
+	Missing key(s) in state_dict: "body.one.weight", "body.one.bias", "body.two.weight", "norm.weight", "norm.bias", "extra.0", "extra.1", "named.a". 
+	Unexpected key(s) in state_dict: "more". 
+	size mismatch for scale: copying a param with shape torch.Size([2]) from checkpoint, the shape in current model is torch.Size([1]).
+['more']
+[1.0] True True False
+False torch.Size([2]) [2.0, 2.0]
+[[0.2689414322376251, 0.7310585975646973]]
+[0.0, 2.0]
+ValueError dropout probability has to be between 0 and 1, but got 2.0
+0.31326165795326233
+ValueError wrong is not a valid value for reduction
+1 2 2
+['emb.weight', 'h.0.ln.weight', 'h.0.ln.bias', 'h.0.mlp.a.weight', 'h.0.mlp.a.bias', 'h.0.mlp.b.weight', 'h.1.ln.weight', 'h.1.ln.bias', 'h.1.mlp.a.weight', 'h.1.mlp.a.bias', 'h.1.mlp.b.weight', 'seq.1.weight', 'seq.1.bias']
+['', 'emb', 'h', 'h.0', 'h.0.ln', 'h.0.mlp', 'h.0.mlp.a', 'h.0.mlp.act', 'h.0.mlp.b', 'h.0.drop', 'h.1', 'h.1.ln', 'h.1.mlp', 'h.1.mlp.a', 'h.1.mlp.act', 'h.1.mlp.b', 'h.1.drop', 'head', 'seq', 'seq.0', 'seq.1', 'seq.2']
+['h.0.mask', 'h.0.kept', 'h.1.mask', 'h.1.kept'] ['emb.weight', 'h.0.kept', 'h.0.ln.weight', 'h.0.ln.bias', 'h.0.mlp.a.weight', 'h.0.mlp.a.bias', 'h.0.mlp.b.weight', 'h.1.kept', 'h.1.ln.weight', 'h.1.ln.bias', 'h.1.mlp.a.weight', 'h.1.mlp.a.bias', 'h.1.mlp.b.weight', 'head.weight', 'seq.1.weight', 'seq.1.bias']
+192 22 2 3
+torch.Size([1, 3, 2]) [0.9640312790870667, 0.03596871718764305, 0.8657990097999573, 0.13420099020004272, 0.9624248743057251, 0.03757505863904953]
+False False True 3
+<All keys matched successfully>
+[0.9640312790870667, 0.03596871718764305, 0.8657990097999573, 0.13420099020004272, 0.9624248743057251, 0.03757505863904953]
+'Whole' object has no attribute 'nothing'
+[0.9986097812652588, 0.0013901558704674244]
+[0.9640312790870667, 0.03596871718764305]
+Error(s) in loading state_dict for Whole:
+	Missing key(s) in state_dict: "emb.weight", "h.0.kept", "h.0.ln.weight", "h.0.ln.bias", "h.0.mlp.a.weight", "h.0.mlp.a.bias", "h.0.mlp.b.weight", "h.1.kept", "h.1.ln.weight", "h.1.ln.bias", "h.1.mlp.a.weight", "h.1.mlp.a.bias", "h.1.mlp.b.weight", "seq.1.weight", "seq.1.bias". 
+False True

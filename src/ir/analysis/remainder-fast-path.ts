@@ -22,15 +22,6 @@ export type RemainderFastPathPlan =
       readonly checkSignedOverflow: boolean;
     };
 
-/** Conservative runtime plan when no source expression is available (`%=`). */
-export const UNKNOWN_REMAINDER_FAST_PATH: RemainderFastPathPlan = {
-  kind: "guarded-i64",
-  checkLeftIntegerRange: true,
-  checkRightIntegerRange: true,
-  checkDivisorNonZero: true,
-  checkSignedOverflow: true,
-};
-
 /**
  * Plan JS Number remainder as direct-i64, guarded-i64, or exact-helper only.
  *

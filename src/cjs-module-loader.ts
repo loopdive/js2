@@ -65,7 +65,10 @@ export class Aborts {
   /** `use` replaced by an abort. */
   edit({ node, isCallee, what }: UnsupportedUse): TextEdit {
     const abort = isCallee ? this.name(what) : this.call(what);
-    return replacement(node, ts.isShorthandPropertyAssignment(node.parent) ? `${node.getText()}: ${abort}` : abort);
+    const { parent } = node;
+    if (ts.isShorthandPropertyAssignment(parent)) return replacement(node, `${node.getText()}: ${abort}`);
+    const isExportedName = ts.isExportSpecifier(parent) && !parent.propertyName;
+    return replacement(node, isExportedName ? `${abort} as ${node.getText()}` : abort);
   }
 }
 
@@ -153,6 +156,12 @@ export function linkRequireCalls(
   return { loaders, imports, edits };
 }
 
+/**
+ * The global `process`, for a file that reads it. No target has the global: it is the default export of Node's module,
+ * as there (`node-library/shipped-modules.ts`).
+ */
+export const PROCESS_IMPORT = `import process from "node:process";\n`;
+
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
 function linkSource(source: ts.SourceFile, { linked, entryIsEsModule }: CommonJsLinks) {
   const names = wrapperNames(source);
@@ -171,8 +180,7 @@ function linkSource(source: ts.SourceFile, { linked, entryIsEsModule }: CommonJs
   ];
   const leavesRequire = names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
   const requireText = leavesRequire ? requireFunction("require", names, loaders, aborts) : "";
-  // No target has the global: it is the default export of Node's module, as there (`node-library/shipped-modules.ts`).
-  if (names.readsProcess) imports.push(`import process from "node:process";\n`);
+  if (names.readsProcess) imports.push(PROCESS_IMPORT);
   return {
     prelude: imports.join("") + [...aborts.functions.values()].join("") + requireText,
     text: applyEdits(source.text, edits),

@@ -40,5 +40,5 @@ export function compileSourceProgram(
   widenNonDefaultableTypes(module);
   if (memorySize !== undefined) module.memories = module.memories.map(() => ({ min: pagesOf(memorySize) }));
   const profile = resolveCompileTargetProfile({ target: backend === "linear" ? "linear" : "standalone" });
-  return gcProgram(unpacked(lowerPreparedProgram(module, profile, {}, false).module));
+  return gcProgram(unpacked(lowerPreparedProgram(module, profile, {}).module));
 }

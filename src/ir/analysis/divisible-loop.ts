@@ -9,6 +9,7 @@
  */
 import {
   collectUses,
+  flatMapArray,
   forEachInstrDeep,
   forEachNestedBuffer,
   type IrInstr,
@@ -20,6 +21,7 @@ import {
   type IrLabelId,
   type IrType,
   type IrValueId,
+  mapNestedBuffers,
 } from "../core/nodes.js";
 import { type IrNumberBuffer, typedArrayType } from "../core/number-buffers.js";
 import { asVal, irTypeEquals } from "../core/types.js";
@@ -33,10 +35,11 @@ import {
   multiplyPolynomials,
   type Polynomial,
 } from "./integer-polynomial.js";
-import { instructionsOf, keyOf, type LoopConstant, LoopConstants } from "./loop-constants.js";
+import { keyOf, type LoopConstant, LoopConstants } from "./loop-constants.js";
 import { type Counters, type Form, LoopForms } from "./loop-forms.js";
-import { isWrittenFirst, seesLoop, slotsWrittenIn } from "./loop-slots.js";
-import { calledBy, costOf, type NumberFunctions, onlyComputes, UNKNOWN_PASSES } from "./number-functions.js";
+import { LoopReads } from "./loop-reads.js";
+import { isWrittenFirst, seesLoop } from "./loop-slots.js";
+import { costOf, mayBeInPass, type NumberFunctions, UNKNOWN_PASSES } from "./number-functions.js";
 import { type LoopRange, loopRangeOf, onlyCounts, REPEATABLE } from "./loop-range.js";
 import { type IrLoop, isIrLoop } from "./slot-ssa.js";
 
@@ -45,8 +48,16 @@ export type LoopArray = IrNumberBuffer | LoopConstant;
 
 export const isBuffer = (array: LoopArray): array is IrNumberBuffer => "element" in array;
 
-export interface DivisibleLoop {
+/** What each pass does, and what is done in front of them. */
+interface LoopParts {
   readonly range: LoopRange;
+  readonly constants: LoopConstants;
+  readonly reads: LoopReads;
+  /** The loop without its `reads`. */
+  readonly passes: IrLoop;
+}
+
+export interface DivisibleLoop extends LoopParts {
   /** The first value of the counter, and the first one after it that has no pass. */
   readonly first: Polynomial;
   readonly end: Polynomial;
@@ -84,9 +95,19 @@ export function divisibleLoop(
   costOfCall: NumberFunctions,
 ): DivisibleLoop | undefined {
   const range = loopRangeOf(loop, facts);
-  if (!range || range.step > GREATEST_STEP || !onlyCounts(loop, range, REPEATABLE)) return undefined;
-  if (!onlyStoresElements(loop, costOfCall) || !passesStartAfresh(loop, range, facts)) return undefined;
-  return new Division(loop, range, facts, types, costOfCall).answer();
+  if (!range || range.step > GREATEST_STEP) return undefined;
+  const constants = new LoopConstants(loop, facts, types, costOfCall);
+  const reads = new LoopReads(loop, constants, facts, types);
+  const passes = withoutInstructions(loop, reads.instructions);
+  if (!onlyCounts(passes, range, REPEATABLE) || !onlyStoresElements(passes, costOfCall)) return undefined;
+  if (!passesStartAfresh(loop, range, constants, facts)) return undefined;
+  return new Division(loop, { range, constants, reads, passes }, facts, types, costOfCall).answer();
+}
+
+function withoutInstructions(loop: IrLoop, left: ReadonlySet<IrInstr>): IrLoop {
+  const without = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
+    flatMapArray(buffer, (instr) => (left.has(instr) ? [] : mapNestedBuffers(instr, without)));
+  return mapNestedBuffers(loop, without) as IrLoop;
 }
 
 /**
@@ -103,25 +124,23 @@ function onlyStoresElements(loop: IrLoop, costOfCall: NumberFunctions): boolean 
     if (instr.kind === "labeled.block") labels.add(instr.label);
   });
   forEachInstrDeep(loop, (instr) => {
-    const callee = calledBy(instr);
+    allowed &&= mayBeInPass(instr, costOfCall);
     if (instr.kind === "br.label")
       allowed &&= labels.has(instr.label) || (instr.label === loop.loopLabel && instr.mode === "continue");
-    else if (isStore(instr)) {
-      stores = true;
-      allowed &&= instr.kind === "buffer.set" || instr.inBounds === true;
-    } else if (callee !== undefined) allowed &&= costOfCall(callee) !== undefined;
-    else allowed &&= MORE.has(instr.kind) || onlyComputes(instr);
+    if (!isStore(instr)) return;
+    stores = true;
+    allowed &&= instr.kind === "buffer.set" || instr.inBounds === true;
   });
   return allowed && stores;
 }
 
-/** What a pass may read beside what `onlyComputes` allows. A global stays what it is: nothing here writes one. */
-const MORE: ReadonlySet<IrInstr["kind"]> = new Set<IrInstr["kind"]>(["buffer.get", "global.get"]);
-
 /** Every slot is written before it is read in each pass, and none is read behind the loop. */
-function passesStartAfresh(loop: IrLoop, { slot }: LoopRange, { defs, ssa }: SlotFacts): boolean {
-  const inside = instructionsOf(loop);
-  const written = slotsWrittenIn(loop);
+function passesStartAfresh(
+  loop: IrLoop,
+  { slot }: LoopRange,
+  { inside, written }: LoopConstants,
+  { defs, ssa }: SlotFacts,
+): boolean {
   for (const [value, def] of ssa.reaching) {
     const read = defs.get(value);
     if (read?.kind !== "slot.read" || !written.has(read.slotIndex)) continue;
@@ -153,41 +172,41 @@ function elementTypeOf(array: LoopArray): IrType {
 
 /** The question whether passes of one loop are independent. */
 class Division {
+  /** With its reads: the facts are about these instructions. */
   readonly #loop: IrLoop;
-  readonly #range: LoopRange;
+  readonly #parts: LoopParts;
   readonly #facts: SlotFacts;
   readonly #types: ReadonlyMap<IrValueId, IrType>;
   readonly #costOfCall: NumberFunctions;
-  readonly #constants: LoopConstants;
   readonly #forms: LoopForms;
   readonly #accesses: ElementAccess[] = [];
-  readonly #parts = new Map<ElementAccess, IndexParts | undefined>();
+  readonly #indexes = new Map<ElementAccess, IndexParts | undefined>();
   readonly #positive = new Map<string, Polynomial>();
   readonly #distinct = new Map<string, readonly [LoopArray, LoopArray]>();
   #mayMeet = false;
 
   constructor(
     loop: IrLoop,
-    range: LoopRange,
+    parts: LoopParts,
     facts: SlotFacts,
     types: ReadonlyMap<IrValueId, IrType>,
     costOfCall: NumberFunctions,
   ) {
     this.#loop = loop;
-    this.#range = range;
+    this.#parts = parts;
     this.#facts = facts;
     this.#types = types;
     this.#costOfCall = costOfCall;
-    this.#constants = new LoopConstants(loop, facts, types);
-    this.#forms = new LoopForms(facts, types, this.#constants);
+    this.#forms = new LoopForms(facts, types, parts.constants);
   }
 
   answer(): DivisibleLoop | undefined {
-    const outer = this.#forms.countOuter(this.#range);
+    const { range } = this.#parts;
+    const outer = this.#forms.countOuter(range);
     if (!outer) return undefined;
     const { growth, counter, first, end, passes } = outer;
     this.#mustFit(first, end);
-    const pass = this.#visit(this.#loop.body, new Map([[this.#range.header, counter]]));
+    const pass = this.#visit(this.#loop.body, new Map([[range.header, counter]]));
     this.#keepApart(growth);
     this.#mustBePositive(addPolynomials(first.value, constantPolynomial(1)));
     // Without passes, those of the loops inside could be fewer than none too, and their product a large number.
@@ -195,7 +214,7 @@ class Division {
     const work = this.#forms.extreme(multiplyPolynomials(passes, pass), "greatest");
     if (this.#mayMeet || (constantOf(work) ?? LEAST_WORK) < LEAST_WORK) return undefined;
     return {
-      range: this.#range,
+      ...this.#parts,
       first: first.value,
       end: end.value,
       numbers: this.#forms.numbers(),
@@ -212,6 +231,7 @@ class Division {
       cost = addPolynomials(cost, more);
     };
     for (const instr of buffer) {
+      if (this.#parts.reads.instructions.has(instr)) continue;
       if (isLoad(instr) || isStore(instr)) this.#note(instr, counters);
       if (instr.kind === "call") this.#noteCall(instr);
       if (isIrLoop(instr)) add(this.#visitLoop(instr, counters));
@@ -252,7 +272,7 @@ class Division {
 
   #arrayOf(vec: IrValueId): LoopArray | undefined {
     const def = this.#facts.defs.get(vec);
-    return def?.kind === "buffer.value" ? def.buffer : this.#constants.of(vec);
+    return def?.kind === "buffer.value" ? def.buffer : this.#parts.constants.of(vec);
   }
 
   /** Finds out what has to hold so that no pass reads or stores an element that another one stores. */
@@ -281,7 +301,7 @@ class Division {
       return;
     }
     // One pass further, the index is greater by more than what the rest of it can take back.
-    const perPass = multiplyPolynomials(mine.slope, constantPolynomial(this.#range.step));
+    const perPass = multiplyPolynomials(mine.slope, constantPolynomial(this.#parts.range.step));
     for (const [{ greatest }, { least }] of [
       [mine, others],
       [others, mine],
@@ -291,8 +311,8 @@ class Division {
 
   /** The index of `access`, if it grows by the same with each pass, wherever the loops inside stand. */
   #partsOf(access: ElementAccess, growth: number): IndexParts | undefined {
-    if (!this.#parts.has(access)) this.#parts.set(access, access.index && this.#split(access.index, growth));
-    return this.#parts.get(access);
+    if (!this.#indexes.has(access)) this.#indexes.set(access, access.index && this.#split(access.index, growth));
+    return this.#indexes.get(access);
   }
 
   #split(index: Form, growth: number): IndexParts | undefined {

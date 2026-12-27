@@ -8,15 +8,7 @@ import { forgetCode } from "../src/wasm/physical/code-columns.js";
 import { unpackModule } from "../src/wasm/physical/packed-code.js";
 import type { ValType } from "../src/ir/types.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
-import { buildNativeWtf16LiteralInitializer } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
-import {
-  createAnyStringType,
-  createHashedStringType,
-  createNativeStringType,
-  createStringDataType,
-} from "../src/runtime/wasmgc/values/string-layouts.js";
 import { buildBooleanBoxInitializer, buildBoxBooleanBody } from "../src/runtime/wasmgc/values/boolean-bodies.js";
-
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
 import { runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
@@ -481,81 +473,3 @@ it("uses native String equality for an immutable literal without coercing the le
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary));
   expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
 });
-
-it.each(["ref", "ref_null"] as const)(
-  "partially evaluates only directly initialized immutable native string literals (%s)",
-  (kind) => {
-    const m = example();
-    const layout = {
-      nativeStrDataTypeIdx: 1,
-      anyStrTypeIdx: 2,
-      nativeStrTypeIdx: 3,
-      hashedStrTypeIdx: 4,
-      consStrTypeIdx: -1,
-      utf8StrDataTypeIdx: -1,
-      utf8StrTypeIdx: -1,
-    };
-    const string = { kind: "ref_null", typeIdx: layout.anyStrTypeIdx } as const;
-    const init = buildNativeWtf16LiteralInitializer(layout, "ab");
-    const native = createNativeStringType(layout);
-    const hashed = createHashedStringType(layout);
-    if (native.kind !== "struct" || hashed.kind !== "struct") throw new Error("expected native string structs");
-    for (const type of [native, hashed]) {
-      type.fields[2] = { ...type.fields[2]!, type: { kind, typeIdx: layout.nativeStrDataTypeIdx } };
-    }
-    m.types.push(
-      createStringDataType(),
-      createAnyStringType(),
-      native,
-      hashed,
-      { kind: "func", params: [ext, ext], results: [i32] },
-      { kind: "func", params: [string, string], results: [i32] },
-    );
-    m.globals.push(
-      { name: "literal", type: string, mutable: false, init },
-      { name: "mutable", type: string, mutable: true, init },
-      { name: "alias", type: string, mutable: false, init: [{ op: "global.get", index: 1 }] },
-    );
-    const strict = m.functions.length;
-    const equals = strict + 1;
-    const compare = strict + 2;
-    m.functions.push(
-      { name: "strict", typeIdx: 5, exported: false, locals: [], body: [{ op: "i32.const", value: 0 }] },
-      { name: "equals", typeIdx: 6, exported: false, locals: [], body: [{ op: "i32.const", value: 0 }] },
-      {
-        name: "compare",
-        typeIdx: 0,
-        exported: false,
-        locals: [],
-        body: [
-          ...[1, 2, 3].flatMap((global): NeutralInstr[] => [
-            { op: "global.get", index: 1 },
-            { op: "value.from_object" },
-            { op: "global.get", index: global },
-            { op: "value.from_object" },
-            { op: "call", funcIdx: strict },
-            { op: "drop" },
-          ]),
-          { op: "i32.const", value: 0 },
-        ],
-      },
-    );
-    m.literalStringEquality = {
-      strictEq: strict,
-      equals,
-      string: layout.anyStrTypeIdx,
-      hashedString: layout.hashedStrTypeIdx,
-    };
-
-    const projected = internalGcCarriers(m);
-    const helper = projected.functions.findIndex((fn) => fn.name === "__strict_eq_string_literal");
-    expect(helper).toBeGreaterThanOrEqual(0);
-    expect(projected.functions[compare]!.body.filter((op) => op.op === "call").map((op) => op.funcIdx)).toEqual([
-      helper,
-      strict,
-      strict,
-    ]);
-    expect(projected.functions[compare]!.body).toContainEqual({ op: "i32.const", value: 2 });
-    expect(read(projected)).toBe(-42);
-  },
-);

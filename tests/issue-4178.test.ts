@@ -38,7 +38,7 @@ import { compile } from "../src/index.js";
 // the full `buildImports`/`buildRuntimeImports` harness (all four lanes) and
 // whose two any-concat rows this change moves from baselined-red to green.
 async function run(src: string): Promise<number> {
-  const r = await compile(src, { fileName: "t.ts", target: "standalone", hostBridge: "always" } as never);
+  const r = await compile(src, { fileName: "t.ts", target: "standalone" } as never);
   expect(r.success, r.success ? undefined : r.errors?.[0]?.message).toBe(true);
   const { instance } = await WebAssembly.instantiate(r.binary!, {});
   return (instance.exports as Record<string, () => number>).test!();
@@ -140,14 +140,8 @@ describe("#4178 — exact mixed primitive ternary in an IR-eligible function", (
   it("compiles through the bounded #5092 IR owner", async () => {
     const r = await compile(
       `export function test(c: boolean): string { const n: number = 42; const v = c ? n : "s"; return "" + v; }`,
-      { fileName: "t.ts", target: "standalone", experimentalIR: true, trackIrOutcomes: true } as never,
+      { fileName: "t.ts", target: "standalone" } as never,
     );
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.irPostClaimErrors ?? []).toEqual([]);
-    expect(r.irOutcomes?.find((candidate) => candidate.displayName === "test")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
   });
 });

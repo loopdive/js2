@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { WASI } from "node:wasi";
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
-import { fnInstanceNameOf } from "../src/codegen/function-instance-meta.js";
-import { ts } from "../src/ts-api.js";
 
 const FORMS = [
   ["anonymous declaration", "export default function () { return 23; }", "default"],
@@ -20,7 +19,7 @@ const FORMS = [
   ["assignment expression", "let bound; export default (bound = function () { return 23; });", "bound"],
 ] as const;
 
-async function run(files: Record<string, string>, target: "standalone" | "standalone" | "wasi"): Promise<number> {
+async function run(files: Record<string, string>, target: "standalone" | "wasi"): Promise<number> {
   const compiled = await compileMulti(files, "./entry.js", {
     allowJs: true,
     skipSemanticDiagnostics: true,
@@ -30,36 +29,14 @@ async function run(files: Record<string, string>, target: "standalone" | "standa
 
   expect(compiled.success, compiled.errors.map((error) => error.message).join("\n")).toBe(true);
   const module = new WebAssembly.Module(compiled.binary);
-  if (target !== "gc") expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const imports = compiled.importObject ?? {};
-  const instance = new WebAssembly.Instance(module, imports);
-  (imports as { __setInstance?: (instance: WebAssembly.Instance) => void }).__setInstance?.(instance);
+  const imports = target === "wasi" ? new WASI({ version: "preview1" }).getImportObject() : compiled.importObject;
+  const instance = new WebAssembly.Instance(module, imports as WebAssembly.Imports);
   (instance.exports.__module_init as (() => void) | undefined)?.();
   (instance.exports._start as (() => void) | undefined)?.();
   return (instance.exports.test as () => number)();
 }
 
 describe("#5157 default-export function name metadata", () => {
-  it("preserves the synthesized Function constructor name", () => {
-    const file = ts.createSourceFile("<eval>.ts", "function __new_function_1() {}", ts.ScriptTarget.ESNext, true);
-    const declaration = file.statements.find(ts.isFunctionDeclaration);
-    expect(declaration).toBeDefined();
-    expect(fnInstanceNameOf(declaration!)).toBe("anonymous");
-  });
-  it.each(FORMS)("%s keeps the definition's name", (_label, source, expected) => {
-    const file = ts.createSourceFile("dep.js", source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
-    let definition: ts.Node | undefined;
-    const visit = (node: ts.Node): void => {
-      if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node)) {
-        if (!ts.isFunctionDeclaration(node) || node.name?.text !== "factory") definition = node;
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(file);
-    expect(definition).toBeDefined();
-    expect(fnInstanceNameOf(definition!)).toBe(expected);
-  });
-
   for (const target of ["standalone"] as const) {
     describe(target, () => {
       it.each(FORMS)("%s agrees across imported, bracket and descriptor reads", async (_label, source, name) => {

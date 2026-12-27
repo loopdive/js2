@@ -45,7 +45,6 @@ async function runLines(body: string): Promise<string[]> {
     skipSemanticDiagnostics: true,
     target: "standalone",
     nativeStrings: true,
-    hostBridge: "always",
     deferTopLevelInit: true,
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
@@ -89,29 +88,14 @@ describe("#6651 H4 Object.getOwnPropertySymbols over an array carrier (standalon
     expect(lines).toEqual(["1:Symbol(a);"]);
   });
 
-  it("KNOWN GAP: the #4230 demand gate is not tripped by gOPS alone", async () => {
-    // This is the SAME program as the case above minus the `defineProperty`
-    // line, and it answers `0:` on BOTH sides. Not a defect in this slice —
-    // `ctx.vecOwnKeysDirty` (`array-holes.ts`) is a syntactic pre-scan that
-    // looks for `defineProperty` / `defineProperties` / two-arg `create` /
-    // `getOwnPropertyNames` / `ownKeys` / `getOwnPropertyDescriptors`, and
-    // `getOwnPropertySymbols` is NOT on that list, so the whole vec key-walk
-    // machinery (including this slice's arm) is never emitted.
-    //
-    // Adding it to the pre-scan is the fix and it is one line, but it WIDENS
-    // the gate — more modules get the overlay machinery — so it needs its own
-    // neighbourhood sweep rather than a free ride on this one. Measured cost of
-    // leaving it: zero rows in the 1,732-row neighbourhood, where all 12
-    // `built-ins/Object/getOwnPropertySymbols` rows either already passed or
-    // mention `defineProperty`. Pinned so the gap cannot be rediscovered as a
-    // mystery.
+  it("lists a symbol key of an array that nothing else defines a property on", async () => {
     const lines = await runLines(`${RENDER}
       var symA = Symbol("a");
       var arr = [];
       arr[symA] = 1;
       LOG(SYMS(arr));
     `);
-    expect(lines).toEqual(["0:"]);
+    expect(lines).toEqual(["1:Symbol(a);"]);
   });
 
   it("lists a NON-ENUMERABLE symbol defineProperty (the #3251 companion)", async () => {

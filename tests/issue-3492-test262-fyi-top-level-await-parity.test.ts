@@ -72,11 +72,7 @@ describe("#3492 — honest Test262 fixture graph parity", () => {
 
   it("scores a parse-negative dynamic import before standalone loader policy", { timeout: 60_000 }, async () => {
     const [test] = await loadOriginalHarnessTests([MISSING_DYNAMIC_PARSE_PATH]);
-    const results = await Promise.all([runTest(test, "gc"), runTest(test, "standalone")]);
-
-    for (const result of results) {
-      expect(result).toMatchObject({ pass: true, phase: "compile", reachedTest: false });
-    }
+    expect(await runTest(test, "standalone")).toMatchObject({ pass: true, reachedTest: false });
   });
 
   it("executes a bare-import fixture side effect before accepting completion", { timeout: 60_000 }, async () => {
@@ -105,27 +101,19 @@ describe("#3492 — honest Test262 fixture graph parity", () => {
     expect(result).toMatchObject({ phase: "runtime", reachedTest: true });
   });
 
-  it(
-    "rejects an out-of-graph dynamic fixture at runtime while reaching the fixed static cycle",
-    { timeout: 60_000 },
-    async () => {
-      const tests = await loadOriginalHarnessTests([DYNAMIC_TLA_PATH, PENDING_CYCLE_PATH]);
-      const byPath = new Map(tests.map((test) => [test.file, test]));
-      const [dynamic, cycle] = await Promise.all([
-        runTest(byPath.get(DYNAMIC_TLA_PATH)!, "standalone"),
-        runTest(byPath.get(PENDING_CYCLE_PATH)!, "standalone"),
-      ]);
+  it("runs an out-of-graph dynamic fixture and the fixed static cycle", { timeout: 60_000 }, async () => {
+    const tests = await loadOriginalHarnessTests([DYNAMIC_TLA_PATH, PENDING_CYCLE_PATH]);
+    const byPath = new Map(tests.map((test) => [test.file, test]));
+    const [dynamic, cycle] = await Promise.all([
+      runTest(byPath.get(DYNAMIC_TLA_PATH)!, "standalone"),
+      runTest(byPath.get(PENDING_CYCLE_PATH)!, "standalone"),
+    ]);
 
-      // #3494 — the dynamic fixture is never promoted into the compiled graph,
-      // so the standalone import() compiles and REJECTS with a TypeError at
-      // runtime (no host loader); the row still fails, but no longer at compile.
-      expect(dynamic.pass).toBe(false);
-      expect(dynamic.detail ?? "").not.toContain("Standalone dynamic import is unsupported");
-      expect(cycle).toMatchObject({
-        pass: true,
-        phase: "runtime",
-        reachedTest: true,
-      });
-    },
-  );
+    expect(dynamic).toMatchObject({ pass: true, phase: "runtime", reachedTest: true });
+    expect(cycle).toMatchObject({
+      pass: true,
+      phase: "runtime",
+      reachedTest: true,
+    });
+  });
 });

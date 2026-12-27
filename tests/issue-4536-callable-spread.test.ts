@@ -1,12 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * #4536 — forwarding a rest vector through a dynamically stored callable must
- * preserve its individual arguments at the JS-host boundary.
- */
+// (#4536) `f(...args)` passes the elements of a rest parameter on one by one to a function in a variable.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
 import { describe, expect, it } from "vitest";
 import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
@@ -41,7 +37,6 @@ async function compileFixture() {
     allowJs: true,
     skipSemanticDiagnostics: true,
     platform: "web",
-    experimentalIR: true,
     emitWat: false,
     deferTopLevelInit: true,
   });

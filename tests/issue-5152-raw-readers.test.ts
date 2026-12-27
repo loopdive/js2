@@ -6,13 +6,9 @@
  * physical-field controls make descriptor precedence explicit: the bag entry
  * must win even when a compiled struct already has a `length` or `"0"` slot.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
+import { js2Exports, nodeExports } from "./helpers/both-answers.js";
 
 const RAW_READER_SOURCE = `
   export function test() {
@@ -334,7 +330,7 @@ const ANONYMOUS_EXPANDO_DELETE_SOURCE = `
 // so the candidate selector must decline them rather than exposing stale
 // storage. Its compiled standalone result is recorded separately because the
 // underlying physical-field delete path is not yet ordinary-delete complete.
-const ANONYMOUS_EXPANDO_PHYSICAL_DELETE_SNAPSHOT_SOURCE = `
+const ANONYMOUS_EXPANDO_PHYSICAL_DELETE_SOURCE = `
   export function test() {
     let checks = 0;
     const physicalTemplate = { raw: {
@@ -445,275 +441,19 @@ const ANONYMOUS_EXPANDO_SYMBOL_COLLISION_SOURCE = `
   }
 `;
 
-const FULL_READER_MASK = 131071;
-const ANONYMOUS_EXPANDO_DELETE_MASK = 511;
-// Read-only 4a6 evidence: JS-host compilation has the same descriptor-reader
-// deficit even when the delete/reassignment sequence is removed. This records
-// the pre-existing mask rather than presenting host parity as a #5152 result.
-// Present: symbol (32), ordinary controls (64/128/256), receiver (512), and
-// same-shape isolation (65536). Missing: descriptor length/index/override,
-// present-undefined, and temporal/branch accessor bits
-// (1/2/8/16/1024/2048/4096/8192/16384/32768). See #5152's host residual.
-const HOST_DESCRIPTOR_BASELINE_MASK = 66528;
-const HOST_COMPATIBLE_RAW_READER_SOURCE = RAW_READER_SOURCE.replace(
-  /\n {4}\/\/ #5152-host-delete-reassign-start[\s\S]*? {4}\/\/ #5152-host-delete-reassign-end\n/,
-  "\n",
-);
-
-async function runStandalone(source: string, fileName = "issue-5152-raw-readers.js"): Promise<number> {
-  const result = await compile(source, { fileName, target: "standalone" });
-  expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-  expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
-}
-
-type ThrownObservation =
-  | { readonly kind: "error"; readonly name: string; readonly message: string }
-  | { readonly kind: "object" }
-  | { readonly kind: "primitive"; readonly value: string };
-
-function observeThrown(error: unknown): ThrownObservation {
-  if (error instanceof Error) return { kind: "error", name: error.name, message: error.message };
-  if (typeof error === "object" && error !== null) return { kind: "object" };
-  return { kind: "primitive", value: String(error) };
-}
-
-/**
- * Keep known standalone limitations out of positive tests. It records exactly
- * whether compilation, validation, instantiation, or the exported call fails,
- * rather than conflating a guest exception with invalid Wasm.
- */
-async function observeStandalone(source: string, fileName: string) {
-  const result = await compile(source, { fileName, target: "standalone" });
-  const reportedImports = result.imports;
-  if (!result.success) {
-    return {
-      stage: "compile" as const,
-      reportedImports,
-      errors: result.errors.map(({ severity, message }) => ({ severity, message })),
-    };
-  }
-
-  let module: WebAssembly.Module;
-  try {
-    module = new WebAssembly.Module(result.binary);
-  } catch (error) {
-    return { stage: "module" as const, reportedImports, error: observeThrown(error) };
-  }
-  const imports = WebAssembly.Module.imports(module);
-  let instance: WebAssembly.Instance;
-  try {
-    instance = new WebAssembly.Instance(module, {});
-  } catch (error) {
-    return { stage: "instance" as const, reportedImports, imports, error: observeThrown(error) };
-  }
-  try {
-    return {
-      stage: "invoke" as const,
-      reportedImports,
-      imports,
-      value: (instance.exports as { test(): number }).test(),
-    };
-  } catch (error) {
-    return { stage: "invoke-throw" as const, reportedImports, imports, error: observeThrown(error) };
-  }
-}
-
-async function compileStandaloneWithWat(source: string, fileName: string) {
-  const result = await compile(source, { fileName, target: "standalone", emitWat: true });
-  expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-  expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
-  // Artifact capture is opt-in so normal focused tests stay side-effect free.
-  // The structural assertions below must be derived from the exact WAT that
-  // ran, rather than a formatter label or a guessed source-local name.
-  const artifactDir = process.env.JS2WASM_5152_WAT_DIR;
-  if (artifactDir !== undefined) {
-    mkdirSync(artifactDir, { recursive: true });
-    writeFileSync(join(artifactDir, `${fileName}.wat`), result.wat);
-  }
-  return result;
-}
-
-function watFunctionBody(wat: string, name: string): string {
-  const starts = [...wat.matchAll(/^[ \t]*\(func \$([^\s(]+)/gm)].map((match) => ({
-    name: match[1]!,
-    index: match.index,
-  }));
-  const matches = starts.flatMap((entry, index) =>
-    entry.name === name ? [wat.slice(entry.index, starts[index + 1]?.index ?? wat.length)] : [],
-  );
-  expect(matches, `unique WAT function $${name}`).toHaveLength(1);
-  return matches[0]!;
-}
-
-function watCallTargets(wat: string, body: string): string[] {
-  const imports = [...wat.matchAll(/^[ \t]*\(import .+ \(func(?: \$([^\s(]+))?/gm)].map(
-    (match) => match[1] ?? "<anonymous-import>",
-  );
-  const definitions = [...wat.matchAll(/^[ \t]*\(func \$([^\s(]+)/gm)].map((match) => match[1]!);
-  const names = [...imports, ...definitions];
-  if (new Set(names).size !== names.length) throw new Error("WAT callable names are not unique");
-  return [...body.matchAll(/\b(?:return_)?call (\d+)/g)].map((match) => {
-    const target = names[Number(match[1])];
-    if (!target) throw new Error(`WAT call ${match[1]} has no exact callable target`);
-    return target;
-  });
-}
-
-async function runHost<T>(source: string): Promise<T> {
-  const result = await compile(source, { fileName: "issue-5152-raw-readers-host.js" });
-  expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-  const imports = buildCompiledImports(result);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setInstance?.(instance);
-  return (wrapCompiledExports(result, instance) as unknown as { test(): T }).test();
-}
-
-async function runNativeFirst<T>(source: string): Promise<T> {
-  const result = await compile(source, {
-    fileName: "issue-5152-raw-readers-native-first.js",
-    semanticProviders: "native-first",
-  });
-  expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-  const imports = buildCompiledImports(result);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setInstance?.(instance);
-  return (wrapCompiledExports(result, instance) as unknown as { test(): T }).test();
-}
-
-function runDirectNodeOracle(source: string): number {
-  const script = source
-    .replace("export function test(): number", "function test()")
-    .replace("export function test()", "function test()")
-    .replaceAll(": any", "")
-    .replaceAll(" as any", "");
-  return new Function(`${script}\nreturn test();`)() as number;
-}
-
-function runStrictDirectNodeOracle(source: string): number {
-  const script = source
-    .replace("export function test(): number", "function test()")
-    .replace("export function test()", "function test()")
-    .replaceAll(": any", "")
-    .replaceAll(" as any", "");
-  return new Function(`"use strict";\n${script}\nreturn test();`)() as number;
-}
-
-describe("#5152 closed-struct String.raw readers", () => {
-  it("uses ordinary Get/ToLength/index semantics without host imports", async () => {
-    expect(await runStandalone(RAW_READER_SOURCE)).toBe(FULL_READER_MASK);
-  });
-
-  it("keeps the complete direct-Node oracle matrix positive", () => {
-    expect(runDirectNodeOracle(RAW_READER_SOURCE)).toBe(FULL_READER_MASK);
-  });
-
-  it("keeps the documented host delete/reassignment blocker observable", async () => {
-    await expect(runHost<number>(RAW_READER_SOURCE)).rejects.toThrow(
-      "Cannot set property 0 of #<Object> which has only a getter",
-    );
-  });
-
-  it("preserves the verified 4a6 host descriptor-deficit snapshot", async () => {
-    expect(await runHost<number>(HOST_COMPATIBLE_RAW_READER_SOURCE)).toBe(HOST_DESCRIPTOR_BASELINE_MASK);
-  });
-
-  it("keeps the native-first JavaScript boundary positive", async () => {
-    expect(await runNativeFirst<string>(NATIVE_FIRST_POSITIVE_SOURCE)).toBe("aXb");
-  });
-
-  describe("anonymous true-expando deletion", () => {
-    it("keeps the direct-Node oracle positive", () => {
-      expect(runDirectNodeOracle(ANONYMOUS_EXPANDO_DELETE_SOURCE)).toBe(ANONYMOUS_EXPANDO_DELETE_MASK);
-    });
-
-    it("deletes independently owned string and Symbol bag entries without host imports", async () => {
-      expect(await runStandalone(ANONYMOUS_EXPANDO_DELETE_SOURCE, "issue-5152-anonymous-expando-delete.js")).toBe(
-        ANONYMOUS_EXPANDO_DELETE_MASK,
-      );
-    });
-
-    it("captures a reviewable anonymous-delete helper artifact when requested", async () => {
-      const result = await compileStandaloneWithWat(
-        ANONYMOUS_EXPANDO_DELETE_SOURCE,
-        "issue-5152-anonymous-expando-delete-artifact.js",
-      );
-      const carrierDelete = watFunctionBody(result.wat, "__carrier_bag_delete");
-      // These identifiers are emitted only by this consumer-only arm. They
-      // establish that an anonymous lookup/screen path was filled, but not
-      // that a formatter's local/type labels identify a particular source
-      // allocation. The persisted artifact is the input to that separate
-      // producer-to-slot audit.
-      expect(carrierDelete).toContain("$anonCandidate");
-      expect(carrierDelete).toContain("$anonEntry");
-      expect(watCallTargets(result.wat, carrierDelete)).toEqual(
-        expect.arrayContaining(["__closure_bag_lookup", "__obj_find", "__delete_property"]),
-      );
-    });
-  });
-
-  describe("known standalone deletion limitations (not conformance)", () => {
-    it("records the unchanged strict failed-delete validation error", async () => {
-      expect(runStrictDirectNodeOracle(ANONYMOUS_EXPANDO_STRICT_DELETE_SOURCE)).toBe(1);
-      const observation = await observeStandalone(
-        ANONYMOUS_EXPANDO_STRICT_DELETE_SOURCE,
-        "issue-5152-anon-delete-strict.js",
-      );
-      expect(observation.stage).toBe("module");
-      if (observation.stage !== "module") throw new Error(`expected module error, got ${observation.stage}`);
-      expect(observation.reportedImports).toEqual([]);
-      expect(observation.error).toMatchObject({
-        kind: "error",
-        name: "CompileError",
-        message: expect.stringContaining("type error in fallthru"),
-      });
-    });
-
-    it("records the coercion-path validation limitation before asserting delete semantics", async () => {
-      expect(runDirectNodeOracle(ANONYMOUS_EXPANDO_DELETE_COERCION_SOURCE)).toBe(1);
-      const observation = await observeStandalone(
-        ANONYMOUS_EXPANDO_DELETE_COERCION_SOURCE,
-        "issue-5152-anon-delete-coercion.ts",
-      );
-      expect(observation.stage).toBe("module");
-      if (observation.stage !== "module") throw new Error(`expected module error, got ${observation.stage}`);
-      expect(observation.reportedImports).toEqual([]);
-      expect(observation.error).toMatchObject({
-        kind: "error",
-        name: "CompileError",
-        message: expect.stringContaining("type error in fallthru"),
-      });
-    });
-
-    it("records the physical-field deletion limitation without treating it as conformance", async () => {
-      const observation = await observeStandalone(
-        ANONYMOUS_EXPANDO_PHYSICAL_DELETE_SNAPSHOT_SOURCE,
-        "issue-5152-anon-delete-physical.js",
-      );
-      expect(observation.stage).toBe("invoke-throw");
-      if (observation.stage !== "invoke-throw") {
-        throw new Error(`expected guest invocation failure, got ${observation.stage}`);
-      }
-      expect(observation.reportedImports).toEqual([]);
-      expect(observation.imports).toEqual([]);
-      // The guest value is deliberately not normalized into a passing delete
-      // result. Its exact payload is recorded in the issue evidence instead.
-      expect(observation.error.kind).toBe("object");
-    });
-
-    it("records the well-known-Symbol physical-field limitation distinctly from the @@ string", async () => {
-      const observation = await observeStandalone(
-        ANONYMOUS_EXPANDO_SYMBOL_COLLISION_SOURCE,
-        "issue-5152-anon-delete-symbol.js",
-      );
-      expect(observation.stage).toBe("invoke");
-      if (observation.stage !== "invoke") throw new Error(`expected invocation result, got ${observation.stage}`);
-      expect(observation.reportedImports).toEqual([]);
-      expect(observation.imports).toEqual([]);
-      // `1` is the current baseline's nonconforming snapshot: only the Symbol
-      // spelling remains visible. It is not a positive Symbol-delete claim.
-      expect(observation.value).toBe(1);
-    });
+describe("#5152 String.raw over an object with accessors and symbols, and deleting added properties", () => {
+  // The number is a sum of checks, so it also says which one failed.
+  it.each([
+    ["String.raw reads with Get and ToLength", RAW_READER_SOURCE, 131071],
+    ["String.raw with a substitution", NATIVE_FIRST_POSITIVE_SOURCE, "aXb"],
+    ["deletes added string and Symbol properties", ANONYMOUS_EXPANDO_DELETE_SOURCE, 511],
+    ["a failed delete in strict code", ANONYMOUS_EXPANDO_STRICT_DELETE_SOURCE, 1],
+    ["a key that is converted", ANONYMOUS_EXPANDO_DELETE_COERCION_SOURCE, 1],
+    ["properties of the literal", ANONYMOUS_EXPANDO_PHYSICAL_DELETE_SOURCE, undefined],
+    ["a well-known Symbol beside a string of its name", ANONYMOUS_EXPANDO_SYMBOL_COLLISION_SOURCE, undefined],
+  ])("%s", { timeout: 120_000 }, async (_name, source, expected) => {
+    const inNode = nodeExports(source).test!();
+    if (expected !== undefined) expect(inNode).toBe(expected);
+    expect((await js2Exports(source, { fileName: "main.ts", skipSemanticDiagnostics: true })).test!()).toBe(inNode);
   });
 });

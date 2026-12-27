@@ -18,7 +18,7 @@ import { compileAndRunHost as compileAndRun } from "./helpers/compile.js";
  *     but an insertion sort does not (odd lengths, non-power-of-two lengths,
  *     the odd-pass-count copy-back).
  *
- *  2. In `nativeStrings` mode WITHOUT wasi/standalone — i.e. `fast: true`, the
+ *  2. In `nativeStrings` mode WITHOUT wasi/standalone, the
  *     whole `gc-native` lane — `number_toString` resolves to the JS-HOST import
  *     while `string_compare` is skipped in favour of the native
  *     `__str_compare`. The default sort then `ref.cast` a genuine JS string to
@@ -27,7 +27,7 @@ import { compileAndRunHost as compileAndRun } from "./helpers/compile.js";
  */
 
 async function runFast(source: string): Promise<Record<string, Function>> {
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) {
     throw new Error(`Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }

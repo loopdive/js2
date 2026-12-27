@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, runPython } from "../src/compiler/python-program.js";
 import type { Accelerator } from "../src/frontend/python/staged/support.js";
 import { WEBGPU_KERNEL_HOST } from "../src/shared/contracts/webgpu-kernels-abi.js";
+import { expectClose } from "./helpers/close-numbers.js";
 import { runOnWebgpu } from "./helpers/webgpu-page.js";
 
 const { JS2_CHROMIUM } = process.env;
@@ -17,24 +18,7 @@ const read = (path: string): string => readFileSync(new URL(path, FIXTURES), "ut
 const model = { name: "model.py", text: read("nanogpt/model.py") };
 
 const compiled = (text: string, accelerator?: Accelerator) =>
-  compileEvaluatedPython({ name: "main.py", text }, (name) => (name === "model" ? model : undefined), accelerator);
-
-const NUMBER = /(?<![\w.])-?(?:inf|nan|\d+(?:\.\d+)?(?:e[-+]?\d+)?)/g;
-
-/** The numbers are as close as `torch.testing.assert_close` wants single floats, and the rest is the same. */
-function expectClose(output: string, expected: string): void {
-  const numbers = (text: string) =>
-    Array.from(text.matchAll(NUMBER), ([number]) => Number(number.replace("inf", "Infinity")));
-  expect(output.replace(NUMBER, "#")).toBe(expected.replace(NUMBER, "#"));
-  const wanted = numbers(expected);
-  const far = numbers(output).flatMap((number, at) => {
-    const right = wanted[at]!;
-    return Object.is(number, right) || Math.abs(number - right) <= 1e-5 + 1.3e-6 * Math.abs(right)
-      ? []
-      : [[number, right]];
-  });
-  expect(far).toEqual([]);
-}
+  compileEvaluatedPython({ name: "main.py", text }, (name) => (name === "model" ? model : undefined), { accelerator });
 
 /** Leaves the program a tensor whose values it has not when it is compiled. */
 const ON_GPU = `import torch

@@ -68,13 +68,9 @@ name: Test262 PR stub
 # its say on the merged-with-main tree.
 #
 # Historical context (the over-filter bug, see PR #496):
-#   test262-sharded.yml also skips its heavy `test262-shard` matrix when a
-#   pull_request synchronize is triggered by github-actions[bot] (auto-refresh
-#   doing 'Merge branch main into <branch>'). That bot-sync skip path is handled
-#   INSIDE test262-sharded.yml's own `merge-report`/`regression-gate` jobs (they
-#   run under `always()`), not here — on a bot synchronize the test262 paths
-#   still match relative to base, so the real workflow runs and this stub stays
-#   silent. This stub only ever fires for genuinely path-excluded PRs.
+#   on a synchronize by github-actions[bot] (auto-refresh doing 'Merge branch
+#   main into <branch>') the test262 paths still match relative to base, so the
+#   real workflow runs and this stub stays silent. This stub only ever fires for genuinely path-excluded PRs.
 
 on:
   pull_request:
@@ -294,7 +290,7 @@ jobs:
           echo "-> This PR changed no test262-relevant path (per scripts/test262-paths-match.sh)."
           echo "-> A path-excluded PR cannot affect test262 conformance, so the"
           echo "   required context 'merge shard reports' is reported green."
-          echo "-> The merge queue still runs the full 57-shard matrix on the"
+          echo "-> The merge queue still runs the gated editions on the"
           echo "   merge_group ref before anything lands on main (#1657)."
 
   regression-gate:
