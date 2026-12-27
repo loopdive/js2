@@ -479,8 +479,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     return compileOnIrPath(given, { ...options, platform: "node" });
   if (own.length > 0) return failResult(lackRows(own));
   const packageWarnings = lacks.map((lack) => ({
-    ...entryRow(program.entry, unsupportedInPackage(lack.what, packageOf(lack)!), "warning"),
-    ...placeOf(lack.at!),
+    at: lack.at!,
+    message: unsupportedInPackage(lack.what, packageOf(lack)!),
   }));
   const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, program.resolutions);
   const { system, webgpu } = libraries;
@@ -558,9 +558,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         .filter(({ code }) => !result.success || code === undefined)
         .map(locate)
         .filter((row) => !judgesLostTypes(row)),
-      ...packageWarnings,
       ...unsupportedWarnings(result, program.entry),
-      ...[...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
+      ...[...packageWarnings, ...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
         ...entryRow(program.entry, message, "warning"),
         ...placeOf(at),
       })),

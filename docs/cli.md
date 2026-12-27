@@ -310,7 +310,11 @@ That holds for:
 - an exported function that takes or returns something other than data, such as a
   callback.
 
-With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
+Where only an installed package (a file under `node_modules`) needs it, the program compiles, with a warning that names
+the package and the place: that code throws when it is reached. Many packages mention `window` or `MessageChannel` in
+branches that never run outside a browser.
+
+With `--ir` (`ir: true`) a program whose own code needs it compiles too, with a warning:
 that code throws when it is reached, and that export is left out.
 
 Timers, `queueMicrotask` and `performance.now()` work. Without `--target wasi` a waiting program returns to its host, so the page stays usable, and imports two
