@@ -65,14 +65,22 @@ export type SealedArray = ArrayKind & {
   readonly mayBeNullish: boolean;
 };
 
+export type SealedArrayCall = SealedArray & {
+  readonly method: ArrayMethod;
+  /** (#9848) The array that `map` makes, where it is one of these too. */
+  readonly made: SealedArray | undefined;
+};
+
 export interface SealedArrays {
   /** Whether the program has such arrays. */
   readonly exist: boolean;
-  /** The array that `node` makes. */
+  /** The array that `node` makes, other than by a method. */
   madeAt(node: ts.Expression): SealedArray | undefined;
+  /** (#9848) The array whose elements the loop reads in turn. */
+  iteratedBy(loop: ts.ForOfStatement): SealedArray | undefined;
   /** What stands before the dot or the bracket of an access, or what the pattern around a part takes apart. */
   readonly accesses: ReadonlyMap<ts.Node, SealedArray>;
-  readonly calls: ReadonlyMap<ts.CallExpression, SealedArray & { readonly method: ArrayMethod }>;
+  readonly calls: ReadonlyMap<ts.CallExpression, SealedArrayCall>;
 }
 
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
@@ -259,10 +267,11 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     const whole = api.isArrayBindingPattern(parent) ? takenApart(parent, known) : undefined;
     return whole && arrayOf(whole);
   };
+  const arrayMadeAt = (node: ts.Expression) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined);
   const arrayCallAt = (call: ts.CallExpression) => {
     const method = arrays.methodAt(call);
     const array = method && arrayAt((call.expression as Access).expression);
-    return array && { ...array, method };
+    return array && { ...array, method, made: arrayMadeAt(call) };
   };
   const calls = new Map<object, SealedCall | undefined>();
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
@@ -321,7 +330,8 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       instanceTests: found(instanceTests, here(instanceTestAt)),
       arrays: {
         exist: arrays.exist,
-        madeAt: here((node) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined)),
+        madeAt: here((node) => (api.isCallExpression(node) && arrays.methodAt(node) ? undefined : arrayMadeAt(node))),
+        iteratedBy: here(({ expression }) => arrayAt(expression)),
         accesses: new Map<ts.Node, SealedArray>([
           ...found(
             accesses,

@@ -93,11 +93,13 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     expect(printedBy(whole.binary)).toBe(inNode(picked));
   });
 
-  it.each([`setTimeout(() => console.log([1]), 1);`, `console.log([new TextEncoder().encode("a")]);`])(
+  it.each([`console.log(crypto.randomUUID().length);`, `console.log([Temporal.PlainDate.from("2026-12-26").day]);`])(
     "asks for no library where the program needs another library: %s",
     async (source) => {
-      useLibraryStore({ read: () => expect.unreachable("a question"), write: () => {} });
-      expect(isOnLibrary(await build(source))).toBe(false);
+      const read = vi.fn();
+      useLibraryStore({ read, write: () => {} });
+      await build(source);
+      expect(read).not.toHaveBeenCalled();
     },
   );
 

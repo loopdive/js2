@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Arithmetic on numbers and texts: done now where both are known, otherwise by the residual program. */
+import { refuse } from "../diagnostics.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, Node } from "../syntax.js";
 import { calculatedNow, type NumberConstant } from "./arithmetic.js";
 import type { Residual } from "./residual.js";
@@ -49,6 +50,8 @@ export function calculated(
   if (left.kind === "str" && (right.kind === "int" || right.kind === "bool") && operator === "*")
     return str(left.value.repeat(Math.max(0, Number(right.value))));
   if (!areTexts && !(isNumber(left) && isNumber(right))) return undefined;
+  if (["|", "^", "&", "<<", ">>"].includes(operator))
+    return refuse(`'${operator}' of numbers known only at run time is not supported`, at);
   const [one, two] = [left as Scalar, right as Scalar];
   const known = neutral(operator, one, two);
   if (known) return known;

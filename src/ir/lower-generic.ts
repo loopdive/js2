@@ -811,19 +811,6 @@ export function lowerIrFunctionBody<S, Slot>(
     return valType ? (resolver.resolveVec?.(valType) ?? null) : bareArrayLowering(type, resolver, func.name);
   };
 
-  // #3733 — best-effort constant-value peek, same defensive shape as
-  // `tryTypeOf`. Used by the `js.bitor`/`js.bitxor` zero-operand fast path
-  // below to recognise the `x | 0` / `x ^ 0` ToInt32-coercion idiom without
-  // requiring the operand to already be i32-typed in IR (an untyped `number`
-  // literal like the `0` in `s = (s + i) | 0` lowers as f64, so the existing
-  // "both already i32" fast path above doesn't catch it).
-  const tryConstOf = (v: IrValueId): number | null => {
-    const d = defBy.get(v);
-    if (!d || d.kind !== "const") return null;
-    const c = d.value;
-    return c.kind === "i32" || c.kind === "f64" ? c.value : null;
-  };
-
   // --- emission -----------------------------------------------------------
 
   const materialized = new Set<IrValueId>();
@@ -1312,7 +1299,7 @@ export function lowerIrFunctionBody<S, Slot>(
     coerceToF64ForBitwise,
     typeOf,
     tryTypeOf,
-    tryConstOf,
+    definitionOf: (value) => defBy.get(value),
     resolveVecType,
     slotWasmIdx,
     requireInstrSink,
