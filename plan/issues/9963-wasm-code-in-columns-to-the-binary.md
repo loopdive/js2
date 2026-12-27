@@ -60,12 +60,16 @@ The order is from the binary backwards. Steps hand each other lists of objects, 
 need both forms before and behind it. From the back there is one place where objects become rows, and it moves towards
 code generation with each step.
 
-1. **Encoder.** `src/emit/instr-encoding.ts` writes from rows, by a table that says per operation what its numbers are (a
-   function, type, global, tag, label or plain number, and whether it is signed). There is one encoder: code of the old
-   compiler and of linear memory, which exists as objects, is written down as rows first. The same table later gives the
-   list of places for joining modules.
-2. **Conversion to GC instructions, and the start ahead of time** (`src/backend/wasmgc/startup`), which reads and renumbers
-   the finished code between two runs of the encoder.
+1. **Encoder.** Issue 9977 (PR 9757): a table says per operation what its numbers are (a function, type, global, tag, label
+   or plain number, and whether it is signed). The same table later gives the list of places for joining modules.
+2. **Encoder from rows, together with the conversion to GC instructions.** `encodeInstr` takes a list that is written down
+   from its rows. The table gets entries for the neutral operations (`record.get` is written as `struct.get` with the same
+   two numbers), so the conversion makes no objects; only `sequence.scan` and the rare arms still need new rows. The start
+   ahead of time (`src/backend/wasmgc/startup`), which reads and renumbers the finished code between two runs of the
+   encoder, reads the same rows. Code of the old compiler and of linear memory is written down as rows first.
+   Tried on 2026-12-27 with Acorn's finished code (285,776 rows in the encoder's form): encoding the function bodies takes
+   5 ms from rows and 46 ms from objects, but writing the rows down takes 48 ms. So an encoder from rows alone brings
+   nothing; it pays once the conversion gives it rows that are there already.
 3. **The writer, with `shareLocals`** as its first user, then the final steps from the last to the first:
    `replaceTailFrames`, `carryLocalReferenceFacts`, `carryRealmState`, `fuseBoundTypeTests`, `projectMethodSubtypes` and so
    on. Maps keyed by an instruction object (38 places) get keyed by row.
