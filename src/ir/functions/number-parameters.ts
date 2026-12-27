@@ -25,6 +25,11 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { answersNumber } from "../analysis/number-operations.js";
+import { holdsIntegers } from "../core/number-buffers.js";
+import { missingNumbers } from "../dynamic/missing-numbers.js";
+import { TYPED_ARRAYS } from "../dynamic/number-memory-allocations.js";
+import type { InitializedLocal } from "../dynamic/proven-numbers.js";
+import { enclosingFunctionBody } from "./function-declaration-values.js";
 import { copyTarget, isOnlyConstructed, writeStatement } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
@@ -208,6 +213,34 @@ export function provenNumbers(
     return callee !== undefined && !resultMayBeOther(callee);
   };
   const resultMayBeOther = solved((fn: NamedFunction): boolean => returnedExpressions(fn)?.every(isNumber) !== true);
+  const declarationNamed = (node: ts.Node) => (ts.isIdentifier(node) ? declarationOf(node) : undefined);
+  const { areComparable } = missingNumbers({
+    oracle: {
+      valueDeclarationOf: declarationNamed,
+      aliasedValueDeclarationOf: declarationNamed,
+      variableDeclarationOf: (node) => {
+        const declaration = declarationNamed(node);
+        return declaration && ts.isVariableDeclaration(declaration) ? declaration : undefined;
+      },
+    },
+    solved,
+    isInitializedLocal: (declaration): declaration is InitializedLocal =>
+      declaration.initializer !== undefined &&
+      ts.isIdentifier(declaration.name) &&
+      ts.isVariableDeclarationList(declaration.parent) &&
+      isLetOrConstDeclarationList(declaration.parent) &&
+      enclosingFunctionBody(declaration) !== undefined,
+    otherWrites: (name) => preparedOtherWrites(checker, name),
+    calls: () => calls,
+    findsElement: () => false,
+    mayHoldNonFinite: (array) => !holdsOnlyIntegers(array),
+  });
+  const holdsOnlyIntegers = (array: ts.Expression): boolean => {
+    const type = typedArrays.groupOf(skipOuterExpressions(array))?.type;
+    const own = type === undefined ? typedArrayOf(array) : undefined;
+    const elements = TYPED_ARRAYS.get(type ?? (own && isPlainTypedArray(array) ? makerOf(own)!.text : ""));
+    return elements !== undefined && holdsIntegers({ element: elements[0] });
+  };
   const showsMissing = missingShown({
     solved,
     calls,
@@ -216,8 +249,9 @@ export function provenNumbers(
     isNumberOrMissing,
     storesNumber: (target) =>
       ts.isElementAccessExpression(target) && isTypedArray(target.expression) && isNumber(target.argumentExpression),
+    areComparable,
     lacksUndefinedProperty: isPlainTypedArray,
-    isNumberParameter: (parameter) => !parameterMayBeOther(parameter),
+    isNumberHolder: (holder) => !(ts.isParameter(holder) ? parameterMayBeOther(holder) : variableMayBeOther(holder)),
   });
   const parameterMayBeOther = solved((parameter: ts.ParameterDeclaration): boolean => {
     if (!takesProvenType(parameter)) return true;

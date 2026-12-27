@@ -23,12 +23,12 @@ import {
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import type { CallsInSight } from "../functions/calls-in-sight.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
-import type { MissingNumbers } from "./missing-numbers.js";
+import type { ComparedNumbers, MissingNumbers } from "./missing-numbers.js";
 import { type InitializedLocal, isNumberFact } from "./proven-numbers.js";
 import { answeringFunction, type VectorMethodCalls } from "./vector-method-calls.js";
 
 export interface NumberConsumption
-  extends MissingNumbers, Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
+  extends MissingNumbers, ComparedNumbers, Pick<VectorMethodCalls, "answeredTo" | "argumentOf" | "isDiscarded"> {
   readonly oracle: TypeOracle;
   readonly solved: FixpointQuestions;
   readonly isNumber: (value: ts.Expression) => boolean;
@@ -53,7 +53,7 @@ export interface NumberConsumption
  * of it is.
  */
 export function numberConsumers(program: NumberConsumption): (value: ts.Expression) => boolean {
-  const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, mayBeNaN, tellsMissingApart } = program;
+  const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, mayBeNaN, areComparable, tellsMissingApart } = program;
   const { answeredTo, argumentOf, convertsArguments, isDiscarded, isBuffer } = program;
   const { isInitializedLocal, onlyHoldsNumbers, calls, mayNameProperty } = program;
 
@@ -100,11 +100,8 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
         !isAmbiguousFor(other, value)
       );
     if (isNumberCompoundAssignOperator(operator)) return user.right === value && isNumber(other);
-    // Two missing elements are equal; two NaN are not.
-    if (isEqualityOperator(operator)) {
-      const tellsApart = !mayBeMissing(value) || !mayBeMissing(other) || (!mayBeNaN(value) && !mayBeNaN(other));
-      return tellsMissingApart(user) || (isNumber(other) && tellsApart);
-    }
+    if (isEqualityOperator(operator))
+      return tellsMissingApart(user) || (isNumber(other) && areComparable(value, other));
     return (operator === ts.SyntaxKind.PlusToken || isNumericReaderOperator(operator)) && isNumber(other);
   };
 

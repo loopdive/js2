@@ -21,7 +21,7 @@ import { isUpdate } from "./number-consumers.js";
 import type { InitializedLocal } from "./proven-numbers.js";
 
 export interface MissingNumberProgram {
-  readonly oracle: TypeOracle;
+  readonly oracle: Pick<TypeOracle, "aliasedValueDeclarationOf" | "valueDeclarationOf" | "variableDeclarationOf">;
   readonly solved: FixpointQuestions;
   readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
@@ -38,7 +38,12 @@ export interface MissingNumbers {
   readonly mayBeNaN: (value: ts.Expression) => boolean;
 }
 
-export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
+export interface ComparedNumbers {
+  /** Two missing elements are equal, and two NaN are not: a comparison of the two numbers can answer for the values. */
+  readonly areComparable: (value: ts.Expression, other: ts.Expression) => boolean;
+}
+
+export function missingNumbers(program: MissingNumberProgram): MissingNumbers & ComparedNumbers {
   const { oracle, solved, isInitializedLocal, otherWrites, findsElement, mayHoldNonFinite, calls } = program;
   const writesSeenBy = new Map<InitializedLocal, ReturnType<typeof reachingWrites>>();
   /** The writes of `local` that `read` may see. */
@@ -73,11 +78,16 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
       if (yieldsEitherOperand(node)) return mayBeMissing(node.left) || mayBeMissing(node.right);
       if (localOf(node)) return readsMissing(node as ts.Identifier);
       if (vectorMethodCall(node)?.method.result === "element") return true;
+      const variable = ts.isIdentifier(node) ? oracle.valueDeclarationOf(node) : undefined;
+      if (variable && ts.isParameter(variable)) return takesMissing(variable);
       // Any other variable with a number in it, or call that answers one, gives no value that may be missing.
       const fn = calleeOf(node);
       return fn !== undefined && answersMissing(fn);
     });
   const readsMissing = reads(mayBeMissing);
+  const takesMissing = solved(
+    (parameter: ts.ParameterDeclaration): boolean => passedArguments(parameter, calls())?.some(mayBeMissing) === true,
+  );
   const mayBeNaN = (value: ts.Expression): boolean =>
     someYieldedValue(skipOuterExpressions(value), (yielded) => {
       const node = skipOuterExpressions(yielded);
@@ -124,18 +134,21 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
     solved((fn: NamedFunction): boolean => returnedExpressions(fn)?.some(asked) !== false);
   const answersMissing = answers(mayBeMissing);
   const answersNaN = answers(mayBeNaN);
-  /** (#9121) The parameter or variable is given NaN, or a missing element, which it holds as NaN. */
+  /** (#9121) The parameter or variable is given NaN. A variable holds a missing element as NaN, too. */
   const holdsNaN = solved((variable: ts.Declaration): boolean => {
-    const given = ts.isParameter(variable) ? passedArguments(variable, calls()) : initialValue(variable);
     const { name } = variable as ts.NamedDeclaration;
     const written = name && ts.isIdentifier(name) ? otherWrites(name)?.map(writtenValue) : undefined;
-    return !given || !written || [...given, ...written].some((value) => value === undefined || makesNaN(value));
+    if (written?.every((value) => value !== undefined && !makesNaN(value)) !== true) return true;
+    if (ts.isParameter(variable)) return passedArguments(variable, calls())?.some(mayBeNaN) !== false;
+    return !ts.isVariableDeclaration(variable) || !variable.initializer || makesNaN(variable.initializer);
   });
-  return { mayBeMissing, mayBeNaN };
+  return {
+    mayBeMissing,
+    mayBeNaN,
+    areComparable: (value, other) =>
+      !mayBeMissing(value) || !mayBeMissing(other) || (!mayBeNaN(value) && !mayBeNaN(other)),
+  };
 }
-
-const initialValue = (variable: ts.Declaration): readonly ts.Expression[] | undefined =>
-  ts.isVariableDeclaration(variable) && variable.initializer ? [variable.initializer] : undefined;
 
 /** What the write stores, if one expression says it. */
 const writtenValue = (write: IdentifierWrite): ts.Expression | undefined =>

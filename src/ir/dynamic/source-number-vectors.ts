@@ -78,7 +78,10 @@ export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsAr
   readonly isDynamic: (expression: ts.Expression) => boolean | undefined;
   /** (#8886) The arrays that are memory of numbers. */
   readonly buffers: SourceNumberBuffers;
-  /** (#8993) Both operands are numbers that are NaN only where an element is missing, and may be: then they are equal. */
+  /**
+   * (#8993) Both operands are numbers that may stand for missing elements: then they are equal if both are NaN. Neither
+   * would be a number here if it could be NaN for another reason ({@link MissingNumbers.areComparable}).
+   */
   readonly equatesMissing: (operation: ts.BinaryExpression) => boolean;
   /**
    * `node` reads a number out of such an array: an element, its `length`, what a method answers, (#8537) a parameter
@@ -189,7 +192,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     ts.isIdentifier(declaration.name) &&
     enclosingFunctionBody(declaration) !== undefined &&
     !isHoisted(declaration);
-  const { mayBeMissing, mayBeNaN } = missingNumbers({
+  const { mayBeMissing, mayBeNaN, areComparable } = missingNumbers({
     oracle,
     solved,
     isInitializedLocal,
@@ -269,6 +272,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isBuffer: (array) => buffers.memoryOf(array) !== undefined,
     mayBeMissing,
     mayBeNaN,
+    areComparable,
     tellsMissingApart: buffers.tellsMissingApart,
     convertsArguments,
     mayNameProperty: buffers.mayNameProperty,
@@ -407,7 +411,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     buffers,
     equatesMissing: (operation) =>
       isEqualityOperator(operation.operatorToken.kind) &&
-      [operation.left, operation.right].every((side) => isNumber(side) && mayBeMissing(side) && !mayBeNaN(side)) &&
+      [operation.left, operation.right].every((side) => isNumber(side) && mayBeMissing(side)) &&
       !buffers.tellsMissingApart(operation),
     readsNumber,
     mayReadNumber: reads(
