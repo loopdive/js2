@@ -1,4 +1,5 @@
 tests/issue-9549-library-order.test.ts
+tests/issue-8477.test.ts
 tests/issue-9351-web-classes.test.ts
 tests/issue-8891-integer-words.test.ts
 tests/issue-8963-integers-between-functions.test.ts

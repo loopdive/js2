@@ -144,11 +144,7 @@ import {
   type NativeClosureReservations,
   type NativeClosureDeclarationPlan,
 } from "../resources/native-closures.js";
-import {
-  nativeSourceRefCellTypes,
-  requireNativeSourceClosureTypes,
-  type NativeSourceClosureTypes,
-} from "../resources/native-source-closures.js";
+import { requireNativeSourceClosureTypes, type NativeSourceClosureTypes } from "../resources/native-source-closures.js";
 import {
   nativeInvocationAccessorCalls,
   nativeInvocationFunctions,
@@ -1173,8 +1169,8 @@ export interface EmittedNativeRealmSlots {
 /**
  * Certify the bootstrap, then answer the slots of the tokens the reserved realm enumerated in one index batch
  * (a second enumeration would re-run every pack's ownership checks the certification just ran). (#7354 Fa) With
- * source closures, the slots also hold the closure types the realm borrows and the closure invocation population,
- * and (#7354 L0c) the cell types of mutable captures. Direct argument counters may own invocation slots alone.
+ * source closures, the slots also hold the closure types the realm borrows and the closure invocation population.
+ * Direct argument counters may own invocation slots alone.
  */
 export function requireCompletedNativeRuntimeSlots(
   tx: PhysicalModuleReservations,
@@ -1194,7 +1190,6 @@ export function requireCompletedNativeRuntimeSlots(
     ...(sourceTypes
       ? [
           ...sourceTypes.shapes.map((shape) => shape.type),
-          ...nativeSourceRefCellTypes(tx, sourceTypes),
           ...(sourceTypes.closures && sourceTypes.closurePlan
             ? nativeClosureReservationInventory(tx, sourceTypes.closures, sourceTypes.closurePlan).filter(
                 (row): row is TypeReservation => row.kind === "type",
