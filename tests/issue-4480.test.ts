@@ -26,7 +26,7 @@
 // design section: the hazard the #2660 S2 reconstruct-gate exists for is a
 // split brain between `F.prototype` and the object `new F()` links instances
 // to, and a constructor that is never constructed has no instance to disagree
-// with. `it.fails` pins below record the shapes that remain on the old answer.
+// with. The cases at the end once answered the old way.
 import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
@@ -204,7 +204,7 @@ describe("#4480 — measured residuals (see the issue file's Residuals section)"
     ).toBe(1);
   });
 
-  it.fails("R2: `constructor` on a `var F = function(){}` prototype", async () => {
+  it("R2: `constructor` on a `var F = function(){}` prototype", async () => {
     // The back-ref install needs the `__fn_closure_<name>` singleton, which
     // this shape does not go through; the read is answered by the pre-existing
     // plain-object `.constructor` fold (`Object`) instead. `S13.2_A4_T2`

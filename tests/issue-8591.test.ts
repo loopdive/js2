@@ -3,13 +3,7 @@
 // #8591 — `using` declarations on the Prepared path. The expected answers are written out from the specification, since
 // node 22 does not parse the declaration; node 25 gives the same ones.
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  agreesWithNode,
-  preparedOptions,
-  refusal,
-  runnerOptions,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, preparedOptions, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 import { prints } from "./helpers/prepared-print-agreement.js";
 import { preparedScriptRefusal, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
@@ -195,11 +189,10 @@ const SHADOWING: Record<string, readonly [source: string, expected: string]> = {
 for (const [place, [source, expected]] of Object.entries(SHADOWING))
   it(`binds a name that shadows another, ${place}, at its block's entry`, async () => answers(source, expected), SLOW);
 it(
-  "refuses a name that shadows another in a loop head, as it does for const",
+  "throws where a loop head reads the name that it declares, as const does",
   async () => {
-    const source = `function f() { let x = null; for (using x = x;;) { return "no"; } } f();`;
-    for (const program of [source, source.replaceAll("using", "const")])
-      expect(await refusal(program, runnerOptions())).toContain(`identifier "x" is not in scope`);
+    const source = `var out = ""; function f() { let x = null; for (using x = x;;) { return "no"; } } try { f(); } catch (e) { out = e.name; }`;
+    for (const program of [source, source.replaceAll("using", "const")]) await answers(program, "ReferenceError");
   },
   SLOW,
 );
