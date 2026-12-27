@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9115, #9848) The code that makes an array of `proven-arrays.ts`: a literal, `Array`, and `Array.from` with a
-// length. `map` and `slice` on another such array are uses of that (`array-uses.ts`).
+// length. The methods of another such array that make one are uses of that (`array-uses.ts`).
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
