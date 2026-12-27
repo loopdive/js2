@@ -177,8 +177,7 @@ import {
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
 import { FLAT_TEXT_ROWS } from "./native-flat-text-rows.js";
-import { nativeBuiltinFunctionRequestDependencies, stringLayout } from "./native-builtin-function-requests.js";
-import { nativeStringLiteralInstrs } from "./native-string-literals.js";
+import { literalKey, stringLayout } from "./native-builtin-function-requests.js";
 import { EXACT_DECIMAL } from "../../../stdlib/number/exact-decimal.js";
 import type { NativeErrorReservations } from "./native-errors.js";
 import {
@@ -283,14 +282,6 @@ function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependen
     objectPrototype: kernel.functions.objectPrototype.handle,
     createWithPrototype: storage.createWithPrototype.handle,
   };
-}
-/** The externref of a realm string literal. */
-export function literalKey(tx: PhysicalModuleReservations, { kernel }: NativeSourceObjectDependencies) {
-  const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-  return (text: string): NeutralInstr[] => [
-    ...nativeStringLiteralInstrs(tx, strings, text),
-    { op: "value.from_object" },
-  ];
 }
 /**
  * The held realm object `id`, once the realm is initialized: (#7574) the root, (#7561) a family's ordinary object, or a

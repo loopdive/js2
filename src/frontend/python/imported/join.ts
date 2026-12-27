@@ -7,7 +7,7 @@ import { irTypeEquals, type IrType } from "../../../ir/core/types.js";
 import type { IrProgramSourcePreparation } from "../../../ir/prepared-program/program-source.js";
 import type { ProgramAbiDerivedUnitRecord } from "../../../ir/program/abi.js";
 import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
-import { REALM_RAISED_ERROR, REALM_TYPE_ERROR } from "../../../ir/program/dynamic-realm-calls.js";
+import { REALM_RAISED_ERROR, REALM_TYPE_ERROR } from "../../../shared/contracts/realm-error-contracts.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../../shared/contracts/identity-values.js";
 import { annotated } from "../annotating/annotated.js";

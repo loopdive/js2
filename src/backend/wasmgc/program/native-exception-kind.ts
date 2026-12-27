@@ -8,7 +8,11 @@ import type {
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import { THROWN_SLOT, THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
-import { REALM_RAISED_ERROR, REALM_RANGE_ERROR, REALM_TYPE_ERROR } from "../../../ir/program/dynamic-realm-calls.js";
+import {
+  REALM_RAISED_ERROR,
+  REALM_RANGE_ERROR,
+  REALM_TYPE_ERROR,
+} from "../../../shared/contracts/realm-error-contracts.js";
 import { buildStdoutCharDefinition } from "../../../runtime/wasmgc/values/stdout-bodies.js";
 import { kernelGetInto } from "../../../runtime/wasmgc/values/kernel-get-body.js";
 import {
