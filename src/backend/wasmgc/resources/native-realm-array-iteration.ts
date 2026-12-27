@@ -1,0 +1,82 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#10062) The realm's test whether an array is iterated by its indices (`array-iteration-body.ts`), in
+ * `native-realm-join-stack.ts`' shape: the globals that keep the entries of the two properties it looks at, and the row
+ * of its contract, reserved only where the program asks.
+ */
+import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
+import {
+  ARRAY_ITERATOR_NEXT_ID,
+  ARRAY_ITERATOR_PROTOTYPE_ID,
+  DEFAULT_ITERATORS,
+} from "../../../runtime/contracts/native-realm-catalog.js";
+import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
+import { buildArrayIterationTest, type WatchedMethod } from "../../../runtime/wasmgc/values/array-iteration-body.js";
+import { internedSymbol } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
+import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
+import { heldPrototype, nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
+import type { NativeSourceObjectOperation } from "./native-source-objects.js";
+
+const ARRAY_PROTOTYPE_ID = "%Array.prototype%";
+
+/** The entries a program that calls `features` keeps; `undefined` where it never asks how an array is iterated. */
+export function reserveNativeRealmArrayIteration(
+  tx: PhysicalModuleReservations,
+  key: string,
+  entryType: TypeReservation,
+  features: readonly OrdinaryObjectRuntimeFeature[],
+) {
+  if (!features.includes("js.object.iterates-by-indices")) return undefined;
+  const type = { kind: "ref_null", typeIdx: entryType.typeIndex } as const;
+  const iterator = tx.reserveGlobal(`${key}:iterator`, "__array_iterator_entry", type, true);
+  const next = tx.reserveGlobal(`${key}:next`, "__array_iterator_next_entry", type, true);
+  const globals = Object.freeze([iterator, next]);
+  return Object.freeze({
+    iterator,
+    next,
+    globals,
+    fill(): void {
+      for (const global of globals) tx.fillGlobal(global, [{ op: "object.null", type: entryType.typeIndex }]);
+    },
+  });
+}
+
+/** Where the program asks how an array is iterated: the entries the test keeps. */
+export interface ArrayIterationDependencies {
+  readonly arrayIteration?: NonNullable<ReturnType<typeof reserveNativeRealmArrayIteration>>;
+}
+
+/** A function of the realm that a program which asks holds. */
+function heldMethod(d: ReturnType<typeof nativeBuiltinFunctionOperands>, id: string | undefined): number {
+  const entry = d.entries.find((row) => row.id === id);
+  if (!entry) throw new Error(`native realm array iteration: ${id} is not held`);
+  return entry.singleton;
+}
+
+/** The row of the test's contract. */
+export const ARRAY_ITERATION_ROWS: Readonly<Record<"js.object.iterates-by-indices", NativeSourceObjectOperation>> = {
+  "js.object.iterates-by-indices": {
+    signature: { params: [{ kind: "externref" }], results: [{ kind: "i32" }] },
+    body: ({ kernel, arrays, arrayIteration }, tx) => {
+      if (!arrays || !arrayIteration) throw new Error("native realm array iteration: missing arrays or entries");
+      const d = nativeBuiltinFunctionOperands(tx, kernel);
+      const arrayPrototype = heldPrototype(d.objects, ARRAY_PROTOTYPE_ID);
+      const iterator: WatchedMethod = {
+        prototype: arrayPrototype,
+        method: heldMethod(d, DEFAULT_ITERATORS.get(ARRAY_PROTOTYPE_ID)),
+        key: internedSymbol(d.boxFamilySymbol, WELL_KNOWN_SYMBOL_IDS.iterator),
+        entry: tx.physicalIndex(arrayIteration.iterator),
+      };
+      // The program reaches the prototype of the array iterators only where the realm holds it.
+      const iteratorPrototype = d.objects.find(({ id }) => id === ARRAY_ITERATOR_PROTOTYPE_ID);
+      const next: WatchedMethod | undefined = iteratorPrototype && {
+        prototype: iteratorPrototype.global,
+        method: heldMethod(d, ARRAY_ITERATOR_NEXT_ID),
+        key: d.text("next"),
+        entry: tx.physicalIndex(arrayIteration.next),
+      };
+      const methods = next ? [iterator, next] : [iterator];
+      return buildArrayIterationTest(d, arrays.dense.types.arrayTypeIdx, arrayPrototype, methods);
+    },
+  },
+};

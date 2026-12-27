@@ -19,7 +19,6 @@ import {
   booleanGetterUse,
   BUILTIN_CALLER_ARITY,
 } from "../../../ir/program/native-invocation-requirements.js";
-import type { NativeObjectAccessRequirements } from "../../../ir/program/native-object-access-requirements.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import type { NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
@@ -41,6 +40,7 @@ import {
   type NativeStringLiteralReservations,
 } from "./native-string-literals.js";
 import type { NativeArgumentVectorReservations } from "./native-argument-vectors.js";
+import type { NativeDenseArrays } from "./native-dense-arrays.js";
 import type { NativeErrorReservations } from "./native-errors.js";
 import {
   declareNativeInvocationSubstrateResources,
@@ -59,6 +59,7 @@ import {
   type NativeClosureMethodEntry,
 } from "../../../runtime/wasmgc/values/closure-method-body.js";
 import { buildNativeClosureVectorApplyDefinition } from "../../../runtime/wasmgc/values/closure-vector-apply-body.js";
+import type { DenseArrayTypes } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import {
   buildArgumentListDefinition,
   buildArgumentsDefinition,
@@ -551,20 +552,6 @@ export function requireNativeInvocationReservations(
   return pack;
 }
 
-/** The actual method-zero slot selected by this exact C1 getter demand owner. */
-export function nativeInvocationGetterDispatch(
-  tx: PhysicalModuleReservations,
-  pack: NativeInvocationReservations,
-  expectedAccess: NativeObjectAccessRequirements,
-): FunctionReservation {
-  requireNativeInvocationReservations(tx, pack);
-  if (pack.requirements.objectAccess !== expectedAccess) fail("foreign expected object-access requirements");
-  if (!pack.requirements.getterUses.length) fail("no issued semantic getter demand");
-  const selected = pack.methods.filter((row) => row.arity === 0);
-  if (selected.length !== 1) fail("semantic getter demand lacks its sole method-zero reservation");
-  return selected[0]!.function;
-}
-
 /** (#7354 O2) The dispatchers the realm calls a source getter (arity 0) and setter (arity 1) through, if it may. */
 export function nativeInvocationAccessorCalls(
   tx: PhysicalModuleReservations,
@@ -663,14 +650,14 @@ function entries(
 
 /**
  * Bodies are shared canonical recipes; only the existing unit owner supplies lifted slots. (#8602) `proxies`: the
- * realm's proxy carrier, if it holds proxies.
+ * realm's proxy carrier, if it holds proxies, and `denseArrays` its arrays.
  */
 export function fillNativeInvocationResources(
   tx: PhysicalModuleReservations,
   pack: NativeInvocationReservations,
   callables: NativeSourceClosureCallables,
   exception: TagReservation | TagImportReservation,
-  proxies?: TypeReservation,
+  { proxies, denseArrays }: { readonly proxies?: TypeReservation; readonly denseArrays?: NativeDenseArrays } = {},
 ): InvocationContextSlots {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate fill");
@@ -728,7 +715,8 @@ export function fillNativeInvocationResources(
   else requireCompletedNativeInvocationSubstrate(tx, owner.substrate, substrateDependencies(owner.dependencies));
   if (pack.builtinCaller) fillBuiltinCaller(tx, pack.builtinCaller);
   if (pack.builtinAbort) tx.fillFunction(pack.builtinAbort, { locals: [], body: [{ op: "unreachable" }] });
-  const caller = { pack, layout: owner.layout, rows, state, failure, boxNumber: values.functions.boxNumber.handle };
+  const boxNumber = values.functions.boxNumber.handle;
+  const caller = { pack, layout: owner.layout, rows, state, failure, boxNumber, arrays: denseArrays?.types };
   for (const row of pack.callerCallables) tx.fillFunction(row.function, callerCallableDefinition(row.kind, caller));
   tx.fillGlobal(pack.globals.currentThis, [{ op: "value.null" }]);
   tx.fillGlobal(pack.globals.argc, [{ op: "i32.const", value: -1 }]);
@@ -859,6 +847,7 @@ function callerCallableDefinition(
     readonly state: ClosureInvocationState;
     readonly failure: ClosureInvocationFailure;
     readonly boxNumber: FunctionReservation["handle"];
+    readonly arrays: DenseArrayTypes | undefined;
   },
 ) {
   const vector = c.pack.arguments.layout;
@@ -881,7 +870,7 @@ function callerCallableDefinition(
       return buildBoundDefinition(bound());
     // The caller is installed wherever a unit builds a list: only its own body does.
     case "argument-list":
-      return buildArgumentListDefinition(c.failure.builtinCaller!, c.boxNumber, c.state.undefinedGlobal);
+      return buildArgumentListDefinition(c.failure.builtinCaller!, c.boxNumber, c.state.undefinedGlobal, c.arrays);
   }
 }
 

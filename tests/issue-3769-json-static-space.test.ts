@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -13,7 +14,7 @@ async function run(source: string, target: Target): Promise<number> {
   expect(WebAssembly.validate(result.binary)).toBe(true);
   if (target === "standalone") expect(result.imports).toEqual([]);
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
-  return (instance.exports.test as () => number)();
+  return (wrapCompiledExports(result, instance).test as () => number)();
 }
 
 describe.each<Target>(["standalone"])("#3769 JSON.stringify static space coercion (%s)", (target) => {

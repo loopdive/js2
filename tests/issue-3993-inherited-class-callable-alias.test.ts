@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { compileProject } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 describe("#3993 inherited class callable aliases", () => {
   it("keeps a base method owned by module init callable from a nested child class", async () => {
@@ -39,9 +39,9 @@ export function run() {
       });
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const instance = await WebAssembly.instantiate(result.binary, imports);
+      const instance = await WebAssembly.instantiate(result.binary, result.importObject);
       imports.__setInstance?.(instance.instance);
-      expect((instance.instance.exports.run as () => number)()).toBe(42);
+      expect((wrapCompiledExports(result, instance.instance).run as () => number)()).toBe(42);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

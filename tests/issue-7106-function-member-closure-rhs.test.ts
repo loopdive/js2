@@ -43,17 +43,6 @@ export function sharedSignature(): number {
 `;
 let compiled: CompileResult;
 let guest: Record<string, () => number>;
-function requirePrepared(result: CompileResult, name: string): void {
-  const row = result.irOutcomes?.find((entry) => entry.displayName === name);
-  expect(row, JSON.stringify(result.irOutcomes)).toMatchObject({
-    kind: "emitted",
-    irBodyEmitted: true,
-    legacyBodyEmitted: false,
-    directBodyEmissions: 0,
-    preparedComponentId: expect.any(String),
-  });
-  expect(row).not.toHaveProperty("r2Withdrawal");
-}
 async function instantiate(
   result: CompileResult,
   initialization: "required" | "if-present" = "required",
@@ -68,12 +57,7 @@ async function instantiate(
   }
   return instance.exports as Record<string, () => number>;
 }
-const OPTIONS = {
-  target: "standalone",
-  skipSemanticDiagnostics: true,
-  trackIrOutcomes: true,
-  deferTopLevelInit: true,
-} as const;
+const OPTIONS = { target: "standalone", skipSemanticDiagnostics: true, deferTopLevelInit: true } as const;
 
 describe("#7106 exact function-member RHS physical ABI", () => {
   beforeAll(async () => {
@@ -81,22 +65,17 @@ describe("#7106 exact function-member RHS physical ABI", () => {
     guest = await instantiate(compiled);
   }, 35_000);
   it("executes original SameValue RHS bytes under genuine IR module initialization", () => {
-    requirePrepared(compiled, "<module-init>");
     for (const name of ["equalNumbers", "distinctSignedZero", "equalNaN"]) {
-      requirePrepared(compiled, name);
       expect(guest[name]!()).toBe(1);
     }
   });
   it("converts raw canonical slots into actual dynamic values for heterogeneous equality", () => {
-    requirePrepared(compiled, "heterogeneous");
     expect(guest.heterogeneous!()).toBe(1);
   });
   it("keeps actual object identity across the closure boundary", () => {
-    requirePrepared(compiled, "objectIdentity");
     expect(guest.objectIdentity!()).toBe(1);
   });
   it("allocates a fresh RHS closure on each genuine IR installation", () => {
-    requirePrepared(compiled, "install");
     expect(guest.freshIdentity!()).toBe(1);
   });
   it("does not borrow a distinct legacy source's inline body or arity facts", () => {
@@ -130,9 +109,6 @@ describe("#7106 member RHS bounded refusal", () => {
         OPTIONS,
       );
       const exports = await instantiate(result, "if-present");
-      const row = result.irOutcomes?.find((entry) => entry.displayName === "run");
-      expect(row?.irBodyEmitted).not.toBe(true);
-      expect(row?.legacyBodyEmitted).toBe(true);
       expect(exports.run!()).toBe(1);
     },
     35_000,

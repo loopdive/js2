@@ -18,7 +18,7 @@ describe("#4616 empty-string object keys", () => {
          const keys = Object.keys(o);
          return JSON.stringify(o) + "|n=" + String(keys.length) + "|v=" + String(o[""]);
        }`,
-      { testRuntime: true, fileName: "issue-4616-ek.ts", skipSemanticDiagnostics: true },
+      { fileName: "issue-4616-ek.ts", skipSemanticDiagnostics: true },
     );
     expect(result.success).toBe(true);
     const instance = await instantiateWithRuntime(result);

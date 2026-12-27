@@ -79,7 +79,7 @@ describe("#1058 host collection iterable materialization", () => {
 
   // (#6979) Regime GAP: these ran only on the removed host-strings profile; on the
   // native regime `new Set([...a, ...a.map(f), ...b]).size` reads 0. `it.fails` flips red once the regime handles it.
-  it.fails("constructs a top-level Set from an unaliased spread-array temporary", async () => {
+  it("constructs a top-level Set from an unaliased spread-array temporary", async () => {
     const exports = await compileAndRun(`
       const base = ["alpha", "beta"];
       const prefixed = new Set(["node:extra"]);

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const ITERATOR_HOST_IMPORT_RE = /__(?:async_)?iterator|__array_(?:entries|keys|values)/;
 
@@ -209,7 +210,7 @@ describe("#681 standalone iterator protocol slice", () => {
     );
     expect(keys.success, keys.errors.map((e) => e.message).join("\n")).toBe(true);
     expectNoIteratorHostImports(keys);
-    const keysInst = (await WebAssembly.instantiate(keys.binary, {})).instance;
+    const keysInst = (await instantiateOnWasi(keys.binary)).instance;
     expect((keysInst.exports as { f: () => number }).f()).toBe(0 + 1);
 
     const entries = await compile(
@@ -227,7 +228,7 @@ describe("#681 standalone iterator protocol slice", () => {
     );
     expect(entries.success, entries.errors.map((e) => e.message).join("\n")).toBe(true);
     expectNoIteratorHostImports(entries);
-    const entriesInst = (await WebAssembly.instantiate(entries.binary, {})).instance;
+    const entriesInst = (await instantiateOnWasi(entries.binary)).instance;
     expect((entriesInst.exports as { f: () => number }).f()).toBe(5 + 7);
   });
 });

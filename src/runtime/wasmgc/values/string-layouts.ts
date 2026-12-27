@@ -14,10 +14,6 @@ interface StringStructShape<R, P> {
   fields: (Omit<FieldDef, "type"> & { type: StringScalar | R })[];
   parent: P;
 }
-function numericStringShape(shape: StringStructShape<Extract<ValType, { kind: "ref" }>, number>): TypeDef {
-  const { parent, ...descriptor } = shape;
-  return { ...descriptor, superTypeIdx: parent };
-}
 
 export interface NativeStringLayout {
   readonly nativeStrDataTypeIdx: number;
@@ -90,9 +86,6 @@ export function createStringDataType(): ArrayTypeDef {
   };
 }
 
-export function createAnyStringType(): TypeDef {
-  return numericStringShape(createAnyStringShape(-1));
-}
 export function createAnyStringShape<P>(parent: P): StringStructShape<never, P> {
   return {
     kind: "struct",
@@ -101,12 +94,6 @@ export function createAnyStringShape<P>(parent: P): StringStructShape<never, P> 
     fields: [{ name: "len", type: { kind: "i32" }, mutable: false }],
     parent,
   };
-}
-
-export function createNativeStringType(layout: NativeStringLayout): TypeDef {
-  return numericStringShape(
-    createNativeStringShape({ kind: "ref", typeIdx: layout.nativeStrDataTypeIdx }, layout.anyStrTypeIdx),
-  );
 }
 
 export function createNativeStringShape<R, P>(data: R, parent: P): StringStructShape<R, P> {
@@ -162,11 +149,6 @@ export function nativeStringBoundsInstrs(
   ];
 }
 
-export function createConsStringType(layout: NativeStringLayout): TypeDef {
-  return numericStringShape(
-    createConsStringShape({ kind: "ref", typeIdx: layout.anyStrTypeIdx }, layout.anyStrTypeIdx),
-  );
-}
 export function createConsStringShape<R extends object, P>(anyString: R, parent: P): StringStructShape<R, P> {
   return {
     kind: "struct",
@@ -217,11 +199,6 @@ export const HASHED_STRING_SLOT_HINT_FIELD = 4;
 export const HASHED_STRING_CACHE_OWNER_FIELD = 5;
 export const HASHED_STRING_CACHE_ENTRY_FIELD = 6;
 
-export function createHashedStringType(layout: NativeStringLayout): TypeDef {
-  return numericStringShape(
-    createHashedStringShape({ kind: "ref", typeIdx: layout.nativeStrDataTypeIdx }, layout.nativeStrTypeIdx),
-  );
-}
 export function createHashedStringShape<R, P>(data: R, parent: P): StringStructShape<R, P> {
   return {
     kind: "struct",
@@ -263,11 +240,6 @@ export function createUtf8StringDataType(): ArrayTypeDef {
   };
 }
 
-export function createUtf8StringType(layout: NativeStringLayout): TypeDef {
-  return numericStringShape(
-    createUtf8StringShape({ kind: "ref", typeIdx: layout.utf8StrDataTypeIdx }, layout.anyStrTypeIdx),
-  );
-}
 export function createUtf8StringShape<R, P>(data: R, parent: P): StringStructShape<R, P> {
   return {
     kind: "struct",

@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { JAVASCRIPT_LANE, laneRows, WASM_LANES } from "../scripts/lib/acorn-benchmark.mjs";
+import { JAVASCRIPT_LANE, laneRows, COMPILED_LANES } from "../scripts/lib/acorn-benchmark.mjs";
 import { buildHistory } from "../benchmarks/report.js";
 import {
   landingAuxiliaryRuntimeSource,
@@ -167,7 +167,7 @@ function fixtureRoot(): string {
 
   const times = { start: 1, first: 50, warm: 10 };
   writeJson(resolve(results, "acorn-benchmark.json"), {
-    benchmarks: [JAVASCRIPT_LANE, ...WASM_LANES.map(({ name }) => name)].flatMap((name) =>
+    benchmarks: [JAVASCRIPT_LANE, ...COMPILED_LANES.map(({ name }) => name)].flatMap((name) =>
       laneRows(name, { times }, times),
     ),
   });

@@ -13,19 +13,17 @@
  *
  *   paths   --test262 <root> --out <file> [--editions <scope>]   write the scope's file list
  *   fetch-baseline --from <sha> --meta <scope.json> --dest <dir>
- *           [--artifact <name>] [--wait-minutes <n>]   download the nearest COMPARABLE earlier measurement
+ *           [--artifact <name>]   download the nearest COMPARABLE earlier measurement
  *   report  --results <jsonl> --meta <scope.json> --test262 <root> [--editions <scope>]
  *           [--baseline-dir <dir>] [--prs <json>] [--watch-out <json>] --summary <md> --json <out>
  *   meta    --scope edition|full [--editions <scope>] --source-sha <sha> --test262-sha <sha>
- *           --eval-engine <name> [--compiler-path <path> --target <target>] --out <scope.json>
+ *           [--compiler-path <path> --target <target>] --out <scope.json>
  *           record what a measurement is (#7537)
  *   candidates --report <json> --watched <out> --other <out>   rows the re-check runs (#7537)
  *   override --results <jsonl> [--recheck <jsonl>] [--recheck-watched <jsonl>]   re-checked rows replace shard rows (#7537)
  *
- * #7537: the same machinery serves the legacy lane's COMPLETED editions
- * (`--editions completed`, artifact test262-legacy-completed-measurement), and
- * a pass -> compile_timeout is listed and watched, not gated, until it repeats
- * (scripts/lib/test262-timeout-watch.mjs).
+ * #7537: a pass -> compile_timeout is listed and watched, not gated, until it
+ * repeats (scripts/lib/test262-timeout-watch.mjs).
  *
  *   add-gated --results <jsonl> --meta <scope.json> --gated-dir <dir> --test262 <root>
  *           add the queue's rows of the same commit to a `rest` run, which makes it a full one (#9061)
@@ -36,7 +34,6 @@
  *   rest        everything the runner discovers that is not gated (#9061)
  *   protected   every other test that ever passed, measured after the merge
  *               (TEST262_EVERGREEN_FILE, written by scripts/test262-evergreen.ts)
- *   completed   the legacy lane's finished editions
  *
  * Exit codes: 0 ok (including "no baseline") · 2 usage · 3 REGRESSION FOUND
  * (the JSON report is written first) · anything else (1 = an uncaught throw)
@@ -63,7 +60,7 @@ import { REGRESSION_ANNOTATION_TITLE, errorAnnotation } from "./lib/regression-a
 import {
   type Outcome,
   type WatchEntry,
-  COMPLETED_RULE_SHA,
+  EVER_GREEN_RULE_SHA,
   RECHECK_COMPILE_TIMEOUT_MS,
   RECHECK_MAX_ROWS,
   classifyRow,
@@ -77,13 +74,10 @@ export const REGRESSION_EXIT_CODE = 3;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CURRENT_EDITION_CONFIG = join(ROOT, "scripts", "test262-current-edition.json");
 const RECLASSIFIED_CONFIG = join(ROOT, "scripts", "test262-edition-reclassified.json");
-const RATCHET_BASELINE = join(ROOT, "scripts", "test262-edition-ratchet-baseline.json");
 
 /** Artifact names of the two IR measurement scopes; consumers tell them apart by name. */
 const EDITION_ARTIFACT = "test262-ir-standalone-edition-measurement";
 const FULL_ARTIFACT = "test262-ir-standalone-measurement";
-/** #7537: the legacy lane's completed editions, measured on every push and in the full run. */
-export const LEGACY_ARTIFACT = "test262-legacy-completed-measurement";
 /** First-parent commits searched for an earlier measurement before reporting "no baseline". */
 const MAX_BASELINE_DISTANCE = 25;
 
@@ -160,48 +154,12 @@ export function protectedScope(gatedYear: number, evergreen: ReadonlySet<string>
 }
 
 /**
- * The editions the legacy lane has finished (`completed` and still ratcheted in
- * the edition ratchet's baseline), as years. Read only: main is that file's
- * sole writer.
+ * The ever-green rule as a baseline (#8864): every test that ever passed passes, so a row the earlier measurement
+ * lacks, or no earlier measurement at all (the first run, an expired artifact), is still compared. An earlier
+ * measurement's own verdicts win where it has them.
  */
-type RatchetEntry = { completed?: boolean; ratcheted?: boolean; exceptions?: { file: string }[] };
-
-function completedEntries(path: string): [number, RatchetEntry][] {
-  const { editions } = JSON.parse(readFileSync(path, "utf-8")) as { editions: Record<string, RatchetEntry> };
-  const entries = Object.entries(editions)
-    .filter(([, e]) => e.completed && e.ratcheted)
-    .map(([key, e]): [number, RatchetEntry] => [Number(key), e])
-    .sort((a, b) => a[0] - b[0]);
-  if (entries.length === 0) throw new Error(`${path}: no completed edition`);
-  return entries;
-}
-
-export function readCompletedYears(path = RATCHET_BASELINE): number[] {
-  return completedEntries(path).map(([year]) => year);
-}
-
-/** The completed editions' reviewed `exceptions`: rows that may not pass, each with its reason. */
-export function readCompletedExceptions(path = RATCHET_BASELINE): Set<string> {
-  return new Set(completedEntries(path).flatMap(([, e]) => (e.exceptions ?? []).map((x) => x.file)));
-}
-
-/**
- * #7537: the completed-edition rule as a baseline. Every row of a completed
- * edition passes, except its reviewed exceptions, so a row the earlier
- * measurement lacks — or no earlier measurement at all (the first run, an
- * expired artifact, an eval-engine switch) — is still compared, re-checked and
- * alarmed instead of only turning the ratchet red. An earlier measurement's
- * own verdicts win where it has them.
- */
-export function completedRuleStatuses(
-  paths: ReadonlySet<string>,
-  exceptions: ReadonlySet<string>,
-  measured: StatusMap = new Map(),
-): StatusMap {
-  const out: StatusMap = new Map();
-  for (const file of paths) if (!exceptions.has(file)) out.set(file, "pass");
-  for (const [file, status] of measured) out.set(file, status);
-  return out;
+export function everGreenRuleStatuses(evergreen: ReadonlySet<string>, measured: StatusMap = new Map()): StatusMap {
+  return new Map([...[...evergreen].map((file): [string, string] => [file, "pass"]), ...measured]);
 }
 
 export function readScope(editions: string | undefined): Scope {
@@ -211,10 +169,7 @@ export function readScope(editions: string | undefined): Scope {
     if (editions === "protected") return protectedScope(gatedYear, readEvergreen());
     return editions === "gated" ? gatedScope(edition, gatedYear) : editionScope(edition, [year]);
   }
-  if (editions !== "completed")
-    usage(`--editions must be current, gated, rest, protected or completed, not ${editions}`);
-  const years = readCompletedYears();
-  return editionScope(years.map((y) => `ES${y}`).join("+"), years);
+  return usage(`--editions must be current, gated, rest or protected, not ${editions}`);
 }
 
 /**
@@ -244,13 +199,10 @@ export interface ScopeMeta {
   gatedThrough?: string;
   sourceSha: string;
   test262Sha: string;
-  evalEngine: string;
 }
 
 /** Why a measurement cannot serve as this run's baseline, or null when it can. */
 function baselineMismatch(baseline: ScopeMeta, current: ScopeMeta): string | null {
-  if (baseline.evalEngine !== current.evalEngine)
-    return `it ran under eval engine ${baseline.evalEngine}, this run under ${current.evalEngine}`;
   if (baseline.scope === "edition" && baseline.edition !== current.edition)
     return `it measured ${baseline.edition}, this run measures ${current.edition}`;
   // A narrower baseline is fine (its editions stay gated); of a wider one, every extra row would read as lost.
@@ -499,12 +451,8 @@ export function renderSummary(r: Report): string {
   }
   const b = r.baseline;
   const distance = b.distance === undefined ? "" : `, ${b.distance} first-parent commit(s) back`;
-  if (b.sha === COMPLETED_RULE_SHA)
-    lines.push(
-      r.lostEvergreen
-        ? "No earlier measurement: compared with the ever-green rule (every test that ever passed still passes)."
-        : "No earlier measurement: compared with the completed-edition rule (every row passes but its exceptions).",
-    );
+  if (b.sha === EVER_GREEN_RULE_SHA)
+    lines.push("No earlier measurement: compared with the ever-green rule (every test that ever passed still passes).");
   else lines.push(`Compared with the measurement of \`${b.sha}\`${b.runId ? ` (run ${b.runId})` : ""}${distance}.`);
   if (b.test262Changed)
     lines.push(`test262 revision changed: \`${b.test262Changed.from}\` → \`${b.test262Changed.to}\`.`);
@@ -654,59 +602,9 @@ const MAX_BASELINE_DOWNLOADS = 5;
 /** Why a downloaded measurement cannot serve as the baseline, or null when it can. */
 export function candidateRejection(dir: string, current: ScopeMeta): string | null {
   if (!existsSync(join(dir, "results.jsonl"))) return "it has no results.jsonl";
-  // Measurements from before #7551 do not record their eval engine or test262 revision.
+  // Measurements from before #7551 do not record their test262 revision.
   if (!existsSync(join(dir, "scope.json"))) return "it predates scope.json, so its comparability is unknown";
   return baselineMismatch(JSON.parse(readFileSync(join(dir, "scope.json"), "utf-8")), current);
-}
-
-/** Head shas of this workflow's runs that have not finished yet. */
-function unfinishedRunShas(repo: string): Set<string> {
-  const out = new Set<string>();
-  for (const status of ["queued", "in_progress"]) {
-    const { workflow_runs = [] } = JSON.parse(
-      gh("api", `repos/${repo}/actions/workflows/test262-sharded.yml/runs?status=${status}&per_page=100`),
-    );
-    for (const r of workflow_runs) if (r.event !== "merge_group" && r.head_sha) out.add(r.head_sha);
-  }
-  return out;
-}
-
-const WAIT_POLL_MS = 120_000;
-
-/**
- * The commit to wait for: one nearer on the lineage than the nearest measured
- * commit whose run has not finished. Undefined when there is none.
- */
-export function nearerUnfinished(
-  lineage: readonly string[],
-  measured: ReadonlySet<string>,
-  pending: ReadonlySet<string>,
-): string | undefined {
-  const nearest = lineage.findIndex((sha) => measured.has(sha));
-  return (nearest < 0 ? lineage : lineage.slice(0, nearest)).find((sha) => pending.has(sha));
-}
-
-/**
- * #7537: never compare against a predecessor whose run has not finished. Waits
- * while a commit nearer than the nearest measured one still has a run in
- * flight, up to the deadline; after that the caller falls back to the nearest
- * measured commit, which widens the commit range the comparison covers.
- */
-function waitForNearerRuns(repo: string, lineage: readonly string[], names: readonly string[], minutes: number): void {
-  const deadline = Date.now() + minutes * 60_000;
-  for (;;) {
-    const measured = new Set(listArtifacts(repo, names).map((a) => a.sha));
-    const waitingOn = nearerUnfinished(lineage, measured, unfinishedRunShas(repo));
-    if (!waitingOn) return;
-    if (Date.now() >= deadline) {
-      console.log(
-        `stopped waiting for the run of ${waitingOn} after ${minutes} min; using the nearest measured commit`,
-      );
-      return;
-    }
-    console.log(`waiting for the run of ${waitingOn} (nearer than any finished measurement) to finish`);
-    execFileSync("sleep", [String(WAIT_POLL_MS / 1000)]);
-  }
 }
 
 function cmdFetchBaseline(args: string[]): void {
@@ -723,8 +621,6 @@ function cmdFetchBaseline(args: string[]): void {
   )
     .split("\n")
     .filter(Boolean);
-  const wait = arg(args, "--wait-minutes");
-  if (wait) waitForNearerRuns(repo, lineage, names, Number(wait));
   const candidates = baselineCandidates(lineage, listArtifacts(repo, names), names).slice(0, MAX_BASELINE_DOWNLOADS);
   for (const { artifact, distance } of candidates) {
     rmSync(dest, { recursive: true, force: true });
@@ -768,16 +664,15 @@ function cmdReport(args: string[]): void {
   // The rows a rule says must pass, for those the earlier measurement lacks.
   let rule: StatusMap | undefined;
   let evergreen: Set<string> | undefined;
-  if (editions === "completed") rule = completedRuleStatuses(paths, readCompletedExceptions(), baseline?.statuses);
-  else if (editions === "protected") {
+  if (editions === "protected") {
     const everPassed = readEvergreen();
     evergreen = new Set([...paths].filter((file) => everPassed.has(file)));
-    rule = completedRuleStatuses(evergreen, new Set(), baseline?.statuses);
+    rule = everGreenRuleStatuses(evergreen, baseline?.statuses);
   }
   if (rule)
     baseline = baseline
       ? { ...baseline, statuses: rule }
-      : { statuses: rule, meta: { ...meta, sourceSha: COMPLETED_RULE_SHA } };
+      : { statuses: rule, meta: { ...meta, sourceSha: EVER_GREEN_RULE_SHA } };
   const rows = readRows(required(args, "--results"));
   const prsPath = arg(args, "--prs");
   const report = buildReport({
@@ -901,7 +796,7 @@ export function addGatedRows(
   rest: { rows: readonly unknown[]; meta: ScopeMeta },
   gated: { rows: readonly unknown[]; meta: ScopeMeta; paths: ReadonlySet<string> },
 ): unknown[] {
-  for (const key of ["sourceSha", "test262Sha", "evalEngine", "compilerPath", "target"] as const)
+  for (const key of ["sourceSha", "test262Sha", "compilerPath", "target"] as const)
     if (gated.meta[key] !== rest.meta[key])
       throw new Error(`the queue's measurement has ${key} ${gated.meta[key]}, this run ${rest.meta[key]}`);
   const measured = statusesOf(gated.rows);
@@ -946,7 +841,6 @@ function cmdMeta(args: string[]): void {
     ...(arg(args, "--editions") === "gated" ? { gatedThrough: readCurrentEdition().gatedThrough } : {}),
     sourceSha: required(args, "--source-sha"),
     test262Sha: required(args, "--test262-sha"),
-    evalEngine: required(args, "--eval-engine"),
   };
   writeFileSync(required(args, "--out"), JSON.stringify(meta, null, 2) + "\n");
 }

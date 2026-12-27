@@ -30,6 +30,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runStandalone(src: string, exportName = "test"): Promise<unknown> {
   const r = await compile(src, { fileName: "test.ts", target: "wasi" });
@@ -39,7 +40,7 @@ async function runStandalone(src: string, exportName = "test"): Promise<unknown>
     .filter((i) => i.module === "env")
     .map((i) => i.name);
   expect(envImports, `expected no env host imports, got: ${envImports.join(", ")}`).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   const exp = instance.exports as Record<string, () => unknown>;
   return exp[exportName]!();
 }

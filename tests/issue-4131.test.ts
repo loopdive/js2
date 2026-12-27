@@ -33,7 +33,6 @@ async function runJs(source: string): Promise<string[]> {
     fileName: "/issue-4131.js",
     skipSemanticDiagnostics: true,
     deferTopLevelInit: true,
-    hostBridge: "always",
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary, {});

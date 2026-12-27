@@ -39,7 +39,6 @@ async function initCompletes(source: string, target?: "standalone"): Promise<boo
     fileName: "global-binding.js",
     skipSemanticDiagnostics: true,
     deferTopLevelInit: true,
-    inferModuleStrictArguments: false,
     ...(target ? { target } : {}),
   });
   expect(result.success, result.errors.map((e) => e.message).join("; ")).toBe(true);

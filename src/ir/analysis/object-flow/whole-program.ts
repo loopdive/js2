@@ -11,6 +11,7 @@ import { type BuildPreference, buildLimits } from "../../../shared/contracts/bui
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
 import { runsOnce } from "./contexts.js";
+import { GivenUp } from "./given-up.js";
 import { type KnownTypes, knownTypesWhile, MOST_CALLS } from "./known-types.js";
 import { programModules } from "./program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "./sealed-layouts.js";
@@ -52,11 +53,12 @@ export function programTypes(
   { sourceFiles, entry, isScript, guardsKeys = false, prefer }: WholeProgram,
   checker: ts.TypeChecker,
   exports: ModuleExports,
+  givenUp = new GivenUp(),
 ): ProgramTypes | undefined {
   const sources = ownSources(sourceFiles);
   const wantsLayouts = sources.some((source) => mayHaveLayouts(source, checker, prefer));
   if (!wantsLayouts && !sources.some(hasLongFunctions)) return undefined;
-  const found = lastRun({ sources, sourceFiles, entry, isScript, guardsKeys }, checker, exports);
+  const found = lastRun({ sources, sourceFiles, entry, isScript, guardsKeys }, checker, exports, givenUp);
   return found && { ...found, hasLayouts: wantsLayouts && found.hasLayouts };
 }
 
@@ -67,6 +69,7 @@ function lastRun(
   { sources, sourceFiles, entry, isScript, guardsKeys }: Runnable,
   checker: ts.TypeChecker,
   exports: ModuleExports,
+  givenUp: GivenUp,
 ): ProgramTypes | undefined {
   const suppliedGlobals = libraryGlobals(sourceFiles);
   const parts = [...sources, ...suppliedGlobals];
@@ -80,7 +83,8 @@ function lastRun(
     hasLayouts &&= arePossible(...state);
     return true;
   };
-  const types = modules && knownTypesWhile(goesOn, entry, checker, assumptions);
+  const types =
+    modules && givenUp.unless("whole program", sources, () => knownTypesWhile(goesOn, entry, checker, assumptions));
   const found = types && { types, hasLayouts, handsOutVariable: modules.handsOutVariable };
   runs.set(entry, { isScript, guardsKeys, parts, found });
   return found;
@@ -92,7 +96,12 @@ export const reportedTypes = (
   checker: ts.TypeChecker,
   exports: ModuleExports,
 ): KnownTypes | undefined =>
-  lastRun({ sources: ownSources(sourceFiles), sourceFiles, entry, isScript, guardsKeys }, checker, exports)?.types;
+  lastRun(
+    { sources: ownSources(sourceFiles), sourceFiles, entry, isScript, guardsKeys },
+    checker,
+    exports,
+    new GivenUp(),
+  )?.types;
 
 const isSameList = (one: readonly unknown[], other: readonly unknown[]): boolean =>
   one.length === other.length && one.every((item, index) => item === other[index]);

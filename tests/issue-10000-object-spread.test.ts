@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10000) `{ ...source }` of a plain object is one pass over its table, and answers as the specified steps do. */
-import { describe, expect, it } from "vitest";
-import { type Backend, buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
-import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { watFunctionNames } from "./helpers/wat-functions.js";
+import { expect, it } from "vitest";
+import { buildNumberProgram } from "./helpers/number-programs.js";
+import { describeBodies, describeRecordPrograms } from "./helpers/object-copy-programs.js";
 
-/** Bodies that return a text; each is a function of one program. */
 const BODIES: Record<string, string> = {
   "no property": `return show({ ...{} }) + show({ ...Object.create(null) });`,
   "every kind of value": `const o = { a: undefined, b: null, c: "x", d: true, e: -0, f: 1.5, g: 70000000000, h: [1] }; const c = { ...o }; return show(c) + (c.h === o.h);`,
@@ -36,18 +33,6 @@ const BODIES: Record<string, string> = {
   "lists of the copy": `const c = { ...{ b: 1, a: 2 }, c: 3 }; let s = ""; for (const k in c) s += k; return s + Object.keys(c).join() + JSON.stringify(c) + Object.values(c).join();`,
 };
 
-const names = Object.keys(BODIES);
-const SOURCE = `function show(o) { let text = "{"; for (const k of Object.keys(o)) { const x = o[k]; text += k + ":" + typeof x + (Object.is(x, -0) ? "-0" : x) + ","; } return text + "}"; }
-function numberOf(text) { let n = 0; for (let i = 0; i < text.length; i++) n = (n * 31 + text.charCodeAt(i)) % 1000000007; return n; }
-${names.map((name, index) => `function body${index}() { ${BODIES[name]} }`).join("\n")}`;
-/** One program for all bodies: each call of `run` answers the hash of what the next body returns. */
-const PROGRAM = `${SOURCE}
-const bodies = [${names.map((_, index) => `body${index}`).join()}];
-let at = 0;
-export function run() { return numberOf(bodies[at++]()); }`;
-/** What the calls of `run` answer in the JS engine. */
-const EXPECTED = names.map((_, index) => expectedNumber(PROGRAM.replace("at = 0", `at = ${index}`)));
-
 /** Copying a namespace reads its bindings, one of which has no value yet. */
 const NAMESPACE = `import * as self from "./main.js";
 let result = 0;
@@ -55,31 +40,17 @@ try { ({ ...self }); } catch (error) { result = error instanceof ReferenceError 
 export let late = 1;
 export function run() { return result * 10 + Object.keys({ ...self }).length; }`;
 
-describe.each<Backend>(["wasmgc", "linear"])("#10000 a copy of an ordinary object (%s)", (backend) => {
-  const answers = buildNumberProgram(PROGRAM, backend).then(({ value, run }) => [
-    value,
-    ...names.slice(1).map(() => run()),
-  ]);
-
-  it.each(names)("%s", async (name) => {
-    const index = names.indexOf(name);
-    expect((await answers)[index]).toBe(EXPECTED[index]);
-  });
-
+describeBodies("#10000 a copy of an ordinary object", BODIES, (backend) => {
   it("a module namespace with a binding before its declaration", async () => {
     expect((await buildNumberProgram(NAMESPACE, backend)).value).toBe(72);
   });
 });
 
-/** Objects that have no table (`compact-records.ts`, `wide-records.ts`), and copies of them. */
-const COPIES = `
-var out = "";
-function put(v) { out += String(v) + ";"; }
-function show(o) { var s = []; for (var k in o) s.push(k + "=" + o[k]); put(s.join()); }
+/** Objects that have no table, and copies of them. */
+describeRecordPrograms(
+  "#10000 a program that copies objects keeps its records",
+  `
 function copy(o) { return { ...o }; }
-function Pair(a, b) { this.a = a; this.b = b; }
-Pair.prototype.sum = function () { return this.a + this.b; };
-function Row() { for (var i = 0; i < 12; i++) this["f" + i] = i; }
 for (var round = 0; round < 4; round++) {
   var p = make("pair", round, 2), r = make("row"), list = [p, r, { a: 1 }, {}, copy(p), copy(r)];
   for (var i = 0; i < list.length; i++) {
@@ -91,28 +62,5 @@ for (var round = 0; round < 4; round++) {
   put(p.sum()); put(typeof copy(p).sum); put(Object.keys(copy(r)).join()); put(p.a);
   var child = Object.create(copy(p)); put(child.a); child.a = 8; show(copy(child));
 }
-`;
-const RECORDS: readonly (readonly [string, string])[] = [
-  [
-    "__create_compact_record",
-    `"use strict"; function make(which, a, b) { return which === "pair" ? new Pair(a, b) : new Row(); } ${COPIES} put("caller");`,
-  ],
-  [
-    "__create_wide_record",
-    `"use strict"; (function (o) { ${Array.from({ length: 128 }, (_, i) => `o.wide${i} = ${i};`).join(" ")} delete o.wide0; })({});
-var makers = { pair: function () { return Pair; }, row: function () { return Row; } };
-function make(which, a, b) { return new (makers[which]())(a, b); } ${COPIES}`,
-  ],
-];
-
-describe("#10000 a program that copies objects keeps its records", () => {
-  it.each(RECORDS)(
-    "%s",
-    async (creates, source) => {
-      const { wat } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
-      expect(watFunctionNames(wat!)).toContain(creates);
-      await agreesWithNode(source, false, runnerOptions(), freshRealmOut);
-    },
-    300_000,
-  );
-});
+`,
+);

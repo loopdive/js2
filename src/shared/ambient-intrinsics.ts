@@ -441,19 +441,6 @@ function staticMemberName(access: MemberAccess, keyOf = literalKey): string | un
   return ts.isPropertyAccessExpression(access) ? access.name.text : keyOf(access.argumentExpression);
 }
 
-/** A statically named member that is immediately called on this receiver. */
-export function calledStaticMemberName(
-  receiver: ts.Expression,
-  keyOf: (expr: ts.Expression) => string | undefined,
-): string | undefined {
-  const access = memberAccessOf(receiver);
-  if (!access) return undefined;
-  const callee = outermostParenthesized(access);
-  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee
-    ? staticMemberName(access, keyOf)
-    : undefined;
-}
-
 /**
  * (#7127) The intrinsic itself (never an alias) is the receiver of
  * `<Receiver>.prototype.<method>`, read as a plain value
@@ -561,21 +548,6 @@ const SYMBOL_PREFIX: Readonly<Record<BuiltinProtoMemberRole, string>> = {
 /** The runtime symbol naming one (builtin, member) support function. */
 export function builtinProtoMemberSymbol(role: BuiltinProtoMemberRole, builtin: string, member: string): string {
   return `${SYMBOL_PREFIX[role]}${builtin}$${member}`;
-}
-
-/** Inverse of {@link builtinProtoMemberSymbol}; `undefined` for any other symbol. */
-export function parseBuiltinProtoMemberSymbol(
-  symbol: string,
-): { readonly role: BuiltinProtoMemberRole; readonly builtin: string; readonly member: string } | undefined {
-  for (const role of ["value", "descriptor"] as const) {
-    if (!symbol.startsWith(SYMBOL_PREFIX[role])) continue;
-    const key = symbol.slice(SYMBOL_PREFIX[role].length);
-    const split = key.indexOf("$"); // a builtin name never contains `$`; a member key may
-    return split > 0 && split < key.length - 1
-      ? { role, builtin: key.slice(0, split), member: key.slice(split + 1) }
-      : undefined;
-  }
-  return undefined;
 }
 
 /** The `<B>` and `"<m>"` of a `<B>.prototype.<m>` value read or a `gOPD(<B>.prototype, "<m>")` call. */

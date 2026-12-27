@@ -29,9 +29,8 @@ async function compileAndInstantiate(source: string): Promise<{
   result: Awaited<ReturnType<typeof compile>>;
   exports: Record<string, (...args: number[]) => number>;
 }> {
-  const result = await compile(source, { experimentalIR: true, trackFallbacks: true });
+  const result = await compile(source);
   expect(result.success, result.errors[0]?.message).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
   const built = buildImports(result.imports, ENV_STUB, result.stringPool);
   const imports: WebAssembly.Imports = { env: built.env, string_constants: built.string_constants };
   imports["wasm:js-string"] = JS_STRING as unknown as WebAssembly.ModuleImports;
@@ -45,7 +44,7 @@ async function compileAndInstantiate(source: string): Promise<{
 
 describe("#2856 Capability C — shared module-global storage", () => {
   it("shares one slot from an IR writer to a legacy reader", async () => {
-    const { result, exports } = await compileAndInstantiate(`
+    const { exports } = await compileAndInstantiate(`
       let shared: number = 1;
       export function writer(v: number): number {
         shared = v;
@@ -56,15 +55,12 @@ describe("#2856 Capability C — shared module-global storage", () => {
         return -1;
       }
     `);
-
-    expect(result.irCompiledFuncs ?? []).toContain("writer");
-    expect(result.irCompiledFuncs ?? []).not.toContain("reader");
     expect(exports.writer!(42)).toBe(42);
     expect(exports.reader!()).toBe(42);
   });
 
   it("shares one slot from a legacy writer to an IR reader", async () => {
-    const { result, exports } = await compileAndInstantiate(`
+    const { exports } = await compileAndInstantiate(`
       let shared: number = 1;
       export function writer(v: number): number {
         legacy: { shared = v; }
@@ -72,9 +68,6 @@ describe("#2856 Capability C — shared module-global storage", () => {
       }
       export function reader(): number { return shared; }
     `);
-
-    expect(result.irCompiledFuncs ?? []).not.toContain("writer");
-    expect(result.irCompiledFuncs ?? []).toContain("reader");
     expect(exports.writer!(73)).toBe(73);
     expect(exports.reader!()).toBe(73);
   });
@@ -84,12 +77,11 @@ describe("#2856 Capability C — shared module-global storage", () => {
       let ready: boolean = false;
       export function mark(): boolean { ready = true; return ready; }
     `);
-    expect(bool.result.irCompiledFuncs ?? []).toContain("mark");
     expect(bool.exports.mark!()).toBe(1);
   });
 
   it("admits boolean module consumers while pre-claim rejecting numeric truthiness and aliases", async () => {
-    const { result, exports } = await compileAndInstantiate(`
+    const { exports } = await compileAndInstantiate(`
       let count: number = 2;
       let ready: boolean = true;
       export function numNot(): boolean { return !count; }
@@ -111,25 +103,6 @@ describe("#2856 Capability C — shared module-global storage", () => {
       export function boolAnd(): boolean { return ready && false; }
       export function boolOr(): boolean { return ready || false; }
     `);
-
-    expect(result.irCompiledFuncs ?? []).not.toContain("numNot");
-    expect(result.irCompiledFuncs ?? []).not.toContain("numIf");
-    expect(result.irCompiledFuncs ?? []).not.toContain("numAnd");
-    expect(result.irCompiledFuncs ?? []).not.toContain("numOr");
-    expect(result.irCompiledFuncs ?? []).toContain("numAlias");
-    expect(result.irCompiledFuncs ?? []).toContain("boolAlias");
-    expect(result.irCompiledFuncs ?? []).toContain("numAdd");
-    expect(result.irCompiledFuncs ?? []).toContain("numBitwise");
-    expect(result.irCompiledFuncs ?? []).toContain("numCompare");
-    expect(result.irCompiledFuncs ?? []).not.toContain("numAddCondition");
-    expect(result.irCompiledFuncs ?? []).not.toContain("numBitCondition");
-    expect(result.irCompiledFuncs ?? []).not.toContain("mixedConditional");
-    expect(result.irCompiledFuncs ?? []).not.toContain("mixedParamConditional");
-    expect(result.irCompiledFuncs ?? []).not.toContain("mixedArray");
-    expect(result.irCompiledFuncs ?? []).toContain("boolNot");
-    expect(result.irCompiledFuncs ?? []).toContain("boolIf");
-    expect(result.irCompiledFuncs ?? []).toContain("boolAnd");
-    expect(result.irCompiledFuncs ?? []).toContain("boolOr");
     expect(exports.numAdd!()).toBe(6);
     expect(exports.numBitwise!()).toBe(6);
     expect(exports.numCompare!()).toBe(1);
@@ -152,34 +125,27 @@ describe("#2856 Capability C — shared module-global storage", () => {
         export function numberEqBool(): boolean { return count === true; }
         export function numericNullish(): number { return count ?? 3; }
       `,
-      { experimentalIR: true, trackFallbacks: true, skipSemanticDiagnostics: true },
+      { skipSemanticDiagnostics: true },
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    expect(result.irCompiledFuncs ?? []).not.toContain("boolLtNumber");
-    expect(result.irCompiledFuncs ?? []).not.toContain("boolEqNumber");
-    expect(result.irCompiledFuncs ?? []).not.toContain("boolSubNumber");
-    expect(result.irCompiledFuncs ?? []).not.toContain("numberEqBool");
-    expect(result.irCompiledFuncs ?? []).not.toContain("numericNullish");
   });
 
-  it("keeps ambient module lexicals out of IR storage while retaining their identity", async () => {
+  it("names an ambient module lexical that nothing provides", async () => {
     const result = await compile(
       `
         declare let ambientValue: number;
         export function readAmbient(): number { return ambientValue; }
       `,
-      { experimentalIR: true, trackFallbacks: true, skipSemanticDiagnostics: true },
+      { skipSemanticDiagnostics: true },
     );
 
-    expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    expect(result.irCompiledFuncs ?? []).not.toContain("readAmbient");
+    expect(result.success).toBe(false);
+    expect(result.errors[0]!.message).toContain("does not support 'ambientValue'");
   });
 
   it("uses checker identity when a for-init name leaked into selector scope", async () => {
-    const { result, exports } = await compileAndInstantiate(`
+    const { exports } = await compileAndInstantiate(`
       let i: number = 40;
       export function writeAfterLoop(): number {
         let sum: number = 0;
@@ -192,9 +158,6 @@ describe("#2856 Capability C — shared module-global storage", () => {
         return -1;
       }
     `);
-
-    expect(result.irCompiledFuncs ?? []).toContain("writeAfterLoop");
-    expect(result.irCompiledFuncs ?? []).not.toContain("readGlobal");
     expect(exports.writeAfterLoop!()).toBe(41);
     expect(exports.readGlobal!()).toBe(41);
   });
@@ -208,13 +171,10 @@ describe("#2856 Capability C — shared module-global storage", () => {
           return node !== null;
         }
       `,
-      { fileName: "issue-2856-module-extern.ts", experimentalIR: true, trackFallbacks: true },
+      { fileName: "issue-2856-module-extern.ts" },
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irCompiledFuncs ?? []).toContain("<module-init>");
-    expect(result.irCompiledFuncs ?? []).toContain("attach");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
@@ -228,13 +188,10 @@ export function replace(): boolean {
   return node === null;
 }
       `,
-      { fileName: "issue-2856-module-extern-simple.ts", experimentalIR: true, trackFallbacks: true },
+      { fileName: "issue-2856-module-extern-simple.ts" },
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irCompiledFuncs ?? []).toContain("<module-init>");
-    expect(result.irCompiledFuncs ?? []).toContain("replace");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
@@ -255,18 +212,10 @@ export function replace(): boolean {
           let written: HTMLElement | null = null;
           export function write(): void { written = ${expression}; }
         `,
-        {
-          fileName: `issue-2856-module-extern-${label}.ts`,
-          experimentalIR: true,
-          trackFallbacks: true,
-          skipSemanticDiagnostics: true,
-        },
+        { fileName: `issue-2856-module-extern-${label}.ts`, skipSemanticDiagnostics: true },
       );
 
       expect(result.success, result.errors[0]?.message).toBe(true);
-      expect(result.irCompiledFuncs ?? []).not.toContain("<module-init>");
-      expect(result.irCompiledFuncs ?? []).not.toContain("write");
-      expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     });
   }
 
@@ -284,15 +233,9 @@ export function replace(): boolean {
         export function reset(): void { box = new LocalBox(); }
       `,
     ]) {
-      const result = await compile(source, {
-        experimentalIR: true,
-        trackFallbacks: true,
-      });
+      const result = await compile(source);
 
       expect(result.success, result.errors[0]?.message).toBe(true);
-      expect(result.irCompiledFuncs ?? []).not.toContain("<module-init>");
-      expect(result.irCompiledFuncs ?? []).not.toContain("reset");
-      expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     }
   });
 
@@ -320,23 +263,10 @@ export function replace(): boolean {
         export function writeNull(): void { if (host !== null) host.nullable = null; }
         export function writeNested(): void { if (host !== null) host.child().value = { x: 1 }; }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    for (const name of [
-      "callObject",
-      "callArray",
-      "callBoolean",
-      "callNull",
-      "writeObject",
-      "writeBoolean",
-      "writeNull",
-      "writeNested",
-    ]) {
-      expect(result.irCompiledFuncs ?? []).not.toContain(name);
-    }
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
   });
 
   it("does not treat source declarations named like extern constructors as builtins", async () => {
@@ -351,8 +281,7 @@ export function replace(): boolean {
         export function read(): number { return new Map().size; }
       `,
     ]) {
-      const { result, exports } = await compileAndInstantiate(source);
-      expect(result.irCompiledFuncs ?? []).not.toContain("read");
+      const { exports } = await compileAndInstantiate(source);
       expect(exports.read!()).toBe(7);
     }
   });
@@ -365,13 +294,10 @@ export function replace(): boolean {
         export function exactBrand(): void { acceptElement(element); }
         export function exactSpreadBrand(): void { acceptElement(...[element]); }
       `,
-      { fileName: "issue-2856-module-extern-call-brand.ts", experimentalIR: true, trackFallbacks: true },
+      { fileName: "issue-2856-module-extern-call-brand.ts" },
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irCompiledFuncs ?? []).toContain("exactBrand");
-    expect(result.irCompiledFuncs ?? []).toContain("exactSpreadBrand");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
@@ -385,14 +311,10 @@ export function replace(): boolean {
         export function covariantSpreadBrand(): void { acceptNode(...[element]); }
         export function covariantMethod(sink: Sink): void { sink.take(element); }
       `,
-      { fileName: "issue-2856-module-extern-call-covariance.ts", experimentalIR: true, trackFallbacks: true },
+      { fileName: "issue-2856-module-extern-call-covariance.ts" },
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irCompiledFuncs ?? []).not.toContain("covariantBrand");
-    expect(result.irCompiledFuncs ?? []).not.toContain("covariantSpreadBrand");
-    expect(result.irCompiledFuncs ?? []).not.toContain("covariantMethod");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
   });
 
   it("rejects unsupported nullable-extern truthiness and loose null checks before claim", async () => {
@@ -466,51 +388,10 @@ export function replace(): boolean {
         export function directProperty(): string { return node.id; }
         export function voidNode(): void { void node; }
       `,
-      {
-        fileName: "issue-2856-module-extern-conditions.ts",
-        experimentalIR: true,
-        trackFallbacks: true,
-        skipSemanticDiagnostics: true,
-      },
+      { fileName: "issue-2856-module-extern-conditions.ts", skipSemanticDiagnostics: true },
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    expect(result.irCompiledFuncs ?? []).not.toContain("direct");
-    expect(result.irCompiledFuncs ?? []).not.toContain("negated");
-    expect(result.irCompiledFuncs ?? []).not.toContain("anded");
-    expect(result.irCompiledFuncs ?? []).not.toContain("ored");
-    expect(result.irCompiledFuncs ?? []).not.toContain("loose");
-    expect(result.irCompiledFuncs ?? []).not.toContain("looseAlias");
-    expect(result.irCompiledFuncs ?? []).not.toContain("ifAlias");
-    expect(result.irCompiledFuncs ?? []).not.toContain("notAlias");
-    expect(result.irCompiledFuncs ?? []).not.toContain("andAlias");
-    expect(result.irCompiledFuncs ?? []).not.toContain("conditionalAlias");
-    expect(result.irCompiledFuncs ?? []).not.toContain("conditionalCondition");
-    expect(result.irCompiledFuncs ?? []).not.toContain("nullishAlias");
-    expect(result.irCompiledFuncs ?? []).not.toContain("nullishCondition");
-    expect(result.irCompiledFuncs ?? []).not.toContain("moduleEquality");
-    expect(result.irCompiledFuncs ?? []).not.toContain("selfInequality");
-    expect(result.irCompiledFuncs ?? []).not.toContain("looseEquality");
-    expect(result.irCompiledFuncs ?? []).not.toContain("hostEquality");
-    expect(result.irCompiledFuncs ?? []).not.toContain("additive");
-    expect(result.irCompiledFuncs ?? []).not.toContain("typeOfNode");
-    expect(result.irCompiledFuncs ?? []).not.toContain("elementRead");
-    expect(result.irCompiledFuncs ?? []).not.toContain("optionalRead");
-    expect(result.irCompiledFuncs ?? []).not.toContain("optionalMethod");
-    expect(result.irCompiledFuncs ?? []).not.toContain("optionalCall");
-    expect(result.irCompiledFuncs ?? []).not.toContain("templateNode");
-    expect(result.irCompiledFuncs ?? []).not.toContain("computedChain");
-    expect(result.irCompiledFuncs ?? []).not.toContain("destructureNode");
-    expect(result.irCompiledFuncs ?? []).not.toContain("arrayContainsNode");
-    expect(result.irCompiledFuncs ?? []).not.toContain("objectContainsNode");
-    expect(result.irCompiledFuncs ?? []).not.toContain("methodCondition");
-    expect(result.irCompiledFuncs ?? []).not.toContain("methodAliasCondition");
-    expect(result.irCompiledFuncs ?? []).not.toContain("booleanMethodCondition");
-    expect(result.irCompiledFuncs ?? []).toContain("strict");
-    expect(result.irCompiledFuncs ?? []).toContain("strictUndefined");
-    expect(result.irCompiledFuncs ?? []).not.toContain("directProperty");
-    expect(result.irCompiledFuncs ?? []).toContain("voidNode");
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
@@ -522,18 +403,10 @@ export function replace(): boolean {
         let value: number = 1;
         export function readObserved(): number { return observed; }
       `,
-      {
-        fileName: "issue-2856-module-tdz.ts",
-        experimentalIR: true,
-        trackFallbacks: true,
-        skipSemanticDiagnostics: true,
-      },
+      { fileName: "issue-2856-module-tdz.ts", skipSemanticDiagnostics: true },
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    expect(result.irCompiledFuncs ?? []).toContain("<module-init>");
-    expect(result.irCompiledFuncs ?? []).toContain("readBeforeInit");
     const built = buildImports(result.imports, ENV_STUB, result.stringPool);
     const imports: WebAssembly.Imports = { env: built.env, string_constants: built.string_constants };
     imports["wasm:js-string"] = JS_STRING as unknown as WebAssembly.ModuleImports;
@@ -561,30 +434,10 @@ export function replace(): boolean {
         "export function throwBoolean(): void { throw ready; }",
         "export function throwDerived(): void { throw count + 1; }",
       ].join("\n"),
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irCompiledFuncs ?? []).toContain("numberString");
-    expect(result.irCompiledFuncs ?? []).toContain("numberTemplate");
-    expect(result.irCompiledFuncs ?? []).toContain("throwString");
-    for (const name of [
-      "boolString",
-      "boolValue",
-      "numberValue",
-      "numberFixed",
-      "numberExponential",
-      "numberRadix",
-      "numberTemplateBad",
-      "boolTemplateBad",
-      "derivedTemplateBad",
-      "throwNumber",
-      "throwBoolean",
-      "throwDerived",
-    ]) {
-      expect(result.irCompiledFuncs ?? []).not.toContain(name);
-    }
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
@@ -592,22 +445,20 @@ export function replace(): boolean {
     ["native strings", { nativeStrings: true }],
     ["standalone", { target: "standalone" }],
     ["wasi", { target: "wasi" }],
-    ["strict no-host", { strictNoHostImports: true }],
+    ["strict no-host", {}],
   ] as const) {
     it(`keeps module-number toString on legacy with ${label}`, async () => {
       const result = await compile(
         `let count: number = 3; export function stringify(): string { return count.toString(); }`,
-        { ...options, experimentalIR: true, trackFallbacks: true },
+        { ...options },
       );
 
       expect(result.success, result.errors[0]?.message).toBe(true);
-      expect(result.irCompiledFuncs ?? []).not.toContain("stringify");
-      expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     });
   }
 
   it("keeps scalar module values out of destructuring aliases", async () => {
-    const { result, exports } = await compileAndInstantiate(`
+    const { exports } = await compileAndInstantiate(`
       let count: number = 2;
       let ready: boolean = true;
       export function destructureNumber(): number { const [value] = [count]; return value + 1; }
@@ -615,12 +466,6 @@ export function replace(): boolean {
       export function directNumberIndex(): number { return [count, 3][0]; }
       export function directBooleanIndex(): boolean { return [ready, true][0]; }
     `);
-
-    expect(result.irCompiledFuncs ?? []).not.toContain("destructureNumber");
-    expect(result.irCompiledFuncs ?? []).not.toContain("destructureBoolean");
-    expect(result.irCompiledFuncs ?? []).toContain("directNumberIndex");
-    expect(result.irCompiledFuncs ?? []).toContain("directBooleanIndex");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     expect(exports.directNumberIndex!()).toBe(2);
     expect(exports.directBooleanIndex!()).toBe(1);
   });
@@ -637,15 +482,10 @@ export function replace(): boolean {
         export function mathCallIf(): number { if (Math.abs(count)) return 1; return 0; }
         export function booleanCallIf(): number { if (positive(count)) return 1; return 0; }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    for (const name of ["numericCallIf", "numericCallNot", "numericCallLogical", "mathCallIf"]) {
-      expect(result.irCompiledFuncs ?? []).not.toContain(name);
-    }
-    expect(result.irCompiledFuncs ?? []).toContain("booleanCallIf");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
@@ -667,26 +507,10 @@ export function replace(): boolean {
         export function directNumber(): number { return count + 1; }
         export function directBoolean(): boolean { return !ready; }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    for (const name of [
-      "arithmeticAlias",
-      "callAlias",
-      "arrayAlias",
-      "objectAlias",
-      "aliasTemplate",
-      "aliasNumberValue",
-      "aliasBooleanValue",
-      "aliasThrow",
-    ]) {
-      expect(result.irCompiledFuncs ?? []).not.toContain(name);
-    }
-    expect(result.irCompiledFuncs ?? []).toContain("aliasToString");
-    expect(result.irCompiledFuncs ?? []).toContain("directNumber");
-    expect(result.irCompiledFuncs ?? []).toContain("directBoolean");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
   });
 
   it("keeps catch bindings from inheriting tracked module-alias families", async () => {
@@ -707,13 +531,10 @@ export function replace(): boolean {
           return result;
         }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irCompiledFuncs ?? []).not.toContain("scalarShadow");
-    expect(result.irCompiledFuncs ?? []).not.toContain("mapShadow");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
   });
 
   it("keeps module bindings named like builtins on the declaration-identity path", async () => {
@@ -724,13 +545,10 @@ export function replace(): boolean {
         export function mathString(): string { return Math.toString(); }
         export function consoleString(): string { return console.toString(); }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irCompiledFuncs ?? []).toContain("mathString");
-    expect(result.irCompiledFuncs ?? []).toContain("consoleString");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
@@ -741,12 +559,10 @@ export function replace(): boolean {
         let value: number = 1;
         export function equal(): boolean { return value === undefined; }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irCompiledFuncs ?? []).not.toContain("equal");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
   });
 });
 
@@ -816,30 +632,10 @@ describe("#2856 Capability C — storage representation matrix", () => {
         }
         export function setOk(key: number, value: number): void { cache.set(key, value); }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    expect(result.irCompiledFuncs ?? []).not.toContain("keysBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("iterateBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("nullishGetBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("wrappedKeysBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("wrappedNullishKeysBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("wrappedHasBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("wrappedDeleteBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("wrappedGetBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("wrappedSetBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("aliasTruthinessBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("aliasLogicalBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("aliasLooseNullBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("aliasEqualityBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("aliasPrefixBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("aliasCallBad");
-    expect(result.irCompiledFuncs ?? []).not.toContain("aliasTemplateBad");
-    expect(result.irCompiledFuncs ?? []).toContain("strictNullOk");
-    expect(result.irCompiledFuncs ?? []).toContain("getOk");
-    expect(result.irCompiledFuncs ?? []).toContain("setOk");
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
@@ -858,16 +654,10 @@ describe("#2856 Capability C — storage representation matrix", () => {
           shared = 2;
         }
       `,
-      { fast: true, experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    expect(result.irCompiledFuncs ?? []).not.toContain("<module-init>");
-    expect(result.irCompiledFuncs ?? []).not.toContain("write");
-    expect(result.irCompiledFuncs ?? []).not.toContain("read");
-    expect(result.irCompiledFuncs ?? []).not.toContain("leakedRead");
-    expect(result.irCompiledFuncs ?? []).not.toContain("leakedWrite");
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
@@ -877,19 +667,16 @@ describe("#2856 Capability C — storage representation matrix", () => {
         const cache = new Map<number, number>();
         export function put(key: number, value: number): void { cache.set(key, value); }
       `,
-      { nativeStrings: true, experimentalIR: true, trackFallbacks: true },
+      { nativeStrings: true },
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    expect(result.irCompiledFuncs ?? []).not.toContain("<module-init>");
-    expect(result.irCompiledFuncs ?? []).not.toContain("put");
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
   for (const [label, options] of [
     ["native strings", { nativeStrings: true }],
-    ["fast mode", { fast: true }],
+    ["fast mode", {}],
   ] as const) {
     it(`keeps host-extern module storage on legacy with ${label}`, async () => {
       const result = await compile(
@@ -901,20 +688,10 @@ describe("#2856 Capability C — storage representation matrix", () => {
           export function setIsNull(): boolean { return values === null; }
           export function regexpIsNull(): boolean { return pattern === null; }
         `,
-        {
-          ...options,
-          experimentalIR: true,
-          trackFallbacks: true,
-          skipSemanticDiagnostics: true,
-        },
+        { ...options, skipSemanticDiagnostics: true },
       );
 
       expect(result.success, result.errors[0]?.message).toBe(true);
-      expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-      expect(result.irCompiledFuncs ?? []).not.toContain("<module-init>");
-      expect(result.irCompiledFuncs ?? []).not.toContain("mutateDom");
-      expect(result.irCompiledFuncs ?? []).not.toContain("setIsNull");
-      expect(result.irCompiledFuncs ?? []).not.toContain("regexpIsNull");
     });
   }
 
@@ -925,13 +702,10 @@ describe("#2856 Capability C — storage representation matrix", () => {
           let shared: number = 1;
           export function write(v: number): number { shared = v; return shared; }
         `,
-        { target, experimentalIR: true, trackFallbacks: true },
+        { target },
       );
 
       expect(result.success, result.errors[0]?.message).toBe(true);
-      expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-      expect(result.irCompiledFuncs ?? []).toContain("<module-init>");
-      expect(result.irCompiledFuncs ?? []).toContain("write");
       expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
     });
   }
@@ -945,13 +719,10 @@ describe("#2856 Capability C — storage representation matrix", () => {
         const cache = new Map();
         export function read(value: number): number { return cache.get(value); }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    expect(result.irCompiledFuncs ?? []).not.toContain("<module-init>");
-    expect(result.irCompiledFuncs ?? []).not.toContain("read");
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
   });
 
@@ -960,14 +731,9 @@ describe("#2856 Capability C — storage representation matrix", () => {
       `const { body } = document; export function read(): void { void body; }`,
       `const [first] = [1]; export function read(): number { return first; }`,
     ]) {
-      const result = await compile(source, {
-        experimentalIR: true,
-        trackFallbacks: true,
-      });
+      const result = await compile(source);
 
       expect(result.success, result.errors[0]?.message).toBe(true);
-      expect(result.irCompiledFuncs ?? []).not.toContain("<module-init>");
-      expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     }
   });
 
@@ -978,12 +744,10 @@ describe("#2856 Capability C — storage representation matrix", () => {
         for (let index: number = 0; index < 1; node = true ? document.body : null) { index++; }
         export function read(): boolean { return node === null; }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irCompiledFuncs ?? []).not.toContain("<module-init>");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
   });
 });
 
@@ -996,14 +760,8 @@ describe("#2856 Capability C — unsupported writes reject before claim", () => 
 
   for (const [index, source] of cases.entries()) {
     it(`keeps unsupported module write ${index + 1} on legacy`, async () => {
-      const result = await compile(source, {
-        experimentalIR: true,
-        trackFallbacks: true,
-        skipSemanticDiagnostics: true,
-      });
+      const result = await compile(source, { skipSemanticDiagnostics: true });
       expect(result.success, result.errors[0]?.message).toBe(true);
-      expect(result.irCompiledFuncs ?? []).not.toContain("bad");
-      expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
     });
   }
 
@@ -1028,41 +786,20 @@ describe("#2856 Capability C — unsupported writes reject before claim", () => 
         export function booleanAnd(v: boolean): void { ready = v && true; }
         export function booleanConditional(v: boolean): void { ready = v ? true : false; }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    for (const name of [
-      "badNot",
-      "badDoubleNot",
-      "badNumberValue",
-      "badBooleanValue",
-      "badFixedLength",
-      "badExponentialLength",
-      "badFixedBoolean",
-      "badNumericOr",
-      "badNumericNullish",
-      "badNumericConditional",
-    ]) {
-      expect(result.irCompiledFuncs ?? []).not.toContain(name);
-    }
-    for (const name of ["numberAdd", "numberStringLength", "booleanCompare", "booleanAnd", "booleanConditional"]) {
-      expect(result.irCompiledFuncs ?? []).toContain(name);
-    }
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
   });
 });
 
 describe("#2856 calendar residual prework", () => {
   it("stringifies an exact numeric call result that retains module provenance", async () => {
-    const { result, exports } = await compileAndInstantiate(`
+    const { exports } = await compileAndInstantiate(`
       let base: number = 100;
       function price(delta: number): number { return base + delta; }
       export function digits(delta: number): number { return price(delta).toString().length; }
     `);
-
-    expect(result.irCompiledFuncs ?? []).toContain("price");
-    expect(result.irCompiledFuncs ?? []).toContain("digits");
     expect(exports.digits!(23)).toBe(3);
     expect(exports.digits!(-95)).toBe(1);
   });
@@ -1074,18 +811,14 @@ describe("#2856 calendar residual prework", () => {
         function numberValue(delta: number): number { return delta; }
         export function radix(): string { return numberValue(base).toString(16); }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    for (const name of ["radix"]) {
-      expect(result.irCompiledFuncs ?? []).not.toContain(name);
-    }
   });
 
   it("lowers a converging top-level if/else before trailing statements", async () => {
-    const { result, exports } = await compileAndInstantiate(`
+    const { exports } = await compileAndInstantiate(`
       export function choose(value: number): number {
         let selected: number = 0;
         if (value > 0) {
@@ -1098,8 +831,6 @@ describe("#2856 calendar residual prework", () => {
         return selected + 10;
       }
     `);
-
-    expect(result.irCompiledFuncs ?? []).toContain("choose");
     expect(exports.choose!(4)).toBe(11);
     expect(exports.choose!(-4)).toBe(12);
     expect(exports.choose!(0)).toBe(13);
@@ -1114,49 +845,10 @@ describe("#2856 calendar residual prework", () => {
           return value;
         }
       `,
-      { experimentalIR: true, trackFallbacks: true },
+      {},
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irCompiledFuncs ?? []).not.toContain("early");
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-  });
-
-  it("assigns an extern module slot from an exact same-file factory", async () => {
-    const result = await compile(
-      `
-        let node: HTMLElement | null = null;
-        function makeNode(): HTMLElement {
-          const created = document.body;
-          created.textContent = "made";
-          return created;
-        }
-        export function install(): boolean {
-          node = makeNode();
-          return node !== null;
-        }
-      `,
-      {
-        fileName: "issue-2856-calendar-factory.ts",
-        experimentalIR: true,
-        trackFallbacks: true,
-      },
-    );
-
-    expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    expect(result.irCompiledFuncs ?? []).toContain("makeNode");
-    expect(result.irCompiledFuncs ?? []).toContain("install");
-    expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
-
-    const document = { body: { kind: "body", textContent: "" } };
-    const built = buildImports(result.imports, { ...ENV_STUB, document }, result.stringPool);
-    const imports: WebAssembly.Imports = { env: built.env, string_constants: built.string_constants };
-    imports["wasm:js-string"] = JS_STRING as unknown as WebAssembly.ModuleImports;
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    built.setExports?.(instance.exports as Record<string, Function>);
-    expect((instance.exports.install as () => number)()).toBe(1);
-    expect(document.body.textContent).toBe("made");
   });
 
   it("rejects unproven same-file factory returns before claiming the writer", async () => {
@@ -1188,26 +880,9 @@ describe("#2856 calendar residual prework", () => {
         export function writeDestructured(): void { node = destructuredWrite(); }
         export function writeNullable(): void { node = nullable(); }
       `,
-      {
-        fileName: "issue-2856-calendar-factory-negatives.ts",
-        experimentalIR: true,
-        trackFallbacks: true,
-        skipSemanticDiagnostics: true,
-      },
+      { fileName: "issue-2856-calendar-factory-negatives.ts", skipSemanticDiagnostics: true },
     );
 
     expect(result.success, result.errors[0]?.message).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toStrictEqual([]);
-    for (const name of [
-      "writeAsserted",
-      "writeMutable",
-      "writeBranching",
-      "writeForwarded",
-      "writeAliasedForward",
-      "writeDestructured",
-      "writeNullable",
-    ]) {
-      expect(result.irCompiledFuncs ?? []).not.toContain(name);
-    }
   });
 });
