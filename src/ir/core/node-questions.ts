@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What several passes ask about an instruction or a function. */
 import { bufferFields } from "./instruction-fields.js";
+import { KIND_QUESTIONS } from "./intrinsics.js";
 import {
   forEachInstrDeep,
   type IrBranch,
@@ -31,6 +32,11 @@ export function matchesLiftedSignature(target: IrFunction, signature: IrClosureS
 export function calledIntrinsic(instr: IrInstr): string | undefined {
   return instr.kind === "call" && instr.target.binding.kind === "intrinsic" ? instr.target.binding.symbol : undefined;
 }
+
+/** Whether it asks of what kind a value is, which is no for an ordinary object. */
+export const isKindQuestion = (instr: IrInstr): boolean =>
+  (instr.kind === "unary" && instr.op === "ref.is_null") ||
+  (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
 
 /** Whether an instruction of its kind runs instructions of its own. */
 export function hasNestedBuffers(instr: IrInstr): boolean {

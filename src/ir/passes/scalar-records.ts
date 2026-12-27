@@ -8,7 +8,7 @@
  * field the literal defines finds an own data property, so no prototype and no getter is asked.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { calledIntrinsic, suspendsFunction } from "../core/node-questions.js";
+import { calledIntrinsic, isKindQuestion, suspendsFunction } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
   directUses,
@@ -21,7 +21,6 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
-import { KIND_QUESTIONS } from "../core/intrinsics.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 
 interface RecordLiteral {
@@ -136,10 +135,6 @@ function discardInitialization(creation: IrInstr, facts: FunctionFacts, rewrite:
     rewrite.replacement.set(use, use.kind === "call" ? [] : [bitConst(use, callable ? 1 : 0)]);
   }
 }
-
-const isKindQuestion = (instr: IrInstr) =>
-  (instr.kind === "unary" && instr.op === "ref.is_null") ||
-  (instr.kind === "intrinsic" && KIND_QUESTIONS.has(instr.id));
 
 function recordUse(instr: IrInstr, holders: RecordLiteral["holders"], facts: FunctionFacts): RecordUse | undefined {
   if (isKindQuestion(instr)) return { kind: "question" };
