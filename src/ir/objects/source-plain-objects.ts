@@ -118,8 +118,8 @@ import {
 import { isSuperProperty } from "./super-syntax.js";
 import { ERROR_PREPARE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
+import { reachableSymbols } from "./reachable-symbols.js";
 import { regexpLegacySurvey } from "./regexp-legacy-survey.js";
-import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
   DESCRIPTOR_READ,
@@ -927,15 +927,14 @@ export function programObjects(
   if (iteratesString) realmFamilies.add("stringIterator");
   methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
   if (readsString) methodNames.stringStatics.forEach((name) => methodValues.add(name));
-  if (needsPrimitiveWrappers(methodValues, realmFamilies.has("object")))
-    PRIMITIVE_OBJECT_CONSTRUCTORS.forEach((kind) => wrappers.add(kind));
+  holdPrimitiveWrappers(wrappers, methodValues, realmFamilies.has("object"));
   const escapes = readsGlobal("Object") || sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   if (heldStatics.has("assign")) wrappers.add("String");
-  const symbolMethods = regexpSymbolMethods(sourceFiles, namesSymbol, realmFamilies.has("proxy"));
+  const symbols = reachableSymbols(sourceFiles, { namesSymbol, readsGlobal, realmFamilies });
   const mayCallOnString = callsStringMethods || namesPatternMethod(memberNames) || wrappers.has("String");
-  reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, symbolMethods);
+  reserveRegExpFamilies(realmFamilies, methodNames.ofRegExp, mayCallOnString, symbols);
   // (#8411) Again, for a RegExp String iterator's `next` read as a value. The first call cannot wait until its family is
   // reserved: a `valueOf` it adds holds the String wrapper, which may reserve the RegExp family above.
   if (realmFamilies.has("regexpStringIterator"))
@@ -979,7 +978,7 @@ export function programObjects(
       linksFresh: functionPrototypes.linksFresh(derivedClasses),
     }),
     ...entryFacts(sourceFiles, identifiers, realmFamilies, lane),
-    ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
+    reachableSymbols: symbols,
     ...symbolKeyFacts(symbolKeys, realmFamilies.has("symbol") && realmFamilies.has("date")),
     ...newTargets.held(methodNames.ofPrototypes.has("bind")),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
@@ -1176,44 +1175,6 @@ function holdSetProtocol(
   for (const name of ["has", "keys", "values"]) methodValues.add(name);
 }
 
-/** The statics that answer an object's symbol keys, so that no program need spell one. */
-const SYMBOL_KEY_STATICS: ReadonlySet<string> = new Set([
-  "getOwnPropertySymbols",
-  "getOwnPropertyDescriptors",
-  "ownKeys",
-]);
-
-/**
- * (#8389) `ProgramObjects.regexpSymbolMethods`. A proxy's traps are handed every symbol a built-in reads. Else the program
- * names `Symbol`, and any use of `Symbol` but a call or a
- * member spelled by its name hands it on, and so does `Symbol.prototype`, whose `constructor` it is. The remaining
- * ways to it (a symbol's own `constructor`, `globalThis.Symbol`) stop by name or at run time.
- */
-function regexpSymbolMethods(
-  sourceFiles: readonly ts.SourceFile[],
-  namesSymbol: boolean,
-  holdsProxies: boolean,
-): ReadonlySet<string> | undefined {
-  const names = new Set<string>(REGEXP_SYMBOL_METHODS.map(({ name }) => name));
-  if (holdsProxies) return names;
-  if (!namesSymbol) return undefined;
-  const spelled = new Set<string>();
-  let handedOn = false;
-  const visit = (node: ts.Node): void => {
-    const member = symbolMember(node);
-    if (member !== undefined && names.has(member)) spelled.add(member);
-    // @@split constructs by %RegExp%'s @@species, which this symbol can replace.
-    if (member === "species") spelled.add("split");
-    handedOn ||=
-      member === "prototype" ||
-      (isNameOrText(node) && SYMBOL_KEY_STATICS.has(node.text)) ||
-      (ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && !isInertIntrinsicUse(node));
-    ts.forEachChild(node, visit);
-  };
-  sourceFiles.forEach(visit);
-  return handedOn ? names : spelled;
-}
-
 /**
  * (#8983) The constructors a read of the global object by a computed name may answer to a call or a `new`. Each costs its
  * algorithm, so only those whose names the source spells, as a word or a string; calling any other aborts by name, but
@@ -1296,12 +1257,12 @@ function reserveRegExpFamilies(
   realmFamilies: Set<RealmFamily>,
   names: ReadonlySet<string>,
   mayCallOnString: boolean,
-  symbolMethods: ReadonlySet<string> | undefined,
+  symbols: ReadonlySet<WellKnownSymbolName>,
 ): void {
   if (mayCallOnString && readsRegExpPattern(names)) realmFamilies.add("regexp");
   if (!realmFamilies.has("regexp")) return;
-  const matchesAll = names.has("matchAll") || symbolMethods?.has("matchAll");
-  if (names.size > 0 || matchesAll || symbolMethods?.has("split")) realmFamilies.add("array");
+  const matchesAll = names.has("matchAll") || symbols.has("matchAll");
+  if (names.size > 0 || matchesAll || symbols.has("split")) realmFamilies.add("array");
   if (matchesAll) realmFamilies.add("regexpStringIterator");
 }
 
@@ -1400,8 +1361,15 @@ function mayAssignToString({ arguments: [target] }: ts.CallExpression): boolean 
   );
 }
 
-// Object.prototype.valueOf wraps its receiver and Object(value) can take any primitive.
-// String.raw wraps both the template and its raw value.
-function needsPrimitiveWrappers(methods: ReadonlySet<string>, holdsObject: boolean): boolean {
-  return methods.has("raw") || (holdsObject && (methods.has("valueOf") || methods.has("Object")));
+/**
+ * Object.prototype.valueOf wraps its receiver and Object(value) can take any primitive. String.raw wraps both the
+ * template and its raw value.
+ */
+function holdPrimitiveWrappers(
+  wrappers: Set<PrimitiveObjectConstructor>,
+  methods: ReadonlySet<string>,
+  holdsObject: boolean,
+): void {
+  if (methods.has("raw") || (holdsObject && (methods.has("valueOf") || methods.has("Object"))))
+    PRIMITIVE_OBJECT_CONSTRUCTORS.forEach((kind) => wrappers.add(kind));
 }

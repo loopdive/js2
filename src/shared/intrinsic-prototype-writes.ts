@@ -831,7 +831,9 @@ function outermost(node: ts.Expression): ts.Expression {
 }
 
 /** The member access whose object is `prototype` (through wrappers), if any. */
-function memberOn(prototype: ts.Expression): ts.PropertyAccessExpression | ts.ElementAccessExpression | undefined {
+export function memberOn(
+  prototype: ts.Expression,
+): ts.PropertyAccessExpression | ts.ElementAccessExpression | undefined {
   const object = outermost(prototype);
   const member = object.parent;
   return member &&

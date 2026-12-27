@@ -9431,6 +9431,14 @@
       "nextBoundary": "Reads the source for `source-plain-objects.ts` (#9007); moves with it."
     },
     {
+      "path": "src/ir/objects/reachable-symbols.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9842",
+      "nextBoundary": "Which well-known symbols the source can reach, for `source-plain-objects.ts` (#9842); moves with it."
+    },
+    {
       "path": "src/ir/objects/new-target-survey.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
