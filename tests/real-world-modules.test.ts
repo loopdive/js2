@@ -45,7 +45,7 @@ describe("real-world: ES modules (import / export)", () => {
   ])("names a package that it was not given: %s", async (_title, source, name) => {
     const { success, errors } = await compileReal(source);
     expect(success).toBe(false);
-    expect(errors[0]!.message).toContain(`the module "${name}"`);
+    expect(errors[0]!.message).toMatch(new RegExp(`module ["']${name}["']`));
   });
 
   it("compiles a namespace import from a node: builtin", async () => {

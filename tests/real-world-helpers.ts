@@ -6,8 +6,7 @@ import { wrapCompiledExports } from "../src/runtime.js";
  *
  * These tests cover code patterns that test262 (the ECMAScript conformance
  * suite) does **not** exercise: ES module import/export wiring, host Web APIs
- * (`fetch`, `URL`, `TextEncoder`, …), runtime APIs (WASI / Node / Deno), and
- * popular frameworks (Hono, React, Express). The point is to lock in that
+ * (`fetch`, `URL`, `TextEncoder`, …) and runtime APIs (WASI / Node / Deno). The point is to lock in that
  * idiomatic real-world source *compiles to a valid Wasm module* and wires up
  * the expected host-import boundary — not to re-run the JS engine semantics
  * that test262 already covers.
