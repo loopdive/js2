@@ -54,6 +54,11 @@ export class CallGraph {
     });
   }
 
+  /** The functions whose code names the one at `index` in a call. */
+  callers(index: number): readonly number[] {
+    return this.#callers[index]!;
+  }
+
   /** The calls that stand in `code` itself. */
   calls(code: readonly NeutralInstr[]): Calls {
     const functions = new Set<number>();

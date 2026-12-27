@@ -146,7 +146,7 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
   const tests = booleanTests(mod);
   const literals = literalEqualities(mod, flat);
   const replaced = seek([...TYPED_BLOCKS, "value.from_object", "value.to_object", "value.null"], mod, {
-    calls: [tests?.check, literals?.strict],
+    calls: [tests?.check, ...(literals?.equalities ?? [])],
   });
   const code = retypeCode(mod, value, replaced, (op, out) => {
     if (op.op === "value.from_object" || op.op === "value.to_object") conversions++;
