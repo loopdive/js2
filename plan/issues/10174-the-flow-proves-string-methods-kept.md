@@ -51,13 +51,22 @@ on both backends; one more predicate and no second copy of a proof.
 
 ## Result
 
-250 parses of Acorn's own source, seconds, Node 25.9, 2026-12-27, on the branch of #10163, two runs each:
+250 parses of Acorn's own source, seconds, minimum of 3 to 9 alternating runs, Node 25.9, 2026-12-27, on the branch of
+#10163. For the proven layout, the getters of the parser were made methods by hand:
 
-| Target | before | after |
-| --- | --- | --- |
-| WasmGC | 7.5 | 6.8 / 7.1 |
-| linear memory | 8.4 / 8.4 | 7.6 / 7.8 |
-| native | 5.8 / 6.1 | 5.3 / 5.3 |
+| Program | Target | before | after |
+| --- | --- | --- | --- |
+| Acorn, parser with a proven layout | WasmGC | 8.67 | 7.58 |
+| the same | linear memory | 8.72 | 7.60 |
+| the same | native | 6.52 | 5.75 |
+| Acorn as it is | WasmGC | 7.09 | 7.11 |
+| the same | linear memory | 7.74 | 7.63 |
+| the same | native | 5.63 | 5.51 |
+
+So Acorn as it is gains next to nothing: other shortcuts read its characters while its parser is an ordinary object. They
+do not apply to an object with a layout, and there the direct call is worth 12 %. A reader of words with a layout that
+counts under computed names, 660,000 characters: 34 to 27 ms on WasmGC. A first measurement, which did not alternate the
+builds, showed 7 to 10 % for Acorn as it is; the message of the first commit still says so.
 
 This is Acorn without the last line of the benchmark page, `globalThis.program = …`. With that line, code outside the
 file counts as holding every object, and nothing is proven. That is a cause of its own.
