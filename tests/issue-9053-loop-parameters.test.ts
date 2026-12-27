@@ -4,14 +4,14 @@ import { describe, expect, it } from "vitest";
 import {
   asValueId,
   forEachInstrDeep,
-  verifyIrFunction,
   type IrFunction,
   type IrInstr,
   type IrInstrForLoop,
   type IrInstrLoopParam,
   type IrInstrWhileLoop,
   type IrLabelId,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { slotsToValues } from "../src/ir/passes/slots-to-values.js";
 import { expected, runAll } from "./helpers/number-vector-programs.js";
 import { BOOL, F64, bin, fn, forLoop, ifStmt, inTry, jump, num, read, whileLoop, write } from "./helpers/slot-ir.js";

@@ -173,6 +173,19 @@ def _list_text(items: list[T]) -> str:
         place += 1
     return text + "]"
 
+def _holds_floats(items: list[float]) -> bool:
+    # JavaScript has a NaN for an element that is not there.
+    for item in items:
+        if item != item:
+            return False
+    return True
+
+def _holds_ints(items: list[float]) -> bool:
+    for item in items:
+        if _whole(item) != item or _size(item) > 9007199254740991.0 or item == 0.0 and _with_sign(1.0, item) < 0.0:
+            return False
+    return True
+
 def _str_repr(text: str) -> str:
     quote = "'"
     if "'" in text and '"' not in text:

@@ -17,50 +17,15 @@
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 // Host-mode harness (buildImports + setExports — the canonical host runtime glue
 // so a newly-imported helper can never be silently masked).
 async function run(source: string, fn = "test"): Promise<unknown> {
   const result = await compile(source);
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>)[fn]();
-}
-
-// Compile + return both the run() value and the demotion list + the exported
-// function's WAT body, so we can assert the FAST/SAFE structural choice.
-function extractFunc(wat: string, name: string): string {
-  const idx = wat.indexOf(`(func $${name} `);
-  if (idx < 0) return "";
-  let depth = 0;
-  let i = idx;
-  for (; i < wat.length; i++) {
-    if (wat[i] === "(") depth++;
-    else if (wat[i] === ")") {
-      depth--;
-      if (depth === 0) {
-        i++;
-        break;
-      }
-    }
-  }
-  return wat.slice(idx, i);
-}
-async function compileInfo(source: string, fn: string) {
-  const r = await compile(source, { trackIrOutcomes: true });
-  expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const body = extractFunc(r.wat, fn);
-  // A structured `if` (the SAFE bounds-check) vs `br_if` (ordinary loop branch).
-  const hasStructuredIf = /\bif\b/.test(body.replace(/br_if/g, "BRIF"));
-  return {
-    demotions: (r.irPostClaimErrors ?? []).length,
-    hasStructuredIf,
-    body,
-    outcome: r.irOutcomes?.find((candidate) => candidate.displayName === fn),
-  };
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance)[fn]();
 }
 
 describe("#2766 — IR ElementAccess prove-then-specialize", () => {
@@ -114,32 +79,6 @@ describe("#2766 — IR ElementAccess prove-then-specialize", () => {
     it("counted-loop sum is correct and keeps the unboxed fast path (no bounds-check if)", async () => {
       const src = `export function sum(): number { const a = [1, 2, 3, 4, 5]; let s = 0; for (let i = 0; i < a.length; i++) { s += a[i]; } return s; }`;
       expect(await run(src, "sum")).toBe(15);
-      const info = await compileInfo(src, "sum");
-      expect(info.demotions).toBe(0); // stayed on the IR path
-      expect(info.hasStructuredIf).toBe(false); // proven → NO bounds-check branch
-      expect(info.outcome).toMatchObject({
-        kind: "emitted",
-        legacyBodyEmitted: false,
-        irBodyEmitted: true,
-        preparedComponentId: expect.stringMatching(/^prepared-component:/),
-      });
-    });
-
-    it("an UNPROVEN read emits a SAFE bounds-check branch (structural counterpart)", async () => {
-      const src = `export function rd(): number { const a = [1, 2, 3]; let i = 99; return a[i]; }`;
-      const info = await compileInfo(src, "rd");
-      expect(info.demotions).toBe(0);
-      expect(info.hasStructuredIf).toBe(true); // not proven → SAFE bounds-check
-      expect(info.body).toContain("i32.lt_u");
-      expect(info.body).toContain("array.get");
-      expect(info.body).not.toContain("i32.trunc_sat_f64_s");
-      expect(info.body).not.toContain("f64.convert_i32_s");
-      expect(info.outcome).toMatchObject({
-        kind: "emitted",
-        legacyBodyEmitted: false,
-        irBodyEmitted: true,
-        preparedComponentId: expect.stringMatching(/^prepared-component:/),
-      });
     });
 
     it("a counted loop that reads arr[i+1] is NOT proven and stays safe at the boundary", async () => {

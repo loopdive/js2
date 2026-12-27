@@ -3,8 +3,8 @@
 import { operation } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX as B } from "../shared/contracts/value-bridge-abi.js";
 
-/** A name that is a method on some of the page's objects only is a property: its value may be a method. */
-export type MemberKind = "method" | "property";
+/** Read an assigned method as a property. A write to it may shadow a method on this receiver. */
+export type MemberKind = "method" | "property" | "assignedMethod";
 
 interface ObjectNeeds {
   /** The names that objects of a page have. */
@@ -78,7 +78,7 @@ function isAdded(target, key) {
       return value;
     }
 `,
-  set: `    if (key in target && written.get(key) === false) return Reflect.set(target, key, value, receiver);
+  set: `    if (key in target && written.has(key) && !written.get(key)) return Reflect.set(target, key, value, receiver);
 `,
 };
 
@@ -142,8 +142,8 @@ ${symbols}}
 
 const defineId = Object.defineProperty;
 
-/** The names that are written out, as far as they are known: false for a property, else the method's function. */
-const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "method"]))}
+/** Cache method functions. Keep false for a property and null for a method that can be shadowed by a write. */
+const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "assignedMethod" ? null : kind === "method"]))}
   .map(([name, isMethod]) => [name, isMethod && methodNamed(name)]));
 
 /** Whether the program gave \`key\` to the object. */
@@ -161,7 +161,7 @@ const slots = () => Object.setPrototypeOf([], null);
 
 /** Whether each object keeps a value under any name, so that an entry may have the name of a method. */
 const stores = slots();
-const isStore = (target) => (stores[target.${B}id] ??= askAbout(${operation("takes")}, target, ""));
+const isStore = (target) => (stores[target.${B}id] ??= askOne(${operation("takes")}, target.${B}id, "", true));
 
 /** The target has the number of the page's object and the properties that the program added. */
 const traps = {

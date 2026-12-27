@@ -6,7 +6,7 @@
  */
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { ts } from "../../ts-api.js";
-import { arm, realmCodeFunction } from "../realm/realm-code-text.js";
+import { arm, holdsTaggedTemplate, realmCodeFunction } from "../realm/realm-code-text.js";
 import { makesRealms } from "../realm/realm-entry.js";
 import { FUNCTION_HEADS, type FunctionKind } from "../realm/realm-texts.js";
 import { REALM_CODE_ARGUMENTS } from "../program/dynamic-realm-code.js";
@@ -59,7 +59,7 @@ function armOf(
   if (code === undefined || texts.length > REALM_CODE_ARGUMENTS.length) return undefined;
   const source = keyword ? sourceTextOfTexts(texts, keyword) : texts[0]!;
   const parsed = ts.createSourceFile("text.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  return arm(keyword ? KINDS.get(keyword)! : "%eval%", texts, parsed, `return ${code};`);
+  return arm(keyword ? KINDS.get(keyword)! : "%eval%", texts, `return ${code};`, holdsTaggedTemplate(parsed));
 }
 
 function functionOf(keyword: FunctionKeyword, texts: readonly string[], rewrite: EvalRewrite): string | undefined {

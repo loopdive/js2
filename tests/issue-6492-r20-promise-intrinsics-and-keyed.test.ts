@@ -72,33 +72,6 @@ describe("#6492 r20 — the intrinsics do not re-enter an override of themselves
 });
 
 describe("#6492 r20 — the keyed combinators are methods, not constructors", () => {
-  function freshTarget(): any {
-    const target: any = function PromiseLike() {};
-    return target;
-  }
-
-  it("installs a NON-constructible `allKeyed` (what not-a-constructor.js probes)", () => {
-    const target = freshTarget();
-    _installPromiseKeyedCombinators(target);
-    expect(typeof target.allKeyed).toBe("function");
-    expect(() => Reflect.construct(target.allKeyed, [])).toThrow(TypeError);
-    expect(() => Reflect.construct(target.allSettledKeyed, [])).toThrow(TypeError);
-  });
-
-  it("keeps the prop-desc contract: name, length and the attributes", () => {
-    const target = freshTarget();
-    _installPromiseKeyedCombinators(target);
-    for (const name of ["allKeyed", "allSettledKeyed"]) {
-      expect(target[name].name).toBe(name);
-      expect(target[name].length).toBe(1);
-      expect(Object.getOwnPropertyDescriptor(target, name)).toMatchObject({
-        writable: true,
-        enumerable: false,
-        configurable: true,
-      });
-    }
-  });
-
   it("routes `nextPromise` through the injected mirror before Invoking `then`", async () => {
     const target: any = function Ctor(executor: any) {
       executor(

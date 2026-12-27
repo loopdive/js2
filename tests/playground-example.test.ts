@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { instantiateStandalone } from "../website/playground/standalone-embedder.js";
 
 // The playground names no compiler path, so these tests take the default of a user.
-beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
 
 // Follow the raw import used by the editor so this test cannot silently keep
 // exercising an old example after the playground's default changes.

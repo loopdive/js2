@@ -74,17 +74,17 @@ const compressed = (bytes) => (bytes < 10_000 ? `${(bytes / 1000).toFixed(1)} kB
 
 /**
  * The figures of `builds`, `{ id, title, about }`, as index.json has them. `show` puts other times into the table. A
- * build without files there is a program that a page cannot load.
+ * build without files there is a program that a page cannot load. The warm times are compared with those of `base`.
  */
-export function figuresTable(builds, { builds: made, measured }) {
+export function figuresTable(builds, { builds: made, measured }, base = { id: "javascript", name: "JavaScript" }) {
   const columns = ["Files", "Size, compressed", "Cold", "Warm"].map((title) => ({ title }));
   const { node, cells } = table("Build", columns, builds);
   const show = (times) =>
     builds.forEach(({ id }, row) => {
       if (!times[id]) return;
       const { cold, warm } = times[id];
-      const factor = Number((warm / times.javascript.warm).toPrecision(2)).toLocaleString("en-US");
-      const compared = id === "javascript" ? [] : [element("span", { textContent: `${factor} × JavaScript` })];
+      const factor = Number((warm / times[base.id].warm).toPrecision(2)).toLocaleString("en-US");
+      const compared = id === base.id ? [] : [element("span", { textContent: `${factor} × ${base.name}` })];
       cells[row][2].textContent = duration(cold);
       cells[row][3].replaceChildren(duration(warm / 1000), ...compared);
     });

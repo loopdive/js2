@@ -29,6 +29,7 @@
  *      coercion is semantically right, not just type-valid.
  *   3. The non-BigInt (number) generator siblings are unaffected.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -81,16 +82,13 @@ describe("#2993 BigInt generator-closure i64→externref carrier", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails(
-    "gc: boxed BigInt value round-trips through `.next().value` (7) — proves the box is semantically correct",
-    async () => {
-      const r = await compile(NEXT_VALUE_BIGINT, { fileName: "test.ts", target: "standalone" });
-      expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
-      const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
-      (r.importObject as { __setExports?: (e: unknown) => void })?.__setExports?.(instance.exports);
-      expect((instance.exports as { test(): number }).test()).toBe(7);
-    },
-  );
+  it("gc: boxed BigInt value round-trips through `.next().value` (7) — proves the box is semantically correct", async () => {
+    const r = await compile(NEXT_VALUE_BIGINT, { fileName: "test.ts", target: "standalone" });
+    expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    (r.importObject as { __setExports?: (e: unknown) => void })?.__setExports?.(instance.exports);
+    expect((wrapCompiledExports(r, instance) as { test(): number }).test()).toBe(7);
+  });
 
   it("no regression: number-yield generator siblings still work (gc 49, standalone 49)", async () => {
     const numberSrc = `
@@ -105,7 +103,7 @@ export function test() {
       expect(r.success, r.success ? "" : `compile error [${target}]: ${r.errors?.[0]?.message}`).toBe(true);
       const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
       (r.importObject as { __setExports?: (e: unknown) => void })?.__setExports?.(instance.exports);
-      expect((instance.exports as { test(): number }).test(), `number generator [${target}]`).toBe(49);
+      expect((wrapCompiledExports(r, instance) as { test(): number }).test(), `number generator [${target}]`).toBe(49);
     }
   });
 });

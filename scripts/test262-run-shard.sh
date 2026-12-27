@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Runs one test262 shard and refuses partial evidence. Shared by every sharded
-# lane: the queue's IR shards, the legacy shards, the protected lane (#8864) and
-# refresh-baseline.yml.
+# lane: test262-sharded.yml's shards and the protected lane (#8864).
 #
 #   scripts/test262-run-shard.sh <1-based chunk> <target name>
 #
 # The caller's environment is the lane: TEST262_CHUNK_TOTAL, TEST262_RESULT_PREFIX,
-# RUN_TIMESTAMP, target, oracle mode, eval engine, path filter. TEST262_BESIDE_LINEAR
-# adds the rows of linear memory, which have files of their own (#9668), and
+# RUN_TIMESTAMP, target, oracle mode, path filter. TEST262_BESIDE_LINEAR adds the
+# rows of linear memory, which have files of their own (#9668), and
 # TEST262_BESIDE_NATIVE those of the same programs as native ones (#9904).
 set -euo pipefail
 

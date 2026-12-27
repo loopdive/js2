@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { COMPLETED_RULE_SHA } from "../scripts/lib/test262-timeout-watch.mjs";
+import { EVER_GREEN_RULE_SHA } from "../scripts/lib/test262-timeout-watch.mjs";
 import {
   type ScopeMeta,
   buildReport,
-  completedRuleStatuses,
+  everGreenRuleStatuses,
   gatedScope,
   protectedScope,
   readCurrentEdition,
@@ -64,7 +64,6 @@ describe("#8864 scopes", () => {
       gatedThrough,
       sourceSha: "a",
       test262Sha: "t",
-      evalEngine: "quickjs",
     });
     const compare = (before: ScopeMeta, now: ScopeMeta) =>
       buildReport({
@@ -166,7 +165,6 @@ describe("#8864 verdict and alarm", () => {
     edition: "protected",
     sourceSha,
     test262Sha: "t262",
-    evalEngine: "quickjs",
   });
   const paths = new Set([ES2022_RED, ES2022_GREEN]);
   const evergreen = new Set([ES2022_GREEN]);
@@ -177,8 +175,8 @@ describe("#8864 verdict and alarm", () => {
       paths,
       evergreen,
       baseline: {
-        statuses: completedRuleStatuses(evergreen, new Set(), before && new Map(Object.entries(before))),
-        meta: meta(before ? "a".repeat(40) : COMPLETED_RULE_SHA),
+        statuses: everGreenRuleStatuses(evergreen, before && new Map(Object.entries(before))),
+        meta: meta(before ? "a".repeat(40) : EVER_GREEN_RULE_SHA),
       },
     });
 

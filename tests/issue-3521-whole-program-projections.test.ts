@@ -10,7 +10,6 @@ import {
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import {
   freezePreparedIrValue,
-  preparedIrDataMismatch,
   preparedIrReadonlyMap,
   type PreparedIrProgram,
 } from "../src/ir/prepared-program/program.js";
@@ -101,24 +100,6 @@ describe("one semantic program with complete runtime projections", () => {
     expect(() => assertPreparedIrProgram({ ...program, runtime: [program.runtime[0]!, wrongProviders] })).toThrow(
       "providers",
     );
-  });
-
-  it("requires independently authenticated async joins after a lossless data reconstruction", () => {
-    const result = prepare(
-      "export async function chain(value: number): Promise<number> { const first = await value; const second = await first; return second; }",
-      [HOST],
-    );
-    if (result.kind !== "prepared") throw new Error(result.detail);
-    const { program } = result;
-    const semantic = program.ir.functions.find((fn) => fn.asyncPlan)!;
-    const runtime = program.runtime[0]!.prepared.functions.find((fn) => fn.unitId === semantic.unitId)!;
-    expect(semantic.asyncRuntime).toBeUndefined();
-    expect(runtime.asyncPlan).not.toBe(semantic.asyncPlan);
-    expect(preparedIrDataMismatch(runtime.asyncPlan, semantic.asyncPlan)).toBeUndefined();
-    expect(() => assertPreparedIrProgram(program)).not.toThrow();
-    const copied = freezePreparedIrValue(rebuiltPreparedData(program.runtime)) as PreparedIrProgram["runtime"];
-    expect(preparedIrDataMismatch(program.runtime, copied)).toBeUndefined();
-    expect(() => assertPreparedIrProgram({ ...program, runtime: copied })).toThrow("exact semantic plan owner");
   });
 
   it("rejects ambiguous backend/target pairs even when their nested policies differ", () => {

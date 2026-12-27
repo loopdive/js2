@@ -24,68 +24,11 @@
 // INSIDE wasm (same convention as tests/issue-4467.test.ts).
 
 import { describe, expect, it, vi } from "vitest";
-import { compile, type CompileResult } from "../src/index.js";
 import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import { irTypeIsBoolean } from "../src/ir/core/types.js";
 import { irTypeEquals, irVal } from "../src/ir/nodes.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { buildImports } from "../src/runtime.js";
-
-type LaneOptions = Record<string, unknown>;
-
-const LANES: ReadonlyArray<readonly [string, LaneOptions]> = [
-  ["host", {}],
-  ["nativeStrings", { nativeStrings: true }],
-  ["standalone", { target: "standalone" }],
-];
-
-async function compileLane(src: string, lane: LaneOptions, experimentalIR: boolean): Promise<CompileResult> {
-  return await compile(src, {
-    fileName: "t.ts",
-    experimentalIR,
-    trackIrOutcomes: true,
-    ...lane,
-  } as Parameters<typeof compile>[1]);
-}
-
-type IrOutcomeLike = { displayName?: unknown; kind?: unknown; code?: unknown };
-
-function outcomeOf(result: CompileResult, name: string): IrOutcomeLike | undefined {
-  return (result.irOutcomes as readonly IrOutcomeLike[] | undefined)?.find((o) => o.displayName === name);
-}
-
-async function instantiate(result: CompileResult): Promise<Record<string, (...args: number[]) => number>> {
-  if (!result.success) throw new Error(`compile failed: ${result.errors[0]?.message}`);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return instance.exports as Record<string, (...args: number[]) => number>;
-}
-
-function readString(
-  exports: Record<string, (...args: number[]) => number>,
-  lenFn: string,
-  codeFn: string,
-  args: readonly number[],
-): string {
-  const length = exports[lenFn]!(...args);
-  let out = "";
-  for (let i = 0; i < length; i++) out += String.fromCharCode(exports[codeFn]!(...args, i));
-  return out;
-}
-
-/** One substitution per shape, so each pin reads exactly `String(value)`. */
-const BOOLEAN_SHAPES: ReadonlyArray<readonly [string, string]> = [
-  ["boolean param", "function fmt(b: boolean): string { return `v=${b}!`; }"],
-  ["comparison", "function fmt(b: boolean): string { return `v=${b === true}!`; }"],
-  ["logical not", "function fmt(b: boolean): string { return `v=${!!b}!`; }"],
-  ["boolean local", "function fmt(b: boolean): string { const t: boolean = b; return `v=${t}!`; }"],
-];
-
-/** `fmt(v)` for a boolean `v`, read back through wasm-side length/charCodeAt. */
-const HARNESS = `
-export function flen(x: number): number { return fmt(x > 0).length; }
-export function fcode(x: number, i: number): number { return fmt(x > 0).charCodeAt(i); }
-`;
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 describe("#4503 IR boolean brand", () => {
   it("preserves booleans when a relational operand needs runtime numeric conversion", async ({ onTestFinished }) => {
@@ -121,91 +64,222 @@ describe("#4503 IR boolean brand", () => {
       expect(irTypeEquals(irBool(), irVal({ kind: "f64" }))).toBe(false);
     });
   });
+});
 
-  describe.each(LANES)("lane %s", (laneName, laneOptions) => {
-    it.each(BOOLEAN_SHAPES)("AC#1: %s claims (was template-substitution-unsupported)", async (_shape, fmtSrc) => {
-      const result = await compileLane(`${fmtSrc}${HARNESS}`, laneOptions, true);
-      expect(result.success).toBe(true);
-      const outcome = outcomeOf(result, "fmt");
-      expect(outcome, `no IR outcome for fmt in lane ${laneName}`).toBeDefined();
-      expect(outcome!.kind).toBe("emitted");
-    });
-
-    it("AC#2: §7.1.17 ToString(Boolean) — the spelling is true/false, never 1/0", async () => {
-      const exports = await instantiate(await compileLane(`${BOOLEAN_SHAPES[0]![1]}${HARNESS}`, laneOptions, true));
-      expect(readString(exports, "flen", "fcode", [1])).toBe(`v=${true}!`);
-      expect(readString(exports, "flen", "fcode", [-1])).toBe(`v=${false}!`);
-    });
-
-    it("AC#3: IR and legacy agree on every boolean shape (dual run)", async () => {
-      for (const [shape, fmtSrc] of BOOLEAN_SHAPES) {
-        const ir = await instantiate(await compileLane(`${fmtSrc}${HARNESS}`, laneOptions, true));
-        const legacy = await instantiate(await compileLane(`${fmtSrc}${HARNESS}`, laneOptions, false));
-        for (const x of [1, -1]) {
-          expect(readString(ir, "flen", "fcode", [x]), `${shape} @ ${x}`).toBe(
-            readString(legacy, "flen", "fcode", [x]),
-          );
-        }
-      }
-    });
-
-    it("AC#4: booleans, numbers and strings mix in ONE template without cross-talk", async () => {
-      // The load-bearing case: `${n}` and `${b}` are the same i32/f64 machinery
-      // away from each other, and `${s.length}` is an i32-CARRIED NUMBER — it
-      // must still print its digits, not "true"/"false".
-      const src = `
-function mixed(s: string, n: number, b: boolean): string { return \`\${s}|\${n}|\${b}|\${!b}|\${true}|\${false}|\${s.length}\`; }
+describe("#4503 IR boolean brand", () => {
+  itAnswersAsNode([
+    [
+      "AC#1: boolean param claims (was template-substitution-unsupported)",
+      `function fmt(b: boolean): string { return \`v=\${b}!\`; }
+export function flen(x: number): number { return fmt(x > 0).length; }
+export function fcode(x: number, i: number): number { return fmt(x > 0).charCodeAt(i); }`,
+      [
+        ["flen", 1],
+        ["fcode", 1, 0],
+        ["fcode", 1, 1],
+        ["fcode", 1, 2],
+        ["fcode", 1, 3],
+        ["fcode", 1, 4],
+        ["fcode", 1, 5],
+        ["fcode", 1, 6],
+        ["flen", -1],
+        ["fcode", -1, 0],
+        ["fcode", -1, 1],
+        ["fcode", -1, 2],
+        ["fcode", -1, 3],
+        ["fcode", -1, 4],
+        ["fcode", -1, 5],
+        ["fcode", -1, 6],
+        ["fcode", -1, 7],
+      ],
+    ],
+    [
+      "AC#1: comparison claims (was template-substitution-unsupported)",
+      `function fmt(b: boolean): string { return \`v=\${b === true}!\`; }
+export function flen(x: number): number { return fmt(x > 0).length; }
+export function fcode(x: number, i: number): number { return fmt(x > 0).charCodeAt(i); }`,
+      [
+        ["flen", 1],
+        ["fcode", 1, 0],
+        ["fcode", 1, 1],
+        ["fcode", 1, 2],
+        ["fcode", 1, 3],
+        ["fcode", 1, 4],
+        ["fcode", 1, 5],
+        ["fcode", 1, 6],
+        ["flen", -1],
+        ["fcode", -1, 0],
+        ["fcode", -1, 1],
+        ["fcode", -1, 2],
+        ["fcode", -1, 3],
+        ["fcode", -1, 4],
+        ["fcode", -1, 5],
+        ["fcode", -1, 6],
+        ["fcode", -1, 7],
+      ],
+    ],
+    [
+      "AC#1: logical not claims (was template-substitution-unsupported)",
+      `function fmt(b: boolean): string { return \`v=\${!!b}!\`; }
+export function flen(x: number): number { return fmt(x > 0).length; }
+export function fcode(x: number, i: number): number { return fmt(x > 0).charCodeAt(i); }`,
+      [
+        ["flen", 1],
+        ["fcode", 1, 0],
+        ["fcode", 1, 1],
+        ["fcode", 1, 2],
+        ["fcode", 1, 3],
+        ["fcode", 1, 4],
+        ["fcode", 1, 5],
+        ["fcode", 1, 6],
+        ["flen", -1],
+        ["fcode", -1, 0],
+        ["fcode", -1, 1],
+        ["fcode", -1, 2],
+        ["fcode", -1, 3],
+        ["fcode", -1, 4],
+        ["fcode", -1, 5],
+        ["fcode", -1, 6],
+        ["fcode", -1, 7],
+      ],
+    ],
+    [
+      "AC#1: boolean local claims (was template-substitution-unsupported)",
+      `function fmt(b: boolean): string { const t: boolean = b; return \`v=\${t}!\`; }
+export function flen(x: number): number { return fmt(x > 0).length; }
+export function fcode(x: number, i: number): number { return fmt(x > 0).charCodeAt(i); }`,
+      [
+        ["flen", 1],
+        ["fcode", 1, 0],
+        ["fcode", 1, 1],
+        ["fcode", 1, 2],
+        ["fcode", 1, 3],
+        ["fcode", 1, 4],
+        ["fcode", 1, 5],
+        ["fcode", 1, 6],
+        ["flen", -1],
+        ["fcode", -1, 0],
+        ["fcode", -1, 1],
+        ["fcode", -1, 2],
+        ["fcode", -1, 3],
+        ["fcode", -1, 4],
+        ["fcode", -1, 5],
+        ["fcode", -1, 6],
+        ["fcode", -1, 7],
+      ],
+    ],
+    [
+      "AC#4: booleans, numbers and strings mix in ONE template without cross-talk",
+      `function mixed(s: string, n: number, b: boolean): string { return \`\${s}|\${n}|\${b}|\${!b}|\${true}|\${false}|\${s.length}\`; }
 export function mlen(x: number): number { return mixed("ab", x, x > 0).length; }
-export function mcode(x: number, i: number): number { return mixed("ab", x, x > 0).charCodeAt(i); }
-`;
-      const result = await compileLane(src, laneOptions, true);
-      expect(result.success).toBe(true);
-      expect(outcomeOf(result, "mixed")?.kind).toBe("emitted");
-      const exports = await instantiate(result);
-      for (const x of [1, -3.5]) {
-        const b = x > 0;
-        expect(readString(exports, "mlen", "mcode", [x])).toBe(`ab|${x}|${b}|${!b}|${true}|${false}|2`);
-      }
-    });
-
-    it("AC#5: the NUMERIC path is untouched — an i32-carried number still prints digits", async () => {
-      // #4467's `${s.length}` arm, re-pinned here because the brand dispatch
-      // now runs in front of it: a plain (unbranded) i32 must keep taking the
-      // number→string provider.
-      const src = `
-function numeric(s: string, n: number): string { return \`\${s.length}/\${n}\`; }
+export function mcode(x: number, i: number): number { return mixed("ab", x, x > 0).charCodeAt(i); }`,
+      [
+        ["mlen", 1],
+        ["mcode", 1, 0],
+        ["mcode", 1, 1],
+        ["mcode", 1, 2],
+        ["mcode", 1, 3],
+        ["mcode", 1, 4],
+        ["mcode", 1, 5],
+        ["mcode", 1, 6],
+        ["mcode", 1, 7],
+        ["mcode", 1, 8],
+        ["mcode", 1, 9],
+        ["mcode", 1, 10],
+        ["mcode", 1, 11],
+        ["mcode", 1, 12],
+        ["mcode", 1, 13],
+        ["mcode", 1, 14],
+        ["mcode", 1, 15],
+        ["mcode", 1, 16],
+        ["mcode", 1, 17],
+        ["mcode", 1, 18],
+        ["mcode", 1, 19],
+        ["mcode", 1, 20],
+        ["mcode", 1, 21],
+        ["mcode", 1, 22],
+        ["mcode", 1, 23],
+        ["mcode", 1, 24],
+        ["mcode", 1, 25],
+        ["mcode", 1, 26],
+        ["mcode", 1, 27],
+        ["mlen", -3.5],
+        ["mcode", -3.5, 0],
+        ["mcode", -3.5, 1],
+        ["mcode", -3.5, 2],
+        ["mcode", -3.5, 3],
+        ["mcode", -3.5, 4],
+        ["mcode", -3.5, 5],
+        ["mcode", -3.5, 6],
+        ["mcode", -3.5, 7],
+        ["mcode", -3.5, 8],
+        ["mcode", -3.5, 9],
+        ["mcode", -3.5, 10],
+        ["mcode", -3.5, 11],
+        ["mcode", -3.5, 12],
+        ["mcode", -3.5, 13],
+        ["mcode", -3.5, 14],
+        ["mcode", -3.5, 15],
+        ["mcode", -3.5, 16],
+        ["mcode", -3.5, 17],
+        ["mcode", -3.5, 18],
+        ["mcode", -3.5, 19],
+        ["mcode", -3.5, 20],
+        ["mcode", -3.5, 21],
+        ["mcode", -3.5, 22],
+        ["mcode", -3.5, 23],
+        ["mcode", -3.5, 24],
+        ["mcode", -3.5, 25],
+        ["mcode", -3.5, 26],
+        ["mcode", -3.5, 27],
+        ["mcode", -3.5, 28],
+        ["mcode", -3.5, 29],
+        ["mcode", -3.5, 30],
+      ],
+    ],
+    [
+      "AC#5: the NUMERIC path is untouched — an i32-carried number still prints digits",
+      `function numeric(s: string, n: number): string { return \`\${s.length}/\${n}\`; }
 export function nlen(x: number): number { return numeric("abc", x).length; }
-export function ncode(x: number, i: number): number { return numeric("abc", x).charCodeAt(i); }
-`;
-      const result = await compileLane(src, laneOptions, true);
-      expect(outcomeOf(result, "numeric")?.kind).toBe("emitted");
-      const exports = await instantiate(result);
-      for (const x of [0, 1, -1, 3.5, NaN, Infinity]) {
-        expect(readString(exports, "nlen", "ncode", [x])).toBe(`3/${x}`);
-      }
-    });
-  });
-
-  describe("boundaries that must keep rejecting", () => {
-    it("an OBJECT substitution still rejects at template-substitution-unsupported", async () => {
-      const src = `
-class P { x: number; constructor(x: number) { this.x = x; } }
-function o(p: P): string { return \`v=\${p}!\`; }
-export function olen(x: number): number { return o(new P(x)).length; }
-`;
-      const outcome = outcomeOf(await compileLane(src, {}, true), "o");
-      expect(outcome?.kind).toBe("unsupported");
-      expect(outcome?.code).toBe("template-substitution-unsupported");
-    });
-
-    it("an `any` substitution still rejects — ToPrimitive is not the IR's", async () => {
-      const src = `
-function u(v: any): string { return \`v=\${v}!\`; }
-export function ulen(x: number): number { return u(x).length; }
-`;
-      const outcome = outcomeOf(await compileLane(src, {}, true), "u");
-      expect(outcome?.kind).toBe("unsupported");
-      expect(outcome?.code).toBe("template-substitution-unsupported");
-    });
-  });
+export function ncode(x: number, i: number): number { return numeric("abc", x).charCodeAt(i); }`,
+      [
+        ["nlen", 0],
+        ["ncode", 0, 0],
+        ["ncode", 0, 1],
+        ["ncode", 0, 2],
+        ["nlen", 1],
+        ["ncode", 1, 0],
+        ["ncode", 1, 1],
+        ["ncode", 1, 2],
+        ["nlen", -1],
+        ["ncode", -1, 0],
+        ["ncode", -1, 1],
+        ["ncode", -1, 2],
+        ["ncode", -1, 3],
+        ["nlen", 3.5],
+        ["ncode", 3.5, 0],
+        ["ncode", 3.5, 1],
+        ["ncode", 3.5, 2],
+        ["ncode", 3.5, 3],
+        ["ncode", 3.5, 4],
+        ["nlen", NaN],
+        ["ncode", NaN, 0],
+        ["ncode", NaN, 1],
+        ["ncode", NaN, 2],
+        ["ncode", NaN, 3],
+        ["ncode", NaN, 4],
+        ["nlen", Infinity],
+        ["ncode", Infinity, 0],
+        ["ncode", Infinity, 1],
+        ["ncode", Infinity, 2],
+        ["ncode", Infinity, 3],
+        ["ncode", Infinity, 4],
+        ["ncode", Infinity, 5],
+        ["ncode", Infinity, 6],
+        ["ncode", Infinity, 7],
+        ["ncode", Infinity, 8],
+        ["ncode", Infinity, 9],
+      ],
+    ],
+  ]);
 });

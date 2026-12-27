@@ -16,6 +16,7 @@
 //
 // String returns from a standalone module are native-string refs; these assert
 // via numeric exports (group `.length`, element values) — never a JS string.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -26,8 +27,8 @@ async function runStandalone(src: string): Promise<number> {
   // __make_callback from the callback lowering).
   expect((r.imports ?? []).map((i) => i.name)).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 describe("#2863 Phase 3 — standalone Object.groupBy (array receiver)", () => {

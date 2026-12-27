@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { forEachBodyInstruction, successorsOf } from "../core/node-questions.js";
+import { successorsOf } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
   directUses,
@@ -8,9 +8,9 @@ import {
   type IrFunction,
   type IrInstr,
 } from "../core/nodes.js";
-import { BufferWriter } from "./buffer-writer.js";
+import { readBuffer } from "./buffer-writer.js";
 import type { FixedParts } from "./fixed-parts.js";
-import { NONE, PackedFunction, type Room } from "./packed-function.js";
+import { PackedFunction } from "./packed-function.js";
 
 /** (#9853) `fn` as columns of numbers. */
 export function readFunction(fn: IrFunction, parts: FixedParts): PackedFunction {
@@ -19,15 +19,24 @@ export function readFunction(fn: IrFunction, parts: FixedParts): PackedFunction 
   return packed;
 }
 
-/** Few instructions have more than two operands, and most functions have many with fewer. */
-function roomFor(fn: IrFunction): Room {
-  let instructions = 0;
-  let buffers = 0;
-  forEachBodyInstruction(fn, (instr) => {
-    instructions++;
-    buffers += nestedBuffers(instr).length;
-  });
-  return { instructions, operands: instructions * 2, buffers, blocks: fn.blocks.length };
+function roomFor(fn: IrFunction) {
+  // Growing the instruction table moves eight columns. Their old rows can stay
+  // live beside another function's columns in the same buffer.
+  const room = { instructions: 0, operands: 0, buffers: 0, blocks: fn.blocks.length };
+  function count(buffer: readonly IrInstr[]): void {
+    room.instructions += buffer.length;
+    for (const instr of buffer) {
+      room.operands += directUses(instr).length;
+      const inside = nestedBuffers(instr);
+      room.buffers += inside.length;
+      for (const nested of inside) count(nested);
+    }
+  }
+  for (const block of fn.blocks) {
+    count(block.instrs);
+    room.operands += collectTerminatorUses(block).length;
+  }
+  return room;
 }
 
 function readBlock(packed: PackedFunction, block: IrBlock): void {
@@ -37,32 +46,4 @@ function readBlock(packed: PackedFunction, block: IrBlock): void {
   const { terminator } = block;
   const targets = successorsOf(terminator).map(({ target }) => target as number);
   packed.addBlock(first, uses, targets, terminator, block);
-}
-
-/** Answers the first instruction. */
-function readBuffer(packed: PackedFunction, buffer: readonly IrInstr[]): number {
-  const out = new BufferWriter(packed);
-  for (const object of buffer) out.add(readInstruction(packed, object));
-  return out.first;
-}
-
-/** A row for `object` and for each instruction inside of it. It stands in no buffer yet. */
-export function readInstruction(packed: PackedFunction, object: IrInstr): number {
-  const instr = packed.addInstruction(
-    packed.parts.numberOf(object),
-    object.result ?? NONE,
-    object.alloc ?? NONE,
-    object,
-  );
-  for (const value of directUses(object)) packed.addOperand(value);
-  packed.useCount[instr] = packed.operandCount - packed.uses[instr]!;
-  const nested = nestedBuffers(object);
-  if (nested.length === 0) return instr;
-  const start = packed.addBuffers(nested.length);
-  packed.bufferCount[instr] = nested.length;
-  nested.forEach((buffer, index) => {
-    const first = readBuffer(packed, buffer);
-    packed.firsts[start + index] = first;
-  });
-  return instr;
 }

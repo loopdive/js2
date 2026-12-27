@@ -19,12 +19,12 @@ import {
   asBlockId,
   asValueId,
   irVal,
-  verifyIrFunction,
   type IrBlock,
   type IrFunction,
   type IrInstr,
   type IrType,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("issue-1924");

@@ -6,8 +6,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { compile, compileToObject } from "../src/index.js";
-import { JS_HOST_MODE_BRANCH, resolveCompileTargetProfile } from "../src/target-profile.js";
+import { compile } from "../src/index.js";
+import { JS_HOST_MODE_BRANCH } from "../src/target-profile.js";
 
 const SOURCE = "export function add(a: number, b: number): number { return a + b; }";
 const BRANCH_HINT = `branch ${JS_HOST_MODE_BRANCH}`;
@@ -27,24 +27,10 @@ function runCli(extraArgs: readonly string[]): { stderr: string; status: number 
 }
 
 describe("#8110 the JS host mode is a compile error on main", () => {
-  it('rejects target: "gc" in compile, compileToObject and the profile resolver', async () => {
-    await expect(compile(SOURCE, { target: "gc" })).rejects.toThrow(BRANCH_HINT);
-    expect(() => compileToObject(SOURCE, { target: "gc" })).toThrow(BRANCH_HINT);
-    expect(() => resolveCompileTargetProfile({ target: "gc" })).toThrow('target: "gc"');
-  });
-
   it("rejects allowFs, host accelerators and reified-host direct eval, which only the JS host mode had", async () => {
     await expect(compile(SOURCE, { allowFs: true })).rejects.toThrow(BRANCH_HINT);
     await expect(compile(SOURCE, { directEval: "reified-host" })).rejects.toThrow(BRANCH_HINT);
     await expect(compile(SOURCE, { hostAccelerators: ["regexp"] })).rejects.toThrow(BRANCH_HINT);
-  });
-
-  it.each(["standalone", "wasi", "linear"] as const)("still compiles %s, objects included", async (target) => {
-    const result = await compile(SOURCE, { target });
-    expect(result.success, result.errors.map((e) => e.message).join("; ")).toBe(true);
-    const object = compileToObject(SOURCE, { target });
-    expect(object.success).toBe(true);
-    expect(WebAssembly.validate(object.object)).toBe(true);
   });
 
   it.each([

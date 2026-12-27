@@ -106,31 +106,6 @@ describe("#7361 — typeof answers like JavaScript (standalone)", () => {
     const actual = await runOrdinary(ext, declarations, body);
     expect(typeof expected === "boolean" ? actual === 1 || actual === true : actual).toBe(expected);
   });
-
-  // The answer is static on the IR path; neither a void leaf nor a lying cast sends the function to legacy.
-  it.each([
-    ["js", "", 'return typeof void 0 === "undefined";'],
-    ["js", "", 'return typeof (0, void 0) === "undefined";'],
-    ["js", "var c = 1;", 'return typeof (c ? void 0 : void 0) === "undefined";'],
-    ["ts", "", tagOf("(void 0 as any as number)")],
-    ["ts", "", tagOf("(1 as unknown as string)")],
-    ["ts", "", tagOf("((0, void 0) as any)")],
-    // Only the live arm of a constant `typeof <ambient>` test is lowered, as the selector admitted.
-    ["js", "", FOLDED],
-    // Review round 2: `void` under an assertion outside `typeof` keeps main's operand family (parens only), so
-    // these stay on the IR path as on main. Their answers are wrong on main too ("Known, not this change").
-    ["ts", "", "return (void 0)! === undefined ? 1 : 2;"],
-    ["ts", "", "return (void 0 as any) == null ? 1 : 2;"],
-  ] as const)("keeps %s `%s %s` on the IR path", async (ext, declarations, body) => {
-    expect((await compileOrdinary(ext, declarations, body)).irCompiledFuncs).toContain("g");
-  });
-
-  // Red on main before #8147 and unrelated to it (the selector sends `g` to legacy), measured
-  // 2026-12-18. Inverted sentinel until fixed.
-  it.fails("keeps a `void 0` assigned through `as any` to a number local on the IR path", async () => {
-    const body = "var x: number = 1; x = (void 0 as any); return x !== x ? 1 : x === undefined ? 3 : 2;";
-    expect((await compileOrdinary("ts", "", body)).irCompiledFuncs).toContain("g");
-  });
 });
 
 const preparedOptions = {

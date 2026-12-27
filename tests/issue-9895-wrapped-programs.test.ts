@@ -3,17 +3,13 @@
 // #9895 — a program inside a function, as bundlers write it, keeps the method shortcuts of top-level strict code. Each
 // row calls methods with the receivers that sloppy and strict code see differently, and is checked against node.
 import { describe, expect, it } from "vitest";
+import { MANY_CALLS, MANY_METHODS } from "./helpers/many-methods.js";
 import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
-
-/** Only the instances of so large a prototype get a layout, and only named calls tell its size. */
-const NUMBERS = Array.from({ length: 128 }, (_, i) => i);
-const MANY_METHODS = NUMBERS.map((i) => `pp.many${i} = function () { return this.pos + ${i} };`).join(" ");
-const MANY_CALLS = `put([${NUMBERS.map((i) => `r.many${i}()`).join(", ")}]);`;
 
 const READER = `
   function Reader(text) { this.text = text; this.pos = 0; this.end = text.length; this.words = 0; this.kind = "none" }

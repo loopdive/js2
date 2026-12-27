@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Thomas Tränkler. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 const RETYPED = `let y = 1; y = "one"; return y;`;
 
@@ -98,7 +99,8 @@ async function run(source: string, target: "standalone" | "wasi"): Promise<strin
     view.setUint32(written, total, true);
     return 0;
   };
-  const imports = target === "wasi" ? { wasi_snapshot_preview1: { fd_write, proc_exit() {} } } : {};
+  const imports =
+    target === "wasi" ? { wasi_snapshot_preview1: { ...buildWasiPolyfill(), fd_write, proc_exit() {} } } : {};
   const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, imports);
   const exports = instance.exports as Record<string, any>;
   (exports.__module_init ?? exports._start)?.();
