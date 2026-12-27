@@ -28,6 +28,7 @@ import { type SetSites, setKeys } from "./operand-start.js";
 import { literalKeyOperands } from "./receiver-helper-sites.js";
 import { accessLocals, block } from "./wide-record-access.js";
 import { PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { contains, seek } from "../../../wasm/physical/code-columns.js";
 
 const miss = { op: "br_if", depth: 0 } as const;
 const eqz = { op: "i32.eqz" } as const;
@@ -132,10 +133,11 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
     return place;
   };
   const own = new Set(accesses.flatMap(({ index, withPlace }) => [index, withPlace]));
+  const calls = seek([], mod, { calls: accesses.map(({ index }) => index) });
   const functions = mod.functions.map((fn, index) => {
-    if (own.has(index)) return fn;
+    if (own.has(index) || !contains(fn.body, calls)) return fn;
     const literalKey = literalKeys(fn);
-    const rewrite = projectionRewriter((ops, child) => {
+    const rewrite = projectionRewriter(calls, (ops, child) => {
       const out: NeutralInstr[] = [];
       for (const [i, op] of ops.entries()) {
         const access = accesses.find((candidate) => isCall(op, candidate.index));

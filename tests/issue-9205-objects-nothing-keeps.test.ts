@@ -33,7 +33,7 @@ describe("#9205 instances that nothing keeps", { timeout: 120_000 }, () => {
     ],
   ])("kept by the `arguments` that show what a sloppy parameter holds, %s", async (_, code) => {
     const source = `
-      function D(a, b) { this.a = a; this.b = b; } function other() { var d = new D(1000, 2000); return d.a + d.b; }
+      function D(a, b) { this.a = a; this.b = b; } function other() { var d = new D(1000, 2000), e = new D(3000, 4000); return d === e ? 0 : d.a + e.b; }
       ${code}
       var kept = make(null); other(); other(); if (kept() !== 1) throw new Error("reused");`;
     expect(temporaryIn(source)).toEqual([]);

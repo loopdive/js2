@@ -20,7 +20,7 @@ import { onPacked, readingOf } from "../packed/reading.js";
 import { irStringConcatManySymbol } from "../string-runtime.js";
 import { rewriteBuffer } from "./rewriting.js";
 
-function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConcat {
+export function immutableConcat(instr: IrInstr | undefined): instr is IrInstrStringConcat {
   return (
     instr?.kind === "string.concat" && (instr.concatMode ?? "immutable") === "immutable" && instr.provider === undefined
   );

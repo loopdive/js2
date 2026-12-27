@@ -5,10 +5,11 @@
  * ask about an instruction is a look into a column.
  */
 import { changesAnything, ownEffectsOf, type IrEffects } from "../analysis/effects.js";
-import type { IrMemory, IrMemoryKind } from "../analysis/memory-kinds.js";
+import type { IrMemory } from "../analysis/memory-kinds.js";
 import { isFoldable, isNaNConstant } from "../analysis/operator-results.js";
 import { asksKind } from "../analysis/runtime-operations.js";
 import { mayAnswerRead } from "../analysis/stored-reads.js";
+import type { IrMemoryKind } from "../core/call-effects.js";
 import { isBufferList, operandFields, bufferFields, type BufferValue } from "../core/instruction-fields.js";
 import { labelOf } from "../core/labels.js";
 import { hasNestedBuffers, isBranch, isComparison, isLoop } from "../core/node-questions.js";
@@ -23,7 +24,7 @@ export const NO_LABEL = -1;
 export const Part = {
   /** It runs even if nothing reads its result. */
   hasEffect: 1 << 0,
-  /** It does more than answer a value: it writes, jumps, may throw, touches a slot or makes an object. */
+  /** It does more than answer a value or throw: it writes, jumps, touches a slot or makes an object. */
   isNoValue: 1 << 1,
   readsAnyMemory: 1 << 2,
   writesAnyMemory: 1 << 3,
@@ -53,6 +54,7 @@ export const Part = {
   isFoldable: 1 << 17,
   /** A write that a read behind it may see, see `readAnsweredBy`. */
   mayAnswerRead: 1 << 18,
+  mayThrow: 1 << 19,
 } as const;
 
 const JUMPS: ReadonlySet<IrInstr["kind"]> = new Set(["br.label", "early.return", "throw"]);
@@ -175,7 +177,7 @@ function flagsOf(instr: IrInstr, effects: IrEffects): number {
   const hasEffect = changesAnything(effects);
   const answers: { readonly [flag in keyof typeof Part]: boolean } = {
     hasEffect,
-    isNoValue: hasEffect || effects.creates || effects.readSlots.size > 0,
+    isNoValue: changesAnything({ ...effects, throws: false }) || effects.creates || effects.readSlots.size > 0,
     readsAnyMemory: effects.reads === "any",
     writesAnyMemory: effects.writes === "any",
     staysAtItsUse: instr.kind === "coerce.to_externref" || asksKind(instr),
@@ -193,6 +195,7 @@ function flagsOf(instr: IrInstr, effects: IrEffects): number {
     isLiteral: instr.kind === "const" || (instr.kind === "string.const" && !instr.message),
     isFoldable: isFoldable(instr),
     mayAnswerRead: mayAnswerRead(instr),
+    mayThrow: effects.throws,
   };
   let flags = 0;
   for (const name of Object.keys(Part) as (keyof typeof Part)[]) if (answers[name]) flags |= Part[name];

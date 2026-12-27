@@ -31,7 +31,7 @@ export interface Machine {
   define(into: Known, key: Key, value: Known): void;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
-  convert(values: Known, reason: string, at: ts.Node): void;
+  convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void;
   iterate(value: Known, at: ts.Node): Known;
   /** What an array, or an object like one, holds under its indexes. */
   elements(of: Known, at: ts.Node): Known;

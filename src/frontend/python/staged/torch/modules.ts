@@ -12,7 +12,7 @@ from torch.nn import init
 
 class Parameter(Tensor):
     def __init__(self, data, requires_grad=True):
-        super().__init__(data.shape, data.dtype, data._address, data._strides, data._storage)
+        super().__init__(data.shape, data.dtype, data._address, data._strides, data._storage, data.device)
         self.requires_grad = requires_grad
 
 
@@ -116,11 +116,13 @@ class Module:
         return self.train(False)
 
     def to(self, target):
-        torch._require_known(target, torch.float32)
+        for module in self.modules():
+            for _, tensor in module._own(Tensor):
+                tensor._move(target)
         return self
 
     def cpu(self):
-        return self
+        return self.to("cpu")
 
 
 class ModuleList(Module):
@@ -173,8 +175,8 @@ class Linear(Module):
         super().__init__()
         self.in_features = in_features
         self.out_features = out_features
-        self.weight = Parameter(torch.empty(out_features, in_features))
-        self.bias = Parameter(torch.empty(out_features)) if bias else None
+        self.weight = Parameter(torch.empty(out_features, in_features, device=device))
+        self.bias = Parameter(torch.empty(out_features, device=device)) if bias else None
         bound = 1 / math.sqrt(in_features)
         init.uniform_(self.weight, -bound, bound)
         if bias:
@@ -189,7 +191,7 @@ class Embedding(Module):
         super().__init__()
         self.num_embeddings = num_embeddings
         self.embedding_dim = embedding_dim
-        self.weight = Parameter(torch.empty(num_embeddings, embedding_dim))
+        self.weight = Parameter(torch.empty(num_embeddings, embedding_dim, device=device))
         init.normal_(self.weight)
 
     def forward(self, input):

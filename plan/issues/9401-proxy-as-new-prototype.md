@@ -79,6 +79,5 @@ What still stops, never with a wrong answer:
 - `Function.prototype.apply` with such an object as the list, and a key, an operand or a JSON getter that links the object
   in the middle of the expression that reads it.
 - `Object.setPrototypeOf(o, Object.create(new Proxy(o, {})))`.
-- Another prototype for an object that already has a proxy among its prototypes.
 - `Array.prototype` as the object, and `__proto__` through a computed key: a plain trap, without a name.
 - `{ __proto__: proxy }` in a literal (`dynamic-literal-prototype.ts`).
