@@ -1108,7 +1108,8 @@ goes through §8, not through a workflow edit.
 `quality-lane (speed)` compiles six Octane programs and Acorn (WasmGC and linear memory) with the compiler of the
 commit a queue entry is built on and with the entry's own, and times both builds in turns on the same runner
 (`benchmarks/speed-guard/`). It fails when a program takes 1.25 times as long or no longer runs. Only entries that
-change `src/` are measured. It runs in the queue, not on main.
+change `src/` are measured. It runs in the queue, not on main. A timed call has to contain several garbage collections
+(#9914), so keep `CALL_MS` far above the 25 ms that one takes in Splay.
 
 - Reproduce: `pnpm run check:speed --base <commit> [--only richards,acorn-linear]`.
 - Accept a loss in the PR's own issue file, by program and with a reason:
