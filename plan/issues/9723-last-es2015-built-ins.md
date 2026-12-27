@@ -69,8 +69,7 @@ pass on this branch.
 
 What still stops, never with a wrong answer:
 
-- a read of a primitive through a proxy, a wrapper object with a proxy above it, and `Number.prototype` itself after the
-  change (`sm/strict/primitive-this-getter.js` needs the read, and a second proxy for one object);
+- a wrapper object with a proxy above it, and `Number.prototype` itself after the change (reads of a primitive: #9748);
 - `eval` through a value of a string that only the run knows (#9734 gives the others their code).
 
 Main at 4f52b39604 failed `tests/issue-3518-native-realm-requirements.test.ts`: the row of `console.createTask` (#9761) named
