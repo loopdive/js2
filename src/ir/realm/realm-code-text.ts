@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9218) The code a program that makes realms gives another realm as text: `new other.Function("return this;")`,
- * `other.eval("(class {})")`. Each text the source spells (`realm-texts.ts`) becomes code of one function at the end of
+ * `other.eval("(class {})")`. Each text found for one (`realm-texts.ts`) becomes code of one function at the end of
  * the Script, `REALM_CODE(kind, count, a, b, c)`, which answers what the built-in `kind` answers for those `count`
  * arguments. The realm's built-in caller and `new` of a value call it (`program/dynamic-realm-code.ts`) in the
  * realm of the built-in, whose copy of the function makes that realm's objects (`realm-copies.ts`).
@@ -14,6 +14,7 @@ import { sourceTextOfTexts } from "../eval/function-kinds.js";
 import { declarationOfTexts } from "../eval/function-site-texts.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import {
+  INVALID_REALM_CODE,
   REALM_CODE,
   REALM_CODE_ARGUMENTS,
   REALM_CODE_COUNT,
@@ -26,8 +27,11 @@ import { evalCode } from "./realm-eval-code.js";
 import { freeNames, namesAtItsEnd, type ScriptNames } from "./realm-script-names.js";
 import { FUNCTION_HEADS, realmTexts, type FunctionKind, type RealmText } from "./realm-texts.js";
 
-/** `text` parsed as sloppy code, if it is a Script without an early error (`frontend/eval/script.ts`). */
-type ParseSloppyScript = (text: string) => ts.SourceFile | undefined;
+/**
+ * `text` parsed as sloppy code, if it is a Script without an early error (`frontend/eval/script.ts`); "error" where it
+ * certainly has one, undefined where neither is proven.
+ */
+type ParseSloppyScript = (text: string) => ts.SourceFile | "error" | undefined;
 
 /** The Script `text` with the function of the texts it gives other realms; itself where it gives none. */
 export function withRealmCode(fileName: string, text: string, parse: ParseSloppyScript): string {
@@ -89,6 +93,10 @@ const onlyOnce = (text: string): string => {
   return `if (${ran}) ${REALM_CODE_STOP}; ${ran} = true; `;
 };
 
+/** The arm of `pieces` that are no program. */
+const throwingArm = (kind: FunctionKind | "%eval%", pieces: readonly string[]): string =>
+  arm(kind, pieces, `return ${INVALID_REALM_CODE}();`, false);
+
 export const holdsTaggedTemplate = (node: ts.Node): boolean =>
   ts.isTaggedTemplateExpression(node) || ts.forEachChild(node, holdsTaggedTemplate) === true;
 
@@ -97,7 +105,7 @@ function functionArm(bound: ScriptNames, kind: FunctionKind, pieces: readonly st
   const keyword = FUNCTION_HEADS[kind];
   const made = declarationOfTexts(pieces, keyword);
   if (made === undefined) return undefined;
-  if (made === "error") return bound.has("SyntaxError") ? undefined : arm(kind, pieces, THROWN, false);
+  if (made === "error") return throwingArm(kind, pieces);
   const file = made.getSourceFile();
   // The function's own name binds in its expression, as CreateDynamicFunction's does not.
   const reachesScript = freeNames(file).some((name) => name.text === "anonymous" || bound.has(name.text));
@@ -107,8 +115,6 @@ function functionArm(bound: ScriptNames, kind: FunctionKind, pieces: readonly st
     ? undefined
     : arm(kind, pieces, `return (${file.text});`, holdsTaggedTemplate(file));
 }
-
-const THROWN = 'throw new SyntaxError("Invalid text of dynamic code");';
 
 /** {@link evalCode} of a call's one argument, one of `texts`; `declares`: no Script's text too. */
 function evalArm(
@@ -120,6 +126,7 @@ function evalArm(
 ): string | undefined {
   const [text] = pieces;
   const file = text === undefined || pieces.length !== 1 ? undefined : parse(text);
+  if (file === "error") return throwingArm("%eval%", pieces);
   if (!file) return undefined;
   const isShared = (name: string) => texts.some((other) => other.pieces.some((it) => it !== text && it.includes(name)));
   const made = evalCode(bound, file, declares, isShared);
