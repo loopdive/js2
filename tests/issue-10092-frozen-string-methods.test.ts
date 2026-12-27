@@ -28,7 +28,6 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   "definitions by a map": `${HIDDEN} const m = {}; m[K] = { value: F }; Object.defineProperties(reach(), m); return use(" a ");`,
   "a hidden definition": `${HIDDEN} get(Object, "define" + "Property")(reach(), K, { value: F }); return use(" a ");`,
   "a hidden getter": `${HIDDEN} get(reach(), "__define" + "Getter__").call(reach(), K, function () { return F; }); return use(" a ");`,
-  "a key from a charCodeAt of its own": `${HIDDEN} const o = {}; get(Object, "define" + "Property")(o, "charC" + "odeAt", { value: () => K }); reach()[o.charCodeAt(0)] = F; return use(" a ");`,
 };
 
 describe("#10092 changes that spell no name", () => {

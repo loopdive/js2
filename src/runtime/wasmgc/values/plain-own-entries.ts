@@ -97,14 +97,17 @@ export function eachEntry(
   ];
 }
 
+/** Parameter `index`, passed as a JavaScript value, as an object. */
+export const passedObject = (index: number): NeutralInstr[] => [get(index), { op: "value.to_object" }];
+
 /**
- * Leaves the block around it unless `parameter` is a plain object with no other mark than `allowed`; it goes to
+ * Leaves the block around it unless `object` pushes a plain object with no other mark than `allowed`; it goes to
  * `owner`.
  */
 export const admitPlainObject = (
   d: PlainObjectOperands,
   owner: number,
-  parameter = 0,
+  object: readonly NeutralInstr[] = passedObject(0),
   allowed: number = PLAIN_MARKS,
 ): NeutralInstr[] => {
   const leave: NeutralInstr = { op: "br_if", depth: 0 };
@@ -113,13 +116,11 @@ export const admitPlainObject = (
     n(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     leave,
-    get(parameter),
-    { op: "value.to_object" },
+    ...object,
     objectIs(d.objectTypeIdx),
     { op: "i32.eqz" },
     leave,
-    get(parameter),
-    { op: "value.to_object" },
+    ...object,
     objectAs(d.objectTypeIdx),
     set(owner),
     ...guardOrdinaryObject(
