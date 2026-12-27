@@ -1325,7 +1325,7 @@ function materializePhysicalProgram(
   const classes = reserveSealedClasses(
     reservations,
     module.types,
-    plan.sealedClasses ?? [],
+    plan.sealedClasses,
     stringTypes && { kind: "ref", typeIdx: stringTypes.layout.anyStrTypeIdx },
     (type) => vectorTypes && nativeVectorPhysicalType(vectorTypes, type),
   );

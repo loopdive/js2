@@ -45,6 +45,22 @@ export function sealedClasses(
   return [...found.values()];
 }
 
+/**
+ * Whether a type names a class, also one that `sealedClasses` leaves out: the passes may have taken out all that made or
+ * asked an instance, and a parameter for it stays.
+ */
+export function namesSealedClass(functions: readonly PreparedIrFunction[]): boolean {
+  const isNamed = (type: IrType | null): boolean => type?.kind === "val" && type.typeRef?.binding.kind === "class";
+  let found = functions.some(
+    ({ params, resultTypes, blocks }) =>
+      params.some(({ type }) => isNamed(type)) ||
+      resultTypes.some(isNamed) ||
+      blocks.some(({ blockArgTypes }) => blockArgTypes.some(isNamed)),
+  );
+  if (!found) forEachInstr(functions, ({ resultType }) => (found ||= isNamed(resultType)));
+  return found;
+}
+
 /** The places that make an instance of a constructor. One without a prototype is undefined (`sealed-values.ts`). */
 export function sealedAllocations(functions: readonly PreparedIrFunction[]): number {
   let count = 0;
@@ -94,11 +110,11 @@ function twinDepths(shapes: readonly IrClassShape[]): ReadonlyMap<IrClassId, num
 export function reserveSealedClasses(
   tx: PhysicalModuleReservations,
   types: readonly TypeDef[],
-  classes: readonly PhysicalSealedClass[],
+  classes: readonly PhysicalSealedClass[] | undefined,
   stringType: ValType | undefined,
   vectorType: (type: IrType) => ValType | undefined,
 ): SealedClassTypes | undefined {
-  if (!classes.length) return undefined;
+  if (!classes) return undefined;
   const shapes = classes.map((row) => row.shape);
   const depthOf = twinDepths(shapes);
   const copiesOf = new Map<IrClassId | undefined, number>();
@@ -111,7 +127,7 @@ export function reserveSealedClasses(
     indexOf.set(classId, next);
     next += 1 + (copiesOf.get(classId) ?? 0);
   }
-  /** That of a class no body names is the header's: it has no instance, so a slot of it only ever holds null. */
+  /** That of a class no body names is the first one's: it has no instance, so a slot of it only ever holds null. */
   const structOf = (classId: IrClassId): number => indexOf.get(classId) ?? root;
   const fieldType = (type: IrType): ValType => {
     if (type.kind === "string" && stringType) return stringType;
@@ -142,6 +158,8 @@ export function reserveSealedClasses(
       ...(final && { final }),
     });
   };
+  if (!shapes.length)
+    tx.reserveType("physical:sealed-class:none", { kind: "struct", name: "NoInstance", fields: [], superTypeIdx: -1 });
   for (const shape of shapes) {
     const { classId, parent } = shape;
     const above = parent ? structOf(parent.classId) + depthOf.get(classId)! : -1;
