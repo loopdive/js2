@@ -18,7 +18,10 @@ function indexed(text: string) {
   };
   visit(sourceFile);
   const declaration = names.find(({ parent }) => ts.isVariableDeclaration(parent) || ts.isParameter(parent))!.parent;
-  const index = indexSources(sourceFile, checker, true, onlyModule(sourceFile));
+  const index = indexSources(sourceFile, checker, true, onlyModule(sourceFile), {
+    isAudit: false,
+    runsDynamicCode: true,
+  });
   const symbol = checker.getSymbolAtLocation((declaration as ts.VariableDeclaration).name)!;
   const [first] = index.parts.all.get(symbol) ?? [];
   const partOf = (name: ts.Identifier) => index.parts.of.get(name);
