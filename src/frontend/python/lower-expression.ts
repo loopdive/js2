@@ -106,10 +106,12 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     if (/[\ud800-\udfff]/.test(at.value)) refuse("characters beyond U+FFFF are not supported", at);
     return textConstant(body, at.value);
   },
-  name: (body, at) =>
-    at.name === "__name__" && !body.isVariable(at.name)
-      ? textConstant(body, body.module.moduleName)
-      : body.read(at.name, at),
+  name: (body, at) => {
+    if (at.name === "__name__" && !body.isVariable(at.name)) return textConstant(body, body.module.moduleName);
+    const value = body.module.floats.get(at.name);
+    if (value !== undefined && !body.isLocal(at.name)) return { type: "float", id: floatConstant(body, value) };
+    return body.read(at.name, at);
+  },
   list: lowerList,
   format: (body, { parts }) => formattedText(body, parts, (value) => lowerExpression(body, value)),
   plus: unsupported("'+' in front of a value is"),
@@ -175,7 +177,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
         type: "float",
         id: floatConstant(
           body,
-          memberOf(library, at, ({ constants }) => constants),
+          body.module.library(library)?.floats.get(at.name) ?? memberOf(library, at, ({ constants }) => constants),
         ),
       };
     const own = body.unfinished(at.object);
