@@ -30,6 +30,9 @@ That is a hidden dependency.
 
 ## Implementation Plan
 
+- (Thomas, 2026-12-27) Follow the names that callers pass: a key that is a parameter has the texts of all calls of its
+  function, where all are in sight (`src/ir/functions/calls-in-sight.ts` answers that for numbers). A use then lists its
+  keys, and `pinDataMethods` holds the methods with those names. That helps a program's own functions too.
 - Carry the answer of `asksUnspelledKey` (`src/ir/realm/unspelled-keys.ts`) into the prepared program, next to
   `wholeRuntime`, and ask it in `native-realm-requirements.ts`.
 - A use says when its key is the text of a number. `pinDataMethods` doesn't count it unless the program asks for a key
