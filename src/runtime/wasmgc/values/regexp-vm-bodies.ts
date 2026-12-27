@@ -345,18 +345,56 @@ function currentUnit(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   ];
 }
 
-// SAVE consumes no input. When the following CHAR fails, the saved value
-// cannot reach a successful path. Keep the two step charges, including
-// the normal budget handoff when only one step remains.
+type Arm = readonly [op: ReOp, code: NeutralInstr[]];
+
+/** Each opcode advances PC, fails the attempt or returns a match. */
+function dispatch(arms: Arm[], otherwise: NeutralInstr[]): NeutralInstr[] {
+  return arms.reduceRight((rest, [op, code]) => if_(eq(get(OP), c(op)), code, rest), otherwise);
+}
+
 function executeStep(operands: Readonly<RegExpRunOperands>, spill: NeutralInstr[]): NeutralInstr[] {
-  const ordinary = [...spill, ...dispatch(operands)];
-  if (operands.deferBacktrackFrames === false) return ordinary;
+  const match: NeutralInstr[] = [
+    ...get(STACK),
+    { op: "global.set", index: operands.stackPoolGlobalIdx },
+    ...c(1),
+    { op: "return" },
+  ];
+  const character: Arm = [ReOp.CHAR, charArm()];
+  const folded: Arm = [ReOp.CHARI, foldedCharArm()];
+  const unit: Arm[] = [
+    [ReOp.ANY, anyArm()],
+    [ReOp.CLASS, classArm(operands)],
+  ];
+  const point: Arm = [ReOp.CPCLASS, cpClassArm(operands)];
+  const rest: Arm[] = [
+    [ReOp.SAVE, saveArm(operands)],
+    [ReOp.BOL, anchorArm(operands, false)],
+    [ReOp.EOL, anchorArm(operands, true)],
+    [ReOp.WBOUND, wboundArm(operands)],
+    [ReOp.BACKREF, backrefArm(operands)],
+    [ReOp.LOOKAROUND, lookaroundArm(operands)],
+    [ReOp.PROGRESS, progressArm(operands)],
+    [ReOp.CLEAR, clearArm(operands)],
+  ];
+  if (operands.deferBacktrackFrames === false) {
+    const split: Arm = [ReOp.SPLIT, [...saveAlternative(operands, B, SP), ...set(PC, get(A))]];
+    const jump: Arm = [ReOp.JMP, set(PC, get(A))];
+    return dispatch([character, folded, ...unit, point, split, jump, ...rest], match);
+  }
+  // SAVE consumes no input. When the following CHAR fails, the saved value
+  // cannot reach a successful path. Keep both steps and the budget handoff.
   const next = (word: number) => readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH + word);
   const miss = andThen(
     eq(get(OP), c(ReOp.SAVE)),
     andThen(eq(next(0), c(ReOp.CHAR)), and(lt(get(STEPS), get(BUDGET)), ne(get(CH), next(1)))),
   );
-  return if_(miss, [...inc(STEPS), ...set(FAILED, c(1))], ordinary);
+  const slow = if_(
+    miss,
+    [...inc(STEPS), ...set(FAILED, c(1))],
+    [...spill, ...dispatch([...rest, folded, point], match)],
+  );
+  // These frequent arms never write a capture or need the general spill check.
+  return dispatch([character, ...unit], slow);
 }
 
 // A branch does not consume input. Only read the subject when the
@@ -426,44 +464,6 @@ function backtracking(operands: Readonly<RegExpRunOperands>) {
     spill: if_(andThen(candidate, changesState), [...spillChoice(operands), ...clear(), ...protectCaptures(operands)]),
     resume: if_(pendingChoice(), [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP)), ...clear()], pop),
   };
-}
-
-/** Each opcode advances PC, fails the attempt or returns a match. */
-function dispatch(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const { stackPoolGlobalIdx } = operands;
-  const arm = (op: ReOp, body: NeutralInstr[]) => (rest: NeutralInstr[]) => if_(eq(get(OP), c(op)), body, rest);
-  const arms = [
-    arm(ReOp.CHAR, charArm()),
-    arm(ReOp.CHARI, foldedCharArm()),
-    arm(ReOp.ANY, anyArm()),
-    arm(ReOp.CLASS, classArm(operands)),
-    arm(ReOp.CPCLASS, cpClassArm(operands)),
-  ];
-  if (operands.deferBacktrackFrames === false) {
-    // The legacy emitter keeps its original instruction order.
-    arms.push(
-      arm(ReOp.SPLIT, [...saveAlternative(operands, B, SP), ...set(PC, get(A))]),
-      arm(ReOp.JMP, set(PC, get(A))),
-    );
-  }
-  arms.push(
-    arm(ReOp.SAVE, saveArm(operands)),
-    arm(ReOp.BOL, anchorArm(operands, false)),
-    arm(ReOp.EOL, anchorArm(operands, true)),
-    arm(ReOp.WBOUND, wboundArm(operands)),
-    arm(ReOp.BACKREF, backrefArm(operands)),
-    arm(ReOp.LOOKAROUND, lookaroundArm(operands)),
-    arm(ReOp.PROGRESS, progressArm(operands)),
-    arm(ReOp.CLEAR, clearArm(operands)),
-  );
-  // MATCH checks the stack back into the pool and returns success.
-  const match: NeutralInstr[] = [
-    ...get(STACK),
-    { op: "global.set", index: stackPoolGlobalIdx },
-    ...c(1),
-    { op: "return" },
-  ];
-  return arms.reduceRight((rest, wrap) => wrap(rest), match);
 }
 
 /**

@@ -76,6 +76,15 @@ check("(a)(?<=b(?:b|c)a)(b)\\1", "bcaba", "g");
 check("(a)(?<!b(?:b|c)a)(b)\\1", "bdaba", "g");
 check("(a)(?:(?=b(?:d|c))x|bc)\\1", "abca", "g");
 check("(a)(?:(?!b(?:d|c))x|bc)\\1", "abca", "g");
+// #9813. Miss an inner choice with an older one pending, then roll back a capture.
+check("^(?:a(?:[xz]q|b(c))X|abc)d$", "abcd", "g");
+check("^(?:a(?:.q|b(c))X|abc)d$", "abcd", "g");
+check("^(?:a(?:[^x]q|b(c))X|abc)d$", "abcd", "y");
+check("(?<=(?:xa|b.))c", "b\nc", "g");
+check("(?<=(?:xa|b.))c", "b\nc", "gs");
+check("(?<=(?:x[ab]|b[^z]))c", "bac", "g");
+check("^(?:[^a]|a)(?:.|$)", "a", "g");
+check("^(?:[ab]+c|a+)$", "a".repeat(145), "g");
 // The remaining cases require live captures, progress slots or a nested assertion.
 check("^(a)(?!(b)x)bc\\1", "abca", "g");
 check("^(a)(?=(b|c))b\\2\\1", "abba", "g");
@@ -92,21 +101,23 @@ describe("#9736 #9745 capture storage across pending alternatives and pooled sta
   }
 });
 
-it.each(["a", "[ab]", "."])("#9793 #9891 charges the split, %s and the failed capture at the step limit", (unit) => {
-  // 3 setup + 7463 * 182 loop steps + 3 failed repeat + 7464 * 2
-  // exits = 1,373,200 steps, exactly the budget. A second ^ adds one.
+it.each([
+  ["#9793 SAVE and a failed CHAR", String.raw`^(?=a)(?:a(?:\B){179})*(b)`, "a"],
+  ["#9813 SPLIT and a failed CHAR", String.raw`(?=a)(?:a(?:\B){178})*(?:bx|c)`, "a"],
+  ["#9891 CLASS", String.raw`^(?=a)(?:[ab](?:\B){179})*(b)`, "a"],
+  ["#9891 ANY", String.raw`^(?=a)(?:.(?:\B){179})*(b)`, "a"],
+  ["#9891 failed CHAR", String.raw`^^(?=a)(?:a(?:\B){179})*(b)`, "z"],
+  ["#9891 failed CLASS", String.raw`^^(?=a)(?:[ab](?:\B){179})*(b)`, "z"],
+])("charges both steps at the limit for %s", (_, pattern, last) => {
+  // SAVE: 3 setup + 7463 * 182 loop steps + 3 failed repeat + 7464 * 2 exits.
+  // SPLIT: 2 setup + 7463 * 181 loop steps + 3 failed repeat + 7464 * 3 exits.
+  // A final z fails CHAR or CLASS one step earlier. The extra anchor compensates.
+  // Each costs exactly 1,373,200 steps. Another ^ adds one.
   // The lookahead excludes linear retry. The test VM traps at the cap.
-  const pattern = String.raw`^(?=a)(?:${unit}(?:\B){179})*(b)`;
-  const texts = ["a".repeat(7464)];
-  // With a final z, CHAR or CLASS fails one step earlier than the
-  // boundary assertion. One extra anchor brings it back to the cap.
-  if (unit !== ".") texts.push("a".repeat(7463) + "z");
-  const programs = nativeRegExpSearches(["", "^", "^^"].map((prefix) => ({ pattern: prefix + pattern, flags: "" })));
-  for (const [index, text] of texts.entries()) {
-    const pair = programs.slice(index, index + 2);
-    expect(pair.map((program) => program.search("interpreter", { text, sticky: true }))).toEqual([
-      "no match",
-      "unreachable",
-    ]);
-  }
+  const programs = nativeRegExpSearches([pattern, "^" + pattern].map((pattern) => ({ pattern, flags: "" })));
+  const text = "a".repeat(7463) + last;
+  expect(programs.map((program) => program.search("interpreter", { text, sticky: true }))).toEqual([
+    "no match",
+    "unreachable",
+  ]);
 });

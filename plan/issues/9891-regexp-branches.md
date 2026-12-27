@@ -11,7 +11,7 @@ task_type: performance
 area: runtime
 language_feature: regexp
 goal: npm-library-support
-related: [8988, 9745, 9790, 9793]
+related: [8988, 9745, 9790, 9793, 9813]
 ---
 
 # Follow RegExp branches without reloading the same input unit
@@ -41,25 +41,23 @@ Counts describe interpreter work and cannot predict elapsed time.
 
 ## Implementation
 
-The Prepared loop now follows JMP and SPLIT before fetching a code
-unit. On a SPLIT it tests a leading CHAR, ANY or CLASS when another
-step remains. On failure it jumps to the second path without disturbing
-any earlier choice. On success it saves the position from before the
-test, including in lookbehind. Other instructions use the normal path.
-The loop still charges both operations and performs the usual budget
-handoff. The pending choice still spills before a possible capture write.
+[PR #9579](https://github.com/loopdive/js2/pull/9579) already tests a
+leading CHAR, ANY or CLASS in the same step of the dispatch loop as a
+SPLIT. A successful test saves the pre-test position and a miss leaves
+any older choice intact. Both instructions count toward the budget.
 
-A table replaces the nested dispatch tree. The old emitter keeps the
-same order. Both paths use the same predicates and the same code to
-advance or fail. The two runtime files shrink by 175 lines together.
-
-In the same 110-document Linear trace as above the dispatcher ran
-193,210 times instead of 240,160. The checksum stayed at 8,260. The
-counters were in separate diagnostic modules.
+This change builds on that implementation. The Prepared matcher now
+handles JMP and SPLIT before fetching the input unit. A jump or an
+ineligible choice needs no subject read. A fused choice reads exactly
+once, including in lookbehind. The ordinary CHAR, ANY and CLASS paths
+keep the predecessor's bypass of the capture spill check. The ordinary
+unit arms share their success and failure handling. The legacy path
+keeps its original instruction order. The two runtime files together
+shrink by seven lines relative to #9579.
 
 ## Validation
 
-- 77 tests across eight focused suites passed. The budget tests reach
+- 80 tests across eight focused suites passed. Six budget cases reach
   exactly 1,373,200 steps, then exceed the limit by one. The tests also
   distinguish dotAll by the winning capture and exercise stack growth.
 - 184 selected standalone IR test262 tests passed without skips.
@@ -72,35 +70,39 @@ counters were in separate diagnostic modules.
 
 ## Measurement
 
-Node 25.9.0, marked 18.0.2, dynamic npm-compat driver, O4 with static
-linkage. Two processes reverse the order of IR modules. Each rotates
-the timing order, discards four warm-up groups and measures eight
-groups of four batches of 440 documents per backend. Times are medians
-in microseconds per document. Savings use paired times within batches.
+2026-12-27, Node 25.9.0, marked 18.0.2, dynamic npm-compat driver, O4
+with static linkage. Main was 19559ff71f13a and #9579 was b0844fd822c84.
+Two processes reversed the order of IR modules. Each rotated the timing
+order, discarded four warm-up groups and measured eight groups of four
+batches of 440 documents per backend. Times are medians in microseconds
+per document. The last two columns compare paired batches against #9579.
 
-| Backend | Main | Early branches only | Combined | Saved | Faster pairs | V8 | Direct Wasm |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| WasmGC | 21.009 | 18.889 | 17.803 | 15.45% | 60/64 | 2.477 | 443.614 |
-| Linear | 23.222 | 21.363 | 19.640 | 15.36% | 64/64 | 2.470 | 454.413 |
+| Backend | Main | #9579 | #9891 alone | Combined | V8 | Direct Wasm | Saved over #9579 | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| WasmGC | 21.007 | 18.258 | 17.899 | 16.965 | 2.463 | 421.749 | 7.19% | 52/64 |
+| Linear | 23.301 | 19.781 | 19.624 | 18.729 | 2.449 | 457.548 | 5.09% | 63/64 |
 
-The two orders saved 15.45% and 15.45% for WasmGC, 16.95% and
-14.00% for Linear. Empty calls per batch took 2.77 → 2.72 µs and
-2.87 → 3.09 µs respectively. The faster backend reached 0.139× V8
-on this short Markdown workload. The separate results below include
-a module size increase of 344 and 522 bytes respectively.
+The two orders saved 7.73% and 6.51% over #9579 on WasmGC, 6.43% and
+3.55% on Linear. The combined savings against main were 19.38% and
+19.40%. The two branches share work, so their gains do not add.
+WasmGC reached 0.145× V8 and Linear 0.131×. Median empty harness
+calls per batch took 1.95 → 2.35 µs and 2.44 → 2.73 µs, respectively.
+The modules grew by 56 and 79 bytes over #9579.
 
 | Backend | Compiler s | O4 s | Wasm compile ms | Init ms | First document ms | Bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| WasmGC base | 8.50 | 1.45 | 1.67 | 2.27 | 12.90 | 1,032,551 |
-| WasmGC change | 7.09 | 1.33 | 1.61 | 2.29 | 13.03 | 1,032,895 |
-| Linear base | 6.92 | 1.66 | 0.99 | 0.46 | 9.57 | 1,384,735 |
-| Linear change | 6.80 | 1.45 | 1.05 | 0.46 | 9.55 | 1,385,257 |
-| Direct Wasm | 5.43 with O4 | included | 3.21 | 24.94 | 19.52 | 1,243,081 |
-| Native JS | — | — | — | — | 5.07 | — |
+| WasmGC #9579 | 7.12 | 1.41 | 1.85 | 2.68 | 15.06 | 1,032,839 |
+| WasmGC combined | 7.15 | 1.33 | 1.76 | 2.52 | 15.44 | 1,032,895 |
+| Linear #9579 | 6.68 | 1.47 | 1.12 | 0.51 | 10.79 | 1,385,178 |
+| Linear combined | 6.68 | 1.45 | 1.16 | 0.51 | 10.41 | 1,385,257 |
+| Direct Wasm | 5.43 with O4 | included | 3.48 | 29.42 | 23.31 | 1,243,081 |
+| Native JS | — | — | — | — | 5.38 | — |
 
 Cold times come from twelve fresh processes per variant after reading
-the module or importing the package. Compiler times are individual
-builds under changing load. The reviewed code reproduced both measured
-binaries byte for byte (WasmGC 54a7951d9c68a8a3, Linear 92466204f57135e1).
-The regular O4 driver omitted the unsupported Binaryen flatten pass
-for try_table. There is no evidence for a cold-start improvement.
+the module or importing the package, after the test suites finished.
+A run under concurrent test load gave higher first-document times
+on both backends with the change. There is no consistent cold win.
+Compiler times are single builds under changing load. The reviewed
+code reproduced both measured binaries byte for byte (WasmGC SHA-256
+prefix f4e6f8a843bf1119 and Linear 16f41d819b9bf624). The O4 driver
+omitted the unsupported Binaryen flatten pass for try_table.
