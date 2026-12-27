@@ -38,7 +38,7 @@ function accessor(name: string, kind: MemberKind): string {
   const key = JSON.stringify(name);
   if (kind === "method") return `  ${name}(...args) { return run(${operation("call")}, this, ${key}, args); }`;
   return `  get ${name}() { return askEmpty(${operation("get")}, this.${B}id, ${key}); }
-  set ${name}(value) { assign(this, ${key}, value); }`;
+  set ${name}(value) { assign(this, ${key}, value, ${kind === "assignedMethod"}); }`;
 }
 
 const accessors = (members: PageNames["members"]): string =>
@@ -322,7 +322,7 @@ export function pageLibrary(names: PageNames): string {
 ${pageObjects({ members, accessors: prototype, symbols, hasNames: parts.has("names"), hasPrototypes })}
 
 ${LINE(parts, hasPrototypes)}
-const objects = [];
+const objects = ${when("names", "slots()", "[]")};
 const functions = [];
 const numbers = new Map();
 
@@ -337,10 +337,10 @@ ${when("bytes", BYTES.written)}  return fromPage(value);
 /** Whether \`value\` is an object of the program, which the page can only copy. */
 const isOwn = (value) => typeof value === "object" && value !== null && !(value instanceof PageObject);
 
-/** An object under a name that the page's object does not have stays the program's own, and the same. */
-function assign(object, name, value) {
+/** Ask who owns a method before assigning it. A saved method still invokes the page's implementation by name. */
+function assign(object, name, value, mayBeMethod) {
   const id = object.${B}id;
-  const isOfPage = id !== undefined && (!isOwn(value) || askEmpty(${operation("takes")}, id, name));
+  const isOfPage = id !== undefined && ((!mayBeMethod && !isOwn(value)) || askEmpty(${operation("takes")}, id, name));
   if (isOfPage) askOne(${operation("set")}, id, name, toPage(value));
   else Object.defineProperty(object, name, { value, writable: true, enumerable: true, configurable: true });
 }
@@ -394,7 +394,7 @@ ${hasPrototypes ? `    case ${TAG.object}: return prototypes[value.content] ?? o
     case ${TAG.error}: return errorOf(value.content);
 ${when("promises", PROMISES)}${when("iterators", ITERATORS.fromPage)}${when("bigints", BIGINTS.fromPage)}    case ${TAG.record}: return recordOf(value.content);
   }
-  throw new TypeError("The IR path does not take this value from the page yet");
+  throw new TypeError("js2 does not take this value from the page yet");
 }
 
 /** How many requests of the program are being answered. */

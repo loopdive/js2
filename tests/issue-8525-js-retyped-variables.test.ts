@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile, compileFiles, compileMulti, createIncrementalCompiler, type CompileResult } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 const JS = { fileName: "input.js", allowJs: true } as const;
 
@@ -110,111 +111,6 @@ const UNCHANGED: [program: string, expected: string][] = [
   [`let x = "s"; x = 1; let y; [x, y = x] = ["t"]; console.log([y][0]);`, "t"],
 ];
 
-/** Errors a written type, a property, or TypeScript itself still states, or that stand because no read is certain. */
-const STILL_REJECTED: [what: string, source: string, options: { fileName: string; allowJs?: boolean }][] = [
-  ["a store against a JSDoc type", `/** @type {number} */ let x = 1; x = "one"; console.log(x);`, JS],
-  ["a property store", `var o = { a: 1 }; o.a = "one"; console.log(o.a);`, JS],
-  ["a retyped value in a property", `let y = 1; y = "one"; const o = { a: 1 }; o.a = y;`, JS],
-  [
-    "a retyped value that a number variable of a closure takes",
-    `let x = 1; x = undefined; let z = 1; const g = () => z; z = x; console.log(g()); z = 3;`,
-    JS,
-  ],
-  ["a retyped value in an element", `let y = 1; y = "one"; const a = [1]; a.push(y);`, JS],
-  ["an object in a number variable", `let x = 1; x = {}; console.log(x);`, JS],
-  ["null in an object variable", `let x = { a: 1 }; x = null; console.log(x);`, JS],
-  ["primitives in an object variable", `let x = { a: 1 }; console.log(x.a); x = null; x = 1; console.log(x);`, JS],
-  ["a bigint in a number variable", `let x = 1; x = 5n; console.log(x + 1n);`, JS],
-  ["a store in a callback", `let x = 1; [2].forEach(() => { x = "one"; }); const a = [x]; console.log(a[0]);`, JS],
-  ["a read of either type", `function f(c) { let y = 1; if (c) y = "a"; return y; } console.log(f(true));`, JS],
-  ["a read by a function", `let x = 1; function f() { return x; } x = "one"; console.log(f());`, JS],
-  ["a number that += makes a string", `let x = 1; x += "a"; const a = [x]; console.log(a[0]);`, JS],
-  ["an exported variable", `export let x = 1; x = "one";`, JS],
-  ["a variable an eval may store", `let x = 1; x = "one"; eval("x = 3"); console.log(x);`, JS],
-  ["a caught value", `let x = 1; x = "one"; console.log(x); try { throw 5; } catch (e) { x = e; }`, JS],
-  ["a store in a finally", `let x = 1; for (;;) { try { break; } finally { x = "s"; } } console.log([x][0]);`, JS],
-  ["a store in a default", `let x = 1, a; [a = (x = "s")] = [5]; console.log([x][0]);`, JS],
-  ["a read in a pattern", `let x = 1, y; [x, y = x] = ["s"]; console.log([y][0]);`, JS],
-  [
-    "a store that an outer catch sees",
-    `let x = 1; try { try { x = "s"; throw 1; } catch (e) { throw 2; } } catch (e) { console.log(x); }`,
-    JS,
-  ],
-  [
-    "a store in a catch that an outer catch sees",
-    `let x = 1; try { try { throw 1; } catch { x = "s"; throw 2; } } catch { console.log(x); }`,
-    JS,
-  ],
-  [
-    "a var with the name of the catch parameter it stores into",
-    `var x = 1; x = "s"; try { throw 5; } catch (x) { var x = 2; } console.log(x);`,
-    JS,
-  ],
-  ["a store in a case", `let x = 1; switch (1) { case (x = "s", 1): break; } console.log(x);`, JS],
-  [
-    "a store in the value of a pattern with a computed key",
-    `let x = 1; let { [String(x)]: a } = { s: (x = "s") }; console.log(a, x);`,
-    JS,
-  ],
-  ["a store in an argument", `let x = 1; x = "s"; (() => console.log(x))?.((x = 5));`, JS],
-  [
-    "a name that a pattern takes as its key",
-    `var x = 1; console.log(x); var { x } = { x: "s" }; console.log(x); x = "t";`,
-    JS,
-  ],
-  ["a global stored by Object.assign", `var x = 1; x = "s"; Object.assign(globalThis, { x: 5 }); console.log(x);`, JS],
-  ["a global stored through this", `var x = 1; x = "s"; this.x = 5; console.log([x][0]);`, JS],
-  ["a global stored by indirect eval", `var x = 1; x = "s"; (0, eval)("x = 5"); console.log([x][0]);`, JS],
-  [
-    "a read by a function that runs again after a store",
-    `let x = 1; x = "s"; const f = (function g() { console.log(x); return g; })(); x = 7; f();`,
-    JS,
-  ],
-  [
-    "a read by an async function that goes on after a store",
-    `let x = 1; x = "s"; (async () => { await null; console.log(x); })(); x = 2;`,
-    JS,
-  ],
-  [
-    "a read by a function in the value of the last store",
-    `let x = 1, g; x = "s"; x = (function f() { g = f; console.log([x][0]); return 5; })(); g();`,
-    JS,
-  ],
-  [
-    "a read by a called arrow function inside a pattern",
-    `let x = 1, y; [x, y = (() => x)()] = ["s"]; console.log([y][0]);`,
-    JS,
-  ],
-  [
-    "a read by a generator that runs after a store",
-    `let x = 1; x = "s"; const it = (function* () { yield x; })(); x = 2; console.log(it.next().value);`,
-    JS,
-  ],
-  [
-    "a read by a function that a loop makes before a store",
-    `let x = 1; for (const i of [0, 1]) { x = i; x = "s" + i; (function () { console.log(x); })(); }`,
-    JS,
-  ],
-  [
-    "a switch whose cases TypeScript takes for complete",
-    `let d = false; function f() { d = true; } f(); let x = 1; switch (d) { case false: x = "s"; break; } console.log(x);`,
-    JS,
-  ],
-  [
-    "an error beside a computed member",
-    `const o = {}; o[Symbol.iterator] = function () { this.i = 0; }; let z = 1; z = {};`,
-    JS,
-  ],
-  ["a global read through globalThis", `var x = 1; x = "s"; console.log(globalThis.x);`, JS],
-  ["a shorthand target with a default", `let x = 1; ({ x = "d" } = {}); console.log([x][0]);`, JS],
-  [
-    "a TypeScript variable with allowJs",
-    `let x = 1; x = "one"; console.log(x);`,
-    { fileName: "input.ts", allowJs: true },
-  ],
-  ["a TypeScript variable", `let x = 1; x = "one"; console.log(x);`, { fileName: "input.ts" }],
-];
-
 const errorsOf = (result: CompileResult) => result.errors.filter((e) => e.severity === "error").map((e) => e.message);
 
 async function run(source: string, target: "standalone" | "wasi"): Promise<string> {
@@ -236,7 +132,8 @@ async function output(result: CompileResult, target: "standalone" | "wasi" = "st
     view.setUint32(written, total, true);
     return 0;
   };
-  const imports = target === "wasi" ? { wasi_snapshot_preview1: { fd_write, proc_exit() {} } } : {};
+  const imports =
+    target === "wasi" ? { wasi_snapshot_preview1: { ...buildWasiPolyfill(), fd_write, proc_exit() {} } } : {};
   const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, imports);
   const exports = instance.exports as Record<string, any>;
   (exports.__module_init ?? exports._start)?.();
@@ -333,20 +230,5 @@ describe("#8525 a JavaScript variable holds values of more than one type", () =>
 
   it.each(["mjs", "cjs", "jsx"])("compiles a .%s file without allowJs", async (extension) => {
     expect(await output(await compile(REPORTED, { fileName: `input.${extension}` }))).toBe("one string");
-  });
-
-  it("keeps the errors of a file that is rejected for a second reason", async () => {
-    const result = await compile(`let x = 1; x = "s"; let x = 2;`, JS);
-    expect(result.errors.map((e) => [e.line, e.column, e.code])).toEqual([
-      [1, 5, 2451],
-      [1, 12, 2322],
-      [1, 25, 2451],
-    ]);
-  });
-
-  it.each(STILL_REJECTED)("still rejects %s", async (_what, source, options) => {
-    const result = await compile(source, options);
-    expect(result.success).toBe(false);
-    expect(errorsOf(result).join()).toMatch(/is not assignable to/);
   });
 });

@@ -13,9 +13,6 @@
 // divergence-verdict table in plan/issues/1930-*.md.
 
 import { describe, it, expect } from "vitest";
-import { ts } from "../src/ts-api.js";
-import { analyzeSource } from "../src/checker/index.js";
-import { isSyntacticallyBooleanExpr } from "../src/checker/oracle.js";
 import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function runHost(source: string, fn: string): Promise<unknown> {
@@ -87,41 +84,5 @@ export function test() {
       "test",
     );
     expect(v).toBe("boolean:true");
-  });
-
-  it("isSyntacticallyBooleanExpr accept-set spot checks (the extracted spine)", () => {
-    const { sourceFile } = analyzeSource(
-      `
-      const a = 1 < 2;
-      const b = !0;
-      const c = (1 < 2) && (3 > 4);
-      const d = 1 + 2;
-      const e = x instanceof Object;
-      declare const x: any;
-    `,
-      "spine-probe.ts",
-    );
-    const inits: ts.Expression[] = [];
-    for (const stmt of sourceFile.statements) {
-      if (ts.isVariableStatement(stmt)) {
-        for (const decl of stmt.declarationList.declarations) {
-          if (decl.initializer) inits.push(decl.initializer);
-        }
-      }
-    }
-    const [a, b, c, d, e] = inits;
-    expect(isSyntacticallyBooleanExpr(a!)).toBe(true); // comparison
-    expect(isSyntacticallyBooleanExpr(b!)).toBe(true); // !x
-    expect(isSyntacticallyBooleanExpr(c!)).toBe(true); // && of booleans
-    expect(isSyntacticallyBooleanExpr(d!)).toBe(false); // arithmetic
-    expect(isSyntacticallyBooleanExpr(e!)).toBe(true); // instanceof
-    // Hook: kernel-set membership
-    const { sourceFile: sf2 } = analyzeSource(`const k = myKernel(1);`, "spine-probe2.ts");
-    const stmt = sf2.statements[0];
-    if (stmt && ts.isVariableStatement(stmt)) {
-      const init = stmt.declarationList.declarations[0]?.initializer;
-      expect(isSyntacticallyBooleanExpr(init!)).toBe(false); // default hook
-      expect(isSyntacticallyBooleanExpr(init!, (n) => n === "myKernel")).toBe(true);
-    }
   });
 });

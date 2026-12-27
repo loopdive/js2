@@ -73,6 +73,8 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.is-symbol": ASKS_KIND,
   "js.object.is-bigint": ASKS_KIND,
   "js.object.same-value": CONSTANT,
+  // The name a built-in function was made with, not its property `name`.
+  "js.object.built-in-name": CONSTANT,
   // Strings never change, and one that is still being filled (`string-buffer-put`) is not read before it is done.
   "js.object.string-char-code-at": CONSTANT,
   "js.object.string-is-flat": CONSTANT,
@@ -147,8 +149,9 @@ const CLOSURE_OPERATIONS: Readonly<Partial<Record<ClosureInvocationKind, Runtime
   "apply-arguments": CALLS_CLOSURE,
   "argument-list": CALLS_CLOSURE,
   vector: CREATES,
-  // The vector of the arguments never changes.
-  argument: CONSTANT,
+  // The arguments of a call never change, but the same operation reads the records of the realm, whose elements
+  // `js.object.promise-record-set` replaces: the async context (`dynamic-async-context.ts`), a generator's queue.
+  argument: READS_OBJECT,
   "argument-count": CONSTANT,
   // What the caller left for this function, which the next call replaces.
   receiver: READS_FRAME,

@@ -12,6 +12,7 @@ const ASKED_BY = {
     "js.object.own-keys",
   ],
   listsStringKeys: STRING_KEY_LISTS,
+  setsIntegrity: ["js.object.set-integrity"],
   nonExtensibleObjects: [
     "js.object.prevent-extensions",
     "js.object.set-integrity",
@@ -19,6 +20,7 @@ const ASKED_BY = {
     "js.object.freeze-built-ins",
   ],
   forInKeys: ["js.object.for-in-keys"],
+  moduleBindings: ["js.object.bind-export"],
   brandsBuiltIns: ["js.object.finds-built-in"],
   freezesBuiltIns: ["js.object.freeze-built-ins"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;

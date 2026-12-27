@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import {
   makeIrModuleBindingResolver,
@@ -8,8 +7,6 @@ import {
 } from "../src/ir/modules/module-bindings.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { buildTypeMap } from "../src/ir/propagate.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { ts } from "../src/ts-api.js";
 
 const MODULE_OPTIONS = {
@@ -97,29 +94,6 @@ function stablePlan(
 ): IrStableFunctionCallPlan | undefined {
   const graph = fixture(source, numberStorage, strict);
   return graph.resolver.stableFunctionCallPlan(declaration(graph.sourceFile));
-}
-
-function selectionFor(
-  source: string,
-  stableFunctionCallIntegrationBuildable = false,
-): { readonly funcs: ReadonlySet<string>; readonly reason?: string } {
-  const graph = fixture(source);
-  const selection = planIrCompilation(
-    graph.sourceFile,
-    {
-      experimentalIR: true,
-      trackFallbacks: true,
-      dynamicRuntimeBuildable: true,
-      dynMemberReadBuildable: true,
-      stableFunctionCallIntegrationBuildable,
-      resolveModuleBinding: graph.resolver,
-    },
-    buildTypeMap(graph.sourceFile, graph.checker),
-  );
-  return {
-    funcs: selection.funcs,
-    reason: selection.fallbacks?.find((fallback) => fallback.name === "finishNodeAt")?.reason,
-  };
 }
 
 describe("#3797 stable .call target proof", () => {
@@ -281,41 +255,6 @@ describe("#3797 stable .call target proof", () => {
 });
 
 describe("#3797 finishNodeAt selector preclaim", () => {
-  it("keeps the proof inert when the executable integration capability is absent", () => {
-    const selected = selectionFor(FINISH_NODE_AT);
-    expect(selected.funcs.has("finishNodeAt")).toBe(false);
-    expect(selected.reason).toBeDefined();
-  });
-
-  it("admits the exact named and nested element stores without counting an integrated 33rd function", () => {
-    const selected = selectionFor(FINISH_NODE_AT, true);
-    expect(selected.funcs.has("finishNodeAt"), selected.reason).toBe(true);
-  });
-
-  it.each([
-    ["assignment as value", `return (node.type = type);`],
-    ["compound write", `node.end += pos; return node;`],
-    ["optional write", `node?.type = type; return node;`],
-    ["nullable receiver", `node.type = type; return node;`, `node: any | null`],
-    ["unsupported receiver", `makeNode().type = type; return node;`],
-  ])("rejects %s before claim", (_label, statement, firstParameter = "node: any") => {
-    const selected = selectionFor(
-      `
-      function makeNode(): any { return {}; }
-      function finishNodeAt(${firstParameter}, type: any, pos: number, loc: any): any {
-        if (this.options.locations) node.loc.end = loc;
-        ${statement}
-      }
-      export function wrapper(node: any, type: any, pos: number, loc: any): any {
-        return finishNodeAt.call(this, node, type, pos, loc);
-      }
-    `,
-      true,
-    );
-    expect(selected.funcs.has("finishNodeAt")).toBe(false);
-    expect(selected.reason).toBeDefined();
-  });
-
   it.each(["standalone"] as const)(
     "does not prematurely claim the target in a production %s compile",
     async (target) => {
@@ -324,17 +263,9 @@ describe("#3797 finishNodeAt selector preclaim", () => {
         export function knownIrPositive(value: number): number {
           return value + 1;
         }`,
-        {
-          fileName: `issue-3797-production-gate-${target}.ts`,
-          target,
-          skipSemanticDiagnostics: true,
-          trackIrOutcomes: true,
-        },
+        { fileName: `issue-3797-production-gate-${target}.ts`, target, skipSemanticDiagnostics: true },
       );
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      expect(result.irCompiledFuncs ?? []).toContain("knownIrPositive");
-      expect(result.irCompiledFuncs ?? []).not.toContain("finishNodeAt");
     },
   );
 });

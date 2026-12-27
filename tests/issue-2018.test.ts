@@ -95,14 +95,11 @@ describe("#2018 base-class constructor return does not trap", () => {
     ).toBe(8);
   });
 
-  it("a foreign plain-object `return ... as any` does not trap (resolves to `this`, see architectural limit)", async () => {
-    // Spec-ideal would be 99 (the override object). Until the constructor /
-    // `new` return type becomes externref-based this is the non-trapping
-    // fallback; the key guarantee asserted here is "no null-deref trap".
+  it("a returned object of another kind overrides `this`", async () => {
     expect(
       await run(`
         class A { x = 1; constructor() { return { x: 99 } as any; } }
         export function test(): number { return (new A() as any).x; }`),
-    ).toBe(1);
+    ).toBe(99);
   });
 });

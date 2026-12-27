@@ -2,7 +2,6 @@
  * Shared helpers for vitest bench benchmarks.
  * Compiles and instantiates wasm modules for benchmarking.
  */
-import "../scripts/lib/direct-path.mjs";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 import type { CompileOptions } from "../src/index.js";

@@ -1,41 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
 import { TsCheckerOracle } from "../src/checker/oracle.js";
-import { mergeIrIntegrationReports } from "../src/codegen/ir-overlay-safety.js";
 import { planCountedStringAppend } from "../src/ir/analysis/counted-string-append.js";
 import type { IrCountedStringAppendLoweringPlan } from "../src/ir/ast-lowering-plans.js";
 import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
 import { createIrCountedStringAppendSiteId } from "../src/ir/strings/counted-string-append-provenance.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
-import { buildIrUnitInventory, createDerivedIrUnitId, type IrSourceId, type IrUnitId } from "../src/ir/identity.js";
-import { buildIrIntegrationReport } from "../src/legacy/ir-bridge/integration-report.js";
-import {
-  buildIrLegacyUnitProjection,
-  buildIrPlanningIdentityContext,
-  requireIrPlanningSourceId,
-} from "../src/ir/planning-identity.js";
-import { planIrCompilationByIdentity } from "../src/legacy/ir-bridge/selection/select-identity.js";
+import { buildIrUnitInventory, type IrSourceId, type IrUnitId } from "../src/ir/identity.js";
+import { buildIrPlanningIdentityContext, requireIrPlanningSourceId } from "../src/ir/planning-identity.js";
 import { IR_STRING_REPEAT_FN } from "../src/ir/string-runtime.js";
 import { ts } from "../src/ts-api.js";
-
-const BUILDER_SWITCH = "JS2WASM_IR_STRING_BUILDER";
-const DIRECT_POISON = "JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY";
-
-const MULTI_SOURCE_CONTROL = {
-  "./dep.ts": `export interface Marker { readonly tag: "marker"; }`,
-  "./entry.ts": `
-    import type { Marker } from "./dep";
-    export function test(): string {
-      let value = "seed";
-      for (let index = 0; index < 3; index++) value = value + "xy";
-      return value;
-    }
-    export type KeepDependencyInProgram = Marker;
-  `,
-} as const;
 
 function exactFunction(sourceFile: ts.SourceFile): ts.FunctionDeclaration {
   const declaration = sourceFile.statements.find(ts.isFunctionDeclaration);
@@ -132,48 +108,6 @@ afterEach(() => {
 });
 
 describe("#3518 Transaction B2 counted-string Prepared cutover", () => {
-  it("claims only with the exact checker proof and retains builder-off rollback", () => {
-    const exact = fixture(3);
-    const sourceFile = exact.declaration.getSourceFile();
-    const withoutProof = planIrCompilationByIdentity(sourceFile, exact.identityContext, {
-      experimentalIR: true,
-      trackFallbacks: true,
-    });
-    expect(withoutProof.funcs.has(exact.ownerUnitId)).toBe(false);
-
-    let plannedProof = null as ReturnType<typeof planCountedStringAppend>;
-    let proofCalls = 0;
-    const withProof = planIrCompilationByIdentity(sourceFile, exact.identityContext, {
-      experimentalIR: true,
-      trackFallbacks: true,
-      planCountedStringAppend: (loop) => {
-        proofCalls++;
-        plannedProof = planCountedStringAppend({ checker: exact.checker, oracle: exact.oracle }, loop);
-        return plannedProof;
-      },
-    });
-    expect(withProof.funcs.has(exact.ownerUnitId)).toBe(true);
-    expect(proofCalls).toBe(1);
-    expect(withProof.countedStringAppendPlans?.get(exact.ownerUnitId)).toEqual([exact.loweringPlan.syntaxPlan]);
-    expect(withProof.countedStringAppendPlans?.get(exact.ownerUnitId)?.[0]).toBe(plannedProof);
-
-    vi.stubEnv(BUILDER_SWITCH, "0");
-    const rolledBack = planIrCompilationByIdentity(sourceFile, exact.identityContext, {
-      experimentalIR: true,
-      trackFallbacks: true,
-      planCountedStringAppend: (loop) =>
-        planCountedStringAppend({ checker: exact.checker, oracle: exact.oracle }, loop),
-    });
-    expect(rolledBack.funcs.has(exact.ownerUnitId)).toBe(false);
-
-    const rolledBackWithoutProof = planIrCompilationByIdentity(sourceFile, exact.identityContext, {
-      experimentalIR: true,
-      trackFallbacks: true,
-      planCountedStringAppend: () => null,
-    });
-    expect(rolledBackWithoutProof.funcs.has(exact.ownerUnitId)).toBe(false);
-  });
-
   it("emits the exact zero, one, and aggregate instruction shapes", () => {
     const zero = lowerCounted(0);
     expect(zero.instructions.filter((instruction) => instruction.kind === "string.repeat")).toHaveLength(0);
@@ -254,117 +188,5 @@ describe("#3518 Transaction B2 counted-string Prepared cutover", () => {
       }),
     ).toThrow(/counted-string plan identity drift/);
     expect(() => lower(exact.loweringPlan, true)).toThrow(/counted-string plan census drift/);
-  });
-
-  it("preserves exact receipts across split reports and rejects duplicate consumption", () => {
-    const exact = fixture(3);
-    const receipt = Object.freeze({
-      siteId: exact.loweringPlan.siteId,
-      plan: exact.loweringPlan,
-      finalInstructionDigest: "0123456789abcdef",
-    });
-    const empty = { compiled: [], errors: [], terminalEvidence: [] } as const;
-    const ownerProjection = buildIrLegacyUnitProjection([{ unitId: exact.ownerUnitId, legacyName: "test" }]);
-    const terminalReport = buildIrIntegrationReport(
-      ["test"],
-      [],
-      ownerProjection,
-      ["test"],
-      [],
-      [
-        {
-          artifactUnitId: exact.ownerUnitId,
-          terminalOwnerUnitId: exact.ownerUnitId,
-          name: "test",
-        },
-      ],
-      [receipt],
-    );
-    const merged = mergeIrIntegrationReports(terminalReport, empty);
-    expect(merged.preparedCountedStringAppendReceipts).toEqual([receipt]);
-    expect(Object.isFrozen(merged.preparedCountedStringAppendReceipts)).toBe(true);
-    expect(() => mergeIrIntegrationReports(terminalReport, terminalReport)).toThrow(/duplicate counted-string site/);
-
-    const reparsed = fixture(3);
-    expect(reparsed.loweringPlan.syntaxPlan.loop).not.toBe(exact.loweringPlan.syntaxPlan.loop);
-    expect(reparsed.loweringPlan.siteId).toBe(exact.loweringPlan.siteId);
-    const reparsedReceipt = Object.freeze({
-      siteId: reparsed.loweringPlan.siteId,
-      plan: reparsed.loweringPlan,
-      finalInstructionDigest: "0123456789abcdef",
-    });
-    const reparsedReport = buildIrIntegrationReport(
-      ["test"],
-      [],
-      buildIrLegacyUnitProjection([{ unitId: reparsed.ownerUnitId, legacyName: "test" }]),
-      ["test"],
-      [],
-      [{ artifactUnitId: reparsed.ownerUnitId, terminalOwnerUnitId: reparsed.ownerUnitId, name: "test" }],
-      [reparsedReceipt],
-    );
-    expect(() => mergeIrIntegrationReports(terminalReport, reparsedReport)).toThrow(/duplicate counted-string site/);
-    expect(() =>
-      mergeIrIntegrationReports(
-        { ...empty, compiledArtifactEvidence: [], preparedCountedStringAppendReceipts: [receipt] },
-        empty,
-      ),
-    ).toThrow(/first split IR report has a counted-string receipt without an exact terminal patch/);
-
-    const syntheticUnitId = createDerivedIrUnitId({
-      parentId: exact.ownerUnitId,
-      role: "lifted-closure",
-      ordinal: 0,
-    });
-    expect(() =>
-      buildIrIntegrationReport(
-        ["test$synthetic"],
-        [],
-        ownerProjection,
-        [],
-        [],
-        [
-          {
-            artifactUnitId: syntheticUnitId,
-            terminalOwnerUnitId: exact.ownerUnitId,
-            name: "test$synthetic",
-          },
-        ],
-        [receipt],
-      ),
-    ).toThrow(/prepared counted-string receipt site is duplicated or has no exact compiled terminal artifact/);
-  });
-
-  it("keeps the multi-source counted loop on direct ownership until Transaction C", async () => {
-    // Load the public compiler only after the leaf proof graph above has
-    // settled; eager co-import recreates the repository's collections cycle.
-    const { compileMulti } = await import("../src/index.js");
-    const control = await compileMulti(MULTI_SOURCE_CONTROL, "./entry.ts", {
-      experimentalIR: true,
-      target: "standalone",
-      trackIrOutcomes: true,
-    });
-    expect(control.success, control.errors.map((error) => `${error.severity}: ${error.message}`).join("\n")).toBe(true);
-    expect(control.irOutcomes?.find((outcome) => outcome.displayName === "test")).toMatchObject({
-      kind: "unsupported",
-      code: "string-builder-candidate",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(
-      control.irBodyRouteAudit?.legacyEntries
-        .filter((entry) => entry.bodyName === "test")
-        .map((entry) => entry.entryPoint),
-    ).toEqual(["compileFunctionBody", "compileStatement"]);
-
-    vi.stubEnv(DIRECT_POISON, "test");
-    const poisoned = await compileMulti(MULTI_SOURCE_CONTROL, "./entry.ts", {
-      experimentalIR: true,
-      target: "standalone",
-      trackIrOutcomes: true,
-    });
-    expect(poisoned.success).toBe(false);
-    expect(poisoned.errors.map((error) => error.message).join("\n")).toContain(
-      "injected direct function-body poison: test",
-    );
   });
 });

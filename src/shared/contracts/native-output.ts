@@ -50,8 +50,9 @@ export interface ReportedText {
 /** What a printed text says of the exception that ended the program, if it says anything. */
 export function reportedText(text: string): ReportedText | undefined {
   const end = text.lastIndexOf(RAISED_MARK);
-  if (end < 0) return undefined;
-  const start = end - Number(text.slice(end + RAISED_MARK.length));
+  const length = text.slice(end + RAISED_MARK.length);
+  if (end < 0 || !/^\d+$/.test(length)) return undefined;
+  const start = end - Number(length);
   return { output: text.slice(0, start), error: text.slice(start, end) };
 }
 
@@ -99,5 +100,6 @@ export function irThrownText(exports: Exports | undefined, payload: unknown): st
   if (exports?.__exn_render_prepare) return null;
   const [text, ownName, message, constructorName] = thrownSlots(exports, payload, [3, 0, 2, 1]) ?? [];
   const name = ownName ?? constructorName;
-  return text ?? (name === undefined && message === undefined ? null : `${name ?? "Error"}: ${message ?? ""}`);
+  if (text !== undefined || (name === undefined && message === undefined)) return text ?? null;
+  return `${name ?? "Error"}${message ? `: ${message}` : ""}`;
 }

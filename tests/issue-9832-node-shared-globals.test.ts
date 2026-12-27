@@ -5,12 +5,10 @@
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { nodePartOf } from "../src/checker/node-library.js";
 import { compile } from "../src/index.js";
 import { runOnIrPath } from "./helpers/ir-path-program.js";
-
-afterEach(() => vi.unstubAllEnvs());
 
 const NODE = { platform: "node" } as const;
 
@@ -37,7 +35,6 @@ describe("#9832 the globals of a program made for Node", () => {
     "compile where js2 lacks them, with a hint, also in a function that nothing calls",
     { timeout: 120_000 },
     async () => {
-      vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined);
       for (const [source, name] of [
         ["export function get(url: string) { return fetch(url); }", "fetch"],
         ["const has = typeof fetch === 'function'; export const get = () => (has ? fetch('x') : null);", "fetch"],

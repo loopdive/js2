@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -69,8 +70,8 @@ describe("#5199 native generator factory/prototype bridge", () => {
       expect(result.success, JSON.stringify(result.errors)).toBe(true);
       expect(result.imports).toEqual([]);
       expect(WebAssembly.validate(result.binary!)).toBe(true);
-      const { instance } = await WebAssembly.instantiate(result.binary!, {});
-      expect((instance.exports.test as () => number)()).toBe(1);
+      const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+      expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1);
     });
   }
 });

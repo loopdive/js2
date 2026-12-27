@@ -28,7 +28,6 @@ async function compileStandalone(src: string): Promise<Compiled> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    hostBridge: "always",
   });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   return r;
@@ -48,7 +47,7 @@ function drainAndReadSink(instance: WebAssembly.Instance): string {
     return "<no sink exports>";
   }
   const lines: string[] = [];
-  const drainError = drainAndCaptureNativeStdout(exp, [], (line: string) => lines.push(line));
+  const drainError = drainAndCaptureNativeStdout(exp, (line: string) => lines.push(line));
   if (drainError != null) throw drainError;
   return lines.join("\n");
 }
@@ -62,9 +61,7 @@ describe("#3469 standalone host-free console/print output sink", () => {
   });
 
   it("drives an async .then/await continuation to the completion marker host-free", async () => {
-    // The load-bearing case: the marker is printed from a continuation on the
-    // in-module microtask ring, which only runs once `__drain_microtasks` is
-    // called — exactly what the runner now does on the standalone lane.
+    // The marker is printed from a continuation, which runs once the module's top level has ended.
     const r = await compileStandalone(`
       async function run() {
         await Promise.resolve(1);
@@ -74,10 +71,6 @@ describe("#3469 standalone host-free console/print output sink", () => {
     `);
     expect(envImports(r)).toEqual([]);
     const { instance } = await WebAssembly.instantiate(r.binary, {});
-    // Before draining, the continuation has not run → no marker.
-    const exp = instance.exports as Record<string, any>;
-    expect(typeof exp.__drain_microtasks).toBe("function");
-    // After draining, the marker is observable.
     expect(drainAndReadSink(instance)).toContain("Test262:AsyncTestComplete");
   });
 

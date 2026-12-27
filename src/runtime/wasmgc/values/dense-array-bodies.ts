@@ -279,7 +279,7 @@ export function buildDenseArrayExpose(
 }
 
 /** `[room] -> []`: `elements` becomes a sequence with that much room, which begins with its first `size` elements. */
-const moveToLarger = (
+export const moveToLarger = (
   d: DenseArrayTypes,
   { elements, larger, size }: Readonly<Record<"elements" | "larger" | "size", number>>,
 ): NeutralInstr[] => [
@@ -381,6 +381,27 @@ export const appendToFreshArray = (
   call(d.append),
 ];
 
+/**
+ * The array the caller has just made (an externref in the local `array`), empty so far, gets the first `length` places
+ * of the sequence `elements` as its elements.
+ */
+export function adoptElements(
+  d: DenseArrayTypes,
+  { array, elements }: Readonly<Record<"array" | "elements", number>>,
+  length: readonly NeutralInstr[],
+): NeutralInstr[] {
+  const fresh: NeutralInstr[] = [get(array), { op: "value.to_object" }, { op: "object.as", type: d.arrayTypeIdx }];
+  return [
+    ...fresh,
+    get(elements),
+    writeDenseArrayField(d, "elements"),
+    ...fresh,
+    ...length,
+    writeDenseArrayField(d, "size"),
+    ...storeDenseLength(d, fresh, length),
+  ];
+}
+
 /** Room for so many gathered elements at first: most arrays a native body makes are short. */
 const FIRST_ROOM = 4;
 
@@ -393,7 +414,6 @@ export function gatherFreshArray(
   d: DenseArrayTypes,
   { array, count, elements, larger }: Readonly<Record<"array" | "count" | "elements" | "larger", number>>,
 ): { start: NeutralInstr[]; push: (value: readonly NeutralInstr[]) => NeutralInstr[]; finish: NeutralInstr[] } {
-  const fresh: NeutralInstr[] = [get(array), { op: "value.to_object" }, { op: "object.as", type: d.arrayTypeIdx }];
   return {
     start: [i32Const(FIRST_ROOM), { op: "sequence.new_default", type: d.elementsTypeIdx }, set(elements)],
     push: (value) => [
@@ -413,15 +433,7 @@ export function gatherFreshArray(
       { op: "sequence.set", type: d.elementsTypeIdx },
       ...increment(count),
     ],
-    finish: [
-      ...fresh,
-      get(elements),
-      writeDenseArrayField(d, "elements"),
-      ...fresh,
-      get(count),
-      writeDenseArrayField(d, "size"),
-      ...storeDenseLength(d, fresh, [get(count)]),
-    ],
+    finish: adoptElements(d, { array, elements }, [get(count)]),
   };
 }
 

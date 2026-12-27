@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #1210 — string-hash benchmark hits a 20s timeout in `js2wasm -> Wasmtime`
@@ -64,7 +65,7 @@ describe("#1210 — string-builder rewrite for `let s = ''; for (...) s += c`", 
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     expect((inst.exports as any).len(20000)).toBe(20000);
     // last char = alphabet[19999 & 31] = alphabet[31] = '5' = 53
     expect((inst.exports as any).lastChar(20000)).toBe(53);
@@ -97,7 +98,7 @@ describe("#1210 — string-builder rewrite for `let s = ''; for (...) s += c`", 
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     const t0 = Date.now();
     const out = (inst.exports as any).run(20000);
     const dt = Date.now() - t0;
@@ -133,7 +134,7 @@ describe("#1210 — string-builder rewrite for `let s = ''; for (...) s += c`", 
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     const out = (inst.exports as any).run();
     // c0 = '0' = 48, c100 = '0' (100 % 10 == 0) = 48, c1023 = '3' (1023 % 10 == 3) = 51
     expect(out).toBe(48 * 1000000 + 48 * 1000 + 51);
@@ -153,7 +154,7 @@ describe("#1210 — string-builder rewrite for `let s = ''; for (...) s += c`", 
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     expect((inst.exports as any).run()).toBe(300);
   }, 15_000);
 
@@ -174,7 +175,7 @@ describe("#1210 — string-builder rewrite for `let s = ''; for (...) s += c`", 
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     expect((inst.exports as any).run()).toBe(100);
   }, 15_000);
 
@@ -190,7 +191,7 @@ describe("#1210 — string-builder rewrite for `let s = ''; for (...) s += c`", 
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     expect((inst.exports as any).run()).toBe(0);
   });
 
@@ -209,7 +210,7 @@ describe("#1210 — string-builder rewrite for `let s = ''; for (...) s += c`", 
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     // length = 100, charCodeAt(50) = 'X' = 88; sum = 188
     expect((inst.exports as any).run()).toBe(188);
   });
@@ -231,7 +232,7 @@ describe("#1210 — string-builder rewrite for `let s = ''; for (...) s += c`", 
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     expect((inst.exports as any).run()).toBe(3);
   });
 
@@ -252,7 +253,7 @@ describe("#1210 — string-builder rewrite for `let s = ''; for (...) s += c`", 
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     expect((inst.exports as any).run()).toBe(10);
   });
 

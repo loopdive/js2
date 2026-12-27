@@ -17,7 +17,7 @@
 // typed member-call route and does not reproduce it.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 /**
  * Compile `body` at TOP LEVEL (where `var f = function () {…}` really is a
@@ -36,9 +36,9 @@ async function run(body: string, standalone: boolean): Promise<number> {
   if (standalone) expect(r.imports ?? [], "standalone must stay host-free").toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
   const imports = buildImports(r.imports, undefined, r.stringPool) as Record<string, unknown>;
-  const { instance } = await WebAssembly.instantiate(r.binary, imports as never);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-  const exports = instance.exports as { __module_init?(): void; test(): number };
+  const exports = wrapCompiledExports(r, instance) as { __module_init?(): void; test(): number };
   exports.__module_init?.();
   return exports.test();
 }

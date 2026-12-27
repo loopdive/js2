@@ -8,6 +8,8 @@ import { describe, expect, it } from "vitest";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
+const axiosFromDataURI = "tests/unit/fromDataURI.test.js";
+const axiosEstimator = "tests/unit/estimateDataURLDecodedBytes.test.js";
 
 function pin(name: string) {
   return JSON.parse(readFileSync(join(HERE, `${name}-upstream-suite-pin.json`), "utf-8"));
@@ -49,6 +51,9 @@ describe("small npm package upstream suites", () => {
       commit: "1337d6b537afb2d3f501074c8ac4ef4308221197",
       testFileCount: 49,
       registrationSites: 645,
+      nodePlatformFiles: [axiosEstimator],
+      bufferGlobalFiles: [axiosFromDataURI],
+      selectedFiles: expect.arrayContaining([axiosEstimator, axiosFromDataURI]),
     });
     expect(pin("prettier")).toMatchObject({
       tag: "3.8.1",
@@ -169,6 +174,14 @@ describe("small npm package upstream suites", () => {
     });
     expect(report.compile).toMatchObject({ modules: 33, succeeded: 33, validated: 33 });
     expect(report.results).toMatchObject({ scored: 231 });
+    for (const [file, count] of [
+      [axiosEstimator, 5],
+      [axiosFromDataURI, 12],
+    ] as const) {
+      const cases = report.results.tests.filter((test: { file: string }) => test.file === file);
+      expect(cases).toHaveLength(count);
+      expect(cases.every((test: { status: string }) => test.status === "passed")).toBe(true);
+    }
     expect(report.results.passed).toBeGreaterThanOrEqual(21);
   });
 

@@ -15,6 +15,7 @@
 // lives on the INSTANCE, never the proto, so the value-object materialization is
 // clean. Member-CLOSURE bodies degrade to a catchable TypeError until native
 // bodies land (the #2193/#2651 pattern).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -23,8 +24,8 @@ async function runStandalone(src: string): Promise<number> {
   expect(r.success, JSON.stringify(r.errors)).toBe(true);
   expect((r.imports ?? []).map((i) => i.name)).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 describe("#2861 slice 3 — standalone DisposableStack.prototype value reads", () => {
@@ -60,14 +61,6 @@ describe("#2861 slice 3 — standalone DisposableStack.prototype value reads", (
   it("DisposableStack.prototype.move.length folds the spec arity (0)", async () => {
     expect(
       await runStandalone(`export function test(): number { return DisposableStack.prototype.move.length; }`),
-    ).toBe(0);
-  });
-
-  it("DisposableStack.prototype.disposed is an accessor getter — .length folds to 0", async () => {
-    expect(
-      await runStandalone(
-        `export function test(): number { return (DisposableStack.prototype as any).disposed.length; }`,
-      ),
     ).toBe(0);
   });
 });

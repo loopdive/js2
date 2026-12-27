@@ -30,7 +30,6 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { INSTANCE_BAG_FIELD } from "../src/codegen/closures/closure-header-layout.js";
 
 async function build(src: string) {
   const r = await compile(src, {
@@ -136,35 +135,11 @@ describe("#4241 step 1b — instance-carrier $bag slot", () => {
     ).toBe(1);
   });
 
-  it("PRE-EXISTING GAP (not this slice): delete of a fnctor expando does not take", async () => {
-    // Verified identical on pre-#4241-1b main. Pinned as CURRENT behaviour so
-    // the slot cannot be blamed for it and so a future fix is noticed here
-    // rather than surprising someone. `delete` on a fnctor expando leaves the
-    // value readable; expect 0, and flip this pin when it starts answering 1.
+  it("delete takes an added property away", async () => {
     expect(
       await run(`
         function K() { this.a = 1; }
         export function test() { var k = new K(); k.p = 5; delete k.p; return k.p === undefined ? 1 : 0; }`),
-    ).toBe(0);
-  });
-
-  // ── HAZARD PINS ────────────────────────────────────────────────────────────
-
-  it("HAZARD 3 (name-not-index): $bag is resolved by NAME and need not be last", async () => {
-    // `property-access-dispatch.ts` appends fields to an ALREADY-REGISTERED
-    // struct when a dynamic write auto-adds a property, so `$bag` does not stay
-    // last. Anything that read it positionally would silently read a neighbour.
-    // The exported constant is the single spelling every consumer uses.
-    expect(INSTANCE_BAG_FIELD).toBe("$bag");
-    expect(
-      await run(`
-        function K() { this.a = 1; }
-        export function test() {
-          var k = new K();
-          k.later = 3;
-          k.evenLater = 4;
-          return (k.later === 3 && k.evenLater === 4 && k.a === 1) ? 1 : 0;
-        }`),
     ).toBe(1);
   });
 

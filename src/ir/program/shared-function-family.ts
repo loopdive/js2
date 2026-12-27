@@ -12,6 +12,8 @@ export interface SharedFunction {
   readonly result?: IrType;
   /** (#8781) The parameter whose built-in's realm the function runs in (`IrFunction.realmOfParameter`). */
   readonly realmOfParameter?: number;
+  /** (#10001) `IrFunction.isForRareCase`. */
+  readonly isForRareCase?: true;
 }
 
 /** The call at the site `instr` of the shared function of the helper `symbol` on `args`, into `result`. */

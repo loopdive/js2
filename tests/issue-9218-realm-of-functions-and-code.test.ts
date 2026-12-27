@@ -37,6 +37,10 @@ out += ";" + [generator("yield 1;")().next().value, generator !== Object.getProt
   "declares the functions of an eval's text in the realm of that eval (#9733)": `
 var out = [other.eval("function f(a) { return a + 1; } var n = 2; f(n)"), other.f(4), typeof f].join();
 out += ";" + [other.f instanceof other.Function, other.f instanceof Function, String(other.f)].join();`,
+  "keeps the texts of its functions beside a labelled function (#9759)": `
+l: function outer() { m: function inner() {} return inner; }
+other.eval("function f(a) { return a + 1; }");
+out = [String(other.f), String(outer)].join();`,
   "looks a function's inherited names up in the function's realm": `
 var f = other.eval("(function () {})");
 class D extends f {}

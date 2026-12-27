@@ -94,14 +94,3 @@ export function resolveDynamicCodePolicy(
       throw new TypeError(`unknown dynamicCode policy: ${String(policy)}`);
   }
 }
-
-/**
- * Normalize an error raised while BUILDING the child module for a dynamic-code
- * string (parse, js2wasm compile, Wasm compile, import wiring, instantiation):
- * a primitive thrown value is wrapped in a `SyntaxError`; an object keeps its
- * own identity and class. (#6979 S7-d) The build/run split this used to record
- * served only the host `__extern_eval` provider, which no WasmGC profile emits.
- */
-export function markDynamicCodeBuildFailure(error: unknown): object {
-  return typeof error === "object" && error !== null ? error : new SyntaxError(String(error));
-}

@@ -1,26 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7624 — a block-scoped `let`/`const`/`class`/`function` must be invisible outside its block. Each row is the
-// measured table of plan/issues/7624-block-class-hides-module-let-global.md, run on standalone and gc with
-// `experimentalIR` on and off, and compared with node running the same source.
-//
-// `KNOWN_RED` lists the lanes of each row that still give a wrong answer. They run as `it.fails`, so a lane that
-// starts passing fails the suite until it is taken off the list: each fix commit shrinks the list.
+// #7624 — a block-scoped `let`/`const`/`class`/`function` must be invisible outside its block. Each row is compared
+// with Node running the same source.
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { compile, compileMulti, type CompileOptions, type CompileResult } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compileMulti } from "../src/index.js";
+import { scriptLines } from "./helpers/script-lines.js";
 
-type Files = string | Record<string, string>;
 interface Row {
-  readonly files: Files;
-  /** Script goal: sloppy function code, so Annex B.3.3 applies. */
-  readonly sloppy?: true;
+  readonly files: string | Record<string, string>;
 }
 
 const dep = `export let g = 2;`;
-const imported = (entry: string): Files => ({ entry, dep });
+const imported = (entry: string) => ({ entry, dep });
 const loop2 = "for (let i = 0; i < 2; i++)";
 
 const ROWS: Record<string, Row> = {
@@ -246,14 +239,6 @@ const ROWS: Record<string, Row> = {
   bf_ctl_other_name: {
     files: `let g = 2; export function main(): number { let r = 0; { function h(): number { return 5; } r = h(); } return g * 10 + r; }`,
   },
-  bf_sloppy_annexb: {
-    files: `var g = 2; export function main(): number { var r = 0; { function g(): number { return 5; } r = g(); } return typeof g === "function" ? 10 + r : r; }`,
-    sloppy: true,
-  },
-  bf_sloppy_annexb_no_outer: {
-    files: `export function main(): number { var r = 0; { function h(): number { return 5; } r = h(); } return typeof h === "function" ? 10 + r : r; }`,
-    sloppy: true,
-  },
 
   // B3: block `class`.
   bc_class_after: {
@@ -278,95 +263,54 @@ const ROWS: Record<string, Row> = {
   },
 };
 
-const LANES = [
-  ["standalone", { target: "standalone", experimentalIR: true }],
-  ["standalone, IR off", { target: "standalone", experimentalIR: false }],
-  ["gc", { target: "standalone", experimentalIR: true }],
-  ["gc, IR off", { target: "standalone", experimentalIR: false }],
-] as const satisfies readonly (readonly [string, CompileOptions])[];
-
-type Lane = (typeof LANES)[number][0];
-
-const ALL_LANES: readonly Lane[] = LANES.map(([lane]) => lane);
-
-/**
- * The lanes of each row still measured wrong (2026-11-28): the per-iteration block-function value rows and
- * `bf_fn_after` / `bf_fn_early` wait for B-2, the block `class` rows for B-3. `bf_sloppy_annexb` is sloppy-mode
- * Annex B.3.3 over an outer `var`, which B-2 leaves unchanged: it is out of #7624's scope.
- */
-const KNOWN_RED: Readonly<Record<string, readonly Lane[]>> = {
-  iter_fn_decl: ALL_LANES,
-  fnv_no_outer: ALL_LANES,
-  fnv_outer_after: ALL_LANES,
-  fnv_call_and_value: ALL_LANES,
-  fnv_identity: ALL_LANES,
-  sib_mutual_values: ALL_LANES,
-  bf_fn_after: ALL_LANES,
-  bf_fn_early: ALL_LANES,
-  bf_sloppy_annexb: ALL_LANES,
-  bc_class_after: ALL_LANES,
-  bc_class_early: ALL_LANES,
-  bc_class_used: ALL_LANES,
-};
-
-type Outcome = string;
-
-/** Node's answer: each file transpiled to CommonJS (a strict module) or, for a sloppy row, run as one script. */
-function nodeOutcome(row: Row): Outcome {
-  const files = typeof row.files === "string" ? { entry: row.files } : row.files;
-  const transpile = (source: string, module: ts.ModuleKind) =>
-    ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ESNext, module } }).outputText;
-  try {
-    if (row.sloppy) {
-      const script = transpile(files.entry!, ts.ModuleKind.ESNext).replace(/\bexport\s+/g, "");
-      return String(runInNewContext(`${script}\nmain();`));
-    }
-    const cache = new Map<string, Record<string, unknown>>();
-    const load = (name: string): Record<string, unknown> => {
-      const known = cache.get(name);
-      if (known) return known;
-      const exports: Record<string, unknown> = {};
-      cache.set(name, exports);
-      const require = (specifier: string) => load(specifier.replace(/^\.\//, ""));
-      runInNewContext(transpile(files[name]!, ts.ModuleKind.CommonJS), { exports, require });
-      return exports;
-    };
-    return String((load("entry").main as () => unknown)());
-  } catch {
-    return "throws";
-  }
+/** Node's answer: each file transpiled to CommonJS, a strict module. */
+function nodeOutcome(files: Record<string, string>): string {
+  const cache = new Map<string, Record<string, unknown>>();
+  const load = (name: string): Record<string, unknown> => {
+    const known = cache.get(name);
+    if (known) return known;
+    const exports: Record<string, unknown> = {};
+    cache.set(name, exports);
+    const require = (specifier: string) => load(specifier.replace(/^\.\//, ""));
+    const { outputText } = ts.transpileModule(files[name]!, {
+      compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.CommonJS },
+    });
+    runInNewContext(outputText, { exports, require });
+    return exports;
+  };
+  return outcomeOf(load("entry").main);
 }
 
-async function wasmOutcome(row: Row, options: CompileOptions): Promise<Outcome> {
-  const opts: CompileOptions = row.sloppy ? { ...options, inferModuleStrictArguments: false } : options;
-  let result: CompileResult;
-  if (typeof row.files === "string") {
-    result = await compile(row.files, opts);
-  } else {
-    const sources = Object.fromEntries(Object.entries(row.files).map(([name, source]) => [`${name}.ts`, source]));
-    result = await compileMulti(sources, "entry.ts", opts);
-  }
-  if (!result.success) return `CE: ${result.errors[0]?.message}`;
-  const host = buildImports(result.imports, {}, result.stringPool);
-  const imports = options.target === "standalone" ? {} : { env: host.env, string_constants: host.string_constants };
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
+async function js2Outcome(files: Record<string, string>): Promise<string> {
+  const sources = Object.fromEntries(Object.entries(files).map(([name, source]) => [`${name}.ts`, source]));
+  const result = await compileMulti(sources, "entry.ts");
+  expect(result.success, result.errors[0]?.message).toBe(true);
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  return outcomeOf(instance.exports.main);
+}
+
+function outcomeOf(main: unknown): string {
   try {
-    return String((instance.exports.main as () => unknown)());
+    return String((main as () => unknown)());
   } catch {
     return "throws";
   }
 }
 
 describe("#7624 block-scoped bindings stay inside their block", () => {
-  for (const [name, row] of Object.entries(ROWS)) {
-    describe(name, () => {
-      const expected = nodeOutcome(row);
-      for (const [lane, options] of LANES) {
-        const test = KNOWN_RED[name]?.includes(lane) ? it.fails : it;
-        test(`${lane} answers like node (${expected})`, async () => {
-          expect(await wasmOutcome(row, options)).toBe(expected);
-        }, 60_000);
-      }
-    });
-  }
+  it.each(Object.entries(ROWS))("%s", async (_name, { files }) => {
+    const program = typeof files === "string" ? { entry: files } : files;
+    expect(await js2Outcome(program)).toBe(nodeOutcome(program));
+  });
+
+  // Annex B.3.3: a block's function also becomes a `var` of a sloppy function.
+  it.each([
+    ["over an outer variable", "var g = 2;"],
+    ["without an outer variable", ""],
+  ])("a script's block function %s", async (_name, outer) => {
+    const lines = await scriptLines(
+      `${outer} function main() { var r = 0; { function g() { return 5; } r = g(); } return typeof g + r; }\nLOG(main());`,
+    );
+    expect(lines).toEqual(["function5"]);
+  });
 });

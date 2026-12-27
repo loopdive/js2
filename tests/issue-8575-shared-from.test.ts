@@ -99,8 +99,9 @@ var out = "" + one(Array, [1]) + two(Uint8Array, [2], function (v) { return v; }
       const wat = result.wat!;
       const shared = (names: readonly string[]) => names.filter((name) => /^__(typed_)?array_from$/.test(name)).sort();
       expect(shared(watFunctionNames(wat))).toEqual([ARRAY_FROM, TYPED_ARRAY_FROM]);
-      for (const site of ["one", "two"])
-        expect(shared(watCallTargets(wat, watFunction(wat, site)))).toEqual([ARRAY_FROM, TYPED_ARRAY_FROM]);
+      // A site calls the function of its operand count, which every site with as many operands shares.
+      for (const caller of ["__call:1:from", "__call:2:from"])
+        expect(shared(watCallTargets(wat, watFunction(wat, caller)))).toEqual([ARRAY_FROM, TYPED_ARRAY_FROM]);
       const held = watFunctionNames(wat).filter((name) => /^__realm_builtin:.*Array\.from/.test(name));
       expect(held.length).toBeGreaterThan(0);
       for (const name of held) expect(shared(watCallTargets(wat, watFunction(wat, name)))).toHaveLength(1);
