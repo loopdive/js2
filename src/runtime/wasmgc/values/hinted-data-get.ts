@@ -13,7 +13,7 @@ import {
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
-import { entryField, holdsIdentityOnlyObject } from "./builtin-function-property-bodies.js";
+import { entryField } from "./builtin-function-property-bodies.js";
 import {
   asEq,
   f64Const,
@@ -33,7 +33,7 @@ import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 const empty = { kind: "empty" } as const;
 const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 
-/** Read live own or parent data, or prove a miss in both the receiver and the realm's Object.prototype. */
+/** Read live data of the receiver or up its chain, or prove a miss in all of it up to the realm's Object.prototype. */
 export function buildHintedDataGet(
   d: BuiltinFunctionPrototypeOperands,
   entry: number,
@@ -46,6 +46,7 @@ export function buildHintedDataGet(
   const occupiedKey = firstLocal + 4;
   const occupiedHash = firstLocal + 5;
   const probe = firstLocal + 6;
+  const parentOf = firstLocal + 7;
   const miss: NeutralInstr = { op: "br_if", depth: 0 };
   const mask = (): NeutralInstr[] => [get(map), { op: "sequence.length" }, n(1), { op: "i32.sub" }];
   const objectField = (fieldIdx: number): NeutralInstr[] => [
@@ -78,7 +79,14 @@ export function buildHintedDataGet(
           {
             op: "if",
             blockType: { kind: "val", type: { kind: "i32" } },
-            then: [get(0), get(1), { op: "call", funcIdx: elementKey.key }, f64Const(-2), { op: "f64.ne" }],
+            then: [
+              get(base),
+              { op: "value.from_object" },
+              get(1),
+              { op: "call", funcIdx: elementKey.key },
+              f64Const(-2),
+              { op: "f64.ne" },
+            ],
             else: [n(0)],
           },
           miss,
@@ -140,6 +148,51 @@ export function buildHintedDataGet(
     set(probe),
     proveHashedOwnAbsence(d, { entry, map, hash, occupiedKey, occupiedHash, probe }, 2),
   ];
+  /** Leaves, unless the table of the object in `base` proves that it has no such key. */
+  const requireOwnMiss = (): NeutralInstr[] => [
+    // An identity-only object may have unknown keys, and one stands for a proxy that is a parent (#9401): its live data
+    // hits count, its misses do not.
+    ...rejectIdentityOnly(),
+    // A string wrapper and an array might have the own index, even on an empty-table miss. Today's callers ask
+    // `js.object.has` first, which moves an array's elements into its table; this Get does not rely on that.
+    ...rejectStringWrapper(),
+    ...rejectElement,
+    ...rejectElementKey(),
+    ...requireAbsent(),
+  ];
+  const goUp = (atEnd: NeutralInstr[]): NeutralInstr[] => [
+    ...objectField(OBJECT_FIELD.proto),
+    { op: "local.tee", index: parentOf },
+    { op: "object.is_null" },
+    ...atEnd,
+    get(parentOf),
+    set(base),
+  ];
+  // Only the realm's Object.prototype ends a chain. Another object without a parent may have one elsewhere.
+  const answerAtRoot: NeutralInstr = ifEmpty([
+    get(base),
+    { op: "object.as", type: d.objectTypeIdx },
+    ...asEq({ op: "global.get", index: d.objectPrototype }),
+    { op: "object.same" },
+    { op: "i32.eqz" },
+    { op: "br_if", depth: 1 },
+    ...emitStatus(ROOT_MISS),
+    ...builtinUndefined(d),
+    { op: "return" },
+  ]);
+  // Most reads end at the object or its parent, so the first step up is no pass of the loop: a branch of its own is
+  // foreseen better. The way out of the inner block ends the loop, which leaves the read to the lookup.
+  const upTheChain: NeutralInstr = {
+    op: "loop",
+    blockType: empty,
+    body: [
+      {
+        op: "block",
+        blockType: empty,
+        body: [...readTable(), ...requireOwnMiss(), ...goUp([answerAtRoot]), { op: "br", depth: 1 }],
+      },
+    ],
+  };
   const ordinary: NeutralInstr = {
     op: "block",
     blockType: empty,
@@ -153,37 +206,9 @@ export function buildHintedDataGet(
       miss,
       ...checkedKey(),
       ...readTable(),
-      // An identity-only object may have unknown keys: its live data hits count, its misses do not.
-      ...(holdsIdentityOnlyObject(d) ? rejectIdentityOnly() : []),
-      // A string wrapper and an array might have the own index, even on an empty-table miss. Today's callers ask
-      // `js.object.has` first, which moves an array's elements into its table; this Get does not rely on that.
-      ...rejectStringWrapper(),
-      ...rejectElement,
-      ...rejectElementKey(),
-      ...requireAbsent(),
-      ...objectField(OBJECT_FIELD.proto),
-      { op: "local.tee", index: base },
-      { op: "object.is_null" },
-      miss,
-      ...rejectStringWrapper(),
-      ...readTable(),
-      // A miss on the realm's Object.prototype terminates the search only
-      // after checking both live tables and its actual null parent link.
-      get(base),
-      { op: "object.as", type: d.objectTypeIdx },
-      ...asEq({ op: "global.get", index: d.objectPrototype }),
-      { op: "object.same" },
-      { op: "i32.eqz" },
-      miss,
-      ...rejectIdentityOnly(),
-      ...objectField(OBJECT_FIELD.proto),
-      { op: "object.is_null" },
-      { op: "i32.eqz" },
-      miss,
-      ...requireAbsent(),
-      ...emitStatus(ROOT_MISS),
-      ...builtinUndefined(d),
-      { op: "return" },
+      ...requireOwnMiss(),
+      ...goUp([miss]),
+      upTheChain,
     ],
   };
   const body: NeutralInstr[] = closurePrototypeOnly ? [] : [ordinary];
@@ -266,6 +291,7 @@ export function buildHintedDataGet(
       { name: "occupiedKey", type: { kind: "anyref" } },
       { name: "occupiedHash", type: { kind: "i32" } },
       { name: "probe", type: { kind: "i32" } },
+      { name: "parentObject", type: { kind: "anyref" } },
     ],
     body,
   };
