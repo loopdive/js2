@@ -45,6 +45,7 @@ import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
+import type { LinearOnlyStep } from "../ir/prepared-program/linear-only-steps.js";
 import { hasStartupWork, moduleEnforcesStartup, opensAtStart, runsAtStartup } from "../ir/program/startup.js";
 import { regExpEngineSlots } from "./regexp-link.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
@@ -241,6 +242,8 @@ export type PreparedIrPipelinePresentationResult =
       readonly artifacts: PreparedIrPresentationArtifacts;
       /** (#9668) The same program in linear memory, for a compile that asks for it. */
       readonly linearArtifacts?: PreparedIrPresentationArtifacts;
+      /** What a compile for linear memory alone would have done to it as well. */
+      readonly linearLacks: ReadonlySet<LinearOnlyStep>;
       readonly finalization?: PreparedPresentationFinalizationReceipt;
     }
   | {

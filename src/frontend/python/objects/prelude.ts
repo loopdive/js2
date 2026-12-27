@@ -17,6 +17,15 @@ def _failure() -> Exception:
 def _object_error() -> None:
     raise _failure()
 
+def _integer_too_long() -> None:
+    raise OverflowError("an integer beyond 2**53 - 1 does not fit a value of type int")
+
+def _index_too_long() -> None:
+    raise IndexError("cannot fit 'int' into an index-sized integer")
+
+def _count_too_long() -> None:
+    raise OverflowError("cannot fit 'int' into an index-sized integer")
+
 def _object_of_text(text: str) -> object:
     size = len(text)
     units = _units(size)

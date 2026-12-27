@@ -50,24 +50,21 @@ export async function compileWithThreads(
       severity: "warning",
     });
   const result = await compileOne({ ...given, files }, options, { library, isThread });
-  if (!result.success) return result;
-  const { linear } = result;
-  return {
-    ...result,
-    binary: withPrograms(
-      result.binary,
-      programs.map(({ binary }) => binary),
-    ),
-    // Whoever asks for the linear module beside the other gets one of each program.
-    ...(linear && {
-      linear: {
-        ...linear,
-        binary: withPrograms(
-          linear.binary,
-          programs.map((program) => program.linear!.binary),
-        ),
-      },
-    }),
-    errors: [...result.errors, ...warnings],
-  };
+  const joined = withThreads(result, programs);
+  return { ...joined, errors: [...joined.errors, ...warnings] };
+}
+
+/** `result` with the programs that it starts, also in the modules beside it. Each of them has the same ones beside it. */
+function withThreads(result: CompileResult, programs: readonly CompileResult[]): CompileResult {
+  const failed = [result, ...programs].find(({ success }) => !success);
+  if (failed) return failed;
+  const beside = (name: "linear" | "native") =>
+    result[name] && {
+      [name]: withThreads(
+        result[name],
+        programs.map((program) => program[name]!),
+      ),
+    };
+  const binaries = programs.map(({ binary }) => binary);
+  return { ...result, binary: withPrograms(result.binary, binaries), ...beside("linear"), ...beside("native") };
 }

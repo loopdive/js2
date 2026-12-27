@@ -49,8 +49,9 @@ export function addSignature({ types }: PhysicalModuleStorage, { params, results
   return types.reduce((count, type) => count + (type.kind === "rec" ? type.types.length : 1), -1);
 }
 
-/** Imports `hosts` in front of the module's own functions and behind the functions it imports already. */
+/** Imports `hosts` behind the functions the module imports already and in front of its own. */
 export function importHostFunctions(module: PhysicalModuleStorage, hosts: readonly HostFunction[]): Import[] {
+  const first = importCount(module, "func");
   const imports = hosts.map(
     ({ module: from, name, ...signature }): Import => ({
       module: from,
@@ -58,7 +59,6 @@ export function importHostFunctions(module: PhysicalModuleStorage, hosts: readon
       desc: { kind: "func", typeIdx: addSignature(module, signature) },
     }),
   );
-  const first = importCount(module, "func");
   module.imports.push(...imports);
   const shift = liveFunctionShifter(first, hosts.length);
   const moved = (handle: FuncHandle): FuncHandle => (inLiveShiftRange(handle, first) ? handle + hosts.length : handle);
@@ -131,21 +131,22 @@ export function replaceBody(
   if (position !== undefined) functions[position] = { ...functions[position]!, ...code };
 }
 
-/** Imports the host's functions, and makes each stub call its own. */
-export function connectHosts(module: PhysicalModuleStorage, stubs: readonly HostStub[]): void {
+/** Imports the host's functions as `importHostFunctions` does, and makes each stub call its own. */
+export function connectHosts(module: PhysicalModuleStorage, stubs: readonly HostStub[]): Import[] {
   const first = importCount(module, "func");
   const places = stubs.map(({ name }) => position(module.functions, name)!);
   const calls = stubs.map(({ host, from }, index): HostFunction => {
     const { params, results } = signatureAt(module, module.functions[places[index]!]!.typeIdx);
     return { module: from, name: host, params, results };
   });
-  importHostFunctions(module, calls);
-  calls.forEach(({ params }, at) =>
-    replaceBody(module, places[at], {
+  const imports = importHostFunctions(module, calls);
+  calls.forEach(({ params }, index) =>
+    replaceBody(module, places[index], {
       locals: [],
-      body: [...params.map((_, index) => localGet(index)), { op: "call", funcIdx: first + at }],
+      body: [...params.map((_, param) => localGet(param)), { op: "call", funcIdx: first + index }],
     }),
   );
+  return imports;
 }
 
 /** Where the one entry of that name is; undefined when there is none. */

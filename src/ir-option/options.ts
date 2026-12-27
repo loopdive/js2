@@ -34,6 +34,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   freezeBuiltIns: "forwarded",
   target: "forwarded",
   besideLinear: "read",
+  besideNative: "read",
   environment: "forwarded",
   webgpu: "read",
   fileName: "read",
