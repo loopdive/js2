@@ -42,6 +42,17 @@ export class Ownership {
     return value.type !== OBJECT || this.temporaries.has(value.id) ? value : this.retained(value.id);
   }
 
+  /** Run `use`, which can claim `value` and change the variable that it comes from. The statement here has it afterwards. */
+  lend(value: PythonValue, use: () => void): void {
+    const { type, id } = this.kept(value);
+    const isCounted = type === OBJECT;
+    if (isCounted) this.retain(id);
+    use();
+    if (!isCounted) return;
+    if (this.temporaries.has(id)) this.release(id);
+    else this.temporaries.add(id);
+  }
+
   /** What `lower` answers, without the objects it needed for that. An object that is the answer is claimed for whoever asks. */
   within<T>(lower: () => T): T {
     const outer = this.temporaries;

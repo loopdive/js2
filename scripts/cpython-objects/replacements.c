@@ -25,7 +25,22 @@ PyObject *_PyCodec_EncodeText(PyObject *o, const char *e, const char *r) { retur
 PyObject *_PyCodec_DecodeText(PyObject *o, const char *e, const char *r) { return unsupported("this codec"); }
 PyObject *PyCodec_Encode(PyObject *o, const char *e, const char *r) { return unsupported("this codec"); }
 PyObject *PyCodec_Decode(PyObject *o, const char *e, const char *r) { return unsupported("this codec"); }
-PyObject *PyCodec_LookupError(const char *n) { return unsupported("this error handler"); }
+
+static PyObject *strict(PyObject *module, PyObject *error) { return PyCodec_StrictErrors(error); }
+static PyMethodDef strict_errors = {"strict_errors", strict, METH_O};
+PyObject *
+PyCodec_LookupError(const char *name)
+{
+    if (name == NULL || strcmp(name, "strict") == 0) return PyCFunction_New(&strict_errors, NULL);
+    return unsupported("this error handler");
+}
+
+PyObject *Py_GenericAlias(PyObject *o, PyObject *a) { return unsupported("a type with arguments"); }
+
+/* The power of a negative number that has a fraction in its exponent is the one way to a complex number. */
+static PyObject *complex_power(PyObject *v, PyObject *w, PyObject *z) { return unsupported("a complex number"); }
+static PyNumberMethods complex_number = {.nb_power = complex_power};
+PyTypeObject PyComplex_Type = {PyVarObject_HEAD_INIT(&PyType_Type, 0) "complex", .tp_as_number = &complex_number};
 
 int PyErr_WarnEx(PyObject *c, const char *t, Py_ssize_t l) { return 0; }
 int PyErr_WarnFormat(PyObject *c, Py_ssize_t l, const char *f, ...) { return 0; }

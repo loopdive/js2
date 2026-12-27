@@ -41,7 +41,7 @@ export class ObjectRuntime {
   private readonly names = new Set<string>();
 
   constructor(
-    private readonly library: ObjectLibrary,
+    readonly library: ObjectLibrary,
     readonly knowledge: ObjectKnowledge,
     private readonly storage: ObjectStorage,
   ) {}

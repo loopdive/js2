@@ -53,6 +53,12 @@ def _float_of_object(value: object) -> float:
         _object_error()
     return number
 
+def _number_of_object(value: object) -> float:
+    number = _as_number(value)
+    if number == -1.0 and _has_failed():
+        _object_error()
+    return number
+
 def _bool_of_object(value: object) -> bool:
     return _as_bool(value)
 `;
@@ -113,6 +119,7 @@ export const OBJECT_CALLS: Readonly<Record<string, Call>> = {
   },
   _as_int: number("js2_as_int"),
   _as_float: number("js2_as_float"),
+  _as_number: number("PyFloat_AsDouble"),
   _as_bool: (body, [value]) => ({ type: "bool", id: body.objects!.checked(body, "js2_as_bool", value!) }),
   _has_failed: (body) => ({ type: "bool", id: body.objects!.call(body, "js2_has_failed") }),
 };

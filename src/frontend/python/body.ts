@@ -6,7 +6,7 @@ import { asVal, type IrType } from "../../ir/core/types.js";
 import { refuse } from "./diagnostics.js";
 import { Initialization } from "./initialization.js";
 import type { ModuleVariable, PythonFunction, PythonModule } from "./module.js";
-import { assignedNames } from "./names.js";
+import { boundNames } from "./names.js";
 import type { Annotation, Expression, Node } from "./syntax.js";
 import { boxed } from "./objects/conversions.js";
 import { TRANSLATE_AGAIN } from "./objects/knowledge.js";
@@ -85,11 +85,11 @@ export class PythonBody {
     /** Absent: the module's own code. */
     readonly owner?: PythonFunction,
   ) {
-    const names = assignedNames(owner?.definition.body ?? []);
+    const names = boundNames(owner?.definition.body ?? []);
     this.globals = new Set(names.globals);
     const counts = new Map<string, number>();
     const parameters = owner?.definition.parameters ?? [];
-    for (const name of [...parameters.map((parameter) => parameter.name), ...names.locals])
+    for (const name of [...parameters.map((parameter) => parameter.name), ...names.variables])
       if (!this.globals.has(name)) counts.set(name, (counts.get(name) ?? 0) + 1);
     this.assignments = counts;
     if (owner?.receiver && owner.definition.name === "__init__")

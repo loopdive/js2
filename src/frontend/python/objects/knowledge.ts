@@ -62,6 +62,7 @@ export class ObjectKnowledge {
   addExpression(expression: Expression): boolean {
     if (this.expressions.has(expression)) return false;
     this.expressions.add(expression);
+    this.isComplete = false;
     return true;
   }
 }

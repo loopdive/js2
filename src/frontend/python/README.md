@@ -166,14 +166,27 @@ gives. CPython's C code does the operation. `objects/` has:
 | `ownership.ts` | who releases which reference |
 | `conversions.ts` | from a value of a known type to an object and back |
 | `operations.ts`, `displays.ts` | the operations, and the literals |
+| `names.ts` | the built-in functions and types |
 | `prelude.ts` | texts and errors on their way across, in Python |
 | `library.ts` | what a program takes from `third_party/cpython/objects.wasm` |
 
 Not supported yet: objects in fields and in lists with a declared type, comprehensions, `lambda`, functions as values, `*` in calls and lists,
-attributes with two underscores in front, `try`, the linear backend.
+attributes with two underscores in front, `try`, `hash`, the linear backend.
 
-The module's own code and functions with all their types keep the bound of `int`. A function that leaves out the type
-of a parameter has integers of any length.
+The module's own code and functions with all their types keep the bound of `int`. In a function that leaves out the type
+of a parameter, what operators, `int()` and `round()` give can have any length, but not what `range()` counts or
+`math.floor()` gives: beyond the bound they raise `OverflowError`.
+
+Where it differs from CPython:
+
+- An object given to a declared type has to be of exactly that type. An `int` where a `float` is declared raises
+  `TypeError`, for otherwise `2` would print as `2.0`.
+- A number or a text of a known type is a new object each time it becomes one. `is` between them is refused, and a NaN is
+  not found in the list it was put into.
+- Complex numbers, `list[int]` as a value, codecs other than UTF-8, ASCII and Latin-1, and divisions of integers with
+  thousands of digits raise `NotImplementedError`.
+- Endless recursion and lists nested thousands deep end with the engine's own stack error.
+- Some messages are worded differently, and none ends with "Did you mean".
 
 ## Modules
 

@@ -1,28 +1,58 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The names that statements assign, by the text alone: once for each place that does. */
+/** The names that statements bind, by the text alone. */
 import type { Expression, Statement } from "./syntax.js";
 
-export interface AssignedNames {
+export interface BoundNames {
   /** Those of `global` statements. */
   readonly globals: readonly string[];
-  readonly locals: readonly string[];
+  /** Once for each place that binds the variable. */
+  readonly variables: readonly string[];
+  /** Those of functions, classes and imports. */
+  readonly definitions: readonly string[];
 }
 
-export function assignedNames(statements: readonly Statement[]): AssignedNames {
+export function boundNames(statements: readonly Statement[]): BoundNames {
   const globals: string[] = [];
-  const locals: string[] = [];
+  const variables: string[] = [];
+  const definitions: string[] = [];
+  const bind = (target: Expression | undefined): void => {
+    if (target?.kind === "name") variables.push(target.name);
+    else if (target?.kind === "starred") bind(target.value);
+    else if (target?.kind === "tuple" || target?.kind === "list") target.elements.forEach(bind);
+  };
   eachStatement(statements, (statement) => {
-    if (statement.kind === "global") globals.push(...statement.names);
-    else if (statement.kind === "for") locals.push(...namesIn(statement.target));
-    else if (statement.kind === "assign" || statement.kind === "augmented") locals.push(...namesIn(statement.target));
+    if ("target" in statement) bind(statement.target);
+    switch (statement.kind) {
+      case "global":
+        globals.push(...statement.names);
+        return;
+      case "function":
+      case "class":
+        definitions.push(statement.name);
+        return;
+      case "from":
+        definitions.push(...statement.names.map(({ local }) => local));
+        return;
+      case "import":
+        definitions.push(statement.local ?? statement.module.split(".")[0]!);
+        return;
+      case "assign":
+        statement.also?.forEach(bind);
+        return;
+      case "with":
+        statement.items.forEach(({ target }) => bind(target));
+        return;
+      case "delete":
+        statement.targets.forEach(bind);
+    }
   });
-  return { globals, locals };
+  return { globals, variables, definitions };
 }
 
-/** The variables among the targets of an assignment. */
-function namesIn(target: Expression): string[] {
-  if (target.kind === "name") return [target.name];
-  return target.kind === "tuple" || target.kind === "list" ? target.elements.flatMap(namesIn) : [];
+/** All names that `statements` make local to the function they are the body of. */
+export function localNames(statements: readonly Statement[]): ReadonlySet<string> {
+  const { globals, variables, definitions } = boundNames(statements);
+  return new Set([...variables, ...definitions].filter((name) => !globals.includes(name)));
 }
 
 /** Whether a function with this body can return more than None. */
@@ -42,42 +72,4 @@ function eachStatement(statements: readonly Statement[], visit: (statement: Stat
     else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
       eachStatement(statement.body, visit);
   }
-}
-
-/** All names that `statements` make local to the function they are the body of. */
-export function localNames(statements: readonly Statement[]): ReadonlySet<string> {
-  const globals: string[] = [];
-  const locals: string[] = [];
-  const bind = (target: Expression | undefined): void => {
-    if (target?.kind === "name") locals.push(target.name);
-    else if (target?.kind === "starred") bind(target.value);
-    else if (target?.kind === "tuple" || target?.kind === "list") target.elements.forEach(bind);
-  };
-  eachStatement(statements, (statement) => {
-    if ("target" in statement) bind(statement.target);
-    switch (statement.kind) {
-      case "global":
-        globals.push(...statement.names);
-        return;
-      case "function":
-      case "class":
-        locals.push(statement.name);
-        return;
-      case "from":
-        locals.push(...statement.names.map(({ local }) => local));
-        return;
-      case "import":
-        locals.push(statement.local ?? statement.module.split(".")[0]!);
-        return;
-      case "assign":
-        statement.also?.forEach(bind);
-        return;
-      case "with":
-        statement.items.forEach(({ target }) => bind(target));
-        return;
-      case "delete":
-        statement.targets.forEach(bind);
-    }
-  });
-  return new Set(locals.filter((name) => !globals.includes(name)));
 }

@@ -6,8 +6,8 @@ import type { IrFuncRef, IrGlobalRef } from "../../ir/core/value-references.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
-import { assignedNames, returnsValue } from "./names.js";
-import { isObjectType } from "./objects/operations.js";
+import { boundNames, returnsValue } from "./names.js";
+import { isObjectType } from "./objects/names.js";
 import type { ObjectRuntime } from "./objects/runtime.js";
 import type {
   Annotation,
@@ -91,7 +91,7 @@ export class PythonModule {
   ) {
     this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
     this.defersAnnotations = statements.some(({ kind }) => kind === "future");
-    this.assigned = new Set(assignedNames(statements).locals);
+    this.assigned = new Set(boundNames(statements).variables);
     for (const statement of statements)
       if (statement.kind === "function" || statement.kind === "class") this.define(statement);
       else if (statement.kind === "from") storage.definitionsOf(statement).forEach((each) => this.define(each));
@@ -230,7 +230,7 @@ export class PythonModule {
     const bodies = [...this.definitions.values()].flatMap((definition) =>
       definition.kind === "function" ? [definition.body] : [],
     );
-    return new Set(bodies.flatMap((body) => assignedNames(body).globals));
+    return new Set(bodies.flatMap((body) => boundNames(body).globals));
   }
 
   variable(name: string): ModuleVariable | undefined {

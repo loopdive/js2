@@ -1,6 +1,6 @@
 /*
  * The built-in functions that a compiled program can call. They are static in their file, whose own list also has
- * those that read, compile and run source.
+ * those that read, compile and run source. Without `hash`, whose numbers are others on a 32-bit platform.
  */
 #include "Python/bltinmodule.c"
 
@@ -14,7 +14,6 @@ PyMethodDef js2_functions[] = {
     BUILTIN_CHR_METHODDEF
     BUILTIN_DIVMOD_METHODDEF
     BUILTIN_FORMAT_METHODDEF
-    BUILTIN_HASH_METHODDEF
     BUILTIN_HEX_METHODDEF
     BUILTIN_ID_METHODDEF
     BUILTIN_ISINSTANCE_METHODDEF

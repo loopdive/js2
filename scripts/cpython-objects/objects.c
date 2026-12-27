@@ -5,10 +5,12 @@
 #include <Python.h>
 #include "pycore_ceval.h"
 #include "pycore_critical_section.h"
+#include "pycore_dtoa.h"
 #include "pycore_floatobject.h"
 #include "pycore_gc.h"
 #include "pycore_initconfig.h"
 #include "pycore_interp.h"
+#include "pycore_long.h"
 #include "pycore_object.h"
 #include "pycore_pyerrors.h"
 #include "pycore_pylifecycle.h"
@@ -69,10 +71,12 @@ JS2_API(js2_start)(void)
     _PyEval_InitGIL(thread, 1);
     _Py_InitializeRecursionLimits(thread);
 
+    interp->long_state.max_str_digits = _PY_LONG_DEFAULT_MAX_STR_DIGITS;
     _PyFloat_InitState(interp);
     require_ok(_PyUnicode_InitGlobalObjects(interp));
     _PyUnicode_InitState(interp);
     _Py_GetConstant_Init();
+    require_ok(_PyDtoa_Init(interp));
     require_ok(_PyGC_Init(interp));
     prepare(interp, js2_types, js2_type_count);
     prepare(interp, js2_exceptions, js2_exception_count);
@@ -119,11 +123,11 @@ expected(const char *type, PyObject *object)
 /* A number of the program is exact up to there. */
 #define MAX_INT 9007199254740991
 
-/* NaN with an exception for an object that is no such number. */
+/* NaN with an exception for an object that is no such number. A bool is none: its text is another one. */
 double
 JS2_API(js2_as_int)(PyObject *object)
 {
-    if (!PyLong_Check(object)) return expected("int", object), Py_NAN;
+    if (!PyLong_CheckExact(object)) return expected("int", object), Py_NAN;
     int overflow;
     long long number = PyLong_AsLongLongAndOverflow(object, &overflow);
     if (overflow || number > MAX_INT || number < -MAX_INT) {
@@ -133,11 +137,12 @@ JS2_API(js2_as_int)(PyObject *object)
     return (double)number;
 }
 
+/* NaN with an exception for another object, also for an int, whose text is another one. */
 double
 JS2_API(js2_as_float)(PyObject *object)
 {
-    if (PyFloat_Check(object)) return PyFloat_AS_DOUBLE(object);
-    return js2_as_int(object);
+    if (!PyFloat_Check(object)) return expected("float", object), Py_NAN;
+    return PyFloat_AS_DOUBLE(object);
 }
 
 /* -1 with an exception for another object. */
@@ -176,7 +181,7 @@ JS2_API(js2_units)(Py_ssize_t length)
     return units;
 }
 
-/* The str of the first `length` units, of which no half of a pair stands alone. */
+/* The str of the first `length` units. */
 PyObject *
 JS2_API(js2_text)(Py_ssize_t length)
 {
@@ -185,7 +190,7 @@ JS2_API(js2_text)(Py_ssize_t length)
     if (characters == NULL) return PyErr_NoMemory();
     for (Py_ssize_t index = 0; index < length; index++) {
         Py_UCS4 character = units[index];
-        if (Py_UNICODE_IS_HIGH_SURROGATE(character))
+        if (Py_UNICODE_IS_HIGH_SURROGATE(character) && index + 1 < length && Py_UNICODE_IS_LOW_SURROGATE(units[index + 1]))
             character = Py_UNICODE_JOIN_SURROGATES(character, units[++index]);
         characters[written++] = character;
     }
@@ -194,7 +199,10 @@ JS2_API(js2_text)(Py_ssize_t length)
     return text;
 }
 
-/* Fills the buffer with a str and answers its length, or -1 with an exception for another object. */
+/*
+ * Fills the buffer with a str and answers its length, or -1 with an exception for another object. Half of a pair cannot
+ * be written, nor told from a character that takes two units: encoding it raises Python's own error.
+ */
 Py_ssize_t
 JS2_API(js2_as_text)(PyObject *text)
 {
@@ -205,6 +213,10 @@ JS2_API(js2_as_text)(PyObject *text)
     js2_units(kind == PyUnicode_4BYTE_KIND ? 2 * length : length);
     for (Py_ssize_t index = 0; index < length; index++) {
         Py_UCS4 character = PyUnicode_READ(kind, data, index);
+        if (Py_UNICODE_IS_SURROGATE(character)) {
+            Py_XDECREF(PyUnicode_AsUTF8String(text));
+            return -1;
+        }
         if (character > 0xffff) {
             units[written++] = Py_UNICODE_HIGH_SURROGATE(character);
             character = Py_UNICODE_LOW_SURROGATE(character);
@@ -216,6 +228,7 @@ JS2_API(js2_as_text)(PyObject *text)
 
 /* The arguments of the next call, which takes them before any other code runs. Those with a name come last. */
 #define MAX_ARGUMENTS 64
+__attribute__((used)) const int js2_max_arguments = MAX_ARGUMENTS;
 static PyObject *arguments[MAX_ARGUMENTS];
 
 /* Takes `count` values out of `iterable`, which `js2_unpacked` gives to the caller. Answers -1 with an exception. */

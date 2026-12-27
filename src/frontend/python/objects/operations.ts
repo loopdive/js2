@@ -4,12 +4,9 @@ import type { IrValueId } from "../../../ir/core/nodes.js";
 import { irBool } from "../../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "../body.js";
 import { refuse } from "../diagnostics.js";
-import type { ArithmeticOperator, ComparisonOperator, ExpressionOf, Node, NumberComparison } from "../syntax.js";
+import type { ArithmeticOperator, ComparisonOperator, Node, NumberComparison } from "../syntax.js";
 import { F64, OBJECT } from "../types.js";
 import { i32 } from "./runtime.js";
-
-/** `js2_argument` has room for so many. */
-const MAX_ARGUMENTS = 64;
 
 const ARITHMETIC: Readonly<Record<Exclude<ArithmeticOperator, "@">, string>> = {
   "+": "Add",
@@ -91,11 +88,15 @@ export function deleteItem(body: PythonBody, container: PythonValue, key: Python
   body.objects!.checked(body, "PyObject_DelItem", container.id, key.id);
 }
 
-export function attribute(body: PythonBody, object: PythonValue, name: string, at: Node): PythonValue {
+export const attribute = (body: PythonBody, object: PythonValue, name: string, at: Node): PythonValue =>
+  body.objects!.object(body, "PyObject_GetAttr", object.id, attributeName(body, name, at));
+
+/** The text of a name that is no part of Python's own protocols, whose methods the library leaves out. */
+function attributeName(body: PythonBody, name: string, at: Node): IrValueId {
   if (name.startsWith("__")) refuse(`the attribute '${name}' is not supported`, at);
   const objects = body.objects!;
   objects.mention(name);
-  return objects.object(body, "PyObject_GetAttr", object.id, objects.text(body, name).id);
+  return objects.text(body, name).id;
 }
 
 export function list(body: PythonBody, values: readonly PythonValue[]): PythonValue {
@@ -140,11 +141,13 @@ export function callBuiltin(body: PythonBody, name: string, args: CallArguments)
   return call(body, "js2_call", id, [], args);
 }
 
-export function callMethod(body: PythonBody, object: PythonValue, name: string, args: CallArguments): PythonValue {
-  const objects = body.objects!;
-  objects.mention(name);
-  return call(body, "js2_call_method", objects.text(body, name).id, [object], args);
-}
+export const callMethod = (
+  body: PythonBody,
+  object: PythonValue,
+  name: string,
+  args: CallArguments,
+  at: Node,
+): PythonValue => call(body, "js2_call_method", attributeName(body, name, at), [object], args);
 
 function call(
   body: PythonBody,
@@ -167,19 +170,18 @@ function call(
   return objects.object(body, symbol, callee, i32(body, positional.length), names);
 }
 
-/** Refuse the call `at` if it has more arguments than the library takes. */
-export function requireArguments({ args, keywords }: ExpressionOf<"call">): void {
-  const at = [...args, ...keywords.map(({ value }) => value)][MAX_ARGUMENTS - 1];
-  if (at) refuse(`more than ${MAX_ARGUMENTS - 1} arguments are not supported here`, at);
+/** Refuse more `values` than the library takes at once, one of which can be the object of a method. */
+export function requireRoom(body: PythonBody, values: readonly Node[], what: string): void {
+  const most = body.objects!.library.maxArguments - 1;
+  if (values.length > most) refuse(`more than ${most} ${what} are not supported here`, values[most]!);
 }
 
-/** Exactly `count` values out of `iterable`. */
-export function unpacked(body: PythonBody, iterable: PythonValue, count: number): PythonValue[] {
+/** One value for each of `targets` out of `iterable`. */
+export function unpacked(body: PythonBody, iterable: PythonValue, targets: readonly Node[]): PythonValue[] {
+  requireRoom(body, targets, "targets");
   const objects = body.objects!;
-  objects.checked(body, "js2_unpack", iterable.id, i32(body, count));
-  return Array.from({ length: count }, (_, index) =>
-    body.ownership.own(objects.call(body, "js2_unpacked", i32(body, index))),
-  );
+  objects.checked(body, "js2_unpack", iterable.id, i32(body, targets.length));
+  return targets.map((_, index) => body.ownership.own(objects.call(body, "js2_unpacked", i32(body, index))));
 }
 
 export const iterator = (body: PythonBody, iterable: PythonValue): PythonValue =>
@@ -194,23 +196,3 @@ export function requireNoException(body: PythonBody): void {
   const failed = body.objects!.call(body, "js2_has_failed");
   body.failIf(body.builder.emitBinary("i32.ne", failed, i32(body, 0), irBool()), "_object_error");
 }
-
-/** The built-in functions and types that a program can call with objects. */
-const BUILTINS: ReadonlySet<string> = new Set(
-  "abs all any ascii bin bool bytes callable chr dict divmod enumerate float format frozenset hash hex id int isinstance issubclass iter len list max min next oct ord pow range repr reversed round set slice sorted str sum tuple zip".split(
-    " ",
-  ),
-);
-/** Those that are values too. */
-const TYPES: ReadonlySet<string> = new Set(
-  "bool bytes dict float frozenset int list range set slice str tuple".split(" "),
-);
-
-export const isBuiltin = (name: string): boolean => BUILTINS.has(name);
-
-export const typeNamed = (body: PythonBody, name: string): PythonValue | undefined =>
-  body.objects && TYPES.has(name) ? body.objects.builtin(body, name) : undefined;
-
-/** Whether an annotation names a type of which only CPython knows more. */
-export const isObjectType = (name: string): boolean => name === "object" || (TYPES.has(name) && !SCALARS.has(name));
-const SCALARS: ReadonlySet<string> = new Set(["bool", "float", "int", "str"]);

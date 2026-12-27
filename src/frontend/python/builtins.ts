@@ -14,8 +14,8 @@ import { F64, isNumeric, OBJECT, type ValueType } from "./types.js";
 
 type Args = readonly PythonValue[];
 interface Builtin {
-  /** Whether it has a translation for arguments of these types. */
-  takes(args: Args): boolean;
+  /** Whether it has a translation for arguments of these types. `hasLongIntegers`: also for a result of any length. */
+  takes(args: Args, hasLongIntegers: boolean): boolean;
   /** Refuses what it does not take. */
   lower(body: PythonBody, args: Args, at: Expression): PythonValue;
 }
@@ -26,7 +26,7 @@ function ofOne(
   supported: (type: ValueType) => boolean,
   call: (body: PythonBody, value: PythonValue, at: Expression) => PythonValue,
 ): Builtin {
-  const takes: Builtin["takes"] = (args) => args.length === 1 && supported(args[0]!.type);
+  const takes = (args: Args): boolean => args.length === 1 && supported(args[0]!.type);
   return { takes, lower: (body, args, at) => (takes(args) ? call(body, args[0]!, at) : refuse(problem, at)) };
 }
 
@@ -41,7 +41,7 @@ const ofValue = (
 
 /** The first of the arguments that no other one precedes in the order of `operator`. */
 function extreme(name: string, operator: NumberComparison): Builtin {
-  const takes: Builtin["takes"] = (args) =>
+  const takes = (args: Args): boolean =>
     args.length >= 2 && args.every(({ type }) => type === args[0]!.type && isNumeric(type));
   const smaller = (body: PythonBody, best: PythonValue, next: PythonValue): PythonValue =>
     body.choose(
@@ -62,6 +62,8 @@ function extreme(name: string, operator: NumberComparison): Builtin {
 /** The text of an object can have characters that a `str` of a known type cannot. */
 const isNoObject = (type: ValueType): boolean => type !== OBJECT;
 
+const int = ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value)));
+
 const BUILTINS: Readonly<Record<string, Builtin>> = {
   len: ofValue("len", lengthOf),
   str: ofValue("str", (body, value, at) => ({ type: "str", id: textOf(body, value, at) }), isNoObject),
@@ -71,7 +73,10 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
     id: truth(body, value),
   })),
   float: ofNumber("float", asFloat),
-  int: ofNumber("int", (body, value) => (value.type === "int" ? value : body.callPrelude("_int_of_float", value))),
+  int: {
+    ...int,
+    takes: (args, hasLongIntegers) => int.takes(args, false) && !(hasLongIntegers && args[0]!.type === "float"),
+  },
   abs: ofNumber("abs", (body, value) => {
     const id = body.builder.emitUnary("f64.abs", value.id, F64);
     if (value.type === "float") return { type: "float", id };
@@ -110,6 +115,7 @@ export function print(body: PythonBody, args: Args, keywords: ReadonlyMap<string
       refuse(`print with '${name}' is not supported`, at);
   const text = (name: string): IrValueId | undefined => {
     const value = keywords.get(name);
+    if (value?.source?.kind === "none") return undefined;
     return value?.type === OBJECT ? unboxed(body, value, "str", at).id : value?.id;
   };
   const separator = text("sep") ?? builder.emitStringConst(" ");

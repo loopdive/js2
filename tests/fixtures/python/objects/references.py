@@ -37,6 +37,8 @@ def paths(big, flag):
     while len(big[11:]) < 0:
         pass
     big = big[12:]
+    fourth = (first, fifth) = [big[1:], third]
+    fifth = table = fourth[0:]
     table = {"a": big[13:]}
     table["a"] = table["a"][1:]
     del table["a"]

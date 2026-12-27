@@ -16,14 +16,19 @@ const file = (path: string): Buffer => readFileSync(new URL(path, import.meta.ur
 const fixture = (name: string): string => file(`fixtures/python/${name}`).toString("utf8");
 const objects = new ObjectLibrary(file("../third_party/cpython/objects.wasm"));
 const compile = (source: string): Uint8Array => compilePython(source, { backend: "wasmgc", objects });
+const SURROGATE =
+  "UnicodeEncodeError: 'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed";
 const run = (source: string) => runPython(compile(source));
 
 describe("Python values without a known type", () => {
-  it.each(["values", "typed-and-untyped", "everyday"])("print what CPython prints: %s", async (name) => {
-    const { output, error } = await run(fixture(`objects/${name}.py`));
-    expect(error).toBeUndefined();
-    expect(output).toBe(fixture(`objects/${name}.txt`));
-  });
+  it.each(["values", "typed-and-untyped", "everyday", "floats", "assignments"])(
+    "print what CPython prints: %s",
+    async (name) => {
+      const { output, error } = await run(fixture(`objects/${name}.py`));
+      expect(error).toBeUndefined();
+      expect(output).toBe(fixture(`objects/${name}.txt`));
+    },
+  );
 
   it.each([
     ["def f(a, b):\n    return a + b\nf(1, 'x')", "TypeError: unsupported operand type(s) for +: 'int' and 'str'"],
@@ -32,6 +37,13 @@ describe("Python values without a known type", () => {
     ["def f(a):\n    for x in a:\n        pass\nf(1)", "TypeError: 'int' object is not iterable"],
     ["def f(a):\n    a.missing()\nf(1)", "AttributeError: 'int' object has no attribute 'missing'"],
     ["def f(a):\n    raise ValueError(a)\nf([1])", "ValueError: [1]"],
+    ["def f(a):\n    print(a)\nf('\\ud800')", SURROGATE],
+    ["def f(a):\n    return a\nx: float = f(1)", "TypeError: expected float, got int"],
+    ["def f(a):\n    return a\nn: int = f(True)", "TypeError: expected int, got bool"],
+    [
+      "def f(a):\n    return (-a) ** 0.5\nf(8)",
+      "NotImplementedError: a complex number is not supported in a compiled program",
+    ],
     [
       "def f(a):\n    return a\nn: int = f(2 ** 70)",
       "OverflowError: an integer beyond 2**53 - 1 does not fit a value of type int",
@@ -76,6 +88,10 @@ describe("Python values without a known type", () => {
     ["class C:\n    def __init__(self, x):\n        self.x = x", "a field cannot hold any object yet"],
     ["def f(x):\n    return x\nf([1, 2, *[3]])", "'*' in front of a value is not supported"],
     ["def f(x):\n    return x.__class__", "the attribute '__class__' is not supported"],
+    ["def f(x):\n    return x.__len__()", "the attribute '__len__' is not supported"],
+    [`def f(x):\n    ${"a, ".repeat(64)} = x`, "more than 63 targets are not supported here"],
+    ["def f(x):\n    return x is 5", "'is' between numbers or texts is not supported"],
+    ["def f(x):\n    return hash(x)", "the function 'hash' is not defined or not supported"],
     ["def g(xs: list[int]):\n    return sorted(xs)", "a value of type list[int] cannot be used as an object yet"],
   ])("are refused where they are not supported yet: %s", (source, message) => {
     expect(() => compile(source)).toThrow(message);

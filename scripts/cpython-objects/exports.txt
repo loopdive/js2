@@ -55,3 +55,4 @@ PyObject_Size
 PyObject_Str
 Py_DecRef
 Py_IncRef
+PyFloat_AsDouble

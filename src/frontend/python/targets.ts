@@ -68,7 +68,7 @@ function elementsOf(body: PythonBody, target: Sequence, once: boolean): Target {
     read: unreadable,
     write: (value) => {
       const { elements } = target;
-      const parts = unpacked(body, boxed(body, value, target), elements.length);
+      const parts = unpacked(body, boxed(body, value, target), elements);
       elements.forEach((each, index) => targetOf(body, each, once).write(parts[index]!));
     },
   };

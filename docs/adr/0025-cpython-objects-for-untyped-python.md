@@ -19,7 +19,7 @@ all of it, and C compiles to Wasm.
 
 | Question | Answer |
 | --- | --- |
-| Version and layout | CPython 3.14.6 for 32-bit Wasm (wasi-sdk 29), pinned in `scripts/cpython-objects/build.sh`. The layout is what clang makes of CPython's headers, so C extensions built against the same headers can share the objects. Our compiler knows only four offsets, in `objects/library.ts` |
+| Version and layout | CPython 3.14.6 for 32-bit Wasm (wasi-sdk 29), pinned in `scripts/cpython-objects/build.sh`. The layout is what clang makes of CPython's headers, so C extensions built against the same headers can share the objects. Our compiler knows a handful of offsets in two structs, in `objects/library.ts` |
 | What is compiled | The objects, numbers, texts, containers, formats, errors, the cycle collector and the built-in functions, all unchanged. Not in the file: the bytecode interpreter, the parser, imports, threads |
 | How it gets into a program | One file, `third_party/cpython/objects.wasm` (1.9 MB), with its relocations. The compiler follows them from what the program calls and takes only that (`src/link/library.ts`). A type refers to all of its methods, so a method stays only if the program or CPython itself mentions its name |
 | Who counts references | The compiled program, at compile time. A call gives its caller a reference, which a variable takes over or the end of the statement releases. Reading a local variable or passing it on counts nothing. CPython's collector frees cycles |
@@ -29,8 +29,9 @@ all of it, and C compiles to Wasm.
 ### Crossing the boundary
 
 A number, a truth value or a text of a known type is copied into an object where an object is needed, and back where
-the program declares a type (`n: int = value`). Nobody can see the copy, because these values never change. An object of
-another type raises `TypeError` there, where Python itself would go on. Constants are made once.
+the program declares a type (`n: int = value`). These values never change, so only their identity tells a copy: `is` between
+them is refused. An object of another type raises `TypeError` there, where Python itself would go on, also an `int` where
+a `float` is declared: converted, it would print as another text. Constants are made once.
 
 A list can change, so a copy would be wrong. If a list has to be an object somewhere, the variable and the literal behind
 it are objects from the start: the program is translated again with that knowledge. A list whose type is declared

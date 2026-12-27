@@ -33,6 +33,10 @@ export class ObjectLibrary {
   private readonly types = new Set<DataPart>();
   /** The tables of methods, and that of the built-in functions. */
   private readonly methods: ReadonlySet<DataPart>;
+  /** The built-in functions. */
+  readonly functions: ReadonlySet<string>;
+  /** So many arguments one call can have. */
+  readonly maxArguments: number;
   /** The names of methods that CPython's own code calls. */
   private readonly calledNames: ReadonlySet<string>;
   private readonly absent: Selection["absent"];
@@ -45,6 +49,13 @@ export class ObjectLibrary {
       this.data("js2_functions"),
       ...[...this.types].flatMap((type) => pointerAt(type, TYPE.methods) ?? []),
     ]);
+    const functions = this.data("js2_functions");
+    this.functions = new Set(
+      functions.references
+        .filter(({ offset }) => offset % METHOD.size === METHOD.name)
+        .map(({ offset }) => textAt(functions, offset)),
+    );
+    this.maxArguments = wordAt(this.data("js2_max_arguments"), 0);
     this.calledNames = new Set(this.names("js2_called_names"));
     this.absent = new Set(this.names("js2_absent_names").map((name) => this.library.named.get(name)!));
   }
@@ -93,8 +104,10 @@ const pointerAt = (part: DataPart, offset: number): DataPart | undefined =>
 /** The text that the pointer at `offset` points to. */
 function textAt(part: DataPart, offset: number): string {
   const { bytes, address } = pointerAt(part, offset)!;
-  const pointer = new DataView(part.bytes.buffer, part.bytes.byteOffset).getUint32(offset, true);
-  return textFrom(bytes.subarray(pointer - address));
+  return textFrom(bytes.subarray(wordAt(part, offset) - address));
 }
+
+const wordAt = ({ bytes }: DataPart, offset: number): number =>
+  new DataView(bytes.buffer, bytes.byteOffset).getUint32(offset, true);
 
 const textFrom = (bytes: Uint8Array): string => new TextDecoder().decode(bytes.subarray(0, bytes.indexOf(0)));

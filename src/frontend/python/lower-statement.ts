@@ -86,7 +86,10 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
       known && !isInferred
         ? lowerAs(body, value, known, "the value", isForeignField(body, target))
         : lowerExpression(body, value, known);
-    for (const each of [...(also ?? []), target]) targetOf(body, each, !nested).write(lowered);
+    if (also)
+      for (const each of [target, ...also])
+        body.ownership.lend(lowered, () => targetOf(body, each, !nested).write(lowered));
+    else targetOf(body, target, !nested).write(lowered);
     // In a function Python does not evaluate it.
     if (annotation && !body.owner) requireBound(body, annotation);
   },

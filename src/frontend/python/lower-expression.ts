@@ -19,7 +19,7 @@ import {
   negated,
   numberOf,
 } from "./numbers.js";
-import { boxed, unboxed } from "./objects/conversions.js";
+import { boxed, numberOfObject, requireIdentity, unboxed } from "./objects/conversions.js";
 import {
   type Display,
   type LowerObject,
@@ -31,6 +31,7 @@ import {
   lowerTuple,
 } from "./objects/displays.js";
 import { TRANSLATE_AGAIN } from "./objects/knowledge.js";
+import { isBuiltin, typeNamed } from "./objects/names.js";
 import {
   arithmetic,
   attribute,
@@ -38,11 +39,9 @@ import {
   callBuiltin,
   callMethod,
   comparison,
-  isBuiltin,
   negative,
-  requireArguments,
+  requireRoom,
   text,
-  typeNamed,
 } from "./objects/operations.js";
 import { runtimeCall } from "./runtime-calls.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
@@ -273,6 +272,7 @@ function compare(
     const same = isSame(body, left, { ...right, type: left.type });
     return { type: "bool", id: isNegated ? builder.emitUnary("i32.eqz", same, irBool()) : same };
   }
+  if (operator === "is" || operator === "is not") requireIdentity([left, right], at);
   if (body.objects) return comparison(body, operator, boxed(body, left, at), boxed(body, right, at));
   if (operator === "in" || operator === "not in") refuse(`the operator '${operator}' is not supported`, at);
   return refuse(`'${operator}' between ${left.type} and ${right.type} is not supported`, at);
@@ -349,8 +349,9 @@ function lowerBuiltinCall(body: PythonBody, at: ExpressionOf<"call">, name: stri
     return undefined;
   }
   const call = builtin(name);
-  if (call && !at.keywords.length && (!body.objects || call.takes(args))) return call.lower(body, args, at);
-  if (body.objects && isBuiltin(name)) return callBuiltin(body, name, objectArguments(body, at, args));
+  if (call && !at.keywords.length && (!body.objects || call.takes(args, body.isUntyped)))
+    return call.lower(body, args, at);
+  if (body.objects && isBuiltin(body, name)) return callBuiltin(body, name, objectArguments(body, at, args));
   requireNoKeywords(at);
   const runtime = runtimeCall(body, name) ?? refuse(`the function '${name}' is not defined or not supported`, at);
   return runtime(
@@ -372,7 +373,7 @@ function requireNoKeywords({ keywords: [first] }: ExpressionOf<"call">): void {
 
 /** What a function of CPython gets in the call `at`, whose positional arguments are `args`. */
 function objectArguments(body: PythonBody, at: ExpressionOf<"call">, args: readonly PythonValue[]): CallArguments {
-  requireArguments(at);
+  requireRoom(body, [...at.args, ...at.keywords.map(({ value }) => value)], "arguments");
   const boxedAt = (value: PythonValue): PythonValue => boxed(body, value, at);
   const named = keywordsOf(body, at).map(({ name, value }) => ({ name, value: boxedAt(value) }));
   return { values: args.map(boxedAt), named };
@@ -416,14 +417,14 @@ function lowerAttributeCall(
     requireNoKeywords(at);
     const library = LIBRARY[object.name]!;
     if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);
-    const numbers = args().map((arg) => (arg.type === OBJECT ? unboxed(body, arg, "float", at) : arg));
+    const numbers = args().map((arg) => (arg.type === OBJECT ? numberOfObject(body, arg) : arg));
     return library[name]!.lower(body, numbers, at);
   }
   const receiver = lowerExpression(body, object);
   if (!isInstanceValue(receiver)) {
     const values = args(isList(receiver.type) ? receiver.type.element : undefined);
     if (body.objects && (at.keywords.length || !isListMethod(receiver, name, values)))
-      return callMethod(body, boxed(body, receiver, object), name, objectArguments(body, at, values));
+      return callMethod(body, boxed(body, receiver, object), name, objectArguments(body, at, values), at);
     requireNoKeywords(at);
     return callListMethod(body, receiver, name, values, at);
   }

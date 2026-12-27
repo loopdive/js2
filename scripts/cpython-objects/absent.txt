@@ -1,7 +1,6 @@
 PyAsyncGen_Type
 PyByteArray_Type
 PyCode_Type
-PyComplex_Type
 PyCoro_Type
 PyGen_Type
 PyMemoryView_Type
