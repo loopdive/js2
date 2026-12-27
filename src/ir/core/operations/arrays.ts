@@ -8,25 +8,25 @@ type ArrayKind =
 
 /** Growable arrays, number buffers, and the memory that a program addresses itself. */
 export const ARRAY_OPERATIONS: Operations<ArrayKind> = {
-  "vec.len": { operands: { vec: READ }, reads: ["vector length"], backends: ["linear", "porffor"] },
+  "vec.len": { operands: { vec: READ }, reads: ["vector length"], backends: ["linear"] },
   "vec.get": {
     operands: { vec: READ, index: READ_I32 },
     reads: ["vector elements"],
-    backends: ["linear", "porffor"],
+    backends: ["linear"],
   },
   "vec.set": {
     operands: { vec: WRITE, index: READ_I32, newValue: STORED },
     result: "none",
     writes: ["vector elements"],
-    backends: ["linear", "porffor"],
+    backends: ["linear"],
   },
   "vec.set_length": {
     operands: { vec: WRITE, length: READ_I32 },
     result: "none",
     writes: ["vector length"],
-    backends: ["linear", "porffor"],
+    backends: ["linear"],
   },
-  "vec.new_fixed": { operands: { elements: STORED }, creates: true, backends: ["linear", "porffor"] },
+  "vec.new_fixed": { operands: { elements: STORED }, creates: true, backends: ["linear"] },
 
   "buffer.value": { operands: {}, backends: [] },
   "buffer.get": { operands: { index: READ_I32 }, reads: { buffer: "buffer" }, backends: [] },

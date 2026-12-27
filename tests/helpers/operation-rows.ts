@@ -8,7 +8,6 @@ import { operandUses } from "../../src/ir/analysis/operand-fates.js";
 import { rowOf, type DescribedInstr, type DescribedKind } from "../../src/ir/core/instruction-fields.js";
 import type { IrFunction, IrValueId } from "../../src/ir/core/nodes.js";
 import { type IrNumberBuffer, typedArrayType } from "../../src/ir/core/number-buffers.js";
-import type { IrPartialBackend } from "../../src/ir/core/operations/operation.js";
 import { irVal, type IrType } from "../../src/ir/core/types.js";
 import { checkDescribed } from "../../src/ir/runtime/operation-verification.js";
 import { JS_TAG_DOMAIN, JS_TAG_IDS } from "../../src/ir/runtime/js-tag-domain.js";
@@ -60,8 +59,8 @@ export function problems(instr: DescribedInstr, types: readonly (IrType | undefi
   return found;
 }
 
-/** Whether the backend has the instruction: every other type of the function is one that it has. */
-function isLegal(instr: DescribedInstr, backend: IrPartialBackend): boolean {
+/** Whether linear memory has the instruction: every other type of the function is one that it has. */
+function isLegal(instr: DescribedInstr): boolean {
   const block = {
     id: 0,
     blockArgs: [],
@@ -70,7 +69,7 @@ function isLegal(instr: DescribedInstr, backend: IrPartialBackend): boolean {
     terminator: { kind: "return", values: [] },
   };
   const func = { name: "f", params: [], resultTypes: [], blocks: [block], valueCount: 10 } as unknown as IrFunction;
-  return verifyIrBackendLegality(func, backend).length === 0;
+  return verifyIrBackendLegality(func, "linear").length === 0;
 }
 
 /** What happens to each operand, the memory it touches, its slots, and the backends beside WasmGC. */
@@ -98,13 +97,13 @@ function checkRow(kind: DescribedKind, facts: Facts, types: Types): void {
     const instr = sample(kind, produced);
     const { reads, writes, throws, creates } = ownEffectsOf(instr);
     const named = (memory: IrMemory): string => (memory === "any" ? memory : [...memory].join());
-    const legal = (["linear", "bytecode", "porffor"] as const).filter((backend) => isLegal(instr, backend));
+    const legal = isLegal(instr) ? "linear" : "";
     const row = [
       operandUses(instr)
         .map(({ fate }) => fate)
         .join(),
       ...[`reads ${named(reads)}`, `writes ${named(writes)}`, throws && "throws", creates && "creates"],
-      ...[`slots ${stateSlotsOf(instr).length}`, legal.join()],
+      ...[`slots ${stateSlotsOf(instr).length}`, legal],
     ];
     expect(row.filter((fact) => fact && !/^(reads|writes) $|^slots 0$/.test(fact)).join("; ")).toBe(facts);
   });
