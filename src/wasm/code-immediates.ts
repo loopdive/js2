@@ -4,7 +4,7 @@
  * global, tag and concrete type index immediate with its offset and LEB width.
  * It is written from the binary format's opcode tables, not from
  * `src/emit/binary.ts`, so object tests can check relocation completeness
- * against an independent decode (#8082). Unknown SIMD instructions fail closed.
+ * against an independent decode (#8082). Unknown instructions fail closed.
  */
 
 export type ImmediateKind = "func" | "global" | "tag" | "type";
@@ -264,7 +264,7 @@ function instructionReader(payload: Uint8Array, visit: InstructionVisitor | unde
     const prefixed = PREFIXED.get(op);
     if (prefixed) {
       const sub = r.u32();
-      if (sub > prefixed.last) throw new Error("unsupported prefixed Wasm opcode");
+      if (sub > prefixed.last) throw new Error(`the opcode 0x${op.toString(16)} ${sub} is not decoded`);
       operands = prefixed.operands.get(sub);
       visit?.(offset, op, sub, fn);
     } else if (op === 0xfe) {

@@ -33,9 +33,17 @@ describe("#10126 the decoder of finished code", () => {
     expect(opcodesIn(codeOf(code.finish()))).toEqual([VECTOR_PREFIX, 0x0b]);
   });
 
-  it("knows a shuffle and refuses what stands behind the last vector instruction", () => {
-    expect(opcodesIn(codeOf([VECTOR_PREFIX, 0x0d, ...Array(16).fill(4)]))).toEqual([VECTOR_PREFIX, 0x0b]);
-    expect(() => opcodesIn(codeOf([VECTOR_PREFIX, 0x94, 0x02]))).toThrow("unsupported prefixed Wasm opcode");
+  it.each([
+    ["a shuffle", [0x0d, ...Array(16).fill(4)]],
+    ["a load of one lane", [0x54, 0, 4, 4]],
+    ["a store of one lane", [0x5b, 3, 4, 4]],
+    ["the last relaxed instruction", [0x93, 0x02]],
+  ])("knows how long %s is, which js2 does not write by this table", (_, bytes) => {
+    expect(opcodesIn(codeOf([VECTOR_PREFIX, ...bytes]))).toEqual([VECTOR_PREFIX, 0x0b]);
+  });
+
+  it("names what it does not know", () => {
+    expect(() => opcodesIn(codeOf([VECTOR_PREFIX, 0x94, 0x02]))).toThrow("the opcode 0xfd 276 is not decoded");
   });
 });
 

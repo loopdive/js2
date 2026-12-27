@@ -38,14 +38,14 @@ program: rarely used code stood between the code that always runs.
 - `src/emit/branch-hint-section.ts`: `decodeBranchHints` reads the content of the section, for `readBranchHints` and for
   the native translation, which has no `WebAssembly.Module`.
 - `src/native/decode-module.ts` keeps for each function what its conditions usually are, by the place of the
-  instruction. `function-to-llvm.ts` writes each fork of an `i1` in one place, `#fork`, with LLVM's weights.
+  instruction. `function-to-llvm.ts` writes `if`, `br_if`, traps and unwinding through one method, `#fork`, with LLVM's weights.
 - `src/emit/static-branch-hints.ts`: a `br_if` that takes a value along was always taken for the usual case. That is
   right for the result of a quick test (`x != exception`; 2,341 of 2,510 places in Acorn). Most others take a constant along
   because a check failed: an index that is no integer, a view without a buffer. Those are rare now, like any other `br_if`.
 
 Correct when: every vector instruction that js2 writes is decoded to its end; a program with a regular expression has
 hints; the hints stand at the right branches in LLVM's text, also behind imports and locals; the programs answer the same.
-Clean when: one table and one arm for the prefixed instructions, one reader of the section, one place that writes a fork.
+Clean when: one table and one arm for the prefixed instructions, one reader of the section, one place that writes a branch with weights.
 
 ## Result
 
@@ -70,3 +70,18 @@ Tried and dropped: weights of 3, 8 and 32 to 1 for the hints instead of 2,000 to
 aligning loops and blocks to 32 bytes (no change).
 
 WasmGC modules had their hints and stay byte-identical.
+
+## Review
+
+A reviewer with fresh context compared every vector instruction with what V8's validator needs, followed all 16,222 hints
+of a program into LLVM's text and ran a module with three memories, dead code and lanes: no wrong program and no misplaced
+hint. Fixed after it: tests for lanes and relaxed instructions, an error that names the unknown instruction, a type that
+was written twice.
+
+Left on purpose:
+
+- Fibonacci's loss as a native program. The reviewer's typed `fib(41)` got 9 % faster with the same hints. The rule about
+  the only call is right in 77 % of the cases (issue 8977), and a call of the function itself cannot be told from the
+  opcodes that the rules see.
+- `src/link/instructions.ts` has a table of vector immediates, too. That one is for the linker and the native translation;
+  joining both is work of its own.

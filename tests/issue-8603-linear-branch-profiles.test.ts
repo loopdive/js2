@@ -85,7 +85,7 @@ it.each([1, 2])("keeps all %i application memories separate from branch and call
   expect((e.run as CallableFunction)()).toBe(0);
 });
 
-it("reads any vector instruction in code, and rejects a number that is none in a saved profile", () => {
+it("reads any vector instruction in code, and rejects a number behind the last one in a saved profile", () => {
   expect(() => inspectWasmCode(scanner(1, 0x63))).not.toThrow(); // i8x16.all_true
   const bytes = scanner();
   const profile = recordBranchProfile(bytes, [run, run]);

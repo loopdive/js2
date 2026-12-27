@@ -6,6 +6,7 @@
 // An exception is a value in the global `thrown`. A call that may throw is followed by a test that jumps to the
 // innermost handler, or returns to a caller that tests in turn. Entering a `try` costs nothing.
 
+import type { BranchHint } from "../emit/branch-hint-section.js";
 import { OP, SIMD } from "../emit/opcodes.js";
 import { CodeReader } from "./code-reader.js";
 import {
@@ -67,7 +68,7 @@ interface Operand {
   readonly test?: true;
 }
 /** What a condition usually is, where that is known. */
-type Usually = 0 | 1 | undefined;
+type Usually = BranchHint["usually"] | undefined;
 interface Incoming {
   readonly from: string;
   readonly values: readonly string[];
