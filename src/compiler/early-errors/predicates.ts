@@ -5,10 +5,12 @@
 // is individually unit-testable. None of these mutate shared state — they are
 // pure functions of the AST.
 import { ts, forEachChild } from "../../ts-api.js";
+import { unlabelled } from "../../shared/function-labels.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isRealmCode } from "../../ir/realm/realm-code.js";
 
 /** Text that holds a LineTerminator (§12.3). */
 export const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
@@ -147,6 +149,11 @@ export function isStrictMode(node: ts.Node): boolean {
       result = true;
       break;
     }
+    // (#10058) The texts given to another realm are sloppy code of their own, whatever the Script they stand in.
+    if (isRealmCode(current)) {
+      result = false;
+      break;
+    }
     if (
       // (#6491 r2) An accessor's own `"use strict"` prologue counts as any other function's (§11.2.2, ContainsUseStrict).
       isFunctionScopeBoundary(current) &&
@@ -176,20 +183,6 @@ export function isArgumentsOrEval(node: ts.Node): string | null {
     return isArgumentsOrEval(node.expression);
   }
   return null;
-}
-
-/**
- * Check if an expression is a "simple assignment target" per ES spec.
- * Only identifiers and property accesses are valid assignment targets.
- */
-export function isSimpleAssignmentTarget(node: ts.Node): boolean {
-  if (ts.isIdentifier(node)) return true;
-  if (ts.isPropertyAccessExpression(node)) return true;
-  if (ts.isElementAccessExpression(node)) return true;
-  if (ts.isParenthesizedExpression(node)) {
-    return isSimpleAssignmentTarget(node.expression);
-  }
-  return false;
 }
 
 /** Collect binding names and report duplicates. */
@@ -530,9 +523,9 @@ export function isInsideIteration(node: ts.Node, label?: string): boolean {
       return false;
     }
     if (label) {
-      // continue LABEL: the label must be on an iteration statement
+      // continue LABEL: the label must be in the label set of an iteration statement (§14.7.1.1 LoopContinues)
       if (ts.isLabeledStatement(current) && current.label.text === label) {
-        return isIterationStatement(current.statement);
+        return isIterationStatement(unlabelled(current));
       }
     } else {
       // continue (no label): any enclosing iteration statement

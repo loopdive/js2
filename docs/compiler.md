@@ -65,33 +65,28 @@ Pass `fileName` with the correct suffix when supplying JavaScript text.
 | One source string | `compile(source, { fileName: "main.js" })` | You |
 | An in-memory project | `compileMulti(files, "./main.ts")` | You supply a map of paths to source strings including the entry |
 | An entry on disk | `compileProject("src/main.ts")` | The [project resolver](../src/project-resolution.ts) follows imports |
-| A file on disk | `compileFiles("src/main.ts")` | Delegates to `compileProject` on the IR path |
+| A file on disk | `compileFiles("src/main.ts")` | Delegates to `compileProject` |
 
-The CLI uses project resolution for relative imports or an explicit
-`--package-linking` setting. If a package import is missing when compiling a
-single file, try `compileProject` or `--package-linking off` to resolve the
-graph and compile it together.
+The CLI calls `compileProject`, so it follows the imports of a file, packages
+included. `compile` gets one text and reads nothing from disk: a package that
+the text imports is missing there.
 
 ### Compiler path
 
-The default path builds a typed **intermediate representation** (IR) for the
+js2 builds a typed **intermediate representation** (IR) for the
 whole program. The [path selector](../src/ir-option/default-path.ts) and
-[options table](../src/ir-option/options.ts) distinguish three requests.
+[options table](../src/ir-option/options.ts) distinguish two requests.
 
 | Request | Behaviour |
 | --- | --- |
-| No path option | Uses IR. Checks for [missing program requirements](../src/ir-option/program-needs.ts) such as an unprovided declared function or an export taking a callback. |
-| `--ir` or `ir: true` | Also uses IR. Skips that requirements check. Some unsupported exports can disappear and some code can throw when reached. Inspect diagnostics and exercise those paths. Unsupported options still fail. |
-| `--no-ir` or `ir: false` | Requests the frozen direct compiler, for example to generate WIT. The [development policy](../plan/method/ir-only-development-freeze.md) keeps new language work on IR or in the shared runtime. |
+| No path option | Checks for [missing program requirements](../src/ir-option/program-needs.ts) such as an unprovided declared function or an export taking a callback. |
+| `--ir` or `ir: true` | Skips that requirements check. Some unsupported exports can disappear and some code can throw when reached. Inspect diagnostics and exercise those paths. Unsupported options still fail. |
 
-For a text dump of the default path use `--wat` or `compile(source, { emitWat: true })`
-and read `result.wat`. The convenience function `compileToWat` and the
-relocatable object API `compileToObject` use the older path. Incremental
-compilation normally does too.
-
-The `guardKeys` and `freezeBuiltIns` options require IR and take precedence over
-`ir: false`. With either guard, [incremental calls](../src/index.ts) delegate
-to the public compile functions. `compileToObject` rejects those options.
+For a text dump use `--wat` or `compile(source, { emitWat: true })`
+and read `result.wat`.
+An older compiler wrote Wasm straight from the syntax tree. It was removed
+(#8896), so `--no-ir` and `ir: false` are errors. Branch `direct-codegen`
+keeps its last version.
 
 ### Output and execution
 
@@ -196,10 +191,8 @@ workload, use [a CPU profile](cli.md#--cpu-profile-file).
 | Both return the wrong result | Compare against running the same JavaScript. Reduce to one operation and check side effects as well as the returned value. |
 | Only optimized output fails | Compare `-O0` and the failing level on the same input. Save both binaries and note which optimizer ran. |
 
-[Vitest](../vitest.config.ts) defaults many existing tests to the direct path.
-Set `ir: true` in a test that requires IR, or clear `JS2WASM_DEFAULT_PATH`
-inside a test of the public default as the [routing tests](../tests/issue-9177-ir-path-default.test.ts)
-do. [The two-backend tests](../tests/issue-9824-beside-linear-option.test.ts)
+The [routing tests](../tests/issue-9177-ir-path-default.test.ts) show how a
+request with `ir: true` differs from one without. [The two-backend tests](../tests/issue-9824-beside-linear-option.test.ts)
 show how to compare a combined build with separate compiles.
 
 For ECMAScript changes, use [the Test262 instructions](../CONTRIBUTING.md#test262)

@@ -6,17 +6,9 @@
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import type { LibraryFile } from "../../src/node-library/library-file.ts";
+import type { LibraryFile, Mentions } from "../../src/node-library/library-file.ts";
 import type { NodeLibrary } from "./lib-source.mts";
-import {
-  libraryFiles,
-  libraryText,
-  own,
-  table,
-  wholeModules,
-  wrap,
-  type Mentions,
-} from "../../src/node-library/library-text.ts";
+import { libraryFiles, libraryText, own, table, wholeModules, wrap } from "../../src/node-library/library-text.ts";
 import { globalsOf, type NodeGlobal } from "./globals.mts";
 import { checkMembers } from "./program.mts";
 

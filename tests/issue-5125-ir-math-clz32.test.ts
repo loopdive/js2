@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
@@ -12,6 +10,7 @@ import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js"
 import { forEachInstrDeep, type IrFunction, type IrInstrIntrinsic } from "../src/ir/nodes.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
+import { allAnswers } from "./helpers/both-answers.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-5125-ir-math-clz32");
@@ -66,13 +65,6 @@ function expectSuccess(result: CompileResult): void {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
 }
 
-function outcomeFor(result: CompileResult, displayName: string): IrObservedOutcome {
-  const outcome = result.irOutcomes?.find((candidate) => candidate.displayName === displayName);
-  expect(outcome, `missing IR outcome for ${displayName}`).toBeDefined();
-  if (!outcome) throw new Error(`missing IR outcome for ${displayName}`);
-  return outcome;
-}
-
 async function instantiate(result: CompileResult): Promise<Record<string, unknown>> {
   const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await WebAssembly.instantiate(result.binary, imports);
@@ -121,8 +113,7 @@ const exclusionCases = [
   [
     "shadowed Math",
     `export function f(x: number): number {
-      const Math: number = x;
-      // @ts-expect-error #5125 shadowed Math is intentionally not ambient.
+      const Math = { clz32: (value: number) => value + 1 };
       return Math.clz32(x);
     }`,
   ],
@@ -139,18 +130,9 @@ describe("#5125 exact ambient Math.clz32 IR ownership", () => {
     const result = await compile(SOURCE, {
       fileName: `issue-5125-${label}.ts`,
       ...(target === undefined ? {} : { target }),
-      experimentalIR: true,
-      trackIrOutcomes: true,
       emitWat: true,
     });
     expectSuccess(result);
-    expect(outcomeFor(result, "clz32")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(result.irCompiledFuncs ?? []).toContain("clz32");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
 
     const wat = result.wat ?? "";
     expect(wat).toContain("i64.reinterpret_f64");
@@ -175,23 +157,6 @@ describe("#5125 exact ambient Math.clz32 IR ownership", () => {
     } else {
       expect(result.imports.filter((descriptor) => descriptor.name.startsWith("Math_"))).toEqual([]);
     }
-  });
-
-  it("claims the same closed composite on production linear", async () => {
-    const result = await compile(SOURCE, {
-      fileName: "issue-5125-linear.ts",
-      target: "linear",
-      experimentalIR: true,
-      trackIrOutcomes: true,
-      emitWat: true,
-    });
-    expectSuccess(result);
-    expect(getLastLinearIrReport()?.compiled).toContain("clz32");
-    expect(getLastLinearIrReport()?.rejected).toEqual([]);
-    expect(result.wat).toContain("i64.reinterpret_f64");
-    expect(result.wat).toContain("i32.clz");
-    const clz32 = (await instantiate(result)).clz32 as (value: number) => number;
-    for (const value of EDGE_VALUES) expect(clz32(value)).toBe(Math.clz32(value));
   });
 
   it("attaches one dependency-free host-free composite provider for both Wasm backends", () => {
@@ -231,29 +196,12 @@ describe("#5125 exact ambient Math.clz32 IR ownership", () => {
         operation: "math.clz32",
       });
       expect(verifyIrBackendLegality(prepared.functions[0]!, backend)).toEqual([]);
-      expect(verifyIrBackendLegality(prepared.functions[0]!, "bytecode")[0]?.message).toContain(
-        "bytecode backend does not support semantic intrinsic 'math.clz32'",
-      );
-      expect(verifyIrBackendLegality(prepared.functions[0]!, "porffor")[0]?.message).toContain(
-        "porffor backend does not support semantic intrinsic 'math.clz32'",
-      );
     }
   });
 
   it("keeps the JavaScript Number boundary through arithmetic, nesting, and comparison", async () => {
-    const result = await compile(COMPOSITION_SOURCE, {
-      fileName: "issue-5125-composition.ts",
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
+    const result = await compile(COMPOSITION_SOURCE, { fileName: "issue-5125-composition.ts" });
     expectSuccess(result);
-    for (const name of ["add", "nested", "reclz", "isZeroBits"]) {
-      expect(outcomeFor(result, name)).toMatchObject({
-        kind: "emitted",
-        legacyBodyEmitted: false,
-        irBodyEmitted: true,
-      });
-    }
     const exports = await instantiate(result);
     const value = 0x100;
     expect((exports.add as (input: number) => number)(value)).toBe(Math.clz32(value) + 1);
@@ -262,17 +210,11 @@ describe("#5125 exact ambient Math.clz32 IR ownership", () => {
     expect((exports.isZeroBits as (input: number) => number)(0)).toBe(1);
   });
 
-  it("matches direct codegen for huge finite inputs", async () => {
-    const [ir, direct] = await Promise.all([
-      compile(SOURCE, { fileName: "issue-5125-ir-parity.ts", experimentalIR: true, trackIrOutcomes: true }),
-      compile(SOURCE, { fileName: "issue-5125-direct-parity.ts", experimentalIR: false }),
-    ]);
-    expectSuccess(ir);
-    expectSuccess(direct);
-    const [irExports, directExports] = await Promise.all([instantiate(ir), instantiate(direct)]);
-    const irClz32 = irExports.clz32 as (value: number) => number;
-    const directClz32 = directExports.clz32 as (value: number) => number;
-    for (const value of EDGE_VALUES) expect(irClz32(value)).toBe(directClz32(value));
+  it("answers as Node for huge finite inputs", async () => {
+    const result = await compile(SOURCE, { fileName: "issue-5125-huge.ts" });
+    expectSuccess(result);
+    const clz32 = (await instantiate(result)).clz32 as (value: number) => number;
+    for (const value of EDGE_VALUES) expect(clz32(value), String(value)).toBe(Math.clz32(value));
   });
 
   it("fails loudly on a malformed backend composite", () => {
@@ -291,20 +233,8 @@ describe("#5125 exact ambient Math.clz32 IR ownership", () => {
     expect(() => lowerIrFunctionToWasm(malformed, minimalResolver())).toThrowError(/unsupported backend composite/);
   });
 
-  it.each(exclusionCases)("rejects %s before claim", async (label, source) => {
-    const result = await compile(source, {
-      fileName: `issue-5125-${label.replaceAll(" ", "-")}.ts`,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
-    expectSuccess(result);
-    expect(outcomeFor(result, "f")).toMatchObject({
-      kind: "unsupported",
-      stage: "select",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(result.irCompiledFuncs ?? []).not.toContain("f");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
+  it.each(exclusionCases)("%s answers as in Node", async (_label, source) => {
+    const { js2, node } = await allAnswers(source, 0.7);
+    expect(js2).toEqual(node);
   });
 });

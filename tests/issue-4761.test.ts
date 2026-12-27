@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -12,8 +13,8 @@ async function runStandalone(source: string): Promise<unknown> {
   const module = new WebAssembly.Module(result.binary);
   const imports = WebAssembly.Module.imports(module);
   expect(imports).toHaveLength(0);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports.test as () => unknown)();
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return (wrapCompiledExports(result, instance).test as () => unknown)();
 }
 
 describe("issue #4761 standalone controls", () => {

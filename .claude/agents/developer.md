@@ -213,7 +213,7 @@ If <2000 MB available, message tech lead and wait before running tests.
 
 ## Key files
 
-- Codegen: `src/codegen/expressions.ts`, `src/codegen/index.ts`, `src/codegen/statements.ts`
+- Compiler: `src/ir/` (from-ast, nodes, lower, runtime, passes), `src/backend/wasmgc/`, `src/backend/linear/`; where a change goes: `docs/architecture/codegen-axes.md`
 - Tests: `tests/equivalence.test.ts` (main), `tests/test262.test.ts` (conformance)
 - Team setup: `plan/method/team-setup.md`
 - Project rules: `/workspace/CLAUDE.md`

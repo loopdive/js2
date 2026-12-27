@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7487) The source text the Function constructor parses (§20.2.1.1.1 CreateDynamicFunction), shared by the
- * interpreter, the compile-time fold of a literal `Function(...)` and the Prepared path's literal function sources.
- * Listed in `INTERP_FILES` (scripts/runtime-eval-provider.mjs), whose build concatenates the interpreter sources and
- * strips their imports: it must stay import-free.
+ * (#7487) The source text the Function constructor parses (§20.2.1.1.1 CreateDynamicFunction), for literal
+ * function sources.
  */
 
 /**

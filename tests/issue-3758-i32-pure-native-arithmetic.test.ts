@@ -10,20 +10,15 @@
 // it (the `fib` benchmark's accumulator), plus the string-hash build loop.
 
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 import fs from "fs";
 
 async function compileRun(src: string, opts: Record<string, unknown> = {}) {
   const r = await compile(src, { fileName: "t.js", ...opts });
   if (!r.success) throw new Error(r.errors.map((e) => e.message).join("\n"));
   if (!WebAssembly.validate(r.binary)) throw new Error(`Invalid Wasm binary\n${r.wat}`);
-  const imports = buildImports(r.imports ?? [], undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  const exportsObj = instance.exports as unknown as Record<string, CallableFunction>;
-  const maybeSet = (imports as { setExports?: (e: unknown) => void }).setExports;
-  if (maybeSet) maybeSet(exportsObj);
-  return { exports: exportsObj, wat: r.wat, irCompiledFuncs: r.irCompiledFuncs };
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return { exports: wrapCompiledExports(r, instance) as Record<string, CallableFunction>, wat: r.wat };
 }
 
 const FIB_SRC = fs.readFileSync("website/public/benchmarks/competitive/programs/fib.js", "utf8");
@@ -41,8 +36,7 @@ function fibRef(n: number): number {
 
 describe("#3758 exact fib overflow regression (the #3745 revert repro)", () => {
   it("matches JS reference for inputs that overflow int32 (this exact case broke #3745)", async () => {
-    const { exports, irCompiledFuncs } = await compileRun(FIB_SRC, { target: "wasi", nativeStrings: true });
-    expect(irCompiledFuncs).toContain("run");
+    const { exports } = await compileRun(FIB_SRC);
     // The exact revert repro values: expected [0,1,-1846256875,-1821818939], the
     // bug produced [.., 2147483647, 2147483647] (saturation instead of wrap).
     const inputs = [0, 1, 47, 48, 90, 91, 1000, 100000];
@@ -52,7 +46,7 @@ describe("#3758 exact fib overflow regression (the #3745 revert repro)", () => {
   });
 
   it("uses native i32.add in the compiled output (fast path actually fires)", async () => {
-    const { wat } = await compileRun(FIB_SRC, { target: "wasi", nativeStrings: true, optimize: 0 });
+    const { wat } = await compileRun(FIB_SRC, { optimize: 0 });
     const runStart = wat.indexOf("(func $run");
     const runEnd = wat.indexOf("(func ", runStart + 1);
     const body = wat.slice(runStart, runEnd === -1 ? undefined : runEnd);
@@ -78,7 +72,7 @@ describe("#3758 direct overflow stress (multiply + add near int32 boundary)", ()
       }
       return a | 0;
     }
-    const { exports } = await compileRun(src, { target: "wasi", nativeStrings: true });
+    const { exports } = await compileRun(src);
     for (const n of [0, 1, 2, 3, 4, 5, 10, 20, 50]) {
       expect(exports.run(n), `run(${n})`).toBe(ref(n));
     }
@@ -120,19 +114,16 @@ describe("#3758 string-hash build-loop correctness", () => {
   }
 
   it("matches JS reference under default IR", async () => {
-    const { exports, irCompiledFuncs } = await compileRun(STRING_HASH_SRC, {
-      target: "wasi",
-      nativeStrings: true,
+    const { exports } = await compileRun(STRING_HASH_SRC, {
       optimize: 3,
     });
-    expect(irCompiledFuncs).toContain("run");
     for (const n of [0, 1, 2, 3, 5, 10, 20, 50, 100, 256, 1000, 5000, 20000]) {
       expect(exports.run(n), `run(${n})`).toBe(runRef(n));
     }
   });
 
   it("build loop uses native i32.mul now (the (i*13)&31 / (a+7)&31 shapes)", async () => {
-    const { wat } = await compileRun(STRING_HASH_SRC, { target: "wasi", nativeStrings: true, optimize: 0 });
+    const { wat } = await compileRun(STRING_HASH_SRC, { optimize: 0 });
     const runStart = wat.indexOf("(func $run");
     const runEnd = wat.indexOf("(func ", runStart + 1);
     const body = wat.slice(runStart, runEnd === -1 ? undefined : runEnd);

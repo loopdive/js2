@@ -26,7 +26,7 @@ compiler cannot find the optional optimizer, it can still emit a module.
 See [optimization flags](cli.md#optimization-flags) for installation choices.
 
 [Release 0.72.0](release-notes/v0.72.0.md) defaults to the standalone target
-and the direct compiler. IR was opt-in there. This checkout defaults to IR.
+and an older compiler, which this checkout no longer has.
 Check the installed command with `js2wasm --help` before using newer flags.
 
 ## 2. Compile your first module
@@ -168,8 +168,8 @@ Functions cannot cross this way.
 
 ## 7. Common CLI flags
 
-This table reflects the checkout. The `--emit-wat` and `--no-ir` options
-were added after 0.72.0.
+This table reflects the checkout. The `--emit-wat` option
+was added after 0.72.0.
 
 | Flag | What it does |
 |------|--------------|
@@ -181,7 +181,6 @@ were added after 0.72.0.
 | `--no-optimize` | Skip the optimizer. |
 | `--wat` | Print the module as text and write no files. |
 | `--emit-wat` | Also write the module as text, `add.wat`. |
-| `--wit` | Also write a WIT interface file for the Component Model. Needs `--no-ir` for now. |
 | `--mode production` | Set `process.env.NODE_ENV` to `"production"` at compile time. |
 | `--define K=V` | Replace an identifier with a literal before compiling. |
 

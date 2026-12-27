@@ -5,6 +5,7 @@
 // dispatch over node kinds that delegates to the per-concern rule modules.
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
+import { unlabelled } from "../../shared/function-labels.js";
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { importPhase, isImportExpression } from "../../shared/import-calls.js";
@@ -453,8 +454,7 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
     // labels. `l1: l2: function f(){}` at top level is legal sloppy Annex B.
     if (parent && !ts.isLabeledStatement(parent) && isStatementPosition(parent, node)) {
       // Check if the innermost statement (through label nesting) is a function/class declaration
-      let inner: ts.Statement = node.statement;
-      while (ts.isLabeledStatement(inner)) inner = inner.statement;
+      const inner = unlabelled(node);
       if (ts.isFunctionDeclaration(inner)) {
         ctx.addError(node, "Function declaration in a labeled statement within iteration/if body is a SyntaxError");
       }
@@ -1546,27 +1546,8 @@ on([ts.SyntaxKind.ClassStaticBlockDeclaration], (ctx, node) => {
 on([ts.SyntaxKind.AwaitExpression], (ctx, node) => {
   if (ts.isAwaitExpression(node)) {
     const operand = node.expression;
-    const isReserved = reservesAwait(node);
-    if (isReserved && ts.isIdentifier(operand) && operand.text === "") {
+    if (reservesAwait(node) && ts.isIdentifier(operand) && operand.text === "") {
       ctx.addError(node, "'await' is not allowed as an identifier in this context");
-    }
-    // Also check await: label pattern (TS parses await: as AwaitExpression + colon).
-    // Don't flag if the await is inside a ConditionalExpression (ternary ? await x : y)
-    // — the trailing colon there is the ternary's, not a label colon (mirrors the
-    // identical yield-as-label guard below).
-    if (isReserved) {
-      const endPos = node.end;
-      const afterText = ctx.sourceFile.text.substring(endPos, endPos + 5).trimStart();
-      if (afterText.startsWith(":")) {
-        const isInTernary =
-          node.parent &&
-          (ts.isConditionalExpression(node.parent) ||
-            // Also check grandparent for nested parens: (await x) ? await y : await z
-            (ts.isParenthesizedExpression(node.parent) && ts.isConditionalExpression(node.parent.parent)));
-        if (!isInTernary) {
-          ctx.addError(node, "'await' is not allowed as a label identifier in this context");
-        }
-      }
     }
     refuseMisplacedAwait(ctx, node, "'await'");
   }
@@ -1714,7 +1695,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
 on([ts.SyntaxKind.ReturnStatement], (ctx, node) => {
   if (ts.isReturnStatement(node)) {
     if (!isInsideFunction(node)) {
-      ctx.addError(node, "A 'return' statement can only be used within a function body");
+      if (!ctx.isFunctionBody) ctx.addError(node, "A 'return' statement can only be used within a function body");
     } else if (isInsideClassStaticBlock(node)) {
       ctx.addError(node, "A 'return' statement is not allowed in a class static initialization block");
     }
@@ -1722,24 +1703,12 @@ on([ts.SyntaxKind.ReturnStatement], (ctx, node) => {
 });
 
 // ── yield-as-label (TS parses yield: as YieldExpression in generators)
-// Only flag if the colon is a label colon, not a ternary operator colon.
-// A ternary colon is preceded by `?` somewhere before it. Check if the
-// yield is the consequent/alternate of a ConditionalExpression.
+// The label is a statement of its own: any other colon after `yield` is one of a conditional or of a `case`.
 on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
-  if (ts.isYieldExpression(node) && isInsideGeneratorFunction(node)) {
-    const endPos = node.end;
-    const afterText = ctx.sourceFile.text.substring(endPos, endPos + 5).trimStart();
-    if (afterText.startsWith(":")) {
-      // Don't flag if the yield is inside a ConditionalExpression (ternary ? yield : ...)
-      const isInTernary =
-        node.parent &&
-        (ts.isConditionalExpression(node.parent) ||
-          // Also check grandparent for nested parens: (yield) ? yield : yield
-          (ts.isParenthesizedExpression(node.parent) && ts.isConditionalExpression(node.parent.parent)));
-      if (!isInTernary) {
-        ctx.addError(node, "'yield' is not allowed as a label identifier in a generator function");
-      }
-    }
+  if (ts.isExpressionStatement(node.parent) && isInsideGeneratorFunction(node)) {
+    const afterText = ctx.sourceFile.text.substring(node.end, node.end + 5).trimStart();
+    if (afterText.startsWith(":"))
+      ctx.addError(node, "'yield' is not allowed as a label identifier in a generator function");
   }
 });
 

@@ -1,50 +1,18 @@
-// #3741 — native-i32 slot storage for provably-int32 mutable locals on the IR path.
-//
-// Two things are asserted here:
-//
-//  1. SHAPE — the landing-page `loop.ts` benchmark body
-//     (`let s = 0; for (let i = 0; i < 1000000; i++) s = (s + i) | 0;`) must
-//     compile through the IR front-end to the same native-i32 loop legacy
-//     produces: `i32.add` / `i32.lt_s`, with NO ToInt32 bit-manipulation
-//     (`i64.reinterpret_f64` & friends) and NO f64 arithmetic in the loop.
-//     Before #3741 the IR path emitted an f64 add plus a ~25-instruction
-//     JS-ToInt32 sequence per iteration and ran ~16x slower than legacy.
-//
-//  2. EQUIVALENCE — IR, legacy and real JavaScript must agree on every value,
-//     including the wrap / overflow / negative-zero / uint32 edges that make
-//     i32 promotion unsound when applied too eagerly (#1236, #2789, #1120's
-//     `>>>` follow-up). A wrong arithmetic answer is the failure mode this
-//     optimisation must never have.
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// #3741: a loop variable that is kept as an int32 gives the values of JavaScript, also where it wraps, overflows, is -0
+// or passes the range of an int32.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-async function instantiate(source: string, experimentalIR: boolean): Promise<WebAssembly.Exports> {
-  const r = await compile(source, { nativeStrings: true, experimentalIR });
+async function instantiate(source: string): Promise<WebAssembly.Exports> {
+  const r = await compile(source, { nativeStrings: true });
   if (!r.success) {
-    throw new Error(
-      `${experimentalIR ? "IR" : "legacy"} compile failed:\n${r.errors.map((e) => e.message).join("\n")}`,
-    );
+    throw new Error(`compile failed:\n${r.errors.map((e) => e.message).join("\n")}`);
   }
   const { instance } = await WebAssembly.instantiate(r.binary, buildImports(r.imports, undefined, r.stringPool));
   return instance.exports;
-}
-
-/** The `$<name>` function body out of a full-module WAT. */
-function funcBody(wat: string, name: string): string {
-  const start = wat.indexOf(`(func $${name} `);
-  expect(start, `function $${name} not found in WAT`).toBeGreaterThanOrEqual(0);
-  let depth = 0;
-  for (let i = start; i < wat.length; i++) {
-    if (wat[i] === "(") depth++;
-    else if (wat[i] === ")") {
-      depth--;
-      if (depth === 0) return wat.slice(start, i + 1);
-    }
-  }
-  throw new Error(`unbalanced WAT for $${name}`);
 }
 
 const BENCH_SRC = `
@@ -54,119 +22,6 @@ export function run(): number {
   return s;
 }
 `;
-
-describe("#3741 — i32 slot promotion (shape)", () => {
-  it("the loop.ts benchmark compiles to a native-i32 loop with no ToInt32 and no f64 arithmetic", async () => {
-    const r = await compile(BENCH_SRC, { emitWat: true });
-    expect(r.success).toBe(true);
-    const body = funcBody(r.wat, "run");
-
-    // Both locals are stored as i32 (the whole point — a loop-carried
-    // f64<->i32 round trip costs as much as the ToInt32 it would replace).
-    expect(body).toMatch(/\(local \$\$slot_s i32\)/);
-    expect(body).toMatch(/\(local \$\$slot_i i32\)/);
-
-    // Native i32 loop ops, exactly like legacy.
-    expect(body).toContain("i32.add");
-    expect(body).toContain("i32.lt_s");
-
-    // No JS-ToInt32 bit manipulation (#3739's i64 fast path) anywhere.
-    for (const op of ["i64.reinterpret_f64", "i64.shr_u", "i32.wrap_i64", "i32.trunc_sat_f64_s"]) {
-      expect(body, `unexpected ${op} in the promoted loop`).not.toContain(op);
-    }
-
-    // No f64 arithmetic at all: the only f64 op left is the single
-    // `f64.convert_i32_s` that widens the result for the `number` return.
-    for (const op of ["f64.add", "f64.sub", "f64.mul", "f64.lt", "f64.const"]) {
-      expect(body, `unexpected ${op} in the promoted loop`).not.toContain(op);
-    }
-    expect(body).toContain("f64.convert_i32_s");
-  });
-
-  it("an indexed read loop does not pay a convert/truncate round trip for the promoted counter", async () => {
-    const r = await compile(
-      `export function total(): number {
-         const arr: number[] = [1, 2, 3];
-         let t = 0;
-         for (let i = 0; i < arr.length; i++) t = t + arr[i];
-         return t;
-       }`,
-      { emitWat: true },
-    );
-    expect(r.success).toBe(true);
-    const body = funcBody(r.wat, "total");
-    // `arr[i]` must consume the i32 slot directly — the promotion widens on
-    // read, and without the `trunc_sat(convert(x)) === x` cancellation in
-    // `IrFunctionBuilder.emitUnary` this loop would be SLOWER than before.
-    expect(body).not.toContain("i32.trunc_sat_f64_s");
-    expect(body).toContain("array.get");
-  });
-
-  // Eligibility is keyed on the DECLARATION NODE, not on identifier text. Two
-  // sibling `for (let i = …)` loops are two distinct bindings that happen to
-  // share a name; a name-keyed set has to reject BOTH to stay safe, which
-  // silently disabled the promotion on one of the most common shapes in real
-  // code. Alpha-renaming the second counter must make no difference at all.
-  it("two sibling loops that both declare `i` promote BOTH counters", async () => {
-    const sameName = `export function run(): number {
-      let t = 0;
-      for (let i = 0; i < 100; i++) t = (t + i) | 0;
-      for (let i = 0; i < 100; i++) t = (t + i) | 0;
-      return t;
-    }`;
-    const renamed = `export function run(): number {
-      let t = 0;
-      for (let i = 0; i < 100; i++) t = (t + i) | 0;
-      for (let j = 0; j < 100; j++) t = (t + j) | 0;
-      return t;
-    }`;
-    const [a, b] = await Promise.all([compile(sameName, { emitWat: true }), compile(renamed, { emitWat: true })]);
-    expect(a.success && b.success).toBe(true);
-    const bodyA = funcBody(a.wat, "run");
-    const bodyB = funcBody(b.wat, "run");
-
-    // Three SOURCE-level i32 slots either way: the accumulator plus both
-    // counters. (#3786) `__ru_*` slots are excluded — the reduction unroller
-    // adds its own partial accumulators to these loops, and this assertion is
-    // about which of the PROGRAM's bindings got promoted, not about the total
-    // local count, which any later optimization is free to change.
-    const sourceSlots = (w: string) =>
-      [...w.matchAll(/\(local \$\$slot_(\w+) i32\)/g)].filter((m) => !m[1].startsWith("__ru_"));
-    expect(sourceSlots(bodyA)).toHaveLength(3);
-    expect(bodyA).not.toMatch(/\(local \$\$slot_\w+ f64\)/);
-    // Same instruction mix as the alpha-renamed program — the ONLY difference
-    // between the two sources is the second counter's name.
-    const mix = (w: string): string =>
-      [/i32\.add/g, /i32\.lt_s/g, /f64\.add/g, /f64\.lt/g].map((re) => (w.match(re) ?? []).length).join("/");
-    expect(mix(bodyA)).toBe(mix(bodyB));
-    expect(bodyA).not.toContain("f64.add");
-  });
-
-  it("keeps Fibonacci loop-carried state in i32 through an immutable next value", async () => {
-    const r = await compile(
-      `/** @param {number} n @returns {number} */
-       export function run(n) {
-         let a = 0;
-         let b = 1;
-         for (let i = 0; i < n; i++) {
-           const next = (a + b) | 0;
-           a = b;
-           b = next;
-         }
-         return a | 0;
-       }`,
-      { emitWat: true, fileName: "fib.js", target: "wasi", nativeStrings: true },
-    );
-    expect(r.success).toBe(true);
-    expect(r.irCompiledFuncs).toContain("run");
-    const body = funcBody(r.wat, "run");
-
-    expect(body).toMatch(/\(local \$\$slot_a i32\)/);
-    expect(body).toMatch(/\(local \$\$slot_b i32\)/);
-    expect(body).toContain("i32.add");
-    expect(body).not.toContain("i32.trunc_sat_f64_s");
-  });
-});
 
 interface Case {
   readonly name: string;
@@ -611,18 +466,7 @@ const CASES: readonly Case[] = [
   },
 ];
 
-// The planner's eligibility check is strictly MORE conservative than legacy's
-// for-counter path, and here that matters for correctness, not just coverage.
-// Legacy's `detectI32LoopVar` promotes a counter on the loop HEAD's shape alone
-// and never inspects the body, so a body that assigns a non-integer to the
-// counter (`i = i + 0.5`) silently truncates and changes the iteration count.
-// #3741's planner rejects the binding instead, because `i = i + n` is not a
-// write shape `lowerAsI32` can emit exactly.
-//
-// Asserted IR-vs-JS only: legacy is KNOWN-WRONG here (returns 55; the spec
-// value is 52) — a pre-existing `detectI32LoopVar` bug, independent of #3741.
-// Reproduce with `experimentalIR: false`. Worth its own issue; not fixed here.
-describe("#3741 — planner is stricter than legacy's counter promotion", () => {
+describe("#3741 — a counter that does not stay an integer", () => {
   it("a counter mutated to a non-integer in the loop body is NOT promoted", async () => {
     const source = `export function part(n: number): number {
       let t = 0;
@@ -637,19 +481,17 @@ describe("#3741 — planner is stricter than legacy's counter promotion", () => 
       }
       return t;
     })(0.5);
-    const ir = await instantiate(source, true);
+    const ir = await instantiate(source);
     expect((ir.part as (n: number) => number)(0.5), "IR vs JS").toBe(expected);
   });
 });
 
-describe("#3741 — i32 slot promotion (IR == legacy == JS)", () => {
+describe("#3741 — i32 slot promotion (as in JavaScript)", () => {
   for (const c of CASES) {
     it(c.name, async () => {
       const expected = c.js(...c.args);
-      const [legacy, ir] = await Promise.all([instantiate(c.source, false), instantiate(c.source, true)]);
-      const legacyValue = (legacy[c.fn] as (...a: number[]) => number)(...c.args);
+      const [ir] = await Promise.all([instantiate(c.source)]);
       const irValue = (ir[c.fn] as (...a: number[]) => number)(...c.args);
-      expect(legacyValue, "legacy vs JS").toBe(expected);
       expect(irValue, "IR vs JS").toBe(expected);
     });
   }

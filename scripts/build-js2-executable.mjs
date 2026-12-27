@@ -19,23 +19,6 @@ if (major < 25 || (major === 25 && minor < 5)) {
   throw new Error(`Node 25.5 or newer is needed for --build-sea, this is ${process.version}`);
 }
 
-/** The executable compiles on the IR path only, and the old path cannot start while Node stores the program. */
-const withoutOldPath = {
-  name: "without-old-path",
-  setup(buildApi) {
-    buildApi.onResolve({ filter: /^\.\.\/index\.js$/ }, ({ importer }) =>
-      /[\\/]src[\\/]test262[\\/]test262-prepared-entry\.ts$/.test(importer)
-        ? { path: "old-path", namespace: "without-old-path" }
-        : undefined,
-    );
-    buildApi.onLoad({ filter: /.*/, namespace: "without-old-path" }, () => ({
-      contents: ["compile", "compileMulti", "createIncrementalCompiler"]
-        .map((name) => `export const ${name} = () => { throw new Error("js2 runs programs on the IR path only"); };`)
-        .join("\n"),
-    }));
-  },
-};
-
 const libraryFolder = join(ROOT, "node_modules", "typescript", "lib");
 const typescriptLibrary = Object.fromEntries(
   readdirSync(libraryFolder)
@@ -56,7 +39,6 @@ try {
     format: "cjs",
     target: `node${major}`,
     external: ["binaryen", "typescript7", "typescript7/*"],
-    plugins: [withoutOldPath],
     define: {
       JS2_VERSION: JSON.stringify(process.env.JS2_BUILD_VERSION ?? version),
       TYPESCRIPT_LIBRARY: JSON.stringify(typescriptLibrary),

@@ -67,7 +67,7 @@ import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-patter
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
 import { detectI32LoopVar, type CheckedBounds } from "./loop-counter.js";
-import { isRelationalOperator, numberCompoundBinaryOperator } from "./operand-admissibility.js";
+import { isRelationalOperator, jsBitwiseBinop, numberCompoundBinaryOperator } from "./operand-admissibility.js";
 
 const I32_MIN = -2147483648;
 const I32_MAX = 2147483647;
@@ -105,40 +105,6 @@ export function i32IdentityBitwiseOperand(expr: ts.BinaryExpression): ts.Express
   const op = expr.operatorToken.kind;
   if (op !== ts.SyntaxKind.BarToken && op !== ts.SyntaxKind.CaretToken) return null;
   return i32LiteralValue(expr.right) === 0 ? expr.left : null;
-}
-
-/**
- * The fused-i32 identity a selector can see: `x | 0` / `x ^ 0` over an `x`
- * that lowers as an exact i32 without a promoted slot (`(k < 1) | 0`). from-ast
- * takes it before any operand family is judged, so no family check refuses it.
- */
-function isSlotFreeI32Identity(expr: ts.BinaryExpression): boolean {
-  const operand = i32IdentityBitwiseOperand(expr);
-  return operand !== null && isWrapI32Lowerable(operand, () => false);
-}
-
-/**
- * Whether from-ast lowers `expr` natively in i32 inside a slot-free fused-i32
- * identity: the identity itself, or a bitwise or slot-free `+` / `-` node of
- * its operand (`((k < 1) + (k < 2)) | 0`). None of these takes `lowerBinary`'s
- * operand-family check; a comparison inside one still does. Both selector
- * family judges, the binary tail and the planned-closure walk, skip these.
- */
-export function isSlotFreeI32IdentityLowered(expr: ts.BinaryExpression): boolean {
-  for (let node = expr; !isSlotFreeI32Identity(node); ) {
-    const k = node.operatorToken.kind;
-    const native =
-      jsBitwiseBinop(k) !== null ||
-      ((k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) && isWrapI32Lowerable(node, () => false));
-    if (!native) return false;
-    let child: ts.Node = node;
-    while (child.parent !== undefined && ts.isParenthesizedExpression(child.parent)) child = child.parent;
-    const parent = child.parent;
-    if (parent === undefined || !ts.isBinaryExpression(parent)) return false;
-    if (isSlotFreeI32Identity(parent)) return parent.left === child;
-    node = parent;
-  }
-  return true;
 }
 
 /** `expr` is an integer literal that fits in a signed 32-bit int. */
@@ -200,23 +166,6 @@ export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): 
   if (ts.isIdentifier(inner)) return promoted(inner);
   // Bitwise (minus `>>>`) always yields an exact int32 regardless of operands.
   return ts.isBinaryExpression(inner) && isBitwiseToken(inner.operatorToken.kind);
-}
-
-/**
- * **Q-WRAP** matcher: may this expression be EVALUATED in i32 such that the
- * result is bit-identical to `ToInt32(spec value)` — GIVEN that the caller
- * guarantees an enclosing ToInt32 (a bitwise operator, or a store into an
- * i32-promoted slot)?
- *
- * Mirrors legacy `binary-ops.ts`'s `isI32PureExpr` minus its `*` arm: `+` / `-`
- * of two int32-range operands are exact in f64 (|a ± b| < 2^32 < 2^53), so the
- * `i32.add` / `i32.sub` wrap equals `ToInt32(f64 result)`. `*` is NOT included —
- * an i32 x i32 product can need 62 bits, which f64 rounds, so `i32.mul` and
- * `ToInt32(f64.mul(..))` genuinely disagree (legacy guards it with a
- * `|operand| < 2^21` proof; out of scope for #3741).
- */
-export function isWrapI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): boolean {
-  return i32SumTerms(e).every(({ value }) => isWrapI32Term(value, promoted));
 }
 
 /**
@@ -644,21 +593,6 @@ export function makePlannedI32Probe(slots: ReadonlySet<ts.VariableDeclaration>):
 // ---------------------------------------------------------------------------
 // Pure token/op tables shared with `from-ast.ts`'s emitter
 // ---------------------------------------------------------------------------
-
-/** The `js.bit*` IrBinop of each bitwise operator token. */
-export const JS_BITWISE_BINOPS = {
-  [ts.SyntaxKind.AmpersandToken]: "js.bitand",
-  [ts.SyntaxKind.BarToken]: "js.bitor",
-  [ts.SyntaxKind.CaretToken]: "js.bitxor",
-  [ts.SyntaxKind.LessThanLessThanToken]: "js.shl",
-  [ts.SyntaxKind.GreaterThanGreaterThanToken]: "js.shr_s",
-  [ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken]: "js.shr_u",
-} as const satisfies Partial<Record<ts.SyntaxKind, IrBinop>>;
-
-/** The `js.bit*` IrBinop for a bitwise operator token, or null. */
-export function jsBitwiseBinop(k: ts.SyntaxKind): IrBinop | null {
-  return JS_BITWISE_BINOPS[k as keyof typeof JS_BITWISE_BINOPS] ?? null;
-}
 
 /** Signed native i32 magnitude compare for a relational operator token. */
 export const I32_COMPARE_BINOPS = {

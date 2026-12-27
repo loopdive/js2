@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Writes `src/frontend/typescript-syntax`: the parser, scanner, node factory and syntax tests of the installed
-// `typescript` package, without its type checker, emitter and editor services (#9863).
+// Writes `src/frontend/typescript-syntax`: the parser, scanner, node factory, syntax tests and module lookup of the
+// installed `typescript` package, without its type checker, emitter and editor services (#9863).
 //   node scripts/import-typescript-syntax.mjs [--check]
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -31,6 +31,10 @@ const EXPORTED_NAMES = [
   "flattenDiagnosticMessageText",
   "isAccessExpression",
   "isFileProbablyExternalModule",
+  "parseJsonConfigFileContent",
+  "preProcessFile",
+  "readConfigFile",
+  "resolveModuleName",
   "skipParentheses",
   "version",
 ];
@@ -98,15 +102,18 @@ function filledBy(statement) {
 }
 const filling = Map.groupBy(body.statements, filledBy);
 
-const isPropertyName = ({ parent }, node) =>
-  parent.name === node &&
-  (ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent));
+const isPropertyName = (node) => {
+  const { parent } = node;
+  if (ts.isBindingElement(parent)) return parent.propertyName === node;
+  const isNamed = ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent);
+  return parent.name === node && (isNamed || ts.isMethodDeclaration(parent));
+};
 
 /** The top-level variables and functions that a statement names. */
 function namedIn(statement) {
   const names = new Set();
   const visit = (node) => {
-    if (ts.isIdentifier(node) && declaredBy.has(node.text) && !isPropertyName(node, node)) {
+    if (ts.isIdentifier(node) && declaredBy.has(node.text) && !isPropertyName(node)) {
       const symbol = checker.resolveName(node.text, node, ts.SymbolFlags.Value, /*excludeGlobals*/ false);
       const scope =
         symbol && ts.findAncestor(symbol.valueDeclaration.parent, (n) => ts.isFunctionLike(n) || ts.isClassLike(n));

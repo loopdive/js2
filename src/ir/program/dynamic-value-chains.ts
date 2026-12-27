@@ -6,8 +6,13 @@
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
-import { type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { calledIntrinsic } from "../core/node-questions.js";
+import type { IrFunction, IrInstr, IrInstrCall, IrInstrIntrinsic, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import type { BufferWriter } from "../packed/buffer-writer.js";
+import { replaceInstruction } from "../packed/edits.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+import { onPacked } from "../packed/reading.js";
 import {
   mapPreparedValues,
   preparedCarrier,
@@ -41,6 +46,7 @@ import {
   booleanConst,
   booleanOf,
   carried,
+  i32Const,
   numberConst,
   statementIf,
 } from "./dynamic-value-types.js";
@@ -70,7 +76,7 @@ import {
 } from "./dynamic-value-kinds.js";
 
 export { knownKinds, type KnownKinds } from "./prepared-value-flow.js";
-export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
+export { BOOLEAN, CARRIER, I32, booleanConst, carried, i32Const } from "./dynamic-value-types.js";
 /** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
 export const anyOf = (b: Pick<ChainBuilders, "fresh">, tests: readonly Arm[]): Arm =>
   tests.reduce((any, next) => (r) => {
@@ -90,13 +96,6 @@ export function boxedBoolean(
 }
 
 export const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
-/** The constant i32 `value` into `result`: a selector, or a flag a realm contract takes as one. */
-export const i32Const = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "i32", value },
-  result,
-  resultType: I32,
-});
 
 /** The instructions that test a value for an `i32` code, and the Boolean they answer. */
 export type CodeTest = (code: number) => { readonly instrs: IrInstr[]; readonly is: IrValueId };
@@ -114,72 +113,122 @@ export function byCode<K>(
   }, arm(last![0]));
 }
 
+/** What changes a function after its tests are folded, as far as `values` of it before that say. */
+type FinishFolding = (values: PreparedValues) => ((packed: PackedFunction) => boolean) | undefined;
+
 /** Compute return and SSA facts together on the whole legalized Prepared IR.
  * A nominal unit reference is an exact call; a prototype method name or a
  * dispatcher operand is a prediction and grants no return fact. */
-export function specializePreparedKindTests(
+export const specializePreparedKindTests = (
   functions: readonly IrFunction[],
   unboxBoolean: boolean,
-  finish?: (values: PreparedValues, folded: IrFunction) => IrFunction,
-): readonly IrFunction[] {
-  return mapPreparedValues(functions, (values) => {
-    const { types, boundsOf } = values;
-    let next = values.fn.valueCount;
-    const replacementOf = (i: IrInstr, scope: PreparedPath): readonly IrInstr[] | undefined => {
-      if (i.kind !== "intrinsic" && i.kind !== "unary") return;
-      const probe = preparedTagProbe(i);
-      let constant: boolean | undefined;
-      if (probe && preparedCarrier(types.get(probe.value))) {
-        const held = scope.kindsOf(probe.value);
-        if (!held.includes(probe.tag)) constant = false;
-        else if (held.length === 1) constant = true;
-      } else if (i.kind === "intrinsic" && !i.provider && i.id === "js.value.strict_eq" && i.args.length === 2) {
-        constant = scope.strictEqual(i.args[0]!, i.args[1]!);
-      } else if (
-        i.kind === "intrinsic" &&
-        !i.provider &&
-        i.id === "js.value.to_boolean" &&
-        i.args.length === 1 &&
-        preparedCarrier(types.get(i.args[0]!))
-      ) {
-        const held = scope.kindsOf(i.args[0]!);
-        const knownTruth = scope.truthOf(i.args[0]!);
-        if (knownTruth !== undefined) constant = knownTruth;
-        else if (held.every((kind) => kind === "undefined" || kind === "null")) constant = false;
-        else if (held.length === 1 && held[0] === "function") constant = true;
-        else if (held.length === 1 && (held[0] === "string" || held[0] === "number")) {
-          const bounds = boundsOf(i.args[0]!);
-          if (bounds?.min === 0 && bounds.max === 0) constant = false;
-          else if (bounds && (bounds.min > 0 || bounds.max < 0)) constant = true;
-        } else if (unboxBoolean && held.length === 1 && held[0] === "boolean") {
-          const value = next++ as IrValueId;
-          return [
-            { ...i, id: "js.boolean.unbox", result: value, resultType: BOOLEAN },
-            { kind: "unary", op: "i32.eqz", rand: value, result: next++ as IrValueId, resultType: I32 },
-            {
-              kind: "unary",
-              op: "i32.eqz",
-              rand: (next - 1) as IrValueId,
-              result: i.result,
-              resultType: i.resultType,
-            },
-          ];
-        }
-      }
-      return constant === undefined
-        ? undefined
-        : [
-            {
-              kind: "const",
-              value: { kind: "i32", value: Number(constant) },
-              result: i.result,
-              resultType: i.resultType,
-            },
-          ];
-    };
-    const folded = rewriteByPath(values, replacementOf, () => next);
-    return finish ? finish(values, folded) : folded;
+  finish?: FinishFolding,
+): readonly IrFunction[] =>
+  mapPreparedValues(functions, (values) => {
+    const finishing = finish?.(values);
+    return onPacked(values.fn, (packed) => {
+      const folded = rewriteByPath(values, packed, (instr, scope, out) =>
+        foldKindTest(values, packed, instr, scope, unboxBoolean, out),
+      );
+      return finishing?.(packed) || folded;
+    });
   });
+
+/** Replaces the kind test, the truth test or the realm's question at `instr` by its answer, where that is known. */
+function foldKindTest(
+  values: PreparedValues,
+  packed: PackedFunction,
+  instr: number,
+  scope: PreparedPath,
+  unboxBoolean: boolean,
+  out: BufferWriter,
+): boolean {
+  const test = packed.sources[instr]!;
+  if (test.kind === "call") return foldObjectQuestion(packed, instr, test, scope, out);
+  if (test.kind !== "intrinsic" && test.kind !== "unary") return false;
+  const answer = testAnswer(values, test, scope);
+  if (answer === undefined || (answer === "payload" && !unboxBoolean)) return false;
+  const { result, resultType } = test;
+  if (answer !== "payload") {
+    const value = { kind: "i32", value: Number(answer) } as const;
+    replaceInstruction(packed, instr, { kind: "const", value, result, resultType });
+    out.add(instr);
+    return true;
+  }
+  const [payload, inverted] = [packed.newValue() as IrValueId, packed.newValue() as IrValueId];
+  out.push({ ...test, id: "js.boolean.unbox", result: payload, resultType: BOOLEAN } as IrInstr);
+  for (const [rand, into, type] of [
+    [payload, inverted, I32],
+    [inverted, result, resultType],
+  ] as const)
+    out.push({ kind: "unary", op: "i32.eqz", rand, result: into, resultType: type });
+  return true;
+}
+
+/** The kinds that the tests of a value tell apart from all that the realm makes. */
+const PLAIN_PRIMITIVES: ReadonlySet<CarrierKind> = new Set(["number", "boolean", "string", "undefined", "null"]);
+
+/**
+ * Replaces the realm's question at `instr`, which only an object answers otherwise, by its answer about a primitive.
+ * The tests of what it answers are folded when the function is looked at again.
+ */
+function foldObjectQuestion(
+  packed: PackedFunction,
+  instr: number,
+  call: IrInstrCall,
+  scope: PreparedPath,
+  out: BufferWriter,
+): boolean {
+  const asked = calledIntrinsic(call);
+  const [value, key] = call.args as readonly [IrValueId, IrValueId?];
+  const { result, resultType } = call;
+  const isPrimitive = () => scope.kindsOf(value).every((kind) => PLAIN_PRIMITIVES.has(kind));
+  if (asked === "js.object.is-ordinary-carrier") {
+    if (!isPrimitive()) return false;
+    replaceInstruction(packed, instr, booleanConst(false, result!));
+  } else if (asked === "js.object.try-read-own-data") {
+    if (!isPrimitive() && scope.kindsOf(key!).includes("string")) return false;
+    replaceInstruction(packed, instr, { kind: "const", value: { kind: "null", ty: resultType! }, result, resultType });
+  } else return false;
+  out.add(instr);
+  return true;
+}
+
+/** What `test` answers on the way of `scope`, or that it is the payload of the boolean it asks for. */
+function testAnswer(
+  { types, boundsOf }: PreparedValues,
+  test: IrInstrIntrinsic | IrInstrUnary,
+  scope: PreparedPath,
+): boolean | "payload" | undefined {
+  const probe = preparedTagProbe(test);
+  if (probe && preparedCarrier(types.get(probe.value))) {
+    const held = scope.kindsOf(probe.value);
+    if (!held.includes(probe.tag)) return false;
+    return held.length === 1 ? true : undefined;
+  }
+  if (test.kind !== "intrinsic" || test.provider) return undefined;
+  if (test.id === "js.value.strict_eq" && test.args.length === 2)
+    return scope.strictEqual(test.args[0]!, test.args[1]!);
+  if (test.id !== "js.value.to_boolean" || test.args.length !== 1) return undefined;
+  const value = test.args[0]!;
+  if (!preparedCarrier(types.get(value))) return undefined;
+  const truth = scope.truthOf(value);
+  if (truth !== undefined) return truth;
+  const held = scope.kindsOf(value);
+  if (held.every((kind) => kind === "undefined" || kind === "null")) return false;
+  if (held.length !== 1) return undefined;
+  switch (held[0]) {
+    case "function":
+      return true;
+    case "boolean":
+      return "payload";
+    case "string":
+    case "number": {
+      const bounds = boundsOf(value);
+      if (bounds?.min === 0 && bounds.max === 0) return false;
+      return bounds && (bounds.min > 0 || bounds.max < 0) ? true : undefined;
+    }
+  }
 }
 
 /** One arm of a chain or a branch: its instructions, answering into `result`. */

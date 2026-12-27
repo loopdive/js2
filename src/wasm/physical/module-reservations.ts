@@ -84,6 +84,7 @@ export interface PhysicalFunctionSignature {
 export interface PhysicalFunctionDefinition {
   readonly locals: LocalDef[];
   readonly body: LoweredInstr[];
+  readonly ofProgram?: true;
   readonly runsLoopPasses?: true;
 }
 export type PhysicalModuleState = "reserving" | "filling" | "sealed" | "failed";
@@ -1039,6 +1040,7 @@ export class PhysicalModuleReservations {
     this.#validateFunctionDefinition(token.object.name, { locals, body });
     token.object.locals = locals;
     token.object.body = body;
+    if (definition.ofProgram) token.object.ofProgram = true;
     if (definition.runsLoopPasses) token.object.runsLoopPasses = true;
     this.#filledFunctions.set(token, { locals, body, snapshot: this.#captureFunction(token.object) });
   }

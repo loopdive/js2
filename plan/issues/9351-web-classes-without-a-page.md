@@ -50,7 +50,7 @@ and no second list of the globals that defer work.
 ## Limits
 
 - No network: there is no `fetch`, and a `Request` only keeps its settings.
-- `ReadableStream` has the default reader only; no byte streams, no `pipeTo` or `pipeThrough`, no `WritableStream`.
+- `ReadableStream` has the default reader only; no byte streams, no `pipeTo` or `pipeThrough`. `WritableStream` came with #10057.
 - `crypto.subtle` knows SHA-1, SHA-256 and HMAC, and `importKey` ignores a `length`. `crypto.getRandomValues` and
   `randomUUID` come with #9387.
 - `AbortSignal.timeout` keeps the program waiting for its timer; in Node it does not.

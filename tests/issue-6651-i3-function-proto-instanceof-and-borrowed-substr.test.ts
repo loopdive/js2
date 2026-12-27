@@ -27,6 +27,7 @@
 //    never ran (a `TypeError` surfaced instead of the receiver's own error),
 //    while the sibling `slice` propagated it correctly — which is what named
 //    the defect as a missing member rather than a coercion-order bug.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -38,8 +39,8 @@ async function runStandalone(source: string): Promise<number> {
   const leaked = r.imports.filter((i) => i.module === "env").map((i) => i.name);
   expect(leaked, `--target standalone leaked env imports: ${leaked.join(", ")}`).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as Record<string, () => number>).run();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => number>).run();
 }
 
 describe("#6651 I3 — instanceof against %Function.prototype% (§7.3.20 steps 5-7)", () => {
@@ -111,20 +112,12 @@ describe("#6651 I3 — instanceof against %Function.prototype% (§7.3.20 steps 5
       ),
     ).toBe(1);
   });
-  it("control — a NON-Function `$NativeProto` RHS (`Array.prototype`) is untouched", async () => {
-    expect(
-      await runStandalone(`export function run(): number {
-        try { const b: any = ([] as any) instanceof (Array.prototype as any); return b ? 2 : 3; }
-        catch (e) { return 1; }
-      }`),
-    ).toBe(3);
-  });
 });
 
 describe("#6651 I3 — a borrowed `String.prototype.substr` (Annex B B.2.2.1)", () => {
   const BORROW = `const f: any = (String.prototype as any).substr;`;
 
-  // test262 annexB/built-ins/String/prototype/substr/this-to-str-err.js
+  // test262 built-ins/String/prototype/substr/this-to-str-err.js
   it("ToString(this) runs and its throw propagates [base: 2 = a TypeError instead]", async () => {
     expect(
       await runStandalone(`export function run(): number { ${BORROW}

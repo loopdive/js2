@@ -6,13 +6,13 @@
  * iterator the program holds, which is too long to write in each branch.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
+import { iteratedLength, type IndexedFamily, withDenseLength } from "./dynamic-array-like.js";
 import type { Iterated, IteratedFamily } from "./dynamic-for-of.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { readSlot, slotLoop, successor, writeSlot } from "./dynamic-index-loop.js";
 import { closingDefaultIterator, forEachIteratorValue, type ValueStep } from "./dynamic-iterator-protocol.js";
 import {
-  byFamily,
+  byFamilyOf,
   FAMILY_CODES,
   familyTest,
   openRecord,
@@ -26,8 +26,14 @@ import { i32Const, type Arm } from "./dynamic-value-chains.js";
 import { objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, numberConst } from "./dynamic-value-types.js";
 
-/** The loop that runs `step` on each value an iteration yields. */
-export type ValueLoop = (step: ValueStep) => IrInstr[];
+/**
+ * (#10025) What a consumer that only collects the values does with the first `end` elements of the array `source` at once,
+ * or else `steps`, one by one.
+ */
+export type AtOnce = (source: IrValueId, end: IrValueId, steps: IrInstr[]) => IrInstr[];
+
+/** The loop that runs `step` on each value an iteration yields, unless `atOnce` took all of them. */
+export type ValueLoop = (step: ValueStep, atOnce?: AtOnce) => IrInstr[];
 
 /** What a built-in does with an iterable: `begin` before its iterator is asked for, then its answer over the values. */
 export interface IterableConsumer {
@@ -45,7 +51,7 @@ export type Search = (opened: Iterated, lacking: (object: Arm) => Arm) => Arm;
  */
 const indexedValues =
   (b: ObjectStaticBuilders, instr: IrInstr, what: string, object: IrValueId, family: IndexedFamily): ValueLoop =>
-  (step) => {
+  (step, atOnce) => {
     const zero = b.fresh();
     const below = (index: IrValueId, inside: IrValueId): IrInstr[] => {
       const end = b.fresh();
@@ -54,7 +60,7 @@ const indexedValues =
         { kind: "binary", op: "f64.lt", lhs: index, rhs: end, result: inside, resultType: BOOLEAN },
       ];
     };
-    return [
+    const steps = [
       numberConst(0, zero),
       ...slotLoop(b, b.slot(`${what} index`, { kind: "f64" }), zero, below, (index, next) => {
         const value = b.fresh();
@@ -65,6 +71,8 @@ const indexedValues =
         ];
       }),
     ];
+    if (atOnce === undefined || family !== "array") return steps;
+    return withDenseLength(b, object, (end) => atOnce(object, end, steps));
   };
 
 /**
@@ -99,16 +107,16 @@ export function overIterable(
         ];
       };
     const searched = search(opened, lacking)(b.fresh());
-    const loop = (family: IteratedFamily, step: ValueStep): IrInstr[] => {
-      if (family !== "iterator") return indexedValues(b, instr, what, iterable, family)(step);
+    const loop = (family: IteratedFamily, ...[step, atOnce]: Parameters<ValueLoop>): IrInstr[] => {
+      if (family !== "iterator") return indexedValues(b, instr, what, iterable, family)(step, atOnce);
       const { record, instrs } = readRecord(b, slots);
       b.kinds.learn(record.iterator, objectKinds(b.admitted));
       return [...instrs, ...forEachIteratorValue(b, instr, what, record, step)];
     };
     // Where every branch throws or aborts, no loop follows.
     const families = [...found];
-    const values: ValueLoop = (step) =>
-      families.length === 0 ? [] : byFamily(b, slots, (family) => loop(family, step), families);
+    const values: ValueLoop = (...consumer) =>
+      families.length === 0 ? [] : byFamilyOf(b, slots, families, (family) => loop(family, ...consumer));
     if (arrayLike === undefined || !lacks) return [...searched, ...over(values)(result)];
     const object = b.fresh();
     const { instrs, is } = familyTest(b, slots)(FAMILY_CODES.arrayLike);
@@ -118,19 +126,19 @@ export function overIterable(
 }
 
 /**
- * `step` of each value `iterable` yields (GetIterator, then IteratorStepValue until done), for `what`: a default
- * iterator's walk over indices or a program iterator's protocol, whose `step` closes it where it throws.
+ * The step of `consumer` for each value `iterable` yields (GetIterator, then IteratorStepValue until done), for `what`: a
+ * default iterator's walk over indices or a program iterator's protocol, whose step closes it where it throws.
  */
 export function forEachIterated(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   iterable: IrValueId,
   what: string,
-  step: ValueStep,
+  ...consumer: Parameters<ValueLoop>
 ): IrInstr[] {
   const search: Search = (opened) => (r) => openRecord(b, instr, iterable, what, opened, r);
   const over: IterableConsumer["over"] = (values) => (r) => [
-    ...values(step),
+    ...values(...consumer),
     b.intrinsic(instr, "js.value.undefined", [], r),
   ];
   return overIterable(b, instr, what, iterable, search, { over })(b.fresh());

@@ -33,13 +33,11 @@
 //    preparation demote. The two assertions at the bottom of this file pin
 //    that divergence so the next slice inherits a measurement, not a memory.
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
 import { irImportFuncRef, irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
-import { attachIrGeneratorSupport } from "../src/legacy/ir-bridge/generator-support.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import {
   BOOLEAN_BOUNDARY_INTRINSIC_IDS,
@@ -81,7 +79,6 @@ import { ts } from "../src/ts-api.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3526-boundary-residuals");
-const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
 const EXTERNREF = irVal({ kind: "externref" });
 
@@ -205,12 +202,6 @@ function prepare(fn: IrFunction, externIsUndefined: ExternIsUndefinedPolicy) {
   });
   if (!prepared) throw new Error("expected a non-empty runtime manifest");
   return prepared;
-}
-
-function outcome(result: CompileResult, name: string): IrObservedOutcome {
-  const found = result.irOutcomes?.filter((candidate) => candidate.displayName === name) ?? [];
-  if (found.length !== 1) throw new Error(`expected exactly one IR outcome for ${name}, got ${found.length}`);
-  return found[0]!;
 }
 
 async function instantiate(result: CompileResult): Promise<Record<string, () => number>> {
@@ -378,8 +369,7 @@ describe("#3526 F1-S4 the front-end reads no lane fact", () => {
 describe("#3526 F1-S4 end-to-end behaviour is unchanged", () => {
   // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
   it.fails("answers the probe correctly on the host lane, through the env import", async () => {
-    const result = await compile(RUNNABLE, { trackIrOutcomes: true });
-    expect(outcome(result, "probe").kind).toBe("emitted");
+    const result = await compile(RUNNABLE, {});
     expect(result.imports.some((entry) => entry.name === "__extern_is_undefined")).toBe(true);
     const exports = await instantiate(result);
     expect(exports.present!()).toBe(1);
@@ -397,8 +387,7 @@ describe("#3526 F1-S4 end-to-end behaviour is unchanged", () => {
 
   // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
   it.fails("keeps the host lane's env import on the exported bare probe too", async () => {
-    const result = await compile(`export ${PROBE_SOURCE}`, { trackIrOutcomes: true });
-    expect(outcome(result, "probe").kind).toBe("emitted");
+    const result = await compile(`export ${PROBE_SOURCE}`, {});
     expect(result.imports.some((entry) => entry.name === "__extern_is_undefined")).toBe(true);
   });
 });
@@ -448,13 +437,6 @@ function genInstr(kind: (typeof GEN_KINDS)[number]["kind"]): IrInstr {
 }
 
 describe("#3526 F1-S4 every gen.* callable has ONE authority", () => {
-  it.each(GEN_KINDS)("attaches $kind's provider unconditionally on a generator owner", ({ kind, symbol }) => {
-    const attached = attachIrGeneratorSupport(generatorWith(`attach-${kind}`, genInstr(kind)), undefined);
-    const found = instrsOf(attached).filter((instr) => instr.kind === kind);
-    expect(found).toHaveLength(1);
-    expect((found[0] as { provider?: { name: string } }).provider?.name).toBe(symbol);
-  });
-
   it.each(GEN_KINDS)("refuses to lower an unattached $kind instead of re-deciding the symbol", ({ kind }) => {
     const resolver: IrLowerResolver = {
       resolveFunc: () => 0,
@@ -465,11 +447,6 @@ describe("#3526 F1-S4 every gen.* callable has ONE authority", () => {
     expect(() => lowerIrFunctionToWasm(fn, resolver)).toThrowError(
       new RegExp(`${kind.replace(".", "\\.")} has no prepared runtime provider`),
     );
-  });
-
-  it("leaves a NON-generator owner's gen.* untouched — the buffer-slot guard owns that case", () => {
-    const regular = { ...generatorWith("regular", genInstr("gen.push")), funcKind: "regular" } as IrFunction;
-    expect(attachIrGeneratorSupport(regular, undefined)).toBe(regular);
   });
 });
 
@@ -491,8 +468,7 @@ const OTP_SOURCE = `export function f(n: number): number {
 describe("#3526 F1-S4 sub-A is stopped, and the divergence is pinned", () => {
   // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
   it.fails("still emits the RAW runtime symbol — the arms are unmigrated", async () => {
-    const result = await compile(OTP_SOURCE, { trackIrOutcomes: true });
-    expect(outcome(result, "f").kind).toBe("emitted");
+    const result = await compile(OTP_SOURCE, {});
     expect(result.imports.some((entry) => entry.name === "__unbox_number")).toBe(true);
   });
 
@@ -503,8 +479,7 @@ describe("#3526 F1-S4 sub-A is stopped, and the divergence is pinned", () => {
     // `addUnionImports` registers the host family on every non-native-first
     // lane. Emitting `js.number.unbox` here would demote it in preparation —
     // a behaviour change, not a neutral migration.
-    const result = await compile(OTP_SOURCE, { nativeStrings: true, trackIrOutcomes: true });
-    expect(outcome(result, "f").kind).toBe("emitted");
+    const result = await compile(OTP_SOURCE, { nativeStrings: true });
     expect(result.imports.some((entry) => entry.name === "__unbox_number")).toBe(true);
   });
 });
