@@ -20,6 +20,7 @@ import { whereModuleBinding } from "./module-namespace-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { answerAtProxy, carrierLink } from "./proxy-link-bodies.js";
+import { abortOnProxy } from "./proxy-realm-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   beforeEffectiveWrite,
@@ -166,6 +167,7 @@ export function buildFunctionPrototypeLinkDefinition(objectTypeIdx: TypeHandle):
  * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]]. So does (#9020) the chain of
  * a function (`fromFunction`), `js.object.function-inherits`. (#9723) `js.object.closes-cycle` (`endsAtProxy`) is
  * §10.1.2.1 step 8: it follows the link of a proxy carrier and ends at a proxy, where the others abort.
+ * (#9757) Theirs is the run-time abort, where a TypedArray's chain goes on at a proxy: the realm cannot call its trap.
  */
 export function buildSourceObjectInheritsDefinition(
   d: BuiltinFunctionPrototypeOperands,
@@ -213,6 +215,7 @@ export function buildSourceObjectInheritsDefinition(
           { op: "local.get", index: 1 },
           { op: "call", funcIdx: d.sameValue },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
+          ...(d.proxyLink && !endsAtProxy ? abortOnProxy(d.proxyLink, cursor) : []),
           { op: "br", depth: 0 },
         ],
       },
