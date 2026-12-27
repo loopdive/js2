@@ -29,12 +29,16 @@ export function firstConstBindingWrite(root: ts.Node): ts.Identifier | undefined
   let write: ts.Identifier | undefined;
   const visit = (node: ts.Node): void => {
     if (write) return;
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node) && immutableBindingOf(node)) write = node;
+    if (ts.isIdentifier(node) && writesImmutableBinding(node)) write = node;
     else forEachChild(node, visit);
   };
   visit(root);
   return write;
 }
+
+/** Whether `id` is a write that stores nothing: one to an immutable binding, which throws or does nothing. */
+export const writesImmutableBinding = (id: ts.Identifier): boolean =>
+  isLexicalBindingWrite(id) && immutableBindingOf(id) !== undefined;
 
 /** (#8466) Whether `id` is a write that stores: one to an immutable binding throws, or does nothing. */
 export function storesBinding(id: ts.Identifier): boolean {

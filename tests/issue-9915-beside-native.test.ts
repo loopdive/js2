@@ -2,7 +2,7 @@
 //
 // (#9915) One call of `compile` gives a WASI command for WasmGC, for linear memory and for a native program. Each has
 // to be what a compile of its own gives, also where linear memory takes steps that WasmGC has no use for.
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -76,8 +76,12 @@ describe("#9915 besideNative", { timeout: 240_000 }, () => {
 });
 
 describe("#9915 --beside-native", { timeout: 240_000 }, () => {
+  const run = (file: string, args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((done) => {
+      const child = execFile(file, args, (_error, stdout, stderr) => done({ status: child.exitCode, stdout, stderr }));
+    });
   /** Runs the command line on a small program, and then the program of its name. */
-  function build(...options: string[]) {
+  async function build(...options: string[]) {
     const folder = mkdtempSync(join(tmpdir(), "beside-native-"));
     try {
       writeFileSync(join(folder, "app.js"), "console.log('a'.toUpperCase());\n");
@@ -91,8 +95,8 @@ describe("#9915 --beside-native", { timeout: 240_000 }, () => {
         folder,
         ...options,
       ];
-      const { status, stderr } = spawnSync(process.execPath, command, { encoding: "utf8" });
-      const { stdout } = spawnSync(join(folder, "app"), { encoding: "utf8" });
+      const { status, stderr } = await run(process.execPath, command);
+      const { stdout } = await run(join(folder, "app"), []);
       return { status, stderr, stdout };
     } finally {
       rmSync(folder, { recursive: true, force: true });
@@ -100,17 +104,20 @@ describe("#9915 --beside-native", { timeout: 240_000 }, () => {
   }
   const WASI = ["--target", "wasi", "--beside-native"];
 
-  it.runIf(process.platform === "linux" && process.arch === "x64")("builds a program for the named processor", () => {
-    const { status, stdout, stderr } = build(...WASI, "--native-cpu", "x86-64");
-    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: "A\n", stderr: "" });
-  });
+  it.runIf(process.platform === "linux" && process.arch === "x64")(
+    "builds a program for the named processor",
+    async () => {
+      const { status, stdout, stderr } = await build(...WASI, "--native-cpu", "x86-64");
+      expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: "A\n", stderr: "" });
+    },
+  );
 
   it.each([
     ["requires --target wasi", ["--beside-native"]],
     ["cannot be combined with --native-webgpu", [...WASI, "--native-webgpu=folder"]],
     ["cannot be combined with --wat", [...WASI, "--wat"]],
-  ])("says that it %s", (reason, options) => {
-    const { status, stderr } = build(...options);
+  ])("says that it %s", async (reason, options) => {
+    const { status, stderr } = await build(...options);
     expect(status).toBe(1);
     expect(stderr).toContain(`--beside-native ${reason}`);
   });

@@ -26,6 +26,7 @@ import { mathToOperators } from "../passes/math-operators.js";
 import { splitTestedValues } from "../passes/split-tested-values.js";
 import { unfoldRecursion } from "../passes/unfold-recursion.js";
 import { widenIntegers } from "../passes/widen-integers.js";
+import { divideLoops } from "../passes/divide-loops.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { readFlatStrings } from "../passes/read-flat-strings.js";
@@ -36,14 +37,9 @@ import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { functionPasses } from "./function-passes.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
-import {
-  preparedIrProgramOwners,
-  PreparedIrProgramInvariantError,
-  type PreparedIrProgramOwner,
-  type PreparedIrProgramProducerInput,
-} from "./program.js";
+import { DerivedUnits } from "./derived-units.js";
+import { PreparedIrProgramInvariantError, type PreparedIrProgramProducerInput } from "./program.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program-abi.js";
-import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrPreparationControls } from "../program/controls.js";
 import { type LinearLoopSteps, type TellLinearOnlyStep, tellLinearOnlyLoops } from "./linear-only-steps.js";
 export type { IrPreparationControls } from "../program/controls.js";
@@ -82,6 +78,7 @@ export function optimizePreparedIrProgramIr(
   };
   const {
     hygiene,
+    foldAnswers,
     validate,
     validateStep,
     withoutBoxes,
@@ -117,7 +114,7 @@ export function optimizePreparedIrProgramIr(
   const exported = new Set<string>(
     (input.abi.entries?.() ?? []).flatMap(({ intent }) => (intent.kind === "export" ? intent.targetId : [])),
   );
-  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), exported, allocations, hygiene);
+  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), exported, foldAnswers);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
   const inlined = {
@@ -150,29 +147,17 @@ export function optimizePreparedIrProgramIr(
     nativeNumbers && guessesParameters && truthTells
       ? guessParameters(mono.module.functions, (functions) => withKnownNumbers(functions, unboxBoolean), allocations)
       : { functions: mono.module.functions, derivedUnits: [] };
-  const derivedUnits = [...input.derivedUnits];
-  const ownerOf = preparedIrProgramOwners(input);
-  const cloneOwners = new Map<IrUnitId, PreparedIrProgramOwner>();
+  const derived = new DerivedUnits(input);
   for (const [unitId, record] of mono.cloneUnitProvenance)
     if (record.id !== unitId || mono.cloneOrigins.get(unitId) !== record.parentId || !mono.cloneSignatures.has(unitId))
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
-  for (const record of [...mono.cloneUnitProvenance.values(), ...guessed.derivedUnits]) {
-    const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
-    if (!owner)
-      throw new PreparedIrProgramInvariantError(
-        "invalid-prepared-data",
-        `the version ${record.id} of a function has no original owner`,
-      );
-    cloneOwners.set(record.id, owner);
-    derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
-  }
+  for (const record of [...mono.cloneUnitProvenance.values(), ...guessed.derivedUnits]) derived.add(record);
   const tagged = withCheckedUnions({ ...inlined, functions: guessed.functions });
   const planned =
     standalone && truthTells ? specializePreparedKindTests(tagged.functions, unboxBoolean) : tagged.functions;
-  const reentryOf = reentryIn(planned);
   const folded = planned.map((fn) =>
     // The tests of a copy bound its variables too, so it is made before the tested values are split.
     splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))))),
@@ -188,15 +173,26 @@ export function optimizePreparedIrProgramIr(
   const functions = checked ? folded : mapArray(folded, divided);
   const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions, exported);
   const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
-  const numbered = checked ? checkProofs : narrowIntegers;
-  const optimized = numbered(functions, ranges).map((fn) => {
+  const numbered = (checked ? checkProofs : narrowIntegers)(functions, ranges);
+  const shared =
+    controls.threads && backend === "linear" && standalone
+      ? divideLoops(numbered, (unit) => derived.add(unit))
+      : numbered;
+  // Of a function in both lists the later one counts, so that new functions change no answer about the others.
+  const reentryOf = reentryIn([...shared, ...planned]);
+  const optimized = shared.map((fn) => {
     const leadsBack = reentryOf(fn);
     const flat = staticArrays(widened(unrolled(fn)), leadsBack, allocations);
     if (tellLinearOnlyStep) tellLinearOnlyLoops(flat, linearLoopSteps, tellLinearOnlyStep);
     const single = afterInlining(flat);
     return finished(unfoldRecursion(single, recursionLevels, leadsBack, allocations));
   });
-  return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions: optimized }, allocations, controls);
+  return finishOptimization(
+    { ...input, derivedUnits: derived.records },
+    { ...tagged, functions: optimized },
+    allocations,
+    controls,
+  );
 }
 
 /** `ir`, unless it unites types that no backend can hold in one value. */

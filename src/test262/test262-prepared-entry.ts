@@ -666,7 +666,7 @@ function present(
       undefined,
       {
         allowJs: options.allowJs,
-        skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+        skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
         ...(standalone &&
           standaloneSourceAnalysis({

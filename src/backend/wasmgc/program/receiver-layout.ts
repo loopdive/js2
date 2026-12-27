@@ -18,7 +18,7 @@ import {
 import { BUILTIN_GUARDED_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
 import { ifEmpty, localGet as get, localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
+import { planReceiverReads, boundTail, type ReceiverReadPlan } from "./receiver-read-plan.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -47,7 +47,7 @@ import {
 } from "./receiver-layout-bodies.js";
 import { trailingFieldTests } from "./chained-field-tests.js";
 import { inlineBoundFieldTests } from "./literal-field-tests.js";
-import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
+import { descriptorValueStore } from "./literal-property-key.js";
 import { planReceiverWrites, type ReceiverOwnSetter } from "./receiver-writes.js";
 
 import { reserveFourCopySlots, specializeBoundFourCopies } from "./bound-four-copies.js";
@@ -63,111 +63,6 @@ const MIN_READS = 8;
 type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 type Bodies = ReturnType<typeof createReceiverLayoutBodies>;
 type CursorProof = { marker: number; plan: NonNullable<ReturnType<typeof cursorDescriptorSites>>; ops: NeutralInstr[] };
-
-interface Method {
-  prologueEnd: number;
-  // A call instruction can be shared by sequences with different operands. Identify the
-  // complete read by its instruction array and offset, never just by call identity.
-  reads: WeakMap<NeutralInstr[], Map<number, number>>;
-}
-
-// Limit argument specialization to repeated roots of chains. A plain leaf can
-// instead share a compact shape check or feed a typed consumer directly.
-function usedAsBase(
-  ops: NeutralInstr[],
-  i: number,
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  targets: ReceiverReadTargets,
-): boolean {
-  const save = ops[i + 1],
-    next = ops[i + 2],
-    call = ops[i + 5];
-  return (
-    save?.op === "local.set" &&
-    next?.op === "local.get" &&
-    next.index === save.index &&
-    ops[i + 3]?.op === "global.get" &&
-    ops[i + 4]?.op === "i32.const" &&
-    call?.op === "call" &&
-    physicalFunctionIndex(mod, call.funcIdx) === targets.fused
-  );
-}
-
-function collectMethod(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  slots: NativeReceiverSlots,
-  targets: ReceiverReadTargets,
-  prologue: ReturnType<typeof receiverPrologue>,
-  fn: WasmFunction<NeutralInstr>,
-  params: readonly ValType[],
-  frequencies: Map<number, number>,
-  nested: ReturnType<typeof nestedReceiverCandidates>,
-): Method | undefined {
-  const saved = prologue?.(fn);
-  const receiverLocal = saved?.index;
-  if (receiverLocal === undefined && !params.some((p) => p.kind === "anyref")) return;
-  const reads = new WeakMap<NeutralInstr[], Map<number, number>>();
-  const candidates: {
-    ops: NeutralInstr[];
-    start: number;
-    base: number;
-    key: number;
-  }[] = [];
-  const counts = new Map<number, Map<number, number>>();
-  const assigned = new Set<number>();
-  let writes = 0;
-  inspectReceiverSites(fn, (ops, i, op) => {
-    if (op.op === "local.set" || op.op === "local.tee") {
-      if (op.index === receiverLocal) writes++;
-      if (op.index < params.length) assigned.add(op.index);
-    }
-    if (op.op !== "call") return;
-    const base = ops[i - 3];
-    const operand = ops[i - 2];
-    const third = ops[i - 1];
-    if (base?.op !== "local.get") return;
-    const save = ops[i - 4];
-    const literal =
-      operand?.op === "global.get"
-        ? operand
-        : operand?.op === "local.get" && save?.op === "local.set" && save.index === operand.index
-          ? ops[i - 5]
-          : undefined;
-    // The assignment dominates this exact key load. Keep both in the
-    // original buffer so the existing slow path receives the same operand.
-    if (literal?.op !== "global.get" || !literalPropertyKey(mod.globals[literal.index], slots.hashedString)) return;
-    const key = literal.index;
-    if (base.index !== receiverLocal && params[base.index]?.kind !== "anyref") return;
-    // The fused call carries diagnostics. Ordinary Get carries the receiver
-    // used by an accessor, which must be the same value as the lookup base.
-    const target = physicalFunctionIndex(mod, op.funcIdx);
-    if (target === targets.get) {
-      if (third?.op !== "local.get" || third.index !== base.index) return;
-    } else if (target !== targets.fused || third?.op !== "i32.const") return;
-    if (base.index !== receiverLocal && !usedAsBase(ops, i, mod, targets)) return;
-    candidates.push({ ops, start: i - 3, base: base.index, key });
-    if (base.index !== receiverLocal) {
-      let keys = counts.get(base.index);
-      if (!keys) counts.set(base.index, (keys = new Map()));
-      keys.set(key, (keys.get(key) ?? 0) + 1);
-    }
-  });
-  let eligible = false;
-  for (const { ops, start, base, key } of candidates) {
-    if (base === receiverLocal) {
-      if (writes !== 1) continue;
-      frequencies.set(key, (frequencies.get(key) ?? 0) + 1);
-    } else if (assigned.has(base) || (counts.get(base)?.get(key) ?? 0) < 2) continue;
-    if (forcesMiss()) continue;
-    // Arguments borrow existing method slots only. They never grow or displace the layout.
-    let sites = reads.get(ops);
-    if (!sites) reads.set(ops, (sites = new Map()));
-    sites.set(start, key);
-    nested.count(key, ops, start);
-    eligible = true;
-  }
-  if (eligible) return { prologueEnd: saved?.end ?? 0, reads };
-}
 
 function structuralWrite(
   op: NeutralInstr,
@@ -225,7 +120,7 @@ function rewriteFunction(
   lookup: HelperLookup,
   helper: HelperSites | undefined,
   chain: ReturnType<typeof trailingFieldTests>,
-  method?: Method,
+  method?: ReceiverReadPlan,
   tags?: ReturnType<typeof cursorMethodTags>,
   index?: number,
   witness?: number,
@@ -257,6 +152,7 @@ function rewriteFunction(
     const out: NeutralInstr[] = [];
     memo.set(ops, out);
     const sites = method?.reads.get(ops);
+    const tails = method?.tails?.get(ops);
     const probes = helper?.get(ops);
     const cursorSites = cursorProof?.ops === ops ? cursorProof.plan : undefined;
     const nestedSites =
@@ -306,7 +202,8 @@ function rewriteFunction(
       slots.cursor !== undefined && physicalFunctionIndex(bodies.module, op.funcIdx) === slots.cursor.sameValue;
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
-      const key = sites?.get(i);
+      const tail = tails?.get(i);
+      const key = tail ?? sites?.get(i);
       const slot = key === undefined ? undefined : indices.get(key);
       const probe = probes?.get(i);
       const pair = probe && helper && inheritedPair(ops, i, helper, slots.object);
@@ -419,10 +316,16 @@ function rewriteFunction(
           layout = local({ kind: "ref_null", typeIdx: receiverViewType(slots) });
           layouts.set(op.index, layout);
         }
-        if (ops === fn.body && i === chain?.start) out.push(chain.guard(layout, slot, params + locals.length, locals));
         readValue ??= local({ kind: "anyref" });
-        out.push(...bodies.read({ op: "local.get", index: layout }, readValue, op, ops[i + 1]!, ops[i + 2]!, slot));
-        i += 3;
+        if (tail !== undefined) {
+          out.push(boundTail(slots, layout, slot, readValue, params, locals, ops.slice(i, i + 3)));
+          i += 2;
+        } else {
+          if (ops === fn.body && i === chain?.start)
+            out.push(chain.guard(layout, slot, params + locals.length, locals));
+          out.push(...bodies.read(get(layout), readValue, op, ops[i + 1]!, ops[i + 2]!, slot));
+          i += 3;
+        }
       } else if (descriptorRetirement && writesDescriptorFlags(op, slots)) {
         out.push(
           { op: "local.get", index: descriptorRetirement.owner },
@@ -508,12 +411,12 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
     return;
   const prologue = receiverPrologue(mod, slots, types);
   const frequencies = new Map<number, number>();
-  const methods = new Map<number, Method>();
+  const methods = new Map<number, ReceiverReadPlan>();
   const nested = nestedReceiverCandidates(mod, slots, targets.fused);
   for (const [i, fn] of mod.functions.entries()) {
     const type = types[fn.typeIdx]?.definition;
     if (type?.kind !== "func") continue;
-    const method = collectMethod(mod, slots, targets, prologue, fn, type.params, frequencies, nested);
+    const method = planReceiverReads(mod, slots, targets, prologue, fn, type.params, frequencies, nested);
     if (method) methods.set(i, method);
   }
   if ([...frequencies.values()].reduce((a, b) => a + b, 0) < MIN_READS) return;
@@ -815,7 +718,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
         );
       complete = inlineBoundFieldTests(complete, slots, bodies.binder, readers.predicate);
       const storage = lowerReceiverFieldStorage(
-        bodies.lowerReads(complete, objectIdentity),
+        bodies.lowerReads(complete, objectIdentity, moduleFields),
         viewMap,
         bodies.sentinel,
         size,
@@ -824,10 +727,9 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralI
         nestedPlan?.owner,
         storeOwner?.active ? storeOwner : undefined,
       );
-      const lowered = nestedPlan ? installNestedProof(storage, slots, nestedPlan) : storage;
-      return moduleFields
-        ? lowerModuleFieldStorage(lowered, moduleFields, slots.propMap, slots.propEntry, children)
-        : lowered;
+      // Inspect each keyed store before nested proof helpers merge them.
+      const fields = moduleFields ? lowerModuleFieldStorage(storage, moduleFields, children) : storage;
+      return nestedPlan ? installNestedProof(fields, slots, nestedPlan) : fields;
     },
     argumentsLayout: {
       storeMarker,
