@@ -17,15 +17,26 @@ const COUNT =
   "function count(from, end) { let n = 0; for (let i = from; i < end; i++) n = (n + (i & 1)) | 0; return n; }";
 const MIX = "function mix(h, n) { for (let i = 0; i < n; i++) h = (h ^ (i * 40503)) >>> 0; return h; }";
 
-/** What the function of a program gets and returns, by the program: its last part is the body of `run`. */
+/**
+ * What the function of a program gets and returns, by the program: its last part is the body of `run`. A call with
+ * constants alone is computed while compiling (#9585).
+ */
 const SIGNATURES: Record<string, readonly [string, string, string]> = {
-  "int32 in every call": [COUNT, "return count(0, 50) + count(-3, 7);", "(%0: i32 from, %1: i32 end) -> i32"],
-  "a uint32": [MIX, "return mix(4000000000, 9);", "(%0: i32 h, %1: i32 n) -> i32"],
-  "a fraction in one call": [COUNT, "return count(0, 50) + count(0.5, 7);", "(%0: f64 from, %1: i32 end) -> i32"],
+  "int32 in every call": [
+    COUNT,
+    "const end = INTS[2] & 63; return count(0, end) + count(-3, end);",
+    "(%0: i32 from, %1: i32 end) -> i32",
+  ],
+  "a uint32": [MIX, "return mix(4000000000, INTS[2] & 63);", "(%0: i32 h, %1: i32 n) -> i32"],
+  "a fraction in one call": [
+    COUNT,
+    "const end = INTS[2] & 63; return count(0, end) + count(0.5, end);",
+    "(%0: f64 from, %1: i32 end) -> i32",
+  ],
   "a number that may be NaN": [COUNT, "return count(0, position / position);", "(%0: i32 from, %1: f64 end) -> i32"],
   "-0 as a result": [
     "function low(i) { while (i > 9) i = i - 7; return -i; }",
-    "return 1 / low(0) + low(12);",
+    "return 1 / low(INTS[0]) + low(12);",
     "(%0: i32 i) -> f64",
   ],
   "a function that is a value too": [

@@ -130,7 +130,7 @@ describe("#6723 D2 — a linked standalone body sees the harness bindings", () =
     const retries = shared.split("runRetrySerial(() =>").slice(1);
     expect(retries.length).toBeGreaterThanOrEqual(1);
     for (const retry of retries) {
-      const call = retry.slice(0, retry.indexOf("RETRY_TIMEOUT_MS"));
+      const call = retry.slice(0, retry.indexOf("retryTimeoutMs("));
       expect(call).toContain("workerOptions(");
     }
     const options = shared.slice(shared.indexOf("const workerOptions ="));
