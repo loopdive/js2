@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9157) What a command writes about a value it threw and nothing caught, before it ends with an error status. */
-import { STREAM } from "../../../shared/contracts/host-io.js";
 import { THROWN_SLOT } from "../../../shared/contracts/thrown-value-abi.js";
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { i32Const, i32Local, ifEmpty, localGet, localSlotTable, localTee } from "../../wasmgc/values/emit-idioms.js";
@@ -10,12 +9,13 @@ import { HOST_AREA } from "./host-area.js";
 const UNREADABLE = "Uncaught exception";
 
 /**
- * `(thrown) -> ()`: a line on the error stream, `name: message` or the thrown text. `open` makes ready what one slot of
+ * `(thrown) -> ()`: a line on `stream`, `name: message` or the thrown text. `open` makes ready what one slot of
  * `THROWN_SLOT` holds, and `writeText` writes it. `unreadable` writes the line for a value that fails to be read.
  */
 export function thrownReportBody(
   writeBytes: number,
   reader: { readonly open: number; readonly writeText: number } | undefined,
+  stream: number,
 ): { locals: LocalDef[]; body: Instr[]; unreadable: Instr[] } {
   const { at, locals } = localSlotTable(1, { length: i32Local("length") });
   const write = (text: string): Instr[] => [
@@ -25,7 +25,7 @@ export function thrownReportBody(
       { op: "i32.store8", align: 0, offset: 0 },
     ]),
     i32Const(HOST_AREA.bytes + text.length),
-    i32Const(STREAM.error),
+    i32Const(stream),
     { op: "call", funcIdx: writeBytes },
     { op: "drop" },
   ];
@@ -40,7 +40,7 @@ export function thrownReportBody(
     i32Const(least),
     { op: "i32.gt_s" },
   ];
-  const writeSlot: Instr[] = [localGet(at.length), i32Const(STREAM.error), { op: "call", funcIdx: reader.writeText }];
+  const writeSlot: Instr[] = [localGet(at.length), i32Const(stream), { op: "call", funcIdx: reader.writeText }];
   const { name, message, text } = THROWN_SLOT;
   return {
     locals,

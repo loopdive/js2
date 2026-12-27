@@ -41,6 +41,9 @@ export const THREAD_QUESTION = Object.freeze({
   number: 4,
 } as const);
 
+/** Where a WASI command that is such a thread writes, in place of the error stream, what it threw and nobody caught. */
+export const THREAD_ERROR_STREAM = 1000;
+
 /** The places of a thread's record, in bytes from its beginning. `shared-bytes.ts` itself reads the first two. */
 export const THREAD_PLACES = Object.freeze({
   /** Changes when one of its waiters is woken. */

@@ -145,7 +145,11 @@ export function lowerPreparedProgram(
   const passed = passes ? optimizeProgram(program, backend, options, finish) : program;
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
-  if (command) return { module: connectSharedBytes(toWasiCommand(finish(passed), hidesTime)), started: false };
+  if (command)
+    return {
+      module: connectSharedBytes(toWasiCommand(finish(passed), { hidesTime, isThread: options.isThread === true })),
+      started: false,
+    };
   const services = options.hostServices;
   const module = finish(passed, services ? (program) => startModule(trappingOnServices(program)) : startModule);
   // What is left of a start that ran makes its objects, in a function of the backend's own.

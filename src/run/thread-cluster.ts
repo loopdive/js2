@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#10123) The host of a program that starts others (`src/shared/contracts/thread-host.ts`), in Node. Each runs in a worker
- * thread, whose code is the text of `hostThreads` and `runProgram` below: these two may use nothing from outside. Every
- * thread is a host for those that it starts, because the one that started it may be asleep.
+ * thread, whose code is the text of functions (`CODE` below), which may use nothing from outside. Every thread is a host for those that it starts, because the one that started it may be asleep.
  */
 import { createRequire } from "node:module";
 import { SHARED_BYTES_IMPORT, SHARED_BYTES_PAGES } from "../shared/contracts/shared-bytes.js";
@@ -10,12 +9,14 @@ import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/ho
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import {
   SHARED_BYTES_SECTION,
+  THREAD_ERROR_STREAM,
   THREAD_HOST_FUNCTION,
   THREAD_HOST_IMPORT,
   THREAD_PLACES,
   THREAD_PROGRAM_SECTION,
   THREAD_QUESTION,
 } from "../shared/contracts/thread-host.js";
+import { type CommandSurroundings, runWasiCommand } from "./wasi-command.js";
 
 const NAMES = {
   bytes: SHARED_BYTES_IMPORT,
@@ -40,6 +41,9 @@ interface Thread {
   /** Its record and its number, both 0 for the first thread. */
   readonly record: number;
   readonly number: number;
+  /** What the program sees of the system if it is a WASI command. */
+  readonly command: CommandSurroundings;
+  readonly errorStream: typeof THREAD_ERROR_STREAM;
   /** The code of a thread. */
   readonly code: string;
 }
@@ -170,10 +174,38 @@ function runThread(own: Thread, threads: HostedThreads, writeSync: typeof import
 /** The code of a thread. `__name` is what some bundlers call to keep the names of functions. */
 const CODE = `const __name = (value) => value;
 const own = require("node:worker_threads").workerData;
-(${runThread})(own, (${hostThreads})(own, require), require("node:fs").writeSync);`;
+const threads = (${hostThreads})(own, require);
+if (WebAssembly.Module.exports(own.module).some(({ name }) => name === "_start")) {
+  let ended = { exitCode: 1, error: "" };
+  try {
+    ended = (${runWasiCommand})(own, threads.imports, require);
+  } catch (error) {
+    ended.error = String(error);
+  }
+  threads.end(ended.exitCode, ended.error);
+} else (${runThread})(own, threads, require("node:fs").writeSync);`;
+
+/**
+ * Runs a WASI command, which may start others on threads of their own, and answers its exit code. This thread waits for
+ * it. An exception that ends the command is on the error stream.
+ */
+export function runCommand(binary: Uint8Array, command: CommandSurroundings = {}): number {
+  const module = new WebAssembly.Module(binary as BufferSource);
+  const threads = threadsOf(module, command);
+  let exitCode = 1;
+  try {
+    const toRun = { module, command, errorStream: THREAD_ERROR_STREAM } as const;
+    ({ exitCode } = runWasiCommand(toRun, threads?.imports ?? {}, require));
+  } finally {
+    threads?.end(exitCode);
+  }
+  return exitCode;
+}
+
+const require = createRequire(import.meta.url);
 
 /** The host for the program of `module`, or nothing where the program starts no others. */
-export function threadsOf(module: WebAssembly.Module): HostedThreads | undefined {
+export function threadsOf(module: WebAssembly.Module, command: CommandSurroundings = {}): HostedThreads | undefined {
   const [bytes] = WebAssembly.Module.customSections(module, SHARED_BYTES_SECTION);
   if (!bytes) return undefined;
   const first: Thread = {
@@ -184,7 +216,9 @@ export function threadsOf(module: WebAssembly.Module): HostedThreads | undefined
     count: new Int32Array(new SharedArrayBuffer(4)),
     record: 0,
     number: 0,
+    command,
+    errorStream: THREAD_ERROR_STREAM,
     code: CODE,
   };
-  return hostThreads(first, createRequire(import.meta.url));
+  return hostThreads(first, require);
 }
