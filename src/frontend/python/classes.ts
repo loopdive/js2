@@ -1,21 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** A class of the program as a type: its instances are the structs that JavaScript's sealed classes use too. */
-import { irClassTypeRef } from "../../ir/abi-bindings.js";
-import {
-  IR_CLASS_SHAPE_CELL,
-  type IrClassFieldDescriptor,
-  type IrClassShape,
-  type IrType,
-} from "../../ir/core/types.js";
+import type { IrClassFieldDescriptor, IrType } from "../../ir/core/types.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { refuse } from "./diagnostics.js";
+import { type StructTypes, structTypes } from "./structs.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
 import { EXTERNREF, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
 
 /** The special methods whose meaning this frontend knows, and what they return. */
 const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
   ["__init__", "None"],
+  ["__lt__", "bool"],
   ["__str__", "str"],
   ["__repr__", "str"],
 ]);
@@ -27,7 +23,7 @@ export class InstanceType extends ReferenceType {
   /** An instance or None, which is the null reference: CPython does not check an annotation, so every value can be None. */
   readonly irType: IrType;
   /** An instance that is surely one. */
-  readonly present: Extract<IrType, { kind: "class" }>;
+  readonly present: StructTypes["present"];
   private readonly fields = new Map<string, ValueType>();
   /** The struct's fields. They grow while `__init__` is translated, before the first instance is made. */
   private readonly layout: IrClassFieldDescriptor[] = [];
@@ -39,18 +35,9 @@ export class InstanceType extends ReferenceType {
     classId: IrClassId,
   ) {
     super();
-    const { name } = definition;
-    const typeRef = irClassTypeRef(classId, name);
-    this.irType = { kind: "val", val: { kind: "ref_null", typeIdx: 0 }, typeRef };
-    const shape: IrClassShape = {
-      [IR_CLASS_SHAPE_CELL]: true,
-      classId,
-      className: name,
-      fields: this.layout,
-      methods: [],
-      constructorParams: this.contents,
-    };
-    this.present = { kind: "class", shape };
+    const { irType, present } = structTypes(classId, definition.name, this.layout, this.contents);
+    this.irType = irType;
+    this.present = present;
   }
 
   /**
@@ -66,12 +53,18 @@ export class InstanceType extends ReferenceType {
     return this.fields.keys();
   }
 
+  /** Its instances only hold the object of another language that they stand for. */
+  get isForeign(): boolean {
+    return this.definition.isForeign === true;
+  }
+
   knows(field: string): boolean {
     return this.fields.has(field);
   }
 
   /** The type of a field as far as it is known now. */
   field(name: string): ValueType | undefined {
+    if (this.isForeign) return this.accessor("get", name)?.returns as ValueType | undefined;
     if (!this.knows(name)) this.module.layOut(this);
     return this.fields.get(name);
   }
@@ -100,11 +93,22 @@ export class InstanceType extends ReferenceType {
     const result = SPECIAL_METHODS.get(name) ?? refuse(`the method '${name}' is not supported`, definition);
     const { parameters, returns } = this.method(name)!;
     if (returns !== result) refuse(`${name} has to return ${result}`, definition);
+    if (name === "__lt__" && (parameters.length !== 2 || parameters[1] !== this))
+      refuse(`${name} takes the instance and another ${this}`, definition);
     if (result === "str" && parameters.length > 1) refuse(`${name} takes the instance alone`, definition);
   }
 
   method(name: string): PythonFunction | undefined {
     return this.module.function(methodName(this.definition.name, name));
+  }
+
+  /** What reads or writes a field of a foreign class. */
+  accessor(kind: "get" | "set", field: string): PythonFunction | undefined {
+    return this.method(`${kind} ${field}`);
+  }
+
+  override get key(): string {
+    return `${this.module.name}.${this}`;
   }
 
   override toString(): string {

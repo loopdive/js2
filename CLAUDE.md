@@ -364,7 +364,6 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   - `language/import/import-defer/`, off the IR path only
   - anything `classifyTestScope` calls a **proposal**, unless
     `TEST262_INCLUDE_PROPOSALS=1`
-  - one feature: `IsHTMLDDA`
 
   Everything else runs and counts: `eval`, `with`, top-level await, Proxy,
   SharedArrayBuffer, Temporal, WeakRef, FinalizationRegistry, dynamic
@@ -421,6 +420,7 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 - `--wit` — generate WIT interface file for Component Model
 - `--guard-keys` — `object[key]` finds only what the program stored, never a prototype or a built-in; implies the IR path (#9190)
 - `--freeze-built-ins` — freeze `Array.prototype`, `Object.prototype`, `Math` and all other built-ins before the program runs; implies the IR path (#9262)
+- `--omit-function-source` — leave the source texts of functions out; `toString` then answers `function () { [native code] }`; IR path only (#9894)
 - `--utf8-storage` — dual i8/i16 string storage; implies `nativeStrings` on the WasmGC backend
 
 `nativeStrings` (WasmGC i16 arrays instead of `wasm:js-string`) is a compile

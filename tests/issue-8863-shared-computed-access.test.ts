@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
+import { watCallTargets, watFunctionVersions } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
 
@@ -14,7 +14,7 @@ async function accessesOf(source: string, name: string) {
   const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const wat = result.wat!;
-  return watCallTargets(wat, watFunction(wat, name)).filter((target) => target.startsWith("__member_"));
+  return watCallTargets(wat, watFunctionVersions(wat, name)).filter((target) => target.startsWith("__member_"));
 }
 
 const READ = `function read(o, k) { return o[k]; }
@@ -109,8 +109,8 @@ var out = String(indexed(list));`;
         "__member_set_ignore",
       ]);
       expect(await accessesOf(source, "strict")).toEqual(["__member_set_throw"]);
-      // (#8954) What is no element of an ordinary object.
-      expect(await accessesOf(source, "indexed")).toEqual(["__member_get"]);
+      // (#8954) What is no element of an ordinary object, (#9569) in both versions of the function.
+      expect(await accessesOf(source, "indexed")).toEqual(["__member_get$guessed", "__member_get"]);
     },
     SLOW,
   );

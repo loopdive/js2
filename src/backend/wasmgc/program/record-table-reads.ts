@@ -15,12 +15,16 @@ import {
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { mayReplaceTable, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { codeRows, mayContain, opNumber, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
+
+const FIELD_READ = opNumber("record.get");
+const FIELD_READS = seek(["record.get"]);
+const FIELD_ACCESSES = seek(["record.get", "record.set"]);
 
 const eqz = { op: "i32.eqz" } as const;
 const miss = { op: "br_if", depth: 0 } as const;
@@ -46,14 +50,21 @@ export function guardRecord(d: LiveRecord, receiver: number, owner: number, chec
     ...(checkMap
       ? [tee(owner), recordGet(d.object, O.props), { op: "object.is_null" } as const, eqz, miss, get(owner)]
       : [tee(owner)]),
-    recordGet(d.object, O.flags),
-    miss,
-    { op: "global.get", index: d.state },
-    n(BUILTIN_REALM_INITIALIZED),
-    { op: "i32.ne" },
-    miss,
+    ...extensible(d),
   ];
 }
+
+/** Leaves where the object on the stack is not extensible, or the realm is not complete. */
+const extensible = (d: LiveRecord): NeutralInstr[] => [
+  recordGet(d.object, O.flags),
+  miss,
+  { op: "global.get", index: d.state },
+  n(BUILTIN_REALM_INITIALIZED),
+  { op: "i32.ne" },
+  miss,
+];
+
+export const guardExtensible = (d: LiveRecord, owner: number): NeutralInstr[] => [get(owner), ...extensible(d)];
 
 export function guardLiveRecord(d: LiveRecord, receiver: number, owner: number): NeutralInstr[] {
   return guardRecord(d, receiver, owner, true);
@@ -63,16 +74,16 @@ export function guardLiveRecord(d: LiveRecord, receiver: number, owner: number):
  * nextSeq remain up to date, including during reentrant calls from user code. */
 export function mapReaders(
   mod: PhysicalModuleStorage<NeutralInstr>,
-  d: Pick<NativeReceiverSlots, "object" | "grow">,
+  d: Pick<NativeReceiverSlots, "object" | "grow" | "copyOwn">,
 ): Set<number> | undefined {
   const readers = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
-    let unknown = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "record.get" && op.type === d.object && op.field === O.props) readers.add(i);
-      if (op.op === "record.set" && op.type === d.object && op.field === O.props && i !== d.grow) unknown = true;
-    });
-    if (unknown) return;
+    for (const row of rowsOf(fn.body, FIELD_ACCESSES)) {
+      const { op, operand, detail } = codeRows();
+      if (operand[row] !== d.object || detail[row] !== O.props) continue;
+      if (op[row] === FIELD_READ) readers.add(i);
+      else if (!mayReplaceTable(d, i)) return;
+    }
   }
   return readers;
 }
@@ -114,6 +125,7 @@ export function exposeMap(
   const base = arity + fn.locals.length;
   const read = mapRead(d, expand, base, base + 1);
   function rewrite(a: NeutralInstr[]): NeutralInstr[] {
+    if (!mayContain(a, FIELD_READS)) return a;
     const cached = memo.get(a);
     if (cached) return cached;
     const out: NeutralInstr[] = [];

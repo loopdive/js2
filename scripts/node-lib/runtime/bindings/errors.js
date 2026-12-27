@@ -16,8 +16,12 @@ module.exports.exitCodes = {
   kStartupSnapshotFailure: 14,
   kAbort: 134,
 };
-module.exports.triggerUncaughtException = (error, fromPromise) =>
-  requireBuiltin.library.fail(error, fromPromise ? "unhandledRejection" : "uncaughtException");
+module.exports.triggerUncaughtException = (error, fromPromise) => {
+  const { fail } = requireBuiltin.library;
+  // Only an entry of js2's own ends a program; in another the error goes on to what runs it.
+  if (!fail) throw error;
+  fail(error, fromPromise ? "unhandledRejection" : "uncaughtException");
+};
 /** V8's `Object::NoSideEffectsToString`: the class of an object without a `toString` of its own, else its kind. */
 module.exports.noSideEffectsToString = (value) => {
   if (typeof value !== "object" || value === null) return String(value);

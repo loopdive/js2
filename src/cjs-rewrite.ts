@@ -22,6 +22,9 @@ import { ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
 import { isNodeBuiltin, normalizeNodeBuiltin } from "./import-resolver.js";
 
+/** The variable that holds `module.exports` of a CommonJS module that became an ES module. */
+export const DEFAULT_EXPORT = "__cjs_default_export";
+
 /** A single require() call rewrite plan. */
 interface RequireRewrite {
   /** Position in the original source where the variable statement starts. */
@@ -64,7 +67,7 @@ export interface CjsRewriteOptions {
  * | `const { a, b: c } = require("Y")`             | `tryRenderRequireImport` (named import)   | `require\s*\(`   |
  * | `const X = require("Y").member`                | `tryRenderRequireImport` (member import)  | `require\s*\(`   |
  * | `const X = require("Y")(args)`                 | `tryRenderRequireImport` (factory call)   | `require\s*\(`   |
- * | `var`/`let` forms of all of the above          | `tryRewriteStatement` (non-const branch)  | `require\s*\(`   |
+ * | `var`/`let` forms of all of the above          | `tryRewriteStatement` (not `const`)       | `require\s*\(`   |
  * | `module.exports = <expr>` (single assignment)  | `tryRewriteSingleModuleExportsAssignment` | `module\s*\.\s*exports` |
  * | `module.exports = require("Y")`                | same, re-exported default                 | `require\s*\(`   |
  * | `module.exports` / `exports.foo` wrapping      | `shouldWrapModuleExports` + its visitor   | `module\s*\.\s*exports`, `exports\s*\.` |
@@ -135,7 +138,7 @@ export function rewriteCjsRequireWithMap(
         rewrites.push({
           start: node.getStart(sf),
           end: node.end,
-          text: "__cjs_default_export",
+          text: DEFAULT_EXPORT,
         });
         return;
       }
@@ -396,24 +399,7 @@ function moduleIsAliased(sf: ts.SourceFile): boolean {
  */
 function tryRewriteStatement(stmt: ts.Statement, sf: ts.SourceFile): RequireRewrite | null {
   if (!ts.isVariableStatement(stmt)) return null;
-  const flags = stmt.declarationList.flags & ts.NodeFlags.BlockScoped;
-  const isConst = (flags & ts.NodeFlags.Const) !== 0;
-
-  if (!isConst) {
-    const imports: string[] = [];
-    for (const decl of stmt.declarationList.declarations) {
-      if (!ts.isIdentifier(decl.name) || bindingIsReassigned(sf, decl)) return null;
-      const rendered = tryRenderRequireImport(decl);
-      if (rendered === null) return null;
-      imports.push(rendered);
-    }
-    if (imports.length === 0) return null;
-    return {
-      start: stmt.getStart(sf),
-      end: stmt.end,
-      text: imports.join("\n"),
-    };
-  }
+  const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
 
   const imports: string[] = [];
   for (const decl of stmt.declarationList.declarations) {
@@ -421,6 +407,8 @@ function tryRewriteStatement(stmt: ts.Statement, sf: ts.SourceFile): RequireRewr
     // Keep the rewrite atomic. Mixing a rewritten import with a residual
     // declarator would change declaration order and binding semantics.
     if (importText === null) return null;
+    // Asked last: it walks over the whole file (#9942).
+    if (!isConst && bindingIsReassigned(sf, decl)) return null;
     imports.push(importText);
   }
   if (imports.length === 0) return null;

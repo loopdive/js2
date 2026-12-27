@@ -48,8 +48,8 @@
 // browser per-host->extension-message limit). The re-chunk is this variant's
 // deliberate demo: a body > 1 MiB streams back through a single reused 1 MiB
 // buffer as a sequence of valid <=1 MiB JSON frames, so resident memory stays
-// flat (~a couple MiB) regardless of message size. `nm_js2wasm_deno.ts` injects Deno
-// stdio with NO cap (verbatim echo) into the SAME core.
+// flat regardless of message size. `nm_js2wasm_deno.ts` injects Deno stdio into the
+// SAME core.
 //
 // The seam is two FUNCTION references (`nodeFsRead` / `nodeFsWrite`), not an
 // object: passing a struct value across the bundled-module boundary traps at
@@ -59,27 +59,30 @@
 // js2wasm support today (#2631):
 //   - stdin  : readSync(0, buf, { offset, length }) does one binary, incremental
 //              fd=0 read into the caller's typed buffer, returning the byte count.
-//   - stdout : writeSync(1, bytes, off) writes raw bytes to fd=1 with NO trailing
-//              newline; the partial-write loop drains the whole buffer.
+//   - stdout : writeSync(1, bytes, off, count) writes raw bytes to fd=1 with NO trailing
+//              newline; the partial-write loop drains all `count` bytes.
 
 import { readSync, writeSync } from "node:fs";
 import { runNmHost } from "./nm_js2wasm_sync_framing.ts";
 
-// ONE incremental fd=0 read filling the WHOLE buffer it is handed (offset 0,
-// length = buf.length); returns the byte count (0 at EOF — the core treats
-// `<= 0` as EOF).
-function nodeFsRead(buf: Uint8Array): number | null {
-  return readSync(0, buf, { offset: 0, length: buf.length });
+// ONE incremental fd=0 read to the place the core asks for; returns the byte count
+// (0 at EOF: the core treats `<= 0` as EOF).
+function nodeFsRead(buf: Uint8Array, at: number, count: number): number | null {
+  return readSync(0, buf, { offset: at, length: count });
 }
 
-// Drain the WHOLE of `buf` to fd 1; the offset form writes from `buf[n..]`.
-function nodeFsWrite(buf: Uint8Array): void {
+// Drain the first `count` bytes of `buf` to `fd`.
+function drain(fd: number, buf: Uint8Array, count: number): void {
   let n = 0;
-  while (n < buf.length) {
-    const w = writeSync(1, buf, n);
+  while (n < count) {
+    const w = writeSync(fd, buf, n, count - n);
     if (w <= 0) return; // error; nothing more we can do on this frame
     n = n + w;
   }
+}
+
+function nodeFsWrite(buf: Uint8Array, count: number): void {
+  drain(1, buf, count);
 }
 
 // Copy the ASCII bytes of a literal `s` into `out` at `pos`; return the new pos.
@@ -132,19 +135,7 @@ function nodeFsLog(declaredLen: number): void {
   p = putUint(scratch, p, declaredLen);
   scratch[p] = 10; // '\n'
   p = p + 1;
-  // Write exactly `p` bytes (writeSync drains buf.length - offset, so size to fit).
-  const bytes = new Uint8Array(p);
-  let k = 0;
-  while (k < p) {
-    bytes[k] = scratch[k];
-    k = k + 1;
-  }
-  let m = 0;
-  while (m < bytes.length) {
-    const w = writeSync(2, bytes, m);
-    if (w <= 0) return;
-    m = m + w;
-  }
+  drain(2, scratch, p);
 }
 
 export function main(): void {

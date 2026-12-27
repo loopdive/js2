@@ -8,7 +8,7 @@
 // over any other source reads it as a dynamic value.
 import { describe, it } from "vitest";
 
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
 
@@ -70,18 +70,6 @@ try { o instanceof {}; } catch (e) { out += e instanceof TypeError; }`,
         true,
         runnerOptions(),
       ),
-    SLOW,
-  );
-
-  it(
-    "instanceof a function bound twice is the named run-time abort",
-    async () => {
-      await abortsAtRunTime(
-        `var F = function () {}; var B = F.bind().bind(); var r = new F() instanceof B; var k = Symbol.hasInstance;`,
-        runnerOptions(),
-        "instanceof a function bound twice",
-      );
-    },
     SLOW,
   );
 

@@ -172,6 +172,7 @@ tests/fixtures/*.d.ts
 tests/fixtures/*.imports.js
 .claude/nonces/
 *.jsonl
+!scripts/npm-corpus/guard.jsonl
 benchmarks/results/runs/
 benchmarks/wasmtime-cold-host/target/
 .js2wasm-cache/
@@ -193,7 +194,10 @@ examples/native-messaging/node-fs.wasm
 
 # Claude Code session transcripts (bind-mounted into devcontainer, host-persisted)
 .claude-sessions/
-tests/dogfood/.react-dom-upstream-suite-impl/
-tests/dogfood/.react-dom-upstream-suite-project/
+tests/dogfood/.react-upstream-packages/
 .ir-measurement-download/
 .ir-measurements-known.json
+vitest-blob/
+
+# Local state of `wrangler dev` (website/cloudflare)
+.wrangler/

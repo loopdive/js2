@@ -1,4 +1,5 @@
 import { figuresTable, load, pressesOf, sourcePanes } from "../../shared/demo.js";
+import { askWorker } from "../../shared/measure.js";
 import { printed, startBuild } from "./builds.js";
 
 const BUILDS = [
@@ -7,7 +8,22 @@ const BUILDS = [
   { id: "python", title: "js2, TypeScript and Python", about: "one .wasm, memory managed by the engine" },
   { id: "linear", title: "The same on linear memory", about: "one .wasm, for engines without garbage collection" },
   { id: "inside", title: "js2, list kept in Python", about: "one .wasm, the loop over the rounds is Python too" },
-  { id: "pyodide", title: "Pyodide, list kept in Python", about: "all of CPython in WebAssembly, measured in Node" },
+];
+
+/** Ways to run the Python file with the list kept in Python, measured outside the browser. */
+const SOLUTIONS = [
+  { id: "inside", title: "js2", about: "compiles typed Python" },
+  { id: "waspy", title: "Waspy 1.0", about: "compiles typed Python" },
+  { id: "py2wasm", title: "py2wasm 2.6", about: "compiles with Nuitka, brings CPython 3.11 along" },
+  { id: "pyodide", title: "Pyodide 314", about: "CPython 3.14, interpreted" },
+  {
+    id: "componentize",
+    title: "componentize-py 0.26",
+    about: "CPython 3.15 for WASI, interpreted, started beforehand",
+  },
+  { id: "rustpython", title: "RustPython 0.6", about: "a Python interpreter in Rust" },
+  { id: "micropython", title: "MicroPython 1.29", about: "a small Python interpreter" },
+  { id: "cpython", title: "Regular Python 3.14", about: "CPython without WebAssembly" },
 ];
 
 const PROGRAM = [
@@ -19,18 +35,6 @@ const byId = (id) => document.getElementById(id);
 
 /** The numbers of a text, whatever stands between them. */
 const numbersIn = (text) => (text.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
-
-function measureInWorker(build, index) {
-  const worker = new Worker("./worker.js", { type: "module" });
-  const answer = new Promise((resolve, reject) => {
-    worker.addEventListener("error", ({ message }) => reject(new Error(message || "the worker did not start")));
-    worker.addEventListener("message", ({ data }) =>
-      "error" in data ? reject(new Error(data.error)) : resolve(data.value),
-    );
-  });
-  worker.postMessage({ build, index });
-  return answer.finally(() => worker.terminate());
-}
 
 async function main() {
   const index = await (await load("./index.json")).json();
@@ -63,14 +67,16 @@ async function main() {
   const figures = figuresTable(BUILDS, index);
   byId("figures").append(figures.node);
   byId("measure-status").textContent = figures.source;
+  const solutions = figuresTable(SOLUTIONS, index, { id: "cpython", name: "regular Python" });
+  byId("solutions").append(solutions.node);
   onPress(byId("measure"), byId("measure-status"), async (status) => {
     const times = {};
-    for (const { id, title } of BUILDS.filter(({ id }) => id !== "pyodide")) {
+    for (const { id, title } of BUILDS) {
       status.textContent = `Measuring: ${title} …`;
-      times[id] = await measureInWorker(id, index);
+      times[id] = await askWorker({ build: id, index });
     }
     figures.show(times);
-    return "Measured in this browser, one run each. Pyodide's times are still those from Node.";
+    return "Measured in this browser, one run each.";
   });
 }
 

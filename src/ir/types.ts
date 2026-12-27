@@ -2,7 +2,10 @@
 
 import type {
   InvocationContextSlots,
+  CopyingConcatSlots,
+  ProgramTextSlots,
   LiteralStringEqualitySlots,
+  MemoryDef,
   RealmCopySlots,
 } from "../wasm/model/module-records.js";
 import type { FuncHandle, ValType } from "../wasm/model/instructions.js";
@@ -32,6 +35,8 @@ export interface WasmModule {
   invocationContext?: InvocationContextSlots;
   realmCopies?: RealmCopySlots;
   literalStringEquality?: LiteralStringEqualitySlots;
+  copyingConcat?: CopyingConcatSlots;
+  programTexts?: ProgramTextSlots;
   /** (#8773) Exports only JavaScript reads, which sees an `externref` and an `anyref` alike. */
   javaScriptExports?: ReadonlySet<string>;
   types: TypeDef[];
@@ -90,7 +95,9 @@ export interface WasmModule {
    */
   funcOrdinalToPosition: number[];
   /** Linear memory definitions */
-  memories: { min: number; max?: number }[];
+  memories: MemoryDef[];
+  /** (#9566) The module that a thread helping this one runs (`shared/contracts/loop-helpers-abi.ts`). */
+  loopHelpers?: Partial<WasmModule>;
   /**
    * Data segments for linear memory (string literals, etc.).
    *

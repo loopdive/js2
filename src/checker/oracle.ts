@@ -26,6 +26,7 @@
  * `{ kind: "unresolvable" }` / `undefined` — never a guess.
  */
 import type { IdentifierWrite } from "../shared/binding-writes.js";
+import { TYPED_ARRAY_NAMES } from "../shared/contracts/value-bridge-abi.js";
 import { perChecker } from "../shared/per-checker.js";
 import { ts } from "../ts-api.js";
 import { symbolShadowsBuiltinGlobal } from "./builtin-shadow.js"; // (#5096) intrinsic-shadow claim gate
@@ -67,6 +68,17 @@ export type TypeFact =
   | { kind: "any" }
   | { kind: "unknown" }
   | { kind: "unresolvable" };
+
+/** What TypeScript's `object` says, which does not exclude a function. */
+export const OBJECT_OR_FUNCTION: TypeFact = {
+  kind: "union",
+  parts: [{ kind: "object" }, { kind: "function" }],
+  nullable: false,
+  undefinable: false,
+};
+
+/** The parts of a union, or the fact itself. */
+export const partsOfFact = (fact: TypeFact): readonly TypeFact[] => (fact.kind === "union" ? fact.parts : [fact]);
 
 /**
  * Opaque type-identity token replacing `ts.Type`-as-Map-key uses
@@ -222,17 +234,7 @@ export const BUILTIN_NAMES = new Set([
   "Symbol",
   "WeakMap",
   "WeakSet",
-  "Int8Array",
-  "Uint8Array",
-  "Uint8ClampedArray",
-  "Int16Array",
-  "Uint16Array",
-  "Int32Array",
-  "Uint32Array",
-  "Float32Array",
-  "Float64Array",
-  "BigInt64Array",
-  "BigUint64Array",
+  ...TYPED_ARRAY_NAMES,
 ]);
 
 const checkerOracles = new WeakMap<ts.TypeChecker, TsCheckerOracle>();
@@ -655,7 +657,7 @@ export class TsCheckerOracle implements TypeOracle {
           undefinable = true;
           continue;
         }
-        parts.push(this.factOfType(p, depth + 1));
+        parts.push(...partsOfFact(this.factOfType(p, depth + 1)));
       }
       // boolean literals present as a 2-part union true|false — collapse.
       if (parts.length > 0 && parts.every((p) => p.kind === "boolean")) {
@@ -708,6 +710,7 @@ export class TsCheckerOracle implements TypeOracle {
       if (name && name !== "__type" && name !== "__object") return { kind: "class", name };
       return { kind: "object" };
     }
+    if (f & ts.TypeFlags.NonPrimitive) return OBJECT_OR_FUNCTION;
     return { kind: "unresolvable" };
   }
 }
@@ -749,19 +752,7 @@ const unwrapExpr = (x: ts.Expression): ts.Expression =>
     ? unwrapExpr(x.expression)
     : x;
 
-const TYPED_ARRAY_NAMES = new Set([
-  "Int8Array",
-  "Uint8Array",
-  "Uint8ClampedArray",
-  "Int16Array",
-  "Uint16Array",
-  "Int32Array",
-  "Uint32Array",
-  "Float32Array",
-  "Float64Array",
-  "BigInt64Array",
-  "BigUint64Array",
-]);
+const TYPED_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_NAMES);
 
 /**
  * (#7156) May a value of this type be a class instance whose keys an unknown
@@ -781,7 +772,7 @@ function mayBeInstanceType(checker: ts.TypeChecker, t: ts.Type, depth = 0): bool
   if (!(f & ts.TypeFlags.Object)) return false;
   const c = checker as ts.TypeChecker & { isArrayType?(t: ts.Type): boolean; isTupleType?(t: ts.Type): boolean };
   if (c.isArrayType?.(t) || c.isTupleType?.(t)) return false;
-  if (t.symbol && TYPED_ARRAY_NAMES.has(t.symbol.name)) return false;
+  if (t.symbol && TYPED_ARRAYS.has(t.symbol.name)) return false;
   // An index-signature-only type is exempt only when its values cannot be
   // anything: a class instance converts to `Record<string, any>` implicitly.
   const indexTypes = [t.getStringIndexType(), t.getNumberIndexType()].filter((x): x is ts.Type => !!x);
@@ -1279,9 +1270,10 @@ export function jsTagOfFact(fact: TypeFact): JsTag | undefined {
     case "array":
     case "tuple":
     case "object":
-    case "builtin":
     case "class":
       return "object";
+    case "builtin":
+      return fact.name === "Function" ? "function" : "object";
     case "function":
       return "function";
     default:
@@ -1292,7 +1284,7 @@ export function jsTagOfFact(fact: TypeFact): JsTag | undefined {
 /** (#8391) Every static JS tag a value of `fact` may have: of a union, its parts'. An unknown part adds none. */
 export function jsTagsOfFact(fact: TypeFact): ReadonlySet<JsTag> {
   const tags = new Set<JsTag>();
-  for (const part of fact.kind === "union" ? fact.parts : [fact]) {
+  for (const part of partsOfFact(fact)) {
     const tag = jsTagOfFact(part);
     if (tag !== undefined) tags.add(tag);
   }

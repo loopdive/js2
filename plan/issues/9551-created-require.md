@@ -33,10 +33,8 @@ binding" (2026-12-25, 448 files). The call of `createRequire` itself reads `impo
   `cjs:require:./x`, because the module may import `./x` too, which is another module of the graph. The loaders are
   imported after the file's own imports: ES modules are evaluated in the order of their imports.
 
-- `yargs-parser` needs two things beside it. An ES module of a package that reads the global `process` imports
-  `node:process`, as a CommonJS file does (#9439); a program's own files import it themselves. And a package with a JSON
-  file can import Node's modules: `joinNodeModules` parsed the JavaScript made of the file as JSON
-  (`parseProgramFile` in `src/node-library/outline.ts`, which now serves both readers of a program's files).
+- An ES module of a package that reads the global `process` imports `node:process` (`yargs-parser`), as a CommonJS file
+  does (#9439); a program's own files import it themselves.
 
 ### Acceptance
 

@@ -11,17 +11,19 @@ import {
   buildParseIntDefinition,
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
-import { buildStringNormalizedBelowDefinition } from "../../../runtime/wasmgc/values/string-normalized-below-body.js";
+import { buildStringNormalizeDefinition } from "../../../runtime/wasmgc/values/string-normalize-body.js";
 import type { StringScanBindings, StringScanDefinition } from "../../../runtime/wasmgc/values/string-scan.js";
 import {
   buildUriDecodeDefinition,
   buildUriEncodeDefinition,
   URI_MALFORMED,
 } from "../../../runtime/wasmgc/values/uri-bodies.js";
+import { IS_NORMALIZED, NORMALIZED } from "../../../stdlib/unicode/normalization.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import { stringLayout } from "./native-builtin-function-requests.js";
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 import { decimalScale } from "./native-decimal-binary64.js";
+import { libraryHelper, libraryTables } from "./native-library-rows.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
 import type { NativeSourceObjectDependencies, NativeSourceObjectRow } from "./native-source-objects.js";
 
@@ -68,7 +70,7 @@ export const FLAT_TEXT_ROWS: Readonly<
     | "js.object.parse-float"
     | "js.object.escape"
     | "js.object.unescape"
-    | "js.object.string-normalized-below"
+    | "js.object.string-normalize"
     | "js.object.encode-uri"
     | "js.object.encode-uri-component"
     | "js.object.decode-uri"
@@ -93,10 +95,13 @@ export const FLAT_TEXT_ROWS: Readonly<
   // (#8400) Annex B escape / unescape of a string the IR has already converted (ToString).
   "js.object.escape": rewriteRow(buildEscapeDefinition),
   "js.object.unescape": rewriteRow(buildUnescapeDefinition),
-  // (#8903) Whether every code unit of a string keeps its place in a normalization form.
-  "js.object.string-normalized-below": {
-    signature: { params: [EXTERNREF, I32], results: [I32] },
-    body: (dependencies, tx) => buildStringNormalizedBelowDefinition(flatStringBindings(dependencies, tx)),
+  // (#9723) A string in the normalization form of a number (`NORMALIZATION_FORMS`).
+  "js.object.string-normalize": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    literals: libraryTables(NORMALIZED),
+    own: [libraryHelper(IS_NORMALIZED), libraryHelper(NORMALIZED)],
+    body: (dependencies, tx, _records, [isNormalized, normalized]) =>
+      buildStringNormalizeDefinition(flatStringBindings(dependencies, tx), isNormalized!, normalized!),
   },
   "js.object.encode-uri": uriRow(buildUriEncodeDefinition, false),
   "js.object.encode-uri-component": uriRow(buildUriEncodeDefinition, true),

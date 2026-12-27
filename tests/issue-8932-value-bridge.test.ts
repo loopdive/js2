@@ -170,7 +170,8 @@ describe("#8932 values through standalone exports", () => {
     const api = await load(result);
     expect([api.hi!("bo"), api.hi!("bo", "?")]).toEqual(["hi bo!", "hi bo?"]);
     expect(() => api.hi!(5)).toThrow("Argument 1 must be a string, got number");
-    expect(result.binary.length).toBeLessThan(2_200);
+    // (#9434) 2,477 bytes: texts built from pieces share a buffer.
+    expect(result.binary.length).toBeLessThan(2_600);
     expect(result.wit).not.toContain("js2b");
   });
 

@@ -40,8 +40,9 @@ export function rootFamiliesRead(
   name: MemberKey,
   mayReadRoot?: (name: MemberKey) => boolean,
 ): readonly RealmFamily[] {
-  if (name.text === "constructor" && isOffThisOrPrototype(access)) return [];
-  return isDeleteOperand(access) || mayReadRoot?.(name) !== false ? rootFamiliesOf(name.text) : [];
+  const families = rootFamiliesOf(name.text);
+  if (!families.length || (name.text === "constructor" && isOffThisOrPrototype(access))) return [];
+  return isDeleteOperand(access) || mayReadRoot?.(name) !== false ? families : [];
 }
 
 /**

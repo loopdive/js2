@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8531) Which variables of a function are read again after the head of a loop: in the pass that begins there, in a later
-// one or behind the loop. What only a variable that is not among them refers to can be given back.
+// one or behind the loop. What only a variable that is not among them refers to can be given back. A variable that the
+// loop does not assign (#9466) refers to nothing its passes allocate, so it does not matter to them.
 
+import { assignedIn } from "./local-facts.js";
 import type { Loop, NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 
 type Live = ReadonlySet<number>;
@@ -11,18 +13,22 @@ type Labels = readonly Live[];
 
 const NONE: Live = new Set();
 
-/** For each loop of a body, those of `variables` that are live at its head. */
-export function liveAtLoops(body: readonly NeutralInstr[], variables: Live): ReadonlyMap<NeutralInstr, Live> {
-  const heads = new Map<NeutralInstr, Live>();
+/** For each loop of a body, those of `variables` that it assigns and that are live at its head. */
+export function liveAtLoops(body: readonly NeutralInstr[], variables: Live): ReadonlyMap<Loop<NeutralInstr>, Live> {
+  const heads = new Map<Loop<NeutralInstr>, Live>();
   new Liveness(variables, heads).before(body, NONE, [NONE], NONE);
+  for (const [loop, live] of heads) {
+    const assigned = assignedIn(loop.body);
+    heads.set(loop, new Set([...live].filter((variable) => assigned.has(variable))));
+  }
   return heads;
 }
 
 class Liveness {
   readonly #variables: Live;
-  readonly #heads: Map<NeutralInstr, Live>;
+  readonly #heads: Map<Loop<NeutralInstr>, Live>;
 
-  constructor(variables: Live, heads: Map<NeutralInstr, Live>) {
+  constructor(variables: Live, heads: Map<Loop<NeutralInstr>, Live>) {
     this.#variables = variables;
     this.#heads = heads;
   }

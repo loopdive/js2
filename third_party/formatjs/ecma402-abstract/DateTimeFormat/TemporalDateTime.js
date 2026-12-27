@@ -44,18 +44,18 @@ const monthStarts = [
 	304,
 	334
 ];
-// Temporal comparison §15.6.11 steps1–2: retain brands; other inputs use ToNumber.
-// Numeric conversion delegates to unary + (ECMA-262 §7.1.4 and §13.5.4.1).
-// Normalizing branded values to records here is an internal implementation choice.
-// https://tc39.es/proposal-temporal/#sec-todatetimeformattable
-export function ToDateTimeFormattable(value) {
-	if (value !== null && typeof value === "object" && readers.length) {
-		let isDate = false;
-		try {
-			apply(dateGetTime, value, []);
-			isDate = true;
-		} catch {}
-		if (isDate) return +value;
+function isDate(value) {
+	try {
+		apply(dateGetTime, value, []);
+		return true;
+	} catch {
+		return false;
+	}
+}
+// js2: a function of its own, for the methods toLocaleString of Temporal.
+/** What the Temporal object `value` stands for; undefined where it is none. */
+export function readTemporalObject(value) {
+	if (value !== null && typeof value === "object") {
 		// Temporal comparison §15.6.11 step1: private brand probes add no iterator Get.
 		// https://tc39.es/proposal-temporal/#sec-todatetimeformattable
 		for (let index = 0; index < readers.length; index++) {
@@ -112,5 +112,13 @@ export function ToDateTimeFormattable(value) {
 			};
 		}
 	}
-	return +value;
+	return undefined;
+}
+// Temporal comparison §15.6.11 steps1–2: retain brands; other inputs use ToNumber.
+// Numeric conversion delegates to unary + (ECMA-262 §7.1.4 and §13.5.4.1).
+// Normalizing branded values to records here is an internal implementation choice.
+// https://tc39.es/proposal-temporal/#sec-todatetimeformattable
+export function ToDateTimeFormattable(value) {
+	// js2: a Date is found out at once, not after the brand probes of all types.
+	return (readers.length > 0 && isDate(value) ? undefined : readTemporalObject(value)) ?? +value;
 }

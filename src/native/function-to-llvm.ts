@@ -13,7 +13,6 @@ import {
   heapType,
   type NativeModule,
   NativeUnsupportedError,
-  type NumericType,
   type Signature,
   type ValueType,
   valueType,

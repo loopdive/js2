@@ -12,6 +12,7 @@ import * as directCalls from "../src/ir/prepared-program/program-source-direct-c
 import {
   abortsAtRunTime,
   agreesWithNode,
+  freshRealmOut,
   preparedOptions,
   refusal,
   runPrepared,
@@ -128,7 +129,8 @@ if (helper(1) !== 2) throw 2;
   ])(
     "throws a TypeError for %s of a class without `new`, as node does",
     async (_label, setup, call) => {
-      await agreesWithNode(callWithoutNew(setup, call), false, options());
+      // A row that adds to Object.prototype must not change this worker's own, which the compiler reads.
+      await agreesWithNode(callWithoutNew(setup, call), false, options(), freshRealmOut);
     },
     SLOW,
   );

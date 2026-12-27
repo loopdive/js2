@@ -17,6 +17,7 @@ import {
   if_,
   inc,
   loop,
+  lt,
   ne,
   ret,
   sel,
@@ -26,7 +27,7 @@ import {
 } from "../regexp-pattern-compiler/dsl.js";
 import { CAPTURES, OFFSET, type MatcherFrame } from "./matcher-frame.js";
 import { firstUnits, type PatternStep, unitLoop } from "./program-flow.js";
-import { disjoint, inSet, isLineTerminator, isWordUnit } from "./unit-set.js";
+import { complement, disjoint, inSet, isLineTerminator, isWordUnit, onlyUnit } from "./unit-set.js";
 
 /**
  * The code from an entered step until one goes elsewhere or the next entered step begins. It leaves to the labels
@@ -38,7 +39,22 @@ export function stepCode(
   /** (#9152) The loop the pattern begins with (`leadingLoop`), and the local for where it ended. */
   leading: { readonly split: number; readonly end: number } | undefined,
   words: TypeHandle,
-  { at, end, unit, state, work, slotLocals, loadUnit, unitIs, nextIsIn, behindStart, beforeEnd, keep }: MatcherFrame,
+  {
+    at,
+    end,
+    unit,
+    state,
+    work,
+    slotLocals,
+    unitAt,
+    loadUnit,
+    unitIs,
+    nextIsIn,
+    seekUnit,
+    behindStart,
+    beforeEnd,
+    keep,
+  }: MatcherFrame,
 ): (here: number) => X {
   /** The state that gives a slot its old value follows those that enter a step. */
   const restores = (slot: number) => entered.length + slot;
@@ -77,8 +93,15 @@ export function stepCode(
         ...(index === leading?.split ? set(leading.end, get(at)) : []),
         ...enter(b, here),
       ];
+      // [^x]*x cannot stop early or backtrack inside its run. Count the
+      // skipped units exactly as in the one-at-a-time loop.
+      const delimiter = onlyUnit(firstOfB);
+      const begin = set(work, sub(get(work), get(at)));
+      if (delimiter !== undefined && onlyUnit(complement(looped)) === delimiter) {
+        return [...begin, ...seekUnit(at, delimiter), ...leave];
+      }
       return [
-        ...set(work, sub(get(work), get(at))),
+        ...begin,
         ...loop("units", [...if_(eqz(nextIsIn(looped)), leave), ...keepExit, ...inc(at), ...br("units")]),
       ];
     }
@@ -110,6 +133,23 @@ export function stepCode(
     return isLast || isFirst ? write : [...keep(get(slotLocals[slot]!), restores(slot)), ...write];
   }
 
+  // No folding or code-point mode here. An empty, open or unmatched group
+  // consumes nothing. On failure the usual backtrack restores the position.
+  function backreference(group: number): X {
+    const start = get(slotLocals[2 * group]!);
+    const stop = get(slotLocals[2 * group + 1]!);
+    return if_(lt(start, stop), [
+      ...brIf("fail", gt(sub(stop, start), sub(get(end), get(at)))),
+      ...set(unit, start),
+      ...loop("compare", [
+        ...brIf("fail", ne(unitAt(get(unit)), loadUnit())),
+        ...inc(at),
+        ...inc(unit),
+        ...brIf("compare", lt(get(unit), stop)),
+      ]),
+    ]);
+  }
+
   function step(index: number, here: number): X {
     const { op, a, b } = steps[index]!;
     switch (op) {
@@ -119,6 +159,8 @@ export function stepCode(
         return enter(a, here);
       case ReOp.SAVE:
         return save(a, index);
+      case ReOp.BACKREF:
+        return backreference(a);
       case ReOp.BOL:
         return brIf("fail", a === 0 ? behindStart : unitIs(behindStart, -1, (local) => eqz(isLineTerminator(local))));
       case ReOp.EOL:

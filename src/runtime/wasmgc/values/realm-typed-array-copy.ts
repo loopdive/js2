@@ -13,6 +13,7 @@ import {
   type RealmBufferOperands,
   slotOf,
 } from "./realm-buffer-bodies.js";
+import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
 import { elementStart, liveElementCount } from "./realm-typed-array-bodies.js";
 
 const [TARGET, SOURCE, TARGET_BASE, SOURCE_BASE, START, END, KIND_OF_END] = [0, 1, 2, 3, 4, 5, 6];
@@ -84,6 +85,7 @@ export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definitio
           slotOf(d, "element"),
           { op: "i32.ne" },
           miss,
+          ...whereViewsImmutable(d, [get(target)], [i32(0), { op: "return" }]),
           ...lengthAsEnd(TYPED_ARRAY_COPY_END["target length"], target),
           ...lengthAsEnd(TYPED_ARRAY_COPY_END["source length"], source),
           ...[TARGET_BASE, SOURCE_BASE, START, END].flatMap((local) => [...isInteger(local), ...missUnless]),

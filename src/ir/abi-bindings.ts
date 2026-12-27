@@ -5,6 +5,13 @@ import { requireString } from "./core/global-binding-keys.js";
 export { irGlobalBindingKey, sameIrGlobalBinding } from "./core/global-binding-keys.js";
 export { irTypeBindingKey } from "./core/type-binding-keys.js";
 import { requireNonEmpty, requireBindingId, requireSourceGlobalCapability } from "./core/binding-key-primitives.js";
+import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "./core/module-binding-ids.js";
+export {
+  arePairedIrModuleGlobalBindingIds,
+  irModuleGlobalBindingId,
+  irModuleTdzGlobalBindingId,
+  parseIrModuleGlobalBindingId,
+} from "./core/module-binding-ids.js";
 import { createIrBindingId } from "./identity-values.js";
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "./identity.js";
 import type { IrGlobalBinding, IrGlobalRef, IrTypeBinding, IrTypeRef } from "./nodes.js";
@@ -24,72 +31,6 @@ function globalRef(name: string, binding: IrGlobalBinding): IrGlobalRef {
     name: requireNonEmpty(name, "global compatibility name"),
     binding: Object.freeze(binding),
   });
-}
-
-/** Exact source-owned value-storage ID for one top-level declaration ordinal. */
-export function irModuleGlobalBindingId(sourceId: IrSourceId, declarationOrdinal: number): IrBindingId {
-  return createIrBindingId({
-    ownerId: requireNonEmpty(sourceId, "module-global source identity") as IrSourceId,
-    domain: "global",
-    role: "module-binding",
-    ordinal: declarationOrdinal,
-  });
-}
-
-/** Exact source-owned TDZ-state ID for the same top-level declaration ordinal. */
-export function irModuleTdzGlobalBindingId(sourceId: IrSourceId, declarationOrdinal: number): IrBindingId {
-  return createIrBindingId({
-    ownerId: requireNonEmpty(sourceId, "module-TDZ source identity") as IrSourceId,
-    domain: "global",
-    role: "module-tdz",
-    ordinal: declarationOrdinal,
-  });
-}
-
-export interface IrModuleGlobalBindingIdentity {
-  readonly sourceId: IrSourceId;
-  readonly declarationOrdinal: number;
-  readonly role: "module-binding" | "module-tdz";
-}
-
-/** Parse only canonical source module-value/TDZ binding IDs. */
-export function parseIrModuleGlobalBindingId(id: IrBindingId): IrModuleGlobalBindingIdentity | undefined {
-  const parts = String(id).split(":");
-  if (parts.length !== 6 || parts[0] !== "ir-binding" || parts[1] !== "v1" || parts[2] !== "global") {
-    return undefined;
-  }
-  let sourceId: string;
-  let role: string;
-  try {
-    sourceId = decodeURIComponent(parts[3]!);
-    role = decodeURIComponent(parts[4]!);
-  } catch {
-    return undefined;
-  }
-  if (!sourceId.startsWith("ir-source:v1:") || (role !== "module-binding" && role !== "module-tdz")) {
-    return undefined;
-  }
-  const ordinalText = parts[5]!;
-  if (!/^\d{16}$/.test(ordinalText)) return undefined;
-  const declarationOrdinal = Number(ordinalText);
-  if (!Number.isSafeInteger(declarationOrdinal)) return undefined;
-  const canonical =
-    role === "module-binding"
-      ? irModuleGlobalBindingId(sourceId as IrSourceId, declarationOrdinal)
-      : irModuleTdzGlobalBindingId(sourceId as IrSourceId, declarationOrdinal);
-  return canonical === id ? { sourceId: sourceId as IrSourceId, declarationOrdinal, role } : undefined;
-}
-
-/** Prove that one value global and one TDZ global belong to the exact same declaration. */
-export function arePairedIrModuleGlobalBindingIds(valueId: IrBindingId, tdzId: IrBindingId): boolean {
-  const value = parseIrModuleGlobalBindingId(valueId);
-  const tdz = parseIrModuleGlobalBindingId(tdzId);
-  return (
-    value?.role === "module-binding" &&
-    tdz?.role === "module-tdz" &&
-    value.sourceId === tdz.sourceId &&
-    value.declarationOrdinal === tdz.declarationOrdinal
-  );
 }
 
 /** Exact source-owned value storage for one top-level declaration ordinal. */

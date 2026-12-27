@@ -47,6 +47,7 @@ import {
   buildStdoutPrepareDefinition,
   buildStdoutCharDefinition,
 } from "../../../runtime/wasmgc/values/stdout-bodies.js";
+import type { CopyingConcatSlots } from "../../../wasm/model/module-records.js";
 
 function fail(detail: string): never {
   throw new Error("native string output: " + detail);
@@ -316,26 +317,44 @@ export function nativeStringOutputReservationInventory(
   return owner.rows;
 }
 
-export function fillNativeStringOutputResources(
-  tx: PhysicalModuleReservations,
-  pack: NativeStringOutputReservations,
-  /** Whether texts grow in shared data. The string layout of linear memory has no such texts. */
-  growsInPlace = true,
-): void {
-  const owner = ownerFor(tx, pack);
-  if (tx.state !== "filling" || owner.filled) fail("output requires one filling-phase fill");
-  const { strings, flatten } = owner.dependencies;
+/** What the bodies of `pack` are built from, in a transaction whose text literals and flattening are complete. */
+function outputInputs(tx: PhysicalModuleReservations, { strings, flatten }: NativeStringOutputDependencies) {
   requireCompletedNativeStringLiterals(tx, strings);
   requireCompletedNativeStringFlatten(tx, flatten, strings);
   const l = strings.layout;
-  const layout = {
-    strTypeIdx: l.nativeStrTypeIdx,
-    strDataTypeIdx: l.nativeStrDataTypeIdx,
-    anyStrTypeIdx: l.anyStrTypeIdx,
-    consStrTypeIdx: l.consStrTypeIdx,
-    hashedStrTypeIdx: l.hashedStrTypeIdx,
-    ...(growsInPlace && { growing: { tail: pack.tail.typeIndex, roomy: pack.roomy.typeIndex } }),
+  return {
+    layout: {
+      strTypeIdx: l.nativeStrTypeIdx,
+      strDataTypeIdx: l.nativeStrDataTypeIdx,
+      anyStrTypeIdx: l.anyStrTypeIdx,
+      consStrTypeIdx: l.consStrTypeIdx,
+      hashedStrTypeIdx: l.hashedStrTypeIdx,
+    },
+    flattenIdx: flatten.flatten.handle,
   };
+}
+
+/** The concatenation for a string layout without texts that grow in shared data, as in linear memory. */
+export function copyingConcatSlots(
+  tx: PhysicalModuleReservations,
+  pack: NativeStringOutputReservations,
+): CopyingConcatSlots {
+  const { dependencies, plan } = ownerFor(tx, pack);
+  const { layout, flattenIdx } = outputInputs(tx, dependencies);
+  const { emptyIdentity } = plan.options;
+  return { concat: pack.concat.handle, ...buildStringConcatDefinition(layout, { flattenIdx, emptyIdentity }) };
+}
+
+export function fillNativeStringOutputResources(
+  tx: PhysicalModuleReservations,
+  pack: NativeStringOutputReservations,
+): void {
+  const owner = ownerFor(tx, pack);
+  if (tx.state !== "filling" || owner.filled) fail("output requires one filling-phase fill");
+  const { strings } = owner.dependencies;
+  const { layout, flattenIdx } = outputInputs(tx, owner.dependencies);
+  const l = strings.layout;
+  const growing = { tail: pack.tail.typeIndex, roomy: pack.roomy.typeIndex };
   const literal = (): NeutralInstr[] => {
     const binding = requireNativeStringLiteral(tx, strings, "undefined");
     return binding.kind === "global"
@@ -348,16 +367,16 @@ export function fillNativeStringOutputResources(
   }
   tx.fillOwnedFunction(
     pack.concat,
-    buildStringConcatDefinition(layout, {
-      flattenIdx: flatten.flatten.handle,
-      emptyIdentity: owner.plan.options.emptyIdentity,
-    }),
+    buildStringConcatDefinition(
+      { ...layout, growing },
+      { flattenIdx, emptyIdentity: owner.plan.options.emptyIdentity },
+    ),
   );
   for (const batch of pack.batches)
     tx.fillOwnedFunction(
       batch.function,
       buildStringBatchedConcatDefinition(layout, batch.arity, {
-        flattenIdx: flatten.flatten.handle,
+        flattenIdx,
         concatIdx: pack.concat.handle,
         undefinedLiterals: Array.from({ length: batch.arity }, literal),
       }),
@@ -375,7 +394,7 @@ export function fillNativeStringOutputResources(
         accGlobalIdx,
         flatGlobalIdx,
         flatTypeIdx: l.nativeStrTypeIdx,
-        flattenIdx: flatten.flatten.handle,
+        flattenIdx,
       }),
     );
     tx.fillOwnedFunction(

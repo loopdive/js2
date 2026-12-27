@@ -19,6 +19,8 @@ import { isBoundFunction } from "./builtin-function-bodies.js";
 import { whereModuleBinding } from "./module-namespace-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
+import { answerAtProxy, carrierLink } from "./proxy-link-bodies.js";
+import { abortOnProxy } from "./proxy-realm-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   beforeEffectiveWrite,
@@ -163,11 +165,13 @@ export function buildFunctionPrototypeLinkDefinition(objectTypeIdx: TypeHandle):
  * (`create-default`, `create-with-prototype`, `set-prototype-link`) and the last one is null, so the walk meets no
  * other layout; (#8130) but where the realm holds an object linked to an entry (`linksEntries`), the
  * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]]. So does (#9020) the chain of
- * a function (`fromFunction`), `js.object.function-inherits`.
+ * a function (`fromFunction`), `js.object.function-inherits`. (#9723) `js.object.closes-cycle` (`endsAtProxy`) is
+ * §10.1.2.1 step 8: it follows the link of a proxy carrier and ends at a proxy, where the others abort.
+ * (#9757) Theirs is the run-time abort, where a TypedArray's chain goes on at a proxy: the realm cannot call its trap.
  */
 export function buildSourceObjectInheritsDefinition(
   d: BuiltinFunctionPrototypeOperands,
-  fromFunction = false,
+  { fromFunction = false, endsAtProxy = false } = {},
 ): SourceObjectDefinition {
   const cursor = 2;
   const ordinaryLink: NeutralInstr[] = [
@@ -203,7 +207,7 @@ export function buildSourceObjectInheritsDefinition(
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...link,
+          ...(endsAtProxy ? carrierLink(d.proxyLink!, cursor, link) : link),
           { op: "local.tee", index: cursor },
           { op: "object.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
@@ -211,6 +215,7 @@ export function buildSourceObjectInheritsDefinition(
           { op: "local.get", index: 1 },
           { op: "call", funcIdx: d.sameValue },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
+          ...(d.proxyLink && !endsAtProxy ? abortOnProxy(d.proxyLink, cursor) : []),
           { op: "br", depth: 0 },
         ],
       },
@@ -344,6 +349,8 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
           { op: "call", funcIdx: d.sameValue },
           { op: "if", blockType: { kind: "empty" }, then: answer(1) },
           ...buildBuiltinFunctionParentStep(d, cursor, next, [{ op: "unreachable" }], []),
+          // (#9723) The proxy answers the key itself: the access that follows asks it, or stops there.
+          ...(d.proxyLink ? answerAtProxy(d.proxyLink, next, 0) : []),
           { op: "local.get", index: next },
           { op: "local.tee", index: cursor },
           { op: "object.is_null" },
@@ -661,7 +668,8 @@ function isOneOf(local: number, constants: readonly number[]): NeutralInstr[] {
  * [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a property behind
  * a left-out member never stands in for it). Every key of the object counts at `object` itself and, for a read, past
  * it; past it a write counts only those that stop it creating `object`'s own property (each object's first `blocking`,
- * and `stack`, an accessor), and a delete and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's
+ * and `stack`, an accessor; (#9249) every one where the object may be frozen, which makes them read-only), and a delete
+ * and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's
  * keys of %Error%: its [[Prototype]] is its target's (§10.4.1.3), which may be that constructor, but Function.prototype
  * in the realm (#8133). Those keys are writable, so a write creates the bound function's own property. A link the kernel
  * cannot follow aborts.
@@ -685,6 +693,10 @@ export function buildSourceObjectUnheldDefinition(
     { op },
   ];
   const abort: NeutralInstr[] = [{ op: "unreachable" }];
+  // The realm cannot tell a frozen object from another one that is not extensible: its left-out keys have no attributes.
+  const orFrozen: NeutralInstr[] = d.nonExtensibleObjects
+    ? [{ op: "local.get", index: cursor }, { op: "call", funcIdx: d.isExtensible }, { op: "i32.eqz" }, { op: "i32.or" }]
+    : [];
   return {
     locals: [
       { name: "cursor", type: { kind: "externref" } },
@@ -727,7 +739,7 @@ export function buildSourceObjectUnheldDefinition(
             ifSameObject(cursor, object, [
               ...tests(keys.slice(0, blocking)),
               // Every key counts at `object`, or for a read.
-              ...testsWhere([{ op: "local.get", index: allKeys }], keys.slice(blocking)),
+              ...testsWhere([{ op: "local.get", index: allKeys }, ...orFrozen], keys.slice(blocking)),
             ]),
           ),
           // A delete and `own` stop at `object`.

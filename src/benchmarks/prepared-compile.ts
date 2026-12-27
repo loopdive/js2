@@ -9,7 +9,7 @@
  * runs on the final binary: a benchmark module needs no JS host, except for its page (`usesPage`).
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import { compileMulti as compileProject } from "../index.js";
+import { compileMulti as compileProject, type TruthinessProfiling } from "../index.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import {
   optimizeBinaryAsync,
@@ -22,10 +22,14 @@ import {
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
   requiredPreparedPerformanceReport,
+  requiredPreparedTypedOperations,
 } from "../test262/test262-prepared-entry.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
+import type { ProvenOperation } from "../ir/text/type-proofs.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
+import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
+import { transpileModule } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 
 /** Recorded on every row a benchmark publishes, so a reader can tell where a series switched paths. */
@@ -58,12 +62,18 @@ export interface PreparedBenchmarkOptions {
   readonly optimizeLevel?: 1 | 2 | 3 | 4;
   /** (#9027) `CompileOptions.prefer`, for the compiler and for wasm-opt. It does not turn wasm-opt on here. */
   readonly prefer?: OptimizeOptions["prefer"];
+  /** (#8495) `CompileOptions.laneWidth`. */
+  readonly laneWidth?: LaneWidth;
   /** Re-run wasm-opt until the binary stops changing, at most this many times (default 1). */
   readonly optimizePasses?: number;
   /** The run-time checks that miss, so that a test runs their slow paths. */
   readonly forcedMisses?: ForcedMisses;
+  /** Keep function names in the optimized module for offline profile collection. */
+  readonly preserveNames?: boolean;
   /** Offline profile for a standalone benchmark's final Wasm. Requires optimizeLevel. */
   readonly wasmBranchProfile?: WasmBranchProfile;
+  /** Collect from raw standalone Wasm or apply before any Wasm optimization. */
+  readonly truthinessProfiling?: TruthinessProfiling;
   /** (#9476) Asks for `reported`. */
   readonly performanceReport?: boolean;
 }
@@ -85,7 +95,11 @@ export interface PreparedBenchmarkBinary extends PreparedBenchmarkBuildBase {
   /** Names a run-time abort: a trap leaves its index in the exported global `__js_value_unsupported_site`. */
   readonly abortSites: readonly AbortSiteRow[];
   /** The performance report, and the module before wasm-opt: its functions still have the names that the report knows. */
-  readonly reported?: { readonly report: PerformanceReport; readonly binary: Uint8Array };
+  readonly reported?: {
+    readonly report: PerformanceReport;
+    readonly binary: Uint8Array;
+    readonly operations: readonly ProvenOperation[];
+  };
 }
 
 export interface PreparedBenchmarkRefusal extends PreparedBenchmarkBuildBase {
@@ -102,7 +116,7 @@ export type PreparedBenchmarkBuild = PreparedBenchmarkBinary | PreparedBenchmark
 
 /** TypeScript to the ECMAScript module it denotes: the workload a benchmark measures is JS. */
 export function stripTypes(source: string): string {
-  return ts.transpileModule(source, {
+  return transpileModule(source, {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.ESNext,
@@ -179,13 +193,15 @@ export async function compilePreparedBenchmark(
 }
 
 function compileProgram(program: PreparedBenchmarkProgram, options: PreparedBenchmarkOptions) {
-  const { target, prefer, forcedMisses, performanceReport } = options;
+  const { target, prefer, laneWidth, forcedMisses, performanceReport } = options;
   const common = {
     allowJs: true,
     target,
     prefer,
+    laneWidth,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     ...(forcedMisses ? { forcedMisses } : {}),
+    ...(options.truthinessProfiling ? { truthinessProfiling: options.truthinessProfiling } : {}),
     ...(performanceReport ? { performanceReport } : {}),
   };
   if (options.usesPage) return compileProject({ ...program.files }, program.entry, { ...common, ir: true });
@@ -199,6 +215,18 @@ async function buildPrepared(
   started: number,
 ): Promise<PreparedBenchmarkBuild> {
   const { target, prefer, optimizeLevel: level } = options;
+  if (
+    options.truthinessProfiling &&
+    (target !== "standalone" || options.usesPage || (level && options.truthinessProfiling.mode === "map"))
+  )
+    return {
+      compilerPath: PREPARED_COMPILER_PATH,
+      target,
+      compileMs: performance.now() - started,
+      ok: false,
+      stage: "refused",
+      error: "Truthiness profiling requires standalone Wasm without page imports. Collect probes before optimization.",
+    };
   const result = await compileProgram(program, options);
   const base = {
     compilerPath: PREPARED_COMPILER_PATH,
@@ -229,6 +257,7 @@ async function buildPrepared(
     ? await optimize(result.binary, {
         ...requestedOptimization({ optimize: level, prefer, target }),
         passes: options.optimizePasses,
+        preserveNames: options.preserveNames,
         wasmBranchProfile: target === "standalone" ? requested : undefined,
       })
     : { binary: result.binary, optimized: false, warning: undefined, branchHints: undefined };
@@ -258,6 +287,10 @@ async function buildPrepared(
     ...(warning ? { optimizeWarning: warning } : {}),
     ...(optimized.branchHints === undefined ? {} : { branchHints: optimized.branchHints }),
     abortSites: requiredPreparedAbortSites(result) ?? [],
-    ...(report ? { reported: { report, binary: result.binary } } : {}),
+    ...(report
+      ? {
+          reported: { report, binary: result.binary, operations: requiredPreparedTypedOperations(result)! },
+        }
+      : {}),
   };
 }

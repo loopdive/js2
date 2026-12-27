@@ -15,6 +15,7 @@ import type { ImportPhase } from "../../shared/contracts/dynamic-import-helper.j
 import { type ImportCall, importPhase, isImportExpression } from "../../shared/import-calls.js";
 import { moduleFile, moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { relativeSpecifier } from "../../shared/contracts/relative-specifier.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { requestedType } from "../../shared/requested-module.js";
@@ -22,7 +23,7 @@ import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { type AsyncModuleGraph, asyncModuleGraph, evaluatedRequests, type GraphRequest } from "./async-module-graph.js";
-import { evaluationOrder } from "./module-evaluation-order.js";
+import { evaluationOrder, isMadeAtLoad } from "./module-evaluation-order.js";
 import { importedModule, type ModuleOf, programModuleOf } from "./module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
 
@@ -101,6 +102,7 @@ export function programDynamicImports({
       !isLibrarySource(source) &&
       !(source === entrySource && entrySourceGoal === "script"),
   );
+  const nameable = modules.filter(({ fileName }) => !isValueBridgeFile(fileName));
   const evaluator = sourceFiles.find(({ fileName }) => isDeferredModulesFile(fileName));
   const ordersAtRunTime =
     evaluator !== undefined || modules.some((source) => source !== entrySource && suspendsAtAwait(source));
@@ -108,7 +110,7 @@ export function programDynamicImports({
   const moduleOf = programModuleOf(checker, sourceFiles);
   const evaluating = new Map([...calls].map(([source, held]) => [source, inPhase(held, "evaluation")]));
   const named = new Map(
-    [...evaluating].map(([source, held]) => [source, namedModules(checker, source, held, modules, moduleOf)]),
+    [...evaluating].map(([source, held]) => [source, namedModules(checker, source, held, nameable, moduleOf)]),
   );
   const evaluated = new Map(evaluator && evaluatedModules(evaluator, calls.get(evaluator)!, modules));
   const deferredNamespaces = new Map(
@@ -135,22 +137,25 @@ export function programDynamicImports({
     add("evaluation", (held) => {
       const specifiers = named.get(source)!;
       const unloadable = held.some((call) => isComputed(checker, call))
-        ? foreignModules(source, specifiers, modules, imported)
+        ? foreignModules(source, specifiers, nameable, imported)
         : [];
       return { targets: targetsOf(specifiers), unloadable };
     });
     add("defer", (held) => {
-      const named = targetsOf(spelledModules(checker, source, held, modules, moduleOf));
+      const named = targetsOf(spelledModules(checker, source, held, nameable, moduleOf));
       const holds = ({ module }: ImportTarget): boolean => deferredNamespaces.has(module);
       return { targets: named.filter(holds), unloadable: named.filter((target) => !holds(target)) };
     });
     add("source", (held) => ({
       targets: [],
-      unloadable: targetsOf(spelledModules(checker, source, held, modules, moduleOf)),
+      unloadable: targetsOf(spelledModules(checker, source, held, nameable, moduleOf)),
     }));
     sitesOf.set(source, phases);
   }
 
+  // A module that `import defer` names runs at the first use of its namespace, whatever it is.
+  const usedLater = new Set(evaluated.values());
+  const atLoad = new Set(modules.filter((module) => isMadeAtLoad(module) && !usedLater.has(module)));
   const requests = moduleRequests(checker);
   const deferredByName = new Map(
     [...evaluated.values()].map((module, index) => [deferredNamespaceName(index), module]),
@@ -158,15 +163,24 @@ export function programDynamicImports({
   const requestsOf = (source: ts.SourceFile): readonly GraphRequest<ts.SourceFile>[] =>
     source.statements.flatMap((statement) => {
       const module = importedModule(moduleOf, requests, statement);
-      if (!module) return [];
+      if (!module || atLoad.has(module)) return [];
       const deferred = module === evaluator ? importedNames(statement).map((name) => deferredByName.get(name)!) : [];
       return [{ module, deferred: false }, ...deferred.map((other) => ({ module: other, deferred: true }))];
     });
   const requested = (source: ts.SourceFile): readonly ts.SourceFile[] =>
     evaluatedRequests(source, requestsOf, suspendsAtAwait);
   const roots = new Set([...modules.filter((source) => source === entrySource), ...imported]);
-  const asyncGraph = ordersAtRunTime ? asyncModuleGraph(roots, requestsOf, suspendsAtAwait) : undefined;
-  const startup = new Set(ordersAtRunTime ? [entrySource] : evaluationOrder([entrySource], requested));
+  const asyncGraph = ordersAtRunTime
+    ? asyncModuleGraph(
+        [...roots].filter((root) => !atLoad.has(root)),
+        requestsOf,
+        suspendsAtAwait,
+      )
+    : undefined;
+  const startup = new Set([
+    ...atLoad,
+    ...(ordersAtRunTime ? [entrySource] : evaluationOrder([entrySource], requested)),
+  ]);
   const deferred = new Set(modules.filter((source) => !startup.has(source)));
   const importable = new Set(
     evaluationOrder(roots, requested).filter((source) => imported.has(source) || deferred.has(source)),

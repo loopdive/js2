@@ -236,6 +236,9 @@ export function requiredCheckNames(repo = REPO, runner = ghMaybe) {
 }
 
 const PENDING_CHECK_STATES = new Set(["pending", "queued", "in_progress"]);
+// (#9619) The changed root tests of a pull request. Not required, because the queue runs them again, but a PR queued
+// before they finish brings the failure along.
+const AWAITED_CHECK = /^quality-lane\b/;
 
 /**
  * #4094 — classify a PR's checks from real check rows (`{name, state}`).
@@ -267,7 +270,7 @@ export function classifyChecks(rows, requiredNames) {
       failures.push(`${name}: ${state}`);
       continue;
     }
-    if (!required.has(name)) continue;
+    if (!required.has(name) && !AWAITED_CHECK.test(name)) continue;
     if (PENDING_CHECK_STATES.has(state)) pendingRequired.push(`${name}: ${state}`);
     else seenRequired.add(name);
   }
@@ -1221,6 +1224,10 @@ function runSweep() {
   const access = { pathsOf: changedPaths(gh, REPO), conflicts: conflictChecker({ gh, git, repo: REPO }) };
   const waitsForPriority = priorityGate(prs, access);
   const queuedPrs = prs.filter((pr) => inQueue.has(pr.number));
+  // (#9934) Main moves on while a PR waits in the queue, and one that conflicts with it by now holds nobody back.
+  let main;
+  const leavesQueue = (head) =>
+    access.conflicts((main ??= gh(["api", `repos/${REPO}/commits/main`, "--jq", ".sha"]).trim()), head);
   // AUTHOR-TRUST GATE (#2549). Fetch authorAssociation for all open PRs once (gh
   // pr list cannot return it). The enqueue loop fails closed: a PR missing from
   // this map, or whose association is not trusted, is never auto-enqueued.
@@ -1425,7 +1432,7 @@ function runSweep() {
     // (#9584) The queue would keep it unbuilt, with its branch locked, until the other PR has landed.
     let ahead;
     try {
-      ahead = firstConflict(pr, queuedPrs, access);
+      ahead = firstConflict(pr, queuedPrs, { ...access, leavesQueue });
     } catch (e) {
       skipped.push([pr.number, `queue-conflicts-unreadable: ${errorLine(e)}`]);
       continue;

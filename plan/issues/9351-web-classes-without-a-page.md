@@ -52,7 +52,7 @@ and no second list of the globals that defer work.
 - No network: there is no `fetch`, and a `Request` only keeps its settings.
 - `ReadableStream` has the default reader only; no byte streams, no `pipeTo` or `pipeThrough`, no `WritableStream`.
 - `crypto.subtle` knows SHA-1, SHA-256 and HMAC, and `importKey` ignores a `length`. `crypto.getRandomValues` and
-  `randomUUID` are not defined, so that a program can test for them: there is no source of random bytes yet.
+  `randomUUID` come with #9387.
 - `AbortSignal.timeout` keeps the program waiting for its timer; in Node it does not.
 - The signal of `AbortSignal.any` stays reachable as long as its sources. An iterator of `Headers` does not see what
   changes after it was made. `FormData.append(name, undefined)` takes no notice of a missing third argument.

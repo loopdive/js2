@@ -4,7 +4,9 @@ import { sourceDirectEvalCallees } from "../../shared/intrinsic-prototype-writes
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { blockVarProperties } from "../functions/annexb-block-function-values.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
+import { isDeclaredGlobally } from "../../shared/script-global-names.js";
 import {
+  directlyWrittenIdentifier,
   identifierValueSymbol,
   isAssignmentOperator,
   isExpandoSymbol,
@@ -12,8 +14,9 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { isProvidedGlobalName, STANDALONE_ABSENT_GLOBAL_NAMES } from "../../shared/contracts/provided-global-name.js";
+import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import {
+  isInWithBody,
   isModuleInitVarList,
   isTopLevelStatementDeclaration,
   type RepeatedGlobals,
@@ -29,14 +32,20 @@ import { moduleInitBindings } from "../modules/module-init-vars.js";
 import {
   BUILTIN_RUNG_NAMES,
   inheritedGlobalKey,
-  REALM_GLOBAL_NAMES,
+  realmOwnsGlobal,
   realmGlobalMayHold,
 } from "../program/builtin-prototype-keys.js";
 import { liveGlobalFunctionNames } from "./global-function-values.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 import { memberWrites } from "./realm-member-writes.js";
+import { isRealmCode } from "./realm-code.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
+
+/** Whether nothing binds a name of `symbol`, (#9735) which the checker gives `x` in `x = {}; x.k = 1` too. */
+const isUnboundInSource = (symbol: ts.Symbol | undefined): boolean =>
+  symbol === undefined ||
+  (isExpandoSymbol(symbol) && !symbol.declarations!.some((each) => each.getSourceFile().isDeclarationFile));
 
 export interface ScriptVarPropertyInput {
   readonly checker: ts.TypeChecker;
@@ -174,12 +183,13 @@ export function scriptVarProperties({
           implicit.add(name.text);
           createdSymbols.add(identifierValueSymbol(checker, name)!);
         } else if (
-          !updatesName(node) &&
+          // (#9218) A name that a text given to another realm updates may be a property the Script creates there.
+          (!updatesName(node) || ts.findAncestor(node, isRealmCode) !== undefined) &&
           !isOwnRealmKey(name.text) &&
           (startup.includes(name.getSourceFile()) || scriptReceiverWrites) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
           !annexBWritesScriptBinding(script, name.text) &&
-          identifierValueSymbol(checker, name) === undefined
+          isUnboundInSource(identifierValueSymbol(checker, name))
         )
           implicit.add(name.text);
       } else if (
@@ -228,6 +238,7 @@ export function scriptVarProperties({
       for (const entry of moduleInitBindings(statement, "with-for-in-of-heads")) {
         if (!("name" in entry)) continue;
         const { name, declaration } = entry;
+        if (!isDeclaredGlobally(script, name.text)) continue;
         const symbol = identifierValueSymbol(checker, name);
         if (
           libraryNames.includes(name.text) &&
@@ -305,11 +316,7 @@ export function scriptVarProperties({
       globalEscapes ||
       implicit.size > 0 ||
       [...receiverProperties.values()].includes(true) ||
-      [...spelled].some((key) =>
-        tested.has(key)
-          ? !names.has(key)
-          : !declaredKeys.has(key) && !isProvidedGlobalName(key) && !REALM_GLOBAL_NAMES.has(key),
-      );
+      [...spelled].some((key) => (tested.has(key) ? !names.has(key) : !declaredKeys.has(key) && !realmOwnsGlobal(key)));
   }
   const resolvesImplicit = (node: ts.Identifier) => {
     if (implicit.has(node.text)) {
@@ -319,9 +326,9 @@ export function scriptVarProperties({
     }
     const expected = withReceiverSymbols.get(node.text);
     if (!expected || node.getSourceFile() !== script || isNonReferenceName(node)) return false;
-    // The global lookup is valid outside object environments (#8135: a function or class in a `with` body would
-    // capture one). Block, catch and function scopes may still shadow the property; require the exact write symbol.
-    if (isInWithBody(node)) return false;
+    // The global lookup is valid outside object environments, which a function made in a `with` body keeps. Block, catch
+    // and function scopes may still shadow the property; require the exact write symbol.
+    if (isInWithBody(node, true)) return false;
     return (
       (identifierValueSymbol(checker, node) ?? checker.resolveName(node.text, node, ts.SymbolFlags.Value, false)) ===
       expected
@@ -384,10 +391,6 @@ const canBeProperty = (
 const runsAtTopOf = (script: ts.SourceFile, node: ts.Node): boolean =>
   node.getSourceFile() === script &&
   !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
-
-const isInWithBody = (node: ts.Node): boolean =>
-  ts.findAncestor(node, (each) => each.parent && ts.isWithStatement(each.parent) && each.parent.statement === each) !==
-  undefined;
 
 /**
  * Whether the global object may have `name` before any code runs as a property of its own. A `var` of a key it only

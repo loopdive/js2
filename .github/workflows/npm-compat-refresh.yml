@@ -41,12 +41,9 @@ name: Refresh npm-compat
 # refresh.yml` and `refresh-baseline.yml` still push to main directly and still
 # call it (see the class-coverage test in tests/issue-3915-*.test.ts).
 on:
-  # Driven by merges to MAIN — no cron (stakeholder, 2026-08-23). The rule:
-  # if a package's measurement is already running, the push queues the next
-  # one; further merges REPLACE the queued row while it waits (each
-  # per-package concurrency group keeps only the latest pending row); when
-  # the active row finishes, exactly ONE queued row starts — the one from
-  # the newest merge, measuring that merge's own (newest) revision.
+  # Driven by merges to MAIN, no cron (stakeholder, 2026-08-23): one measurement
+  # runs, the newest merge waits, and a further merge replaces the waiting one
+  # (see `concurrency` below).
   push:
     branches: [main]
     # DO NOT re-trigger on our OWN landing. The measurement includes perf
@@ -74,28 +71,25 @@ env:
   # than the problem being fixed. Nobody else ever touches this ref.
   PROMOTION_BRANCH: ci/npm-compat-refresh
 
-# NO workflow-level concurrency group: serialization and coalescing moved to
-# the JOBS (stakeholder, 2026-08-23 — "run this for each npm package
-# independently"). Each measure row carries a PER-PACKAGE concurrency group,
-# so every package serializes and coalesces on its own: a fast package's next
-# measurement is never queued behind react-dom's ~3-4h row, and a failing
-# package costs only its own entry (the coordinator carries it forward from
-# the last snapshot, marked stale). Promotion is split into two lanes (fast /
-# long-pole) so the dashboard updates the moment the fast rows finish. The
-# trigger-sha pin (see the `resolve` job) is what keeps per-row coalescing
-# lossless: a superseded pending row's trigger is contained in the newer main
-# whose own run's row survives the per-package queue.
+# (#9608) ONE measuring run at a time; GitHub keeps only the newest waiting run.
+# Every package used to have its own group instead, so that a fast package did
+# not wait for react-dom's 3-4 hours. react-dom takes under 45 minutes now, and
+# the groups let every merge start the packages the run before had not reached:
+# on 2026-12-25 five runs held about 15 runners that the merge queue needed, and
+# axios waited in each run for its row of the run before. Within a run the
+# packages stay independent: a failing one costs only its own entry (the
+# coordinator carries it forward from the last snapshot, marked stale).
+concurrency:
+  group: npm-compat-refresh
+  cancel-in-progress: false
 
 jobs:
   # ONE immutable revision for every job in this run: the TRIGGER sha, via the
   # trusted `github.sha` context — deliberately NOT an API-resolved "latest
   # main". Two reasons:
-  #   1. It loses nothing. Runs start immediately (serialization moved to the
-  #      per-package rows), so the trigger sha IS main HEAD at run start; and
-  #      any newer content-bearing merge starts its own run whose rows
-  #      supersede this run's pending rows in their per-package groups. The
-  #      only pushes that don't spawn a superseding run are the artifact-only
-  #      ones filtered by `paths-ignore` — which change nothing measurable.
+  #   1. It loses nothing: a newer content-bearing merge queues its own run.
+  #      The only pushes that don't are the artifact-only ones filtered by
+  #      `paths-ignore` — which change nothing measurable.
   #   2. A sha carried through a step output is TAINTED data to CodeQL
   #      (actions/cache-poisoning, 6 alerts on PR #4796): checking out an
   #      expression the analysis can't prove immutable in a default-branch
@@ -207,18 +201,12 @@ jobs:
           echo "fast=$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).fast))' "$PLAN")" >> "$GITHUB_OUTPUT"
           echo "slow=$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).slow))' "$PLAN")" >> "$GITHUB_OUTPUT"
 
-  # One row PER PACKAGE, each with its own concurrency group: every package
-  # serializes and coalesces independently, so a slow or failing package
-  # never delays another package's measurement. `fail-fast: false` keeps one
-  # failing package from cancelling the rest; a row that fails simply leaves
-  # its package to be carried forward from the last snapshot (marked stale).
+  # One row PER PACKAGE. `fail-fast: false` keeps one failing package from
+  # cancelling the rest.
   measure-fast:
     name: Measure npm-compat (${{ matrix.package }})
     needs: resolve
     if: needs.resolve.outputs.promotion_pr == '' && github.repository == 'loopdive/js2' && github.actor != 'github-actions[bot]'
-    concurrency:
-      group: npm-compat-pkg-${{ matrix.package }}
-      cancel-in-progress: false
     strategy:
       fail-fast: false
       # (#8913) One of these runs follows every merge: leave the runners to the queue.
@@ -287,9 +275,6 @@ jobs:
     name: Measure npm-compat (${{ matrix.package }})
     needs: resolve
     if: needs.resolve.outputs.promotion_pr == '' && github.repository == 'loopdive/js2' && github.actor != 'github-actions[bot]'
-    concurrency:
-      group: npm-compat-pkg-${{ matrix.package }}
-      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -348,11 +333,9 @@ jobs:
   # update is never delayed or blocked by react-dom or by any failing
   # package (row failures are carried forward from the last snapshot, marked
   # stale, inside the coordinator). Cross-lane consistency lives in the
-  # coordinator's branch-overlay + freshness stamps. A lane whose rows were
-  # ALL superseded in their per-package queues reports `cancelled` and its
-  # promotion is skipped — a newer run owns those measurements.
+  # coordinator's branch-overlay + freshness stamps.
   # Gate on `resolve` ONLY. Do NOT gate on the measure job's aggregate result:
-  # a matrix job reports `cancelled` when ANY row cancels, so one superseded
+  # a matrix job reports `cancelled` when ANY row cancels, so one cancelled
   # package discarded every other package's completed measurement — the exact
   # coupling this per-package split exists to remove. Observed 2026-08-23 in
   # run 822: lit measured successfully in 29 minutes, react-dom's row was

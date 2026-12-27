@@ -22,13 +22,13 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
+import type { IrFromAstResolver } from "../from-ast.js";
 import type { ModuleInitResolver } from "../modules/module-init-chunk-lowering.js";
 import { endTdz } from "../realm/throw-reference-error.js";
 import { newTargetContract } from "../functions/this-binding.js";
-import { BOOLEAN } from "../program/dynamic-value-types.js";
 import type { CaptureCellContext, LaneContext } from "../functions/closure-captures.js";
 import { bindUninitialized, initializeCell, initializeEntryLexical } from "../functions/entry-lexical-cells.js";
-import { namesItselfEarly } from "./class-binding-reads.js";
+import { keepsInnerName, namesItselfEarly } from "./class-binding-reads.js";
 import { isClassFrameMethod } from "../async/generator-selection.js";
 import { functionObjectContract } from "../functions/arguments-object.js";
 import {
@@ -38,9 +38,8 @@ import {
   type SourceCallableUnit,
 } from "../functions/function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
-import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
+import { type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
-import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
@@ -157,7 +156,8 @@ export interface ClassValueHost
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
     LaneResolver &
-    Pick<ModuleInitResolver, "declarationHome">;
+    Pick<ModuleInitResolver, "declarationHome"> &
+    Pick<IrFromAstResolver, "siteHome">;
 }
 
 /**
@@ -428,22 +428,29 @@ export function defineElement(
  * A class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value, then the
  * initialization of its binding. Off the lane the ordinary pipeline's class arms keep the statement.
  *
- * - A top-level statement's binding is its home, where a read of it has one (`declarationsReadAsValues`). (#8825) The
+ * - A top-level statement's binding is its home, where a read of it has one (`declarationsReadAsValues`). (#9735) Its
+ *   inner name is another where the program writes the binding (`site-homes.ts`). (#8825) The
  *   home's TDZ slot, which reads outside the class test, ends after the definition (`readsInnerClassName`).
  * - (#8925) A nested statement's is the one its block's entry made for code that names the class earlier; the class's
  *   inner name is then a binding of its own.
+ * - (#9735) So it is where the program writes the binding (`keepsInnerName`).
  * - (#8329) Any other nested statement's is made here and (#8336) is the class's inner name too, so it is initialized
  *   before a static field's initializer runs; a definition that such an initializer aborts leaves it initialized.
  */
 export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
   if (!onPreparedDynamicLane(cx.resolver)) return false;
   if (!ts.isSourceFile(statement.parent)) {
-    if (!initializeEntryLexical(statement, () => defineNamedClass(cx.classScope(), statement), cx))
-      defineNamedClass(cx, statement);
+    const definition = () => defineNamedClass(cx.classScope(), statement);
+    if (initializeEntryLexical(statement, definition, cx)) return true;
+    const { text } = statement.name!;
+    if (keepsInnerName(cx.checker!, statement))
+      initializeCell(text, bindUninitialized(text, false, cx), definition(), cx);
+    else defineNamedClass(cx, statement);
     return true;
   }
   const home = cx.resolver!.declarationHome?.(statement);
-  defineClass(cx, statement, undefined, (value) => home && cx.builder.emitGlobalSet(home.globalRef, value));
+  const homes = [home?.globalRef, cx.resolver!.siteHome?.(statement)].filter((each) => each !== undefined);
+  defineClass(cx, statement, undefined, (value) => homes.forEach((each) => cx.builder.emitGlobalSet(each, value)));
   if (home) endTdz(cx.builder, home);
   return true;
 }

@@ -30,10 +30,10 @@ export const HOST_AREA = {
   bytes,
   end,
   /**
-   * (#9287) What the library of `src/stdlib/system` shares with the host, in the one page a command begins with. Only
-   * programs with the library have it.
+   * (#9287) What the library of `src/stdlib/system` shares with the host: its words, and as many bytes as a pipe holds.
+   * Only programs with the library have it.
    */
-  system: { start: end, size: 0xc000 },
+  system: { start: end, size: 0x100 + 0x10000 },
 } as const;
 
 /** Writes what `value` leaves to `address`. */

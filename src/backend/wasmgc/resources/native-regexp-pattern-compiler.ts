@@ -17,6 +17,10 @@ import {
   buildRegExpPatternCompilerDriverBody,
   defineRegExpPatternCompilerHelpers,
 } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/driver.js";
+import {
+  namedPropertyTable,
+  namedPropertyTableType,
+} from "../../../runtime/wasmgc/values/regexp-pattern-compiler/named-properties.js";
 import { buildRegExpFlagParseBody } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/construction.js";
 import { buildRegExpEscapeSourceBody } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/escape.js";
 import {
@@ -47,6 +51,14 @@ export function reserveNativeRegExpPatternCompiler(
   const { words, carrier, flatten } = inputs;
   const { layout } = flatten.stringPack;
   const state = tx.reserveType(key + ":state", buildRxStateType(words.typeIndex, layout.nativeStrDataTypeIdx));
+  const table = tx.reserveType(key + ":named-properties-type", namedPropertyTableType(words.typeIndex));
+  // Mutable: a program on a compiled library stores its own table before anything of the library runs.
+  const namedProperties = tx.reserveGlobal(
+    key + ":named-properties",
+    key + ":named-properties",
+    { kind: "ref_null", typeIdx: table.typeIndex },
+    true,
+  );
   const helpers: { token: FunctionReservation; body: () => RxFnBody }[] = [];
   const fn = {} as Record<RxFnName, number>;
   // The exception tag's index exists once the layout is frozen: a body reads it when the fill builds it.
@@ -61,7 +73,12 @@ export function reserveNativeRegExpPatternCompiler(
     },
     fn,
     propertySpans: generalCategorySpans(GENERAL_CATEGORY_LEAF_NAMES),
-    namedProperties: spelledUnicodeProperties(inputs.texts, partitionAnswers),
+    namedProperties: {
+      type: table.typeIndex,
+      get global() {
+        return tx.physicalIndex(namedProperties);
+      },
+    },
     define: (name, signature, body) => {
       const token = tx.reserveFunction(`${key}:${name}`, signature.name, signature);
       fn[name] = token.handle;
@@ -85,6 +102,8 @@ export function reserveNativeRegExpPatternCompiler(
 
   function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: () => NeutralInstr[] }): void {
     tag = dependencies.exceptionTag;
+    const properties = spelledUnicodeProperties(inputs.texts, partitionAnswers);
+    tx.fillProgramGlobal(namedProperties, namedPropertyTable(properties, table.typeIndex, words.typeIndex));
     for (const { token, body } of helpers) tx.fillFunction(token, body());
     tx.fillFunction(
       driver,
@@ -123,7 +142,8 @@ export function reserveNativeRegExpPatternCompiler(
     driver,
     flagBits,
     fill,
-    types: Object.freeze([state]),
+    types: Object.freeze([state, table]),
+    globals: Object.freeze([namedProperties]),
     functions,
   });
 }

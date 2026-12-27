@@ -2,10 +2,13 @@
 import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf, holding } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { localGet as get, i32Const as bit } from "../../../runtime/wasmgc/values/emit-idioms.js";
+
+const convertsIntegers = holding("f64.convert_i32_s");
 
 export interface NativeNumberSlots {
   readonly methodIdentity?: {
@@ -149,6 +152,7 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
   const isUnbox = (op?: NeutralInstr) => call(op, slots.unboxNumber);
   const isPrimitiveTest = (op: NeutralInstr) =>
     op.op === "object.is_null" || (op.op === "call" && primitive.has(physicalFunctionIndex(closed, op.funcIdx)));
+  const takesNumbers = callersOf(closed, [slots.unboxNumber, slots.codeUnitAt]);
   const codeUnits = new Map<CodeUnitUse, number>();
   return {
     signature,
@@ -156,6 +160,11 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
     isNumber,
     isUnbox,
     isPrimitiveTest,
+    /** Whether a body can test a value for being a Number or box one. */
+    testsOrBoxes: callersOf(closed, [slots.isNumber, boxNumber]),
+    /** Whether a body can turn a value or a code unit into an f64, or an integer into one and back. */
+    readsNumbers: (body: readonly NeutralInstr[]) => convertsIntegers(body) || takesNumbers(body),
+    codeUnitAt: slots.codeUnitAt,
     isCodeUnitAt: (op?: NeutralInstr) => slots.codeUnitAt !== undefined && call(op, slots.codeUnitAt),
     /** The read of a code unit that answers what `use` makes of the f64. */
     codeUnitAs(use: CodeUnitUse): NeutralInstr {

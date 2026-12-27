@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { censusRows } from "./helpers/census-occurrences.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { acceptPreparedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
@@ -244,7 +245,7 @@ describe("native Promise inventory on ordinary consumer planning", () => {
           expect(result.source.demands.projection).toBe(program.runtime[0]);
           expect(result.source.demands.owners).toHaveLength(16);
           expect(
-            result.source.demands.occurrences.filter(
+            censusRows(result.source.demands).filter(
               (row) =>
                 result.source.demands.buffers[row.bufferIndex]!.view === "program" && row.instruction.kind === "call",
             ),

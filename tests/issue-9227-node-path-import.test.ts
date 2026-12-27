@@ -2,11 +2,9 @@
 //
 // #9227 — `import … from "node:path"` in an ordinary compile, and what is left of Node's files for it.
 
-import { execFile } from "node:child_process";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { standInsHash } from "../scripts/node-lib/lib-source.mts";
 import { cutFiles } from "../src/node-library/cut-files.js";
@@ -15,6 +13,7 @@ import { libraryFacts } from "../src/node-library/library-file.js";
 import { wholeModules } from "../src/node-library/library-text.js";
 import { joinNodeModules } from "../src/node-library/module-files.js";
 import { mayImportNodeModule } from "../src/node-library/shipped-modules.js";
+import { runOnIrPath } from "./helpers/ir-path-program.js";
 
 describe("#9227 what is left of a file of lib/", () => {
   /** The text of each file that a program with the module `main` keeps, without empty lines. */
@@ -180,11 +179,7 @@ console.log(path.join("a", "..", "b"), join("/x", "y"), base("/x/y.txt", ".txt")
 console.log(all.resolve("/a", "../b"), all.win32.join("a", "b"), all.sep, parsed.name, path.format(parsed));
 try { (path as any).join(1); } catch (error: any) { console.log(error.name, error.code, error.message); }
 export function up(name: string): string { return path.dirname(name); }`;
-  const { stdout } = await promisify(execFile)(process.execPath, [
-    "--max-old-space-size=4096",
-    ...["--import", "tsx", fileURLToPath(new URL("helpers/run-on-ir-path.ts", import.meta.url)), program],
-  ]);
-  const { printed, errors } = JSON.parse(stdout) as { printed: string; errors: unknown[] };
+  const { printed, errors } = await runOnIrPath(program);
   expect(errors).toEqual([]);
   const { posix, win32 } = path;
   const parsed = posix.parse("/home/user/file.txt");

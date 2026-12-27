@@ -182,12 +182,14 @@ export interface AstToIrOptions extends FunctionValueLoweringPlans, IrGeneratorL
    */
   readonly oracle?: TypeOracle;
   /**
-   * (#3765) Direct-codegen's whole-program proof that an implicit-any local
-   * always contains a number. IR consumes the same proof before rejecting an
-   * unboxed f64 local: the checker type remains `any` for ordinary JavaScript
-   * even when every definition is grounded numeric.
+   * (#2782, #3765) Whether a local whose value lowered to an unboxed scalar surely holds a number, or a boolean where the
+   * scalar is one; only a pipeline that coerces an `any` to a scalar has to ask (`legacy/ir-bridge/scalar-local-proof.ts`).
    */
-  readonly numericLocalScalarForDecl?: (decl: ts.VariableDeclaration) => "number" | undefined;
+  readonly scalarLocalProof?: (
+    declaration: ts.VariableDeclaration,
+    kind: "f64" | "i32",
+    isBound: (name: string) => boolean,
+  ) => boolean;
   /**
    * #1586: module-global allocation-site registry. When supplied, the builder,
    * and that of every lifted closure on the same registry, mints a stable `AllocSiteId` for every value-creating instr (object.new,
@@ -285,7 +287,7 @@ export interface LowerCtx
       | "resolver"
       | "checker"
       | "oracle"
-      | "numericLocalScalarForDecl"
+      | "scalarLocalProof"
       | "hostDynamicClassMethodNames"
       | "allocRegistry"
     > {

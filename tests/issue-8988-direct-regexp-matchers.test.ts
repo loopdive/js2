@@ -61,10 +61,10 @@ describe("#8988 direct matchers", () => {
     }
   });
 
-  it("keep the interpreter for what they do not know", () => {
+  it("compile plain backreferences but keep unsupported assertions and long patterns in the VM", () => {
     const patterns = ["(a)\\1", "a(?=b)", "(?<!a)b", "a".repeat(500), "a+b"];
     const searched = nativeRegExpSearches(patterns.map((pattern) => ({ pattern, flags: "" })));
-    expect(searched.map(({ direct }) => direct)).toEqual([false, false, false, false, true]);
+    expect(searched.map(({ direct }) => direct)).toEqual([true, false, false, false, true]);
     expect(searched[1]!.search("direct", { text: "aab" })).toEqual([1, 2]);
   });
 

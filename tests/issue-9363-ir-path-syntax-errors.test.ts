@@ -31,7 +31,9 @@ describe("#9363 — syntax errors on the IR path", () => {
       const legacy = await compile(source, { fileName, ir: false });
       expect(ir.success).toBe(false);
       expect(ir.binary).toHaveLength(0);
-      expect(rows(ir)).toEqual(rows(legacy));
+      // (#9818, #9870) TypeScript's type errors are not reported, so an error that js2 reports as well stands there once.
+      expect(rows(legacy)).toEqual(expect.arrayContaining(rows(ir)));
+      expect(rows(ir)).toContainEqual(rows(legacy).at(-1));
       expect(new Set(ir.errors.map(({ file }) => file))).toEqual(new Set([fileName]));
     },
     SLOW,
