@@ -4,7 +4,7 @@
  * types, names, constants. Two instructions with the same number and the same operands do the same, and what the passes
  * ask about an instruction is a look into a column.
  */
-import { changesAnything, ownEffectsOf, type IrEffects } from "../analysis/effects.js";
+import { changesAnything, ownEffectsOf, stateSlotsOf, type IrEffects } from "../analysis/effects.js";
 import type { IrMemory, IrMemoryKind } from "../analysis/memory-kinds.js";
 import { isFoldable, isNaNConstant } from "../analysis/operator-results.js";
 import { asksKind } from "../analysis/runtime-operations.js";
@@ -12,8 +12,9 @@ import { mayAnswerRead } from "../analysis/stored-reads.js";
 import { isBufferList, operandFields, bufferFields, type BufferValue } from "../core/instruction-fields.js";
 import { labelOf } from "../core/labels.js";
 import { hasNestedBuffers, isBranch, isComparison, isLoop } from "../core/node-questions.js";
-import type { IrInstr } from "../core/nodes.js";
+import type { IrConst, IrInstr } from "../core/nodes.js";
 import { irTypeIsBoolean } from "../core/types.js";
+import { Held, heldIn, Kind, NOTHING, Op } from "./codes.js";
 import { GrowingWords } from "./growing-words.js";
 
 export const NO_LABEL = -1;
@@ -52,7 +53,30 @@ export const Part = {
   isFoldable: 1 << 17,
   /** A write that a read behind it may see, see `readAnsweredBy`. */
   mayAnswerRead: 1 << 18,
+  /** It touches slots that it does not name. */
+  hidesSlots: 1 << 21,
+  /** It keeps something of its own in slots, see `stateSlotsOf`. */
+  keepsState: 1 << 22,
+  /** It answers a number that `WideValues` could let through as an i64. */
+  mayAnswerWide: 1 << 23,
 } as const;
+
+const WIDE_OPERATORS: ReadonlySet<string> = new Set([
+  ...["f64.add", "f64.sub", "f64.mul", "f64.trunc", "f64.floor", "f64.ceil", "i64.trunc_f64_s"],
+]);
+
+const mayAnswerWide = (instr: IrInstr): boolean =>
+  instr.kind === "unary" || instr.kind === "binary"
+    ? WIDE_OPERATORS.has(instr.op)
+    : (instr.kind === "if" || instr.kind === "select") && heldIn(instr.resultType) === Held.f64;
+
+const CONSTANTS: ReadonlyMap<IrConst["kind"] | undefined, number> = new Map([
+  ["i32", Held.i32],
+  ["i64", Held.i64],
+  ["f64", Held.f64],
+  ["bool", Held.truth],
+  ["f32", Held.other],
+]);
 
 const JUMPS: ReadonlySet<IrInstr["kind"]> = new Set(["br.label", "early.return", "throw"]);
 
@@ -81,6 +105,16 @@ export class FixedParts {
   readonly writes = new GrowingWords();
   readonly writeCount = new GrowingWords();
   readonly kinds = new GrowingWords();
+
+  /** What it is, see `codes.ts`: its kind, its operator, and what its result is held in. */
+  readonly kind = new GrowingWords();
+  readonly operator = new GrowingWords();
+  readonly held = new GrowingWords();
+  /** The slot that a `slot.read` or a `slot.write` names. */
+  readonly slot = new GrowingWords();
+  /** What a number or a truth value that is a constant is held in, `Held.none` for any other instruction, and its value. */
+  readonly constantIn = new GrowingWords();
+  readonly constant: number[] = [];
 
   /** How many characters the texts have that tell the parts apart. */
   textLength = 0;
@@ -150,6 +184,13 @@ export class FixedParts {
   #add(instr: IrInstr): number {
     const effects = ownEffectsOf(instr);
     this.label.push(labelOf(instr) ?? NO_LABEL);
+    this.kind.push(Kind[instr.kind]);
+    this.operator.push(instr.kind === "unary" || instr.kind === "binary" ? Op[instr.op] : NOTHING);
+    this.held.push(heldIn(instr.resultType));
+    this.slot.push(instr.kind === "slot.read" || instr.kind === "slot.write" ? instr.slotIndex : NOTHING);
+    const constant = instr.kind === "const" ? instr.value : undefined;
+    this.constantIn.push(CONSTANTS.get(constant?.kind) ?? Held.none);
+    this.constant.push(constant && "value" in constant ? Number(constant.value) : NaN);
     this.#list(effects.reads, this.reads, this.readCount);
     this.#list(effects.writes, this.writes, this.writeCount);
     return this.flags.push(flagsOf(instr, effects));
@@ -189,6 +230,9 @@ function flagsOf(instr: IrInstr, effects: IrEffects): number {
     isLiteral: instr.kind === "const" || (instr.kind === "string.const" && !instr.message),
     isFoldable: isFoldable(instr),
     mayAnswerRead: mayAnswerRead(instr),
+    hidesSlots: effects.allSlots,
+    keepsState: stateSlotsOf(instr).length > 0,
+    mayAnswerWide: mayAnswerWide(instr),
   };
   let flags = 0;
   for (const name of Object.keys(Part) as (keyof typeof Part)[]) if (answers[name]) flags |= Part[name];

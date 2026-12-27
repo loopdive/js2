@@ -174,6 +174,22 @@ export class PackedFunction {
     for (let block = 0; block < this.blockCount; block++) this.forEach(this.blockFirst[block]!, visit);
   }
 
+  /** Whether an instruction of the function has `flag`, one of `Part`. */
+  has(flag: number): boolean {
+    for (let block = 0; block < this.blockCount; block++) if (this.#hasFrom(this.blockFirst[block]!, flag)) return true;
+    return false;
+  }
+
+  #hasFrom(first: number, flag: number): boolean {
+    for (let instr = first; instr !== NONE; instr = this.next[instr]!) {
+      if (this.flagsOf(instr) & flag) return true;
+      const start = this.buffers[instr]!;
+      const end = start + this.bufferCount[instr]!;
+      for (let buffer = start; buffer < end; buffer++) if (this.#hasFrom(this.firsts[buffer]!, flag)) return true;
+    }
+    return false;
+  }
+
   /** Calls `visit` with each instruction from `first` to the end of its buffer, and with those inside of it. */
   forEach(first: number, visit: (instr: number) => void): void {
     for (let instr = first; instr !== NONE; instr = this.next[instr]!) this.forEachInside(instr, visit);
@@ -207,6 +223,16 @@ export class PackedFunction {
     this.forEachUse(this.uses[instr]!, this.useCount[instr]!, visit);
   }
 
+  /** Sets `marks` to 1 for the values that the blocks return, or for those that they hand on in another way. */
+  markTerminatorUses(marks: Uint8Array, returned: boolean): void {
+    for (let block = 0; block < this.blockCount; block++) {
+      if ((this.terminators[block]!.kind === "return") !== returned) continue;
+      const start = this.blockUses[block]!;
+      const end = start + this.blockUseCount[block]!;
+      for (let use = start; use < end; use++) marks[this.operands[use]!] = 1;
+    }
+  }
+
   /** Calls `visit` with the values of all terminators. */
   forEachTerminatorUse(visit: (value: IrValueId) => void): void {
     for (let block = 0; block < this.blockCount; block++)
@@ -227,6 +253,24 @@ export class PackedFunction {
       const first = map(this.firsts[buffer]!);
       this.firsts[buffer] = first;
     }
+  }
+
+  /** The kind of `instr`, see `codes.ts`. */
+  kindOf(instr: number): number {
+    return this.parts.kind.at[this.part[instr]!]!;
+  }
+
+  /** The operator of `instr`, which is `unary` or `binary`, or `NOTHING`. */
+  operatorOf(instr: number): number {
+    return this.parts.operator.at[this.part[instr]!]!;
+  }
+
+  slotOf(instr: number): number {
+    return this.parts.slot.at[this.part[instr]!]!;
+  }
+
+  operandOf(instr: number, index: number): IrValueId {
+    return this.operands[this.uses[instr]! + index]! as IrValueId;
   }
 
   flagsOf(instr: number): number {

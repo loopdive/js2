@@ -171,6 +171,9 @@ export type BufferListsAreComplete = AssertNever<Exclude<BufferListField, typeof
 /** Whether a field holds one buffer per clause. The name decides: an empty list looks like an empty buffer. */
 export const isBufferList = (name: string, _value: BufferValue): _value is BufferList => name === BUFFER_LIST;
 
+/** All kinds. A kind has its place in this list as its number in `packed/codes.ts`. */
+export const INSTR_KINDS = Object.keys(IR_INSTR_FIELDS) as readonly IrInstrKind[];
+
 interface FieldNames {
   readonly operands: readonly string[];
   readonly buffers: readonly string[];
