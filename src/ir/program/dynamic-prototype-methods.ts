@@ -164,7 +164,7 @@ import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
   canMakeWrapper,
   holdsFamily,
-  mayReplaceSymbolMethod,
+  reachesSymbol,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
   reachesIteratorSetters,
@@ -689,7 +689,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "regexp")
       ? [
-          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
+          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => reachesSymbol(objects, name)).map(({ name, id }) =>
             identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
           ),
           identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),

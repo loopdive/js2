@@ -1005,7 +1005,7 @@
       .feat-toggle input {
         accent-color: var(--fg-soft);
       }
-      /* WasmGC / linear memory, filled by t262ViewState.renderBackendSwitch. */
+      /* WasmGC, linear memory or native, filled by t262ViewState.renderBackendSwitch. */
       .backend-switch {
         display: flex;
         width: fit-content;
@@ -1673,7 +1673,7 @@
             </a>
           </div>
         </div>
-        <nav class="backend-switch" id="backend-switch" aria-label="Memory model of the compiled program"></nav>
+        <nav class="backend-switch" id="backend-switch" aria-label="What the program is compiled to"></nav>
         <div class="conformance-diagrams">
           <div class="diagram-panel">
             <div id="conformance-donut-slot"></div>

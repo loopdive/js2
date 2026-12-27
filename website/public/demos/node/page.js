@@ -56,6 +56,7 @@ function show(program) {
   );
   files.press(0);
   byId("files").replaceChildren(...(files.buttons.length > 1 ? files.buttons : []));
+  byId("playground").href = `../../playground/?example=node/${program.id}.js`;
   byId("node-output").textContent = program.nodeOutput;
   byId("figures").replaceChildren(tables.get(program.id));
   byId("program").replaceChildren(

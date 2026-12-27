@@ -6,7 +6,7 @@ import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
-import { callsOfProgram, reentryAmong } from "../analysis/reentry.js";
+import { callsOfProgram, reentryAmong, reentryIn } from "../analysis/reentry.js";
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { divideIntegers } from "../passes/divide-integers.js";
@@ -17,6 +17,7 @@ import { scalarizeRecords } from "../passes/scalar-records.js";
 import { makesUndefinedEmulation } from "../program/dynamic-undefined-emulation.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
+import { projectStringLengths } from "../passes/project-string-length.js";
 import { guessParameters } from "../passes/guess-parameters.js";
 import { localCallbacks } from "../passes/inline-callbacks.js";
 import { inlineSmall } from "../passes/inline-small.js";
@@ -58,6 +59,7 @@ interface Pipeline {
   readonly passes: ReturnType<typeof functionPasses>;
   readonly standalone: boolean;
   readonly nativeNumbers: boolean;
+  readonly nativeBoolean: boolean;
   readonly unboxesBooleans: boolean;
   readonly exported: ReadonlySet<string>;
   readonly inlineHeat?: PreparedCallHeat;
@@ -76,14 +78,15 @@ export function optimizePreparedIrProgramIr(
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
   const standalone = runtimePolicies.length === 1 && target === "standalone";
   const nativeNumbers = standalone && numberBoundary?.box === "native" && numberBoundary.unbox === "native";
+  // js.value.to_boolean is native on standalone and does not require js.boolean.unbox.
+  const nativeBoolean = input.policy.booleanBoundary?.box === "native";
   const limits = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
   const passes = functionPasses(
     {
       standalone,
       nativeNumbers,
-      // js.value.to_boolean is native on standalone and does not require js.boolean.unbox.
-      nativeBoolean: input.policy.booleanBoundary?.box === "native",
+      nativeBoolean,
       gvnMode,
       groupsIterations: limits.groupsIterations,
       widensLoops: limits.groupsIterations && backend === "linear" && standalone && controls.laneWidth !== "open",
@@ -117,6 +120,7 @@ export function optimizePreparedIrProgramIr(
     passes,
     standalone,
     nativeNumbers,
+    nativeBoolean,
     unboxesBooleans: input.policy.booleanBoundary?.unbox === "native",
     exported,
     inlineHeat,
@@ -246,16 +250,35 @@ function divideNumbers(functions: IrFunction[], { passes, exported }: Pipeline):
 function finishFunctions(
   functions: IrFunction[],
   ranges: ProgramRanges,
-  reentryOf: ReturnType<typeof reentryAmong>,
-  { allocations, controls, limits, passes }: Pipeline,
+  reentryOfThem: ReturnType<typeof reentryAmong>,
+  pipeline: Pipeline,
 ): void {
+  const { allocations, controls, limits, passes } = pipeline;
   const { hygiene, unrolled, afterInlining, finished } = passes;
   const widened = (fn: IrFunction) => (controls.checkProofs ? fn : hygiene(widenIntegers(fn, ranges)));
+  replaceEach(functions, (fn) => widened(unrolled(fn)));
+  const reentryOf = readLengthsOnly(functions, pipeline) ? reentryIn(functions) : reentryOfThem;
   replaceEach(functions, (fn) => {
     const leadsBack = reentryOf(fn);
-    const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));
+    const single = afterInlining(staticArrays(fn, leadsBack, allocations));
     return finished(unfoldRecursion(single, limits.recursionLevels, leadsBack, allocations));
   });
+}
+
+/**
+ * Gives functions whose texts are only asked for their lengths versions that count, and answers whether there are any.
+ * The folded kind tests have exposed those reads, and batched appends would hide them.
+ */
+function readLengthsOnly(
+  functions: IrFunction[],
+  { derived, allocations, limits, standalone, nativeBoolean }: Pipeline,
+): boolean {
+  if (!standalone || !nativeBoolean || !limits.lengthVersionValues) return false;
+  const projected = projectStringLengths(functions, allocations, limits.lengthVersionValues);
+  if (projected.functions === functions) return false;
+  replaceFunctions(functions, projected.functions);
+  for (const unit of projected.derivedUnits) derived.add(unit);
+  return true;
 }
 
 /** `ir`, unless it unites types that no backend can hold in one value. */
