@@ -7,6 +7,7 @@ import { indexed, indexType, storeElement, unpacked } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { readField, writeField } from "./instances.js";
 import { boxed } from "./objects/conversions.js";
+import { withoutNothing } from "./optionals.js";
 import { typedOr } from "./objects/fallback.js";
 import { shortInteger } from "./objects/integers.js";
 import { item, setItem, unpacked as partsOfObject } from "./objects/operations.js";
@@ -103,7 +104,8 @@ export function targetType(body: PythonBody, target: Expression): ValueType | un
   if (target.kind === "name") return body.typeOf(target.name);
   if (target.kind !== "index" && target.kind !== "attribute") return undefined;
   const { object: of } = target;
-  const object = of.kind === "name" ? body.knownType(of.name) : targetType(body, of);
+  const held = of.kind === "name" ? body.knownType(of.name) : targetType(body, of);
+  const object = held && withoutNothing(held);
   if (!object || object === OBJECT) return object;
   if (target.kind === "index" && isAny(object)) return body.module.any;
   if (target.kind === "index") return isList(object) ? object.element : isDict(object) ? object.value : undefined;

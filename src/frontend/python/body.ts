@@ -4,8 +4,8 @@ import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
-import { adapted, inUnion, isUnion, isUnionValue } from "./unions.js";
-import { isOptionalValue, isOptional, NONE, unboxed } from "./optionals.js";
+import { adapted, canHold, inUnion, isUnion, isUnionValue } from "./unions.js";
+import { isOptionalValue, isOptional, NONE, unboxed, withoutNothing } from "./optionals.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
@@ -14,6 +14,7 @@ import { Initialization } from "./initialization.js";
 import type { Argument, Constant, GenericFunction } from "./generic.js";
 import type { BodyOwner, PythonFunction, PythonModule } from "./module.js";
 import { type Bound, type Fact, Known } from "./known.js";
+import { match } from "./open-types.js";
 import { LocalVariables, type Place } from "./variables.js";
 import type { Annotation, Expression, ExpressionOf, Node } from "./syntax.js";
 import { boxed } from "./objects/conversions.js";
@@ -448,7 +449,7 @@ export class PythonBody {
   possibleTypes(name: string): readonly ValueType[] {
     const type = this.typeOf(name);
     if (!type) return [];
-    const inside = isOptional(type) ? type.element : type;
+    const inside = withoutNothing(type);
     return isUnion(inside) ? inside.arms.filter((arm) => !this.bound?.excludes(name, keyOf(arm))) : [inside];
   }
 
@@ -549,6 +550,9 @@ export class PythonBody {
     const place = this.placeOf(name);
     if (!place) return this.declare(name, this.heldValue(name, value, at), at, once);
     if (place.type === value.type || !this.canChangeType(name)) return place;
+    // A variable that starts with None keeps one type for that and what follows.
+    match(this.runtime?.knowledge, place.type, value.type);
+    if (isOptional(place.type) && canHold(place.type, value.type)) return place;
     return this.locals.placesOf(name).find(({ type }) => type === value.type) ?? this.declare(name, value, at, once);
   }
 

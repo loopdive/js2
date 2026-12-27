@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { isInstance } from "./classes.js";
 import type { PythonModule } from "./module.js";
-import { widest } from "./open-types.js";
-import { isOptional } from "./optionals.js";
+import { match, widest } from "./open-types.js";
+import { isOptional, withoutNothing } from "./optionals.js";
 import { INTEGER, OBJECT, type ValueType } from "./types.js";
 import { isAny } from "./unions.js";
 
@@ -13,10 +13,11 @@ export function commonType(module: PythonModule, types: readonly ValueType[], ha
   if (types.includes(OBJECT)) return OBJECT;
   if (types.some(isAny)) return module.any;
   const [first, ...more] = types;
+  for (const other of more) match(module.objects?.knowledge, first!, other);
   const same = more.reduce<ValueType | undefined>((one, other) => one && widest(module, one, other), first);
   if (same && !hasNone) return same;
   if (types.includes(INTEGER)) return OBJECT;
-  const type = module.unionOf(types.map((type) => (isOptional(type) ? type.element : type)));
+  const type = module.unionOf(types.map((type) => withoutNothing(type)));
   const canBeNone = hasNone || types.some(isOptional);
   return canBeNone && !isInstance(type) ? module.optionalOf(type) : type;
 }

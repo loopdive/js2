@@ -52,6 +52,9 @@ export type OptionalValue = PythonValue & { readonly type: OptionalType };
 export const isOptional = (type: ValueType): type is OptionalType => type instanceof OptionalType;
 export const isOptionalValue = (value: PythonValue): value is OptionalValue => isOptional(value.type);
 
+/** What a value of `type` is that is not nothing. */
+export const withoutNothing = (type: ValueType): ValueType => (isOptional(type) ? type.element : type);
+
 /** The optional types of a program, each of which exists once. */
 export class OptionalTypes {
   private readonly known = new Map<string, OptionalType>();
@@ -85,6 +88,16 @@ export const boxed = (body: PythonBody, type: OptionalType, inside: PythonValue)
 /** What is in `value`, which is surely there. */
 export const unboxed = (body: PythonBody, { type, id }: OptionalValue): PythonValue =>
   elementsOf(body, { type: type.box, id })(0);
+
+/**
+ * `value` for an operation that None does not have: for that, the function `failure` of the prelude raises what Python
+ * raises. A program without objects has to ask first, as type checkers want it.
+ */
+export function required(body: PythonBody, value: PythonValue, failure: string, ...about: string[]): PythonValue {
+  if (!body.objects || !isOptionalValue(value) || value.type.nothing !== NONE) return value;
+  body.failIf(isMissing(body, value), failure, ...about);
+  return unboxed(body, value);
+}
 
 export const isMissing = ({ builder }: PythonBody, { id }: OptionalValue): IrValueId => builder.emitRefIsNull(id);
 

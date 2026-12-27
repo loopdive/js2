@@ -12,7 +12,8 @@ import { refuse } from "./diagnostics.js";
 import { type InstanceValue, isInstanceValue, isPresent, isSame, present } from "./instances.js";
 import type { PythonFunction } from "./module.js";
 import { textsOrdered } from "./numbers.js";
-import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
+import { raiseForOperator, requiredForOperator } from "./operands.js";
+import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue, required } from "./optionals.js";
 import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
@@ -22,7 +23,7 @@ import { boxed, requireIdentity } from "./objects/conversions.js";
 import { comparedExactly, isNumber } from "./objects/integers.js";
 import { comparison as comparisonOfObjects } from "./objects/operations.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
-import { nameOf, nameOfType } from "./type-names.js";
+import { nameOf } from "./type-names.js";
 import { irTypeOf, isInt, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
 
 export function comparison(
@@ -109,11 +110,12 @@ function equal(
 function inOrder(
   body: PythonBody,
   operator: OrderComparison,
-  left: PythonValue,
-  right: PythonValue,
+  first: PythonValue,
+  second: PythonValue,
   at: Expression,
 ): IrValueId {
-  if (hasAny(left, right)) return askAny(body, ORDERS[operator], [left, right], at).id;
+  if (hasAny(first, second)) return askAny(body, ORDERS[operator], [first, second], at).id;
+  const [left, right] = requiredForOperator(body, "_no_order", operator, [first, second], at);
   if (isNumber(left) && isNumber(right)) return comparedExactly(body, operator, left, right, at);
   if (left.type === "str" && right.type === "str") return textsOrdered(body, operator, left, right);
   if (isTupleValue(left) && isTupleValue(right)) return orderedTuples(body, operator, left, right, at);
@@ -131,7 +133,8 @@ function inOrder(
   return refused(operator, left, right, at);
 }
 
-function contains(body: PythonBody, container: PythonValue, given: PythonValue, at: Expression): IrValueId {
+function contains(body: PythonBody, holder: PythonValue, given: PythonValue, at: Expression): IrValueId {
+  const container = hasAny(holder) ? holder : required(body, holder, "_none_contains_nothing");
   const { type } = container;
   const canBeUnlike = isList(type) || isSet(type) || type === "str" || (isDict(type) && type.keyType === "str");
   if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;
@@ -220,7 +223,7 @@ function orderedElements(
 ): IrValueId {
   const hasNoOrder = isInstanceValue(left) && left.type === right.type && !orderOf(left.type, operator);
   if (!hasNoOrder && !areUnlike(left.type, right.type)) return inOrder(body, operator, left, right, at);
-  raiseNoOrder(body, operator, left, right, at);
+  raiseForOperator(body, "_no_order", operator, [left, right], at);
   return truthConstant(body, false).id;
 }
 
@@ -254,11 +257,8 @@ function ordered(
   // Without `__gt__`, Python asks the right one whether it is less.
   const [asked, other] = operator === "<" ? [left, right] : [right, left];
   if (!isPresent(body, asked))
-    body.rarely(body.builder.emitRefIsNull(asked.id), () => raiseNoOrder(body, operator, left, right, at));
+    body.rarely(body.builder.emitRefIsNull(asked.id), () =>
+      raiseForOperator(body, "_no_order", operator, [left, right], at),
+    );
   return callSpecial(body, method, [present(body, asked), other], at).id;
-}
-
-/** Raise what Python raises for `left operator right` between values without an order. */
-function raiseNoOrder(body: PythonBody, operator: string, left: PythonValue, right: PythonValue, at: Node): void {
-  body.runPrelude("_no_order", textConstant(body, operator), nameOfType(body, left, at), nameOfType(body, right, at));
 }

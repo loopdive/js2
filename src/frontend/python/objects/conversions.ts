@@ -33,6 +33,8 @@ const isCopied = (type: ValueType): boolean =>
   !isAny(type) &&
   (typeof type === "string" || ((isTuple(type) || isOptional(type) || isUnion(type)) && partsOf(type).every(isCopied)));
 
+const hasInstances = (type: ValueType): boolean => isInstance(type) || partsOf(type).some(hasInstances);
+
 /** The value as an object. */
 export function boxed(body: PythonBody, value: PythonValue, at: Node): PythonValue {
   const { type, source, place } = value;
@@ -43,10 +45,12 @@ export function boxed(body: PythonBody, value: PythonValue, at: Node): PythonVal
   if (type === INTEGER) return boxed(body, { ...value, type: "int" }, at);
   if (isCopied(type)) return copied(body, objects, value, at);
   const refusal = `a value of type ${type} cannot be used as an object yet`;
+  // Then nothing that holds it can be an object either.
+  if (hasInstances(type)) refuse(refusal, at);
   const { knowledge } = objects;
   if (isAny(type) && knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;
   // A copy would not see what changes the original, so what holds it has to hold an object from the start.
-  if (place && !isInstance(type)) return knowledge.openTypeOf(place).decide(OBJECT);
+  if (place) return knowledge.openTypeOf(place).decide(OBJECT);
   const isNew =
     source?.kind === "name"
       ? body.holdObject(source.name)

@@ -48,6 +48,7 @@ import {
   nothing,
   nothingOf,
   type OptionalValue,
+  required,
   unboxed as present,
 } from "./optionals.js";
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
@@ -69,6 +70,7 @@ import {
 import { expectedFor, placed } from "./places.js";
 import { textOf } from "./texts.js";
 import { match } from "./open-types.js";
+import { requiredForOperator } from "./operands.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
 import {
@@ -156,8 +158,9 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     return operated(body, "-", intConstant(body, -1), value, at);
   },
   negate: (body, { operand }) => {
-    const value = lowerExpression(body, operand);
-    if (hasAny(value)) return askAny(body, "_negative", [value], operand);
+    const given = lowerExpression(body, operand);
+    if (hasAny(given)) return askAny(body, "_negative", [given], operand);
+    const value = required(body, given, "_none_not_negative");
     if (isInteger(value)) return operated(body, "-", intConstant(body, 0), value, operand);
     if (!isNumeric(value.type)) refuse(`'-' of a ${value.type} is not supported`, operand);
     return negated(body, numberOf(body, value));
@@ -346,16 +349,18 @@ function declared(
   return value;
 }
 
-/** `left operator right` for values of any type. */
+/** `left operator right` for values of any type. `written`: the operator as the program writes it. */
 export function operated(
   body: PythonBody,
   operator: ArithmeticOperator,
-  left: PythonValue,
-  right: PythonValue,
+  first: PythonValue,
+  second: PythonValue,
   at: Expression,
+  written: string = operator,
 ): PythonValue {
-  const ofAny = hasAny(left, right) ? SUMS[operator] : undefined;
-  if (ofAny) return askAny(body, ofAny, [left, right], at);
+  const ofAny = hasAny(first, second) ? SUMS[operator] : undefined;
+  if (ofAny) return askAny(body, ofAny, [first, second], at);
+  const [left, right] = requiredForOperator(body, "_no_operation", written, [first, second], at);
   if (isNumber(left) && isNumber(right)) {
     const hasLong = isInteger(left) || isInteger(right);
     const hasFloat = left.type === "float" || right.type === "float";
@@ -532,9 +537,11 @@ function callOwn(
   }
   const parameters = definition.parameters.slice(given.length);
   const values = boundArguments(name, parameters, at, (value, index) => {
-    const { annotation, name: parameter } = parameters[index]!;
-    if (!annotation) return lowerExpression(body, value);
-    return lowerAs(body, value, module.typeOf(annotation), `the argument '${parameter}' of ${name}()`);
+    const parameter = parameters[index]!;
+    const { annotation } = parameter;
+    // `None` has one type for all calls, else each of these would get a version.
+    if (!annotation) return lowerExpression(body, value, expectedFor(body, value, undefined, parameter));
+    return lowerAs(body, value, module.typeOf(annotation), `the argument '${parameter.name}' of ${name}()`);
   });
   const args = [...given, ...values];
   // Code behind the call needs an object that only the version for objects can give.
@@ -604,7 +611,7 @@ function lowerAttributeCall(
   if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);
   if (given.type === OBJECT) return callMethod(body, given, name, objectArguments(body, name, at), at);
-  const receiver = isAny(given.type) ? withMethod(body, given, name, at) : given;
+  const receiver = isAny(given.type) ? withMethod(body, given, name, at) : required(body, given, "_no_attribute", name);
   if (isDictValue(receiver)) return callDictMethod(body, object, receiver, name, at);
   if (isSetValue(receiver)) return callSetMethod(body, receiver, name, at);
   if (receiver.type === "str") return callTextMethod(body, object, receiver, name, at);

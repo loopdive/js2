@@ -104,7 +104,7 @@ export const isAny = (type: ValueType): boolean =>
   isOptional(type) ? isAny(type.element) : isUnion(type) && type.containsItself;
 
 /** Whether a value of `type` can be each value of the type `given`. */
-function canHold(type: ValueType, given: ValueType): boolean {
+export function canHold(type: ValueType, given: ValueType): boolean {
   if (type === given || (type === INTEGER && given === "int")) return true;
   if (isTuple(type)) return isTuple(given) && areHeld(type, given);
   if (isOptional(type))

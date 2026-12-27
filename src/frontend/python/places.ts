@@ -29,12 +29,16 @@ export const foundAt = (module: PythonModule, at: Node): ValueType | undefined =
 
 /**
  * What `lowerExpression` should expect of `value` for a place of `type`, if that is known. A `None` that comes first says
- * nothing about the other values, so what it stands beside is a type of its own that one of these tells.
+ * nothing about the other values, so what it stands beside is a type of its own, at `at`, that one of these tells.
  */
-export function expectedFor(body: PythonBody, value: Expression, type: ValueType | undefined): ValueType | undefined {
+export function expectedFor(
+  body: PythonBody,
+  value: Expression,
+  type: ValueType | undefined,
+  at: Node = value,
+): ValueType | undefined {
   const { module } = body;
-  if (value.kind === "none")
-    return commonType(module, [type && !isOpen(type) ? type : typeOfPlace(module, value)], true);
+  if (value.kind === "none") return commonType(module, [type && !isOpen(type) ? type : typeOfPlace(module, at)], true);
   // An expected type narrows an `Any`, but nothing is declared here.
   return isLiteral(value) ? type : undefined;
 }

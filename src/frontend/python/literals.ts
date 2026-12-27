@@ -8,7 +8,7 @@ import { refuse } from "./diagnostics.js";
 import { newList } from "./lists.js";
 import { emptyDictType, emptyListType } from "./empty-literals.js";
 import { lengthened, widest } from "./open-types.js";
-import { isOptional } from "./optionals.js";
+import { isOptional, withoutNothing } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
@@ -77,7 +77,7 @@ function sharedType(body: PythonBody, expressions: readonly Expression[]): Value
 }
 
 function merged(body: PythonBody, types: readonly ValueType[], at: Node): ValueType {
-  const inside = types.map((type) => (isOptional(type) ? type.element : type));
+  const inside = types.map(withoutNothing);
   const arms = inside.flatMap((type) => (isUnion(type) && !isAny(type) ? type.arms : [type]));
   const [lists, dicts] = [arms.filter(isList), arms.filter(isDict)];
   const others = arms.filter((type) => !isList(type) && !isDict(type));

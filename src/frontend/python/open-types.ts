@@ -6,7 +6,7 @@
  */
 import type { PythonModule } from "./module.js";
 import type { ObjectKnowledge } from "./objects/knowledge.js";
-import { isOptional } from "./optionals.js";
+import { isOptional, withoutNothing } from "./optionals.js";
 import type { Node } from "./syntax.js";
 import { isTuple } from "./tuples.js";
 import { F64, INTEGER, isInt, keyOf, OBJECT, partsOf, ReferenceType, type ValueType } from "./types.js";
@@ -46,7 +46,7 @@ const holds = (type: ValueType, inside: ValueType): boolean =>
  * integers of any length inside, the program makes the other one for these, too, from the next translation on.
  */
 export function match(knowledge: ObjectKnowledge | undefined, one: ValueType, other: ValueType): void {
-  if (!knowledge || one === other) return;
+  if (!knowledge || withoutNothing(one) === withoutNothing(other)) return;
   // The older one can be an argument of the function with the newer one, which gets a new copy whenever an argument changes.
   if (isOpen(one) && isOpen(other) && one.order < other.order) match(knowledge, other, one);
   if (isOpen(one)) one.decide(holds(other, one) ? OBJECT : other);
