@@ -94,6 +94,9 @@ function hasNumericInterface(program: PhysicalModuleStorage<NeutralInstr>): bool
   });
 }
 
+/** What the objects of a program get that addresses its memory itself: only its own code makes that grow. */
+const OBJECT_ROOM = 1 << 28;
+
 class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #program: PhysicalModuleStorage<NeutralInstr>;
   readonly types: DeclaredTypes;
@@ -129,7 +132,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.tests = new TypeTests(this.types, this.functions);
     this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
     this.#globals = this.#lowerGlobals();
-    this.#allocator = new BumpAllocator(this, this.#image.end);
+    this.#allocator = new BumpAllocator(this, this.#image.end, program.memories.length ? OBJECT_ROOM : undefined);
     const roots = this.#globals.filter(({ mutable }) => mutable);
     const free = new FreeRecords(this, this.types, program.functions);
     this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
@@ -174,8 +177,6 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });
-    if (this.#program.memories.length && this.#allocator.used)
-      throw new Error("linear backend: a program that addresses memory itself cannot make objects");
     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
     return {
       ...this.#output,
@@ -183,7 +184,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       functions: [...lowered, ...this.#added],
       tags: this.#program.tags.map((tag) => ({ ...tag, typeIdx: this.signature(this.types.signature(tag.typeIdx)) })),
       exports,
-      memories: [{ min: pagesOf(this.#image.end) }],
+      memories: [{ min: pagesOf(this.#allocator.used ? this.#allocator.firstEnd : this.#image.end) }],
       dataSegments: this.#image.segments(),
       funcOrdinalToPosition: [],
     };

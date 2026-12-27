@@ -30,10 +30,10 @@ export function compilePython(source: string, { backend, fileName = "main.py" }:
 export function compileEvaluatedPython(
   main: SourceFile,
   find: FindModule,
-  options: EvaluationOptions = {},
+  { backend = "wasmgc", ...options }: EvaluationOptions & { readonly backend?: SourceBackend } = {},
 ): Uint8Array {
   const { input, hosts, compiled, compiledStubs, segments, memorySize } = evaluatedProgram(main, find, options);
-  const module = openModule(compileSourceProgram(input, main.name, "wasmgc", memorySize));
+  const module = openModule(compileSourceProgram(input, main.name, backend, memorySize));
   module.dataSegments = [...module.dataSegments, ...segments];
   if (hosts.length) {
     connectHosts(module, hosts);
