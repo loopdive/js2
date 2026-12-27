@@ -8,7 +8,7 @@ export interface ModuleSink {
   /** The function of that name, written when it is asked for the first time. */
   helper(name: string, params: ValType[], results: ValType[], locals: ValType[], body: () => Instr[]): number;
   /** The `i32` of that name that all code shares, made when it is asked for the first time. */
-  variable(name: string, init: number, mutable?: boolean): number;
+  variable(name: string, init: number): number;
   hasVariable(name: string): boolean;
   addGlobal(global: GlobalDef): number;
   /** The type of a function or block. */

@@ -10,7 +10,7 @@ import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import type { FreeRecords } from "./free-records.js";
-import { call, get, I32, i32, i64, loop, op, set, tee, trapIf, when } from "./emit.js";
+import { call, get, I32, i32, i64, LEAVE, loop, op, set, tee, trapIf, when } from "./emit.js";
 import type { MemoryRegions } from "./memory-regions.js";
 import type { ModuleSink } from "./module-sink.js";
 import {
@@ -309,7 +309,7 @@ type FillLocals = Readonly<Record<"value" | "count" | "first" | "at" | "end" | "
 function fillElements(locals: FillLocals, bytes: readonly Instr[], { elements, elementSize }: SequenceLayout): Instr[] {
   const { value, count, first, at, end, stop, size } = locals;
   const advance = (step: Instr): Instr[] => [get(at), step, op("i32.add"), set(at)];
-  const leaveAt = (address: number): Instr[] => [get(at), get(address), op("i32.eq"), { op: "br_if", depth: 1 }];
+  const leaveAt = (address: number): Instr[] => [get(at), get(address), op("i32.eq"), LEAVE];
   const filled = [get(at), get(first), op("i32.sub")];
   const missing = [get(end), get(at), op("i32.sub")];
   return [

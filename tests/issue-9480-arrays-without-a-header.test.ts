@@ -173,9 +173,10 @@ describe("#9480 arrays without a header", { timeout: 240_000 }, () => {
       var row = new Row(); function test() { return total(row); }`;
     const { answer, text } = await answerAndTextOf(source, "total");
     expect(answer).toBe(engineAnswerOf(source));
-    // Nothing changes them in between: the element, the field `boxes` and `v`, which the method reads too, once each.
-    expect(text.match(/array\.get /g)?.length).toBe(1);
-    expect(text.match(/struct\.get /g)?.length).toBe(2);
+    // Nothing changes them in between: the element, the field `boxes` and `v`, which the method reads too, once each in the
+    // loop for the usual passes (#10111) and once in the loop behind it.
+    expect(text.match(/array\.get /g)?.length).toBe(2);
+    expect(text.match(/struct\.get /g)?.length).toBe(4);
   });
 
   it("answers on linear memory", async () => {

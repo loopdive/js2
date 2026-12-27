@@ -330,10 +330,10 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     globals.push(...this.#ownGlobals);
     for (const write of waiting) write();
   }
-  variable(name: string, init: number, mutable = true): number {
+  variable(name: string, init: number): number {
     let index = this.#variables.get(name);
     if (index === undefined)
-      this.#variables.set(name, (index = this.addGlobal({ name, type: I32, mutable, init: [i32(init)] })));
+      this.#variables.set(name, (index = this.addGlobal({ name, type: I32, mutable: true, init: [i32(init)] })));
     return index;
   }
   hasVariable(name: string): boolean {
