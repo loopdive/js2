@@ -3,6 +3,7 @@
 import type { StagedLibrary } from "../libraries.js";
 import { PYTORCH_FILES } from "./generated/pytorch-files.js";
 import { TORCH_KERNELS } from "./kernels.js";
+import { FUNCTIONS } from "./functions.js";
 import { GRADIENTS } from "./gradients.js";
 import { TORCH_NN } from "./modules.js";
 import { OPTIMIZERS } from "./optimizers.js";
@@ -39,7 +40,7 @@ def device_count():
 
 export const TORCH: StagedLibrary = {
   modules: new Map([
-    ["torch", TENSORS],
+    ["torch", TENSORS + FUNCTIONS],
     ["torch.accelerator", ACCELERATOR],
     ["torch.cuda", CUDA],
     ["torch._gradients", GRADIENTS],

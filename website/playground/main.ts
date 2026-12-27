@@ -21,7 +21,8 @@ import { WasmTreemap, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-t
 import type { WasmData, WasmSection, WasmFunctionBody, ByteSpan } from "./wasm-treemap.js";
 import { LayoutManager, clearSavedLayout, getDefaultLayout, getMobileDefaultLayout } from "./layout.js";
 import { AstExplorer } from "./ast-explorer.js";
-import { deviceFor, graphicsDevice, runNote } from "./graphics-device.js";
+import { graphicsDevice } from "./browser-device.js";
+import { deviceFor, runNote } from "./graphics-device.js";
 import {
   benchmarkExample,
   type Example,

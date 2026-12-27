@@ -45,3 +45,6 @@ devices; nanoGPT's `model.py` trains unchanged.
 
 - A tensor that a loop assigns for the first time cannot be used behind the loop: the compiler says so.
 - `create_graph`, hooks and gradients of gradients are missing.
+- A bound of a slice that was changed in place (`j = i + 4; j += 1; x[i:j]`) stops the program with an error.
+- `backward()` through a part of a graph for the second time is always an error; PyTorch allows it where nothing was
+  saved, as in a sum.

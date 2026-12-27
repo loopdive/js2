@@ -39,7 +39,8 @@ def linear(input, weight, bias=None):
 
 
 def embedding(weight, input, padding_idx=-1, scale_grad_by_freq=False, sparse=False):
-    return weight._rows_at(input)
+    assert not scale_grad_by_freq and not sparse, "an embedding with scaled or sparse gradients is not supported"
+    return weight._rows_at(input, padding_idx)
 
 
 def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-5, cudnn_enable=True):
@@ -83,13 +84,13 @@ def gelu(input, approximate="none"):
     apply = kernels.gelu if approximate == "none" else kernels.gelu_tanh
     apply(made._address, input._floats(), input.numel())
     kind = 16 if approximate == "none" else 17
-    return recorded(made, (input,), lambda gradient: (gradient * input.detach()._mapped(kind, None),))
+    return recorded(made, (input,), lambda gradient: (gradient * input._applied(kind),))
 
 
 def relu(input):
     made = _empty(input.shape, place=input.device)
     _kernels_of(input).relu(made._address, input._floats(), input.numel())
-    return recorded(made, (input,), lambda gradient: (gradient * input.detach()._mapped(18, None),))
+    return recorded(made, (input,), lambda gradient: (gradient * input._applied(18),))
 
 
 def dropout(input, p, train):

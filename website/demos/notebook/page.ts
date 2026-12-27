@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The notebook page: compiles the cells in a worker and runs the module here, where its page and its device are. */
 import { element, kilobytes } from "../../public/shared/element.js";
-import type { GPUDevice } from "../../../src/runtime/webgpu-types.js";
 import type { CompileResult } from "../../../src/index.js";
-import { webgpuDevice } from "../../../src/runtime/webgpu-kernels.js";
+import { graphicsDevice } from "../../playground/browser-device.js";
 import { type CellView, cellView } from "./code-cell.js";
 import type { CompileAnswer, CompileRequest } from "./compiler-worker.js";
 import { type Cell, cellsOf, type NotebookProgram, outputByCell, programOf } from "./notebook.js";
@@ -19,17 +18,6 @@ function compiled(request: CompileRequest): Promise<CompileAnswer> {
     worker.onerror = ({ message }) => reject(new Error(message || "The compiler could not be loaded"));
     worker.postMessage(request);
   });
-}
-
-/** Undefined in a browser that cannot run programs on it. A device that got lost makes place for another one. */
-let found: Promise<GPUDevice | undefined> | undefined;
-function graphicsDevice(): Promise<GPUDevice | undefined> {
-  if (!found) {
-    const { gpu } = navigator as { readonly gpu?: Parameters<typeof webgpuDevice>[0] };
-    found = webgpuDevice(gpu).catch(() => undefined);
-    void found.then((device) => device?.lost.then(() => (found = undefined)));
-  }
-  return found;
 }
 
 const seconds = (milliseconds: number): string => `${(milliseconds / 1000).toFixed(1)} s`;

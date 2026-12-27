@@ -85,15 +85,8 @@ function argument(run: Evaluator, value: Value, wanted: Annotation, what: string
   }
   if (wanted.kind === "list" && (value.kind === "list" || value.kind === "tuple" || value.kind === "range")) {
     const elements = run.iterate(value, at).map((item) => argument(run, item, wanted.element, what, at));
-    // The variable says what an empty list is a list of.
-    const { name } = residual.fresh("int");
-    residual.emit({
-      kind: "assign",
-      target: residual.name(name),
-      annotation: wanted,
-      value: residual.make({ kind: "list", elements }),
-    });
-    return residual.name(name);
+    // The list may have lists in it, which are no type of a variable elsewhere.
+    return residual.of(residual.hold("list[int]", residual.make({ kind: "list", elements }), wanted));
   }
   const hint = value.kind === "instance" && value.type.find("tolist") ? ": tolist() makes one" : "";
   return refuse(`${what} has to be ${type}, not ${value.kind === "dynamic" ? value.type : typeName(value)}${hint}`, at);

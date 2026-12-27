@@ -70,11 +70,11 @@ def require_unrecorded(tensor):
 
 def _visit(node, order):
     """Each node behind those that its gradient goes to."""
+    if node.inputs is None:
+        raise RuntimeError("Trying to backward through the graph a second time")
     if node.is_visited:
         return
     node.is_visited = True
-    if node.inputs is None:
-        raise RuntimeError("Trying to backward through the graph a second time")
     for one in node.inputs:
         if one is not None and one.grad_fn is not None:
             _visit(one.grad_fn, order)
