@@ -8,6 +8,7 @@
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { importPhase, isImportExpression } from "../../shared/import-calls.js";
+import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
@@ -628,7 +629,8 @@ on([ts.SyntaxKind.ForOfStatement], (ctx, node) => {
     }
     // ES spec: `for (async of ...)` - `async` as LHS before `of` is a SyntaxError; `for await (async of ...)` is none
     if (!node.awaitModifier && !ts.isVariableDeclarationList(node.initializer) && ts.isIdentifier(node.initializer)) {
-      if (node.initializer.text === "async") {
+      // Spelled with an escape it is no `async` token.
+      if (node.initializer.getText(ctx.sourceFile) === "async") {
         ctx.addError(node.initializer, "'async' is not allowed as a left-hand side identifier in for-of");
       }
     }
@@ -765,7 +767,9 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
     const parent = node.parent;
     if (parent && !ts.isYieldExpression(parent) && !ts.isAwaitExpression(parent)) {
       if (!isPropertyKeyName(node)) {
-        if (node.text === "await" && isInsideAsyncFunction(node)) {
+        // The name of a declaration is bound outside of its function.
+        const scope = ts.isFunctionDeclaration(parent) && parent.name === node ? parent : node;
+        if (node.text === "await" && isInsideAsyncFunction(scope)) {
           ctx.addError(node, "'await' is not allowed as an identifier in an async function");
         }
         if (node.text === "yield" && isInYieldParamContext(node)) {
@@ -793,7 +797,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
           (ts.isContinueStatement(parent) && parent.label === node));
       if (!isPropertyKeyName(node) && !isLabel && !isBreakContinueTarget) {
         // Flag when used as a binding name (variable, parameter, function name)
-        // or as a shorthand property (IdentifierReference context)
+        // or as a reference, also as a shorthand property (IdentifierReference context)
         const isBinding =
           parent &&
           ((ts.isVariableDeclaration(parent) && parent.name === node) ||
@@ -806,7 +810,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
             isImportedBindingName(node) ||
             // Shorthand property in object literal: {implements} — IdentifierReference
             (ts.isShorthandPropertyAssignment(parent) && parent.name === node));
-        if (isBinding) {
+        if (isBinding || (isValueReference(node) && !ts.isImportOrExportSpecifier(parent))) {
           ctx.addError(node, `'${node.text}' is a reserved word in strict mode and cannot be used as an identifier`);
         }
       }
@@ -1737,16 +1741,6 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
       }
     }
   }
-});
-
-// ── Escaped 'let' keyword ─────────────────────────────────────
-// \u006Cet is not valid as a keyword. Sloppy code may read or bind the name `let` in any spelling (§13.1.1), and so may
-// a property name (#5139), which is an IdentifierName: `class C { l\u0065t() {} }` defines the key "let".
-on([ts.SyntaxKind.Identifier], (ctx, node) => {
-  if (!ts.isIdentifier(node) || node.text !== "let" || !isStrictMode(node) || isPropertyKeyName(node)) return;
-  const start = node.getStart(ctx.sourceFile);
-  if (ctx.sourceFile.text.substring(start, start + 10).includes("\\u"))
-    ctx.addError(node, "Keyword must not contain escaped characters");
 });
 
 // ── private name escape sequences ─────────────────────────────

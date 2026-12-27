@@ -8,7 +8,7 @@
 // scoped hash tables. This IR has TWO nesting dimensions and the same walk
 // covers both:
 //
-//   1. BLOCK level — the dominator tree from `dominanceOf` (#4418). On the
+//   1. BLOCK level — the dominator tree from `dominance.ts` (#4418). On the
 //      graphs today's producer emits this is just the CFG tree (join-free,
 //      ADR-0018), but walking the dominator tree keeps the pass correct if a
 //      future producer emits joins: an entry recorded in block A serves a
@@ -45,24 +45,24 @@
 //
 // ## Admission
 //
-// An instruction is a candidate iff ALL of (`numberable`):
+// An instruction is a candidate iff ALL of (`#isNumberable`):
 //   - it produces a result (`result !== null`),
-//   - `effectsOf` says that it does nothing but answer a value: it writes no
-//     memory, touches no slot, is no control and creates no object (merging
+//   - its fixed part says that it does nothing but answer a value (`isNoValue`):
+//     it writes no memory, touches no slot, is no control and creates no object (merging
 //     two allocations would merge two identities; so would merging two `alloc`
 //     sites). A NEW instruction kind is a full barrier there until classified,
 //     so it is inert here by default,
-//   - it has no nested buffers, or is an `if` with a value (`keyOfChoice`)
+//   - it has no nested buffers, or is an `if` with a value (`#ask`)
 //     that no later pass takes apart (`branches-taken-apart.ts`),
 //   - it reads no memory, or only memory of known kinds,
 //   - it is worth a local (`staysAtItsUse`). A comparison is not worth one to a
 //     branch, but `repeat-comparisons.ts` gives each branch its own again.
 //
-// The key serializes the WHOLE instruction minus `result`/`site`/`alloc`
-// (a replacer drops those and stringifies bigints). Over-keying (an
-// irrelevant field splitting a class) costs a missed merge; under-keying (a
-// missed immediate) would be a miscompile — so everything else is kept,
-// `resultType` included.
+// The key is the number of the fixed part, which stands for the WHOLE
+// instruction minus `result`/`site`/`alloc` (`fixed-parts.ts`), and the
+// operands. Over-keying (an irrelevant field splitting a class) costs a missed
+// merge; under-keying (a missed immediate) would be a miscompile — so
+// everything else is kept, `resultType` included.
 //
 // ## Reads of memory (#9051)
 //
@@ -90,20 +90,18 @@
 // mechanism that never fired closes a door that was never opened (#4157,
 // twice in one session).
 
-import { bufferHasBrLabel } from "../core/labels.js";
-import { hasNestedBuffers, isLoop, suspendsFunction } from "../core/node-questions.js";
-import type { IrBlock, IrFunction, IrInstr, IrValueId } from "../nodes.js";
-import { asValueId, forEachInstrDeep, mapNestedBuffers } from "../nodes.js";
-import { dominanceOf, rawPredecessorCounts } from "../analysis/dominance.js";
-import { touchesMemory } from "../analysis/memory-kinds.js";
-import { asksKind } from "../analysis/runtime-operations.js";
-import type { IrLoop } from "../analysis/slot-ssa.js";
+import { dominanceOfGraph, edgesInto } from "../analysis/dominance.js";
+import { mayAnswerRead, readAnsweredBy } from "../analysis/stored-reads.js";
 import { irValueTypes } from "../analysis/value-types.js";
-import { effectsOf, writesMemory, type IrEffects } from "../effects.js";
+import { suspendsFunction } from "../core/node-questions.js";
+import { directUses, type IrFunction, type IrInstr } from "../nodes.js";
+import { renameOperands } from "../packed/edits.js";
+import { NO_LABEL, Part } from "../packed/fixed-parts.js";
+import { onPacked } from "../packed/on-packed.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { ValueNumbers } from "../packed/value-numbers.js";
 import { branchesTakenApart } from "./branches-taken-apart.js";
-import { renameDirectOperands, renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 import { MemoryVersions } from "./memory-versions.js";
-import { readAnsweredBy } from "./stored-reads.js";
 export type { IrGvnMode } from "./contracts/gvn.js";
 
 export interface GvnCounters {
@@ -121,52 +119,6 @@ export interface GvnOptions {
   readonly poison?: boolean;
 }
 
-/** Key an instruction for value numbering, or `null` when not keyable. */
-function keyOf(instr: IrInstr): string | null {
-  try {
-    return JSON.stringify(instr, (k, v: unknown) => {
-      if (k === "result" || k === "site" || k === "alloc") return undefined;
-      if (typeof v === "bigint") return `bigint:${v.toString()}`;
-      // JSON writes -0 as 0, and NaN and the infinities as null.
-      if (Object.is(v, -0)) return "-0";
-      if (typeof v === "number" && !Number.isFinite(v)) return String(v);
-      return v;
-    });
-  } catch {
-    return null; // cyclic or otherwise unserializable — decline
-  }
-}
-
-/**
- * A question about the kind of a value, and a conversion that emits nothing: a local for the answer costs as much, and
- * the passes behind the lowering look for them in front of the branch that asks (`number-regions.ts`,
- * `method-region.ts`, `bound-groups.ts`, `cold-branches.ts`).
- */
-const staysAtItsUse = (instr: IrInstr): boolean => instr.kind === "coerce.to_externref" || asksKind(instr);
-
-/** Whether an instruction with a result does nothing but answer it, and is worth a local. */
-function numberable(instr: IrInstr, fx: IrEffects): boolean {
-  if (staysAtItsUse(instr)) return false;
-  const touchesSlots = fx.allSlots || fx.readSlots.size > 0 || fx.writeSlots.size > 0;
-  return instr.alloc === undefined && !fx.creates && !fx.control && !fx.throws && !touchesSlots && !writesMemory(fx);
-}
-
-/** The key of an `if` with a value. What its arms compute has other ids in each copy, so it goes by its place. */
-function keyOfChoice(choice: IrInstr): string | null {
-  const places = new Map<IrValueId, IrValueId>();
-  forEachInstrDeep(choice, ({ result }) => {
-    if (result !== null && result !== choice.result) places.set(result, asValueId(-1 - places.size));
-  });
-  return keyOf(renameInstrOperands(choice, places));
-}
-
-const startsWithCondition = (instr: IrInstr): instr is IrLoop =>
-  instr.kind === "for.loop" || (instr.kind === "while.loop" && !instr.postCond);
-
-/** Whether `loop` ends at a `break` too. */
-const hasBreak = ({ loopLabel, body }: IrLoop): boolean =>
-  loopLabel !== undefined && bufferHasBrLabel(body, loopLabel, "break");
-
 /** The poison stand-in for a numeric duplicate, or null when not poisonable. */
 function poisonInstr(instr: IrInstr): IrInstr | null {
   const rt = instr.resultType;
@@ -182,164 +134,204 @@ function poisonInstr(instr: IrInstr): IrInstr | null {
   return null;
 }
 
-/**
- * Run GVN over one function. Returns the SAME reference when nothing changed
- * (the hygiene-pipeline convention), a rebuilt function otherwise.
- */
-export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters): IrFunction {
-  if (fn.blocks.length === 0) return fn;
-  let dominance;
-  try {
-    dominance = dominanceOf(fn);
-  } catch {
-    return fn; // malformed block ids — the verifier owns reporting that
+/** Run GVN over one function. Returns the SAME reference when nothing changed. */
+export const gvnCore = (fn: IrFunction, options: GvnOptions, counters: GvnCounters): IrFunction =>
+  onPacked(fn, (packed) => reuseValues(packed, options, counters));
+
+/** Whether a value of `packed` took the place of another one. */
+export function reuseValues(packed: PackedFunction, { poison }: GvnOptions, counters: GvnCounters): boolean {
+  if (packed.blocks.length === 0) return false;
+  const changed = new ValueReuse(packed, poison ?? false, counters).run();
+  counters.functions++;
+  return changed;
+}
+
+/** Stands in a key where a nested buffer ends. No value and no place has this number. */
+const END_OF_BUFFER = -1;
+
+class ValueReuse {
+  readonly #rename = new Map<number, number>();
+  /** The newest entries belong to the innermost scope. */
+  readonly #numbers = new ValueNumbers();
+  readonly #memory: MemoryVersions;
+  readonly #reusesReads: boolean;
+  readonly #isTakenApart: (branch: number) => boolean;
+  #types: ReturnType<typeof irValueTypes> | undefined;
+  #changed = false;
+
+  constructor(
+    private readonly packed: PackedFunction,
+    private readonly poison: boolean,
+    private readonly counters: GvnCounters,
+  ) {
+    this.#memory = new MemoryVersions(packed.parts);
+    this.#reusesReads = !suspendsFunction(packed.fn);
+    this.#isTakenApart = branchesTakenApart(packed);
   }
 
-  const fxCache = new Map<IrInstr, IrEffects>();
-  const rename = new Map<IrValueId, IrValueId>();
-  // Scope chain of value-number tables. Entries: key → canonical result id.
-  const scopes: Array<Map<string, IrValueId>> = [];
-  let changed = false;
-  const memory = new MemoryVersions();
-  const reusesReads = !suspendsFunction(fn);
-  let types: ReturnType<typeof irValueTypes> | undefined;
-  const isTakenApart = branchesTakenApart(fn);
+  /** Walks the dominator tree with one scope per block. */
+  run(): boolean {
+    const { blocks } = this.packed;
+    const predecessors = edgesInto(blocks.map(({ targets }) => targets));
+    const { children } = dominanceOfGraph(blocks.map(({ targets }) => [...new Set(targets)]));
+    const walk = (place: number): void => {
+      const scope = this.#numbers.size;
+      if (predecessors[place]! > 1) this.#memory.overwriteAll();
+      this.#buffer(blocks[place]!.first);
+      const memory = this.#memory.mark;
+      for (const child of children[place]!) {
+        this.#memory.goBack(memory);
+        walk(child);
+      }
+      this.#numbers.leave(scope);
+    };
+    walk(0);
+    for (const { uses, useCount } of blocks) this.#renameUses(uses, useCount);
+    return this.#changed;
+  }
 
-  /** The key of a value or of a read in the present state of memory; `null` for one that is never reused. */
-  const numberOf = (instr: IrInstr): string | null => {
-    const { reads } = effectsOf(instr, fxCache);
-    const key = instr.kind === "if" ? keyOfChoice(instr) : keyOf(instr);
-    if (!touchesMemory(reads)) return key;
-    if (!reusesReads || reads === "any") return null;
-    return key === null ? null : `${key}@${memory.stateOf(reads)}`;
-  };
+  #renameUses(start: number, count: number): void {
+    if (renameOperands(this.packed, start, count, this.#rename)) this.#changed = true;
+  }
 
-  const recordWrite = (instr: IrInstr): void => {
-    memory.overwrite(effectsOf(instr, fxCache).writes);
-    const stored = reusesReads ? readAnsweredBy(instr, (value) => (types ??= irValueTypes(fn)).get(value)) : undefined;
-    const key = stored && numberOf(stored.read);
-    if (key) scopes.at(-1)!.set(key, stored.value);
-  };
+  #scope(first: number): void {
+    const scope = this.#numbers.size;
+    this.#buffer(first);
+    this.#numbers.leave(scope);
+  }
 
-  const lookup = (key: string): IrValueId | undefined => {
-    for (let i = scopes.length - 1; i >= 0; i--) {
-      const hit = scopes[i].get(key);
-      if (hit !== undefined) return hit;
+  #buffer(first: number): void {
+    const { packed } = this;
+    for (let instr = first; instr !== NONE; instr = packed.next.at[instr]!) {
+      this.#renameUses(packed.uses.at[instr]!, packed.useCount.at[instr]!);
+      const flags = packed.flagsOf(instr);
+      if (flags & Part.holdsBuffers) {
+        // One fresh scope for each buffer: see the header for why one rule covers if-arms, loop bodies and try alike.
+        if (flags & Part.isLoop) packed.forEachInside(instr, (nested) => this.#recordWrites(nested));
+        if (flags & Part.startsWithCondition) this.#loop(instr);
+        else packed.forEachBuffer(instr, (nested) => this.#scope(nested));
+        if (!(flags & Part.isIf) || this.#isTakenApart(instr)) continue;
+      } else {
+        this.#recordWrites(instr);
+        if (flags & Part.mayAnswerRead) this.#recordAnswer(instr);
+      }
+      if (this.#isNumberable(instr)) this.#reuse(instr);
     }
-    return undefined;
-  };
-
-  const processScope = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    scopes.push(new Map());
-    const processed = processBuffer(buffer);
-    scopes.pop();
-    return processed;
-  };
+  }
 
   /** What the condition computes serves the rest of each pass, and what follows the loop. */
-  const processLoop = (loop: IrLoop): IrInstr => {
-    const computed = new Map<string, IrValueId>();
-    scopes.push(computed);
-    let leave!: () => void;
-    const mapped = mapNestedBuffers(loop, (buffer) => {
-      if (buffer !== loop.cond) return processScope(buffer);
-      const cond = processBuffer(buffer);
-      leave = memory.mark();
-      return cond;
+  #loop(loop: number): void {
+    const { packed } = this;
+    const flags = packed.flagsOf(loop);
+    const start = packed.buffers.at[loop]!;
+    const condition = flags & Part.hasLoopParams ? start + 1 : start;
+    if (condition !== start) this.#scope(packed.firsts.at[start]!);
+    this.#buffer(packed.firsts.at[condition]!);
+    const left = this.#memory.mark;
+    const end = start + packed.bufferCount.at[loop]!;
+    for (let buffer = condition + 1; buffer < end; buffer++) this.#scope(packed.firsts.at[buffer]!);
+    if (!this.#hasBreak(loop)) this.#memory.goBack(left);
+  }
+
+  /** Whether `loop` ends at a `break` too. */
+  #hasBreak(loop: number): boolean {
+    const { packed } = this;
+    const labels = packed.parts.label.at;
+    const label = labels[packed.part.at[loop]!]!;
+    if (label === NO_LABEL) return false;
+    return packed.someInside(
+      loop,
+      (instr) => (packed.flagsOf(instr) & Part.isBreak) !== 0 && labels[packed.part.at[instr]!] === label,
+    );
+  }
+
+  #recordWrites(instr: number): void {
+    const { part, parts } = this.packed;
+    const number = part.at[instr]!;
+    if (this.packed.flagsOf(instr) & Part.writesAnyMemory) this.#memory.overwriteAll();
+    const start = parts.writes.at[number]!;
+    const end = start + parts.writeCount.at[number]!;
+    for (let index = start; index < end; index++) this.#memory.overwrite(parts.kinds.at[index]!);
+  }
+
+  /** The next read of the location that `instr` writes answers what it stores. */
+  #recordAnswer(instr: number): void {
+    if (!this.#reusesReads) return;
+    const { packed } = this;
+    const write = packed.objectOf(instr);
+    if (!mayAnswerRead(write)) return;
+    // No clean-up pass gives a value another type, so those of the function as it was read still hold.
+    const stored = readAnsweredBy(write, (value) => (this.#types ??= irValueTypes(packed.fn)).get(value));
+    if (!stored) return;
+    const { key } = this.#numbers;
+    const part = packed.parts.numberOf(stored.read);
+    key.length = 0;
+    key.push(part);
+    for (const use of directUses(stored.read)) key.push(use);
+    this.#memory.addStates(part, key);
+    this.#numbers.add(stored.value);
+  }
+
+  /** Whether an instruction with a result does nothing but answer it, is worth a local, and reads memory of known kinds. */
+  #isNumberable(instr: number): boolean {
+    const { packed } = this;
+    if (packed.result.at[instr] === NONE || packed.sourceOf(instr).alloc !== undefined) return false;
+    if (packed.flagsOf(instr) & Part.staysAtItsUse) return false;
+    return !packed.someInside(instr, (inside) => {
+      const readsForNow = !this.#reusesReads && packed.parts.readCount.at[packed.part.at[inside]!]! > 0;
+      return readsForNow || (packed.flagsOf(inside) & (Part.isNoValue | Part.readsAnyMemory)) !== 0;
     });
-    scopes.pop();
-    for (const [key, value] of computed) scopes.at(-1)!.set(key, value);
-    if (!hasBreak(loop)) leave();
-    return mapped;
-  };
+  }
 
-  const processBuffer = (instrs: readonly IrInstr[]): readonly IrInstr[] => {
-    const out: IrInstr[] = [];
-    let bufferChanged = false;
-    for (const original of instrs) {
-      // Nested buffers are renamed below with their own value-number scopes.
-      let instr = renameDirectOperands(original, rename);
-      if (instr !== original) bufferChanged = true;
-
-      if (hasNestedBuffers(instr)) {
-        // Recurse into each buffer under a fresh scope (see the header for why
-        // one rule covers if-arms, loop bodies and try alike).
-        if (isLoop(instr)) memory.overwrite(effectsOf(instr, fxCache).writes);
-        const mapped = startsWithCondition(instr) ? processLoop(instr) : mapNestedBuffers(instr, processScope);
-        if (mapped !== instr) {
-          instr = mapped;
-          bufferChanged = true;
-        }
-        if (instr.kind !== "if" || isTakenApart(instr)) {
-          out.push(instr);
-          continue;
-        }
-      } else {
-        recordWrite(instr);
-      }
-
-      if (instr.result !== null && numberable(instr, effectsOf(instr, fxCache))) {
-        const key = numberOf(instr);
-        if (key !== null) {
-          const canonical = lookup(key);
-          if (canonical !== undefined && canonical !== instr.result) {
-            if (opts.poison) {
-              const poisoned = poisonInstr(instr);
-              if (poisoned !== null) {
-                counters.poisoned++;
-                out.push(poisoned);
-                bufferChanged = true;
-                continue;
-              }
-              // Not poisonable — leave untouched (poison mode must only make
-              // the mechanism VISIBLE, never silently half-apply the merge).
-              out.push(instr);
-              continue;
-            }
-            counters.merged++;
-            rename.set(instr.result, canonical);
-            // The duplicate stays in place; its uses are renamed away and
-            // deadCode sweeps it. Do NOT record it as canonical for its key.
-            // It is no change of its own: a duplicate that deadCode keeps
-            // would otherwise ask for another round every time.
-            out.push(instr);
-            continue;
-          }
-          if (canonical === undefined) scopes[scopes.length - 1].set(key, instr.result);
-        }
-      }
-      out.push(instr);
+  #reuse(instr: number): void {
+    const { packed } = this;
+    const result = packed.result.at[instr]!;
+    this.#ask(instr);
+    const canonical = this.#numbers.find();
+    if (canonical === undefined) this.#numbers.add(result);
+    else if (canonical !== result && this.poison) this.#poison(instr);
+    else if (canonical !== result) {
+      // The duplicate stays in place; its uses are renamed away and the dead code pass sweeps it. That is no change of
+      // its own: a duplicate that stays would otherwise ask for another round every time.
+      this.counters.merged++;
+      this.#rename.set(result, canonical);
     }
-    if (bufferChanged) changed = true;
-    return bufferChanged ? out : instrs;
-  };
+  }
 
-  // Dominator-tree DFS with one scope per block. Iterative, mirroring the
-  // tree walk in analysis/dominance.ts.
-  const newInstrsByBlock: Array<readonly IrInstr[] | null> = new Array(fn.blocks.length).fill(null);
-  const predecessors = rawPredecessorCounts(fn);
-  const walk = (blockId: number): void => {
-    scopes.push(new Map());
-    if (predecessors[blockId]! > 1) memory.overwrite("any");
-    newInstrsByBlock[blockId] = processBuffer(fn.blocks[blockId].instrs);
-    const goOnFromHere = memory.mark();
-    for (const child of dominance.children[blockId]) {
-      goOnFromHere();
-      walk(child);
-    }
-    scopes.pop();
-  };
-  walk(0);
-  counters.functions++;
+  /** Not every value has a stand-in. Then nothing changes: poison must make the mechanism visible, not half apply it. */
+  #poison(instr: number): void {
+    const poisoned = poisonInstr(this.packed.sourceOf(instr));
+    if (!poisoned) return;
+    this.counters.poisoned++;
+    this.packed.replace(instr, poisoned);
+    this.#changed = true;
+  }
 
-  if (!changed && rename.size === 0) return fn;
+  /** Makes the key of a value or of a read in the present state of memory. */
+  #ask(instr: number): void {
+    const { packed } = this;
+    this.#numbers.key.length = 0;
+    // What the arms of an `if` compute has other ids in each copy, so it goes by its place.
+    const places = new Map<number, number>();
+    if (packed.bufferCount.at[instr])
+      packed.forEachInside(instr, (inside) => {
+        const value = packed.result.at[inside]!;
+        if (value !== NONE && inside !== instr) places.set(value, END_OF_BUFFER - 1 - places.size);
+      });
+    this.#addToKey(instr, places);
+  }
 
-  const blocks: IrBlock[] = fn.blocks.map((b, i) => {
-    const instrs = newInstrsByBlock[i] ?? b.instrs;
-    const terminator = renameTerminatorOperands(b.terminator, rename);
-    if (instrs === b.instrs && terminator === b.terminator) return b;
-    return { ...b, instrs: instrs as IrInstr[], terminator };
-  });
-  if (blocks.every((b, i) => b === fn.blocks[i])) return fn;
-  return { ...fn, blocks };
+  #addToKey(instr: number, places: ReadonlyMap<number, number>): void {
+    const { packed } = this;
+    const { key } = this.#numbers;
+    const part = packed.part.at[instr]!;
+    key.push(part);
+    packed.forEachOperand(instr, (value) => key.push(places.get(value) ?? value));
+    this.#memory.addStates(part, key);
+    if (!packed.bufferCount.at[instr]) return;
+    packed.forEachBuffer(instr, (first) => {
+      for (let nested = first; nested !== NONE; nested = packed.next.at[nested]!) this.#addToKey(nested, places);
+      key.push(END_OF_BUFFER);
+    });
+  }
 }
