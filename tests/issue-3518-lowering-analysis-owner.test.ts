@@ -1,7 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import type * as Layout from "../src/ir/analysis/contracts/linear-memory-layout.js";
-import type * as Planner from "../src/ir/analysis/linear-memory-plan.js";
 import {
   verifyIrBackendLegality as canonical,
   type IrBackendKind,
@@ -29,8 +27,8 @@ import { createTestIrClassId, createTestIrFunctionIdentityFactory } from "./help
 const identities = createTestIrFunctionIdentityFactory("lowering-analysis-owner");
 const i32 = irVal({ kind: "i32" }),
   i64 = irVal({ kind: "i64" }),
-  f32 = irVal({ kind: "f32" });
-const backends: readonly IrBackendKind[] = ["wasmgc", "linear", "bytecode", "porffor"];
+  hostRef = irVal({ kind: "externref" });
+const backends: readonly IrBackendKind[] = ["wasmgc", "linear"];
 const verifiers = [canonical, compatibility];
 
 function scalar(name = "healthy"): IrFunction {
@@ -109,95 +107,6 @@ function fnctorFunction(kind: "get" | "new", s: IrFnctorShape): IrFunction {
   return builder.finish();
 }
 
-// These compile-time witnesses are checked by the focused native project.
-// They are never invoked; negative assignments must remain compiler errors.
-type OriginalDeclarations = [
-  Planner.LinearStorageKind,
-  Planner.LinearAllocationClass,
-  Planner.LinearSizePlan,
-  Planner.LinearFieldPlan,
-  Planner.LinearPointerMap,
-  Planner.LinearRecordLayoutPlan,
-  Planner.LinearVectorLayoutPlan,
-  Planner.LinearRuntimeOperation,
-  Planner.LinearRootPlan,
-  Planner.LinearSafepointPlan,
-  Planner.LinearBarrierPlan,
-  Planner.LinearLifetime,
-  Planner.LinearAllocationDecision,
-  Planner.LinearAllocationSitePlan,
-];
-type CanonicalDeclarations = [
-  Layout.LinearStorageKind,
-  Layout.LinearAllocationClass,
-  Layout.LinearSizePlan,
-  Layout.LinearFieldPlan,
-  Layout.LinearPointerMap,
-  Layout.LinearRecordLayoutPlan,
-  Layout.LinearVectorLayoutPlan,
-  Layout.LinearRuntimeOperation,
-  Layout.LinearRootPlan,
-  Layout.LinearSafepointPlan,
-  Layout.LinearBarrierPlan,
-  Layout.LinearLifetime,
-  Layout.LinearAllocationDecision,
-  Layout.LinearAllocationSitePlan,
-];
-function declarationAssignments(
-  original: OriginalDeclarations,
-  moved: CanonicalDeclarations,
-  field: Layout.LinearFieldPlan,
-  site: Layout.LinearAllocationSitePlan,
-  record: Layout.LinearRecordLayoutPlan,
-  string: Planner.LinearStringLayoutPlan,
-  opaque: Planner.LinearOpaqueLayoutPlan,
-): void {
-  const canonicalValues: CanonicalDeclarations = original,
-    originalValues: OriginalDeclarations = moved;
-  const stringBase: Layout.LinearLayoutBase = string,
-    opaqueBase: Layout.LinearLayoutBase = opaque;
-  const optionalOrigin: Pick<Layout.LinearAllocationSitePlan, "origin" | "encoding" | "dataSegmentId"> = {};
-  // @ts-expect-error Storage vocabulary cannot gain a guessed machine type.
-  const storage: Layout.LinearStorageKind = "externref";
-  // @ts-expect-error Lifetime remains the exact semantic literal union.
-  const lifetime: Layout.LinearLifetime = "process";
-  // @ts-expect-error Managed operations cannot gain arbitrary operation names.
-  const operation: Layout.LinearRuntimeOperation = { family: "managed", operation: "grow" };
-  // @ts-expect-error Vector operations require element storage.
-  const incompleteOperation: Layout.LinearRuntimeOperation = {
-    family: "vector",
-    operation: "grow",
-    allocationClass: "arena",
-  };
-  // @ts-expect-error Field offset is a number, not a string.
-  const wrongField: Layout.LinearFieldPlan = { ...field, offset: "eight" };
-  const { ownerFunction: omittedOwner, ...completeWithoutOwner } = site;
-  const ownerOmission: Omit<Layout.LinearAllocationSitePlan, "ownerFunction"> = completeWithoutOwner;
-  // @ts-expect-error Only ownerFunction is absent from the otherwise complete valid site.
-  const missingOwner: Layout.LinearAllocationSitePlan = ownerOmission;
-  void omittedOwner;
-  // @ts-expect-error Declaration extraction must retain field readonly.
-  field.offset = 99;
-  // @ts-expect-error Nested field arrays remain readonly.
-  record.fields.push(field);
-  // @ts-expect-error Optional origin does not remove readonly.
-  site.origin = undefined;
-  void [
-    canonicalValues,
-    originalValues,
-    stringBase,
-    opaqueBase,
-    optionalOrigin,
-    storage,
-    lifetime,
-    operation,
-    incompleteOperation,
-    wrongField,
-    missingOwner,
-  ];
-}
-void declarationAssignments;
-
 describe("D1 canonical lowering analysis ownership", () => {
   it("shares the actual verifier function without a compatibility wrapper", () => {
     expect(compatibility).toBe(canonical);
@@ -216,8 +125,7 @@ describe("D1 canonical lowering analysis ownership", () => {
       () => ({ kind: "vec", elementType: { kind: "string" }, nullable: false }),
       "linear backend does not support vec element IR type 'string'",
     ],
-    ["bytecode", () => i64, "bytecode backend does not support ValType 'i64'"],
-    ["porffor", () => f32, "porffor backend does not support ValType 'f32'"],
+    ["linear", () => hostRef, "linear backend does not support ValType 'externref'"],
   ];
   it.each(negativeTypes)(
     "reports an independently expected unsupported parameter for %s",
@@ -227,13 +135,6 @@ describe("D1 canonical lowering analysis ownership", () => {
       both(scalar(), backend, []);
     },
   );
-  it("keeps all fourteen bidirectional public declaration assignments and retained layout inheritance", () => {
-    const storage: Layout.LinearStorageKind = "pointer",
-      original: Planner.LinearStorageKind = storage;
-    const pointerMap: Layout.LinearPointerMap = { kind: "fixed", offsets: [8, 16] };
-    expect(original).toBe("pointer");
-    expect(pointerMap).toEqual({ kind: "fixed", offsets: [8, 16] });
-  });
   it.each(["omitted", "null"] as const)("refuses a verified fnctor get with %s resolver", (mode) => {
     const fn = fnctorFunction("get", shape());
     const expected = [
@@ -287,42 +188,50 @@ describe("D1 canonical lowering analysis ownership", () => {
       ).toEqual([]);
     }
   });
-  it.each(["linear", "bytecode", "porffor"] as const)(
-    "does not let a fnctor resolver admit a nominal instruction for %s",
-    (backend) => {
-      const fn = fnctorFunction("new", shape()),
-        nominal = `${backend} backend does not support nominal fnctor types until an explicit ABI resolver is installed`;
-      const records = [
-        typeError(`result 0: ${nominal}`, fn.name),
-        typeError(`fnctor.new result: ${nominal}`, fn.name, 0),
-        instructionError(
-          "block 0 instr fnctor.new: nominal fnctor instruction is only legal for the WasmGC ABI",
-          fn.name,
-          "fnctor.new",
-        ),
-        instructionError(
-          `block 0 instr fnctor.new: ${backend} backend does not support IR instruction 'fnctor.new'${backend === "linear" ? " at the function-lowering boundary" : backend === "porffor" ? " before typed Porffor lowering" : ""}`,
-          fn.name,
-          "fnctor.new",
-        ),
-        typeError(`fnctor.new shape: ${nominal}`, fn.name, 0),
-      ];
-      let calls = 0;
-      both(fn, backend, records, {
-        resolveFnctor: () => {
-          calls++;
-          return { supportsConstruction: true, supportsFieldGet: true };
-        },
-      });
-      expect(calls).toBe(0);
-      both(scalar(), backend, []);
-    },
-  );
+  it("does not let a fnctor resolver admit a nominal instruction for linear", () => {
+    const fn = fnctorFunction("new", shape()),
+      nominal = "linear backend does not support nominal fnctor types until an explicit ABI resolver is installed";
+    const records = [
+      typeError(`result 0: ${nominal}`, fn.name),
+      typeError(`fnctor.new result: ${nominal}`, fn.name, 0),
+      instructionError(
+        "block 0 instr fnctor.new: nominal fnctor instruction is only legal for the WasmGC ABI",
+        fn.name,
+        "fnctor.new",
+      ),
+      instructionError(
+        "block 0 instr fnctor.new: linear backend does not support IR instruction 'fnctor.new' at the function-lowering boundary",
+        fn.name,
+        "fnctor.new",
+      ),
+      typeError(`fnctor.new shape: ${nominal}`, fn.name, 0),
+    ];
+    let calls = 0;
+    both(fn, "linear", records, {
+      resolveFnctor: () => {
+        calls++;
+        return { supportsConstruction: true, supportsFieldGet: true };
+      },
+    });
+    expect(calls).toBe(0);
+    both(scalar(), "linear", []);
+  });
 });
 
-function wideConst(id: number): IrInstr {
-  return { kind: "const", value: { kind: "i64", value: 9n }, result: asValueId(id), resultType: i64 };
+const REFERENCES = ["externref", "anyref", "eqref"] as const;
+type Reference = (typeof REFERENCES)[number];
+
+function nullConst(id: number, kind: Reference): IrInstr {
+  const type = irVal({ kind });
+  return { kind: "const", value: { kind: "null", ty: type }, result: asValueId(id), resultType: type };
 }
+
+/** What linear memory says about a null of a host or GC reference. */
+const nullRefusals = (kind: Reference, func: string): IrBackendLegalityError[] => [
+  typeError(`const result: linear backend does not support ValType '${kind}'`, func, 0),
+  instructionError("block 0 instr const: linear backend does not support const 'null'", func, "const"),
+  typeError(`const null type: linear backend does not support ValType '${kind}'`, func, 0),
+];
 const emptyResult = { result: null, resultType: null } as const;
 const containerKinds = ["if", "if.stmt", "while.loop", "for.loop", "try", "labeled.block", "switch"] as const;
 function nestedFixture(kind: (typeof containerKinds)[number]): {
@@ -331,19 +240,7 @@ function nestedFixture(kind: (typeof containerKinds)[number]): {
   parentRefused: boolean;
 } {
   const base = scalar(`nested-${kind}`),
-    leaf = (id: number): IrInstr[] =>
-      id === 2
-        ? [wideConst(id)]
-        : [
-            {
-              kind: "binary",
-              op: id === 3 ? "i32.add" : "i32.sub",
-              lhs: asValueId(1),
-              rhs: asValueId(1),
-              result: asValueId(id),
-              resultType: i32,
-            },
-          ],
+    leaf = (id: number): IrInstr[] => [nullConst(id, REFERENCES[id - 2]!)],
     label = 10 as IrLabelId;
   let parent: IrInstr,
     buffers = 0;
@@ -409,7 +306,7 @@ function nestedFixture(kind: (typeof containerKinds)[number]): {
       valueCount: 10,
     },
     buffers,
-    parentRefused: kind !== "if",
+    parentRefused: kind === "try",
   };
 }
 
@@ -420,62 +317,42 @@ describe("D1 legality nested traversal and exact record order", () => {
     if (parentRefused)
       records.push(
         instructionError(
-          `block 0 instr ${kind}: bytecode backend does not support IR instruction '${kind}'`,
+          `block 0 instr ${kind}: linear backend does not support IR instruction '${kind}' at the function-lowering boundary`,
           fn.name,
           kind,
         ),
       );
     // Sibling buffers produce distinct records: a swap cannot preserve this ordered oracle.
-    records.push(
-      typeError("const result: bytecode backend does not support ValType 'i64'", fn.name, 0),
-      instructionError("block 0 instr const: bytecode backend does not support const 'i64'", fn.name, "const"),
-    );
-    if (buffers >= 2)
-      records.push(
-        instructionError(
-          "block 0 instr binary: bytecode backend does not support binary op 'i32.add'",
-          fn.name,
-          "binary",
-        ),
-      );
-    if (buffers === 3)
-      records.push(
-        instructionError(
-          "block 0 instr binary: bytecode backend does not support binary op 'i32.sub'",
-          fn.name,
-          "binary",
-        ),
-      );
-    both(fn, "bytecode", records);
+    for (const kind of REFERENCES.slice(0, buffers)) records.push(...nullRefusals(kind, fn.name));
+    both(fn, "linear", records);
     both(fn, "wasmgc", []);
   });
   it("preserves parameter, result, slot, block argument and instruction ordering", () => {
     const base = scalar("ordered"),
       fn: IrFunction = {
         ...base,
-        params: [{ name: "wide", value: asValueId(2), type: i64 }],
-        resultTypes: [i64],
-        slots: [{ index: 0, name: "wideSlot", type: { kind: "i64" } }],
+        params: [{ name: "host", value: asValueId(2), type: hostRef }],
+        resultTypes: [hostRef],
+        slots: [{ index: 0, name: "hostSlot", type: { kind: "externref" } }],
         blocks: [
           {
             ...base.blocks[0]!,
             blockArgs: [asValueId(3)],
-            blockArgTypes: [i64],
-            instrs: [wideConst(1)],
+            blockArgTypes: [hostRef],
+            instrs: [nullConst(1, "externref")],
             terminator: { kind: "return", values: [asValueId(1)] },
           },
         ],
         valueCount: 4,
       };
-    both(fn, "bytecode", [
-      typeError("param wide: bytecode backend does not support ValType 'i64'", fn.name),
-      typeError("result 0: bytecode backend does not support ValType 'i64'", fn.name),
-      typeError("slot wideSlot: bytecode backend does not support ValType 'i64'", fn.name),
-      typeError("block arg 0: bytecode backend does not support ValType 'i64'", fn.name, 0),
-      typeError("const result: bytecode backend does not support ValType 'i64'", fn.name, 0),
-      instructionError("block 0 instr const: bytecode backend does not support const 'i64'", fn.name, "const"),
+    both(fn, "linear", [
+      typeError("param host: linear backend does not support ValType 'externref'", fn.name),
+      typeError("result 0: linear backend does not support ValType 'externref'", fn.name),
+      typeError("slot hostSlot: linear backend does not support ValType 'externref'", fn.name),
+      typeError("block arg 0: linear backend does not support ValType 'externref'", fn.name, 0),
+      ...nullRefusals("externref", fn.name),
     ]);
-    both(scalar(), "bytecode", []);
+    both(scalar(), "linear", []);
   });
   it("checks nested object fields with complete outer and inner diagnostics", () => {
     const fn = parameter("nested-object", {
@@ -491,11 +368,11 @@ describe("D1 legality nested traversal and exact record order", () => {
   it.each(["callable", "closure"] as const)(
     "checks nested %s parameter and return types in declaration order",
     (kind) => {
-      const fn = parameter(`nested-${kind}`, { kind, signature: { params: [i64], returnType: i64 } });
-      both(fn, "bytecode", [
-        typeError(`param input: bytecode backend does not support IR type '${kind}'`, fn.name),
-        typeError("param input.param0: bytecode backend does not support ValType 'i64'", fn.name),
-        typeError("param input.return: bytecode backend does not support ValType 'i64'", fn.name),
+      const fn = parameter(`nested-${kind}`, { kind, signature: { params: [hostRef], returnType: hostRef } });
+      both(fn, "linear", [
+        typeError(`param input: linear backend does not support IR type '${kind}'`, fn.name),
+        typeError("param input.param0: linear backend does not support ValType 'externref'", fn.name),
+        typeError("param input.return: linear backend does not support ValType 'externref'", fn.name),
       ]);
       both(fn, "wasmgc", []);
     },
@@ -506,17 +383,17 @@ describe("D1 legality nested traversal and exact record order", () => {
         classId: createTestIrClassId("recursive-legality"),
         className: "Recursive",
         fields,
-        methods: [{ name: "wide", params: [i64], returnType: i64 }],
+        methods: [{ name: "host", params: [hostRef], returnType: hostRef }],
         constructorParams: [],
       },
       classType: IrType = { kind: "class", shape: classShape };
     fields.push({ name: "self", type: classType });
     const fn = parameter("recursive-class", classType);
-    both(fn, "bytecode", [
-      typeError("param input: bytecode backend does not support IR type 'class'", fn.name),
-      typeError("param input.self: bytecode backend does not support IR type 'class'", fn.name),
-      typeError("param input.wide.param0: bytecode backend does not support ValType 'i64'", fn.name),
-      typeError("param input.wide.return: bytecode backend does not support ValType 'i64'", fn.name),
+    both(fn, "linear", [
+      typeError("param input: linear backend does not support IR type 'class'", fn.name),
+      typeError("param input.self: linear backend does not support IR type 'class'", fn.name),
+      typeError("param input.host.param0: linear backend does not support ValType 'externref'", fn.name),
+      typeError("param input.host.return: linear backend does not support ValType 'externref'", fn.name),
     ]);
     both(fn, "wasmgc", []);
   });

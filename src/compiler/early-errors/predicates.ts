@@ -5,6 +5,7 @@
 // is individually unit-testable. None of these mutate shared state — they are
 // pure functions of the AST.
 import { ts, forEachChild } from "../../ts-api.js";
+import { unlabelled } from "../../shared/function-labels.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
@@ -506,9 +507,9 @@ export function isInsideIteration(node: ts.Node, label?: string): boolean {
       return false;
     }
     if (label) {
-      // continue LABEL: the label must be on an iteration statement
+      // continue LABEL: the label must be in the label set of an iteration statement (§14.7.1.1 LoopContinues)
       if (ts.isLabeledStatement(current) && current.label.text === label) {
-        return isIterationStatement(current.statement);
+        return isIterationStatement(unlabelled(current));
       }
     } else {
       // continue (no label): any enclosing iteration statement
