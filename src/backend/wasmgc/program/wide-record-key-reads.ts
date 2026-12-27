@@ -33,7 +33,7 @@ export function wideKeyReader(
     general.kind === "fused" ? n(0) : get(OBJECT),
     { op: "call", funcIdx },
   ];
-  const table = tableKeyRead(d, 3 + locals.length);
+  const table = tableKeyRead(d, KEY_PLACE, 3 + locals.length);
   return {
     name: "__read_wide_key",
     typeIdx,

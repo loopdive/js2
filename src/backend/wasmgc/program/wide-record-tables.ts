@@ -13,6 +13,8 @@ import {
   objectAs,
   objectIs,
   recordGet,
+  recordSet,
+  unlessSame,
   eqz,
   block,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -21,7 +23,7 @@ import { searchByIdentity } from "../../../runtime/wasmgc/values/object-key-bodi
 import { OBJECT_FIELD as O, PROP_ENTRY_FIELD as E } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { hashOf, type WideLayout } from "./wide-record-layout.js";
+import { hashOf, PLACE, type WideLayout } from "./wide-record-layout.js";
 
 const and = { op: "i32.and" } as const;
 const [OBJECT, KEY] = [0, 1];
@@ -80,8 +82,12 @@ export const flagsAre = (
 /** The block's end is the general operation: out of `hit`, the loop, its block and the block around them. */
 export const GENERAL = 3;
 
-/** Returns the value of an own data property from the table of an object or of a function. */
-export function tableKeyRead(d: WideLayout, first: number) {
+/**
+ * Returns the value of an own data property from the table of an object or of a function. Most programs call the functions
+ * of one object by most names, as in `scanner.next()`, so the key's place remembers the object and its entry. A table keeps
+ * the entry of a key until the key is deleted, which marks the entry.
+ */
+export function tableKeyRead(d: WideLayout, place: number, first: number) {
   const { at, locals } = localSlotTable(first, tableLocals(d));
   const root = d.records?.closure?.root;
   const functionTable: NeutralInstr[] =
@@ -104,9 +110,22 @@ export function tableKeyRead(d: WideLayout, first: number) {
           objectAs(d.object),
           set(at.owner),
         ];
+  const value: NeutralInstr[] = [get(at.entry), recordGet(d.propEntry, E.value), { op: "return" }];
+  const isData = (depth: number) => flagsAre(d, at, flags.accessor | flags.tombstone, 0, depth);
+  const remembered = block([
+    ...[get(OBJECT), get(place), recordGet(d.place, PLACE.holder), ...unlessSame],
+    ...[get(place), recordGet(d.place, PLACE.entry), set(at.entry)],
+    ...isData(0),
+    ...value,
+  ]);
+  const remember: NeutralInstr[] = [
+    ...[get(place), get(OBJECT), recordSet(d.place, PLACE.holder)],
+    ...[get(place), get(at.entry), recordSet(d.place, PLACE.entry)],
+  ];
   return {
     locals,
     body: block([
+      remembered,
       get(OBJECT),
       objectIs(d.object),
       ifEmpty<NeutralInstr>([get(OBJECT), objectAs(d.object), set(at.owner)], functionTable),
@@ -117,12 +136,7 @@ export function tableKeyRead(d: WideLayout, first: number) {
       get(at.mask),
       and,
       set(at.slot),
-      searchTable(d, at, [
-        ...flagsAre(d, at, flags.accessor | flags.tombstone, 0, GENERAL),
-        get(at.entry),
-        recordGet(d.propEntry, E.value),
-        { op: "return" },
-      ]),
+      searchTable(d, at, [...isData(GENERAL), ...remember, ...value]),
     ]),
   };
 }
