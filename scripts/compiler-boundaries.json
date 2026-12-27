@@ -7187,6 +7187,14 @@
       "layer": "foundation"
     },
     {
+      "path": "src/ir/analysis/borrowed-methods.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10031",
+      "nextBoundary": "Move the source-only borrowed-method guess to the frontend once the configured TypeScript facade is available inside that boundary."
+    },
+    {
       "path": "src/ir/analysis/prototype-method-targets.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

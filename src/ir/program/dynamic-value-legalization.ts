@@ -726,8 +726,8 @@ export function legalizeDynamicValues(
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
         const named = symbol === undefined ? undefined : namedAccessOfHelper(symbol);
-        if (named?.access === "call") return sharedMethodCall(objectStatics, instr, definitions, named.name);
-        if (named !== undefined) return namedReadFunction(memberAccess, instr, named.name);
+        if (named?.access === "read") return namedReadFunction(memberAccess, instr, named.name);
+        if (named !== undefined) return sharedMethodCall(objectStatics, instr, definitions, named);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
         const defaultOf = symbol === undefined ? undefined : defaultPrototypeOfHelper(symbol);
         if (defaultOf !== undefined) return defaultPrototypeFunction(objectStatics, instr, defaultOf);
