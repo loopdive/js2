@@ -99,7 +99,7 @@ export function optimizePreparedIrProgramIr(
       groupsIterations: limits.groupsIterations,
       widensLoops: limits.groupsIterations && backend === "linear" && standalone && controls.laneWidth !== "open",
       searchesInRuns: backend === "linear",
-      bulkElements: groupsIterations ? BULK_ELEMENTS[backend] : undefined,
+      bulkElements: limits.groupsIterations ? BULK_ELEMENTS[backend] : undefined,
       batch: input.policy.stringConcatMany?.batch ?? "off",
       verifyDominanceNaive,
       verifyIntermediateAllocations,
