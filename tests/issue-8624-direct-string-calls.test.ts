@@ -11,11 +11,10 @@ import {
   CHANGED_METHODS,
   DIRECT_CALLS,
   HASH,
+  LOOKUP,
   OTHER_RECEIVERS,
 } from "./helpers/string-method-programs.js";
 
-/** Compare a method that was looked up with the realm's: at the call, and where an element's field is read. */
-const COMPARISONS = ["__js_strict_eq", "__same_read_builtin"];
 /** A compile takes seconds, and much longer on a machine that is busy. */
 const SLOW = 180_000;
 
@@ -32,7 +31,7 @@ async function run(bodies: Readonly<Record<string, string>>, target: VectorProgr
   return {
     answers: byTitle(values),
     wanted: byTitle(names.map((name) => expected(source, name))),
-    compares: COMPARISONS.some((name) => binary.includes(name)),
+    looksUp: binary.includes(LOOKUP),
   };
 }
 
@@ -40,9 +39,9 @@ describe.each<VectorProgramTarget>(["standalone", "linear"])("#8624 string metho
   it(
     "calls a method that only strings have without a comparison",
     async () => {
-      const { answers, wanted, compares } = await run(DIRECT_CALLS, target);
+      const { answers, wanted, looksUp } = await run(DIRECT_CALLS, target);
       expect(answers).toEqual(wanted);
-      expect(compares).toBe(false);
+      expect(looksUp).toBe(false);
     },
     SLOW,
   );
@@ -50,9 +49,9 @@ describe.each<VectorProgramTarget>(["standalone", "linear"])("#8624 string metho
   it.each(Object.entries(CHANGED_METHODS))(
     "sees a method changed %s",
     async (title, body) => {
-      const { answers, wanted, compares } = await run({ [title]: body }, target, TOP_LEVEL + HASH);
+      const { answers, wanted, looksUp } = await run({ [title]: body }, target, TOP_LEVEL + HASH);
       expect(answers).toEqual(wanted);
-      expect(compares).toBe(true);
+      expect(looksUp).toBe(true);
     },
     SLOW,
   );

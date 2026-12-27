@@ -18,6 +18,11 @@ const DROPS: Record<string, string> = {
   "a generator that nobody resumes": `function* g() { yield "unused"; } if (typeof g !== "function") throw 1;`,
   "what only such a function calls": `function f() { g(); } function g() { return "unused"; } if (typeof f !== "function") throw 1;`,
   "a function in such a function": `const f = () => [1].map(() => "unused"); if (typeof f !== "function") throw 1;`,
+  // (#10163) Nothing parses the text as JSON.
+  "a method of a property, beside a source text with the key __proto__": `
+    const source = 'o["__proto__"]', o = {};
+    o[source.slice(3)] = { m() { return "unused"; } };
+    if (o.m?.()) throw 1;`,
   "a CommonJS module's export": `${BUNDLER}
     var requireLib = commonJS({ "lib.js"(exports, module) {
       function List() { this.size = 0; }
@@ -238,6 +243,12 @@ const CARRIED: readonly string[] = [
   `var o={length(){ran()},name(){}};for(const k of Object.getOwnPropertyNames((()=>{}).bind()))o[k]()`,
   `var t={};t[Object.keys({["__proto__"]:1})[0]]={f(){ran()}};t.f()`,
   `var t={};for(const k of Object.keys(JSON.parse('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(globalThis.JSON.parse('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(JSON[["par","se"].join("")]('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(['{"__proto__":1}'].map(JSON.parse)[0]))t[k]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(new Proxy(JSON.parse,{})('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `var t={};for(const k of Object.keys(Object.getOwnPropertyDescriptors(JSON).parse.value('{"__proto__":1}')))t[k]={f(){ran()}};t.f()`,
+  `var keys=(s)=>Object.keys(JSON.parse(s)),t={};for(const k of keys('{"__proto__":1}'))t[k]={f(){ran()}};t.f()`,
   `Array.prototype[1]="b";var o={a(){},b(){ran()}};o[Object.keys({a:1})[1]]()`,
   `import({toString(){ran();throw 1}}).catch(()=>{})`,
   `Object.defineProperty(String.prototype,"toLocaleString",{get(){ran();return ()=>""}});["a"].toLocaleString()`,
