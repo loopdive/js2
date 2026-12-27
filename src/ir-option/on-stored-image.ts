@@ -10,8 +10,9 @@ import { obtainableGlobals, spelledNames } from "../compiler/run-time-names.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
-import { compiledLibrary, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
+import { compiledLibrary, ensureLibraryStore, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
+import type { LibraryLink } from "../shared/contracts/library-link.js";
 
 /** The globals whose library no image holds. */
 const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.includes(name));
@@ -27,7 +28,10 @@ const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): bo
 type ImageChoice = LibraryImageSource | typeof NODE_LIBRARY;
 
 /** The smallest image a program can use, if any: by the names it has, and by whether it may print objects. */
-export function imageFor(ast: MultiTypedAST): ImageChoice | undefined {
+export function imageFor(ast: MultiTypedAST, libraryLink: LibraryLink | undefined): ImageChoice | undefined {
+  if (libraryLink === "whole-program") return undefined;
+  // An explicit link can use a library even when no store was installed.
+  if (libraryLink) ensureLibraryStore();
   if (!hasLibraryStore()) return undefined;
   // What wakes a program is exported by its entry, which would turn a script into a module.
   if (holdsNodeLibrary(ast)) return ts.isExternalModule(ast.entryFile) ? NODE_LIBRARY : undefined;
