@@ -41,7 +41,7 @@ import { MemoryRegions } from "./memory-regions.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
-import { recursiveFunctions } from "./recursive-functions.js";
+import { type MemoryAtEnd, memoryAtEnds } from "./memory-at-end.js";
 import { SequenceScans } from "./sequence-scans.js";
 import { jobEnd } from "./shared-job.js";
 import { StaticImage } from "./static-image.js";
@@ -125,6 +125,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly tests: TypeTests;
   readonly regions: MemoryRegions;
   readonly allocating: AllocatingCode;
+  readonly #atEnd: ReadonlyMap<number, MemoryAtEnd>;
   readonly loopFields: LoopFields;
   readonly heap: Heap;
   readonly scans: SequenceScans;
@@ -176,14 +177,10 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const calls = new CallGraph(program);
     this.#places = new FunctionPlaces(library.functions, program.functions.length, calls);
     const keeps = nested || keepsObjects(program, this.types, calls);
-    const recursive = recursiveFunctions(program, calls);
-    this.allocating = new AllocatingCode(
-      program,
-      this.types,
-      // What the host calls while a function runs may keep objects behind those of the function.
-      nested ? new Set() : tidyFunctions(program, this.types, calls, free),
-      recursive,
-    );
+    // What the host calls while a function runs may keep objects behind those of the function.
+    const tidy = nested ? new Set<number>() : tidyFunctions(program, this.types, calls, free);
+    this.allocating = new AllocatingCode(program, this.types, tidy);
+    this.#atEnd = memoryAtEnds(program, this.types, calls, tidy, this.allocating);
     this.loopFields = new LoopFields(program, this.types, calls);
     this.#host = new HostRegions(
       this,
@@ -239,7 +236,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       locals: fn.locals,
       body: fn.body,
       exported: this.#exportedFunctions.has(index),
-      memoryAtEnd: this.allocating.atEnd(index, fn.body),
+      memoryAtEnd: this.#atEnd.get(index),
     });
     const { exported, runsLoopPasses } = fn;
     return { ...this.#function(fn.name, signature, locals, body), exported, runsLoopPasses };
@@ -277,6 +274,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       // A name can hold a number of the program. The backend's own tell what the global is for.
       ...[this.#output.types, this.#output.globals.map((global, index) => (index < globals ? global.init : global))],
       ...[this.heap.reusedObject, this.types.answers(types), this.functions.answers, this.allocating.answers(indices)],
+      indices.map((index) => this.#atEnd.get(index)),
       ...[indices.filter((index) => this.#exportedFunctions.has(index)), indices.length - functions],
     ];
     return textOf(answers);

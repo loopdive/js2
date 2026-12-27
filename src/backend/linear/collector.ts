@@ -7,7 +7,8 @@
 // - before a pass of a loop. It moves only what lies behind the place where the heap ended when the loop began to run. The
 //   functions that called this one, and the operands below the loop, got their values before, so they refer to nothing
 //   there. That leaves the variables of the function itself, globals and older objects;
-// - where a recursive function ends (#10017), the same way. Of its variables only the results are left.
+// - where a function with a loop (#10157) or a recursive one (#10017) ends, the same way. Of its variables only the
+//   results are left.
 //
 // It copies what can be reached behind the top of the heap, in the order in which it finds it, and moves the copies down
 // to where the first object that may move was. Every reference is written once, with the address the object has in the end.
@@ -18,12 +19,16 @@ import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, I64, i32, i64, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
 import type { LoweredGlobal } from "./function-lowering.js";
+import type { MemoryAtEnd } from "./memory-at-end.js";
 import type { ModuleSink } from "./module-sink.js";
 import { HEADER_COUNT, HEADER_TYPE, type Layouts, load, store } from "./record-layout.js";
 import { REGION_SIZE, type StaticImage } from "./static-image.js";
 import { TypeSwitch } from "./type-switch.js";
 import { isAddress, unboxAddress } from "./value-code.js";
 import type { WeakRecords } from "./weak-records.js";
+
+/** A function that has what it no longer keeps collected when it ends. */
+export type CollectsAtEnd = Exclude<MemoryAtEnd, "gives back">;
 
 type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
 
@@ -32,6 +37,12 @@ type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
  * call reads everything the program keeps, one in a loop only what lies in front of the loop and what its passes made.
  */
 const LEAST_GROWTH = { call: 1 << 22, loop: 1 << 20 } as const;
+/**
+ * A function looks at its memory when it ends if it has allocated so many bytes. In a recursion the garbage of each call
+ * adds up. Any other function may have built what the program goes on using, and copying that takes nearly as long as
+ * building it, so only much memory is worth it. A function around it sees what several have left.
+ */
+const LEAST_AT_END = { "collects in recursion": 1 << 20, collects: 1 << 25 } as const;
 /** A loop's limit may stay as high as this, however small the heap is: up to there is always room for the copies. */
 const SAFE_LIMIT = 1 << 30;
 /**
@@ -88,6 +99,12 @@ const START = {
   ended: (): number => 0,
   /** Where the heap ended when the last of them ended. */
   lastEnd: (): number => 0,
+  /** Where the heap ended after the last collection at the end of a function that is not recursive (#10157). */
+  settled: (): number => 0,
+  /** So many bytes before that it kept. */
+  survived: (): number => 0,
+  /** So many such functions have ended since then that had allocated little else. */
+  repeats: (): number => 0,
   /** Objects from this address on move. */
   from: (): number => 0,
   /** While objects move, a copy lies so many bytes behind its place. */
@@ -218,45 +235,93 @@ export class Collector {
     return this.#collect([get(start)], live, "loopLimit");
   }
 
+  /** `[] -> [i32]`: whether a function that ends has allocated much, when it began to run where the heap ended at `start`. */
+  isMuchAtEnd(start: number, atEnd: CollectsAtEnd): Instr[] {
+    return [this.#allocator.top, get(start), op("i32.sub"), i32(LEAST_AT_END[atEnd]), op("i32.ge_u")];
+  }
+  /** `[] -> [i32]`: whether it should collect then. `newest` pushes the highest address among its results. */
+  isDueAtEnd(start: number, newest: readonly Instr[], atEnd: CollectsAtEnd): Instr[] {
+    return atEnd === "collects in recursion"
+      ? [get(start), this.#isDueInRecursion()]
+      : [get(start), ...newest, this.#isDueAfterResult()];
+  }
   /**
-   * `[] -> [i32]`: whether a recursive function that ends should collect, when it began to run where the heap ended at
-   * `start`. What it has allocated has to pay for the work, or a function around it may collect more at once. The work is
-   * to copy what is in use, perhaps as much as the last such function kept, and to read what lies in front of `start`. The
-   * latter does not count when there would soon be no room for the copies.
+   * `[start, newest] -> [i32]`: whether at least half of the work is for what is new. The work is to read what lies in
+   * front of `start`, unless there would soon be no room for the copies, and to copy what the function has allocated.
+   *
+   * New is what no collection at the end of a function has kept yet. What the last one kept was often the result of a
+   * function that this one called, and nobody needs it any more. So it counts as new, unless it may be in the results of
+   * this function, too. But something else may keep it, and each function around this one would copy it again. So only the
+   * first, second, fourth, eighth and so on of them do.
+   */
+  #isDueAfterResult(): Instr {
+    const { top } = this.#allocator;
+    const [start, newest, allocated, survived, work] = [0, 1, 2, 3, 4];
+    const [settled, repeats] = [this.#read("settled"), this.#read("repeats")];
+    const isHalf = [get(work), i32(1), op("i32.shr_u"), op("i32.ge_u")];
+    const body = (): Instr[] => [
+      ...[top, get(start), op("i32.sub"), set(allocated)],
+      ...[...this.#inFront(allocated), get(allocated), op("i32.add"), set(work)],
+      // The last collection may have been in front of this function, or the heap may have shrunk since.
+      ...[settled, get(start), op("i32.gt_u"), settled, top, op("i32.le_u"), op("i32.and")],
+      when([
+        ...[this.#read("survived"), get(allocated)],
+        ...[this.#read("survived"), get(allocated)],
+        op("i32.lt_u"),
+        op("select"),
+        set(survived),
+      ]),
+      ...[get(allocated), get(survived), op("i32.sub"), ...isHalf],
+      when([i32(0), this.#write("repeats"), i32(1), op("return")]),
+      ...[get(newest), get(start), op("i32.lt_u"), get(allocated), ...isHalf, op("i32.and")],
+      when(
+        [
+          ...[repeats, i32(1), op("i32.add"), this.#write("repeats")],
+          ...[repeats, repeats, i32(1), op("i32.sub"), op("i32.and"), op("i32.eqz")],
+        ],
+        [i32(0)],
+        I32,
+      ),
+    ];
+    return call(this.#sink.helper("__collect_is_due_at_end", [I32, I32], [I32], [I32, I32, I32], body));
+  }
+  /** `[] -> [bytes]`: what lies before the address in the first variable, or zero if there is little room behind the heap. */
+  #inFront(allocated: number): Instr[] {
+    const hasLittleRoom = [get(allocated), ...this.#rest(2), op("i32.ge_u")];
+    return [i32(0), get(0), this.#read("base"), op("i32.sub"), ...hasLittleRoom, op("select")];
+  }
+  /**
+   * `[start] -> [i32]`: the same for a recursive function (#10017). A function around it may collect more at once, so what
+   * it has allocated has to be four times the work. The copies are perhaps as much as the last such function kept.
    *
    * What the functions allocated that have ended has to pay for the work, too. Otherwise a chain of calls returns that all
    * allocated before the last one ended, and probably nobody needs the memory any more.
    */
-  isDueAtEnd(start: number): Instr[] {
+  #isDueInRecursion(): Instr {
     const { top } = this.#allocator;
     const [allocated, from, work] = [1, 2, 3];
     const [ended, lastEnd] = [this.#read("ended"), this.#read("lastEnd")];
-    const hasLittleRoom = [get(allocated), ...this.#rest(2), op("i32.ge_u")];
     const body = (): Instr[] => [
       ...[top, get(0), op("i32.sub"), set(allocated)],
       // New is what lies behind the last end, or behind `start` when the last end was before or the heap has shrunk since.
       ...[lastEnd, get(0), lastEnd, get(0), op("i32.sub"), get(allocated), op("i32.le_u"), op("select"), set(from)],
       ...[ended, top, get(from), op("i32.sub"), op("i32.add"), this.#write("ended"), top, this.#write("lastEnd")],
-      ...[i32(0), get(0), this.#read("base"), op("i32.sub"), ...hasLittleRoom, op("select")],
+      ...this.#inFront(allocated),
       ...[this.#read("kept"), i32(1), op("i32.shl"), op("i32.add"), set(work)],
       ...[get(allocated), i32(2), op("i32.shr_u"), get(work), op("i32.ge_u")],
       ...[ended, get(work), op("i32.ge_u"), op("i32.and")],
     ];
-    const isDue = call(this.#sink.helper("__collect_is_due_at_end", [I32], [I32], [I32, I32, I32], body));
-    return [
-      ...[top, get(start), op("i32.sub"), i32(LEAST_GROWTH.loop), op("i32.ge_u")],
-      when([get(start), isDue], [i32(0)], I32),
-    ];
+    return call(this.#sink.helper("__collect_is_due_in_recursion", [I32], [I32], [I32, I32, I32], body));
   }
-  /** `[] -> []`: collects what such a function has allocated. `results` are its variables that are read again. */
-  atEnd(start: number, results: readonly Variable[]): Instr[] {
+  /** `[] -> []`: collects what a function that ends has allocated. `results` are its variables that are read again. */
+  atEnd(start: number, results: readonly Variable[], atEnd: CollectsAtEnd): Instr[] {
     const { top } = this.#allocator;
-    return [
-      ...this.#move([get(start)], results),
-      ...[top, get(start), op("i32.sub"), this.#write("kept")],
-      ...[i32(0), this.#write("ended"), top, this.#write("lastEnd")],
-      this.lowerLoopLimit(),
-    ];
+    const kept = [top, get(start), op("i32.sub")];
+    const noted =
+      atEnd === "collects in recursion"
+        ? [...kept, this.#write("kept"), i32(0), this.#write("ended"), top, this.#write("lastEnd")]
+        : [...kept, this.#write("survived"), top, this.#write("settled")];
+    return [...this.#move([get(start)], results), ...noted, this.lowerLoopLimit()];
   }
 
   #collect(from: Instr[], live: readonly Variable[], limit: HeapVariable): Instr[] {
@@ -349,7 +414,7 @@ export class Collector {
     const [from, shift] = [this.#read("from"), this.#read("shift")];
     const [address, bytes, copy] = [0, 1, 2];
     return this.#sink.helper("__move", [I32], [I32], [I32, I32], () => [
-      ...[get(address), from, op("i32.lt_u"), when([get(address), op("return")])],
+      ...[get(address), from, op("i32.le_u"), when([get(address), op("return")])],
       ...[get(address), ...load(HEADER_TYPE), i32(MOVED), op("i32.eq")],
       when([get(address), ...load(HEADER_COUNT), op("return")]),
       ...[get(address), get(address), call(this.#size()), op("i32.add"), ...blockEnd(), get(address), op("i32.sub")],

@@ -65,16 +65,16 @@ export class CallGraph {
     });
   }
 
+  /** The functions whose code names the one at `index` in a call. */
+  callers(index: number): readonly number[] {
+    return this.#callers[index]!;
+  }
+
   /** The calls that stand in `code` itself. */
   calls(code: readonly NeutralInstr[]): Calls {
     const { direct, any } = callsIn(code);
     const followed = direct.filter((instr) => instr.op === "return_call" || this.#follows(instr));
     return { functions: new Set(followed.map(({ funcIdx }) => physicalFunctionIndex(this.#program, funcIdx))), any };
-  }
-
-  /** The functions whose code names the one at `index` in a call. */
-  callersOf(index: number): readonly number[] {
-    return this.#callers[index]!;
   }
 
   /** The `targets` and every function whose calls may lead to one of them. None of `except` is one, nor leads to one. */

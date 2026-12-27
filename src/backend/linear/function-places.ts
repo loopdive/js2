@@ -21,7 +21,7 @@ export class FunctionPlaces {
   constructor(library: number, functions: number, calls: CallGraph) {
     this.#library = library;
     const isAdded = (index: number): boolean =>
-      !this.isOfLibrary(index) && calls.callersOf(index).some((caller) => this.isOfLibrary(caller));
+      !this.isOfLibrary(index) && calls.callers(index).some((caller) => this.isOfLibrary(caller));
     // An added function may call another one.
     for (let more = library > 0; more; ) {
       const found = Array.from({ length: functions - library }, (_, position) => library + position).filter(isAdded);

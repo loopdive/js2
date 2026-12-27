@@ -218,6 +218,10 @@ export class DeclaredTypes {
     if (type.typeIdx < 0) return true;
     return this.primitive(type.typeIdx) === undefined && this.definition(type.typeIdx).kind !== "func";
   }
+  /** Whether a function of `type` can return the address of an object. */
+  returnsReference(type: number): boolean {
+    return this.signature(type).results.some((result) => this.isReference(result));
+  }
   /** The core Wasm type of a local, global, parameter or result of `type`. */
   carrier(type: ValType): ValType {
     switch (type.kind) {

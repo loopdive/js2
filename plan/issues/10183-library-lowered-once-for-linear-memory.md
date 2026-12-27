@@ -13,7 +13,7 @@ area: backend, testing
 goal: test262-conformance
 sprint: current
 parent: 8538
-related: [8635, 9840, 10145, 10160]
+related: [8635, 9840, 10145, 10157, 10160]
 ---
 
 # The library's functions, lowered for linear memory once
@@ -70,3 +70,6 @@ tests, and each lowers the library again, with nearly the same result since #101
   `kept-library.ts` now, with one shared `textOf` for the two places that compare code as text. Not taken up: one form
   for all `answers`. `TypeTests` and `LoopFields` are asked for a few of many possible questions, so they compare only
   those; the others have one answer for the whole library.
+- Joined with #10157, which decides for the whole program what a function does with its memory when it ends: that is one
+  of the compared answers. 135 programs without a library are the same as with #10157 alone, and the 12 tests in one
+  process are again the same as each alone.
