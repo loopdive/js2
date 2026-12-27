@@ -17,7 +17,7 @@ import { effectsOf } from "../analysis/effects.js";
 import { instructionsOf } from "../analysis/loop-constants.js";
 import { CopyBudget } from "../analysis/loop-copies.js";
 import { seesEarlierRun, seesLoop } from "../analysis/loop-slots.js";
-import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa } from "../analysis/slot-ssa.js";
+import { isIrLoop, slotSsaOf, type IrLoop, type SlotDef, type SlotSsa } from "../analysis/slot-ssa.js";
 import { savedConversions, unprovenBoundsOf, type UnprovenBounds } from "../analysis/unproven-bounds.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { labelOf } from "../core/labels.js";
@@ -153,10 +153,14 @@ class LoopChoice {
 
   /** Whether something behind `loop`, or its next run, reads what it wrote to `slot`. */
   private outlives(slot: number, loop: IrLoop, inside: ReadonlySet<IrInstr>): boolean {
+    const behind = new Set<SlotDef>();
+    const inNextRun = new Set<SlotDef>();
     return [...usersIn(this.fn).reads.of(slot)].some((value) => {
       const read = value as IrValueId;
-      const seesOlder = inside.has(this.ranges.defs.get(read)!) ? seesEarlierRun : seesLoop;
-      return seesOlder(this.ssa.reaching.get(read)!, loop, inside);
+      const def = this.ssa.reaching.get(read)!;
+      return inside.has(this.ranges.defs.get(read)!)
+        ? seesEarlierRun(def, loop, inside, inNextRun)
+        : seesLoop(def, loop, inside, behind);
     });
   }
 }
