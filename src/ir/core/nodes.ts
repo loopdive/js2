@@ -2221,7 +2221,7 @@ const NO_BUFFERS: readonly InstrBuffer[] = [];
  * update; then before else; body/catch/finally) so callers that care about
  * order (def registration) get it for free.
  */
-function nestedBuffers(instr: IrInstr): readonly InstrBuffer[] {
+export function nestedBuffers(instr: IrInstr): readonly InstrBuffer[] {
   const names = bufferFields(instr.kind);
   // Most instructions hold no buffer, and every pass walks this way.
   if (names.length === 0) return NO_BUFFERS;
