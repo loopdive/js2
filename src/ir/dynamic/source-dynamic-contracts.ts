@@ -27,7 +27,6 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
-import type { RealmNeeds } from "../analysis/object-flow/realm-needs.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import type { TypeOracle } from "../../checker/oracle.js";
@@ -822,7 +821,7 @@ export function programDynamicContracts(
     sealedFacts,
     keepsStringMethods,
     needs,
-  }: {
+  }: Pick<ProgramObjectFacts, "sealedFacts" | "keepsStringMethods" | "needs"> & {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
     readonly numberFormatOwner: IrSourceId;
@@ -833,11 +832,6 @@ export function programDynamicContracts(
     /** (#9218) `LegalizationProgram.realmCode`. */
     readonly realmCode?: IrFuncRef;
     readonly moduleExports: ModuleExports;
-    /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
-    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "literals" | "bodies">;
-    readonly keepsStringMethods?: ProgramObjectFacts["keepsStringMethods"];
-    /** (#9999) The same of what the program needs of the realm. */
-    readonly needs?: RealmNeeds;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
