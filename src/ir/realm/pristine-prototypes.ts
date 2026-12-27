@@ -131,15 +131,15 @@ export interface OwnCode {
   readonly keepsStringMethods?: boolean;
 }
 
-/** Whether every method of a string is the realm's. The flow does not see code that is made of a text. */
-export function stringMethodsAreKept(
+/** (#8624) The places where a method of a string may change. The flow does not see code that is made of a text. */
+export function stringMethodRoutes(
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
   { freezesBuiltIns = false, keepsStringMethods = false }: OwnCode,
-): boolean {
+): readonly ts.Node[] {
   const isHarmless =
     freezesBuiltIns || (keepsStringMethods && !ownSources(sourceFiles).some((file) => sourceRunsDynamicCode(file)));
-  return prototypesArePristine("String", isHarmless ? sourcesOfLibraries(sourceFiles) : sourceFiles, isNumber);
+  return prototypeRoutes("String", isHarmless ? sourcesOfLibraries(sourceFiles) : sourceFiles, isNumber);
 }
 
 /**

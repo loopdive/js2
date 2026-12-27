@@ -33,7 +33,7 @@ computed keys and calls, and counts a store into an unknown value for all object
 - `object-flow/built-ins.ts`: `keepsMethods(path)` asks that for every method.
 - `classes/sealed-program.ts`: `ProgramObjectFacts.keepsStringMethods`, beside the other answers of the same run. The
   analysis runs already, so this costs no compile time worth naming.
-- `realm/pristine-prototypes.ts`: `stringMethodsAreKept` joins the two proofs. The syntax still answers for the realm's
+- `realm/pristine-prototypes.ts`: `stringMethodRoutes` joins the two proofs. The syntax still answers for the realm's
   libraries, which the flow leaves out, and for code that is made of a text.
 
 - Two gaps of the flow that the review found, through which a change stayed unseen: `built-ins/runs.ts` did not run a
