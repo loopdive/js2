@@ -28,6 +28,8 @@ const isFile = (node: BoundNode): node is BoundFile => ts.isSourceFile(node);
 const nameOf = (scope: BoundNode): string | undefined =>
   ts.isFunctionExpression(scope) || ts.isClassExpression(scope) ? scope.name?.text : undefined;
 
+/** The object of a function's arguments. Outside of a function the name is an ordinary one. */
+const ARGUMENTS = newSymbol(SymbolFlags.Property, "arguments");
 const hasArguments = (scope: ts.Node): boolean => ts.isFunctionLike(scope) && !ts.isArrowFunction(scope);
 
 /** Code in an enum or a namespace names the members of all its declarations. */
@@ -49,7 +51,7 @@ function boundName(
     const member = hasMembersInScope(scope) ? scope.symbol?.exports?.get(key as ts.__String) : undefined;
     if (member && member.flags & (meaning | SymbolFlags.Alias)) return member;
     if (isFile(scope)) return exportedAs(key, scope, meaning) ?? outside();
-    if (name === "arguments" && hasArguments(scope)) return outside();
+    if (name === "arguments" && hasArguments(scope)) return meaning & ARGUMENTS.flags ? ARGUMENTS : undefined;
     if (nameOf(scope) === name && scope.symbol && scope.symbol.flags & meaning) return scope.symbol;
   }
   return outside();
@@ -118,7 +120,6 @@ const WITHOUT_DECLARATION: ReadonlyMap<string, ts.Symbol> = new Map(
   (
     [
       ["undefined", SymbolFlags.Property],
-      ["arguments", SymbolFlags.Property],
       ["globalThis", SymbolFlags.Module],
     ] as const
   ).map(([name, flags]) => [name, newSymbol(flags, name)]),

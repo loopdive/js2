@@ -13,7 +13,8 @@
 //
 // Parts of TypeScript 5.9.3, changed: chosen and joined by scripts/import-typescript-syntax.mjs. Do not edit.
 
-export const ECMASCRIPT = `/// <reference lib="decorators" />
+export const ECMASCRIPT = `/// <reference no-default-lib="true"/>
+/// <reference lib="decorators" />
 /// <reference lib="decorators.legacy" />
 declare var NaN: number;
 declare var Infinity: number;
@@ -1120,6 +1121,7 @@ toLocaleString(locales?: string | string[], options?: Intl.DateTimeFormatOptions
 toLocaleDateString(locales?: string | string[], options?: Intl.DateTimeFormatOptions): string;
 toLocaleTimeString(locales?: string | string[], options?: Intl.DateTimeFormatOptions): string;
 }
+/// <reference no-default-lib="true"/>
 interface Array<T> {
 find<S extends T>(predicate: (value: T, index: number, obj: T[]) => value is S, thisArg?: any): S | undefined;
 find(predicate: (value: T, index: number, obj: T[]) => unknown, thisArg?: any): T | undefined;
@@ -1248,6 +1250,7 @@ toLocaleString(locales: string | string[], options?: Intl.NumberFormatOptions): 
 interface Float64Array<TArrayBuffer extends ArrayBufferLike> {
 toLocaleString(locales: string | string[], options?: Intl.NumberFormatOptions): string;
 }
+/// <reference no-default-lib="true"/>
 interface Map<K, V> {
 clear(): void;
 delete(key: K): boolean;
@@ -1308,6 +1311,7 @@ new <T extends WeakKey = WeakKey>(values?: readonly T[] | null): WeakSet<T>;
 readonly prototype: WeakSet<WeakKey>;
 }
 declare var WeakSet: WeakSetConstructor;
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.iterable" />
 interface Generator<T = unknown, TReturn = any, TNext = any> extends IteratorObject<T, TReturn, TNext> {
 next(...[value]: [] | [TNext]): IteratorResult<T, TReturn>;
@@ -1329,6 +1333,7 @@ readonly length: number;
 readonly name: string;
 readonly prototype: GeneratorFunction;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.symbol" />
 interface SymbolConstructor {
 readonly iterator: unique symbol;
@@ -1534,6 +1539,7 @@ new (elements: Iterable<number>): Float64Array<ArrayBuffer>;
 from(elements: Iterable<number>): Float64Array<ArrayBuffer>;
 from<T>(elements: Iterable<T>, mapfn?: (v: T, k: number) => number, thisArg?: any): Float64Array<ArrayBuffer>;
 }
+/// <reference no-default-lib="true"/>
 interface PromiseConstructor {
 readonly prototype: Promise<any>;
 new <T>(executor: (resolve: (value: T | PromiseLike<T>) => void, reject: (reason?: any) => void) => void): Promise<T>;
@@ -1545,6 +1551,7 @@ resolve<T>(value: T): Promise<Awaited<T>>;
 resolve<T>(value: T | PromiseLike<T>): Promise<Awaited<T>>;
 }
 declare var Promise: PromiseConstructor;
+/// <reference no-default-lib="true"/>
 interface ProxyHandler<T extends object> {
 apply?(target: T, thisArg: any, argArray: any[]): any;
 construct?(target: T, argArray: any[], newTarget: Function): object;
@@ -1565,6 +1572,7 @@ revocable<T extends object>(target: T, handler: ProxyHandler<T>): { proxy: T; re
 new <T extends object>(target: T, handler: ProxyHandler<T>): T;
 }
 declare var Proxy: ProxyConstructor;
+/// <reference no-default-lib="true"/>
 declare namespace Reflect {
 function apply<T, A extends readonly any[], R>(
 target: (this: T, ...args: A) => R,
@@ -1603,6 +1611,7 @@ receiver?: any,
 function set(target: object, propertyKey: PropertyKey, value: any, receiver?: any): boolean;
 function setPrototypeOf(target: object, proto: object | null): boolean;
 }
+/// <reference no-default-lib="true"/>
 interface SymbolConstructor {
 readonly prototype: Symbol;
 (description?: string | number): symbol;
@@ -1610,6 +1619,7 @@ for(key: string): symbol;
 keyFor(sym: symbol): string | undefined;
 }
 declare var Symbol: SymbolConstructor;
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.symbol" />
 interface SymbolConstructor {
 readonly hasInstance: unique symbol;
@@ -1735,6 +1745,7 @@ readonly [Symbol.species]: SetConstructor;
 interface ArrayBufferConstructor {
 readonly [Symbol.species]: ArrayBufferConstructor;
 }
+/// <reference no-default-lib="true"/>
 interface Array<T> {
 includes(searchElement: T, fromIndex?: number): boolean;
 }
@@ -1768,9 +1779,11 @@ includes(searchElement: number, fromIndex?: number): boolean;
 interface Float64Array<TArrayBuffer extends ArrayBufferLike> {
 includes(searchElement: number, fromIndex?: number): boolean;
 }
+/// <reference no-default-lib="true"/>
 declare namespace Intl {
 function getCanonicalLocales(locale?: string | readonly string[]): string[];
 }
+/// <reference no-default-lib="true"/>
 interface ObjectConstructor {
 values<T>(o: { [s: string]: T; } | ArrayLike<T>): T[];
 values(o: {}): any[];
@@ -1778,10 +1791,12 @@ entries<T>(o: { [s: string]: T; } | ArrayLike<T>): [string, T][];
 entries(o: {}): [string, any][];
 getOwnPropertyDescriptors<T>(o: T): { [P in keyof T]: TypedPropertyDescriptor<T[P]>; } & { [x: string]: PropertyDescriptor; };
 }
+/// <reference no-default-lib="true"/>
 interface String {
 padStart(maxLength: number, fillString?: string): string;
 padEnd(maxLength: number, fillString?: string): string;
 }
+/// <reference no-default-lib="true"/>
 declare namespace Intl {
 interface DateTimeFormatPartTypesRegistry {
 day: any;
@@ -1805,6 +1820,7 @@ interface DateTimeFormat {
 formatToParts(date?: Date | number): DateTimeFormatPart[];
 }
 }
+/// <reference no-default-lib="true"/>
 interface Int8ArrayConstructor {
 new (): Int8Array<ArrayBuffer>;
 }
@@ -1832,9 +1848,11 @@ new (): Float32Array<ArrayBuffer>;
 interface Float64ArrayConstructor {
 new (): Float64Array<ArrayBuffer>;
 }
+/// <reference no-default-lib="true"/>
 interface DateConstructor {
 UTC(year: number, monthIndex?: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number): number;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.symbol" />
 /// <reference lib="es2015.symbol.wellknown" />
 interface SharedArrayBuffer {
@@ -1867,6 +1885,7 @@ xor(typedArray: Int8Array<ArrayBufferLike> | Uint8Array<ArrayBufferLike> | Int16
 readonly [Symbol.toStringTag]: "Atomics";
 }
 declare var Atomics: Atomics;
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2018.asynciterable" />
 interface AsyncGenerator<T = unknown, TReturn = any, TNext = any> extends AsyncIteratorObject<T, TReturn, TNext> {
 next(...[value]: [] | [TNext]): Promise<IteratorResult<T, TReturn>>;
@@ -1888,6 +1907,7 @@ readonly length: number;
 readonly name: string;
 readonly prototype: AsyncGeneratorFunction;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.symbol" />
 /// <reference lib="es2015.iterable" />
 interface SymbolConstructor {
@@ -1907,6 +1927,7 @@ interface AsyncIterableIterator<T, TReturn = any, TNext = any> extends AsyncIter
 interface AsyncIteratorObject<T, TReturn = unknown, TNext = unknown> extends AsyncIterator<T, TReturn, TNext> {
 [Symbol.asyncIterator](): AsyncIteratorObject<T, TReturn, TNext>;
 }
+/// <reference no-default-lib="true"/>
 declare namespace Intl {
 type LDMLPluralRule = "zero" | "one" | "two" | "few" | "many" | "other";
 type PluralRuleType = "cardinal" | "ordinal";
@@ -1962,9 +1983,11 @@ interface NumberFormat {
 formatToParts(number?: number | bigint): NumberFormatPart[];
 }
 }
+/// <reference no-default-lib="true"/>
 interface Promise<T> {
 finally(onfinally?: (() => void) | undefined | null): Promise<T>;
 }
+/// <reference no-default-lib="true"/>
 interface RegExpMatchArray {
 groups?: {
 [key: string]: string;
@@ -1978,6 +2001,7 @@ groups?: {
 interface RegExp {
 readonly dotAll: boolean;
 }
+/// <reference no-default-lib="true"/>
 type FlatArray<Arr, Depth extends number> = {
 done: Arr;
 recur: Arr extends ReadonlyArray<infer InnerArr> ? FlatArray<InnerArr, [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20][Depth]>
@@ -2003,25 +2027,30 @@ this: A,
 depth?: D,
 ): FlatArray<A, D>[];
 }
+/// <reference no-default-lib="true"/>
 declare namespace Intl {
 interface DateTimeFormatPartTypesRegistry {
 unknown: never;
 }
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.iterable" />
 interface ObjectConstructor {
 fromEntries<T = any>(entries: Iterable<readonly [PropertyKey, T]>): { [k: string]: T; };
 fromEntries(entries: Iterable<readonly any[]>): any;
 }
+/// <reference no-default-lib="true"/>
 interface String {
 trimEnd(): string;
 trimStart(): string;
 trimLeft(): string;
 trimRight(): string;
 }
+/// <reference no-default-lib="true"/>
 interface Symbol {
 readonly description: string | undefined;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2020.intl" />
 interface BigIntToLocaleStringOptions {
 localeMatcher?: string;
@@ -2170,12 +2199,14 @@ interface NumberFormat {
 format(value: number | bigint): string;
 }
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2020.intl" />
 interface Date {
 toLocaleString(locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions): string;
 toLocaleDateString(locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions): string;
 toLocaleTimeString(locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions): string;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2018.intl" />
 declare namespace Intl {
 type UnicodeBCP47LocaleIdentifier = string;
@@ -2372,10 +2403,12 @@ new (locales?: LocalesArgument, options?: PluralRulesOptions): PluralRules;
 supportedLocalesOf(locales: LocalesArgument, options?: { localeMatcher?: "lookup" | "best fit"; }): string[];
 }
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2020.intl" />
 interface Number {
 toLocaleString(locales?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions): string;
 }
+/// <reference no-default-lib="true"/>
 interface PromiseFulfilledResult<T> {
 status: "fulfilled";
 value: T;
@@ -2389,6 +2422,7 @@ interface PromiseConstructor {
 allSettled<T extends readonly unknown[] | []>(values: T): Promise<{ -readonly [P in keyof T]: PromiseSettledResult<Awaited<T[P]>>; }>;
 allSettled<T>(values: Iterable<T | PromiseLike<T>>): Promise<PromiseSettledResult<Awaited<T>>[]>;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2020.bigint" />
 interface Atomics {
 add(typedArray: BigInt64Array<ArrayBufferLike> | BigUint64Array<ArrayBufferLike>, index: number, value: bigint): bigint;
@@ -2403,6 +2437,7 @@ wait(typedArray: BigInt64Array<ArrayBufferLike>, index: number, value: bigint, t
 notify(typedArray: BigInt64Array<ArrayBufferLike>, index: number, count?: number): number;
 xor(typedArray: BigInt64Array<ArrayBufferLike> | BigUint64Array<ArrayBufferLike>, index: number, value: bigint): bigint;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.iterable" />
 /// <reference lib="es2020.intl" />
 /// <reference lib="es2020.symbol.wellknown" />
@@ -2412,6 +2447,7 @@ toLocaleLowerCase(locales?: Intl.LocalesArgument): string;
 toLocaleUpperCase(locales?: Intl.LocalesArgument): string;
 localeCompare(that: string, locales?: Intl.LocalesArgument, options?: Intl.CollatorOptions): number;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.iterable" />
 /// <reference lib="es2015.symbol" />
 interface SymbolConstructor {
@@ -2423,6 +2459,7 @@ interface RegExpStringIterator<T> extends IteratorObject<T, BuiltinIteratorRetur
 interface RegExp {
 [Symbol.matchAll](str: string): RegExpStringIterator<RegExpMatchArray>;
 }
+/// <reference no-default-lib="true"/>
 declare namespace Intl {
 interface DateTimeFormatPartTypesRegistry {
 fractionalSecond: any;
@@ -2473,6 +2510,7 @@ new (locales?: LocalesArgument, options?: ListFormatOptions): ListFormat;
 supportedLocalesOf(locales: LocalesArgument, options?: Pick<ListFormatOptions, "localeMatcher">): UnicodeBCP47LocaleIdentifier[];
 };
 }
+/// <reference no-default-lib="true"/>
 interface AggregateError extends Error {
 errors: any[];
 }
@@ -2486,10 +2524,12 @@ interface PromiseConstructor {
 any<T extends readonly unknown[] | []>(values: T): Promise<Awaited<T[number]>>;
 any<T>(values: Iterable<T | PromiseLike<T>>): Promise<Awaited<T>>;
 }
+/// <reference no-default-lib="true"/>
 interface String {
 replaceAll(searchValue: string | RegExp, replaceValue: string): string;
 replaceAll(searchValue: string | RegExp, replacer: (substring: string, ...args: any[]) => string): string;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.symbol.wellknown" />
 interface WeakRef<T extends WeakKey> {
 readonly [Symbol.toStringTag]: "WeakRef";
@@ -2510,6 +2550,7 @@ readonly prototype: FinalizationRegistry<any>;
 new <T>(cleanupCallback: (heldValue: T) => void): FinalizationRegistry<T>;
 }
 declare var FinalizationRegistry: FinalizationRegistryConstructor;
+/// <reference no-default-lib="true"/>
 interface Array<T> {
 at(index: number): T | undefined;
 }
@@ -2549,6 +2590,7 @@ at(index: number): bigint | undefined;
 interface BigUint64Array<TArrayBuffer extends ArrayBufferLike> {
 at(index: number): bigint | undefined;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2021.promise" />
 interface ErrorOptions {
 cause?: unknown;
@@ -2596,6 +2638,7 @@ message?: string,
 options?: ErrorOptions,
 ): AggregateError;
 }
+/// <reference no-default-lib="true"/>
 declare namespace Intl {
 interface SegmenterOptions {
 localeMatcher?: "best fit" | "lookup" | undefined;
@@ -2629,9 +2672,11 @@ supportedLocalesOf(locales: LocalesArgument, options?: Pick<SegmenterOptions, "l
 };
 function supportedValuesOf(key: "calendar" | "collation" | "currency" | "numberingSystem" | "timeZone" | "unit"): string[];
 }
+/// <reference no-default-lib="true"/>
 interface ObjectConstructor {
 hasOwn(o: object, v: PropertyKey): boolean;
 }
+/// <reference no-default-lib="true"/>
 interface RegExpMatchArray {
 indices?: RegExpIndicesArray;
 }
@@ -2646,9 +2691,11 @@ groups?: {
 interface RegExp {
 readonly hasIndices: boolean;
 }
+/// <reference no-default-lib="true"/>
 interface String {
 at(index: number): string | undefined;
 }
+/// <reference no-default-lib="true"/>
 interface Array<T> {
 findLast<S extends T>(predicate: (value: T, index: number, array: T[]) => value is S, thisArg?: any): S | undefined;
 findLast(predicate: (value: T, index: number, array: T[]) => unknown, thisArg?: any): T | undefined;
@@ -2965,9 +3012,11 @@ toReversed(): BigUint64Array<ArrayBuffer>;
 toSorted(compareFn?: (a: bigint, b: bigint) => number): BigUint64Array<ArrayBuffer>;
 with(index: number, value: bigint): BigUint64Array<ArrayBuffer>;
 }
+/// <reference no-default-lib="true"/>
 interface WeakKeyTypes {
 symbol: symbol;
 }
+/// <reference no-default-lib="true"/>
 declare namespace Intl {
 interface NumberFormatOptionsUseGroupingRegistry {
 min2: never;
@@ -3000,6 +3049,7 @@ formatRange(start: number | bigint | StringNumericLiteral, end: number | bigint 
 formatRangeToParts(start: number | bigint | StringNumericLiteral, end: number | bigint | StringNumericLiteral): NumberRangeFormatPart[];
 }
 }
+/// <reference no-default-lib="true"/>
 interface ArrayBuffer {
 get maxByteLength(): number;
 get resizable(): boolean;
@@ -3011,16 +3061,19 @@ transferToFixedLength(newByteLength?: number): ArrayBuffer;
 interface ArrayBufferConstructor {
 new (byteLength: number, options?: { maxByteLength?: number; }): ArrayBuffer;
 }
+/// <reference no-default-lib="true"/>
 interface MapConstructor {
 groupBy<K, T>(
 items: Iterable<T>,
 keySelector: (item: T, index: number) => K,
 ): Map<K, T[]>;
 }
+/// <reference no-default-lib="true"/>
 interface String {
 isWellFormed(): boolean;
 toWellFormed(): string;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2024.collection" />
 interface ReadonlySetLike<T> {
 keys(): Iterator<T>;
@@ -3045,6 +3098,7 @@ isSubsetOf(other: ReadonlySetLike<unknown>): boolean;
 isSupersetOf(other: ReadonlySetLike<unknown>): boolean;
 isDisjointFrom(other: ReadonlySetLike<unknown>): boolean;
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.symbol" />
 /// <reference lib="es2015.iterable" />
 /// <reference lib="es2018.asynciterable" />
@@ -3102,6 +3156,7 @@ interface IteratorObject<T, TReturn, TNext> extends Disposable {
 }
 interface AsyncIteratorObject<T, TReturn, TNext> extends AsyncDisposable {
 }
+/// <reference no-default-lib="true"/>
 /// <reference lib="es2015.symbol" />
 /// <reference lib="es2015.iterable" />
 interface Float16Array<TArrayBuffer extends ArrayBufferLike = ArrayBufferLike> {
@@ -3194,7 +3249,8 @@ interface DataView<TArrayBuffer extends ArrayBufferLike> {
 getFloat16(byteOffset: number, littleEndian?: boolean): number;
 setFloat16(byteOffset: number, value: number, littleEndian?: boolean): void;
 }`;
-export const DOM = `interface AddEventListenerOptions extends EventListenerOptions {
+export const DOM = `/// <reference no-default-lib="true"/>
+interface AddEventListenerOptions extends EventListenerOptions {
 once?: boolean;
 passive?: boolean;
 signal?: AbortSignal;
@@ -18787,7 +18843,8 @@ type WebTransportErrorSource = "session" | "stream";
 type WorkerType = "classic" | "module";
 type WriteCommandType = "seek" | "truncate" | "write";
 type XMLHttpRequestResponseType = "" | "arraybuffer" | "blob" | "document" | "json" | "text";`;
-export const DECORATORS = `type ClassMemberDecoratorContext =
+export const DECORATORS = `/// <reference no-default-lib="true"/>
+type ClassMemberDecoratorContext =
 | ClassMethodDecoratorContext
 | ClassGetterDecoratorContext
 | ClassSetterDecoratorContext
@@ -18892,7 +18949,8 @@ set(object: This, value: Value): void;
 addInitializer(initializer: (this: This) => void): void;
 readonly metadata: DecoratorMetadata;
 }`;
-export const LEGACY_DECORATORS = `declare type ClassDecorator = <TFunction extends Function>(target: TFunction) => TFunction | void;
+export const LEGACY_DECORATORS = `/// <reference no-default-lib="true"/>
+declare type ClassDecorator = <TFunction extends Function>(target: TFunction) => TFunction | void;
 declare type PropertyDecorator = (target: Object, propertyKey: string | symbol) => void;
 declare type MethodDecorator = <T>(target: Object, propertyKey: string | symbol, descriptor: TypedPropertyDescriptor<T>) => TypedPropertyDescriptor<T> | void;
 declare type ParameterDecorator = (target: Object, propertyKey: string | symbol | undefined, parameterIndex: number) => void;`;

@@ -300,7 +300,10 @@ ${types
   .join("\n")}
 `;
 
-/** The text of a declaration file without its comments. Those that refer to another file stand first and stay. */
+/**
+ * The text of a declaration file without its comments. Those that refer to another file, or mark the text as the default
+ * library (`hasNoDefaultLib`, by which the compiler tells it from the program), stand first and stay.
+ */
 function withoutComments(name) {
   const source = readFileSync(join(lib, `lib.${name}.d.ts`), "utf8");
   const scanner = ts.createScanner(ts.ScriptTarget.ESNext, /*skipTrivia*/ false, ts.LanguageVariant.Standard, source);
@@ -312,7 +315,7 @@ function withoutComments(name) {
     if (kind === ts.SyntaxKind.TemplateTail) inTemplate = false;
     const part = scanner.getTokenText();
     const isComment = kind === ts.SyntaxKind.SingleLineCommentTrivia || kind === ts.SyntaxKind.MultiLineCommentTrivia;
-    if (!isComment || part.startsWith("/// <reference lib=")) kept += part;
+    if (!isComment || part.startsWith("/// <reference ")) kept += part;
   }
   return kept.replace(/\s*\n\s*/g, "\n").trim();
 }

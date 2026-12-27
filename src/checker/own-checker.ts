@@ -54,6 +54,9 @@ const ABOUT_TYPES: Partial<ts.TypeChecker> = {
   getNumberType: () => FOUND_TYPES.number,
   getStringType: () => FOUND_TYPES.string,
   getBooleanType: () => FOUND_TYPES.boolean,
+  getBigIntType: () => FOUND_TYPES.bigint,
+  getUndefinedType: () => FOUND_TYPES.undefined,
+  getNullType: () => FOUND_TYPES.null,
   getContextualType: () => undefined,
   getSignaturesOfType: (type, kind) =>
     kind === ts.SignatureKind.Call ? type.getCallSignatures() : type.getConstructSignatures(),

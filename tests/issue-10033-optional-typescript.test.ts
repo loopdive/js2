@@ -34,6 +34,19 @@ describe("#10033 without the package", () => {
     }
   });
 
+  // Its checker answered both: that a member is the library's own, and that a script may have a variable `arguments`.
+  it.each([
+    ["a String method on a value that is none", `if ("".normalize.call(42) !== "42") throw new Error("text");`],
+    ["a method of a String's HTML", `if ("".anchor.call(4, 2) !== '<a name="2">4</a>') throw new Error("text");`],
+    ["`arguments` outside of a function", `[arguments] = [2]; if (arguments !== 2) throw new Error(arguments);`],
+  ])("runs %s", async (_name, source) => {
+    const { compile } = await compilerBeside(undefined);
+    const { errors, binary } = await compile(source, { fileName: "a.js", skipSemanticDiagnostics: true });
+    expect(errors).toEqual([]);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
+    (exports._start as (() => void) | undefined)?.();
+  });
+
   it.each([
     [undefined, /needs the package "typescript" in version 5\.9\. Install it: npm install --save-dev typescript@5\.9/],
     ["6.0", /in version 5\.9, but finds 6\.0/],
