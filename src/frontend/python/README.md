@@ -61,6 +61,10 @@ A value of the type `C` can always be None, whether the annotation says
 `C | None` or `C`, because Python does not check annotations either: the access
 to an attribute checks it and raises Python's `AttributeError`.
 
+Bit operators (`&`, `|`, `^`, `~`, `<<`, `>>`) take integers and booleans, including
+values known only at run time. Two booleans give a boolean for `&`, `|` and `^`.
+Negative shift counts raise `ValueError`. The usual integer limit applies to results.
+
 Supported: `int`, `float`, `bool`, `str`, lists of numbers,
 strings, lists and instances; functions with constant defaults, module variables;
 classes with `__init__`, `__str__`, `__repr__` and methods; `is`; `if`, `while`, `for` over `range`, lists and strings;
@@ -187,7 +191,7 @@ that only the run knows.
 ## Modules
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
-`lower-statement.ts`, `lower-expression.ts` (with `numbers.ts`,
+`lower-statement.ts`, `lower-expression.ts` (with `numbers.ts`, `bits.ts`,
 `containers.ts`, `instances.ts`, `texts.ts`, `targets.ts`, `annotations.ts`,
 `builtins.ts`, `runtime-calls.ts`; state: `body.ts`, `initialization.ts`,
 `module.ts`; types: `types.ts`,
