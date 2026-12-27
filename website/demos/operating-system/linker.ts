@@ -4,7 +4,13 @@
  * the others when a program starts, or a program with all its files as one module. In both a file finds the others only
  * through a stand-in, which copies what crosses.
  */
-import { type FunctionKind, parseFile } from "../../../src/isolate/parse-file.js";
+import {
+  type FunctionKind,
+  MOST_ARGUMENTS,
+  type ParsedExport,
+  parseFile,
+  relativePath,
+} from "../../../src/isolate/parse-file.js";
 import type * as TS from "typescript";
 import { parseDiagnosticsOf } from "../../../src/checker/misread-syntax.js";
 import { ts } from "../../../src/ts-api.js";
@@ -56,13 +62,19 @@ export function readUnit(files: Files, path: string): Unit {
     const file = fileOf(from.file);
     names.set(file, [...(names.get(file) ?? []), from.name]);
   }
-  return { path, source, imports: names, exports: [...exports].flatMap(([name, kind]) => functionOf(name, kind)) };
+  return {
+    path,
+    source,
+    imports: names,
+    exports: [...exports].flatMap(([name, kind]) => functionOf(path, name, kind)),
+  };
 }
 
-function functionOf(name: string, kind: unknown): Named[] {
-  if (typeof kind !== "object" || kind === null || "refused" in kind || name === "default") return [];
+function functionOf(path: string, name: string, kind: ParsedExport): Named[] {
+  if (kind === "value" || name === "default") return [];
+  if ("refused" in kind) throw new Error(`${path}: ${name} is an ${kind.refused}, which no other module could call`);
   // What is only passed on: how many arguments it takes stands in another file.
-  return [{ name, kind: "parameters" in kind ? (kind as FunctionKind) : { parameters: 8, isVariadic: true } }];
+  return [{ name, kind: "parameters" in kind ? kind : { parameters: MOST_ARGUMENTS, isVariadic: true } }];
 }
 
 /** Python files can be imported and import only Python's own library. */
@@ -75,8 +87,15 @@ function readPython(source: string, path: string): Unit {
   return { path, source, imports: new Map(), exports };
 }
 
-/** Names that code of one file could use to get around the stand-ins, and to the door that all files of a program share. */
-const REFUSED = new Set(["require", "eval", "Function", DOOR]);
+/**
+ * Names that code of one file could use to get around the stand-ins: to run other code, to the door, and to the global
+ * object, which the files of an optimized program share.
+ */
+const REFUSED = new Set(["require", "eval", "Function", "globalThis", "window", "self", DOOR]);
+
+/** Whether `node` only names a member of an object that the code has. */
+const isMemberName = (node: TS.Identifier): boolean =>
+  (ts.isPropertyAccessExpression(node.parent) || ts.isPropertyAssignment(node.parent)) && node.parent.name === node;
 
 function checkCode(text: string, path: string): void {
   const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
@@ -85,7 +104,7 @@ function checkCode(text: string, path: string): void {
   if (mistake)
     throw new Error(`${lineAt(mistake.start!)} ${ts.flattenDiagnosticMessageText(mistake.messageText, " ")}`);
   const visit = (node: TS.Node): void => {
-    const isNamed = (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && REFUSED.has(node.text);
+    const isNamed = ts.isIdentifier(node) && REFUSED.has(node.text) && !isMemberName(node);
     // `import(…)` and `import.meta`: in a declaration the word is no node.
     if (isNamed || node.kind === ts.SyntaxKind.ImportKeyword || ts.isMetaProperty(node))
       throw new Error(`${lineAt(node.getStart())} A program here cannot use ${node.getText()}`);
@@ -94,14 +113,16 @@ function checkCode(text: string, path: string): void {
   visit(tree);
 }
 
-/** The program `root` with all it needs, each behind those it imports. */
+/** The program `root` with all it needs. JavaScript starts them in the opposite order. */
 export function unitsOf(files: Files, root: string): Unit[] {
   const units = new Map<string, Unit>();
+  const seen = new Set<string>();
   const visit = (path: string): void => {
-    if (units.has(path) || path === SYSTEM) return;
+    if (seen.has(path) || path === SYSTEM) return;
     const unit = readUnit(files, path);
-    units.set(path, unit);
+    seen.add(path);
     [...unit.imports.keys()].forEach(visit);
+    units.set(path, unit);
   };
   visit(root);
   for (const { path, imports } of units.values())
@@ -111,11 +132,8 @@ export function unitsOf(files: Files, root: string): Unit[] {
       );
       if (missing) throw new Error(`${path} imports ${missing}, but ${from} exports no such function`);
     }
-  return [...units.values()];
+  return [...units.values()].reverse();
 }
-
-/** How the file `from` names the file `to`. */
-const between = (from: string, to: string): string => `${"../".repeat(from.split("/").length - 1) || "./"}${to}`;
 
 const OWN = "js2/";
 const [CROSSING_FILE, DOOR_FILE, ENTRY_FILE] = [`${OWN}crossing.js`, `${OWN}door.js`, `${OWN}entry.js`];
@@ -124,7 +142,7 @@ const frame = (target: string, exports: readonly Named[]): Files => ({
   [CROSSING_FILE]: CROSSING,
   [DOOR_FILE]: doorSource("./crossing.js"),
   [ENTRY_FILE]: entrySource(
-    { door: "./door.js", crossing: "./crossing.js", target: between(ENTRY_FILE, target) },
+    { door: "./door.js", crossing: "./crossing.js", target: relativePath(ENTRY_FILE, target) },
     exports,
   ),
 });
@@ -134,27 +152,30 @@ export function moduleSources({ path, source, imports, exports }: Unit): Sources
   const files: Record<string, string> = { ...frame(path, exports), [path]: source };
   for (const [from, names] of imports) {
     const file = standInOf(from);
-    const door = between(file, DOOR_FILE);
+    const door = relativePath(file, DOOR_FILE);
     files[file] = from === SYSTEM ? systemSource(door, 0) : linkedSource(door, from, names);
   }
   return { files, entry: ENTRY_FILE };
 }
 
+/** No Python file can import from there: this is no name in Python. */
+const folder = (index: number): string => `${index}-/`;
+
 /** The program as one module. Every file has a folder of its own, where it finds itself and the stand-ins of others. */
 export function programSources(units: readonly Unit[]): Sources {
-  const place = new Map(units.map(({ path }, index) => [path, `m${index}/${path}`]));
+  const place = new Map(units.map(({ path }, index) => [path, `${folder(index)}${path}`]));
   const [root] = units;
   const files: Record<string, string> = { ...frame(place.get(root!.path)!, root!.exports) };
   units.forEach(({ path, source, imports }, index) => {
     files[place.get(path)!] = source;
     for (const from of imports.keys()) {
-      const file = `m${index}/${standInOf(from)}`;
+      const file = `${folder(index)}${standInOf(from)}`;
       files[file] =
         from === SYSTEM
-          ? systemSource(between(file, DOOR_FILE), index)
+          ? systemSource(relativePath(file, DOOR_FILE), index)
           : joinedSource(
-              between(file, CROSSING_FILE),
-              between(file, place.get(from)!),
+              relativePath(file, CROSSING_FILE),
+              relativePath(file, place.get(from)!),
               units.find((unit) => unit.path === from)!.exports,
             );
     }
@@ -163,4 +184,4 @@ export function programSources(units: readonly Unit[]): Sources {
 }
 
 /** The visitor's file that js2 means by `name`. */
-export const originalPath = (name: string): string => name.replace(/^(\.?\/)?(m\d+\/)?/, "");
+export const originalPath = (name: string): string => name.replace(/^(\.?\/)?(\d+-\/)?/, "");

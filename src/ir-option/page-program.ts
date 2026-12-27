@@ -236,7 +236,7 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     if (ts.isIdentifier(node) && readsTag(node)) parts.add("tags");
   };
   // Without an object of the page no name in the program stands for a member of one.
-  const hasObjects = [...globals].some((name) => !givesNoObject(declarationOf(name)!, checker));
+  const hasObjects = [...globals, ...mirrored].some((name) => !givesNoObject(declarationOf(name)!, checker));
   const visit = (node: ts.Node): void => {
     if (hasObjects) visitUseOfObjects(node);
     // A program that only takes them asks with `typeof value === "bigint"`.

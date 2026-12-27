@@ -71,8 +71,9 @@ other file, so one call between linked modules costs 11 µs, and modules that ca
 From the click on an edit to its first picture: 1.3 s, where only the edited file was compiled. The reduction in
 `page-program.ts` brought a file from 5 to 7 s and 710 kB down to about 2 s and 314 kB in Node.
 
-`tests/issue-10099-isolated-files.test.ts` tries to get at the door by computed and listed names, by code from a text and
-by changing built-ins and prototypes; each fails in both forms. This is no proof that nothing else works.
+`tests/issue-10099-isolated-files.test.ts` tries to get at the door by the global object, by code from a text and by
+changing built-ins and prototypes; each fails in both forms. Files cannot name `globalThis`, which those of an optimized
+program would share. This is no proof that nothing else works.
 
-Limits: files import functions by name; Python files import no others; permissions are for all files or none; `Date` and
+Limits: files import functions by name; Python files import no others; reading is for all files or none, and programs write in `home/` only; `Date` and
 timers do not work in programs, `now` does. A file without a permission could still measure time by counting.

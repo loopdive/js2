@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10099) The files and what each may do. The browser keeps what the visitor changed. */
 import type { Files } from "./linker.js";
+import { checkPath } from "./paths.js";
 import { type Grants, isGranted, type Permission } from "./permissions.js";
 import { clear, keep, kept } from "./storage.js";
 
@@ -22,17 +23,16 @@ interface State {
   readonly grants: Grants;
 }
 
-/** Letters that need no care in a shell or an address. */
-const PATH = /^(bin|lib|home)\/[a-z\d][\w.-]*$/i;
+type OnChange = (path?: string, writer?: Worker) => void;
 
 export class Disk {
   private constructor(
     private state: State,
-    private readonly onChange: (path?: string) => void,
+    private readonly onChange: OnChange,
   ) {}
 
   /** `onChange` hears of each file whose text is new, and of new permissions without a file. */
-  static async open(onChange: (path?: string) => void): Promise<Disk> {
+  static async open(onChange: OnChange): Promise<Disk> {
     const state = (await kept("disk", "state")) as State | undefined;
     return new Disk(state ?? { files: FIRST_FILES, grants: FIRST_GRANTS }, onChange);
   }
@@ -55,10 +55,11 @@ export class Disk {
     return this.files[path]!;
   }
 
-  write(path: string, text: string): void {
-    if (!PATH.test(path)) throw new Error(`${path}: a file is in bin/, lib/ or home/, as in home/list.txt`);
+  /** `writer`: the program that wrote it, which knows of the change. */
+  write(path: string, text: string, writer?: Worker): void {
+    checkPath(path);
     if (this.files[path] === text) return;
-    this.change({ files: { ...this.files, [path]: text } }, path);
+    this.change({ files: { ...this.files, [path]: text } }, path, writer);
   }
 
   /** Its permissions go with it: a later file of this name has to be allowed again. */
@@ -82,9 +83,9 @@ export class Disk {
     await clear("builds");
   }
 
-  private change(change: Partial<State>, path?: string): void {
+  private change(change: Partial<State>, path?: string, writer?: Worker): void {
     this.state = { ...this.state, ...change };
     void keep("disk", "state", this.state);
-    this.onChange(path);
+    this.onChange(path, writer);
   }
 }

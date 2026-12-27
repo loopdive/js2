@@ -51,15 +51,24 @@ export class FilesView {
   refresh(path?: string): void {
     if (path !== undefined && path === this.open?.path) {
       if (!this.disk().paths.includes(path)) return void this.edit(this.disk().paths[0]!);
-      if (this.disk().text(path) !== this.open.editor.value()) return void this.edit(path);
+      if (this.disk().text(path) !== this.open.editor.value()) {
+        // A program or a button wrote it: what the editor still has to save is older.
+        this.forgetChange();
+        return void this.edit(path);
+      }
     }
     this.show();
   }
 
-  private save(): void {
+  private forgetChange(): void {
     clearTimeout(this.timer);
-    if (this.timer === undefined || !this.open) return;
     this.timer = undefined;
+  }
+
+  /** Writes what the visitor has just typed, if it is not on the disk yet. */
+  save(): void {
+    if (this.timer === undefined || !this.open) return;
+    this.forgetChange();
     const { path, editor } = this.open;
     if (this.disk().paths.includes(path)) this.disk().write(path, editor.value());
   }

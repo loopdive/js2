@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10099) Puts the terminal, the files and the windows on the page. */
-import { duration } from "../../public/shared/demo.js";
+import { duration, load } from "../../public/shared/demo.js";
 import { element, kilobytes } from "../../public/shared/element.js";
 import { Disk } from "./disk.js";
 import { FilesView } from "./files-view.js";
 import { type Desk, Kernel, type Screen } from "./kernel.js";
+import { programName } from "./paths.js";
 import processWorker from "./process-worker.ts?worker&url";
 import { Shell } from "./shell.js";
 import { shippedPage } from "./shipping.js";
@@ -33,9 +34,12 @@ const desk: Desk = {
     const node = element("div", { className: "window" }, bar, problem, picture);
     byId("windows").append(node);
     let times: number[] = [];
+    let hasStopped = false;
     const screen: Screen = {
       show(text, time) {
         picture.textContent = text;
+        if (hasStopped) problem.hidden = true;
+        hasStopped = false;
         times.push(time);
         if (times.length < TIMED) return;
         speed.textContent = `${duration(times.sort((a, b) => a - b)[TIMED >> 1]!)} per picture`;
@@ -47,7 +51,8 @@ const desk: Desk = {
         problem.hidden = true;
         times = [];
       },
-      fail(message) {
+      fail(message, isStopped = false) {
+        hasStopped = isStopped;
         problem.textContent = message;
         problem.hidden = false;
       },
@@ -64,9 +69,9 @@ function download(name: string, text: string): void {
 }
 
 async function main(): Promise<void> {
-  const disk: Disk = await Disk.open((path) => {
+  const disk: Disk = await Disk.open((path, writer) => {
     files.refresh(path);
-    void kernel.changed(path);
+    void kernel.changed(path, writer);
   });
   const kernel = new Kernel(disk, desk);
 
@@ -74,13 +79,13 @@ async function main(): Promise<void> {
     const texts = Object.fromEntries(given.map((path) => [path, disk.text(path)]));
     const [{ bytes, parts, functions }, worker] = await Promise.all([
       kernel.shipped(root),
-      fetch(processWorker).then((response) => response.text()),
+      load(processWorker).then((response) => response.text()),
     ]);
     const { paths } = parts[0]!;
     const grants = Object.fromEntries(paths.map((path) => [path, disk.grants[path] ?? []]));
     const isWindow = functions.includes("frame");
     const page = shippedPage({ root, bytes, paths, isWindow, files: texts, grants, worker });
-    const name = `${root.replace(/^bin\/|\.\w+$/g, "")}.html`;
+    const name = `${programName(root)}.html`;
     download(name, page);
     return `${name}: ${kilobytes(page.length)}, of which the program is ${kilobytes(bytes.length)}. It runs without js2 and this page.`;
   }
@@ -95,19 +100,27 @@ async function main(): Promise<void> {
       location.reload();
     },
   });
-  const terminal = new Terminal(byId("terminal"), shell);
+  const terminal = new Terminal(byId("terminal"), {
+    run(line) {
+      files.save();
+      return shell.run(line);
+    },
+    interrupt: () => shell.interrupt(),
+    completions: (line) => shell.completions(line),
+  });
   const files = new FilesView(
     byId("files"),
     () => disk,
     (path) => {
-      if (path.startsWith("bin/")) void terminal.enter(path.replace(/^bin\/|\.\w+$/g, ""));
+      if (path.startsWith("bin/")) void terminal.enter(programName(path));
     },
   );
 
-  terminal.print("Type help, or choose a command below. The first one waits for the compiler.");
+  terminal.print("Type help, or choose a command above. The first one waits for the compiler.");
   for (const button of document.querySelectorAll<HTMLButtonElement>("#tries button")) {
     button.disabled = false;
     button.addEventListener("click", () => {
+      files.save();
       const { file, from, to } = button.dataset;
       if (file === undefined) return void terminal.enter(button.textContent!);
       const text = disk.text(file);

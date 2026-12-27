@@ -23,7 +23,7 @@ export const LINK = "link";
 export const CROSSING = `
 
 export function isPlain(value) {
-  if (typeof value === "function" || typeof value === "symbol")
+  if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint")
     throw new TypeError("a " + typeof value + " cannot leave its module, only data can");
   return typeof value !== "object" || value === null;
 }

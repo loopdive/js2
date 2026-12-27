@@ -4,7 +4,7 @@ import "../../playground/ts-lib-files.js";
 import type { Part } from "./instance.js";
 import { compileSources } from "./compile.js";
 import { type Files, moduleSources, programSources, type Sources, type Unit, unitsOf } from "./linker.js";
-import { clear, keep, kept } from "./storage.js";
+import { clear, forget, keep, kept } from "./storage.js";
 
 /** Every file as a module of its own, or all of them as one, which the optimizer sees as a whole. */
 export type Form = "linked" | "joined";
@@ -68,6 +68,21 @@ function atHand(key: string, bytes: Uint8Array): Module {
   return made;
 }
 
+/** So many modules of each form stay. An edit makes one or two. */
+const MOST_KEPT = 60;
+
+async function remember(key: string, form: Form, bytes: Uint8Array): Promise<void> {
+  const list = `${COMPILER}kept ${form}`;
+  const keys = [...(((await kept("builds", list)) as string[] | undefined) ?? []), key];
+  const old = keys.splice(0, Math.max(0, keys.length - MOST_KEPT));
+  await Promise.all([
+    keep("builds", key, bytes),
+    keep("builds", list, keys),
+    ...old.map((each) => forget("builds", each)),
+  ]);
+  for (const each of old) modules.delete(each);
+}
+
 type MadeModule = Module & { readonly made: Made };
 
 async function moduleOf(sources: Sources, form: Form, paths: readonly string[]): Promise<MadeModule> {
@@ -77,7 +92,7 @@ async function moduleOf(sources: Sources, form: Form, paths: readonly string[]):
   const started = performance.now();
   const bytes = await compileSources(sources, form === "joined");
   const time = performance.now() - started;
-  await keep("builds", key, bytes);
+  await remember(key, form, bytes);
   return { ...atHand(key, bytes), made: { paths, time, size: bytes.length } };
 }
 

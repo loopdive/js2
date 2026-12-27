@@ -1,10 +1,11 @@
 // #10099 — the website's page /demos/operating-system/: its programs run linked and optimized, another build goes on where
 // the one before was, and what it refuses.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Disk } from "../website/demos/operating-system/disk.js";
 import { unitsOf } from "../website/demos/operating-system/linker.js";
-import { Process } from "../website/demos/operating-system/process.js";
+import type { Grants } from "../website/demos/operating-system/permissions.js";
+import { Process, type Report } from "../website/demos/operating-system/process.js";
 import { parseLine } from "../website/demos/operating-system/shell.js";
 import { shippedPage } from "../website/demos/operating-system/shipping.js";
 import { answerOf, joined, linked, reportsOf } from "./helpers/operating-system-demo.js";
@@ -17,28 +18,51 @@ it("runs a program of a TypeScript, a JavaScript and a Python file, linked and a
     );
 });
 
-it("goes on with its picture where the build before was", async () => {
-  const counter = (sign: string) => ({
-    "bin/c.js": `export function frame(n = 0) { return { next: n + 1, screen: "${sign}" + n }; }`,
-  });
-  const screens: string[] = [];
-  const process = new Process((report) => "screen" in report && screens.push(report.screen));
+it("goes on where the build before was, also after an error", async () => {
+  const files = (code: string) => ({ "bin/c.js": `import { now } from "system"; ${code}` });
+  const counter = (sign: string) =>
+    files(`export function frame(n = 0) { now(); return { next: n + 1, screen: "${sign}" + n }; }`);
   const start = await linked(counter("a"), "bin/c.js");
-  process.follow({ start, files: {}, grants: {}, args: [], input: "", isWindow: true });
-  process.follow({ swap: await joined(counter("b"), "bin/c.js"), version: 1 });
-  process.follow({
-    swap: await linked({ "bin/c.js": "export function frame() { return 1; }" }, "bin/c.js"),
-    version: 2,
-  });
-  const at = screens.findIndex((screen) => screen.startsWith("b"));
-  expect(screens[at]).toBe(`b${at}`);
-  expect(screens.length).toBeGreaterThan(1);
+  const better = await joined(counter("b"), "bin/c.js");
+  const broken = await linked(files('throw new Error("no"); export function frame() {}'), "bin/c.js");
+
+  const reports: Report[] = [];
+  const process = new Process((report) => reports.push(report));
+  const allowed: Grants = { "bin/c.js": ["time"] };
+  const screens = () => reports.flatMap((report) => ("screen" in report ? [report.screen] : []));
+  const nextScreen = () => vi.waitFor(() => expect(reports.at(-1)).toHaveProperty("screen"), { timeout: 10_000 });
+
+  process.follow({ start, files: {}, grants: allowed, args: [], input: "", isWindow: true });
+  process.follow({ swap: better, version: 1 });
+  process.follow({ swap: broken, version: 2 });
+  const error = "Error: The code outside of functions in bin/c.js threw an error";
+  expect(reports.slice(-3)).toEqual([expect.objectContaining({ screen: "b1" }), { swapped: 1 }, { swapped: 2, error }]);
+  await nextScreen();
+
+  process.follow({ grants: {} });
+  await vi.waitFor(() => expect(reports.at(-1)).toHaveProperty("error"), { timeout: 10_000 });
+  process.follow({ grants: allowed });
+  await nextScreen();
+  expect(screens().map((screen) => Number(screen.slice(1)))).toEqual(screens().map((_, index) => index));
+  process.follow({ grants: {} });
+});
+
+it("starts files in the order of JavaScript", () => {
+  const files = {
+    "bin/a.js":
+      'import { b } from "../lib/b.js"; import { c } from "../lib/c.js"; export const main = () => b() + c();',
+    "lib/b.js": 'import { c } from "./c.js"; export const b = () => c();',
+    "lib/c.js": "export const c = () => 1;",
+  };
+  expect(unitsOf(files, "bin/a.js").map(({ path }) => path)).toEqual(["bin/a.js", "lib/b.js", "lib/c.js"]);
 });
 
 describe("files that are refused before js2 sees them", () => {
   it.each([
     ['export const main = () => prompt("");', "bin/a.js:1 A program here cannot use prompt"],
-    ['export const main = () => globalThis["prompt"];', 'bin/a.js:1 A program here cannot use "prompt"'],
+    ['export const main = () => globalThis["pro" + "mpt"];', "bin/a.js:1 A program here cannot use globalThis"],
+    ["export const main = () => window;", "bin/a.js:1 A program here cannot use window"],
+    ["export async function main() {}", "bin/a.js: main is an exported async or generator function"],
     ["\nexport const main = () => eval('1');", "bin/a.js:2 A program here cannot use eval"],
     ["export const main = () => import('./b.js');", "bin/a.js:1 A program here cannot use import"],
     ["export const main = () => import.meta.url;", "bin/a.js:1 A program here cannot use import.meta"],

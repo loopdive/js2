@@ -2,6 +2,7 @@
 /** (#10099) Reads command lines: programs of the disk in pipes, and what only the system can do. */
 import type { Disk } from "./disk.js";
 import type { Kernel } from "./kernel.js";
+import { checkPath, programName } from "./paths.js";
 import { type Permission, PERMISSIONS } from "./permissions.js";
 
 const HELP = `Programs are the files in bin/. Run one by its name:
@@ -76,11 +77,11 @@ export class Shell {
     try {
       const { stages, target } = parseLine(line);
       const command = this.commands[stages[0]!.name];
-      const output = command ? await command(stages[0]!.args) : await this.pipe(stages, stop.signal);
       if (command && (stages.length > 1 || target)) throw new Error(`${stages[0]!.name} cannot be in a pipe`);
-      if (!output) return;
-      if (target) this.disk.write(target, output);
-      else this.page.print(output);
+      if (target) checkPath(target);
+      const output = command ? await command(stages[0]!.args) : await this.pipe(stages, stop.signal);
+      if (target) this.disk.write(target, output ?? "");
+      else if (output) this.page.print(output);
     } catch (error) {
       this.page.print((error as Error).message, true);
     } finally {
@@ -100,7 +101,7 @@ export class Shell {
   /** The files in bin/ by the name that runs them. */
   private get programs(): Map<string, string> {
     const paths = this.disk.paths.filter((path) => path.startsWith("bin/"));
-    return new Map(paths.map((path) => [path.slice("bin/".length).replace(/\.\w+$/, ""), path]));
+    return new Map(paths.map((path) => [programName(path), path]));
   }
 
   private program(name: string | undefined): string {

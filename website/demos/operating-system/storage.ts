@@ -38,6 +38,11 @@ export const keep = async (shelf: Shelf, key: string, value: unknown): Promise<v
       () => {},
     );
 
+export const forget = async (shelf: Shelf, key: string): Promise<void> =>
+  on(shelf, "readwrite")
+    .then((store) => done(store.delete(key)))
+    .catch(() => {});
+
 /** Forgets what is on the shelf, but for the keys that start with `prefix`. */
 export async function clear(shelf: Shelf, prefix?: string): Promise<void> {
   try {

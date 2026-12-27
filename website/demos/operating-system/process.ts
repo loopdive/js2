@@ -7,6 +7,7 @@
 import type { Operation } from "./crossing.js";
 import { type Build, Instance } from "./instance.js";
 import type { Files } from "./linker.js";
+import { checkPath } from "./paths.js";
 import { describe, type Grants, isGranted, NEEDS } from "./permissions.js";
 
 export type Order =
@@ -19,7 +20,9 @@ export type Order =
       readonly isWindow: boolean;
     }
   | { readonly swap: Build; readonly version: number }
-  | { readonly files: Files; readonly grants: Grants };
+  /** A file changed, or is gone if it has no text. */
+  | { readonly path: string; readonly text: string | undefined }
+  | { readonly grants: Grants };
 
 export type Report =
   | { readonly printed: string }
@@ -38,27 +41,29 @@ const PACE = 40;
 export class Process {
   private files: Map<string, string> = new Map();
   private grants: Grants = {};
-  private running!: Instance;
+  private running: Instance | undefined;
   private next: unknown;
+  private isDue = false;
 
   constructor(private readonly report: (report: Report) => void) {}
 
   follow(order: Order): void {
-    if ("files" in order) {
-      this.files = new Map(Object.entries(order.files));
-      this.grants = order.grants;
-    }
-    if ("start" in order) this.start(order);
-    if ("swap" in order) this.swap(order);
+    if ("start" in order) return this.start(order);
+    if ("swap" in order) return this.swap(order);
+    if ("grants" in order) this.grants = order.grants;
+    else if (order.text === undefined) this.files.delete(order.path);
+    else this.files.set(order.path, order.text);
+    // What stopped the program may be gone.
+    this.schedule();
   }
 
-  private start({ start, args, input, isWindow }: Extract<Order, { start: unknown }>): void {
-    this.running = this.instanceOf(start);
+  private start({ start, files, grants, args, input, isWindow }: Extract<Order, { start: unknown }>): void {
+    this.files = new Map(Object.entries(files));
+    this.grants = grants;
     try {
-      if (isWindow) {
-        this.draw(this.running);
-        setTimeout(this.tick, PACE);
-      } else this.report({ answer: String(this.running.call("main", args, input) ?? "") });
+      this.running = this.instanceOf(start);
+      if (isWindow) this.tick();
+      else this.report({ answer: String(this.running.call("main", args, input) ?? "") });
     } catch (error) {
       this.report({ error: messageOf(error) });
     }
@@ -71,20 +76,28 @@ export class Process {
       this.draw(next);
       this.running = next;
       this.report({ swapped: version });
+      this.schedule();
     } catch (error) {
       this.report({ swapped: version, error: messageOf(error) });
     }
   }
 
+  private schedule(pause = PACE): void {
+    if (this.isDue || !this.running) return;
+    this.isDue = true;
+    setTimeout(this.tick, pause);
+  }
+
   private readonly tick = (): void => {
     const started = performance.now();
+    this.isDue = false;
     try {
-      this.draw(this.running);
+      this.draw(this.running!);
     } catch (error) {
       this.report({ error: messageOf(error) });
       return;
     }
-    setTimeout(this.tick, Math.max(0, PACE - (performance.now() - started)));
+    this.schedule(Math.max(0, PACE - (performance.now() - started)));
   };
 
   private draw(instance: Instance): void {
@@ -123,6 +136,9 @@ export class Process {
       }
       case "write": {
         const text = String(args[1]);
+        checkPath(path);
+        // Otherwise a program could write itself into a file that may do more.
+        if (!path.startsWith("home/")) throw new Error(`a program can write files in home/ only, not ${path}`);
         this.files.set(path, text);
         this.report({ wrote: path, text });
         return undefined;

@@ -34,37 +34,40 @@ class Compiler {
   }
 }
 
-export interface Built extends BuildAnswer {
-  /** From the request to the answer, in milliseconds. */
-  readonly time: number;
-}
-
 export class Builder {
   private readonly quick = new Compiler();
   private readonly thorough = new Compiler();
-  /** The optimized programs of this visit, by digest. */
-  private readonly joined = new Map<string, Promise<Built>>();
-  private readonly finished = new Map<string, Built>();
+  /** The optimized programs of this visit, and those that are being made, by digest. */
+  private readonly joined = new Map<string, Promise<BuildAnswer | undefined>>();
+  private readonly finished = new Map<string, BuildAnswer>();
+  /** The digest that was last wanted of each program. */
+  private readonly newest = new Map<string, string>();
+  /** When the thorough compiler has done what it was asked so far. */
+  private free: Promise<unknown> = Promise.resolve();
 
   /** The program as it can start soonest: optimized if it already is, else its files linked. */
-  async soon(files: Files, root: string): Promise<Built> {
-    const started = performance.now();
+  async soon(files: Files, root: string): Promise<BuildAnswer> {
     const linked = await this.quick.build({ files, root, form: "linked" });
-    return this.finished.get(linked.digest) ?? { ...linked, time: performance.now() - started };
+    return this.finished.get(linked.digest) ?? linked;
   }
 
-  /** The program that `soon` answered, optimized as one module. */
-  optimized(files: Files, root: string, digest: string): Promise<Built> {
-    let build = this.joined.get(digest);
-    if (!build) {
-      const started = performance.now();
-      build = this.thorough.build({ files, root, form: "joined" }).then((answer) => {
-        const built: Built = { ...answer, time: performance.now() - started };
-        this.finished.set(digest, built);
-        return built;
-      });
-      this.joined.set(digest, build);
-    }
+  /** The program that `soon` answered, optimized as one module. Nothing, if a newer version was wanted before its turn. */
+  optimized(files: Files, root: string, digest: string): Promise<BuildAnswer | undefined> {
+    this.newest.set(root, digest);
+    const known = this.joined.get(digest);
+    if (known) return known;
+    const build = this.free.then(async () => {
+      try {
+        if (this.newest.get(root) !== digest) return undefined;
+        const answer = await this.thorough.build({ files, root, form: "joined" });
+        this.finished.set(digest, answer);
+        return answer;
+      } finally {
+        if (!this.finished.has(digest)) this.joined.delete(digest);
+      }
+    });
+    this.free = build.catch(() => {});
+    this.joined.set(digest, build);
     return build;
   }
 

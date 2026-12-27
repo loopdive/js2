@@ -68,10 +68,13 @@ function doorFor(open: (...args: readonly Wire[]) => Packed): (request: PageRequ
 export class Instance {
   private readonly entered = new Map<string, Enter>();
 
+  /** Starts every file, as JavaScript does: first those that others import. */
   constructor(
     private readonly build: Build,
     private readonly system: System,
-  ) {}
+  ) {
+    for (const part of [...build].reverse()) this.enter(part);
+  }
 
   /** Calls a function of the program with values that JSON can hold. */
   call(name: string, ...args: readonly unknown[]): unknown {
@@ -81,7 +84,7 @@ export class Instance {
     return kind === 1 ? JSON.parse(value as string) : value;
   }
 
-  /** The module's entry. It starts when somebody first calls it. */
+  /** The module's entry. */
   private enter({ module, paths }: Part): Enter {
     const known = this.entered.get(paths[0]!);
     if (known) return known;
@@ -90,7 +93,8 @@ export class Instance {
         this.open(paths[caller as number]!, operation as string, target as string, args as Packed),
       ),
     );
-    const { exports } = new WebAssembly.Instance(module, {
+    this.entered.set(paths[0]!, () => [-1, "ReferenceError", `${paths[0]} is called before it has started`]);
+    const { exports } = started(module, paths, {
       env: { ...NO_CLOCKS, [EMBEDDER_PAGE.name]: exchange, [EMBEDDER_RANDOM.name]: createRandomHost() },
     });
     const { enter } = splitValueBridge(exports, true, { print: (text) => this.system.print(text) }).wrapped;
@@ -111,6 +115,16 @@ export class Instance {
       const { name, message } = error as Error;
       return [-1, name, message];
     }
+  }
+}
+
+/** An error of the module's code outside of functions comes without its text. */
+function started(module: WebAssembly.Module, paths: readonly string[], imports: WebAssembly.Imports) {
+  try {
+    return new WebAssembly.Instance(module, imports);
+  } catch (error) {
+    if (!(error instanceof WebAssembly.Exception)) throw error;
+    throw new Error(`The code outside of functions in ${paths.join(", ")} threw an error`);
   }
 }
 

@@ -108,15 +108,20 @@ export function shade(light: number): string {
             In the optimized form the files of a program share one module. What keeps them apart there is js2: no file
             gets a reference to an object of another, the built-in objects are frozen, and
             <code>eval</code>
-            is refused. This is not proven, and nobody outside the project has reviewed it.
+            and
+            <code>globalThis</code>
+            are refused. This is not proven, and nobody outside the project has reviewed it.
           </li>
           <li>
-            Permissions are coarse: a file that may read can read all files. A program can also run forever. It is in a
+            Permissions are coarse: a file that may read can read all files, and one that may write can change all in
+            <code>home/</code>
+            . Without any, code can still print and use random numbers. A program can also run forever. It is in a
             worker of its own, so you can end it with Ctrl+C or Close.
           </li>
           <li>
             The terminal, the permissions and the linker are JavaScript of this page. It is no operating system for a
-            computer: there are no drivers, and the files are in your browser's storage.
+            computer: there are no drivers, and the files are in your browser's storage. If this page is open twice, the
+            last change wins.
           </li>
           <li>
             Files import functions by their names. Only data crosses between them, no functions or class instances.
