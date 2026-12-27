@@ -8,7 +8,7 @@ import {
   type OwnDataReadSites,
   profileOwnDataReads,
 } from "./inline-own-data-read.js";
-import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, walkInstructionDag, rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -229,7 +229,7 @@ function preparePropertyReads<
       }
       return result;
     };
-    return { ...fn, body: rewrite(fn.body) };
+    return withBody(fn, rewrite(fn.body));
   });
   const layout =
     slots.receiverLayout && objectTest.type === slots.receiverLayout.object
@@ -456,10 +456,10 @@ export function fusePropertyReads<
         )
       : undefined;
   recoverFields?.(fieldPredicates ?? []);
-  // Training fingerprints the same module as plain emission. Move the
-  // original sites off adapters, then cover each actual copy independently.
+  // Training fingerprints the same module as plain emission. Cover each
+  // actual copy independently. An original that only calls its copy has no sites.
   if (owners && moved) {
-    for (const [original, body] of moved.entries) if (owners.delete(original)) owners.add(body);
+    for (const [original, body] of moved.entries) if (owners.has(original)) owners.add(body);
     for (const [wrapper, body] of folded ?? []) if (owners.has(body)) owners.add(wrapper);
     if (written) for (const [original, body] of written) if (owners.delete(original)) owners.add(body);
     if (readPairs) for (const [original, body] of readPairs) if (owners.delete(original)) owners.add(body);

@@ -10,7 +10,7 @@ import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import type { ArrayMethod } from "../analysis/object-flow/array-uses.js";
+import { type ArrayMethod, askedForArray } from "../analysis/object-flow/array-uses.js";
 import { type ArrayKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
@@ -81,6 +81,8 @@ export interface SealedArrays {
   /** What stands before the dot or the bracket of an access, or what the pattern around a part takes apart. */
   readonly accesses: ReadonlyMap<ts.Node, SealedArray>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedArrayCall>;
+  /** (#9872) What the calls of `Array.isArray` ask about. */
+  readonly tests: ReadonlyMap<ts.CallExpression, SealedArray>;
 }
 
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
@@ -273,6 +275,10 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
     const array = method && arrayAt((call.expression as Access).expression);
     return array && { ...array, method, made: arrayMadeAt(call) };
   };
+  const arrayTestAt = (call: ts.CallExpression) => {
+    const asked = askedForArray(call, known);
+    return asked && arrayAt(asked);
+  };
   const calls = new Map<object, SealedCall | undefined>();
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
     const here = contexts.copy(call, call);
@@ -340,6 +346,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
           ...found(parts, here(arrayOfPart)),
         ]),
         calls: found(calls, here(arrayCallAt)),
+        tests: found(calls, here(arrayTestAt)),
       },
       typeOf,
       typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
