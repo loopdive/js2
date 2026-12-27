@@ -2,7 +2,7 @@
 /** Values and local variables of unknown type that get a boxed number somewhere, for the pass `split-numbers.ts`. */
 import { isPlainCarrier } from "../core/node-questions.js";
 import type { IrInstr, IrInstrIntrinsic, IrInstrSlotRead, IrInstrSlotWrite, IrValueId } from "../core/nodes.js";
-import { operation } from "../packed/operations.js";
+import { IF, LABEL_JUMP, NUMBER_BOX, RAW_WASM, SLOT_READ, SLOT_WRITE } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { stateSlotsOf } from "./effects.js";
 import { leastFixpoint } from "./least-fixpoint.js";
@@ -17,13 +17,6 @@ export interface NumberJoin {
   readonly side: Side;
   readonly number: number;
 }
-
-export const NUMBER_BOX = operation("js.number.box");
-const IF = operation("if");
-const SLOT_READ = operation("slot.read");
-const SLOT_WRITE = operation("slot.write");
-const RAW_WASM = operation("raw.wasm");
-const JUMP = operation("br.label");
 
 export const isNumberBox = (instr: IrInstr): instr is IrInstrIntrinsic =>
   instr.kind === "intrinsic" && instr.id === "js.number.box" && !instr.provider;
@@ -45,7 +38,7 @@ export function isOpenJoin(packed: PackedFunction, instr: number): boolean {
   if (packed.operationOf(instr) !== IF) return false;
   for (const side of [THEN, ELSE]) {
     const last = packed.lastOf(packed.bufferOf(instr, side));
-    if (last !== NONE && packed.operationOf(last) === JUMP) return false;
+    if (last !== NONE && packed.operationOf(last) === LABEL_JUMP) return false;
   }
   return true;
 }

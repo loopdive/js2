@@ -168,7 +168,6 @@
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/function-answers.ts",
         "src/ir/analysis/by-value.ts",
-        "src/ir/analysis/movable-branches.ts",
         "src/ir/packed/buffer-writer.ts",
         "src/ir/packed/edits.ts",
         "src/ir/packed/fixed-parts.ts",
@@ -6291,6 +6290,14 @@
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "9066",
+      "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
+    },
+    {
+      "path": "src/ir/passes/movable-branches.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9924",
       "nextBoundary": "The pass reads only the IR core, which still names the instruction model. It moves once the core's node module does not."
     },
     {

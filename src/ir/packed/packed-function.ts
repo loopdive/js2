@@ -268,9 +268,17 @@ export class PackedFunction {
     return this.operands[this.uses[instr]! + place]!;
   }
 
+  setOperand(instr: number, place: number, value: number): void {
+    this.operands[this.uses[instr]! + place] = value;
+  }
+
   /** The first instruction of the nested buffer at `place`, counted from 0. */
   bufferOf(instr: number, place: number): number {
     return this.firsts[this.buffers[instr]! + place]!;
+  }
+
+  setBuffer(instr: number, place: number, first: number): void {
+    this.firsts[this.buffers[instr]! + place] = first;
   }
 
   /** The places that `block` goes on to. */

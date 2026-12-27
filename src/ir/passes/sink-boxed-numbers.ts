@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { NUMBER_BOX } from "../analysis/number-homes.js";
 import type { IrFunction } from "../core/nodes.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
 import { join, rewriteInstructions } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
-import { operation } from "../packed/operations.js";
+import { NUMBER_BOX, operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 
@@ -45,7 +44,10 @@ function sink(packed: PackedFunction, moves: readonly Move[]): true {
   return true;
 }
 
-/** The instruction lists of a function, each with a number, and the boxes with where they are made and used. */
+/**
+ * The instruction lists of a function, each with a number, and the boxes with where they are made and used. The lists of
+ * one loop have the same number: what its condition makes, its body can use.
+ */
 class BoxPlaces {
   // One row for each list.
   readonly #parent: number[] = [];
@@ -124,8 +126,10 @@ class BoxPlaces {
       const usesHere = isBranch ? 1 : packed.useCount[instr]!;
       for (let at = 0; at < usesHere; at++) this.#recordUse(packed.operandOf(instr, at), place);
       const start = packed.buffers[instr]!;
-      for (let nested = 0; nested < packed.bufferCount[instr]!; nested++) {
-        const inner = isBranch ? this.#addPlace(place, start + nested, start + 1 - nested) : this.#addPlace(place);
+      const count = packed.bufferCount[instr]!;
+      const inLoop = isBranch || count === 0 ? NONE : this.#addPlace(place);
+      for (let nested = 0; nested < count; nested++) {
+        const inner = isBranch ? this.#addPlace(place, start + nested, start + 1 - nested) : inLoop;
         this.#locate(packed.firsts[start + nested]!, inner);
         // The value of an arm is read at its end.
         if (flags & Part.isIf) this.#recordUse(packed.operandOf(instr, 1 + nested), inner);

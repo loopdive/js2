@@ -13,15 +13,11 @@ import { isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import type { IrInstr, IrValueId } from "../nodes.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
 import { mapArmValues, mapOperands, recastInstruction, rewriteInstructions } from "../packed/edits.js";
-import { operation } from "../packed/operations.js";
+import { IF, SLOT_READ, SLOT_WRITE } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
 import type { PreparedValues } from "../program/prepared-value-flow.js";
 import { F64, intrinsicOf, PackedNewValues } from "./new-values.js";
-
-const IF = operation("if");
-const SLOT_READ = operation("slot.read");
-const SLOT_WRITE = operation("slot.write");
 
 /** The `if`s, by their values, and the slots that get numbers. */
 interface Homes {

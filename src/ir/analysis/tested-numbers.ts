@@ -3,17 +3,14 @@
 import { calledIntrinsic } from "../core/node-questions.js";
 import type { IrInstr, IrInstrIntrinsic, IrInstrSlotWrite } from "../core/nodes.js";
 import { Part } from "../packed/fixed-parts.js";
-import { operation } from "../packed/operations.js";
+import { IF, NUMBER_UNBOX, SLOT_WRITE, operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 
 export const NUMBER_TEST = operation("js.value.is_number");
-export const NUMBER_UNBOX = operation("js.number.unbox");
 const SHORTCUT = operation("js.value.try_i31_difference");
-const IF = operation("if");
 const CALL = operation("call");
 const SAME_NUMBER = operation("f64.eq");
 const AND = operation("i32.and");
-const SLOT_WRITE = operation("slot.write");
 
 /** A number test or an unbox. */
 export const isNumberReader = (instr: IrInstr): instr is IrInstrIntrinsic =>

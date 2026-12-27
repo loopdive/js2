@@ -781,7 +781,6 @@ class PathRewriting {
   }
 
   #nested(instr: number, place: number, scope: PreparedPath): void {
-    const first = this.buffer(this.packed.bufferOf(instr, place), scope);
-    this.packed.firsts[this.packed.buffers[instr]! + place] = first;
+    this.packed.setBuffer(instr, place, this.buffer(this.packed.bufferOf(instr, place), scope));
   }
 }

@@ -17,6 +17,16 @@ export function operation(name: OperationName): number {
   return numbers.size - 1;
 }
 
+// Those that more than one step asks for.
+export const IF = operation("if");
+export const LABEL_JUMP = operation("br.label");
+export const SLOT_READ = operation("slot.read");
+export const SLOT_WRITE = operation("slot.write");
+export const RAW_WASM = operation("raw.wasm");
+export const NUMBER_BOX = operation("js.number.box");
+export const NUMBER_UNBOX = operation("js.number.unbox");
+export const BOOLEAN_BOX = operation("js.boolean.box");
+
 export function operationOf(instr: IrInstr): number {
   if (instr.kind === "unary" || instr.kind === "binary") return operation(instr.op);
   if (instr.kind === "intrinsic") return operation(instr.provider ? "provided intrinsic" : instr.id);

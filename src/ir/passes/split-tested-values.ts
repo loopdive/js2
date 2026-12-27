@@ -150,7 +150,7 @@ class TestedValues {
     const out = new BufferWriter(packed);
     for (const value of tested) this.#read(value, out);
     this.#rewrite(packed.bufferOf(branch, arm), out);
-    packed.firsts[packed.buffers[branch]! + arm] = out.first;
+    packed.setBuffer(branch, arm, out.first);
     // An `if` with a value takes that from the arm.
     if (packed.flagsOf(branch) & Part.isIf) this.#rename(packed.uses[branch]! + 1 + arm, 1);
     this.#takeBack(known);

@@ -35,14 +35,17 @@ all that they call.
 1. Foundation (`src/ir/packed`): a number for what an instruction does (`operations.ts`, a column of the fixed parts), all
    rows in program order as one list (`inOrder`), an operand and a nested buffer by its place, a writer that can take an
    instruction out again, a row around buffers that are there (`addAround`), a renaming of the whole function
-   (`renameEverywhere`, which was private in `constant-fold.ts`).
-2. The steps, each in two parts. First it reads, on the shared reading of the function, and decides whether there is
-   anything to do. Only then it changes the columns in place (`onPacked`), since the reading is gone from there on:
+   (`renameEverywhere`, which was private in `constant-fold.ts`), and setters for an operand and a nested buffer.
+2. The steps. Where it can be known up front whether there is anything to do, a step first reads, on the shared reading
+   of the function, and only then changes the columns in place (`onPacked`), since the reading is gone from there on.
+   `fold-into-arms`, `branch-on-operands`, the folding of type tests and the calls of guessed versions decide while they
+   rewrite, as before, and hand out the function itself where nothing changed:
    `forward-boxed-numbers`, `sink-boxed-numbers`, `split-numbers` with `number-parts`, `unwrap-numbers`,
    `project-conversion`, `fold-into-arms`, `split-tested-values`, `branch-on-operands`, the folding of type tests
    (`dynamic-value-chains`, `prepared-value-flow`) and the calls of guessed versions (`guess-parameters`).
 3. What they ask reads columns: `number-homes`, `tested-numbers`, `parameter-guesses`, `prepared-call-effects`.
-4. `movableBranch`, which walked lists of objects for two steps, becomes `MovableBranches` on columns.
+4. `movableBranch`, which walked lists of objects for two steps, becomes `MovableBranches`,
+   which keeps the writer's place in columns.
 
 New values are made in the order of before, or the bytes would change.
 
@@ -53,7 +56,7 @@ objects.
 
 - The same bytes for the 805 programs of `scripts/prepared-byte-identity.mts` and for Acorn.
 - The steps take less time than before; the whole build is not slower.
-- No walk over instruction objects is left in the steps, except for those named below.
+- No step walks lists of instruction objects, except for those named below.
 
 ## Result
 
@@ -76,8 +79,12 @@ objects.
 
 - The whole build of Acorn, three processes each: 30.3, 31.0, 29.0 s before, 32.0, 28.8, 29.5 s after. The gain is
   smaller than what one build differs from the next.
-- The steps have about 60 % more lines: a place in a column takes more words than a field, and what was a closure
-  over maps is a class with named state.
+- The converted passes have about 40 % more lines: a place in a column takes more words than a field, and what was a
+  closure over maps is a class with named state.
+- One difference by design: `onPacked` leaves a function alone whose block ids are not their places, as for all steps on
+  columns. The steps rewrote such a function before. It made no difference in the measured programs.
+- Related tests: 413 of 422 pass. The other 9 fail on the base in the same way (four in `issue-9569`, two in `issue-8602`,
+  one each in `issue-9058`, `issue-9188-function-store` and `issue-9194`).
 
 Left on objects:
 
@@ -85,4 +92,16 @@ Left on objects:
 - `passedKinds` in `guess-parameters.ts` also reads the states of suspended functions, which are no part of the columns.
 - The kind graph and the facts on a path in `prepared-value-flow.ts` are maps and closures (0.29 s of their own). They are
   not about instructions, and a table for them is a change of its own.
+- What an instruction reads and writes (`effects.ts`) and what an operator answers (`operator-results.ts`) are asked of
+  objects. `MovableBranches` and `fold-into-arms` make one for each instruction they ask about. `prepared-call-effects.ts`
+  and `split-tested-values.ts` look at the source object of a row to tell the kinds apart, but no longer walk objects; the
+  escapes of parameters in the first of the two still go through maps and closures.
 - `joins-in-slots.ts` belongs to the piece about slots. It only passes the reading on now.
+
+## Review
+
+An agent with fresh context compared all converted files line by line and ran old and new steps on about 10,000 random
+functions. It found one fault: a box made in the condition of a loop did not move into an arm of the body any more. Fixed,
+with a test in `issue-9044`. It also led to shared names for operations, setters for operands and buffers, and less code in
+`branch-on-operands.ts`. Not taken up: one common shape for the changing part of all steps, since they carry different
+state.

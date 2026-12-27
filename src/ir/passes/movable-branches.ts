@@ -4,8 +4,8 @@ import type { BufferWriter } from "../packed/buffer-writer.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { objectOf } from "../packed/unpack-function.js";
-import { effectsConflict, effectsOf, isSideEffecting, writesSomething, type IrEffects } from "./effects.js";
-import { useCountsIn } from "./function-uses.js";
+import { effectsConflict, effectsOf, isSideEffecting, writesSomething, type IrEffects } from "../analysis/effects.js";
+import { useCountsIn } from "../analysis/function-uses.js";
 
 /**
  * The `if`s that a pass can move to the one place where their value is used (#8965, #8997), while it writes buffers
