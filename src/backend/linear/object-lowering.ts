@@ -339,7 +339,7 @@ export class ObjectLowering {
     const value = this.#locals.scratch(this.#kind(type), 2);
     const { regions } = this.#module;
     const isCached = this.#types.role(into) === "cache" && this.#types.isReference(type);
-    const written = isCached ? regions.cached(address, into) : regions.written(address, value, type);
+    const written = isCached ? regions.cached(address, into) : regions.written(address, value, type, "record");
     if (nonNull && !written.length) return [];
     const hold = nonNull ? [set(address)] : [tee(address), op("i32.eqz"), trapIf()];
     return [set(value), ...hold, ...written, get(address), get(value)];
@@ -475,8 +475,7 @@ export class ObjectLowering {
     const address = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
-    // An address inside of the sequence says as well as its own whether a region made it.
-    const written = this.#module.regions.written(address, value, element);
+    const written = this.#module.regions.elementWritten(address, value, element);
     stack.emit([
       set(value),
       ...this.#elementBase(type, inBounds),

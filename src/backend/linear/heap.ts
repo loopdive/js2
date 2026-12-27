@@ -18,6 +18,8 @@ import {
   elementAddress,
   type FieldLayout,
   HEADER_COUNT,
+  header,
+  headerWord,
   HEADER_TYPE,
   type Layouts,
   load,
@@ -245,7 +247,7 @@ export class Heap {
     const bytes = [get(count), i32(layout.elementSize), op("i32.mul")];
     return this.#sink.helper(`__fill_${type}`, [I32, I32, this.#element(type), I32], [], Array(5).fill(I32), () => [
       ...checkNonNullRange(sequence, start, count, layout),
-      ...this.#regions.written(sequence, value, this.#types.sequence(type).element),
+      ...this.#regions.filled(sequence, value, this.#types.sequence(type).element),
       ...elementAddress(sequence, start, layout),
       ...(layout.elementSize === 1
         ? [get(value), get(count), op("memory.fill")]
@@ -267,10 +269,7 @@ export class Heap {
     return this.#sink.helper(`__copy_${to}_${from}`, [I32, I32, I32, I32, I32], [], [], () => [
       ...checkNonNullRange(target, targetStart, count, layouts.to),
       ...checkNonNullRange(source, sourceStart, count, layouts.from),
-      // What an older source refers to is older, too, or has been noticed when it was written there.
-      ...(this.#regions.holdsReferences(from)
-        ? this.#regions.written(target, source, { kind: "ref", typeIdx: from })
-        : []),
+      ...this.#regions.copied(target, source, from),
       ...elementAddress(target, targetStart, layouts.to),
       ...elementAddress(source, sourceStart, layouts.from),
       get(count),
@@ -280,13 +279,6 @@ export class Heap {
     ]);
   }
 }
-
-/** Write a word of the header of the block in `address`. */
-function header(address: number, field: FieldLayout, value: Instr[]): Instr[] {
-  return [...headerWord(address, field), ...value, ...store({ ...field, offset: 0 })];
-}
-/** `[] -> [address]`: where the header field lies, which is before the address of the object. */
-const headerWord = (address: number, { offset }: FieldLayout): Instr[] => [get(address), i32(-offset), op("i32.sub")];
 
 /** `[element] -> [i32]`: whether all of its bytes are zero, which those of `-0` are not. An i32 needs no entry. */
 const ARE_BITS_ZERO: Partial<Record<SequenceLayout["elements"]["storage"], readonly Instr[]>> = {

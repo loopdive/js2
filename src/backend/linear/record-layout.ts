@@ -235,3 +235,14 @@ export function elementAddress(sequence: number, index: number, { elements, elem
     op("i32.add"),
   ];
 }
+
+/** Write a word of the header of the block in `address`. */
+export function header(address: number, field: FieldLayout, value: Instr[]): Instr[] {
+  return [...headerWord(address, field), ...value, ...store({ ...field, offset: 0 })];
+}
+/** `[] -> [address]`: where the header field lies, which is before the address of the object. */
+export const headerWord = (address: number, { offset }: FieldLayout): Instr[] => [
+  get(address),
+  i32(-offset),
+  op("i32.sub"),
+];

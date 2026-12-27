@@ -16,6 +16,7 @@ export class BumpAllocator {
   readonly #sink: ModuleSink;
   readonly #firstFree: number;
   #index: number | undefined;
+  #beforeRelease: ((from: readonly Instr[]) => Instr[]) | undefined;
 
   /** Static data ends at `firstFree`. */
   constructor(sink: ModuleSink, firstFree: number) {
@@ -23,6 +24,10 @@ export class BumpAllocator {
     this.#firstFree = firstFree;
   }
 
+  /** `code` runs before the memory from the address `from` pushes on goes. */
+  whenReleasing(code: (from: readonly Instr[]) => Instr[]): void {
+    this.#beforeRelease = code;
+  }
   /** Whether the program allocates at all; one that does not gets no allocator. */
   get used(): boolean {
     return this.#index !== undefined;
@@ -67,7 +72,8 @@ export class BumpAllocator {
   }
   /** `[] -> []`: free every block from the address `from` pushes on. */
   release(from: readonly Instr[]): Instr[] {
-    return [...from, i32(0), this.top, ...from, op("i32.sub"), op("memory.fill"), ...from, this.#setTop];
+    const freed = [...from, i32(0), this.top, ...from, op("i32.sub"), op("memory.fill"), ...from, this.#setTop];
+    return [...(this.#beforeRelease?.(from) ?? []), ...freed];
   }
   /** `[] -> []`: the same where there are any. */
   releaseAny(from: Instr): Instr[] {

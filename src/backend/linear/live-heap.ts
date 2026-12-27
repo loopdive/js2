@@ -7,7 +7,7 @@ import type { ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { withRoom } from "./memory-image.js";
-import { align, HEADER_TYPE, type Layouts } from "./record-layout.js";
+import { align, HEADER_COUNT, HEADER_TYPE, type Layouts } from "./record-layout.js";
 import { holdsAddress } from "./value-code.js";
 
 /** Where a block holds a reference, and whether that is a whole `JSValue`. */
@@ -57,9 +57,11 @@ export class LiveHeap {
       const address = at + BLOCK_HEADER.size;
       const type = this.#type(this.#copy, address);
       const size = this.#size(this.#copy, address, type);
-      if (this.#types.definition(type).kind === "struct")
+      if (this.#types.definition(type).kind === "struct") {
+        // The program has no list of old objects yet that this one could be in (`old-objects.ts`).
+        this.#copy.setInt32(address + HEADER_COUNT.offset, 1, true);
         for (const { offset, isValue } of this.#fields(type)) this.#reference(address + offset, type, isValue);
-      else this.#elements(address, size, type);
+      } else this.#elements(address, size, type);
       at = align(address + size, 8);
     }
     return new Uint8Array(this.#copy.buffer, 0, this.#end);

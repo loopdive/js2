@@ -30,11 +30,12 @@
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
-import type { Collector, CollectsAtEnd, Variable as CollectedVariable } from "./collector.js";
+import type { Collector, Variable as CollectedVariable } from "./collector.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, LEAVE, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
 import type { FreeRecords } from "./free-records.js";
 import type { ModuleSink } from "./module-sink.js";
+import type { OldObjects, Place } from "./old-objects.js";
 import { OwnGlobals } from "./own-globals.js";
 import { load, store } from "./record-layout.js";
 import { REGION_SIZE } from "./static-image.js";
@@ -77,13 +78,14 @@ const MAX_PATIENCE = 1 << 28;
 /** So many regions are searched for the one a write matters to, then one that is too far inside counts. */
 const SEARCHED = 8;
 
-type Variable = "innermost" | "start" | "newestInGlobal";
+type Variable = "innermost" | "newestInGlobal";
 
 export class MemoryRegions {
   readonly #sink: ModuleSink;
   readonly #types: DeclaredTypes;
   readonly #allocator: BumpAllocator;
   readonly #globals: readonly Root[];
+  readonly #old: OldObjects;
   readonly #collector: Collector;
   readonly #free: FreeRecords;
   readonly #caches: WeakRecords;
@@ -96,8 +98,10 @@ export class MemoryRegions {
     globals: readonly Root[],
     free: FreeRecords,
     caches: WeakRecords,
+    old: OldObjects,
     collector: Collector,
   ) {
+    this.#old = old;
     this.#collector = collector;
     this.#sink = sink;
     this.#types = types;
@@ -117,19 +121,44 @@ export class MemoryRegions {
     return [read, ...addressOf(type, this.#sink, this.#types)];
   }
 
-  /** `[] -> []`: the value of `type` in the local `value` goes into the object whose address is in the local `target`. */
-  written(target: number, value: number, type: ValType): Instr[] {
+  /** `[] -> []`: the value of `type` in the local `value` goes into the place whose address is in the local `target`. */
+  written(target: number, value: number, type: ValType, place: Place): Instr[] {
     if (!this.#types.isReference(type)) return [];
-    const note = when([...this.#address({ type, read: get(value) }), get(target), this.#noteWrite()]);
-    return [...this.isOlder(target), note];
+    const note = [...this.#address({ type, read: get(value) }), ...this.#old.entry(target, place), this.#noteWrite()];
+    return [...this.isOlder(target), when(note)];
   }
-  /** `[] -> [i32]`: whether the object whose address is in the local lies before the innermost region. */
+  /** `[] -> []`: the same for an element of the sequence `type`. An address inside of it says as well whether it is older. */
+  elementWritten(address: number, value: number, element: ValType): Instr[] {
+    return this.written(address, value, element, this.#old.elementOf(element));
+  }
+  /** `[] -> []`: the same for all elements of the sequence `target`. */
+  filled(target: number, value: number, element: ValType): Instr[] {
+    return this.written(target, value, element, this.#old.sequenceOf(element));
+  }
+  /**
+   * `[] -> []`: elements of the sequence `source` go into the sequence `target`. What an older source refers to is older,
+   * too, or a region has been told when it was written there. But the list of old objects does not have the target yet.
+   */
+  copied(target: number, source: number, sequence: number): Instr[] {
+    if (!this.holdsReferences(sequence)) return [];
+    const type: ValType = { kind: "ref", typeIdx: sequence };
+    const place = this.#old.sequenceOf(this.#types.sequence(sequence).element);
+    return [...this.isOlder(target), when(this.#listed(target, place)), ...this.written(target, source, type, place)];
+  }
+  /** `[] -> []`: the old object whose address is in the local gets a reference to something that may be new. */
+  #listed(target: number, place: Place): Instr[] {
+    return [i32(-1), ...this.#old.entry(target, place), this.#old.note()];
+  }
+  /** `[] -> [i32]`: whether the object whose address is in the local is old or lies before the innermost region. */
   isOlder(address: number): Instr[] {
-    return [get(address), this.#own.read("start"), op("i32.lt_u")];
+    return this.#old.isWritten(address);
   }
   /** `[] -> []`: a reference goes into the cache of `type` whose address is in the local `target`. */
   cached(target: number, type: number): Instr[] {
-    return [this.#own.read("innermost"), when([get(target), this.#caches.written(type)])];
+    return [
+      ...[...this.isOlder(target), when(this.#listed(target, "record"))],
+      ...[this.#own.read("innermost"), when([get(target), this.#caches.written(type)])],
+    ];
   }
   /** `[] -> []`: the reference `value` goes into a global. */
   writtenToGlobal(value: Root): Instr[] {
@@ -144,7 +173,7 @@ export class MemoryRegions {
   }
   /** `[] -> []`: the same where what they hold goes: no write matters to one any more, and no block is free. */
   forget(): Instr[] {
-    const noRegion = this.#own.indices.has("innermost") ? [...this.abandon(), i32(0), this.#own.write("start")] : [];
+    const noRegion = this.#own.indices.has("innermost") ? [...this.abandon(), ...this.#old.watch([i32(0)])] : [];
     return [...noRegion, ...this.#free.clear()];
   }
   /** `[] -> []`: a region begins, in the block the local `region` names. */
@@ -157,8 +186,7 @@ export class MemoryRegions {
       get(region),
       this.#own.write("innermost"),
       ...put(region, "start", [this.#allocator.top]),
-      this.#allocator.top,
-      this.#own.write("start"),
+      ...this.#old.watch([this.#allocator.top]),
       ...this.#free.clear(),
     ];
   }
@@ -252,7 +280,7 @@ export class MemoryRegions {
   }
   /** `[address] -> [address]`: no later than when the heap has to be collected. */
   #beforeCollection(): Instr[] {
-    const { loopLimit: limit } = this.#collector;
+    const { limit } = this.#old;
     const body = (): Instr[] => [
       ...[limit, get(0), limit, get(0), op("i32.lt_u"), limit, this.#allocator.top, op("i32.gt_u")],
       ...[op("i32.and"), op("select")],
@@ -274,12 +302,12 @@ export class MemoryRegions {
       ...[writeGlobal(patience), writeGlobal(due), set(limit), set(region)],
     ];
     const collect = [
-      ...[...this.#endingAll(start, this.#collector.inLoop(start, live)), i32(0), set(region)],
+      ...[...this.#endingAll(start, this.#collector.collect(live)), i32(0), set(region)],
       ...[readGlobal(patience), this.#afterCollection(), writeGlobal(patience), set(limit)],
     ];
     return [
       ...[this.#allocator.top, get(limit), op("i32.gt_u")],
-      when([...this.#collector.isDue(start), when(collect, look)]),
+      when([...this.#collector.isDue([get(start)]), when(collect, look)]),
     ];
   }
   /** `[] -> []`: `collect` moves what was allocated since the heap ended at `start`. Every region that began since then ends. */
@@ -291,17 +319,17 @@ export class MemoryRegions {
    * collected. The local `start` is for its beginning. Most calls end without a call of the helper, which has the rest,
    * because each local makes the stack of a recursive function run out earlier.
    */
-  collectingAtEnd(code: readonly Instr[], start: number, types: readonly ValType[], atEnd: CollectsAtEnd): Instr[] {
+  collectingAtEnd(code: readonly Instr[], start: number, types: readonly ValType[]): Instr[] {
     const results = types.map((type) => this.#types.carrier(type));
     const typeIdx = this.#sink.signature({ kind: "func", params: results, results });
-    const collect = [get(start), this.#endOfFunction(types, results, atEnd)];
+    const collect = [get(start), this.#endOfFunction(types, results)];
     return [
-      ...[this.#allocator.top, set(start), ...code, ...this.#collector.isMuchAtEnd(start, atEnd)],
+      ...[this.#allocator.top, set(start), ...code, ...this.#collector.isMuchAtEnd(start)],
       { op: "if", blockType: { kind: "type", typeIdx }, then: collect },
     ];
   }
   /** `[results, start] -> [results]` */
-  #endOfFunction(types: readonly ValType[], carriers: ValType[], atEnd: CollectsAtEnd): Instr {
+  #endOfFunction(types: readonly ValType[], carriers: ValType[]): Instr {
     const results = types.map((type, index) => ({ type, read: get(index), write: set(index) }));
     const references = results.filter(({ type }) => this.#types.isReference(type));
     const start = types.length;
@@ -309,11 +337,11 @@ export class MemoryRegions {
       (type, index) => (this.#types.isReference(type) ? "reference_" : "") + carriers[index]!.kind,
     );
     const body = (): Instr[] => [
-      ...this.#collector.isDueAtEnd(start, this.newest(references), atEnd),
-      when(this.#endingAll(start, this.#collector.atEnd(start, references, atEnd))),
+      ...this.#collector.isDue([get(start)], [...this.newest(references), get(start), op("i32.lt_u")]),
+      when(this.#endingAll(start, this.#collector.collect(references))),
       ...results.map(({ read }) => read),
     ];
-    const name = ["__end", atEnd.replaceAll(" ", "_"), ...kinds].join("_");
+    const name = ["__end", ...kinds].join("_");
     return call(this.#sink.helper(name, [...carriers, I32], carriers, [], body));
   }
   /**
@@ -344,12 +372,7 @@ export class MemoryRegions {
     const body = (): Instr[] => [
       get(region),
       when(
-        [
-          get(region),
-          get(newest),
-          this.giveBack(),
-          when([i32(BATCH), set(patience), this.#collector.lowerLoopLimit()], hadToStay()),
-        ],
+        [get(region), get(newest), this.giveBack(), when([i32(BATCH), set(patience)], hadToStay())],
         [i32(REGION_SIZE), call(allocate), set(region), ...this.begin(region)],
       ),
       get(region),
@@ -368,16 +391,15 @@ export class MemoryRegions {
 
   /** `[] -> []`: the region ends, and what it still holds belongs to the one around it. */
   leave(region: Instr): Instr[] {
-    const parent = 1;
+    const [parent, start] = [1, 2];
     const body = (): Instr[] => [
       ...this.closeInner(0),
       ...this.#tellParent(0),
       ...word(0, "parent"),
       tee(parent),
       this.#own.write("innermost"),
-      get(parent),
-      when(word(parent, "start"), [i32(0)], I32),
-      this.#own.write("start"),
+      ...[get(parent), when(word(parent, "start"), [i32(0)], I32), set(start)],
+      ...this.#old.watch([get(start)]),
       // Its own block goes, too, when nothing lies behind it.
       this.#allocator.top,
       get(0),
@@ -386,7 +408,7 @@ export class MemoryRegions {
       op("i32.eq"),
       when(this.#allocator.release([get(0), i32(BLOCK_HEADER.size), op("i32.sub")])),
     ];
-    return [region, call(this.#sink.helper("__region_leave", [I32], [], [I32], body))];
+    return [region, call(this.#sink.helper("__region_leave", [I32], [], [I32, I32], body))];
   }
   /**
    * `[address] -> []`: every region that began at the address or behind it ends. The block of a call from the host lies
@@ -422,8 +444,7 @@ export class MemoryRegions {
         ...word(inner, "parent"),
         this.#own.write("innermost"),
       ]),
-      ...word(0, "start"),
-      this.#own.write("start"),
+      ...this.#old.watch(word(0, "start")),
     ];
     return [
       this.#own.read("innermost"),
@@ -445,10 +466,11 @@ export class MemoryRegions {
     ];
     return call(this.#sink.helper("__region_note_target", [I32, I32], [], [], body));
   }
-  /** `[address, target] -> []`: matters to each region that began between the two; the innermost of them tells the others. */
+  /** `[address, target as an entry of the list] -> []`: matters to each region that began between the two; the innermost of them tells the others. */
   #noteWrite(): Instr {
     const [address, target, region, searched] = [0, 1, 2, 3];
     const body = (): Instr[] => [
+      ...[get(address), get(target), this.#old.note()],
       get(address),
       get(target),
       op("i32.le_u"),

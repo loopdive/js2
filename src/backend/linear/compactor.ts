@@ -41,8 +41,8 @@ export interface Heap {
   readonly from: () => Instr;
   /** `[block] -> [next block]`: `__move` for what the block refers to. */
   readonly follow: () => Instr;
-  /** `[] -> []`: the same for all blocks that do not move, with `then` behind each. */
-  readonly followOlder: (block: number, then: Instr[]) => Instr[];
+  /** `[] -> []`: the same for all blocks that do not move and may refer to one that does, with `drain` behind each. */
+  readonly followOlder: () => Instr;
   /** `[] -> [bytes]`: the size of the block in the local. */
   readonly size: (block: number) => Instr[];
 }
@@ -100,6 +100,10 @@ export class Compactor {
     return call(this.#sink.helper("__compact", [], [I32], [I32, I32], body));
   }
 
+  /** `[] -> []`: while it marks, what the marked objects lead to is marked, which leaves the stack empty. */
+  drain(): Instr[] {
+    return [this.isActive, when([this.#markFromStack()])];
+  }
   /** `[address] -> [address]`: an object that may move is marked, or its new address is the result. */
   moved(): Instr {
     const address = 0;
@@ -198,8 +202,7 @@ export class Compactor {
     const [block, size] = [0, 1];
     const missed = this.#own.read("missed");
     const body = (): Instr[] => [
-      this.#markFromStack(),
-      ...this.#heap.followOlder(block, [this.#markFromStack()]),
+      ...[this.#markFromStack(), this.#heap.followOlder()],
       loop([
         ...[missed, op("i32.eqz"), LEAVE, i32(0), this.#own.write("missed")],
         ...this.#eachMarked(block, size, [get(block), this.#heap.follow(), op("drop"), this.#markFromStack()]),
@@ -237,8 +240,7 @@ export class Compactor {
   #moveAll(): Instr {
     const [block, size, end] = [0, 1, 2];
     const body = (): Instr[] => [
-      ...this.#heap.followOlder(block, []),
-      ...[this.#heap.from(), set(end)],
+      ...[this.#heap.followOlder(), this.#heap.from(), set(end)],
       ...this.#eachMarked(block, size, [
         ...[get(block), this.#heap.follow(), op("drop")],
         // What lies before the first gap stays, however large it is.

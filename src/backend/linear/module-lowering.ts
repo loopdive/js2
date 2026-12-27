@@ -35,6 +35,7 @@ import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
 import { PAGE_SIZE, pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
+import { LIST_SIZE, OldObjects } from "./old-objects.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
@@ -132,6 +133,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   };
   readonly #image: StaticImage;
   readonly #allocator: BumpAllocator;
+  readonly #old: OldObjects;
   readonly #collector: Collector;
   readonly #caches: WeakRecords;
   readonly #host: HostRegions;
@@ -149,12 +151,31 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.tests = new TypeTests(this.types, this.functions);
     this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
     this.#globals = this.#lowerGlobals();
-    this.#allocator = new BumpAllocator(this, this.#image.end);
+    this.#allocator = new BumpAllocator(this, this.#image.end + LIST_SIZE);
+    this.#old = new OldObjects(this, this.types, this.#allocator, this.#image.end + LIST_SIZE);
     const roots = this.#globals.filter(({ mutable }) => mutable);
     const free = new FreeRecords(this, this.types, program.functions);
     this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
-    this.#collector = new Collector(this, this.types, this.layouts, this.#allocator, roots, this.#image, this.#caches);
-    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches, this.#collector);
+    this.#collector = new Collector(
+      this,
+      this.types,
+      this.layouts,
+      this.#allocator,
+      roots,
+      this.#old,
+      this.#image.start,
+      this.#caches,
+    );
+    this.regions = new MemoryRegions(
+      this,
+      this.types,
+      this.#allocator,
+      roots,
+      free,
+      this.#caches,
+      this.#old,
+      this.#collector,
+    );
     const calls = new CallGraph(program);
     const keeps = nested || keepsObjects(program, this.types, calls);
     // What the host calls while a function runs may keep objects behind those of the function.
@@ -198,7 +219,8 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
     const all = () => ({ types: this.#output.types, functions: [...lowered, ...this.#added] });
     const shares = handOutPasses(lowered, all, this);
-    const memory: MemoryDef = { min: pagesOf(this.#image.end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
+    const end = this.#image.end + (this.#allocator.used ? LIST_SIZE : 0);
+    const memory: MemoryDef = { min: pagesOf(end), ...(shares.length && { max: MAX_PAGES, shared: true }) };
     if (shares.length) exports.push({ name: HELPERS_MEMORY, desc: { kind: "memory", index: 0 } });
     return {
       ...this.#output,
@@ -219,10 +241,12 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const globals = new Map<number, number | bigint>();
     for (const { mutable, index, type } of this.#globals)
       if (mutable) globals.set(index, heap.value(type, global(index)));
-    const image = heap.image(room);
-    if (!image) return undefined;
+    const objects = heap.image(room);
+    if (!objects) return undefined;
+    const image = new Uint8Array(objects.length + LIST_SIZE);
+    image.set(objects);
     if (this.#allocator.pointer !== undefined) globals.set(this.#allocator.pointer, image.length);
-    for (const [index, value] of this.#collector.startingAt(image.length)) globals.set(index, value);
+    for (const [index, value] of this.#old.startingAt(image.length)) globals.set(index, value);
     // The records of a list are static, so their addresses stay.
     for (const index of this.#caches.globals) globals.set(index, global(index));
     return { image, globals };

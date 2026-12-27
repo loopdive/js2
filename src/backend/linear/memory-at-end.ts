@@ -12,11 +12,8 @@ import type { DeclaredTypes } from "./declared-types.js";
 
 type ProgramFunction = PhysicalModuleStorage<NeutralInstr>["functions"][number];
 
-/**
- * (#9466) All of it goes, or (#10157) what is still in use stays, once the heap has grown enough. (#10017) In a recursion
- * the same memory passes many ends, so that has a rule of its own.
- */
-export type MemoryAtEnd = "gives back" | "collects" | "collects in recursion";
+/** (#9466) All of it goes, or (#10017, #10157) what is still in use stays, once the heap has grown enough. */
+export type MemoryAtEnd = "gives back" | "collects";
 
 /**
  * What each function does that does anything. Only those lowered from source collect: the functions of the program, and
@@ -29,12 +26,11 @@ export function memoryAtEnds(
   tidy: ReadonlySet<number>,
   allocating: AllocatingCode,
 ): ReadonlyMap<number, MemoryAtEnd> {
-  const recursive = recursiveFunctions(program, calls);
-  const large = withMuchMemory(program, types, calls, allocating, recursive);
+  const large = withMuchMemory(program, types, calls, allocating);
   const atEnd = ({ body }: ProgramFunction, index: number): MemoryAtEnd | undefined => {
     if (!allocating.has(body)) return undefined;
     if (tidy.has(index)) return "gives back";
-    return recursive.has(index) ? "collects in recursion" : large.has(index) ? "collects" : undefined;
+    return large.has(index) ? "collects" : undefined;
   };
   return new Map(
     program.functions.flatMap((fn, index) => {
@@ -66,12 +62,14 @@ function withMuchMemory(
   types: DeclaredTypes,
   calls: CallGraph,
   allocating: AllocatingCode,
-  recursive: ReadonlySet<number>,
 ): ReadonlySet<number> {
   const loops = ({ ofProgram, body }: ProgramFunction): boolean =>
     ofProgram === true &&
     someInstruction(body, (instr) => instr.op === "loop" && instr.ofProgram === true && allocating.has(instr.body));
-  const found = new Set([...recursive, ...program.functions.flatMap((fn, index) => (loops(fn) ? [index] : []))]);
+  const found = new Set([
+    ...recursiveFunctions(program, calls),
+    ...program.functions.flatMap((fn, index) => (loops(fn) ? [index] : [])),
+  ]);
   // The set grows while the loop runs, and a loop over a set comes to what was added.
   for (const index of found)
     if (types.returnsReference(program.functions[index]!.typeIdx))

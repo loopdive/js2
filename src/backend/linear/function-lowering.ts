@@ -135,7 +135,7 @@ class FunctionLowering implements FunctionLocals {
     if (memoryAtEnd === "gives back") return heap.leavingNothing(block, this.fresh("i32"));
     const code = [block, ...this.#temporaries.flat()];
     if (memoryAtEnd === undefined) return code;
-    return regions.collectingAtEnd(code, this.fresh("i32"), signature.results, memoryAtEnd);
+    return regions.collectingAtEnd(code, this.fresh("i32"), signature.results);
   }
 
   lower(): { locals: ValType[]; body: Instr[] } {
