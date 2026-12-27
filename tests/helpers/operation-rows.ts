@@ -1,0 +1,134 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#10053) Compares the row of an operation, and what its readers make of it, with a table in the test. */
+import { describe, expect, it } from "vitest";
+import { verifyIrBackendLegality } from "../../src/ir/analysis/backend-legality.js";
+import { ownEffectsOf, stateSlotsOf } from "../../src/ir/analysis/effects.js";
+import type { IrMemory } from "../../src/ir/analysis/memory-kinds.js";
+import { operandUses } from "../../src/ir/analysis/operand-fates.js";
+import { rowOf, type DescribedInstr, type DescribedKind } from "../../src/ir/core/instruction-fields.js";
+import type { IrFunction, IrValueId } from "../../src/ir/core/nodes.js";
+import { type IrNumberBuffer, typedArrayType } from "../../src/ir/core/number-buffers.js";
+import { irVal, type IrType } from "../../src/ir/core/types.js";
+import { checkDescribed } from "../../src/ir/runtime/operation-verification.js";
+import { JS_TAG_DOMAIN, JS_TAG_IDS } from "../../src/ir/runtime/js-tag-domain.js";
+
+const f64 = irVal({ kind: "f64" });
+export const OF_KIND: Readonly<Record<string, IrType>> = {
+  i32: irVal({ kind: "i32" }),
+  f64,
+  string: { kind: "string" },
+  dynamic: { kind: "dynamic" },
+};
+const buffer = { id: 1, name: "b", element: "int32" } as unknown as IrNumberBuffer;
+
+/** An instruction of the kind whose operands are the values 0, 1, 2, … and whose result is value 9. */
+export function sample(kind: DescribedInstr["kind"], resultType: IrType | null): DescribedInstr {
+  const { operands, slots } = rowOf(kind);
+  return {
+    kind,
+    buffer,
+    source: { ...buffer, id: 2 },
+    operation: "copy",
+    elementType: f64,
+    body: [],
+    alloc: 1,
+    encodingEvidence: "ascii",
+    toType: { kind: "dynamic" },
+    tagId: JS_TAG_IDS.NumberF64,
+    count: 1,
+    formals: 1,
+    target: { name: "F", binding: { kind: "unit" } },
+    ...(/load|store/.test(kind) && { access: "int32", alias: "same", offset: 0 }),
+    ...Object.fromEntries(slots.map((name) => [name, 0])),
+    ...Object.fromEntries(
+      operands.map(({ name }, value) => [name, name === "elements" || name === "args" ? [value] : value]),
+    ),
+    result: resultType && 9,
+    resultType,
+  } as unknown as DescribedInstr;
+}
+
+export function problems(instr: DescribedInstr, types: readonly (IrType | undefined)[]): string[] {
+  const typeOf = new Map(
+    types.flatMap((type, value) => (type ? [[value as unknown as IrValueId, type] as const] : [])),
+  );
+  const found: string[] = [];
+  checkDescribed(instr, { typeOf, definitions: new Map(), numSlots: 1, domain: JS_TAG_DOMAIN }, (problem) =>
+    found.push(problem),
+  );
+  return found;
+}
+
+/** Whether linear memory has the instruction: every other type of the function is one that it has. */
+function isLegal(instr: DescribedInstr): boolean {
+  const block = {
+    id: 0,
+    blockArgs: [],
+    blockArgTypes: [],
+    instrs: [{ ...instr, resultType: null }],
+    terminator: { kind: "return", values: [] },
+  };
+  const func = { name: "f", params: [], resultTypes: [], blocks: [block], valueCount: 10 } as unknown as IrFunction;
+  return verifyIrBackendLegality(func, "linear").length === 0;
+}
+
+/** What happens to each operand, the memory it touches, its slots, and the backends beside WasmGC. */
+type Facts = string;
+/** The types of its operands and of its result. A dash stands for one that depends on the instruction, or is not checked. */
+type Types = string;
+
+/** Compares the rows with tables that do not come from them, and what the readers make of a row with the row. */
+export function describeRows<Kind extends DescribedKind>(
+  issue: string,
+  table: Readonly<Record<Kind, readonly [Facts, Types]>>,
+): void {
+  describe.each(Object.keys(table) as Kind[])(`${issue} the row of %s`, (kind) => checkRow(kind, ...table[kind]));
+}
+
+function checkRow(kind: DescribedKind, facts: Facts, types: Types): void {
+  const { operands, result } = rowOf(kind);
+  const right = operands.map(({ type }) => (type ? OF_KIND[type] : undefined));
+  const made = kind === "buffer.value" ? typedArrayType(buffer) : null;
+  const produced = result && result !== "none" ? OF_KIND[result]! : made;
+
+  it("is plain data", () => expect(structuredClone(rowOf(kind))).toEqual(rowOf(kind)));
+
+  it("touches, keeps and runs on what the table says", () => {
+    const instr = sample(kind, produced);
+    const { reads, writes, throws, creates } = ownEffectsOf(instr);
+    const named = (memory: IrMemory): string => (memory === "any" ? memory : [...memory].join());
+    const legal = isLegal(instr) ? "linear" : "";
+    const row = [
+      operandUses(instr)
+        .map(({ fate }) => fate)
+        .join(),
+      ...[`reads ${named(reads)}`, `writes ${named(writes)}`, throws && "throws", creates && "creates"],
+      ...[`slots ${stateSlotsOf(instr).length}`, legal],
+    ];
+    expect(row.filter((fact) => fact && !/^(reads|writes) $|^slots 0$/.test(fact)).join("; ")).toBe(facts);
+  });
+
+  it("names the types in the table", () => {
+    expect([...operands.map(({ type }) => type ?? "-"), result ?? "-"].join()).toBe(types);
+  });
+
+  it("accepts the types it names, and what it does not know", () => {
+    expect(problems(sample(kind, produced), [])).toEqual([]);
+    expect(problems(sample(kind, produced), right)).toEqual([]);
+  });
+
+  it("finds each operand and the result of another type", () => {
+    for (const [place, { name, type }] of operands.entries()) {
+      if (!type) continue;
+      for (const other of Object.keys(OF_KIND).filter((candidate) => candidate !== type))
+        expect(problems(sample(kind, produced), right.with(place, OF_KIND[other]))).toContain(
+          `${kind} ${name} must be ${type}, got ${other}`,
+        );
+    }
+    if (!result) return;
+    const other = result === "dynamic" ? "f64" : "dynamic";
+    expect(problems(sample(kind, OF_KIND[other]!), right)).toContain(
+      result === "none" ? `${kind} must not produce a value` : `${kind} resultType must be ${result}, got ${other}`,
+    );
+  });
+}

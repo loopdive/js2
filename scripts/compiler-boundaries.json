@@ -3768,6 +3768,11 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/operations/dynamic-values.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/operations/strings.ts",
       "state": "clean",
       "layer": "ir-core"
