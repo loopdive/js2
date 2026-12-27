@@ -2,6 +2,9 @@
 /** (#10000) `{ ...source }` of a plain object is one pass over its table, and answers as the specified steps do. */
 import { describe, expect, it } from "vitest";
 import { type Backend, buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { watFunctionNames } from "./helpers/wat-functions.js";
 
 /** Bodies that return a text; each is a function of one program. */
 const BODIES: Record<string, string> = {
@@ -66,4 +69,50 @@ describe.each<Backend>(["wasmgc", "linear"])("#10000 a copy of an ordinary objec
   it("a module namespace with a binding before its declaration", async () => {
     expect((await buildNumberProgram(NAMESPACE, backend)).value).toBe(72);
   });
+});
+
+/** Objects that have no table (`compact-records.ts`, `wide-records.ts`), and copies of them. */
+const COPIES = `
+var out = "";
+function put(v) { out += String(v) + ";"; }
+function show(o) { var s = []; for (var k in o) s.push(k + "=" + o[k]); put(s.join()); }
+function copy(o) { return { ...o }; }
+function Pair(a, b) { this.a = a; this.b = b; }
+Pair.prototype.sum = function () { return this.a + this.b; };
+function Row() { for (var i = 0; i < 12; i++) this["f" + i] = i; }
+for (var round = 0; round < 4; round++) {
+  var p = make("pair", round, 2), r = make("row"), list = [p, r, { a: 1 }, {}, copy(p), copy(r)];
+  for (var i = 0; i < list.length; i++) {
+    var c = copy(list[i]);
+    show(c); show(list[i]);
+    c.a = "new"; c.more = i; c["k" + i] = i; list[i].b = "old"; delete list[i].f3;
+    show(c); show(list[i]); show(copy(list[i])); show({ ...c, a: 5 }); show({ __proto__: p, ...c });
+  }
+  put(p.sum()); put(typeof copy(p).sum); put(Object.keys(copy(r)).join()); put(p.a);
+  var child = Object.create(copy(p)); put(child.a); child.a = 8; show(copy(child));
+}
+`;
+const RECORDS: readonly (readonly [string, string])[] = [
+  [
+    "__create_compact_record",
+    `"use strict"; function make(which, a, b) { return which === "pair" ? new Pair(a, b) : new Row(); } ${COPIES} put("caller");`,
+  ],
+  [
+    "__create_wide_record",
+    `"use strict"; (function (o) { ${Array.from({ length: 128 }, (_, i) => `o.wide${i} = ${i};`).join(" ")} delete o.wide0; })({});
+var makers = { pair: function () { return Pair; }, row: function () { return Row; } };
+function make(which, a, b) { return new (makers[which]())(a, b); } ${COPIES}`,
+  ],
+];
+
+describe("#10000 a program that copies objects keeps its records", () => {
+  it.each(RECORDS)(
+    "%s",
+    async (creates, source) => {
+      const { wat } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+      expect(watFunctionNames(wat!)).toContain(creates);
+      await agreesWithNode(source, false, runnerOptions(), freshRealmOut);
+    },
+    300_000,
+  );
 });

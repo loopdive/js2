@@ -35,6 +35,7 @@ type Store = (key: IrValueId, value: IrValueId) => IrInstr[];
 /**
  * `COPY_DATA_PROPERTIES_HELPER(target, source, ...excluded)`: CopyDataProperties onto the realm object `target`,
  * without the keys `excluded` (the values an object pattern read before its rest element, compared as property keys).
+ * (#10000) Where all are wanted, the realm may copy them at once.
  */
 export function dynamicCopyDataProperties(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [target, source, ...excluded] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];

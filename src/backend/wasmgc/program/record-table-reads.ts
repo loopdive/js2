@@ -20,7 +20,7 @@ import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/mod
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { mayReplaceTable, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const eqz = { op: "i32.eqz" } as const;
 const miss = { op: "br_if", depth: 0 } as const;
@@ -70,14 +70,15 @@ export function guardLiveRecord(d: LiveRecord, receiver: number, owner: number):
  * nextSeq remain up to date, including during reentrant calls from user code. */
 export function mapReaders(
   mod: PhysicalModuleStorage<NeutralInstr>,
-  d: Pick<NativeReceiverSlots, "object" | "grow">,
+  d: Pick<NativeReceiverSlots, "object" | "grow" | "copyOwn">,
 ): Set<number> | undefined {
   const readers = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
     let unknown = false;
     walkInstructionDag(fn.body, (op) => {
       if (op.op === "record.get" && op.type === d.object && op.field === O.props) readers.add(i);
-      if (op.op === "record.set" && op.type === d.object && op.field === O.props && i !== d.grow) unknown = true;
+      if (op.op === "record.set" && op.type === d.object && op.field === O.props && !mayReplaceTable(d, i))
+        unknown = true;
     });
     if (unknown) return;
   }

@@ -66,6 +66,11 @@ export function buildPlainOwnCopy(d: PlainObjectOperands): Definition {
           ...objectField(d, owner, OBJECT_FIELD.tombstones),
           { op: "i32.or" },
           leave,
+          // Neither has a table while it is a record: reading that makes the record an ordinary object
+          // (`record-table-reads.ts`).
+          ...objectField(d, fresh, OBJECT_FIELD.props),
+          { op: "object.is_null" },
+          leave,
           ...objectField(d, owner, OBJECT_FIELD.props),
           { op: "sequence.length" },
           { op: "sequence.new_default", type: d.mapTypeIdx },
