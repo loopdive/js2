@@ -44,9 +44,11 @@ import {
 } from "../core/number-buffers.js";
 import { countedLoopProvesElementRead } from "../control-flow/fixed-literal-loop-proof.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
+import type { SealedMemory } from "../classes/sealed-facts.js";
 import type { TypedArrayFlow, TypedArrayGroup, TypedArrayPlace } from "../functions/typed-array-flow.js";
 import type { ModuleNumberBuffers } from "./module-number-buffers.js";
 import type { MissingNumbers } from "./missing-numbers.js";
+import type { NumberSources } from "./proven-numbers.js";
 import {
   allocationIn,
   isTable,
@@ -63,6 +65,8 @@ export interface NumberMemory {
   /** Unknown where the program computes it. */
   readonly length?: number;
   readonly buffer?: IrNumberBuffer;
+  /** (#10028) The array is an object of the program, a struct that holds the memory. */
+  readonly struct?: Pick<SealedMemory, "mayBeNullish">;
 }
 
 export interface NumberBufferAccess {
@@ -126,7 +130,9 @@ export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
   writeOf: () => undefined,
 };
 
-export interface NumberBufferProgram extends MissingNumbers {
+export interface NumberBufferProgram extends MissingNumbers, Pick<NumberSources, "otherWrites"> {
+  /** (#10028) The memory of a typed array that the object flow has proven, where no other form is meant for it. */
+  readonly structMemory: (array: ts.Expression) => SealedMemory | undefined;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
   readonly solved: FixpointQuestions;
@@ -152,16 +158,30 @@ interface KnownMemory extends NumberMemory {
 
 export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberBuffers {
   const { sourceFiles, oracle, solved, isNumber, isReadAsNumber, prototypesArePristine } = program;
-  const { mayBeMissing, mayBeNaN, isNumberOrMissing, typedArrays, bufferIn } = program;
+  const { mayBeMissing, mayBeNaN, isNumberOrMissing, typedArrays, bufferIn, structMemory, otherWrites } = program;
   const described = new Map<ts.VariableDeclaration | TypedArrayGroup, KnownMemory | undefined>();
 
   /** The memory `array` stands for, whatever is done with it. */
   const knownMemory = (array: ts.Expression | TypedArrayPlace): KnownMemory | undefined => {
     const name = ts.isExpression(array) ? skipOuterExpressions(array) : undefined;
+    const struct = name && structMemory(name);
+    if (struct) return memoryOfStruct(struct);
     const variable = name && ts.isIdentifier(name) ? oracle.variableDeclarationOf(name) : undefined;
     const holder = variable && bufferIn(variable) ? variable : typedArrays.groupOf(array);
     return holder && memoryOfHolder(holder);
   };
+  /** (#10028) Whatever is done with it is proven. No access names its property "undefined". */
+  const memoryOfStruct = ({ element, mayBeNullish }: SealedMemory): KnownMemory => {
+    const alike = mayBeNullish ? nullableStructs : structs;
+    if (!alike.has(element)) {
+      const uses = { allocator: undefined, isUsedOtherwise: () => false, accesses: () => [] };
+      alike.set(element, { element, struct: { mayBeNullish }, ...uses });
+    }
+    return alike.get(element)!;
+  };
+  // The answers below are remembered by the memory they are about, so that alike ones have to be one object.
+  const structs = new Map<NumberBufferElement, KnownMemory>();
+  const nullableStructs = new Map<NumberBufferElement, KnownMemory>();
   const memoryOfHolder = (holder: ts.VariableDeclaration | TypedArrayGroup): KnownMemory | undefined => {
     if (!described.has(holder)) described.set(holder, "places" in holder ? describeGroup(holder) : describe(holder));
     return described.get(holder);
@@ -177,7 +197,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
       ...(lengths.size === 1 && length !== undefined && { length }),
       allocator: group.allocations[0]!.expression,
       isUsedOtherwise: () =>
-        !group.allocations.every(numbersFor) ||
+        !group.allocations.every((allocation) => numbersFor(allocation) && !structMemory(allocation)) ||
         !typedArrays.valuesOf(group).every(isProvenValue) ||
         buffers.some((variable) => isUsedOtherwise(memoryOfHolder(variable)!)),
       accesses: () => typedArrays.valuesOf(group).map(({ parent }) => parent),
@@ -211,6 +231,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
       isUsedOtherwise: () =>
         // The elements of a table are inherited where it has none; a typed array takes them out of a literal by its iterator.
         (isTable(source) && !prototypesArePristine()) ||
+        structMemory(declaration.initializer!) !== undefined ||
         (group !== undefined && isUsedOtherwise(memoryOfHolder(group)!)) ||
         references().some((name) => {
           const named = ts.isExportSpecifier(name.parent) ? undefined : oracle.valueDeclarationOf(name);
@@ -258,7 +279,8 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     if (!memory || property.mayBeNaN(memory)) return true;
     if (holdsIntegers(memory)) return false;
     // Nothing stores into a table.
-    return memory.allocator !== undefined || !memory.buffer!.contents!.every(Number.isFinite);
+    const isTyped = memory.struct !== undefined || memory.allocator !== undefined;
+    return isTyped || !memory.buffer!.contents!.every(Number.isFinite);
   };
   const isProvenMember = (member: ts.PropertyAccessExpression, allocator: ts.Identifier | undefined): boolean => {
     if (!keepsMembers(allocator)) return false;
@@ -302,9 +324,21 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     const memory = knownMemory(array);
     return memory && !isUsedOtherwise(memory) ? memory : undefined;
   };
+  /**
+   * (#10028) Whether `array` is a struct that no function which the loop calls can exchange, nor the index: nothing stores
+   * into the one name, and only the loop's own step into the other. The variables of a group are never stored into.
+   */
+  const keepsStruct = ({ expression: array, argumentExpression: index }: ts.ElementAccessExpression): boolean =>
+    knownMemory(array)?.struct !== undefined && storesInto(array) === 0 && storesInto(index) === 1;
+  /** How often the program stores into the variable or parameter `name`, not counting its initializer. */
+  const storesInto = (name: ts.Expression): number | undefined => {
+    const declaration = oracle.valueDeclarationOf(name as ts.Identifier);
+    const isNamed = declaration && (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration));
+    return isNamed && ts.isIdentifier(declaration.name) ? otherWrites(declaration.name)?.length : undefined;
+  };
   const hasElement = (element: ts.ElementAccessExpression): boolean => {
     const { expression, argumentExpression } = element;
-    if (typedArrays.groupOf(expression) && countedLoopProvesElementRead(element)) return true;
+    if (countedLoopProvesElementRead(element) && (typedArrays.groupOf(expression) || keepsStruct(element))) return true;
     const length = knownMemory(expression)?.length;
     const range = length === undefined ? undefined : staticIntegerRange({ oracle }, argumentExpression);
     return range !== undefined && range.min >= 0 && range.max < length!;
@@ -317,6 +351,8 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     memoryOf,
     allocationOf: (allocation) => {
       const memory = memoryOf(allocation);
+      // `NumberMemoryUses.madeAt` has proven the source to be a length or a literal of numbers.
+      if (memory?.struct) return { memory, source: allocationIn(allocation)!.source as ts.Expression };
       const source = memory && numbersFor(allocation);
       return source && { memory, source };
     },

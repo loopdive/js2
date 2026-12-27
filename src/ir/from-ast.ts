@@ -57,6 +57,7 @@ import {
   lowerPassedBuffer,
   type ElementKey,
   type NumberBufferLoweringHost,
+  toFloat,
 } from "./arrays/number-buffer-lowering.js";
 import { lowerNumberBufferWrite } from "./arrays/number-buffer-writes.js";
 import { elementsInTurn, numbersInTurn } from "./arrays/place-loops.js";
@@ -315,7 +316,7 @@ import { makeUnitSynthetic } from "./modules/module-init.js";
 import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody } from "./modules/module-init-chunk-lowering.js";
 import { lowerCompilerCall } from "./realm/compiler-calls.js";
-import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
+import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "../shared/function-returns.js";
 import { isInertStatement } from "../shared/inert-statement.js";
 import { irTypeAssignable } from "./core/type-assignability.js";
 import { describeIrType } from "./describe-ir-type.js";
@@ -5441,16 +5442,13 @@ function lowerOrdinaryToPrimitiveObjectLiteral(expr: ts.ObjectLiteralExpression,
   );
 }
 
-/**
- * #2766 — IR counterpart of legacy `isSafeBoundsEliminated`
- * (`src/codegen/property-access.ts`). The index `arr[i]` is proven in
- * `[0, array.length)` iff both `arr` and `i` are simple identifiers and the pair
- * was recorded by `detectCountedLoopSafeIndex` on the enclosing loop body's cx.
- */
+/** (#2766) Whether the loop around `arr[i]` proves it in bounds: `detectCountedLoopSafeIndex` has recorded the names. */
 function isProvenInBoundsIr(expr: ts.ElementAccessExpression, cx: LowerCtx): boolean {
-  if (!cx.safeIndexedArrays || cx.safeIndexedArrays.size === 0) return false;
+  // (#10028) The names prove nothing where a function that the loop calls stores into them.
+  const buffers = cx.resolver?.numberVectors?.buffers;
+  if (buffers?.memoryOf(expr.expression)?.struct) return buffers.hasElement(expr);
   if (!ts.isIdentifier(expr.expression) || !ts.isIdentifier(expr.argumentExpression)) return false;
-  return cx.safeIndexedArrays.has(expr.expression.text + ":" + expr.argumentExpression.text);
+  return cx.safeIndexedArrays?.has(expr.expression.text + ":" + expr.argumentExpression.text) === true;
 }
 
 /** (#7106) An element key lowered once (`lowerElementIndex`), shared by the read and the write. */
@@ -5832,9 +5830,10 @@ function lowerElementCompound(
 ): UpdatedValues {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== lhs)
     return withMutationSourceSite(cx, lhs, () => lowerElementCompound(lhs, token, rhs, cx));
-  const updated = (old: IrValueId): IrValueId => {
+  const updated = (old: IrValueId, asNumber?: typeof toFloat): IrValueId => {
     // A synthetic `1` for `++` and `--`, which have no right side.
-    const step = rhs === null ? cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64) : lowerExpr(rhs, cx, IR_F64);
+    const operand = rhs ? lowerExpr(rhs, cx, IR_F64) : cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64);
+    const step = asNumber ? asNumber(operand, cx.builder) : operand;
     if (asVal(cx.builder.typeOf(step))?.kind !== "f64") {
       throw new IrUnsupportedError(
         "compound-assign-unsupported",
@@ -5844,7 +5843,7 @@ function lowerElementCompound(
     }
     return emitNumberBinary(compoundStepOperator(token), old, step, lhs, rhs, cx);
   };
-  const intoBuffer = lowerNumberBufferUpdate(lhs, numberBufferHost(cx), updated);
+  const intoBuffer = lowerNumberBufferUpdate(lhs, numberBufferHost(cx), (old) => updated(old, toFloat));
   if (intoBuffer !== undefined) return intoBuffer;
   if (lhs.questionDotToken) {
     throw new IrUnsupportedError(
@@ -12284,8 +12283,7 @@ function lowerCompoundAssignment(
     rhsFamily === "boolean" &&
     mayBeElementRead(rhs, additiveLaneOf(cx).leafReadsElement);
   if (addsMissing || !compoundWriteAdmissible(compoundOp, slotFamily, rhsFamily, toNumber)) {
-    // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an externref value yielded by a generator in
-    // `s += v`) is a typed refusal.
+    // (#3565) An RHS without a numeric carrier, as a generator can yield in `s += v`: a refusal, no contradiction.
     demoteToLegacy(
       "compound-assign-unsupported",
       `ir/from-ast: compound assign RHS has no numeric carrier (got ${describeIrType(rhsType)}) in ${cx.funcName}`,

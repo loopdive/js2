@@ -90,6 +90,7 @@
         "src/frontend/builtins/prepare-string-output.ts",
         "src/frontend/typescript.ts",
         "src/frontend/typescript-names.ts",
+        "src/frontend/typescript-package.ts",
         "src/frontend/typescript-syntax",
         "src/frontend/function-export-signature.ts"
       ],
@@ -234,6 +235,7 @@
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
+        "src/ir/analysis/index-numbers.ts",
         "src/ir/analysis/search-loops.ts",
         "src/ir/analysis/bulk-loops.ts",
         "src/ir/analysis/zero-signs.ts",
@@ -4533,6 +4535,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/number-memory-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10028",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/source-index.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7046,6 +7056,14 @@
       "nextBoundary": "Separate the TypeScript analysis and type stripping from the Prepared compile it calls."
     },
     {
+      "path": "src/ir-option/exported-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with export-types.ts, which reads the values of the exports from it."
+    },
+    {
       "path": "src/ir-option/export-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7610,7 +7628,7 @@
       "nextBoundary": "The per-unit body producer moved out of prepareIrProgramSources (#7354 U); moves with program-source.ts under frontend/ts."
     },
     {
-      "path": "src/ir/functions/function-returns.ts",
+      "path": "src/shared/function-returns.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -8792,6 +8810,11 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/index-numbers.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/word-operations.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -9599,6 +9622,14 @@
       "destination": "frontend-ts",
       "owner": "9045",
       "nextBoundary": "The typed slots of locals in sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/proven-typed-arrays.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10028",
+      "nextBoundary": "The structs of typed arrays in sealed programs (#10028); moves with sealed-instances.ts."
     },
     {
       "path": "src/ir/classes/sealed-values.ts",

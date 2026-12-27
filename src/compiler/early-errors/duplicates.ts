@@ -11,6 +11,7 @@ import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
 import {
+  boundIdentifiers,
   collectBindingNames,
   collectBindingNamesWithDuplicateCheck,
   collectSwitchClauseLexicalNames,
@@ -201,9 +202,7 @@ export function checkDuplicateLexicalDeclarations(
     if (ts.isVariableStatement(stmt)) {
       if (!isVarDeclarationList(stmt.declarationList)) {
         for (const decl of stmt.declarationList.declarations) {
-          if (ts.isIdentifier(decl.name)) {
-            addLexName(decl.name.text, decl.name);
-          }
+          for (const name of boundIdentifiers(decl.name)) addLexName(name.text, name);
         }
       }
     }
@@ -482,11 +481,11 @@ function buildVarDeclIndex(root: ts.Node): VarDeclIndex {
     if (ts.isVariableStatement(node)) {
       if (isVarDeclarationList(node.declarationList)) {
         for (const decl of node.declarationList.declarations) {
-          if (ts.isIdentifier(decl.name)) {
-            names.push(decl.name.text);
-            nodes.push(decl.name);
-            poss.push(decl.name.pos);
-            ends.push(decl.name.end);
+          for (const name of boundIdentifiers(decl.name)) {
+            names.push(name.text);
+            nodes.push(name);
+            poss.push(name.pos);
+            ends.push(name.end);
           }
         }
       }
@@ -542,9 +541,7 @@ export function checkVarLexicalConflicts(ctx: EarlyErrorContext, block: ts.Block
     if (ts.isVariableStatement(stmt)) {
       if (!isVarDeclarationList(stmt.declarationList)) {
         for (const decl of stmt.declarationList.declarations) {
-          if (ts.isIdentifier(decl.name)) {
-            lexicalNames.add(decl.name.text);
-          }
+          collectBindingNames(decl.name, lexicalNames);
         }
       }
     } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
@@ -617,9 +614,8 @@ export function collectVarDeclaredNamesInBlock(ctx: EarlyErrorContext, node: ts.
   if (ts.isVariableStatement(node)) {
     if (isVarDeclarationList(node.declarationList)) {
       for (const decl of node.declarationList.declarations) {
-        if (ts.isIdentifier(decl.name) && lexicalNames.has(decl.name.text)) {
-          ctx.addError(decl.name, `Cannot redeclare block-scoped variable '${decl.name.text}'`);
-        }
+        for (const name of boundIdentifiers(decl.name))
+          if (lexicalNames.has(name.text)) ctx.addError(name, `Cannot redeclare block-scoped variable '${name.text}'`);
       }
     }
     return;

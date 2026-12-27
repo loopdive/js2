@@ -6,9 +6,11 @@ import { toInteger } from "./arithmetic.js";
 import { bind, type Call, number } from "./builtins.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
+import { membersOf } from "./iteration.js";
+import { operated } from "./operators.js";
 import { calledLater } from "./scalars.js";
 import { type Signature, takes } from "./signatures.js";
-import { bool, float, isConstant, type ScalarType, type Value } from "./values.js";
+import { bool, float, int, isConstant, type ScalarType, type Value } from "./values.js";
 
 /** `now`: the result for known numbers. */
 const calculation = (
@@ -18,7 +20,8 @@ const calculation = (
   now: (values: readonly number[], at: Node) => Value,
 ): Signature<Call> =>
   takes([1, most], (run, args, at) => {
-    const given = args.map((value) => number(`math.${name}()`, value, at));
+    // An object can stand for a number.
+    const given = args.map((value) => number(`math.${name}()`, run.special(value, "__float__", [], at) ?? value, at));
     if (given.every(isConstant))
       return now(
         given.map((each) => Number((each as { value: unknown }).value)),
@@ -61,8 +64,12 @@ const MATH: Readonly<Record<string, Signature<Call>>> = {
   lgamma: takes(1, (_, __, at) => refuse("math.lgamma is not supported", at)),
   log: real("log", Math.log, isPositive, 2),
   log2: real("log2", Math.log2, isPositive),
+  prod: takes(1, (run, [values], at) =>
+    membersOf(run, values!, at).reduce((total, value) => operated(run, "*", total, value, at), int(1)),
+  ),
   sin: real("sin", Math.sin),
   sqrt: real("sqrt", Math.sqrt, (value) => value >= 0),
+  trunc: whole("trunc", Math.trunc),
 };
 
 export const mathModule = (run: () => Evaluator): Map<string, Value> =>

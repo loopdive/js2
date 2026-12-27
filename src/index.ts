@@ -455,7 +455,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   hardened?: boolean;
   /**
    * (#9870) Report the type errors of TypeScript files, as `tsc` does; one that the compiler grades as an error stops the
-   * compile. Without it a type is a hint, and a wrong one behaves as in JavaScript. The legacy compiler always checks.
+   * compile. Without it a type is a hint, and a wrong one behaves as in JavaScript. It needs the package
+   * `typescript` in version 5.9, which nothing else does (#10033).
    */
   checkTypes?: boolean;
   /** Skip semantic diagnostics for faster compilation (checker still available for type queries) */
@@ -750,7 +751,6 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 
 export { entryHasRelativeImports } from "./compiler.js";
 export { getBarePackageName, keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
-export { preloadLibFiles } from "./checker/index.js";
 export { getEntryExportNames, treeshake } from "./treeshake.js";
 export { generateWit } from "./wit-generator.js";
 export type { WitGeneratorOptions } from "./wit-generator.js";

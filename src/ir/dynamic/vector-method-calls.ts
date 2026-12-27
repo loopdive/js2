@@ -10,7 +10,7 @@ import { isDiscardedValue } from "../analysis/i32-slots.js";
 import { type VectorArgument, type VectorCallbackResult, vectorMethodCall } from "../arrays/vector-methods.js";
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { functionBodyAlwaysTerminates } from "../functions/function-body-shape.js";
-import { everyReturn } from "../functions/function-returns.js";
+import { everyReturn } from "../../shared/function-returns.js";
 import { type InPlaceCall, inPlaceCall } from "../functions/in-place-callback.js";
 import { someVectorUse, type VectorGroup } from "./vector-uses.js";
 
