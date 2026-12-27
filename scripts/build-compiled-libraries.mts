@@ -4,7 +4,7 @@
  * (#9580) Compile the libraries that ship with the command line into `dist/libraries`, after `pnpm run build` has made
  * the rest of `dist`. A library is only good for the compiler that made it, so nothing else may write them there.
  *
- * Usage: pnpm run build:compiled-libraries (Node's library, #9294, takes 6 minutes and 10 GB of memory)
+ * Usage: pnpm run build:compiled-libraries (Node's libraries, #9294 and #10012, take 6 to 7 minutes and 11 GB each of memory)
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

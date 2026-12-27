@@ -122,7 +122,7 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
   let library: CompiledLibrary;
   beforeAll(async () => {
     setPreparedValidation(false);
-    stored = await storedLibrary(LIBRARY, "js", { besideLinear: true });
+    stored = await storedLibrary(LIBRARY, "js", "linear");
     library = decodeLibrary(stored);
   }, 600_000);
   // A compile does not yield, and vitest gives up on a worker it does not hear from.

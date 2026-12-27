@@ -24,7 +24,7 @@ const checksItself = preparedValidationEnabled();
 const LIBRARY = `${nodeImageText(["path"])}globalThis.randomBits = () => ${RANDOM_CALL}();\n`;
 let compiled: Uint8Array;
 beforeAll(async () => {
-  compiled = await storedLibrary(LIBRARY, "mjs", { asksHost: true });
+  compiled = await storedLibrary(LIBRARY, "mjs", "host");
 }, 600_000);
 afterAll(() => rmSync(directory, { recursive: true }));
 

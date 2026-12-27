@@ -54,7 +54,7 @@ async function instanceOf(result: CompileResult): Promise<WebAssembly.Instance> 
 
 let compiled: Uint8Array;
 beforeAll(async () => {
-  compiled = await storedLibrary(CONSOLE_IMAGE.text, "mjs", { asksHost: true });
+  compiled = await storedLibrary(CONSOLE_IMAGE.text, "mjs", "host");
 }, 300_000);
 
 describe("a program that prints objects", { timeout: 240_000 }, () => {

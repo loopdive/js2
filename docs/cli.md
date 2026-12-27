@@ -571,8 +571,14 @@ A program that imports modules of Node (`node:util`, `node:crypto` and the like)
 is linked to a third library, which holds them all and comes with the npm
 package only. Such a build takes about ten seconds instead of one to two
 minutes. The module has about 17 MB, and always asks its host for the time, a
-wake-up and random numbers. WASI commands get no library, nor does such a program
-whose first file neither imports nor exports anything.
+wake-up and random numbers. A program whose first file neither imports nor exports
+anything gets no such library.
+
+A WASI command that needs more of Node than js2's own small `node:fs` and
+`node:process` is linked to a fourth library, with the modules that reach the
+system too (`node:http`, `node:net` and the like). Its module has about 23 MB and
+imports 33 functions of `wasi_snapshot_preview1`, also those that the program
+never calls. Other commands get no library.
 
 `Temporal`, `Intl` and `--emit-wat` compile without a library. A program that
 does not fit on the library is compiled as without the cache, and a warning says
