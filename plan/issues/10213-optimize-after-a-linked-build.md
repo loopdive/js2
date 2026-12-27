@@ -1,11 +1,10 @@
 ---
 id: 10213
 title: "A linked build first, the optimized build in its place: --optimize-after"
-status: done
+status: in-progress
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
-completed: 2026-12-27
 priority: high
 horizon: s
 feasibility: easy
@@ -15,6 +14,8 @@ area: tooling
 goal: performance
 related: [10100, 10129, 10172]
 assignee: "ttraenkler/claude-recompile"
+flat-dir-budget-allow:
+  - src/cli-whole-build.ts # 2026-12-27 (#10213): beside the other modules of the command line (cli-heap.ts, cli-build-store.ts)
 ---
 
 # #10213 — A linked build first, the optimized build in its place
@@ -58,3 +59,6 @@ Acorn and a small program, linear memory, `src/cli.ts` run from source with `--c
 | nothing changed | 4 s | 7 s |
 
 A built package starts faster than the source does, so its times are shorter.
+
+Built and tested on branch `claude/optimize-after-link`, which contains #10129 and #10172. Work is paused; there is no pull
+request. To go on: merge main, set `status: done`, open the pull request.
