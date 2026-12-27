@@ -25,23 +25,23 @@ compile. One helper of a bundler can take half of the work of the type analysis,
 
 ## Implementation Plan
 
-Measured on 2026-12-27 on main f80c75057 with #9864, each file analysed as a program of its own, in this container:
+Measured on 2026-12-27 on main 875a6fee6, each file analysed as a program of its own, in this container:
 
 | Program | Time | Largest cause |
 | --- | --- | --- |
-| Acorn | 1.8 s | spread thinly |
-| Lodash | 5 s | spread thinly |
-| esbuild `main.js` | 0.8 s | two getter helpers, 22 % |
-| prettier 3.8.1 `yaml.js` | 3.4 s, stops at the limit | two getter helpers, 47 % |
-| prettier 3.8.1 `markdown.js` | 3 s, stops at the limit | getters on a prototype, 48 % |
-| prettier 3.8.1 `postcss.js` | 10.5 s, stops at the limit | one export helper, 86 % |
+| Acorn | 1.6 s | getters on a prototype, 9 % |
+| Lodash | 22 s | `stackSet`, 13 % |
+| esbuild `main.js` | 0.6 s | spread thinly |
+| prettier 3.8.1 `yaml.js` | 3.7 s, stops at the limit | one getter helper, 40 % |
+| prettier 3.8.1 `markdown.js` | 3.2 s, stops at the limit | one export helper, 6 % |
+| prettier 3.8.1 `postcss.js` | 6.8 s, stops at the limit | one export helper, 86 % |
 
 The places that pay for the work are many and small: the top expression has 1 to 2.5 %. So the work of a getter or a
 setter counts for the code that defined it. All other work counts for the function whose code it is.
 
 - `src/ir/analysis/object-flow/analysis-work.ts`: the counts. One evaluated expression counts as three followed calls,
-  as measured. Without a report nothing is counted (before main took #9878: seven runs of the analysis over Acorn take 1.39 to 1.43 s at best
-  before and 1.46 s after, within the spread of 0.3 s between runs).
+  as measured. Without a report nothing is counted: seven runs of the analysis over Acorn, three times in turn, take
+  1.34 to 1.35 s at best before and 1.33 to 1.37 s after.
 - `src/compiler/analysis-costs.ts`: the shares by place. `src/ir/text/analysis-costs.ts`: their text.
 - Shared: `source-places.ts` and `source-place.ts`, moved out of the unknowns, which use them too.
 
@@ -56,7 +56,10 @@ it. They repeat from run to run, unlike times.
 
 ## Result
 
-As planned, tests in `tests/issue-9974-analysis-costs.test.ts`. In `explain` of prettier's `yaml.mjs` the export helper has
-36.6 % and a second getter helper 31.4 %, and the report tells that the compile gives up, which it does at the same limit.
-The limit also counts types that no call follows, such as `string`; "Recompile only what changed" takes that and the
-helper itself.
+As planned, tests in `tests/issue-9974-analysis-costs.test.ts`. In `explain` of
+prettier's `yaml.js` one getter helper has 40.1 %, and the report tells that the compile gives up, which it does at the
+same limit.
+
+Known limit: the limit also counts types that no call follows, such as `string`. In prettier's `yaml.mjs` they use up most
+of it, so the analysis stops before one place stands out, and the report tells only that it gives up. "Recompile only
+what changed" takes that and the helper itself.

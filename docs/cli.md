@@ -725,17 +725,18 @@ Then comes what makes the program slow to compile: the code that takes js2 the
 most work while it follows the values through the program.
 
 ```text
-  36.6 %  yaml.js:1  sn(t,n,{get:e[n],enumerable:!0})
+  40.1 %  yaml.js:158  Object.defineProperty(t,e,{get:n,enumerable:!1})
           js2 can not tell the names of the properties that this defines, so many others may run their functions
           fix: write out the names
 ```
 
 - The share is a part of that work, not a time. It is the same in each run, but
   another version of js2 can divide the work differently.
-- The code of this example is a helper that a bundler adds. js2 needs none of it
-  where it compiles the modules themselves.
+- Such helpers often come from a bundler. js2 needs none of those where it
+  compiles the modules themselves.
 - Above a limit js2 gives up following the values, and the report says so. The
-  program still works, but its objects are slower.
+  program still works, but its objects are slower. No single place has to stand
+  out then.
 - A program that takes little work has no such part.
 
 Last come waits that could run at the same time, as in
