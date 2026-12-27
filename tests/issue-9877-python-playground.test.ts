@@ -13,7 +13,7 @@ if __name__ == "__main__":
     print("starts")
 `;
 
-/** What Python 3.13 prints for primes.py; the other program has no counterpart. */
+/** What Python 3.13 prints for the programs in Python alone; the other has no counterpart. */
 const OUTPUT: Readonly<Record<string, string>> = {
   "programs/python/primes.py": `Primes below 50: [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
 Primes below 10,000
@@ -21,6 +21,10 @@ Primes below 10,000
   largest ...... 9973
   mean ......... 4667.53132628153
   root ......... 99.86490875177326`,
+  "programs/python/orders.py": `ada        21.00  2 tea, 4 cake
+grace      10.25  1 coffee, 1 cake
+linus       4.50  1 tea
+Largest: Order(customer='ada', item='cake', price=3.0, count=4)`,
   "programs/python/readings/main.ts": `8 readings from 18.9 to 25.3
 Spread 6.4, mean 22.19
 Standard deviation 1.98
@@ -76,10 +80,10 @@ describe.each(["standalone", "linear"] as const)("Python in the playground on %s
   });
 
   it("refuses what it does not support at its place", async () => {
-    const { success, errors } = await compile({ "main.py": "x = 1\nd = {1: 2}\n" }, "main.py");
+    const { success, errors } = await compile({ "main.py": "x = 1\nd = open(x)\n" }, "main.py");
     expect(success).toBe(false);
     expect(errors).toMatchObject([
-      { file: "main.py", line: 2, column: 5, message: "dictionaries are not supported", severity: "error" },
+      { file: "main.py", line: 2, column: 5, message: "'open' is not supported here", severity: "error" },
     ]);
   });
 });

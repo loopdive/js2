@@ -7,7 +7,6 @@ import * as emitter from "../src/emit/binary.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
-import { lastEmitted } from "./helpers/emitted-module.js";
 
 it("reuses live nested descriptors in native dispatch and probes again after a miss", async () => {
   const source =
@@ -46,7 +45,7 @@ it("reuses live nested descriptors in native dispatch and probes again after a m
     if (!result.success) throw Error(JSON.stringify(result.errors));
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(lastEmitted(spy)!);
+    const mod = structuredClone(spy.mock.calls.at(-1)![0]);
     expect(mod.functions.some((f) => f.name === "__bind_nested_fields")).toBe(true);
     const hits = counter(mod, "hits"),
       misses = counter(mod, "misses");

@@ -3,6 +3,7 @@
 import type {
   InvocationContextSlots,
   CopyingConcatSlots,
+  ProgramTextSlots,
   LiteralStringEqualitySlots,
   MemoryDef,
   RealmCopySlots,
@@ -35,6 +36,7 @@ export interface WasmModule<I = Instr> {
   realmCopies?: RealmCopySlots;
   literalStringEquality?: LiteralStringEqualitySlots;
   copyingConcat?: CopyingConcatSlots;
+  programTexts?: ProgramTextSlots;
   /** (#8773) Exports only JavaScript reads, which sees an `externref` and an `anyref` alike. */
   javaScriptExports?: ReadonlySet<string>;
   types: TypeDef[];

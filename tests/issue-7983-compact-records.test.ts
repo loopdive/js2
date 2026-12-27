@@ -322,7 +322,8 @@ function checkAllocationSites(mod: WasmModule, receiverLayouts: boolean) {
     });
     expect(allocations, name).toBe(selected && receiverLayouts ? 1 : 0);
     expect(calls.has(factory), name).toBe(selected && !receiverLayouts);
-    expect(calls.has(ordinary), name).toBe(!selected);
+    // `inherit` leaves the allocation to the shared call of `Object.create` (#9600).
+    expect(calls.has(ordinary), name).toBe(!selected && name !== "inherit");
   }
   const shared = mod.functions.findIndex((fn) => fn.name === "__construct:1");
   expect(callsFrom(mod, "make").has(shared), "make").toBe(true);

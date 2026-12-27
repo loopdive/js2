@@ -4,7 +4,7 @@
 // emitted module only makes the objects that are left.
 
 import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
-import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
+import { rewriteInstructions, withBody } from "../../../wasm/model/instruction-walk.js";
 import { withoutFinishedSetups } from "../../../wasm/physical/finished-setups.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
@@ -106,17 +106,10 @@ function isUsedTwice({ globals, objects }: StartedHeap, shared: ReadonlySet<numb
 
 /** Rewrites code for a module that has its globals at `positions`. A list that two bodies share stays one. */
 function withGlobalsAt(positions: ReadonlyMap<number, number>): (body: LoweredInstr[]) => LoweredInstr[] {
-  const lists = new Map<LoweredInstr[], LoweredInstr[]>();
-  const move = (body: LoweredInstr[]): LoweredInstr[] => {
-    const known = lists.get(body);
-    if (known) return known;
-    const moved = body.map((instr) =>
-      instr.op === "global.get" || instr.op === "global.set"
-        ? { ...instr, index: positions.get(instr.index)! }
-        : rewriteChildren(instr, move),
-    );
-    lists.set(body, moved);
-    return moved;
-  };
-  return move;
+  return rewriteInstructions((body, at) => {
+    const instr = body[at]!;
+    return instr.op === "global.get" || instr.op === "global.set"
+      ? [{ ...instr, index: positions.get(instr.index)! }]
+      : undefined;
+  });
 }

@@ -21,7 +21,7 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { IrFunction } from "../nodes.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedBlock, type PackedFunction } from "../packed/packed-function.js";
-import { onPacked } from "../packed/on-packed.js";
+import { onPacked } from "../packed/reading.js";
 import { dropInstruction, keepBlocks } from "../packed/edits.js";
 
 /** `fn` without dead code. The same reference when there is none. */

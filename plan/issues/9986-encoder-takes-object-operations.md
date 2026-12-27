@@ -48,3 +48,8 @@ known of the old ones, such as their columns, reaches the encoder. The start ahe
   become an instruction first. The whole build (28 s) is not measurably faster.
 - Lists without a scan or a rare arm now reach the encoder as the final steps left them. That is what the next part needs:
   the encoder reads their columns.
+- `src/backend/wasmgc/texts` (#8853) reads the programs in this form too.
+- Six tests in files that this change touches failed on main, because main had moved on from what they expected: 7981,
+  7983, 7993 and 8030 are repaired. Four files whose only test fails on main stay as they are: 8047,
+  `prepared-bound-store-regions`, `prepared-nested-cursor` and `prepared-nested-receiver-fields`. They look for fast paths
+  that main no longer takes. Whoever repairs them reads the module with `lastEmitted` (`tests/helpers/emitted-module.ts`).
