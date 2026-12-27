@@ -311,7 +311,11 @@ That holds for:
 - an exported function that takes or returns something other than data, such as a
   callback.
 
-With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
+Where only an installed package (a file under `node_modules`) needs it, the program compiles, with a warning that names
+the package and the place: that code throws when it is reached. Many packages mention `window` or `MessageChannel` in
+branches that never run outside a browser.
+
+With `--ir` (`ir: true`) a program whose own code needs it compiles too, with a warning:
 that code throws when it is reached, and that export is left out.
 
 Timers, `queueMicrotask` and `performance.now()` work. Without `--target wasi` a waiting program returns to its host, so the page stays usable, and imports two
@@ -391,6 +395,15 @@ catches, also one in a timer or in a rejected promise, is printed there and ends
 command with status 1. An exported function that a host calls first runs the modules and
 `main` before it. A top-level `await` that nothing can end gives status 13, as in
 Node.
+
+### `--experimental-decorators`
+
+The decorators of TypeScript files are TypeScript's older ones, as with
+`"experimentalDecorators": true` in a `tsconfig.json`: a decorator gets the prototype or
+the class, the key and the property descriptor, and parameters can have decorators. From
+JavaScript: `{ experimentalDecorators: true }`. Without the option decorators are the ones
+of the ECMAScript proposal, and code that is plainly written for the older ones is an
+error. js2 does not write the types that `emitDecoratorMetadata` asks for.
 
 ### `--guard-keys`
 
@@ -709,6 +722,46 @@ The performance report follows: the functions of the program that decide at run
 time what the compiler could not prove, with the line, the work, the reason and,
 where one is known, a fix. The order is an estimate from the source. In a large
 program it often misses where the time goes; `--cpu-profile` orders by time.
+
+Before the functions stand the unknowns of the program: the few places that keep
+the compiler from knowing something, each with all that follows from it.
+
+```text
+  99.8 %  app.js:2  JSON.parse(text)
+          a JSON text can hold anything
+          slows 16 places
+          fix: copy the numbers you need of it with Number(…) into variables, an object literal or a new array
+```
+
+- For slow code the share is a part of the estimated cost of all slow places, and
+  the most that can go: some places stay slow with known types. Shares can
+  overlap.
+- For unused code the share is a part of the source text. `eval`, `import()`,
+  `require` and a namespace object that is used as a value can use any function,
+  so js2 leaves none out.
+
+Then comes what makes the program slow to compile: the code that takes js2 the
+most work while it follows the values through the program.
+
+```text
+  40.1 %  yaml.js:158  Object.defineProperty(t,e,{get:n,enumerable:!1})
+          js2 can not tell the names of the properties that this defines, so many others may run their functions
+          fix: write out the names
+```
+
+- The share is a part of that work, not a time. It is the same in each run, but
+  another version of js2 can divide the work differently.
+- Such helpers often come from a bundler. js2 needs none of those where it
+  compiles the modules themselves.
+- Above a limit js2 gives up following the values, and the report says so. The
+  program still works, but its objects are slower. No single place has to stand
+  out then.
+- A program that takes little work has no such part.
+
+Last come waits that could run at the same time, as in
+`const a = await f(id); const b = await g(id);`, with the line that does it. js2
+never changes their order. It looks only at the names, so check that no call
+needs an earlier one to be done.
 
 ### `--explain-json`
 

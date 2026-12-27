@@ -29,7 +29,7 @@ import {
 } from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
 import { lowerRealmIntrinsicRead } from "./realm/realm-intrinsics.js";
-import { counterPlansOf, i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
+import { i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
 import { emitScannerLookahead, readScannerLookahead } from "./strings/scanner-lookahead-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
 import {
@@ -252,7 +252,7 @@ import {
   peelExpr,
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
-import { readsAtInteger, type CheckedBounds } from "./analysis/loop-counter.js";
+import { readsAtInteger } from "./analysis/loop-counter.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { loweringTrace } from "./lowering/lowering-trace.js";
 import {
@@ -514,7 +514,6 @@ import {
 } from "./numeric/i32-pure-bitwise.js";
 // #4177 — fixpoint-fact consumption for the `+` operand proof.
 import { collectLatticeParamFacts, latticeAdditiveFact } from "./numeric/lattice-param-facts.js";
-import { lowerCheckedCounterLoop, type CounterPlan } from "./control-flow/checked-counter-loop.js";
 import { tryEmitUnrolledReduction } from "./control-flow/reduction-unroll.js";
 import { collectPotentialStringEncodingWrites } from "./strings/string-encoding-writes.js";
 import {
@@ -1272,7 +1271,6 @@ export function lowerFunctionAstToIr(
     dynamicStringLocals,
     i32PureNames,
     i32Slots,
-    planCounters: isAsync || isGenerator ? undefined : counterPlansOf(fn, options, mutatedLets, dynamicStringLocals),
     ownedStringAppendSymbols,
     emptyArrayInference: inferEmptyArrayElementTypes(fn, oracle, plannedExactInt32Proof(i32Slots)),
     // (#2972) statically-known literal string lengths — proven-in-bounds
@@ -2506,7 +2504,7 @@ function isFusedI32Operand(e: ts.Expression, cx: LowerCtx): boolean {
  * emit it natively in i32 (the enclosing bitwise op's own ToInt32 is then a
  * no-op, which is exactly the fast path `lower.ts` already recognises for two
  * i32-typed operands); otherwise nothing changes — plain f64 lowering, and
- * `lower.ts` applies its usual `emitJsToInt32`.
+ * `lower.ts` applies its usual `emitWasmInt32Coercion`.
  */
 function lowerBitwiseOperand(e: ts.Expression, parent: ts.BinaryExpression | null, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== e)
@@ -2642,7 +2640,7 @@ function lowerBitwiseAsI32(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
   // `x | 0` / `x ^ 0` — OR/XOR with 0 is the identity on the ToInt32 bit
   // pattern, so when `x` is already i32-lowerable the operator disappears
   // entirely. (One level deeper than #3733's `lower.ts` fast path, which still
-  // had to run `emitJsToInt32` on `x`.)
+  // had to run `emitWasmInt32Coercion` on `x`.)
   const identityOperand = i32IdentityBitwiseOperand(expr);
   if (identityOperand !== null && isFusedI32Lowerable(identityOperand, cx)) {
     return lowerAsI32(identityOperand, cx, "wrap");
@@ -10358,7 +10356,7 @@ function installCanonicalCharReadProof(stmt: ts.ForStatement, cx: LowerCtx): Cha
   if (!plan) return null;
   const oracle = cx.oracle;
   if (!oracle) return null;
-  const shape = detectCanonicalCharReadLoopShape(stmt, (x) => oracle.typeFactOf(x).kind === "string", cx.checkedBounds);
+  const shape = detectCanonicalCharReadLoopShape(stmt, (x) => oracle.typeFactOf(x).kind === "string");
   if (!shape) return null;
 
   if (!plan.hoist) {
@@ -10578,8 +10576,6 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   if (disposal.opensResources(stmt, cx))
     return void disposal.disposing(stmt, cx, (inner) => lowerForStatement(stmt, inner, bodyOverride));
   if (!bodyOverride && lowerPreparedCountedStringAppend(stmt, cx)) return;
-  const copies = lowerCheckedCounterLoop(stmt, cx, lowerExpr, (loop, c) => lowerForStatement(loop, c, bodyOverride));
-  if (copies) return void joinScopeStringEncodingFacts(cx.scope, copies);
   // #2952 slice 3 — adopt a labeled statement's pre-allocated id when set
   // (consumed here; cleared so init/body contexts don't leak it inward).
   const loopLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();

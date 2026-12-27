@@ -13,7 +13,8 @@ import type {
 import type { ts } from "../../ts-api.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
-import { programTypes } from "../analysis/object-flow/whole-program.js";
+import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
+import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
@@ -92,8 +93,23 @@ export interface ProgramObjectFacts {
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
   /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
   readonly becomesText?: (fn: ts.Node) => boolean;
-  /** (#9943) Whether nothing ever runs this function, so that its body needs no code. */
-  readonly neverRuns?: (fn: ts.Node) => boolean;
+  readonly needs?: RealmNeeds;
+}
+
+type WholeProgramInput = Pick<
+  IrProgramSourceInput,
+  "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "prefer"
+>;
+
+/** `sourceFiles` as one program for the object flow; undefined for a library or a program on one (#8635). */
+export function wholeProgram(
+  sourceFiles: readonly ts.SourceFile[],
+  { entrySource, entrySourceGoal, libraryRole, guardsKeys, prefer }: WholeProgramInput,
+): WholeProgram | undefined {
+  const entry = entrySource ?? ownSources(sourceFiles)[0];
+  if (libraryRole || !entry) return undefined;
+  const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
+  return { sourceFiles, entry, isScript, guardsKeys, prefer };
 }
 
 /**
@@ -103,33 +119,19 @@ export interface ProgramObjectFacts {
  */
 export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
-  input: Pick<
-    IrProgramSourceInput,
-    | "checker"
-    | "entrySource"
-    | "entrySourceGoal"
-    | "libraryRole"
-    | "guardsKeys"
-    | "policy"
-    | "prefer"
-    | "tellLinearOnlyStep"
-  >,
+  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "policy" | "tellLinearOnlyStep">,
   exports: ModuleExports,
 ): ProgramObjectFacts {
-  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys, policy, prefer } = input;
-  const entry = entrySource ?? ownSources(sourceFiles)[0];
-  if (!nativeDynamicLane(policy) || libraryRole || !entry) return {};
-  const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
-  const program = { sourceFiles, entry, isScript, guardsKeys, prefer };
-  const known = programTypes(program, checker, exports);
+  const { checker, policy } = input;
+  const program = nativeDynamicLane(policy) ? wholeProgram(sourceFiles, input) : undefined;
+  const known = program && programTypes(program, checker, exports);
   if (!known) return {};
   const becomesText = known.types.flow.conversions.textsOfFunctions();
   const own = new Set(ownSources(sourceFiles));
   const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
-  const { functions } = known.types.flow;
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
-    neverRuns: (fn: ts.Node) => isOwn(fn) && !functions.isEverReached(fn),
+    needs: realmNeeds(known.types, sourceFiles),
   };
   if (!known.hasLayouts) return uses;
   const facts = sealedFacts(known.types);

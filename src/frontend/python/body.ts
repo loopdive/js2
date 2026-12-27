@@ -4,19 +4,21 @@ import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
 import { isInstance } from "./classes.js";
-import { adapted, inUnion, isUnion, isUnionValue } from "./unions.js";
-import { isOptionalValue, isOptional, NONE, unboxed } from "./optionals.js";
+import { adapted, canHold, inUnion, isUnion, isUnionValue } from "./unions.js";
+import { isOptionalValue, isOptional, NONE, unboxed, withoutNothing } from "./optionals.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import type { Inference } from "./inference.js";
 import type { Suspension } from "./generators.js";
 import { Initialization } from "./initialization.js";
-import type { Constant, GenericFunction } from "./generic.js";
+import type { Argument, Constant, GenericFunction } from "./generic.js";
 import type { BodyOwner, PythonFunction, PythonModule } from "./module.js";
 import { type Bound, type Fact, Known } from "./known.js";
+import { match } from "./open-types.js";
 import { LocalVariables, type Place } from "./variables.js";
 import type { Annotation, Expression, ExpressionOf, Node } from "./syntax.js";
 import { boxed } from "./objects/conversions.js";
+import { isUntyped } from "./versions.js";
 import { TRANSLATE_AGAIN } from "./objects/knowledge.js";
 import { Ownership } from "./objects/ownership.js";
 import type { ObjectRuntime } from "./objects/runtime.js";
@@ -49,6 +51,8 @@ export interface PythonValue {
   readonly literal?: number | string;
   /** What it is the value of, in a program that can have objects. */
   readonly source?: Expression;
+  /** The place of an instance (`places.ts`) that it comes from. */
+  readonly place?: Node;
   /** For a value that can be None or of several types: those that it surely is not of. */
   readonly isNot?: readonly string[];
 }
@@ -56,7 +60,8 @@ export interface PythonValue {
 export type ListValue = PythonValue & { readonly type: ListType };
 
 export interface Loop {
-  readonly label: IrLabelId;
+  readonly continueLabel: IrLabelId;
+  readonly breakLabel: IrLabelId;
   /** What was bound at each `break`. */
   readonly breaks: Bound[];
 }
@@ -73,8 +78,10 @@ export interface Lowering {
   value(body: PythonBody, expression: Expression, expected?: ValueType): PythonValue;
   /** The value of `expression`, which has to be of the type `type`; `what` names it. */
   valueAs(body: PythonBody, expression: Expression, type: ValueType, what: string): PythonValue;
+  /** The value of `expression` for the place `index` in `container` (`partsOf`), which gets room for long integers if it needs that. */
+  partOf(body: PythonBody, expression: Expression, container: ValueType, index: number, what: string): PythonValue;
   /** Call a function without types with a value for each parameter. */
-  call(body: PythonBody, callee: GenericFunction, args: readonly PythonValue[], at: Node): PythonValue | undefined;
+  call(body: PythonBody, callee: GenericFunction, args: readonly Argument[], at: Node): PythonValue | undefined;
   /** Call the function that `at` names; undefined if it returns None. */
   callFunction(body: PythonBody, at: ExpressionOf<"call">): PythonValue | undefined;
   /** Whether `expression` is true. */
@@ -129,27 +136,35 @@ export class PythonBody {
     return type === undefined || type === OBJECT || isInstance(type) || isOptional(type) ? undefined : false;
   }
 
-  /** What the program needs of CPython; undefined where the code here has to do without. */
+  /** CPython, where the code here can have values of unknown types: no library and no generator can. */
   get objects(): ObjectRuntime | undefined {
     return this.suspension ? undefined : this.module.objects;
   }
 
+  /** CPython, wherever the program has it: any code can meet an integer that no number holds. */
+  get runtime(): ObjectRuntime | undefined {
+    return this.module.runtime;
+  }
+
   /**
-   * Whether the code here is that of a function with a parameter without a type. Its author says nothing about how large
-   * integers get, so one that can be too long for a number is an `INTEGER`.
+   * Whether the code here is that of a function with a parameter or a result without a type, or belongs to a class or a
+   * program without any annotation. Its author says nothing about how large integers get, so one that can be too long
+   * for a number is an `INTEGER`.
    */
   get hasLongIntegers(): boolean {
-    return this.owner?.definition.parameters.some(({ annotation }) => !annotation) ?? false;
+    const { module, owner } = this;
+    if (module.origin !== "program" || !module.runtime) return false;
+    return module.isPlain || (!!owner && (isUntyped(owner.definition) || !!owner.receiver?.isPlain));
   }
 
   /** The variables of the code here that hold objects, as far as that is known. */
   get objectVariables(): ReadonlyMap<string, ValueType> {
-    return this.objects?.knowledge.variablesOf(this.scope) ?? new Map();
+    return this.runtime?.knowledge.variablesOf(this.scope) ?? new Map();
   }
 
   /** Whether that is new. */
   addObjectVariable(name: string, type: ValueType): boolean {
-    return this.objects!.knowledge.addVariable(this.scope, name, type);
+    return this.runtime!.knowledge.addVariable(this.scope, name, type);
   }
 
   /**
@@ -178,7 +193,9 @@ export class PythonBody {
 
   private get scope(): string {
     const { module, owner } = this;
-    return owner ? `${module.isPrelude ? "prelude " : ""}${owner.name}()` : "start";
+    if (!owner) return "start";
+    const { name, element } = owner;
+    return `${module.origin === "program" ? "" : `${module.name} `}${name}(${element ? keyOf(element) : ""})`;
   }
 
   /** Whether a name is a variable here, whatever else it could mean. */
@@ -197,6 +214,10 @@ export class PythonBody {
 
   valueAs(expression: Expression, type: ValueType, what: string): PythonValue {
     return this.lowering.valueAs(this, expression, type, what);
+  }
+
+  partOf(expression: Expression, container: ValueType, index: number, what: string): PythonValue {
+    return this.lowering.partOf(this, expression, container, index, what);
   }
 
   callFunction(at: ExpressionOf<"call">): PythonValue | undefined {
@@ -234,8 +255,17 @@ export class PythonBody {
     if (place.kind === "value") return place.value;
     const { type } = place;
     if (place.kind === "slot") return this.readSlot(type, place.slot);
-    const id = this.builder.emitGlobalGet(place.ref, sharedStorage(type));
+    return this.shared(type, this.builder.emitGlobalGet(place.ref, sharedStorage(type)));
+  }
+
+  /** The value `id` from a place that other code can change. */
+  shared(type: ValueType, id: IrValueId): PythonValue {
     return isCounted(type) ? this.ownership.retained(id, type) : this.fromStorage(type, id);
+  }
+
+  /** Whether a variable of `type` has a reference that it gives back. A generator keeps its long integers for good. */
+  private isOwned(type: ValueType): boolean {
+    return type === OBJECT || (type === INTEGER && !this.suspension);
   }
 
   readSlot(type: ValueType, slot: number): PythonValue {
@@ -282,8 +312,13 @@ export class PythonBody {
     return { type, id: isView ? builder.emitFrameHeld(id, irTypeOf(type)) : id };
   }
 
-  /** `value` as a variable, a field or a list of the type `storage` holds it. */
-  intoStorage({ type, id }: PythonValue, storage: IrType): IrValueId {
+  /**
+   * `value` as a variable, a field or a list of the type `storage` holds it. Nobody tells when a field or a list dies, so
+   * a long integer in them stays until another value takes its place.
+   */
+  intoStorage(value: PythonValue, storage: IrType): IrValueId {
+    const { type, id } = value;
+    if (isCounted(type)) return this.ownership.claim(value);
     if (type === "bool" && asVal(storage)?.kind === "f64") return this.builder.emitUnary("f64.convert_i32_s", id, F64);
     return asVal(storage)?.kind === "externref" ? this.builder.emitCoerceToExternref(id) : id;
   }
@@ -324,13 +359,13 @@ export class PythonBody {
     const value = place.type === OBJECT ? boxed(this, given, at) : adapted(this, given, place.type);
     if (place.type !== value.type) {
       const isLonger = place.type === "int" && value.type === INTEGER;
-      if (this.objects && this.holdObject(name, isLonger ? INTEGER : OBJECT)) throw TRANSLATE_AGAIN;
+      if ((isLonger || this.objects) && this.holdObject(name, isLonger ? INTEGER : OBJECT)) throw TRANSLATE_AGAIN;
       refuse(`'${name}' is of type ${place.type} and cannot hold a value of type ${value.type}`, at);
     }
     this.bind(name, this.hasVersions ? place.type : undefined);
     if (value.isNot && this.changesOnlyHere(name)) this.learn(value.isNot.map((isNot) => ({ name, isNot })));
     if (place.kind === "value") return;
-    if (isCounted(place.type)) this.assignObject(place, value);
+    if (this.isOwned(place.type)) this.assignObject(place, value);
     else if (place.kind === "slot") this.writeSlot(place.slot, value);
     else this.builder.emitGlobalSet(place.ref, this.intoStorage(value, sharedStorage(value.type)));
   }
@@ -404,7 +439,7 @@ export class PythonBody {
     const type = this.typeOf(name);
     const [only, ...others] = this.possibleTypes(name);
     if (this.canBeNone(name)) return type;
-    return only && !others.length ? only : type && isOptional(type) ? type.element : type;
+    return only && !others.length ? only : type && withoutNothing(type);
   }
 
   private canBeNone(name: string): boolean {
@@ -416,7 +451,7 @@ export class PythonBody {
   possibleTypes(name: string): readonly ValueType[] {
     const type = this.typeOf(name);
     if (!type) return [];
-    const inside = isOptional(type) ? type.element : type;
+    const inside = withoutNothing(type);
     return isUnion(inside) ? inside.arms.filter((arm) => !this.bound?.excludes(name, keyOf(arm))) : [inside];
   }
 
@@ -428,7 +463,7 @@ export class PythonBody {
       this.builder.emitCall(callee.ref, ids, null);
       return undefined;
     }
-    if (isCounted(returns)) this.requireObjects(at);
+    if (returns === OBJECT) this.requireObjects(at);
     return this.made(returns, this.builder.emitCall(callee.ref, ids, irTypeOf(returns)));
   }
 
@@ -473,7 +508,7 @@ export class PythonBody {
   }
 
   /** Call the function `name` of the library's module `module`, whose code has no types; undefined if it returns None. */
-  callLibrary(module: string, name: string, args: readonly PythonValue[], at: Node): PythonValue | undefined {
+  callLibrary(module: string, name: string, args: readonly Argument[], at: Node): PythonValue | undefined {
     return this.lowering.call(this, this.module.library(module)!.generic(name)!, args, at);
   }
 
@@ -517,6 +552,9 @@ export class PythonBody {
     const place = this.placeOf(name);
     if (!place) return this.declare(name, this.heldValue(name, value, at), at, once);
     if (place.type === value.type || !this.canChangeType(name)) return place;
+    // A variable that starts with None keeps one type for that and what follows.
+    match(this.runtime?.knowledge, place.type, value.type);
+    if (isOptional(place.type) && canHold(place.type, value.type)) return place;
     return this.locals.placesOf(name).find(({ type }) => type === value.type) ?? this.declare(name, value, at, once);
   }
 
@@ -550,12 +588,12 @@ export class PythonBody {
       if (this.owner) refuse(`the module does not assign the global variable '${name}'`, at);
       return { kind: "global", ...this.module.defineVariable(name, type, at) };
     }
-    if (isCounted(type)) this.requireObjects(at);
+    if (type === OBJECT) this.requireObjects(at);
     const isOnly = once && this.locals.isAssignedOnce(name);
     let place: Place;
     // The caller keeps the object of a parameter.
-    if (isOnly && (!isCounted(type) || this.isParameter(name))) place = { kind: "value", type, value };
-    else if (isCounted(type))
+    if (isOnly && (!this.isOwned(type) || this.isParameter(name))) place = { kind: "value", type, value };
+    else if (this.isOwned(type))
       place = { kind: "slot", type, slot: this.ownership.slotOf(this.locals.keyOf(name), type) };
     else place = { kind: "slot", type, slot: this.declareSlot(name, ownStorage(type)) };
     this.locals.add(name, place);

@@ -4,6 +4,7 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
 import { raise } from "./errors.js";
+import { dictOf } from "./dicts.js";
 import { methodOfBuiltin } from "./methods.js";
 import { hasClass } from "./objects.js";
 import {
@@ -13,6 +14,7 @@ import {
   NONE,
   type Super,
   str,
+  tuple,
   typeName,
   type Value,
 } from "./values.js";
@@ -33,6 +35,8 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
     case "class": {
       if (name === "__name__") return str(object.name);
       if (name === "__qualname__") return str(object.qualifiedName);
+      if (name === "__mro__") return tuple(object.order);
+      if (name === "__dict__") return dictOf(object.cells);
       if (name === "__class__" && object.metaclass) return object.metaclass;
       const found = object.find(name);
       const { metaclass } = object;
@@ -129,7 +133,7 @@ export const attributeOf = (run: Evaluator, object: Value, name: string, at: Nod
     "AttributeError",
     object.kind === "module"
       ? `module '${object.name}' has no attribute '${name}'`
-      : `'${typeName(object)}' object has no attribute '${name}'`,
+      : `${object.kind === "class" ? `type object '${object.name}'` : `'${typeName(object)}' object`} has no attribute '${name}'`,
     at,
   );
 

@@ -5,12 +5,15 @@ import { percentParts } from "../percent.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
+import { elementsOf, elementsOfView } from "./iteration.js";
+import { calledLater } from "./scalars.js";
 import {
   type Arguments,
   type Dynamic,
   int,
   isConstant,
   isScalar,
+  type LaterList,
   ListObject,
   type Scalar,
   str,
@@ -41,6 +44,7 @@ export function textOf(run: Evaluator, value: Value, at: Node): Scalar {
   if (value.kind === "instance") {
     const own = run.special(value, "__str__", [], at);
     if (isText(own)) return own;
+    if (own) return raise("TypeError", `__str__ returned non-string (type ${typeName(own)})`, at);
   }
   return reprOf(run, value, at);
 }
@@ -72,7 +76,9 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (value.shownAs) return several([new ListObject(value.items)], `${value.shownAs}(`, ")");
       return several(value.items, "(", value.items.length === 1 ? ",)" : ")");
     case "list":
-      return several(value.items, "[", "]");
+      return value.known
+        ? several(value.known, "[", "]")
+        : run.residual.hold("str", run.residual.call("str", [run.residual.of(value.content as LaterList)]));
     case "dict": {
       const [open, close] = value.attributes ? ["OrderedDict(", ")"] : ["", ""];
       if (open && !value.cells.size) return str(open + close);
@@ -89,14 +95,26 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
         str(`}${close}`),
       ]);
     }
+    case "set":
+      return value.cells.size ? several(elementsOf(value, at), "{", "}") : str("set()");
+    case "view":
+      return several([new ListObject(elementsOfView(value))], `${value.name}(`, ")");
+    case "range": {
+      const { start, stop, step } = value;
+      return several(step.kind === "int" && step.value === 1 ? [start, stop] : [start, stop, step], "range(", ")");
+    }
     case "dynamic":
-      if (/^(?:int|float|bool|list\[(?:int|float|bool)\])$/.test(value.type)) return laterText(run, value);
+      if (value.type === "int" || value.type === "float" || value.type === "bool") return laterText(run, value);
+      if (value.type === "str") return calledLater(run.residual, "str", "repr", [value]);
       break;
     case "instance": {
       const own = run.special(value, "__repr__", [], at);
       if (isText(own)) return own;
+      if (own) return raise("TypeError", `__repr__ returned non-string (type ${typeName(own)})`, at);
     }
   }
+  const described = run.live?.describe(value);
+  if (described !== undefined) return str(described);
   return refuse(`the text of a ${value.kind === "instance" ? value.type.name : value.kind} is not supported`, at);
 }
 
@@ -146,6 +164,7 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   );
   const signed = typeof value.value === "number" && !body.startsWith("-") ? sign + body : body;
   const size = Number(width ?? 0);
+  if (size && /[\ud800-\udfff]/.test(signed)) refuse("a width for a character beyond U+FFFF is not supported", at);
   if (zero && !align && value.kind === "str") return str(signed.padEnd(size, "0"));
   if (zero && !align)
     return str(signed.replace(/^([-+ ]?)(.*)$/, (_, first, rest) => first + rest.padStart(size - first.length, "0")));
@@ -236,6 +255,7 @@ export function filled(run: Evaluator, text: string, { values, keywords }: Argum
     else if (name === undefined) refuse("this field in a text for format() is not supported", at);
     else {
       const isNumber = /^\d*$/.test(name);
+      if (isNumber && name && next) refuse("fields with and without a number are not supported together", at);
       const value = isNumber ? values[name ? Number(name) : next++] : keywords.get(name);
       if (!value && !isNumber) return run.raiseText("KeyError", str(quoted(name)), at, { args: [str(name)] });
       if (!value)

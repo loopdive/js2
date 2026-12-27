@@ -27,11 +27,12 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import type { RealmNeeds } from "../analysis/object-flow/realm-needs.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
-import { mayBePrimitive, stringLane } from "./string-lane.js";
+import { mayWalkPrimitive, stringLane } from "./string-lane.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import { arrayTypes } from "./source-number-vectors.js";
@@ -66,6 +67,7 @@ import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js"
 import type { LibraryRole } from "../program/prepared-contracts.js";
 import { copyInBlocks } from "../program/block-copy-loops.js";
 import { guardNumberLoops } from "../program/guarded-number-loops.js";
+import { iterateSingleValues } from "../passes/single-value-iterations.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
@@ -108,11 +110,7 @@ import { remembered } from "./remembered-answers.js";
 import { memberOwnersOf } from "./source-member-owners.js";
 import { hasNoAnnotation, syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
-import {
-  isInWithBody,
-  isTopLevelStatementDeclaration,
-  type RepeatedGlobals,
-} from "../../shared/var-declaration-lists.js";
+import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
   isPlainAssignmentTarget,
   skipOuterExpressions,
@@ -821,6 +819,7 @@ export function programDynamicContracts(
     realmCode,
     moduleExports,
     sealedFacts,
+    needs,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
@@ -834,6 +833,8 @@ export function programDynamicContracts(
     readonly moduleExports: ModuleExports;
     /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
     readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "literals" | "bodies">;
+    /** (#9999) The same of what the program needs of the realm. */
+    readonly needs?: RealmNeeds;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
@@ -956,6 +957,7 @@ export function programDynamicContracts(
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
       ...failuresOf(input),
+      needs,
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
     wholeRuntime,
@@ -985,8 +987,7 @@ export function programDynamicContracts(
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
       objects,
-      stringMethodsArePristine: provenance.stringMethodsArePristine(),
-      memberIsRealms: provenance.memberIsRealms,
+      ...provenance.pristineRealm(),
       catches: costs.catches,
       sharedBuiltinCaller: builtinCaller,
       sharedToPrimitive: sharedFunctionOwner !== undefined,
@@ -1128,8 +1129,7 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     heldRealmObject: (name) => heldRealmObject(objects.realmFamilies, name),
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
     dynamicForInPlan: forInPlanOf(
-      // The checker types no expression inside a with statement.
-      (node) => isInWithBody(node, true) || mayBePrimitive(checker.getTypeAtLocation(node)),
+      (node) => mayWalkPrimitive(checker.getTypeAtLocation(node)),
       objects.realmFamilies.has("proxy"),
     ),
   }) satisfies ProgramDynamicContracts["resolver"];
@@ -1448,7 +1448,7 @@ function legalizeOwnDynamicValues(
   owners: RefusalOwners,
 ): IrFunction {
   return ownedGap(fn, owners, () => {
-    const guarded = guardNumberLoops(copyInBlocks(fn, allocations, program), allocations);
+    const guarded = guardNumberLoops(copyInBlocks(iterateSingleValues(fn, program), allocations, program), allocations);
     return legalizeDynamicValues(guarded, allocations, program, (reason, shared) =>
       owners.abortSite(fn, reason, shared),
     );

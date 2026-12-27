@@ -19,7 +19,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descripto
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
-const NODE_FIELD = { key: 0, fields: 1, next: 2 } as const;
+export const PRIVATE_NODE_FIELD = { key: 0, fields: 1, next: 2 } as const;
 
 export const createPrivateElementsDeclaration = (nodeKey: string, propMapKey: string): NativeDeclaredType => ({
   kind: "struct",
@@ -59,10 +59,11 @@ const classKey = (): NeutralInstr[] => [
   { op: "value.to_object" },
   { op: "object.as", type: COMPARABLE_OBJECT },
 ];
-const nodeField = (d: PrivateElementOperands, { node }: NodeLocals, field: keyof typeof NODE_FIELD): NeutralInstr[] => [
-  get(node),
-  { op: "record.get", type: d.nodeTypeIdx, field: NODE_FIELD[field] },
-];
+const nodeField = (
+  d: PrivateElementOperands,
+  { node }: NodeLocals,
+  field: keyof typeof PRIVATE_NODE_FIELD,
+): NeutralInstr[] => [get(node), { op: "record.get", type: d.nodeTypeIdx, field: PRIVATE_NODE_FIELD[field] }];
 const listOfHolder = (d: PrivateElementOperands, { holder }: NodeLocals): NeutralInstr[] => [
   get(holder),
   { op: "record.get", type: d.objectTypeIdx, field: d.listField },
@@ -191,13 +192,23 @@ export function buildPrivateFieldAddDefinition(d: PrivateElementOperands): Defin
     locals: localTypes(d),
     body: [
       ...findNode(d, at),
-      ...unlessExtensible(d, at),
+      // A weak entry is keyed by a private field record, which no source class can be.
+      // It may be installed on a frozen holder. Symbols have no holder and keep their old storage.
+      get(CLASS),
+      { op: "value.to_object" },
+      { op: "object.is", type: d.propEntryTypeIdx },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: whereNull([get(at.holder)], answer(0)),
+        else: unlessExtensible(d, at),
+      },
       ...whereNull([get(at.node)], addNode(d, at)),
       ...whereNull(nodeField(d, at, "fields"), [
         get(at.node),
         get(COUNT),
         { op: "sequence.new_default", type: d.propMapTypeIdx },
-        { op: "record.set", type: d.nodeTypeIdx, field: NODE_FIELD.fields },
+        { op: "record.set", type: d.nodeTypeIdx, field: PRIVATE_NODE_FIELD.fields },
       ]),
       ...unlessNull(fieldAt(d, at, INDEX), answer(0)),
       ...nodeField(d, at, "fields"),

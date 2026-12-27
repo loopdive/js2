@@ -32,6 +32,10 @@ export class OptionalType extends ReferenceType {
     return this.box.irType;
   }
 
+  override get inside(): readonly ValueType[] {
+    return [this.element];
+  }
+
   override get key(): string {
     return `${keyOf(this.element)} | ${this.nothing}`;
   }
@@ -47,6 +51,9 @@ export class OptionalType extends ReferenceType {
 export type OptionalValue = PythonValue & { readonly type: OptionalType };
 export const isOptional = (type: ValueType): type is OptionalType => type instanceof OptionalType;
 export const isOptionalValue = (value: PythonValue): value is OptionalValue => isOptional(value.type);
+
+/** What a value of `type` is that is not nothing. */
+export const withoutNothing = (type: ValueType): ValueType => (isOptional(type) ? type.element : type);
 
 /** The optional types of a program, each of which exists once. */
 export class OptionalTypes {

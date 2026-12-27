@@ -52,6 +52,9 @@ export function calculatedNow(
   return float(quotient !== 0 ? Math.round(quotient) : withSign(0, left / right));
 }
 
+/** `1 << 53`, which CPython's library uses. */
+const MOST = 2n ** 53n;
+
 function combined(operator: BitOperator, one: NumberConstant, two: NumberConstant, at: Node): Constant {
   if (one.kind === "float" || two.kind === "float")
     return raise("TypeError", `unsupported operand type(s) for ${operator}: '${one.kind}' and '${two.kind}'`, at);
@@ -67,7 +70,9 @@ function combined(operator: BitOperator, one: NumberConstant, two: NumberConstan
     ">>": () => left >> right,
   }[operator]();
   const isTruth = !shift && one.kind === "bool" && two.kind === "bool";
-  return isTruth ? { kind: "bool", value: value !== 0n } : exact(Number(value), at);
+  if (isTruth) return { kind: "bool", value: value !== 0n };
+  // Unlike a sum, it surely is no rounded one.
+  return value === MOST ? int(Number(MOST)) : exact(Number(value), at);
 }
 
 /** As the prelude raises them: for floats, and for integers. */
@@ -91,7 +96,7 @@ const MAX_EXPONENT = 5000;
 function power(base: number, exponent: number, at: Node): number {
   if (exponent === 0 || base === 1) return 1;
   if (Number.isNaN(base) || Number.isNaN(exponent)) return NaN;
-  if (base === 0 && exponent < 0) return raise("ZeroDivisionError", "zero to a negative power", at);
+  if (base === 0 && exponent < 0) return raise("ZeroDivisionError", "0.0 cannot be raised to a negative power", at);
   if (base === -1 && !Number.isFinite(exponent)) return 1;
   if (base === 0 || !Number.isFinite(base) || !Number.isFinite(exponent)) return base ** exponent;
   if (base < 0 && !Number.isInteger(exponent)) return refuse("a complex number is not supported", at);

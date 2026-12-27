@@ -1,0 +1,95 @@
+.python-prompt {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  font-family: "SF Mono", "Fira Code", ui-monospace, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.python-transcript {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 12px;
+  overflow: auto;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.python-transcript .typed {
+  color: #9cdcfe;
+}
+
+.python-transcript .printed {
+  color: #d4d4d4;
+}
+
+.python-transcript .error {
+  color: #f48771;
+}
+
+.python-transcript .note {
+  color: var(--muted-text);
+}
+
+.python-command,
+.python-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--separator-color);
+}
+
+.python-bar {
+  align-items: center;
+  border-top: 0;
+  padding-top: 0;
+}
+
+.python-command textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--separator-hover);
+  background: var(--surface-bg);
+  color: #d4d4d4;
+  font: inherit;
+  resize: none;
+  max-height: 15em;
+}
+
+.python-prompt button {
+  padding: 4px 12px;
+  border: 1px solid var(--separator-hover);
+  background: var(--button-bg);
+  color: var(--button-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.python-prompt button:hover:enabled {
+  background: var(--button-hover-bg);
+}
+
+.python-prompt button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.python-bar [role="status"] {
+  color: var(--muted-text);
+}
+
+/* Smaller text makes a phone zoom in when the field gets the focus. */
+@media (pointer: coarse) {
+  .python-command textarea {
+    font-size: 16px;
+  }
+
+  .python-prompt button {
+    padding: 8px 14px;
+  }
+}

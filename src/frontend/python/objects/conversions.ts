@@ -2,12 +2,12 @@
 /** Values of a known type as objects and back. A number or a text is copied, so it is another object each time. */
 import type { IrValueId } from "../../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "../body.js";
+import { isInstance } from "../classes.js";
 import { PythonCompileError, refuse } from "../diagnostics.js";
 import { isOptional, isOptionalValue, mapped } from "../optionals.js";
 import type { Node } from "../syntax.js";
-import { INTEGER, isScalar, OBJECT, type ScalarType, type ValueType } from "../types.js";
+import { INTEGER, isInt, isScalar, OBJECT, type ScalarType, type ValueType, partsOf } from "../types.js";
 import { elementsOf, isTuple, isTupleValue } from "../tuples.js";
-import { partsOf } from "../type-parts.js";
 import { eachArm, isAny, isUnion, isUnionValue } from "../unions.js";
 import { TRANSLATE_AGAIN } from "./knowledge.js";
 import { tuple } from "./operations.js";
@@ -33,18 +33,24 @@ const isCopied = (type: ValueType): boolean =>
   !isAny(type) &&
   (typeof type === "string" || ((isTuple(type) || isOptional(type) || isUnion(type)) && partsOf(type).every(isCopied)));
 
+const hasInstances = (type: ValueType): boolean => isInstance(type) || partsOf(type).some(hasInstances);
+
 /** The value as an object. */
 export function boxed(body: PythonBody, value: PythonValue, at: Node): PythonValue {
-  const objects = body.objects ?? refuse("an object in a generator is not supported yet", at);
-  const { type, source } = value;
+  const { type, source, place } = value;
+  const objects =
+    (isInt(type) ? body.runtime : body.objects) ?? refuse("an object in a generator is not supported yet", at);
   if (type === OBJECT) return value;
   if (type === INTEGER && !value.range) return objects.object(body, "js2_object_of_integer", value.id);
   if (type === INTEGER) return boxed(body, { ...value, type: "int" }, at);
   if (isCopied(type)) return copied(body, objects, value, at);
   const refusal = `a value of type ${type} cannot be used as an object yet`;
+  // Then nothing that holds it can be an object either.
+  if (hasInstances(type)) refuse(refusal, at);
   const { knowledge } = objects;
   if (isAny(type) && knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;
   // A copy would not see what changes the original, so what holds it has to hold an object from the start.
+  if (place) return knowledge.openTypeOf(place).decide(OBJECT);
   const isNew =
     source?.kind === "name"
       ? body.holdObject(source.name)
@@ -85,9 +91,13 @@ export function requireIdentity(values: readonly PythonValue[], at: Node): void 
 export const numberOfObject = (body: PythonBody, value: PythonValue): PythonValue =>
   body.callPrelude("_number_of_object", value);
 
+/** A copy of the object, for code that takes any value and does not change it. */
+export const anyOfObject = (body: PythonBody, value: PythonValue): PythonValue =>
+  body.callPrelude("_any_of_object", value);
+
 /** The object as a value of the type that the program declares for it. Another object raises a TypeError. */
 export function unboxed(body: PythonBody, value: PythonValue, type: ValueType, at: Node): PythonValue {
-  if (isAny(type) && body.objects!.knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;
+  if (isAny(type) && body.runtime!.knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;
   if (typeof type !== "string" || !isScalar(type)) return refuse(`an object cannot be used as a ${type} yet`, at);
   return body.callPrelude(UNBOX[type], value);
 }

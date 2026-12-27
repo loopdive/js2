@@ -200,9 +200,9 @@
     <section id="wasmtime">
       <h2>In Wasmtime, without a JavaScript engine</h2>
       <p>
-        What one request costs on an edge server. WasmGC is the program compiled by js2, Interpreter a small module that
-        uses an interpreter loaded before, Engine a module with a whole JavaScript engine inside. The bars compare with
-        JavaScript in V8.
+        What one request costs on an edge server. WasmGC and Linear memory are the program compiled by js2, Interpreter
+        a small module that uses an interpreter loaded before, Engine a module with a whole JavaScript engine inside.
+        The bars compare with JavaScript in V8.
       </p>
       <benchmark-table
         section="wasmtime"
@@ -210,25 +210,6 @@
         cold="fresh instance per request"
         warm="after many calls"
         size=".wasm file"
-      ></benchmark-table>
-    </section>
-
-    <section id="eval">
-      <h2>Code from eval</h2>
-      <p>
-        A text of code that only exists at run time: a sum over 10,000 numbers. The white line is QuickJS here, not V8.
-        The
-        <a href="./results/runtime-eval-engines.json">raw samples</a>
-        were measured once, on 12 August 2026 on an Apple M4.
-      </p>
-      <benchmark-table
-        section="eval"
-        columns="cold warm prepared"
-        no-builds
-        baseline="QuickJS"
-        cold="new process, first eval"
-        warm="eval again on every call"
-        prepared="compiled once, then only run"
       ></benchmark-table>
     </section>
 

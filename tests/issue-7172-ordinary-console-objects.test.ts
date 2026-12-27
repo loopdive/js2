@@ -135,6 +135,7 @@ it("adds nothing to a program that prints only primitive values", async () => {
 it("reports an error of the program where it stands", async () => {
   const result = await compile(`const a = { b: 1 };\nconsole.log(a);\nconsole.log(a, a.nope);`, {
     target: "standalone",
+    checkTypes: true,
   });
   expect(result.errors.map(({ line, column }) => [line, column])).toEqual([[3, 18]]);
 }, 120_000);

@@ -20,10 +20,9 @@
 import {
   mayReadGlobalBindingWriter,
   sourceConstructorMembers,
-  sourceMayPatchPrototype,
-  sourceMayWriteGlobalObject,
-  sourceNamesReflectiveRoute,
+  sourceNamesIterationRoute,
   sourceOnlyReadsMember,
+  sourcePrototypeRoutes,
   sourceRunsDynamicCode,
   sourceWritesMemberNamed,
 } from "../../shared/intrinsic-prototype-writes.js";
@@ -38,6 +37,8 @@ import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { localVarStores } from "../analysis/ast-scope.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { keyValues } from "../objects/key-values.js";
+import { isCompiledAhead } from "../realm-library/program-parts.js";
+import { makesRealms } from "./realm-entry.js";
 import { computedReadKey } from "./realm-member-writes.js";
 import { isStrictEqualityOperand } from "../analysis/condition-position.js";
 
@@ -79,11 +80,15 @@ function onlyTestsMember(key: ts.Expression): boolean {
   );
 }
 
-export function prototypesArePristine(
+export const prototypesArePristine = (...program: Parameters<typeof prototypeRoutes>): boolean =>
+  prototypeRoutes(...program).length === 0;
+
+/** (#9864) The places of the program for which the prototype of `intrinsic` may not be what the realm gave it. */
+export function prototypeRoutes(
   intrinsic: "Array" | "String",
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
-): boolean {
+): readonly ts.Node[] {
   const programFiles = sourceFiles.filter((file) => !isValueBridgeFile(file.fileName));
   const readsPrototype = (key: ts.Expression): boolean => {
     if (onlyTestsMember(key)) return false;
@@ -95,33 +100,43 @@ export function prototypesArePristine(
             typeof value === "string" && (mayReadGlobalBindingWriter(value) || Object.hasOwn(REALM_STATICS, value)),
         );
   };
-  const handsOutPrototype = (node: ts.Node): boolean => {
+  const addKeys = (node: ts.Node, places: ts.Node[]): void => {
     const key = computedReadKey(node);
     // The key and getter still run. Only the result of this read cannot escape.
     if (key && !(ts.isElementAccessExpression(node) && isStrictEqualityOperand(node)) && readsPrototype(key))
-      return true;
-    return ts.forEachChild(node, handsOutPrototype) === true;
+      places.push(node);
+    ts.forEachChild(node, (child) => addKeys(child, places));
   };
   const isRealmStatic = (owner: keyof typeof REALM_STATICS, member: string | undefined): boolean =>
     member !== undefined &&
     REALM_STATICS[owner].includes(member) &&
     !programFiles.some((file) => sourceWritesMemberNamed(file, member));
-  const mayPatch = (file: ts.SourceFile, owner: keyof typeof REALM_STATICS): boolean =>
-    sourceMayPatchPrototype(file, owner) ||
-    [...sourceConstructorMembers(file, owner)].some(
-      (member) => member !== "prototype" && !isRealmStatic(owner, member),
+  const owners = [intrinsic, "Object", "Function"] as const;
+  const constructorRoutes = (file: ts.SourceFile): ts.Node[] =>
+    owners.flatMap((owner) =>
+      [...sourceConstructorMembers(file, owner)].flatMap(([member, at]) =>
+        member !== "prototype" && !isRealmStatic(owner, member) ? at : [],
+      ),
     );
-  return programFiles.every(
-    (file) =>
-      !mayPatch(file, intrinsic) &&
-      !mayPatch(file, "Object") &&
-      !mayPatch(file, "Function") &&
-      !sourceNamesReflectiveRoute(file) &&
-      !sourceMayWriteGlobalObject(file) &&
-      !sourceRunsDynamicCode(file) &&
-      !handsOutPrototype(file),
-  );
+  return programFiles.flatMap((file) => {
+    const places = [...sourcePrototypeRoutes(file, owners), ...constructorRoutes(file)];
+    addKeys(file, places);
+    return places;
+  });
 }
+
+/**
+ * (#9598) Whether every array is iterated as the realm iterates it: by index, with no `return` to call at the end. All
+ * code that runs in the program must be in `sourceFiles`. The program on a library compiled ahead is not, nor is the
+ * code of another realm, whose arrays may come here.
+ */
+export const arrayIterationIsRealms = (
+  sourceFiles: readonly ts.SourceFile[],
+  isNumber: (key: ts.Expression) => boolean,
+): boolean =>
+  !makesRealms(sourceFiles) &&
+  !sourceFiles.some((file) => isCompiledAhead(file) || sourceNamesIterationRoute(file)) &&
+  prototypesArePristine("Array", sourceFiles, isNumber);
 
 /**
  * (#8624) Whether no object of the program has a member named `name` but the ones the realm made: whatever `x` is, `x.m`

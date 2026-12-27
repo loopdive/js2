@@ -8,34 +8,43 @@ type ArrayKind =
 
 /** Growable arrays, number buffers, and the memory that a program addresses itself. */
 export const ARRAY_OPERATIONS: Operations<ArrayKind> = {
-  "vec.len": { operands: { vec: READ }, reads: ["vector length"], backends: ["linear", "porffor"] },
+  "vec.len": { operands: { vec: READ }, reads: ["vector length"], backends: ["linear"] },
   "vec.get": {
     operands: { vec: READ, index: READ_I32 },
     reads: ["vector elements"],
-    backends: ["linear", "porffor"],
+    backends: ["linear"],
   },
   "vec.set": {
     operands: { vec: WRITE, index: READ_I32, newValue: STORED },
+    result: "none",
     writes: ["vector elements"],
-    backends: ["linear", "porffor"],
+    backends: ["linear"],
   },
   "vec.set_length": {
     operands: { vec: WRITE, length: READ_I32 },
+    result: "none",
     writes: ["vector length"],
-    backends: ["linear", "porffor"],
+    backends: ["linear"],
   },
-  "vec.new_fixed": { operands: { elements: STORED }, creates: true, backends: ["linear", "porffor"] },
+  "vec.new_fixed": { operands: { elements: STORED }, creates: true, backends: ["linear"] },
 
   "buffer.value": { operands: {}, backends: [] },
   "buffer.get": { operands: { index: READ_I32 }, reads: { buffer: "buffer" }, backends: [] },
-  "buffer.set": { operands: { index: READ_I32, newValue: READ }, writes: { buffer: "buffer" }, backends: [] },
+  "buffer.set": {
+    operands: { index: READ_I32, newValue: READ },
+    result: "none",
+    writes: { buffer: "buffer" },
+    backends: [],
+  },
   "buffer.fill": {
     operands: { index: READ_I32, value: READ, count: READ_I32 },
+    result: "none",
     writes: { buffer: "buffer" },
     backends: [],
   },
   "buffer.copy": {
     operands: { index: READ_I32, sourceIndex: READ_I32, count: READ_I32 },
+    result: "none",
     reads: { buffer: "source" },
     writes: { buffer: "buffer" },
     backends: [],
@@ -43,9 +52,15 @@ export const ARRAY_OPERATIONS: Operations<ArrayKind> = {
   "buffer.matches": { operands: { index: READ_I32, value: READ_I32 }, reads: { buffer: "buffer" }, backends: [] },
 
   "memory.load": { operands: { address: READ_I32 }, reads: "addressed", backends: ["linear"] },
-  "memory.store": { operands: { address: READ_I32, newValue: READ }, writes: "addressed", backends: ["linear"] },
+  "memory.store": {
+    operands: { address: READ_I32, newValue: READ },
+    result: "none",
+    writes: "addressed",
+    backends: ["linear"],
+  },
   "memory.bulk": {
     operands: { address: READ_I32, source: READ_I32, length: READ_I32 },
+    result: "none",
     reads: "copied",
     writes: "addressed",
     backends: ["linear"],

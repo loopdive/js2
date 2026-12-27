@@ -30,7 +30,7 @@ interface Edge {
 /** Nothing when objects need each other in a circle and no slot of it can wait. */
 export function creationOrder(
   heap: StartedHeap,
-  program: readonly GlobalDef[],
+  program: readonly GlobalDef<unknown>[],
   types: ObjectTypes,
 ): CreationOrder | undefined {
   const edges = heap.objects.map(({ type, values }) =>
@@ -63,7 +63,7 @@ export function creationOrder(
 /** What a global needs that cannot be set later, and arrays that cannot be filled later. */
 function constantObjects(
   { globals, objects }: StartedHeap,
-  program: readonly GlobalDef[],
+  program: readonly GlobalDef<unknown>[],
   types: ObjectTypes,
   edges: readonly (readonly Edge[])[],
 ): ReadonlySet<number> {

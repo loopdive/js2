@@ -45,6 +45,7 @@ import {
 import { buildImportManifest, DOWNGRADE_DIAG_CODES } from "./compiler/import-manifest.js";
 import { failResult, generateDts, generateImportsHelper, widenNonDefaultableTypes } from "./compiler/output.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
+import { gcProgram } from "./wasm/physical/neutral-to-gc.js";
 import { gateEmittedModule, pushSourceAnchoredDiagnostic } from "./compiler/validation.js";
 import { type LoweredPreparedProgram, lowerPreparedProgram } from "./compiler/prepared-lowering.js";
 import type { LibraryModule } from "./shared/contracts/library-link.js";
@@ -462,14 +463,8 @@ function isHardTypeScriptDiagnostic(diag: ts.Diagnostic, checker?: ts.TypeChecke
 }
 
 /**
- * #2771 — does the entry source statically import (or `require`) a RELATIVE
- * module (`./x` / `../x`)? The single-source `compile()` path reads exactly one
- * file and strips every import in `preprocessImports`, so a relative import is
- * silently unresolved — its bindings lower to bogus `env.*` host imports (which
- * the WASI strict-no-host gate then rejects). The CLI uses this to route such an
- * entry to the multi-file bundler (`compileProject`), which resolves the
- * relative deps through the TS program. Package / `node:` / bare-specifier
- * imports are NOT relative and stay on the single-source path (byte-neutral).
+ * (#2771) Whether the source imports or requires a relative module (`./x`, `../x`), so that `compile`, which reads
+ * nothing from disk, cannot compile it alone. The command compiles every file with `compileProject` (#10158).
  */
 export function entryHasRelativeImports(source: string): boolean {
   const sf = ts.createSourceFile("__detect_rel__.ts", source, ts.ScriptTarget.Latest, true);
@@ -589,6 +584,7 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
+    isWholeProgram: !result.regExpModule && !result.libraryModule && !result.runtimeRecGroupFingerprint,
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
@@ -825,7 +821,7 @@ function finalizePipelineModule(
   };
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
   let regExpModule: Uint8Array | undefined;
-  let encodingModule = mod;
+  let encodingModule: Parameters<typeof emitBinary>[0] = mod;
   let startedWhileCompiling = false;
   /** Where part of the code was compiled beforehand. */
   let emitLinked: LoweredPreparedProgram["emitOnLibrary"];
@@ -839,7 +835,7 @@ function finalizePipelineModule(
         regExpModule,
       } = lowerPreparedProgram(mod, targetProfile, options, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
-    const completed = input.completeModule?.(encodingModule);
+    const completed = input.completeModule?.(gcProgram(encodingModule));
     if (completed) ({ module: encodingModule, emit: emitLinked } = completed);
   } catch (e) {
     return emitFailed(e);

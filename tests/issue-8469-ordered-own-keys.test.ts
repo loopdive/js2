@@ -8,6 +8,7 @@ import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   var o = {}, calls = 0, first = Symbol("first"), last = Symbol("last");
@@ -45,7 +46,7 @@ it("orders large and sparse maps like Node with a subquadratic comparison budget
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     const instance = new WebAssembly.Instance(mod);
     expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     const measured = structuredClone(captured);
     const order = measured.functions.find((fn) => fn.name?.endsWith(":keyBefore"));

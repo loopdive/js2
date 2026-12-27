@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compiles CPython's objects to third_party/cpython/objects.wasm (README.md). Usage: build.sh <work folder>
+# Compiles CPython's objects to third_party/cpython/objects.wasm, and its integers alone to integers.wasm (README.md). Usage: build.sh <work folder>
 set -euo pipefail
 PYTHON=3.14.6
 SDK=29
@@ -61,7 +61,7 @@ generated=$work/generated
 compiled=$work/compiled
 rm -rf "$compiled"
 mkdir -p "$compiled"
-for file in "$here"/{objects,functions,replacements}.c "$generated"/{types,exceptions,names}.c; do
+for file in "$here"/{objects,integers,functions,replacements,alone}.c "$generated"/{types,exceptions,names}.c; do
   "$sdk/bin/clang" --target=wasm32-wasip1 -Oz -ffunction-sections -fdata-sections -DNDEBUG -DPy_BUILD_CORE \
     -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_PROCESS_CLOCKS \
     -I"$source/Include" -I"$source/Include/internal" -I"$build" -I"$source" \
@@ -71,9 +71,13 @@ done
 # The first definition of a function counts, so ours take the place of CPython's. The relocations and the symbols stay
 # in the file: with them the compiler takes out what a program does not use.
 mapfile -t exports < <(sed 's/^/-Wl,--export=/' "$here/exports.txt")
-"$sdk/bin/clang" --target=wasm32-wasip1 -mexec-model=reactor "$compiled"/*.o "$build/libpython3.14.a" \
+"$sdk/bin/clang" --target=wasm32-wasip1 -mexec-model=reactor \
+  "$compiled"/{objects,integers,functions,replacements,types,exceptions,names}.o "$build/libpython3.14.a" \
   -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks \
   -Wl,--gc-sections,--allow-multiple-definition,--stack-first,-z,stack-size=1048576,--strip-debug,--emit-relocs \
   "${exports[@]}" -o "$out/objects.wasm" 2> >(grep -v "Wno-\|warning: function signature" >&2)
+# No integer comes to the functions in the list, which stay undefined: a call of one stops the program.
+"$sdk/bin/clang" --target=wasm32-wasip1 -mexec-model=reactor "$compiled"/{integers,alone}.o \
+  -Wl,--gc-sections,--allow-undefined-file="$here/undefined.txt",--stack-first,-z,stack-size=65536,--strip-debug,--emit-relocs -o "$out/integers.wasm"
 cp "$source/LICENSE" "$out/objects.LICENSE"
-ls -l "$out/objects.wasm"
+ls -l "$out"/*.wasm

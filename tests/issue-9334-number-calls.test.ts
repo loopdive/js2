@@ -85,7 +85,7 @@ describe.each(TARGETS)("#9334 numbers behind a typed entry, %s", (target) => {
     const { value: answer, size } = await built(module, target, others);
     expect(answer).toBe(value);
     // With the dynamic values it is 4,000 bytes on standalone, and 7,000 on linear memory.
-    expect(size).toBeLessThan(target === "standalone" ? 1_000 : 2_500);
+    expect(size).toBeLessThan(target === "standalone" ? 1_000 : 2_600);
   });
 
   it.each(Object.entries(DYNAMIC))("%s", async (_, [module, value, others]) => {

@@ -6,12 +6,14 @@
  */
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { anyNode } from "../../../shared/identifier-positions.js";
 import { type BuildPreference, buildLimits } from "../../../shared/contracts/build-preference.js";
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
+import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
 import { GivenUp } from "./given-up.js";
-import { type KnownTypes, knownTypesWhile, MOST_CALLS } from "./known-types.js";
+import { type KnownTypes, knownTypesInTime, knownTypesWhile, MOST_CALLS } from "./known-types.js";
 import { programModules } from "./program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "./sealed-layouts.js";
 
@@ -89,6 +91,26 @@ function lastRun(
   return found;
 }
 
+export interface ReportedTypes {
+  /** Undefined where the analysis takes too long, for a compile as well. */
+  readonly types: KnownTypes | undefined;
+  readonly work: AnalysisWork;
+}
+
+/** (#9864) The types for a report, which wants them also where neither a layout nor a shorter program comes of them. */
+export function reportedTypes(
+  { sourceFiles, entry, isScript, guardsKeys = false }: WholeProgram,
+  checker: ts.TypeChecker,
+  exports: ModuleExports,
+): ReportedTypes | undefined {
+  const modules = programModules({ sources: ownSources(sourceFiles), entry, isScript }, checker, exports);
+  if (!modules) return undefined;
+  const work = new AnalysisWork();
+  const suppliedGlobals = libraryGlobals(sourceFiles);
+  const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, work };
+  return { types: knownTypesInTime(entry, checker, assumptions), work };
+}
+
 const isSameList = (one: readonly unknown[], other: readonly unknown[]): boolean =>
   one.length === other.length && one.every((item, index) => item === other[index]);
 
@@ -99,7 +121,7 @@ const isSameList = (one: readonly unknown[], other: readonly unknown[]): boolean
  */
 function mayHaveLayouts(source: ts.SourceFile, checker: ts.TypeChecker, prefer: BuildPreference | undefined): boolean {
   const { optimizes } = buildLimits(prefer);
-  return contains(source, (node) =>
+  return anyNode(source, (node) =>
     api.isNewExpression(node)
       ? !isGlobalName(node.expression, source, checker)
       : optimizes && isPlainLiteral(node) && !runsOnce(node),
@@ -118,9 +140,6 @@ function hasLongFunctions(source: ts.SourceFile): boolean {
   };
   return (source.flags & api.NodeFlags.JavaScriptFile) !== 0 && isLong(source);
 }
-
-const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
-  isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
 
 /** Whether `node` is a name that `source` does not declare, as in `new Map()`. */
 const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): boolean =>

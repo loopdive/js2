@@ -3,11 +3,12 @@
 import { refuse } from "../diagnostics.js";
 import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
 import { isInstanceOf } from "./attributes.js";
+import { type Completion, resumed } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
 import type { Scope } from "./scope.js";
-import { type Completion, runStatements } from "./statements.js";
+import { runStatements } from "./statements.js";
 import { textOf } from "./text.js";
 import { type ClassObject, type Instance, str } from "./values.js";
 
@@ -39,13 +40,14 @@ export function runTry(run: Evaluator, scope: Scope, at: StatementOf<"try">): Co
     if (own) return own;
     throw error;
   }
-  return runStatements(run, scope, at.last) ?? end;
+  // Unless that leaves the block in a way of its own.
+  return resumed(run, runStatements(run, scope, at.last), "end", () => end, at);
 }
 
 function handling(run: Evaluator, scope: Scope, at: StatementOf<"try">): Completion {
   const reaches = (name: string): boolean => at.last.length > 0 || isCaught(run, scope, at, name);
   const { end, raised } = contained(run, () => runStatements(run, scope, at.body), LATER, at, reaches);
-  if (!raised) return end ?? runStatements(run, scope, at.otherwise);
+  if (!raised) return resumed(run, end, "end", () => runStatements(run, scope, at.otherwise), at);
   const value = exceptionOf(run, raised);
   const handler = at.handlers.find(({ type }) => !type || isInstanceOf(run, value, evaluate(run, scope, type), type));
   if (!handler) throw raised;
@@ -117,6 +119,8 @@ function mayRaise(code: unknown, reaches: (exception: string) => boolean): boole
   if (node.kind === "call") {
     const { callee } = node;
     if (!("name" in callee) || !HARMLESS_CALLS.test(callee.name)) return true;
+    // Of a list, which can be empty.
+    if (/^m(ax|in)$/.test(callee.name) && node.args.length === 1) return true;
   }
   // The limits of a library, which Python does not know.
   if (node.kind === "raise") {

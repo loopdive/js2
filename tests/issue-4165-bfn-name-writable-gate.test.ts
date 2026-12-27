@@ -10,7 +10,7 @@
  * `verifyProperty`'s own non-writable probe write broke its later configurable
  * check — the 7-test test262 `built-ins/Object/<fn>/name.js` + `length.js` family.
  *
- * The counterpart must keep working: AFTER a delete, assignment creates an
+ * The counterpart must keep working: AFTER a delete, a define creates an
  * ordinary own property (metadata is gone, the bag is the right home), and
  * ordinary expandos on user functions are untouched by the gate.
  */
@@ -62,12 +62,12 @@ describe("#4165 — builtin fn name/length writable gate", () => {
     expect(mask).toBe(15);
   });
 
-  it("after delete, assignment creates an ordinary own property (gate must not block it)", async () => {
+  it("after delete, a define creates an ordinary own property (gate must not block it)", async () => {
     const mask = await run(`
       var f: any = Object.isExtensible;
       __r += ((delete f.name) ? 1 : 0) * 1;
-      f.name = "mine";
-      __r += (f.name === "mine" ? 1 : 0) * 2;             // post-delete write lands
+      Object.defineProperty(f, "name", { value: "mine" });
+      __r += (f.name === "mine" ? 1 : 0) * 2;             // post-delete define lands
       __r += (f.hasOwnProperty("name") ? 1 : 0) * 4;      // and is an own prop
     `);
     expect(mask).toBe(7);
