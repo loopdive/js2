@@ -1,10 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { type Instr, SOURCE_POS } from "../src/wasm/model/instructions.js";
-import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { withoutScans } from "../src/wasm/physical/neutral-to-gc.js";
 import { opNumber } from "../src/wasm/physical/operation-numbers.js";
-import { type CodeForm, PackedCode, type PackedStorage } from "../src/wasm/physical/packed-code.js";
+import {
+  type CodeForm,
+  PackedCode,
+  type PackedStorage,
+  packModule,
+  unpackModule,
+} from "../src/wasm/physical/packed-code.js";
+import { withEmptiedArray } from "../src/wasm/physical/started-module.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 import { toGcModule } from "../src/wasm/physical/packed-gc-form.js";
 
 const I32_RESULT = { kind: "val", type: { kind: "i32" } } as const;
@@ -124,5 +132,42 @@ describe("#10007 code in columns", () => {
     expect(body.map(({ op }) => op)).toEqual(["global.get", "call", "drop"]);
     expect(body[0]).toMatchObject({ index: 9 });
     expect(body.map((instr) => instr[SOURCE_POS]?.line)).toEqual([1, 1, 2]);
+  });
+
+  it("(#10043) extends the start of a module only, also where another function has the same body", () => {
+    const module = neutralModule();
+    const body: NeutralInstr[] = [{ op: "nop" }];
+    module.types.push({ kind: "func", params: [], results: [] });
+    module.types.push({ kind: "array", name: "texts", element: { kind: "ref_null", typeIdx: 1 }, mutable: true });
+    module.globals.push({
+      name: "texts",
+      type: { kind: "ref_null", typeIdx: 1 },
+      mutable: true,
+      init: [{ op: "object.null", type: 1 }],
+    });
+    for (const name of ["start", "other"])
+      module.functions.push({ name, typeIdx: 0, locals: [], body, exported: false });
+    module.startFuncIdx = 0;
+    const { functions } = unpackModule(withEmptiedArray(packModule(module, false, "neutral"), "texts"));
+    expect(functions.map((fn) => fn.body.length)).toEqual([7, 1]);
+  });
+
+  it("(#10043) visits each list behind those nested in it", () => {
+    const shared: Instr[] = [{ op: "nop" }];
+    const { code, list } = packedOnce([
+      { op: "block", blockType: { kind: "empty" }, body: shared },
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "return" }], else: shared },
+    ]);
+    const firsts = [...code.innerFirst(list)].map((inner) => code.instruction(code.start(inner)).op);
+    expect(firsts).toEqual(["nop", "return", "block"]);
+  });
+
+  it("(#10043) finds the function of a call that a row cannot hold", () => {
+    const { code, list } = packedOnce(
+      [{ op: "call", funcIdx: 3 }, { op: "call", funcIdx: 4, sharedMethodArity: 2 }, { op: "nop" }],
+      "neutral",
+    );
+    const start = code.start(list);
+    expect([0, 1, 2].map((at) => code.callee(start + at))).toEqual([3, 4, undefined]);
   });
 });

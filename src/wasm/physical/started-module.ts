@@ -100,12 +100,12 @@ export function withStepLimit(module: PackedStorage): PackedStorage {
 }
 
 /**
- * Lets the start of the module empty the array in the global `name` when it is done: the array only keeps what the
- * program can make again, and what a start leaves behind becomes part of the module.
+ * `module`, whose start empties the array in the global `name` when it is done: the array only keeps what the program
+ * can make again, and what a start leaves behind becomes part of the module.
  */
-export function emptyArrayAtEnd({ code, ...module }: PackedStorage, name: string): void {
+export function withEmptiedArray<M extends PackedStorage>(module: M, name: string): M {
   const position = module.globals.findIndex((global) => global.name === name);
-  if (position < 0 || module.startFuncIdx === undefined) return;
+  if (position < 0 || module.startFuncIdx === undefined) return module;
   const { type } = module.globals[position]!;
   if (!("typeIdx" in type)) throw new Error(`${name} holds no array`);
   const { definition } = indexPhysicalTypes(module.types).entries[type.typeIdx]!;
@@ -120,7 +120,10 @@ export function emptyArrayAtEnd({ code, ...module }: PackedStorage, name: string
     { op: "sequence.fill", type: type.typeIdx },
   ];
   const start = physicalFunctionIndex(module, module.startFuncIdx) - importCount(module, "func");
-  code.extend(module.functions[start]!.list, [], empty);
+  // Another function can hold the same list.
+  const list = module.code.copyOf(module.functions[start]!.list);
+  module.code.extend(list, [], empty);
+  return { ...module, functions: module.functions.map((fn, at) => (at === start ? { ...fn, list } : fn)) };
 }
 
 const MAKES_OBJECT = new Set([opNumber("struct.new"), opNumber("array.new_fixed")]);

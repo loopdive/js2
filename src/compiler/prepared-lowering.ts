@@ -3,7 +3,7 @@
 // (#8446) A sealed Prepared program holds neutral operations. This is the one place that turns it into the form of its
 // backend, which decides how objects are stored.
 import type { CompileOptions } from "../index.js";
-import { type StartedModule, type StartModule, emptyArrayAtEnd } from "../wasm/physical/started-module.js";
+import { type StartedModule, type StartModule, withEmptiedArray } from "../wasm/physical/started-module.js";
 import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
@@ -78,10 +78,11 @@ function optimizeProgram(
     request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(finish(baseline))) },
     options.experimentalCompactRecordParentCache !== false,
   );
-  // A cold arm is named by its place among the emitted `if`s, which only the WasmGC form shares with the program.
-  // These two still take the program as objects. `finish` changes the code that it gets.
+  // These two still take the program as objects.
   const pack = (neutral: NeutralProgram) => packModule(neutral, keepsPositions, "neutral");
+  // A cold arm is named by its place among the emitted `if`s, which only the WasmGC form shares with the program.
   if (backend === "wasmgc" && coldRegionProfile?.schema === "wasmgc-cold-if-v1" && !passed.imports.length) {
+    // Before `finish`, which changes the code that it gets.
     const neutral = unpackModule<NeutralProgram>(passed);
     passed = pack(outlineColdRegions(neutral, coldRegionProfile, profiledBodies(coldRegionProfile, finish(passed))));
   }
@@ -141,8 +142,8 @@ export function lowerPreparedProgram(
   const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
-    if (start) emptyArrayAtEnd(passed, KEPT_INDEX_TEXTS);
-    const shared = optimizes ? shareLocals(passed) : passed;
+    const whole = start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed;
+    const shared = optimizes ? shareLocals(whole) : whole;
     return backend === "linear" ? lowerToLinear(unpackModule(shared), start) : lowerToGc(shared, start);
   };
   const pack = () => packModule(program, keepsPositions, "neutral");

@@ -3,14 +3,11 @@ import { hasRareArm, withoutScans } from "./neutral-to-gc.js";
 import type { PackedCode, PackedStorage } from "./packed-code.js";
 
 /** Whether `body` can hold what `withoutScans` rewrites. Few functions do. */
-function mayChange(code: PackedCode, body: number): boolean {
-  let found = false;
-  code.walk(body, (row) => {
+const mayChange = (code: PackedCode, body: number): boolean =>
+  code.some(body, (row) => {
     const instr = code.kept(row)?.instr;
-    found ||= instr?.op === "sequence.scan" || hasRareArm(instr);
+    return instr?.op === "sequence.scan" || hasRareArm(instr);
   });
-  return found;
-}
 
 /**
  * (#9986) `module`, whose code this changes, as WasmGC has it: functions of GC instructions, with scans and rare arms

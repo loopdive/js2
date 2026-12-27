@@ -430,10 +430,11 @@ export const packFunction = (code: PackedCode, { body, ...fn }: WasmFunction<Low
 });
 
 /** `fn` for a step that writes its body as objects. */
-export const unpackFunction = <I extends LoweredInstr = NeutralInstr>(
+export const unpackFunction = (
   code: PackedCode,
   { list, ...fn }: PackedFunction,
-): WasmFunction<I> => ({ ...fn, body: code.unpack(list, new Map()) as LoweredInstr[] as I[] });
+  lists: Map<number, Instr[]> = new Map(),
+): WasmFunction<NeutralInstr> => ({ ...fn, body: code.unpack(list, lists) as LoweredInstr[] as NeutralInstr[] });
 
 /** `keepsPositions`: whether a source map is wanted. */
 export function packModule<M extends PhysicalModuleStorage<LoweredInstr>>(
@@ -449,7 +450,7 @@ export function unpackModule<M extends PhysicalModuleStorage<LoweredInstr>>(modu
   const { code, ...rest } = module;
   const lists = new Map<number, Instr[]>();
   const packed: readonly PackedFunction[] = module.functions;
-  const functions = packed.map(({ list, ...fn }) => ({ ...fn, body: code.unpack(list, lists) }));
+  const functions = packed.map((fn) => unpackFunction(code, fn, lists));
   return { ...rest, functions } as unknown as M;
 }
 

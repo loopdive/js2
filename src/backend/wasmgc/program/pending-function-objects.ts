@@ -35,10 +35,16 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { sharedFunctionMetadata } from "./function-metadata.js";
+import { type SharedMetadata, sharedFunctionMetadata } from "./function-metadata.js";
 import { freeName } from "./function-names.js";
 import { opNumber } from "../../../wasm/physical/operation-numbers.js";
-import { type Packed, type PackedFunction, packFunction, unpackFunction } from "../../../wasm/physical/packed-code.js";
+import {
+  type Packed,
+  type PackedCode,
+  type PackedFunction,
+  packFunction,
+  unpackFunction,
+} from "../../../wasm/physical/packed-code.js";
 
 const RECORD_GET = opNumber("record.get");
 
@@ -129,46 +135,55 @@ export function postponeFunctionObjects<
     !builtinTypes.has(code.first[row]!);
   const sites = new Map(initializers.map((index, i) => [index, pending[i]!]));
   const metadata = sharedFunctionMetadata(mod.globals, closureRoot);
-  /** Replaces the call in `call` and the arguments in front of it, unless they are not all in its list, from `first`. */
-  const storeMetadata = (call: number, first: number, { type, width }: Pending, replaced: Map<number, Code>) => {
-    if (call - width < first) return;
-    const rows = Array.from({ length: width }, (_, at) => call - width + at);
-    const stored = metadata.share(
-      rows.map((row) => code.instruction(row) as NeutralInstr),
-      type,
-    );
-    if (!stored) return;
-    for (const row of rows) replaced.set(row, []);
-    replaced.set(call, stored);
+  const initializerAt = (row: number): Pending | undefined => {
+    const callee = code.callee(row);
+    return callee === undefined ? undefined : sites.get(physicalFunctionIndex(mod, callee));
   };
-  const initializer = (callee: number) => sites.get(physicalFunctionIndex(mod, callee));
-  for (const [index, packed] of mod.functions.entries()) {
+  for (const [index, fn] of mod.functions.entries()) {
     if (sites.has(index)) continue;
-    let reads = false;
-    let calls = false;
-    code.walk(packed.list, (row) => {
-      reads ||= isBagRead(row);
-      const callee = calls ? undefined : code.callee(row);
-      calls ||= callee !== undefined && initializer(callee) !== undefined;
-    });
-    if (!reads && !calls) continue;
-    const { params } = table[packed.typeIdx]!.definition as FuncTypeDef;
-    const load = reads ? bagReader(closureRoot, bag, pending, read, params.length + packed.locals.length) : undefined;
-    const list = code.copyOf(packed.list);
-    // The metadata is numbered in this order.
-    for (const inner of code.innerFirst(list)) {
-      const replaced = new Map<number, Code>();
-      for (let row = code.start(inner); row < code.end(inner); row++) {
-        const callee = code.callee(row);
-        const site = callee === undefined ? undefined : initializer(callee);
-        if (load && isBagRead(row)) replaced.set(row, load.body);
-        else if (site) storeMetadata(row, code.start(inner), site, replaced);
-      }
-      code.replaceRows(inner, (row) => replaced.get(row));
-    }
-    functions[index] = { ...packed, locals: load ? [...packed.locals, ...load.locals] : packed.locals, list };
+    const reads = code.some(fn.list, isBagRead);
+    if (!reads && !code.some(fn.list, (row) => initializerAt(row) !== undefined)) continue;
+    const { params } = table[fn.typeIdx]!.definition as FuncTypeDef;
+    const load = reads ? bagReader(closureRoot, bag, pending, read, params.length + fn.locals.length) : undefined;
+    const list = replacedSites(code, fn.list, initializerAt, metadata.share, (row) =>
+      isBagRead(row) ? load?.body : undefined,
+    );
+    functions[index] = { ...fn, locals: load ? [...fn.locals, ...load.locals] : fn.locals, list };
   }
   return { ...mod, types, functions, globals: metadata.globals };
+}
+
+/**
+ * A copy of `body` in which `share` takes the place of each call of an initializer and of the arguments in front of it,
+ * where it can, and `load` of the rows for which it answers something.
+ */
+function replacedSites(
+  code: PackedCode,
+  body: number,
+  initializerAt: (row: number) => Pending | undefined,
+  share: SharedMetadata["share"],
+  load: (row: number) => Code | undefined,
+): number {
+  const copy = code.copyOf(body);
+  // The names of the shared metadata follow this order.
+  for (const list of code.innerFirst(copy)) {
+    const replaced = new Map<number, Code>();
+    for (let row = code.start(list); row < code.end(list); row++) {
+      const loaded = load(row);
+      if (loaded) replaced.set(row, loaded);
+      const site = initializerAt(row);
+      // An operand of the call can stand in front of the block that holds it.
+      if (!site || row - site.width < code.start(list)) continue;
+      const args = Array.from({ length: site.width }, (_, at) => row - site.width + at);
+      const instructions = args.map((at) => code.instruction(at) as NeutralInstr);
+      const stored = share(instructions, site.type);
+      if (!stored) continue;
+      for (const at of args) replaced.set(at, []);
+      replaced.set(row, stored);
+    }
+    code.replaceRows(list, (row) => replaced.get(row));
+  }
+  return copy;
 }
 
 function bagReader(closureRoot: number, bag: ValType, pending: Pending[], read: number, first: number): FunctionCode {

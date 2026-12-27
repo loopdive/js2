@@ -33,3 +33,5 @@ export function sharedFunctionMetadata(original: readonly Global[], closureRoot:
   }
   return { globals, share };
 }
+
+export type SharedMetadata = ReturnType<typeof sharedFunctionMetadata>;
