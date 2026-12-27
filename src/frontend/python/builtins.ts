@@ -74,7 +74,33 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
   max: extreme("max", ">"),
 };
 
+/** A function of `math` that takes every number, as JavaScript's function of the name does. */
+const ofFloats =
+  (name: "atan" | "atan2" | "cos" | "sin" | "tan", count = 1): Builtin =>
+  (body, args, at) => {
+    if (args.length !== count || !args.every(({ type }) => isNumeric(type)))
+      return refuse(`math.${name} takes ${count === 1 ? "one number" : "two numbers"}`, at);
+    const numbers = args.map((value) => numberOf(body, value).id);
+    return { type: "float", id: body.builder.emitIntrinsic(`math.${name}`, numbers) };
+  };
+
+/** The same for one that takes no infinite angle: there it has no number to give, which Python reports. */
+const ofAngle =
+  (name: "cos" | "sin" | "tan"): Builtin =>
+  (body, args, at) => {
+    const { builder } = body;
+    const result = ofFloats(name)(body, args, at);
+    const size = builder.emitUnary("f64.abs", numberOf(body, args[0]!).id, F64);
+    body.failIf(builder.emitBinary("f64.eq", size, floatConstant(body, Infinity), irBool()), "_math_domain_error");
+    return result;
+  };
+
 const MATH: Readonly<Record<string, Builtin>> = {
+  sin: ofAngle("sin"),
+  cos: ofAngle("cos"),
+  tan: ofAngle("tan"),
+  atan: ofFloats("atan"),
+  atan2: ofFloats("atan2", 2),
   sqrt: ofNumber("math.sqrt", (body, value) => {
     const { builder } = body;
     body.failIf(builder.emitBinary("f64.lt", value.id, floatConstant(body, 0), irBool()), "_math_domain_error");
@@ -85,8 +111,16 @@ const MATH: Readonly<Record<string, Builtin>> = {
   ),
 };
 
+export interface LibraryModule {
+  readonly functions: Readonly<Record<string, Builtin>>;
+  /** Its variables, each a `float`. */
+  readonly constants: Readonly<Record<string, number>>;
+}
+
 /** The modules a program can import. */
-export const LIBRARY: Readonly<Record<string, Readonly<Record<string, Builtin>>>> = { math: MATH };
+export const LIBRARY: Readonly<Record<string, LibraryModule>> = {
+  math: { functions: MATH, constants: { pi: Math.PI, tau: 2 * Math.PI, e: Math.E, inf: Infinity, nan: NaN } },
+};
 
 export const builtin = (name: string): Builtin | undefined =>
   Object.hasOwn(BUILTINS, name) ? BUILTINS[name] : undefined;

@@ -2,7 +2,7 @@
 /** Python's expressions as IR. */
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import { builtin, LIBRARY, print } from "./builtins.js";
+import { builtin, LIBRARY, type LibraryModule, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { callListMethod, indexed, joined, newList, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
@@ -14,6 +14,7 @@ import {
   floatConstant,
   intConstant,
   isNumberComparison,
+  isNumberOperator,
   MAX_INT,
   negated,
   numberOf,
@@ -68,7 +69,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   },
   name: (body, at) =>
     at.name === "__name__" && !body.isVariable(at.name)
-      ? { type: "str", id: body.builder.emitStringConst("__main__") }
+      ? { type: "str", id: body.builder.emitStringConst(body.module.moduleName) }
       : body.read(at.name, at),
   list: (body, at, expected) => {
     if (at.elements.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
@@ -87,6 +88,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       body,
       parts.map((part) => textOf(body, lowerExpression(body, part), part)),
     ),
+  plus: unsupported("'+' in front of a value is"),
+  invert: unsupported("'~' is"),
   negate: (body, { operand }) => {
     const value = lowerExpression(body, operand);
     if (!isNumeric(value.type)) refuse(`'-' of a ${value.type} is not supported`, operand);
@@ -123,6 +126,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       (type) => lowerExpression(body, at.whenFalse, type),
     ),
   attribute: (body, at) => {
+    const constant = memberOfLibrary(body, at, ({ constants }) => constants);
+    if (constant !== undefined) return { type: "float", id: floatConstant(body, constant) };
     const own = body.unfinished(at.object);
     if (own) body.checkBound(own.initialization.keyOf(at.name), at);
     return readField(body, own?.self ?? lowerExpression(body, at.object), at.name, at);
@@ -166,7 +171,8 @@ export function operated(
   right: PythonValue,
   at: Expression,
 ): PythonValue {
-  if (isNumeric(left.type) && isNumeric(right.type)) return calculated(body, operator, [left, right], at);
+  if (isNumberOperator(operator) && isNumeric(left.type) && isNumeric(right.type))
+    return calculated(body, operator, [left, right], at);
   if (operator === "+" && left.type === "str" && right.type === "str") return joined(body, [left.id, right.id]);
   if (operator === "*" && isList(left.type) && right.type === "int")
     return body.callListPrelude("_repeated", { ...left, type: left.type }, right);
@@ -297,18 +303,27 @@ function argumentsOf(
 export const isOwnName = (body: PythonBody, name: string): boolean =>
   body.isVariable(name) || body.module.function(name) !== undefined || body.module.class(name) !== undefined;
 
+/** What `math.name` stands for in `membersOf` that module; undefined where the object is no module of the library. */
+function memberOfLibrary<Member>(
+  body: PythonBody,
+  { object, name, position }: ExpressionOf<"attribute">,
+  membersOf: (library: LibraryModule) => Readonly<Record<string, Member>>,
+): Member | undefined {
+  if (object.kind !== "name" || !body.module.imports.has(object.name) || isOwnName(body, object.name)) return undefined;
+  body.useOfModule(object.name, object);
+  const members = membersOf(LIBRARY[object.name]!);
+  return Object.hasOwn(members, name) ? members[name] : refuse(`${object.name}.${name} is not supported`, { position });
+}
+
 function lowerAttributeCall(
   body: PythonBody,
   at: ExpressionOf<"call">,
-  { object, name }: ExpressionOf<"attribute">,
+  callee: ExpressionOf<"attribute">,
 ): PythonValue | undefined {
+  const { object, name } = callee;
   const args = (expected?: ValueType): PythonValue[] => at.args.map((arg) => lowerExpression(body, arg, expected));
-  if (object.kind === "name" && body.module.imports.has(object.name) && !isOwnName(body, object.name)) {
-    body.useOfModule(object.name, object);
-    const library = LIBRARY[object.name]!;
-    if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);
-    return library[name]!(body, args(), at);
-  }
+  const libraryFunction = memberOfLibrary(body, callee, ({ functions }) => functions);
+  if (libraryFunction) return libraryFunction(body, args(), at);
   const receiver = lowerExpression(body, object);
   if (!isInstanceValue(receiver))
     return callListMethod(body, receiver, name, args(isList(receiver.type) ? receiver.type.element : undefined), at);

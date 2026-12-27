@@ -1,4 +1,4 @@
-import { figuresTable, load, pressesOf, sourcePanes } from "../../shared/demo.js";
+import { choice, figuresTable, load, pressesOf, sourcePanes } from "../../shared/demo.js";
 import { element } from "../../shared/element.js";
 import { askWorker } from "../../shared/measure.js";
 import { startBuild } from "./builds.js";
@@ -10,17 +10,6 @@ const BUILDS = [
 
 const byId = (id) => document.getElementById(id);
 const read = async (file) => (await load(`./builds/${file}`)).arrayBuffer();
-
-/** Buttons of which one is pressed. `choose` gets its item. */
-function choice(items, label, choose) {
-  const buttons = items.map((item) => element("button", { type: "button", textContent: label(item) }));
-  const press = (index) => {
-    buttons.forEach((button, each) => button.setAttribute("aria-pressed", each === index));
-    choose(items[index]);
-  };
-  buttons.forEach((button, index) => button.addEventListener("click", () => press(index)));
-  return { buttons, press };
-}
 
 /** The program that is shown, and its module once it has run. */
 let shown;

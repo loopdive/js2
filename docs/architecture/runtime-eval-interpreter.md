@@ -1,5 +1,10 @@
 # Runtime code evaluation: `eval`, indirect `eval`, `new Function`
 
+> **Historical design and direct compiler.** The default IR path can compile
+> [known sets of source strings](../../tests/issue-9378-texts-passed-to-eval.test.ts).
+> The engine choices below do not configure that path. Consult the
+> [option rules](../../src/ir-option/options.ts) before using a provider option.
+
 **Status:** architecture (this document) — decomposes the standing strategy
 proposal #1584 into a staged, landable roadmap and records the strategy
 decision with its trade-offs. **Part II (§12–§16, added 2026-07-04)** unifies
