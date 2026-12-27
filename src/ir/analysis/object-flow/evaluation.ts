@@ -308,7 +308,7 @@ export class Evaluation {
     return (
       api.isIdentifier(node) &&
       isNothing({ types, open }) &&
-      this.names.isUndeclared(this.symbolOf(node), node.text) &&
+      this.names.isMissing(this.symbolOf(node), node.text) &&
       !this.names.isDeclaredSomewhere(node.text)
     );
   }

@@ -31,13 +31,16 @@ const importsFiles = ({ statements }: ts.SourceFile): boolean =>
   );
 
 /** `source` counts as the whole program. One that imports others may be in a cycle with them. */
-export const onlyModule = (source: ts.SourceFile): ProgramModules => ({
+export const onlyModule = (
+  source: ts.SourceFile,
+  loadsNothing: ProgramModules["loadsNothing"] = () => false,
+): ProgramModules => ({
   sources: new Set([source]),
   isEntryLast: !importsFiles(source),
   bindingOf: () => undefined,
   isHandedOut: () => false,
   handsOutVariable: () => false,
-  loadsNothing: () => false,
+  loadsNothing,
 });
 
 export interface ProgramOrder {
@@ -67,7 +70,7 @@ export function programModules(
   const loadsModule = (node: ts.Node): boolean =>
     (isImportCall(node) && !loadsNothing(node)) || api.forEachChild(node, loadsModule) === true;
   if (sources.some(loadsModule)) return undefined;
-  if (sources.length === 1 && !importsFiles(entry)) return { ...onlyModule(entry), loadsNothing };
+  if (sources.length === 1 && !importsFiles(entry)) return onlyModule(entry, loadsNothing);
   const isInOrder = (source: ts.SourceFile): boolean =>
     api.isExternalModule(source) && !exports.mayRunBeforeItsImports(source);
   if (isScript || !sources.every(isInOrder)) return undefined;

@@ -3,7 +3,7 @@
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
 import { isTopLevelClass } from "../../../shared/class-syntax.js";
-import { HOST_ONLY_GLOBAL_NAMES } from "../../../shared/contracts/provided-global-name.js";
+import { isUnheldGlobalName } from "../../program/builtin-prototype-keys.js";
 import {
   isConstantDeclarationList,
   isTopLevelStatementDeclaration,
@@ -229,9 +229,9 @@ export class Names {
     this.#writing.changed();
   }
 
-  /** The types of Node, which the import of one of its modules brings, declare what a compiled program does not have. */
-  isUndeclared(symbol: ts.Symbol | undefined, name: string): boolean {
-    return symbol === undefined || HOST_ONLY_GLOBAL_NAMES.has(name);
+  /** No declaration, or only one in the types of a host, which the import of a `node:` module brings. */
+  isMissing(symbol: ts.Symbol | undefined, name: string): boolean {
+    return symbol === undefined || isUnheldGlobalName(name);
   }
 
   /**
@@ -242,7 +242,7 @@ export class Names {
     const { outside, builtIns } = this.flow;
     const above = join(outside.anyObject, builtIns.prototype("Object"));
     const inherited = this.flow.stored(above, at.text, at, builtIns.globalObject(at));
-    if (this.isCompiled && this.isUndeclared(symbol, at.text) && !this.suppliedGlobals.has(at.text)) return inherited;
+    if (this.isCompiled && this.isMissing(symbol, at.text) && !this.suppliedGlobals.has(at.text)) return inherited;
     return open("global or imported name", at, at.text === "require" ? From.loader : From.host);
   }
 

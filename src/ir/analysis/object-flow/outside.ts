@@ -110,10 +110,10 @@ export class Outside {
   }
 
   /** From now on, code that the file does not show can use the object in this way. */
-  #give(object: AbstractObject, given: { has(object: AbstractObject): boolean }, add: () => void): void {
+  #give(object: AbstractObject, isKnown: boolean, add: () => void): void {
     const { now } = this.flow.clock;
     const since = this.#since.get(object) ?? AFTER_THE_FILE;
-    if (given.has(object) && since <= now) return;
+    if (isKnown && since <= now) return;
     add();
     this.#since.set(object, Math.min(since, now));
     this.flow.growth.count++;
@@ -127,7 +127,7 @@ export class Outside {
   /** Code that gets an object may read and write its properties, which runs the accessors. */
   touch(values: Known): void {
     for (const object of objectsOf(values))
-      if (!object.isBuiltIn) this.#give(object, this.#touched, () => this.#touched.add(object));
+      if (!object.isBuiltIn) this.#give(object, this.#touched.has(object), () => this.#touched.add(object));
   }
 
   /** Whether anything but the file reads what the file stores as `key` of a built-in object. */
@@ -225,7 +225,7 @@ export class Outside {
         this.#builtInsHandedOut.add(object);
         continue;
       }
-      this.#give(object, this.#handedOut, () => {
+      this.#give(object, this.#handedOut.has(object), () => {
         if (!this.#handedOut.has(object)) this.#handedOut.set(object, this.flow.cell());
         object.release(this.#anyHandedOut);
         this.flow.builtIns.handedOut(object);
@@ -238,7 +238,7 @@ export class Outside {
   export(values: Known): void {
     const functions = objectsOf(values).filter((object) => object.code !== undefined && !object.code.isClass);
     this.handOut({ types: new Set(objectsOf(values).filter((object) => !functions.includes(object))) });
-    for (const object of functions) this.#give(object, this.#exported, () => this.#exported.add(object));
+    for (const object of functions) this.#give(object, this.#exported.has(object), () => this.#exported.add(object));
   }
 
   /** The language itself may call the functions, as it does `toString`; what they give stays in the file. */
@@ -246,7 +246,7 @@ export class Outside {
     for (const object of objectsOf(functions)) {
       if (!object.code) continue;
       const keys = this.#unseen.get(object) ?? new Set();
-      this.#give(object, { has: () => keys.has(key) }, () => this.#unseen.set(object, keys.add(key)));
+      this.#give(object, keys.has(key), () => this.#unseen.set(object, keys.add(key)));
     }
   }
 
@@ -263,16 +263,13 @@ export class Outside {
     const canConvert = (object: AbstractObject): boolean =>
       object.isBuiltIn || object.isHandedOut || converted.has(object);
     runEach(this.#unseen.keys(), (object) => {
-      const keys = [...this.#unseen.get(object)!];
+      const names = [...this.#unseen.get(object)!];
       const self = holdersOf(object) ?? this.anything;
-      if (keys.every((key) => CONVERSIONS.has(key)) && !self.open && !objectsOf(self).some(canConvert)) return;
+      if (names.every((name) => CONVERSIONS.has(name)) && !self.open && !objectsOf(self).some(canConvert)) return;
       // `toJSON: Date.prototype.toJSON` calls `toISOString`, another method of the object.
       if (object.isBuiltIn) return this.handOut(self);
-      const passed = keys.map((key) => PASSED.get(key));
-      const calls = passed.includes(undefined)
-        ? [{ listed: [], more: this.anything }]
-        : passed.map((listed) => ({ listed: listed! }));
-      const result = join(...calls.map((args) => object.code!.call(self, args, this.source)));
+      const calls = this.#argumentsFor(names).map((args) => object.code!.call(self, args, this.source));
+      const result = join(...calls);
       // What `exec` gives is taken apart by the built-in methods of a regular expression.
       if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
       else this.touch(result);
@@ -281,6 +278,14 @@ export class Outside {
       this.handOut(code!.call(UNDEFINED, { listed: [], more: this.anything }, this.source)),
     );
     runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
+  }
+
+  /** The argument lists with which the language calls a method that it finds under these names. */
+  #argumentsFor(names: readonly Key[]): readonly Arguments[] {
+    const passed = names.map((name) => PASSED.get(name));
+    return passed.includes(undefined)
+      ? [{ listed: [], more: this.anything }]
+      : passed.map((listed) => ({ listed: listed! }));
   }
 
   #runAccessors(object: AbstractObject): void {
