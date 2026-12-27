@@ -8,6 +8,7 @@ import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
+import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
 import { isPrimitive, join, type Known, NONE, only } from "./known.js";
 import { Names } from "./names.js";
@@ -77,27 +78,51 @@ export const knownTypesInTime = (
   assumptions: Assumptions,
 ): KnownTypes | undefined => knownTypesWhile(() => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS });
 
+/** Whether the analysis goes on: false as soon as it is known that nothing the caller wants will come of it. */
+type IsUseful = (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean;
+
 /**
  * The same, or undefined as soon as `isUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
  * long before the end that nothing it wants will come of it. It is asked after each round; what only an export reaches
  * has run after those from outside.
  */
 export function knownTypesWhile(
-  isUseful: (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean,
+  isUseful: IsUseful,
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  assumptions: Assumptions = {},
+): KnownTypes | undefined {
+  const { isScript = !api.isExternalModule(source), modules = onlyModule(source), audit } = assumptions;
+  const run = (goesOn: IsUseful, runsDynamicCode: boolean): KnownTypes | undefined =>
+    knownTypesOf(goesOn, source, checker, { ...assumptions, isScript, modules, runsDynamicCode });
+  const dynamic = audit ? undefined : functionsWithDynamicCode(modules.sources, isScript);
+  if (!dynamic) return run(isUseful, true);
+  let doesRun = false;
+  // (#10182) The first analysis leaves such code out, and goes on until it turns out to run.
+  const found = run((flow, hasRunFromOutside) => {
+    doesRun = dynamic.some((fn) => flow.functions.isEverReached(fn));
+    return !doesRun && isUseful(flow, hasRunFromOutside);
+  }, false);
+  return doesRun ? run(isUseful, true) : found;
+}
+
+function knownTypesOf(
+  isUseful: IsUseful,
   source: ts.SourceFile,
   checker: ts.TypeChecker,
   {
     proven,
     isCompiled = false,
-    isScript = !api.isExternalModule(source),
-    modules = onlyModule(source),
+    isScript,
+    modules,
+    runsDynamicCode,
     guardsKeys = false,
     suppliedGlobals = [],
     audit,
     mostCalls = Number.POSITIVE_INFINITY,
-  }: Assumptions = {},
+  }: Assumptions & Required<Pick<Assumptions, "isScript" | "modules">> & { readonly runsDynamicCode: boolean },
 ): KnownTypes | undefined {
-  const index = indexSources(source, checker, isScript, modules, audit !== undefined);
+  const index = indexSources(source, checker, isScript, modules, { isAudit: audit !== undefined, runsDynamicCode });
   const refine = (node: ts.Node, value: Known): Known => {
     const type = proven?.(node);
     if (type === undefined) return value;

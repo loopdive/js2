@@ -7,19 +7,18 @@ import { isHoistedVar } from "../../functions/function-hoisting.js";
 import { GLOBAL_CONSTANTS } from "../../../shared/ambient-intrinsics.js";
 import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-block-functions.js";
 import {
-  hasDynamicScope,
   type IdentifierWrite,
   identifierValueSymbol,
   identifierWritesOf,
   isTypePosition,
   isStoreTarget,
 } from "../../../shared/binding-writes.js";
-import { sourceRunsDynamicCode } from "../../../shared/intrinsic-prototype-writes.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { isDeclaredGlobally } from "../../../shared/script-global-names.js";
 import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
+import { type DynamicCode, dynamicCodeOf, NO_DYNAMIC_CODE } from "./dynamic-code.js";
 import { isStoredBeforeRead } from "./first-store.js";
 import { Locals } from "./locals.js";
 import type { ProgramModules } from "./program-modules.js";
@@ -168,12 +167,17 @@ export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolea
   );
 }
 
-function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean, isAudit = false) {
+function indexSource(
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  isScript: boolean,
+  { hasScope, hasTexts }: DynamicCode,
+  isAudit: boolean,
+) {
   const index = collect(source, checker, isScript);
   const ambiguous = ambiguousDeclarations(source, isScript);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
-  const isDynamic =
-    hasDynamicScope(source) || (isScript && !isAudit && sourceRunsDynamicCode(source)) || index.readsCaller;
+  const isDynamic = hasScope || (hasTexts && !isAudit) || index.readsCaller;
 
   /** (#9045) Whether it is a `var` or a function at the top of a script, which the global object has as a property. */
   const isGlobalProperty = (declaration: ts.NamedDeclaration): boolean =>
@@ -188,9 +192,9 @@ function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: b
     if (isGlobalProperty(declaration) && GLOBAL_CONSTANTS.has((declaration.name as ts.Identifier).text))
       return "name of a global constant";
     const reason = "name that code the file does not spell out can reach";
-    if (hasDynamicScope(source)) return reason;
+    if (hasScope) return reason;
     if (!isScript || api.findAncestor(declaration.parent, api.isFunctionLike)) return undefined;
-    return sourceRunsDynamicCode(source) ? reason : undefined;
+    return hasTexts ? reason : undefined;
   };
 
   const locals = new Locals(index.mentions, index.stores, checker);
@@ -224,16 +228,23 @@ function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: b
   return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, isPrivate, startsUndefined, parts };
 }
 
-/** (#9165) The same for all files of a program. With `isAudit`, code that a text gives is reported by itself, and does not count. */
+/**
+ * (#9165) The same for all files of a program. With `isAudit`, code that a text gives is reported by itself, and does
+ * not count. (#10182) `runsDynamicCode`: false where no function with `functionsWithDynamicCode` is taken to run.
+ */
 export function indexSources(
   entry: ts.SourceFile,
   checker: ts.TypeChecker,
   isScript: boolean,
   modules: ProgramModules,
-  isAudit = false,
+  { isAudit, runsDynamicCode }: { readonly isAudit: boolean; readonly runsDynamicCode: boolean },
 ) {
   const { sources, isEntryLast } = modules;
-  const bySource = new Map([...sources].map((source) => [source, indexSource(source, checker, isScript, isAudit)]));
+  const indexed = (source: ts.SourceFile) => {
+    const dynamic = runsDynamicCode ? dynamicCodeOf(source, isScript) : NO_DYNAMIC_CODE;
+    return indexSource(source, checker, isScript, dynamic, isAudit);
+  };
+  const bySource = new Map([...sources].map((source) => [source, indexed(source)]));
   const all = [...bySource.values()];
   const indexOf = (node: ts.Node) => bySource.get(node.getSourceFile())!;
   const isOfEntry = (node: ts.Node): boolean => node.getSourceFile() === entry;
