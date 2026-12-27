@@ -260,8 +260,8 @@ function __npmCompatPackageOperation(input) {
     staticInput: "a { color: red; }",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
-    importClause: "* as __pkgNs",
-    operation: '((typeof __pkgNs.lint === "function" ? 1 : 0) + input.length)',
+    importClause: "__pkg",
+    operation: '(typeof __pkg.lint === "function" ? 1 : 0) + input.length',
     nativeOperation: (namespace, input) => (typeof valueOf(namespace).lint === "function" ? 1 : 0) + input.length,
   }),
   three: SPEC({
