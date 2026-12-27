@@ -67,8 +67,8 @@ export function flowChecker(program: SourceProgram, entry: ts.SourceFile, findTy
   };
   const ofExpression = (node: ts.Expression): ts.Type => {
     // Whatever the function answers, a call hands it over in the form that all of its calls share.
-    const closure = knownClosureOf(node);
-    if (closure) return closure.result === "number" ? typeOf.number : any;
+    const form = knownClosureOf(node);
+    if (form) return form.result === "number" ? typeOf.number : any;
     const callee = calleeOf(node);
     // The flow may see one file only.
     if (callee && ts.isFunctionDeclaration(callee) && (callee.type || callee.getSourceFile() !== node.getSourceFile()))
