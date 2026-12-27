@@ -36,6 +36,27 @@ limit reached" for both speed lanes, and "731 executed, upstream count 1761, 170
 
 ## Acceptance criteria
 
-- Both TypeScript lanes compile, answer as Node does and have a time.
+- Both TypeScript lanes compile, answer as Node does and have a time. (Open, see below.)
 - A program that reaches such code still fails its lane (`tests/issue-8054-prepared-benchmark-compile.test.ts`).
 - The card names the unit of each count (`tests/issue-10067-npm-coverage-view.test.ts`).
+
+## Result
+
+Measured 2026-12-27 on `0fd663c28` plus `emitWat: false`, Node 25.9, 16 GB with swap, dynamic lane:
+
+- `compilePreparedBenchmark` left `emitWat` at its default, so every benchmark also wrote its module as text, which
+  nothing reads. It no longer does.
+- The package and its driver compile in 1,071 s to 59 MB. The peak is a little above 13 GB, so 16 GB without swap are not
+  enough (three runs were killed).
+- `wasm-opt -O1` ends with a C++ exception after 199 s, and the lane takes the module as the compiler emitted it.
+- The program throws while it starts, so there is no speed yet.
+
+## Still open
+
+- `sys` in `lib/typescript.js` asks `process.nextTick && !process.browser && typeof require !== "undefined"` to see whether
+  it runs in Node. js2 gives a CommonJS file the global `process` on every target (`src/cjs-module-loader.ts`,
+  `PROCESS_IMPORT`), so TypeScript calls `require("fs")`, which a program without a host does not have: "Cannot find module
+  'fs'". A program of ten lines shows the same. In a browser bundle `process.browser` is true, and TypeScript then does
+  without a file system. Either js2 does the same on targets without Node's files, or it has the `fs` that such a load
+  needs. That decides for all packages, so it is its own change.
+- The exception of `wasm-opt`, and the memory of the compile.
