@@ -10,15 +10,15 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { shippedLibraryFile } from "../src/cli-library-store.js";
-import { WHOLE_CONSOLE } from "../src/compiler/console-library.js";
+import { CONSOLE_IMAGE, WEB_IMAGE } from "../src/compiler/library-image.js";
+import { compileForStore } from "../src/ir-option/compiled-library-store.js";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
-import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
 
 const DIST = join(import.meta.dirname, "../dist");
 
 setPreparedValidation(false);
-for (const [name, text] of [["console", WHOLE_CONSOLE]] as const) {
-  const compiled = await compileRealmLibrary(text);
+for (const [name, { text }] of Object.entries({ console: CONSOLE_IMAGE, web: WEB_IMAGE })) {
+  const compiled = await compileForStore(text);
   const shipped = brotliCompressSync(compiled, { params: { [constants.BROTLI_PARAM_LGWIN]: 24 } });
   const file = join(DIST, shippedLibraryFile(text));
   mkdirSync(dirname(file), { recursive: true });

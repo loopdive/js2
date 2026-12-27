@@ -83,7 +83,7 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
         registeredI31Difference(mod.types),
       ),
     compactRecordParentCache,
-    targetProfile,
+    targetProfile?.size ? targetProfile : undefined,
     preparedGuardedCallHeat(mod.types),
     populate,
   );

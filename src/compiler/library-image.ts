@@ -7,9 +7,12 @@ import type { MultiTypedAST } from "../checker/index.js";
 import { CONSOLE_LIBRARY, WHOLE_CONSOLE } from "./console-library.js";
 import { HOST_LIBRARIES } from "./global-libraries.js";
 import { globalConflict } from "../ir/realm-library/demand.js";
+import { DATE_SLOTS } from "../runtime/platform/embedder/host-services.js";
 import type { CompiledLibrary } from "./program-library.js";
-import type { SourceSupply } from "./realm-library-supply.js";
-import { namesBuiltinsAtRunTime } from "./run-time-names.js";
+import { type SourceSupply, withUses } from "./realm-library-supply.js";
+import { namesBuiltinsAtRunTime, obtainableGlobals } from "./run-time-names.js";
+import { PERFORMANCE_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
+import { CRYPTO_LIBRARY, joinWebLibrary, WEB_LIBRARY_PARTS } from "./web-library.js";
 
 /** What an image is compiled from. */
 export interface LibraryImageSource {
@@ -27,17 +30,42 @@ export interface LibraryImage {
 }
 
 /** The text of a Module in a scope of its own: two libraries may share functions, and each has them. */
-const inBlock = ({ text }: SourceSupply): string => `{\n${text.replace("export {};\n", "")}}\n`;
+const inBlock = ({ text }: SourceSupply): string => `{\n${text.replaceAll("export {};\n", "")}}\n`;
 
 /** How a program prints objects. */
 export const CONSOLE_IMAGE: LibraryImageSource = { text: WHOLE_CONSOLE, holds: [CONSOLE_LIBRARY.name], globals: [] };
 
-/** The same, and what every host has beyond the language. Its clock and timers cannot ask the host for the time. */
-export const HOST_IMAGE: LibraryImageSource = {
-  text: [WHOLE_CONSOLE, ...HOST_LIBRARIES.map(inBlock)].join(""),
-  holds: [CONSOLE_LIBRARY, ...HOST_LIBRARIES.map(({ library }) => library)].map(({ name }) => name),
-  globals: HOST_LIBRARIES.flatMap(({ library }) => library.globals),
-};
+/** The console library and `libraries`. */
+const imageWith = (libraries: readonly SourceSupply[]): LibraryImageSource => ({
+  text: [WHOLE_CONSOLE, ...joinWebLibrary(libraries).map(inBlock)].join(""),
+  holds: [CONSOLE_LIBRARY, ...libraries.map(({ library }) => library)].map(({ name }) => name),
+  globals: libraries.flatMap(({ library }) => library.globals),
+});
+
+/** What every host has beyond the language. */
+export const HOST_IMAGE = imageWith(HOST_LIBRARIES);
+
+/** (#9828) The same, and the classes of the web platform but `crypto`: an image cannot ask the host for random bits. */
+const IMAGE_LIBRARIES = [...HOST_LIBRARIES, ...WEB_LIBRARY_PARTS.filter((part) => part !== CRYPTO_LIBRARY)];
+export const WEB_IMAGE = imageWith(IMAGE_LIBRARIES);
+
+/** The globals of an image whose library, or one it uses, is as `matches` says. */
+const globalsThat = (matches: (supply: SourceSupply) => boolean): readonly string[] =>
+  IMAGE_LIBRARIES.filter((supply) => withUses(supply).some(matches)).flatMap(({ library }) => library.globals);
+
+/** What asks for a wait or the monotonic clock, and what asks for the date alone. */
+const NEED_ALL_SLOTS = ["Atomics", ...globalsThat((used) => used === TIMER_LIBRARY || used === PERFORMANCE_LIBRARY)];
+const NEED_DATE_SLOTS = ["Date", ...globalsThat(({ text }) => text.includes("Date.now()"))];
+
+/**
+ * (#9595) How many slots of its library a program can ask, and undefined where that may be all. Its text tells, with what
+ * the libraries it can obtain ask: the realm brings a clock with things that never read it, such as every `constructor`.
+ */
+function neededSlots({ sourceFiles, checker }: MultiTypedAST): number | undefined {
+  const mayObtain = obtainableGlobals(sourceFiles, checker);
+  if (NEED_ALL_SLOTS.some(mayObtain)) return undefined;
+  return NEED_DATE_SLOTS.some(mayObtain) ? DATE_SLOTS : 0;
+}
 
 /**
  * The image a program that needs `sources` can be on: the first that holds them all. It brings all its globals, also those
@@ -46,19 +74,15 @@ export const HOST_IMAGE: LibraryImageSource = {
 export function imageOf(
   images: readonly LibraryImage[],
   sources: readonly SourceSupply[],
-  { sourceFiles, checker, entryFile }: MultiTypedAST,
+  ast: MultiTypedAST,
   scriptGoal: boolean,
 ): CompiledLibrary | undefined {
   if (sources.length === 0) return undefined;
   const image = images.find(({ source }) => sources.every(({ library }) => source.holds.includes(library.name)));
-  const conflict = image && globalConflict(entryFile, image.source.globals, scriptGoal);
+  const conflict = image && globalConflict(ast.entryFile, image.source.globals, scriptGoal);
   if (conflict) throw new Error(conflict);
-  // The libraries themselves pick no built-in by a value, so only the program's keys count.
-  return (
-    image && {
-      ...image.load(),
-      globals: image.source.globals,
-      onlyReached: !namesBuiltinsAtRunTime(sourceFiles, checker),
-    }
-  );
+  if (!image) return undefined;
+  // The libraries pick no built-in by a value that the program has not obtained already, so only the program counts.
+  const onlyReached = !namesBuiltinsAtRunTime(ast.sourceFiles, ast.checker);
+  return { ...image.load(), globals: image.source.globals, onlyReached, neededSlots: neededSlots(ast) };
 }

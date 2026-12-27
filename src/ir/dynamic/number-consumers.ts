@@ -60,8 +60,9 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
   const isConsumedAsNumber = (consumed: ts.Expression): boolean => {
     const value = outermostParenthesized(consumed);
     const user = value.parent;
-    // What a call answers may be `undefined` in its type too.
-    if (!ts.isCallExpression(consumed) && !isNumberFact(oracle.typeFactOf(consumed))) return false;
+    // What a call answers, or an element that is not there, may be `undefined` in its type too.
+    const isRead = ts.isCallExpression(consumed) || ts.isElementAccessExpression(consumed);
+    if (!isRead && !isNumberFact(oracle.typeFactOf(consumed))) return false;
     const local = localTaking(value);
     if (local) return onlyHoldsNumbers(local) && !hasOtherUser(local);
     if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);

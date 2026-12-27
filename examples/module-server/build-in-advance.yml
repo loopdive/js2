@@ -1,0 +1,43 @@
+# Copy to .github/workflows/ of the repository with the sources: every push compiles the program on a GitHub runner and
+# puts it where the Worker looks, so no visitor waits for a build.
+name: Build modules in advance
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # The address that serves the sources: it is part of the program's name.
+      SITE_URL: https://modules.example
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: loopdive/js2
+          # The compiler has to be the one that the Worker was deployed with.
+          ref: main
+          path: js2
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: js2/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+        working-directory: js2
+      - run: npx tsx examples/module-server/prepare.mts
+        working-directory: js2
+      - run: node js2/examples/module-server/out/build.mjs --site site --url "$SITE_URL" --out built app/app.ts
+      - name: Upload, the descriptions last
+        run: |
+          cd built
+          for kind in wasm json; do
+            for file in */*."$kind"; do
+              npx wrangler r2 object put "js2-modules/$file" --file "$file" --remote
+            done
+          done

@@ -11,12 +11,9 @@ import { PythonCode } from "../code.js";
 import { functionOf, MODULE_INIT, startOf } from "../program.js";
 import { KernelCode } from "./kernels.js";
 import { PYTORCH_KERNELS } from "./torch/generated/pytorch-kernels.js";
-import type { Accelerator } from "./support.js";
-import { type FindModule, residualProgram, type SourceFile } from "./program.js";
+import type { ResidualProgram } from "./program.js";
 
-export interface EvaluationOptions {
-  /** The program finds it at `torch.accelerator`, and if it uses that, it runs on a host with one only. */
-  readonly accelerator?: Accelerator;
+export interface KernelOptions {
   /** The host calculates `HOST_KERNELS`, with the program's memory in place. */
   readonly hostKernels?: boolean;
 }
@@ -34,11 +31,10 @@ export interface EvaluatedProgram {
 }
 
 export function evaluatedProgram(
-  main: SourceFile,
-  find: FindModule,
-  { accelerator, hostKernels = false }: EvaluationOptions,
+  fileName: string,
+  residual: ResidualProgram,
+  { hostKernels = false }: KernelOptions,
 ): EvaluatedProgram {
-  const { name: fileName } = main;
   const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: fileName });
   const allocations = new AllocSiteRegistry();
   const start = { unitId: sourceUnitId(sourceId, "module-init", 0), name: MODULE_INIT };
@@ -47,7 +43,6 @@ export function evaluatedProgram(
   const unitId = (functionAt: () => ProgramFunction) =>
     sourceUnitId(sourceId, "top-level-function", placed.push(functionAt) - 1);
   const home = { sourceId, start, allocations };
-  const residual = residualProgram(main, find, accelerator);
   const kernels = new KernelCode(
     { ...home, unitId: (ordinal) => unitId(() => kernels.module.functions[ordinal]!) },
     residual.kernels,

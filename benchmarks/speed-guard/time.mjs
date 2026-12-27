@@ -8,9 +8,12 @@ import { readFileSync } from "node:fs";
 
 import { programNamed } from "./programs.mjs";
 
-/** One timed call lasts at least this long; shorter ones measure the clock and the garbage collector. */
-const CALL_MS = 40;
-const SAMPLES = 12;
+/**
+ * One timed call lasts at least this long. The fastest call counts, so each has to contain several garbage collections:
+ * of 40 ms calls the fastest is one that happened to contain none (one takes 25 ms in Splay, #9914).
+ */
+const CALL_MS = 200;
+const SAMPLES = 6;
 
 const [name, ...builds] = process.argv.slice(2);
 const { prepare, minRuns } = programNamed(name);

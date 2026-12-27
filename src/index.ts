@@ -512,8 +512,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
   environment?: "wasi";
   /**
-   * (#9529) The host of an IR command answers the calls of `navigator.gpu`, as a native program does that was built with
-   * wgpu-native. Without it `navigator.gpu` is something the program asks for and the host does not have.
+   * (#9529) The host of an IR command answers the calls of `navigator.gpu`, as wgpu-native does for a native program.
+   * (#9883) A Python program finds `torch.accelerator`, and asks its embedder for `webgpu-kernels` if it uses that.
    */
   webgpu?: boolean;
   /** Emit WAT debug output (default: true) */
@@ -974,6 +974,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    * one, whose vectors may be wider; `js2 --native` chooses it. Neither changes a result.
    */
   laneWidth?: LaneWidth;
+  /**
+   * (#9566) On the IR path with target `linear`: let several threads run the iterations of long loops that are independent
+   * (default: false). They help once the host has lent them, with `startHelpers` from `@loopdive/js2/threads`; without
+   * them the program runs alone. The module then has a shared memory, which its engine has to support. No result changes.
+   */
+  threads?: boolean;
   /**
    * Experimental: route a narrow set of functions through the middle-end IR
    * (see `src/ir/`). Defaults to **on** since #1131 (the driver passes
