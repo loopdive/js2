@@ -40,7 +40,7 @@ import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { givesPrototypeKey, keysOfType, spelledKeys } from "./keys.js";
+import { keysOfType, prototypeKeyIn, spelledKeys } from "./keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
@@ -274,7 +274,8 @@ export class Evaluation {
     if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
     if (api.isStringLiteralLike(node)) {
-      if (givesPrototypeKey(node)) this.flow.usePrototypeKey();
+      const source = prototypeKeyIn(node);
+      if (source) this.flow.usePrototypeKey(source);
       return STRING;
     }
     if (api.isRegularExpressionLiteral(node))

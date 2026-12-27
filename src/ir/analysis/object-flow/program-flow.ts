@@ -6,6 +6,7 @@ import type ts from "typescript";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
+import type { PrototypeKeySource } from "./keys.js";
 import type { Machine } from "./machine.js";
 import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
@@ -103,8 +104,8 @@ export class ProgramFlow implements Machine {
   readonly iterators = new Cell(this.growth);
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
-  /** (#9943) Whether the file has `__proto__` as a text or an own name, which a key it does not spell can then be. */
-  #hasPrototypeKey = false;
+  /** (#9943, #10163) Where a key that the file does not spell can be `__proto__` from. */
+  readonly #prototypeKeySources = new Set<PrototypeKeySource>();
   readonly #prototypeKey = new Fact(this.growth);
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
@@ -187,16 +188,21 @@ export class ProgramFlow implements Machine {
     return this.#hasPrototypeKey;
   }
 
-  usePrototypeKey(): void {
+  get #hasPrototypeKey(): boolean {
+    const sources = this.#prototypeKeySources;
+    return sources.has("text") || (sources.has("JSON text") && sources.has("JSON.parse"));
+  }
+
+  usePrototypeKey(source: PrototypeKeySource): void {
     if (this.#hasPrototypeKey) return;
-    this.#hasPrototypeKey = true;
-    this.#prototypeKey.changed();
+    this.#prototypeKeySources.add(source);
+    if (this.#hasPrototypeKey) this.#prototypeKey.changed();
   }
 
   /** The key of a property that an object gets itself: there `__proto__` is a name like any other. */
   ownKey(key: Key): Key {
     if (key !== "__proto__") return key;
-    this.usePrototypeKey();
+    this.usePrototypeKey("text");
     return ANY;
   }
 
@@ -396,6 +402,8 @@ export class ProgramFlow implements Machine {
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
+      // As in `globalThis.JSON.parse(text)`.
+      this.usePrototypeKey("JSON.parse");
       this.outside.call(selfOutside, args);
       this.outside.passTo(callee, join(selfOutside, argumentsFrom(args, 0)));
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, selfOutside, args, at) : unknown));
