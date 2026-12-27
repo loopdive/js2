@@ -19,7 +19,7 @@ import {
 import type { Machine } from "../machine.js";
 import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key, UNKNOWN_KEYS } from "../objects.js";
 import { sharedIn } from "../provenance.js";
-import { asObject, type Call, first, type Row } from "./calls.js";
+import { type Call, first, type Row } from "./calls.js";
 
 /** Runs `row` for each key that the second argument can spell. */
 const forKeys = (path: string, call: Call, run: (key: Key) => void): void => keysOf(path, call, 1).forEach(run);
@@ -146,8 +146,9 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     return made;
   },
   "Object.assign": (call) => {
-    call.in.copy(argumentsFrom(call.args, 1), first(call), call.at);
-    return asObject(first(call), call.at);
+    const into = call.in.asObject(first(call), call.at);
+    call.in.copy(argumentsFrom(call.args, 1), into, call.at);
+    return into;
   },
   "Object.create": (call) => {
     const { machine } = call.in;
