@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9968) The entries of a plain object, read off its table: what the quick answers of for-in (`plain-for-in-keys.ts`),
- * `Object.values` (`plain-own-values.ts`) and an object spread (`plain-own-copy.ts`) share. An entry holds the number it was
+ * `Object.values` and `Object.entries` (`plain-own-values.ts`) and a copy (`plain-own-copy.ts`) share. An entry holds the number it was
  * created by. Names have the order of these numbers, which have gaps where a property was deleted.
  */
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -79,20 +79,25 @@ export function eachEntry(
   ];
 }
 
-/** Leaves the block around it unless the first parameter is a plain object, which goes to `owner`. */
-export const admitPlainObject = (d: PlainObjectOperands, owner: number): NeutralInstr[] => {
+/** Leaves the block around it unless `parameter` is a plain object with no other mark than `allowed`; it goes to `owner`. */
+export const admitPlainObject = (
+  d: PlainObjectOperands,
+  owner: number,
+  parameter = 0,
+  allowed: number = ALLOWED_MARKS,
+): NeutralInstr[] => {
   const leave: NeutralInstr = { op: "br_if", depth: 0 };
   return [
     globalGet(d.state),
     n(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     leave,
-    get(0),
+    get(parameter),
     { op: "value.to_object" },
     objectIs(d.objectTypeIdx),
     { op: "i32.eqz" },
     leave,
-    get(0),
+    get(parameter),
     { op: "value.to_object" },
     objectAs(d.objectTypeIdx),
     set(owner),
@@ -100,7 +105,7 @@ export const admitPlainObject = (d: PlainObjectOperands, owner: number): Neutral
       { objectType: d.objectTypeIdx, stringWrapperType: d.stringWrapperType },
       owner,
       leave,
-      ALLOWED_MARKS,
+      allowed,
     ),
     ...refuseGlobalObject(d, owner, 0),
   ];
