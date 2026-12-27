@@ -71,11 +71,11 @@ describe("evaluated Python", () => {
   });
 
   it.each([
-    ["x = [1]\nx.sort()", "line 2, column 1: 'list.sort' is not supported"],
+    ["x = [1]\nx.__sizeof__()", "line 2, column 1: 'list.__sizeof__' is not supported"],
     ["import os\nos.getcwd()", "line 2, column 1: the module 'os' is not supported"],
 
     ["class A:\n    __slots__ = ('x',)", "line 1, column 1: __slots__ in a class is not supported"],
-    ["print(list({3, 1, 2}))", "the order of this set is not supported"],
+    ["print(list({30, 1, 2}))", "the order of this set is not supported"],
     ["print(2.5 ** 0.3)", "line 1, column 7: a power with this exponent is not supported"],
     ["import torch\nprint(torch.ones(3) @ torch.ones(3))", "line 2, column 7: "],
     ["import torch\nx = torch.ones(2, 2)\nx += x.t()", "line 3, column 1: a change of a tensor by a part of itself"],

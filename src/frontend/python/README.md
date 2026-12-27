@@ -6,7 +6,8 @@ A second source language on the IR of the Prepared path, as a proof of concept
 compiler stops knowing the source language, and does not load TypeScript.
 
 Run a file: `pnpm run python <file.py>` (`-- --backend linear` for linear memory,
-`-- --evaluate` for a program without types, see [below](#programs-without-types)).
+`-- --evaluate` for a program without types, see [below](#programs-without-types)). Without a file, `pnpm run python`
+runs what you type, see [below](#at-a-prompt).
 
 ## What is shared, and what is not
 
@@ -323,7 +324,8 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
   `default_rng_seed_val`), where PyTorch asks the system for a seed.
 - An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
   the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
-- The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
+- The order of a set of texts is that of insertion; Python's changes from run to run. The order of sets of small
+  integers is Python's, that of others is refused.
 - `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
   when it runs.
 - `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
@@ -338,6 +340,24 @@ language. A Python file that TypeScript imports is not evaluated: its callers ar
 
 `--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
 that only the run knows.
+
+## At a prompt
+
+`interactive/` ([#10090](../../../plan/issues/10090-python-prompt.md)) runs each command when it is typed, in the evaluation of
+`staged/`. Every value is known then, so no program is left; what a command makes is there for the next one. `Live` in
+`staged/evaluator.ts` has all that differs from an evaluation at compile time: where `print` goes, texts of objects with
+an address, clocks, no limit for passes and Python's own for nested calls, and an end by Ctrl-C.
+
+| File | Task |
+| --- | --- |
+| `session.ts` | `PythonSession`: runs a command, keeps the state, reports an error as Python's last line does |
+| `live-heap.ts` | objects that change in place, since nothing is undone |
+| `input.ts` | whether a command is whole or goes on with the next line |
+| `descriptions.ts` | texts such as `<function area at 0x7f0000000010>` |
+
+`scripts/python-prompt.mts` is the prompt in the terminal. The session needs neither files nor threads, so a page can use it too.
+What js2 does not support is reported as `js2: ...` and the session goes on. A command that is refused halfway
+keeps what it has done, as one that raises does in Python. An error shows no lines of the code that raised it.
 
 ## Python's library
 

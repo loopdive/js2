@@ -5,6 +5,7 @@ import { percentParts } from "../percent.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
+import { elementsOf } from "./iteration.js";
 import {
   type Arguments,
   type Dynamic,
@@ -89,6 +90,14 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
         str(`}${close}`),
       ]);
     }
+    case "set":
+      return value.cells.size ? several(elementsOf(value, at), "{", "}") : str("set()");
+    case "view":
+      return several([new ListObject(value.read())], `${value.name}(`, ")");
+    case "range": {
+      const { start, stop, step } = value;
+      return several(step.kind === "int" && step.value === 1 ? [start, stop] : [start, stop, step], "range(", ")");
+    }
     case "dynamic":
       if (value.type === "int" || value.type === "float" || value.type === "bool" || value.type === "list[int]")
         return laterText(run, value);
@@ -98,6 +107,8 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (isText(own)) return own;
     }
   }
+  const described = run.live?.describe(value);
+  if (described !== undefined) return str(described);
   return refuse(`the text of a ${value.kind === "instance" ? value.type.name : value.kind} is not supported`, at);
 }
 

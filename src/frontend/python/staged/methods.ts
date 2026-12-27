@@ -9,12 +9,14 @@ import { position } from "./items.js";
 import { overAll } from "./loops.js";
 import { comparison, isKnownTrue } from "./operators.js";
 import { calculated } from "./scalars.js";
-import { checkArguments, type Signature, takes } from "./signatures.js";
-import { filled, joined, percentFormatted } from "./text.js";
+import { accepts, checkArguments, type Signature, takes } from "./signatures.js";
+import { textMethod } from "./text-methods.js";
+import { filled, joined, percentFormatted, reprOf } from "./text.js";
 import {
   type Arguments,
   Cells,
   bool,
+  type Builtin,
   DictObject,
   int,
   type Dynamic,
@@ -57,17 +59,6 @@ const TEXT: Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "
     (run, { value }, args, at, keywords) => filled(run, value, { values: args, keywords }, at),
     "**",
   ),
-  isdigit: takes(0, (_, { value }) => bool(/^\p{Nd}+$/u.test(value))),
-  partition: takes(1, (_, { value }, [separator], at) => {
-    const by = separatorOf(separator, at);
-    const index = value.indexOf(by);
-    return tuple((index < 0 ? [value, "", ""] : partedAt(value, index, by)).map(str));
-  }),
-  rpartition: takes(1, (_, { value }, [separator], at) => {
-    const by = separatorOf(separator, at);
-    const index = value.lastIndexOf(by);
-    return tuple((index < 0 ? ["", "", value] : partedAt(value, index, by)).map(str));
-  }),
   upper: takes(0, (_, { value }) => str(value.toUpperCase())),
   strip: takes(0, (_, { value }) => str(value.replace(EDGES, ""))),
   replace: takes(2, (_, { value }, [old, next], at) => str(value.replaceAll(text(old, at), () => text(next, at)))),
@@ -101,12 +92,6 @@ const TEXT: Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "
   }),
 };
 
-const partedAt = (value: string, index: number, separator: string): readonly string[] => [
-  value.slice(0, index),
-  separator,
-  value.slice(index + separator.length),
-];
-
 const separatorOf = (value: Value | undefined, at: Node): string =>
   text(value, at) || raise("ValueError", "empty separator", at);
 
@@ -122,34 +107,68 @@ function joinedLater(run: Evaluator, separator: Scalar, items: Dynamic, at: Node
 
 const LIST: Readonly<Record<string, Signature<MethodOf<ListObject>>>> = {
   append: takes(1, (run, self, [value]) => {
-    run.heap.set(self.cells, "items", tuple([...self.items, value!]));
+    run.heap.change(self, (items) => items.push(value!));
     return NONE;
   }),
   extend: takes(1, (run, self, [values], at) => {
-    run.heap.set(self.cells, "items", tuple([...self.items, ...run.iterate(values!, at)]));
+    const added = run.iterate(values!, at);
+    run.heap.change(self, (items) => {
+      for (const value of added) items.push(value);
+    });
     return NONE;
   }),
   insert: takes(2, (run, self, [index, value], at) => {
     if (index?.kind !== "int") return refuse("insert() at this place is not supported", at);
-    const items = [...self.items];
-    items.splice(index.value, 0, value!);
-    run.heap.set(self.cells, "items", tuple(items));
+    run.heap.change(self, (items) => items.splice(index.value, 0, value!));
     return NONE;
   }),
   pop: takes([0, 1], (run, self, [index = int(-1)], at) => {
     if (!self.items.length) raise("IndexError", "pop from empty list", at);
     const place = position(index, self.items.length, "pop", at);
     const found = self.items[place]!;
-    run.heap.set(self.cells, "items", tuple(self.items.filter((_, other) => other !== place)));
+    run.heap.change(self, (items) => items.splice(place, 1));
     return found;
   }),
+  remove: takes(1, (run, self, [value], at) => {
+    const place = placeOf(run, self, value!, at);
+    if (place < 0) raise("ValueError", "list.remove(x): x not in list", at);
+    run.heap.change(self, (items) => items.splice(place, 1));
+    return NONE;
+  }),
+  clear: takes(0, (run, self) => {
+    run.heap.change(self, (items) => items.splice(0));
+    return NONE;
+  }),
+  copy: takes(0, (_, self) => new ListObject([...self.items])),
+  reverse: takes(0, (run, self) => {
+    run.heap.change(self, (items) => items.reverse());
+    return NONE;
+  }),
+  sort: takes(
+    0,
+    (run, self, _, at, keywords) => {
+      const sorted = run.iterate(run.call(run.builtins.get("sorted")!, { values: [self], keywords }, at), at);
+      run.heap.change(self, (items) => sorted.forEach((value, place) => (items[place] = value)));
+      return NONE;
+    },
+    "key",
+    "reverse",
+  ),
 };
+
+const placeOf = (run: Evaluator, { items }: ListObject | Tuple, value: Value, at: Node): number =>
+  items.findIndex((item) => item === value || isKnownTrue(run, comparison(run, "==", item, value, at), at));
 
 const SEQUENCE: Readonly<Record<string, Signature<MethodOf<ListObject | Tuple>>>> = {
   index: takes(1, (run, self, [value], at) => {
-    const index = self.items.findIndex((item) => isKnownTrue(run, comparison(run, "==", item, value!, at), at));
-    return index < 0 ? raise("ValueError", `${self.kind}.index(x): x not in ${self.kind}`, at) : int(index);
+    const index = placeOf(run, self, value!, at);
+    if (index >= 0) return int(index);
+    if (self.kind === "tuple") return raise("ValueError", "tuple.index(x): x not in tuple", at);
+    return run.raiseText("ValueError", joined(run, [reprOf(run, value!, at), str(" is not in list")]), at);
   }),
+  count: takes(1, (run, { items }, [value], at) =>
+    int(items.filter((item) => item === value || isKnownTrue(run, comparison(run, "==", item, value!, at), at)).length),
+  ),
 };
 
 const view = (name: string, read: (self: DictObject) => readonly Value[]): Signature<MethodOf<DictObject>> =>
@@ -238,9 +257,12 @@ const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Si
 
 export function methodOfBuiltin(run: Evaluator, self: Value, name: string): Value | undefined {
   const methods = self.kind === "dict" && self.attributes ? { ...DICT, ...ORDERED } : METHODS[self.kind];
-  if (!methods || !Object.hasOwn(methods, name)) return undefined;
+  const inPython = (): Builtin | undefined => (self.kind === "str" ? textMethod(run, self, name) : undefined);
+  if (!methods || !Object.hasOwn(methods, name)) return inPython();
   const signature = methods[name] as Signature<MethodOf<Value>>;
   const call = (args: Arguments, at: Node): Value => {
+    const other = accepts(signature, args) ? undefined : inPython();
+    if (other) return other.call(args, at);
     checkArguments(name, signature, args, at);
     return signature.call(run, self, args.values, at, args.keywords);
   };

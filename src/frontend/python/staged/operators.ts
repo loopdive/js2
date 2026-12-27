@@ -107,8 +107,33 @@ export function operated(run: Evaluator, operator: ArithmeticOperator, left: Val
   return (
     run.special(left, `__${name}__`, [right], at) ??
     run.special(right, `__r${name}__`, [left], at) ??
-    refuse(`'${operator}' between ${typeName(left)} and ${typeName(right)} is not supported`, at)
+    withoutOperator(operator, left, right, at)
   );
+}
+
+/** Python's own types whose operators are all here, but for those of two sets. */
+const COMPLETE: ReadonlySet<Value["kind"]> = new Set<Value["kind"]>([
+  "int",
+  "float",
+  "bool",
+  "str",
+  "list",
+  "tuple",
+  "none",
+  "dict",
+  "set",
+]);
+const areComplete = (left: Value, right: Value): boolean =>
+  COMPLETE.has(left.kind) && COMPLETE.has(right.kind) && !(left.kind === "set" && right.kind === "set");
+
+function withoutOperator(operator: ArithmeticOperator, left: Value, right: Value, at: Node): never {
+  const [one, other] = [typeName(left), typeName(right)];
+  if (!areComplete(left, right) || !["+", "-", "/", "//", "**"].includes(operator))
+    return refuse(`'${operator}' between ${one} and ${other} is not supported`, at);
+  if (operator === "+" && ["str", "list", "tuple"].includes(one))
+    return raise("TypeError", `can only concatenate ${one} (not "${other}") to ${one}`, at);
+  const name = operator === "**" ? "** or pow()" : operator;
+  return raise("TypeError", `unsupported operand type(s) for ${name}: '${one}' and '${other}'`, at);
 }
 
 export function comparison(run: Evaluator, operator: ComparisonOperator, left: Value, right: Value, at: Node): Value {
@@ -126,7 +151,10 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
   if (operator !== "==" && operator !== "!=") {
     if ((left.kind === "tuple" || left.kind === "list") && right.kind === left.kind)
       return itemsCompared(run, operator, left.items, right.items, at);
-    return refuse(`'${operator}' between ${typeName(left)} and ${typeName(right)} is not supported`, at);
+    const names = [typeName(left), typeName(right)];
+    if (areComplete(left, right))
+      return raise("TypeError", `'${operator}' not supported between instances of '${names.join("' and '")}'`, at);
+    return refuse(`'${operator}' between ${names.join(" and ")} is not supported`, at);
   }
   return negatedIf(run, isNegated, equal(run, left, right, at));
 }

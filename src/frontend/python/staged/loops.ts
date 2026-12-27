@@ -4,7 +4,7 @@ import { PythonCompileError, refuse } from "../diagnostics.js";
 import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
 import { Joiner } from "./branches.js";
 import { Ended, Raised } from "./errors.js";
-import type { Evaluator } from "./evaluator.js";
+import type { Evaluator, Live } from "./evaluator.js";
 import { truthOf, evaluate } from "./expressions.js";
 import type { Change, Heap, Mark } from "./heap.js";
 import { lengthOf } from "./operators.js";
@@ -110,6 +110,7 @@ export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">)
 
 /** Run a loop whose passes are known. The first pass that leaves code makes it a loop of the residual program, if there is one. */
 function repeated(run: Evaluator, at: Node, next: NextPass, rest?: Rest): Completion {
+  if (run.live) return repeatedLive(run.live, at, next);
   const { heap, residual } = run;
   let copies = 0;
   for (let index = 0; index < MAX_PASSES; index++) {
@@ -144,6 +145,17 @@ function repeated(run: Evaluator, at: Node, next: NextPass, rest?: Rest): Comple
     if (tried.end && tried.end !== "continue") return tried.end;
   }
   return refuse("a loop at compile time has too many passes", at);
+}
+
+function repeatedLive(live: Live, at: Node, next: NextPass): Completion {
+  for (let index = 0; ; index++) {
+    live.proceed(at);
+    const pass = next(index);
+    if (!pass) return undefined;
+    const end = pass();
+    if (end === "break") return undefined;
+    if (end && end !== "continue") return end;
+  }
 }
 
 function trial(

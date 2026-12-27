@@ -1,0 +1,861 @@
+2+3*4
+-->
+14
+
+====
+7//2, -7//2, 7%3, -7%3, 2**10
+-->
+(3, -4, 1, 2, 1024)
+
+====
+1/3
+-->
+0.3333333333333333
+
+====
+0.1+0.2
+-->
+0.30000000000000004
+
+====
+1e100, 1e16, 1e-5
+-->
+(1e+100, 1e+16, 1e-05)
+
+====
+"abc"*2
+-->
+'abcabc'
+
+====
+'hello'.upper().title()
+-->
+'Hello'
+
+====
+"a,b,c".split(",")
+-->
+['a', 'b', 'c']
+
+====
+"hello world".capitalize()
+-->
+'Hello world'
+
+====
+" x ".strip(), "xxa".lstrip("x"), "axx".rstrip("x")
+-->
+('x', 'a', 'a')
+
+====
+"hello".find("l"), "hello".count("l"), "hello".index("l")
+-->
+(2, 2, 2)
+
+====
+"abc".zfill(5), "abc".center(9,"*"), "abc".ljust(5)+"|"
+-->
+('00abc', '***abc***', 'abc  |')
+
+====
+"abc".isalpha(), "1".isdigit(), "aB".islower()
+-->
+(True, True, False)
+
+====
+"abc"[::-1], "abcdef"[1:4], "abcdef"[::2]
+-->
+('cba', 'bcd', 'ace')
+
+====
+"a" in "abc"
+-->
+True
+
+====
+x = [3,1,2]
+-->
+
+====
+x.sort()
+-->
+
+====
+x
+-->
+[1, 2, 3]
+
+====
+x.reverse(); x
+-->
+[3, 2, 1]
+
+====
+x.remove(1); x
+-->
+[3, 2]
+
+====
+x.count(2)
+-->
+1
+
+====
+x.append(5); x
+-->
+[3, 2, 5]
+
+====
+x.insert(0, 9); x
+-->
+[9, 3, 2, 5]
+
+====
+x.pop(), x
+-->
+(5, [9, 3, 2])
+
+====
+x.clear(); x
+-->
+[]
+
+====
+list(range(5))
+-->
+[0, 1, 2, 3, 4]
+
+====
+range(3)
+-->
+range(0, 3)
+
+====
+range(0,10,2)
+-->
+range(0, 10, 2)
+
+====
+[i*i for i in range(5) if i%2]
+-->
+[1, 9]
+
+====
+{i: i*i for i in range(3)}
+-->
+{0: 0, 1: 1, 2: 4}
+
+====
+{1,2,3}
+-->
+{1, 2, 3}
+
+====
+{3,1,2}
+-->
+{1, 2, 3}
+
+====
+sorted({3,1,2})
+-->
+[1, 2, 3]
+
+====
+d = {"a":1}
+-->
+
+====
+d["b"]=2; d
+-->
+{'a': 1, 'b': 2}
+
+====
+d.keys()
+-->
+dict_keys(['a', 'b'])
+
+====
+d.values()
+-->
+dict_values([1, 2])
+
+====
+d.items()
+-->
+dict_items([('a', 1), ('b', 2)])
+
+====
+d.get("z"), d.get("a")
+-->
+(None, 1)
+
+====
+d["z"]
+-->
+!KeyError: 'z'
+====
+del d["a"]; d
+-->
+{'b': 2}
+
+====
+len(d), "b" in d
+-->
+(1, True)
+
+====
+d.pop("b"); d
+-->
+2
+{}
+
+====
+isinstance(1, int), isinstance(True, int)
+-->
+(True, True)
+
+====
+max(1,2,3), min([4,2]), sum([1,2,3]), abs(-3)
+-->
+(3, 2, 6, 3)
+
+====
+round(2.567, 2), round(2.5), round(-3.5)
+-->
+(2.57, 2, -4)
+
+====
+chr(65), ord("a")
+-->
+('A', 97)
+
+====
+bool([]), bool("a")
+-->
+(False, True)
+
+====
+any([0,1]), all([1,0])
+-->
+(True, False)
+
+====
+list(zip([1,2],"ab"))
+-->
+[(1, 'a'), (2, 'b')]
+
+====
+list(enumerate("ab"))
+-->
+[(0, 'a'), (1, 'b')]
+
+====
+list(reversed([1,2,3]))
+-->
+[3, 2, 1]
+
+====
+sorted([3,1,2], reverse=True), sorted("hello")
+-->
+([3, 2, 1], ['e', 'h', 'l', 'l', 'o'])
+
+====
+sorted(["bb","a"], key=len)
+-->
+['a', 'bb']
+
+====
+f"{3.14159:.2f} {42:>5} {'a':<3}| {1000000:,}"
+-->
+'3.14    42 a  | 1,000,000'
+
+====
+"%d %s %.2f" % (1,"a",2.5)
+-->
+'1 a 2.50'
+
+====
+"{} {}".format(1,2)
+-->
+'1 2'
+
+====
+f"{x=}"
+-->
+'x=[]'
+
+====
+a, b = 1, 2
+-->
+
+====
+a, b = b, a
+-->
+
+====
+a, b
+-->
+(2, 1)
+
+====
+*a, b = [1,2,3]; a, b
+-->
+([1, 2], 3)
+
+====
+(lambda x: x+1)(2)
+-->
+3
+
+====
+None
+-->
+
+====
+...
+-->
+Ellipsis
+
+====
+True and False or 3
+-->
+3
+
+====
+1 < 2 < 3
+-->
+True
+
+====
+not 1
+-->
+False
+
+====
+x = 5 if a else 6; x
+-->
+5
+
+====
+import math
+-->
+
+====
+import random
+-->
+
+====
+import functools; functools.reduce(lambda a,b:a+b,[1,2,3])
+-->
+6
+
+====
+import os
+-->
+
+====
+import datetime
+-->
+
+====
+0xff, 0b11, 1_000
+-->
+(255, 3, 1000)
+
+====
+print("a", end=""); print("b")
+-->
+ab
+
+====
+print([1,"a",None,True])
+-->
+[1, 'a', None, True]
+
+====
+str([1,2]), repr("a")
+-->
+('[1, 2]', "'a'")
+
+====
+"a\nb"
+-->
+'a\nb'
+
+====
+print("a\nb")
+-->
+a
+b
+
+====
+'it\'s "q"'
+-->
+'it\'s "q"'
+
+====
+[1,2]==[1,2], [1,2]<[1,3]
+-->
+(True, True)
+
+====
+[[0]*3 for _ in range(2)]
+-->
+[[0, 0, 0], [0, 0, 0]]
+
+====
+sum(i for i in range(10))
+-->
+45
+
+====
+x = y = 3; x+y
+-->
+6
+
+====
+x += 1; x
+-->
+4
+
+====
+x: int = 5
+-->
+
+====
+x
+-->
+5
+
+====
+foo
+-->
+!NameError: name 'foo' is not defined
+====
+1/0
+-->
+!ZeroDivisionError: division by zero
+====
+int("a")
+-->
+!ValueError: invalid literal for int() with base 10: 'a'
+====
+[1][5]
+-->
+!IndexError: list index out of range
+====
+{}["a"]
+-->
+!KeyError: 'a'
+====
+"a"+1
+-->
+!TypeError: can only concatenate str (not "int") to str
+====
+1+"a"
+-->
+!TypeError: unsupported operand type(s) for +: 'int' and 'str'
+====
+None.x
+-->
+!AttributeError: 'NoneType' object has no attribute 'x'
+====
+len(5)
+-->
+!TypeError: object of type 'int' has no len()
+====
+(1,2)[0]
+-->
+1
+
+====
+(1,2)+(3,)
+-->
+(1, 2, 3)
+
+====
+()
+-->
+()
+
+====
+(1,)
+-->
+(1,)
+
+====
+tuple([1,2]), list("ab"), set("a"), dict(a=1)
+-->
+((1, 2), ['a', 'b'], {'a'}, {'a': 1})
+
+====
+dict([("a",1)])
+-->
+{'a': 1}
+
+====
+[1,2,3][-1]
+-->
+3
+
+====
+"".join(["a","b"])
+-->
+'ab'
+
+====
+"a b".split(), "a-b-c".rsplit("-",1), "a\nb".splitlines()
+-->
+(['a', 'b'], ['a-b', 'c'], ['a', 'b'])
+
+====
+"abc".replace("b","x"), "abc".startswith("a")
+-->
+('axc', True)
+
+====
+abs(-2.5), 5.0//2, 5.5%2
+-->
+(2.5, 2.0, 1.5)
+
+====
+1.0, 100.0, 1.5e300*1e10
+-->
+(1.0, 100.0, inf)
+
+====
+float("inf"), float("nan")
+-->
+(inf, nan)
+
+====
+[1,2,3].index(2)
+-->
+1
+
+====
+x=[1,2]; y=x; y.append(3); x
+-->
+[1, 2, 3]
+
+====
+x is y
+-->
+True
+
+====
+x.copy() is x
+-->
+False
+
+====
+x.extend([1]); x
+-->
+[1, 2, 3, 1]
+
+====
+x*2
+-->
+[1, 2, 3, 1, 1, 2, 3, 1]
+
+====
+assert 1==2, "no"
+-->
+!AssertionError: no
+====
+del x; x
+-->
+!NameError: name 'x' is not defined
+====
+callable(len)
+-->
+True
+
+====
+len
+-->
+<built-in function len>
+
+====
+print
+-->
+<built-in function print>
+
+====
+"abcdef"[::2], "abcdef"[::-2], "abcdef"[4:1:-1], "abcdef"[-2::-3], "abcdef"[10:0:-4], [1,2,3,4][1::3], (1,2,3)[::-1], "abc"[-9:9:2], "abc"[9:-9:-1]
+-->
+('ace', 'fdb', 'edc', 'eb', 'fb', [2], (3, 2, 1), 'ac', 'cba')
+
+====
+"abc"[::0]
+-->
+!ValueError: slice step cannot be zero
+====
+set(range(5)), {1}, {"a"}, {(1,2)}, set()
+-->
+({0, 1, 2, 3, 4}, {1}, {'a'}, {(1, 2)}, set())
+
+====
+s = {4, 2, 9}
+-->
+
+====
+sorted({100,-1})
+-->
+[-1, 100]
+
+====
+[x for x in {3,1,2}]
+-->
+[1, 2, 3]
+
+====
+"a" - 1
+-->
+!TypeError: unsupported operand type(s) for -: 'str' and 'int'
+====
+[1] + (2,)
+-->
+!TypeError: can only concatenate list (not "tuple") to list
+====
+None + 1
+-->
+!TypeError: unsupported operand type(s) for +: 'NoneType' and 'int'
+====
+1 < "a"
+-->
+!TypeError: '<' not supported between instances of 'int' and 'str'
+====
+[1] < (1,)
+-->
+!TypeError: '<' not supported between instances of 'list' and 'tuple'
+====
+{} < {}
+-->
+!TypeError: '<' not supported between instances of 'dict' and 'dict'
+====
+None < None
+-->
+!TypeError: '<' not supported between instances of 'NoneType' and 'NoneType'
+====
+"a" ** 2
+-->
+!TypeError: unsupported operand type(s) for ** or pow(): 'str' and 'int'
+====
+1 - None
+-->
+!TypeError: unsupported operand type(s) for -: 'int' and 'NoneType'
+====
+{} + {}
+-->
+!TypeError: unsupported operand type(s) for +: 'dict' and 'dict'
+====
+(1,) + [2]
+-->
+!TypeError: can only concatenate tuple (not "list") to tuple
+====
+9007199254740991
+-->
+9007199254740991
+
+====
+{1:2}.keys(), {1:"a"}.items(), {}.values()
+-->
+(dict_keys([1]), dict_items([(1, 'a')]), dict_values([]))
+
+====
+"x".center("a")
+-->
+!TypeError: 'str' object cannot be interpreted as an integer
+====
+"x".find(1)
+-->
+!TypeError: find() argument 1 must be str, not int
+====
+"x".strip(3)
+-->
+!TypeError: strip arg must be None or str
+====
+"x".partition("")
+-->
+!ValueError: empty separator
+====
+"x".index("y")
+-->
+!ValueError: substring not found
+====
+"hello".count("l", 3), "hello".find("l", -2), "hello".endswith("lo", 0, 4), "hello".startswith("l", True)
+-->
+(1, 3, False, False)
+
+====
+"a".split(sep=","), "a-b".split(sep="-", maxsplit=0), "aaa".replace("a","b",2)
+-->
+(['a'], ['a-b'], 'bba')
+
+====
+[[1,2],[3]][0][1], {"a":{"b":1}}["a"]["b"]
+-->
+(2, 1)
+
+====
+z=[3,1,2]; z.sort(); z
+-->
+[1, 2, 3]
+
+====
+z.sort(reverse=True); z.reverse(); z
+-->
+[1, 2, 3]
+
+====
+z.sort(key=lambda v: -v); z.remove(2); z
+-->
+[3, 1]
+
+====
+z.remove(7)
+-->
+!ValueError: list.remove(x): x not in list
+====
+z.count(3), z.copy() == z, z.copy() is z, (1,1).count(1)
+-->
+(1, True, False, 2)
+
+====
+z.clear(); z
+-->
+[]
+
+====
+[1].index(4)
+-->
+!ValueError: 4 is not in list
+====
+a=[1,2]; a.append(a.copy()); b=a; b[0]=9; a
+-->
+[9, 2, [1, 2]]
+
+====
+a+=[5]; a, b
+-->
+([9, 2, [1, 2], 5], [9, 2, [1, 2], 5])
+
+====
+class Account:
+    def __init__(self, owner):
+        self.owner = owner
+        self.total = 0
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError(f"negative: {amount}")
+        self.total += amount
+        return self.total
+-->
+
+====
+account = Account("Ann")
+-->
+
+====
+account
+-->
+<__main__.Account object at 0x>
+
+====
+Account
+-->
+<class '__main__.Account'>
+
+====
+account.add(5)
+-->
+5
+
+====
+account.add(-1)
+-->
+!ValueError: negative: -1
+====
+account.total
+-->
+5
+
+====
+account.color = 'red'
+-->
+
+====
+account.color
+-->
+'red'
+
+====
+account.size
+-->
+!AttributeError: 'Account' object has no attribute 'size'
+====
+def depth(n):
+    return 0 if n == 0 else 1 + depth(n - 1)
+-->
+
+====
+depth(50)
+-->
+50
+
+====
+depth
+-->
+<function depth at 0x>
+
+====
+for i in range(3):
+    i * 2
+-->
+0
+2
+4
+
+====
+_ + 1
+-->
+5
+
+====
+try:
+    1 / 0
+except ZeroDivisionError as e:
+    print('caught', e)
+finally:
+    print('done')
+-->
+caught division by zero
+done
+
+====
+def countdown(n):
+    while n:
+        yield n
+        n -= 1
+-->
+
+====
+list(countdown(3))
+-->
+[3, 2, 1]
+
+====
+g = countdown(2)
+-->
+
+====
+next(g), next(g)
+-->
+(2, 1)
+
+====
+next(g)
+-->
+!StopIteration
+====

@@ -67,9 +67,8 @@ export function itemOf(run: Evaluator, object: Value, index: Value, at: Node): V
 export function setItem(run: Evaluator, object: Value, index: Value, value: Value, at: Node): void {
   if (object.kind === "list") {
     if (index.kind === "slice" || index.kind === "dynamic") refuse("this assignment to a list is not supported", at);
-    const items = [...object.items];
-    items[position(index, items.length, "list assignment", at)] = value;
-    run.heap.set(object.cells, "items", tuple(items));
+    const place = position(index, object.items.length, "list assignment", at);
+    run.heap.change(object, (items) => (items[place] = value));
   } else if (object.kind === "dict") {
     enter(object, index, value, at, run.heap);
   } else if (!run.special(object, "__setitem__", [index, value], at))
@@ -97,8 +96,19 @@ function sliced<T>(items: readonly T[], { start, stop, step }: Slice, at: Node):
         : refuse("a slice with bounds known only at run time is not supported here", at);
   const by = bound(step, 1);
   if (by === 1) return items.slice(bound(start, 0), bound(stop, items.length));
-  if (by === -1 && start.kind === "none" && stop.kind === "none") return [...items].reverse();
-  return refuse("a slice with this step is not supported", at);
+  if (by === 0) return raise("ValueError", "slice step cannot be zero", at);
+  // Backwards the places go from the last to the one before the first.
+  const [least, most] = by > 0 ? [0, items.length] : [-1, items.length - 1];
+  const place = (value: Value, otherwise: number): number => {
+    if (value.kind === "none") return otherwise;
+    const wanted = bound(value, 0);
+    return Math.min(most, Math.max(least, wanted < 0 ? wanted + items.length : wanted));
+  };
+  const taken: T[] = [];
+  const end = place(stop, by > 0 ? most : least);
+  for (let index = place(start, by > 0 ? least : most); by > 0 ? index < end : index > end; index += by)
+    taken.push(items[index]!);
+  return taken;
 }
 
 /** The values of a dict whose keys are 0, 1, 2 and so on. */

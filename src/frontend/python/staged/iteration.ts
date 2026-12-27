@@ -47,8 +47,7 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
       return counting(run, "str_iterator", (index) => (index < letters.length ? str(letters[index]!) : undefined));
     }
     case "set":
-      requireOrder(value, at);
-      return overEntries(run, value, () => value.inOrder(), at);
+      return overEntries(run, value, () => elementsOf(value, at), at);
     case "dict":
       return overEntries(run, value, () => value.inOrder(), at);
     case "view":
@@ -80,10 +79,20 @@ export const knownLength = ({ start, stop, step }: Range): number | undefined =>
     ? Math.max(0, Math.ceil((stop.value - start.value) / step.value))
     : undefined;
 
-/** Python's order of a set follows from its hashes, which for texts are others in each run. */
-function requireOrder(set: DictObject, at: Node): void {
-  if (set.cells.size > 1 && set.inOrder().some(({ kind }) => kind !== "str"))
-    refuse("the order of this set is not supported: use sorted()", at);
+/**
+ * The elements of a set in Python's order, which follows from their hashes. A text has another one in each run, so any
+ * order is right. A small integer is its own hash: below the size of the smallest table that Python can have for so many
+ * elements, each has the place of its number.
+ */
+export function elementsOf(set: DictObject, at: Node): readonly Value[] {
+  const elements = set.inOrder();
+  if (elements.length < 2 || elements.every(({ kind }) => kind === "str")) return elements;
+  let size = 8;
+  while (elements.length * 5 >= (size - 1) * 3) size *= 2;
+  const numbers = elements.map((value) => (value.kind === "int" ? value.value : -1));
+  if (numbers.some((number) => number < 0 || number >= size))
+    return refuse("the order of this set is not supported: use sorted()", at);
+  return numbers.sort((left, right) => left - right).map(int);
 }
 
 /** The values of `value` for a use that does not depend on their order. */

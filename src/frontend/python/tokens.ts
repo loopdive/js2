@@ -43,6 +43,9 @@ const ESCAPES: Readonly<Record<string, string>> = {
   v: "\v",
 };
 
+/** Python's message for a text in triple quotes that has no end yet. */
+export const UNTERMINATED_TEXT = "unterminated triple-quoted string literal";
+
 /** The text that a string literal's `source` stands for. */
 export function unescaped(source: string, position: PythonPosition): string {
   return source.replace(
@@ -179,7 +182,7 @@ class Lexer {
     let end = start;
     while (!this.source.startsWith(quote, end)) {
       if (end >= this.source.length || (quote.length === 1 && this.source[end] === "\n"))
-        refuse("unterminated string literal", this);
+        refuse(quote.length === 3 ? UNTERMINATED_TEXT : "unterminated string literal", this);
       end += this.source[end] === "\\" ? 2 : 1;
     }
     const source = this.source.slice(start, end);

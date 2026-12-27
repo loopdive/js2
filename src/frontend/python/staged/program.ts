@@ -8,9 +8,10 @@ import { refuse } from "../diagnostics.js";
 import type { Node, Statement } from "../syntax.js";
 import { builtins, mathModule } from "./builtins.js";
 import { Raised } from "./errors.js";
-import { Evaluator, positional } from "./evaluator.js";
+import { Evaluator, type Live, positional } from "./evaluator.js";
 import { libraryWith } from "./libraries.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
+import { textPartsModule } from "./text-methods.js";
 import { type Accelerator, kernelModule, stagedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { runStatements } from "./statements.js";
@@ -31,18 +32,46 @@ export interface ResidualProgram {
   readonly callsKernels: boolean;
 }
 
-export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
+export interface Evaluation {
+  readonly run: Evaluator;
+  /** What Python gives a meaning in every module. */
+  readonly names: Map<string, Value>;
+  /** The C of the kernels that the libraries it has imported can call. */
+  readonly kernels: ReadonlySet<string>;
+  /** A module whose code has not run yet, and the names that this code sees. */
+  open(
+    name: string,
+    fileName: string,
+    isLibrary: boolean,
+  ): { readonly module: ModuleObject; readonly scope: FileScope };
+  load(name: string, file: SourceFile, isLibrary: boolean, at: Node): ModuleObject;
+}
+
+export const START: Node = { position: { line: 1, column: 1 } };
+
+/** With `live` the code runs for good while it is evaluated, and leaves no program. */
+export function evaluation(find: FindModule, accelerator?: Accelerator, live?: Live): Evaluation {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
-  const start = { position: { line: 1, column: 1 } };
 
-  const load = (name: string, file: SourceFile, isLibrary: boolean, at: Node): ModuleObject => {
+  const open: Evaluation["open"] = (name, fileName, isLibrary) => {
     const cells: Cells = new Cells([["__name__", str(name)]]);
     const module = new ModuleObject(name, cells, isLibrary ? "library" : "program");
     // Before it runs, because another module that it imports can ask for it.
     run.heap.set(modules, name, module);
-    const scope = new FileScope(cells, file.name, isLibrary);
-    run.inFile(scope, at, () => runStatements(run, scope, isLibrary ? libraryCode(file.text) : parsePython(file.text)));
+    return { module, scope: new FileScope(cells, fileName, isLibrary) };
+  };
+
+  const load: Evaluation["load"] = (name, file, isLibrary, at) => {
+    const { module, scope } = open(name, file.name, isLibrary);
+    try {
+      run.inFile(scope, at, () =>
+        runStatements(run, scope, isLibrary ? libraryCode(file.text) : parsePython(file.text)),
+      );
+    } catch (error) {
+      run.heap.delete(modules, name);
+      throw error;
+    }
     return module;
   };
 
@@ -63,11 +92,14 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
   };
 
   const names = builtins(() => run);
-  const run: Evaluator = new Evaluator(names, importModule, ({ name }, part, at) =>
-    libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined,
+  const run: Evaluator = new Evaluator(
+    names,
+    importModule,
+    ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? importModule(`${name}.${part}`, at) : undefined),
+    live,
   );
   names.set("object", run.object);
-  for (const [name, value] of importModule("builtins", start).cells) if (value.kind === "class") names.set(name, value);
+  for (const [name, value] of importModule("builtins", START).cells) if (value.kind === "class") names.set(name, value);
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",
@@ -81,8 +113,14 @@ export function residualProgram(main: SourceFile, find: FindModule, accelerator?
     "_staged",
     stagedModule(() => run, accelerator),
   );
+  modules.set("_text_parts", textPartsModule());
+  return { run, names, kernels, open, load };
+}
+
+export function residualProgram(main: SourceFile, find: FindModule, accelerator?: Accelerator): ResidualProgram {
+  const { run, kernels, load } = evaluation(find, accelerator);
   try {
-    load("__main__", main, false, start);
+    load("__main__", main, false, START);
   } catch (error) {
     if (!(error instanceof Raised)) throw error;
     run.raiseLater(error);

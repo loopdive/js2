@@ -175,14 +175,23 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   print: takes(
     [0, Infinity],
     (run, args, at, keywords) => {
-      const { residual } = run;
-      const texts = args.map((value) => residual.of(textOf(run, value, at)));
+      const { residual, live } = run;
+      const written = args.map((value) => textOf(run, value, at));
+      const texts = written.map((text) => residual.of(text));
       const options = [...keywords].flatMap(([key, value]) => {
         if (key === "flush" || (value.kind === "none" && key !== "file")) return [];
         if ((key !== "sep" && key !== "end") || !isScalar(value))
           return refuse(`print with '${key}' is not supported`, at);
         return [{ name: key, value: residual.of(value) }];
       });
+      if (live) {
+        const option = (key: string, otherwise: string): string => {
+          const value = keywords.get(key) ?? NONE;
+          return value.kind === "none" ? otherwise : name(value, at);
+        };
+        live.print(written.map((text) => name(text, at)).join(option("sep", " ")) + option("end", "\n"));
+        return NONE;
+      }
       const call = residual.make({ kind: "call", callee: residual.name("print"), args: texts, keywords: options });
       residual.emit({ kind: "expression", value: call });
       return NONE;

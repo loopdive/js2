@@ -92,7 +92,8 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
   future: () => {},
   declaration: () => {},
   expression: (run, scope, { value }) => {
-    evaluate(run, scope, value);
+    const given = evaluate(run, scope, value);
+    run.live?.show(scope, given, value);
   },
   assign: (run, scope, { target, also = [], value }) => {
     const given = evaluate(run, scope, value);

@@ -32,6 +32,7 @@ import {
 } from "./values.js";
 
 const MAX_DEPTH = 200;
+const TOO_DEEP = "maximum recursion depth exceeded";
 
 /** What the library does around a loop, so that its body can use the same memory again. */
 export interface LoopMemory {
@@ -42,8 +43,23 @@ export interface LoopMemory {
   settle(start: Value, kept: readonly Instance[], at: Node): readonly Instance[];
 }
 
+/** Somebody waits for what the code does: every value is known, and no program is left. */
+export interface Live {
+  readonly heap: Heap;
+  readonly maxDepth: number;
+  print(text: string): void;
+  /** What Python writes for an object without a text of its own, if that is known. */
+  describe(value: Value): string | undefined;
+  /** `value` is what a statement that is only an expression gives. */
+  show(scope: Scope, value: Value, at: Node): void;
+  /** What a function of the host gives, which a compiled program would call. */
+  kernel(name: string, at: Node): Value;
+  /** Called again and again while code runs; raises if it has to stop. */
+  proceed(at: Node): void;
+}
+
 export class Evaluator {
-  readonly heap = new Heap();
+  readonly heap: Heap;
   readonly residual = new Residual();
   readonly object = objectClass(this);
   readonly type = typeClass(this);
@@ -61,7 +77,10 @@ export class Evaluator {
     readonly importModule: (name: string, at: Node) => ModuleObject,
     /** The module `name` in a library, which the library imports itself. */
     readonly partOf: (library: ModuleObject, name: string, at: Node) => ModuleObject | undefined,
-  ) {}
+    readonly live?: Live,
+  ) {
+    this.heap = live?.heap ?? new Heap();
+  }
 
   call(callee: Value, args: Arguments, at: Node): Value {
     switch (callee.kind) {
@@ -132,11 +151,18 @@ export class Evaluator {
 
   /** Run code of `callee`, which `at` asks for. */
   private within<T>(callee: FunctionObject, at: Node, code: () => T): T {
-    if (this.depth === MAX_DEPTH) refuse(`${callee.name}() calls itself too often at compile time`, at);
+    const { live } = this;
+    live?.proceed(at);
+    if (live && this.depth >= live.maxDepth) raise("RecursionError", TOO_DEEP, at);
+    if (!live && this.depth === MAX_DEPTH) refuse(`${callee.name}() calls itself too often at compile time`, at);
     const { position } = this.residual;
     this.depth++;
     try {
       return this.inFile(callee.scope.module, at, code);
+    } catch (error) {
+      // JavaScript's own stack can end first.
+      if (live && error instanceof RangeError) raise("RecursionError", TOO_DEEP, at);
+      throw error;
     } finally {
       this.depth--;
       this.residual.position = position;
@@ -147,8 +173,10 @@ export class Evaluator {
   iterate(value: Value, at: Node): readonly Value[] {
     switch (value.kind) {
       case "tuple":
-      case "list":
         return value.items;
+      case "list":
+        // A session changes the elements in place.
+        return this.live ? [...value.items] : value.items;
       case "str":
         return [...value.value].map(str);
       case "dict":
