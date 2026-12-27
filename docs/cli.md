@@ -412,6 +412,20 @@ A program that has to change built-ins first can freeze them later, by calling `
 js2wasm main.js --freeze-built-ins --guard-keys
 ```
 
+### `--omit-function-source`
+
+Leaves the source text of the program's functions out of the module. Every function converted to a string is then
+`function () { [native code] }`, which the language allows. From JavaScript: `{ omitFunctionSource: true }`. On the IR
+path only: with `--no-ir` it does nothing.
+
+Without the flag, js2 already leaves the texts out of a program that holds no code that can convert a function to a
+string. One `String(value)` of a value that may be anything keeps them all, so most larger programs gain. Do not use the
+flag with a program that reads its functions' texts, for example to find the names of parameters.
+
+```bash
+js2wasm main.js --omit-function-source
+```
+
 ### `--js-string-builtins`
 
 On the IR path with `--target standalone`: a string that JavaScript passes to an export

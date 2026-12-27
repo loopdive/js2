@@ -103,6 +103,10 @@ Options:
                     built-ins before the program runs, so that no code can
                     change what all code shares (#9262). Always compiles on the
                     IR path.
+  --omit-function-source
+                    Leave the source text of functions out, which makes the
+                    module smaller. A function converted to a string is then
+                    "function () { [native code] }" (#9894). IR path only.
   --js-string-builtins
                     With WasmGC: copy strings between JavaScript and the module
                     with the engine's own wasm:js-string functions (#9314).
@@ -285,6 +289,7 @@ let utf8Storage = false;
 let ir: boolean | undefined;
 let guardKeys = false;
 let freezeBuiltIns = false;
+let omitFunctionSource = false;
 let jsStringBuiltins = false;
 let hideTime = false;
 let besideLinear = false;
@@ -402,6 +407,8 @@ for (let i = 0; i < args.length; i++) {
     guardKeys = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
+  } else if (arg === "--omit-function-source") {
+    omitFunctionSource = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
@@ -634,6 +641,7 @@ const compileOptions = {
   ...(ir === undefined ? {} : { ir }),
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
+  ...(omitFunctionSource ? { omitFunctionSource } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
   ...(besideLinear ? { besideLinear } : {}),
