@@ -198,6 +198,15 @@ describe("#9857 — compiled programs answer what JavaScript answers", () => {
       function count() { return arguments.length; } function K() { this.t = new.target === undefined ? 0 : 1; }
       function me() { "use strict"; return this === undefined ? 1 : this.v; }
       export function run(n) { const a = count(1, 2); const k = new K(); const b = count(n); const o = { v: n, me }; return a * 1000 + k.t * 100 + b * 10 + o.me() + me(); }`,
+    "arguments of generators, read by number and by name": `
+      const texts = []; const show = (...a) => { texts.push(a.length); };
+      const o = { *method(a) { yield arguments.length * 100 + arguments[0] * 10 + arguments[1]; show(1, 2, 3); yield a + arguments[2] + arguments.length; } };
+      function* plain() { yield arguments[1]; yield arguments.length + arguments[0]; } class C { static *made() { yield arguments[0] * 10 + arguments.length; } }
+      export function run(n) { let s = 0; for (const v of o.method(n, 2, 3)) s = s * 1000 + v; for (const v of plain(n, 5)) s = s * 10 + v; for (const v of C.made(n)) s += v; return s + texts[0]; }`,
+    "arguments past the parameters, after a call in a default": `
+      function more() { return arguments.length; }
+      function f(a, b = more(1, 2, 3)) { let s = 0; for (let i = 0; i < arguments.length; i++) s = s * 10 + arguments[i]; return s * 10 + b; }
+      export function run(n) { return f(n) * 100000 + f(n, 2, 4, 5); }`,
     "a setter that changes another property": `
       const o = { a: 1, b: 1, set both(v) { this.a = v; this.b = v; } };
       export function run(n) { let s = o.a + o.b; o.both = n; s = s * 10 + o.a + o.b; o.both = n + 1; return s * 10 + o.a; }`,

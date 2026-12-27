@@ -152,9 +152,10 @@ const CLOSURE_OPERATIONS: Readonly<Partial<Record<ClosureInvocationKind, Runtime
   "argument-count": CONSTANT,
   // What the caller left for this function, which the next call replaces.
   receiver: READS_FRAME,
-  "arguments-length": READS_FRAME,
   "argument-extra": READS_FRAME,
-  "extras-vector": LEAVES_FRAME,
+  "extras-vector": READS_FRAME,
+  // It takes the count and the extra arguments, so that no later callee reads them: what reads those comes before it.
+  "arguments-length": LEAVES_FRAME,
   "take-new-target": LEAVES_FRAME,
   "publish-argc": LEAVES_FRAME,
   "publish-extras": LEAVES_FRAME,
