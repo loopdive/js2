@@ -31,12 +31,13 @@ import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
+import { unitOfCode, unitOfMaker } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { sealedSites, type SealedSites } from "./sealed-instances.js";
 import type { SealedHomes } from "./sealed-members.js";
-import { headerShape, sealedShapes } from "./sealed-shapes.js";
+import { sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
   readonly sites: SealedSites;
@@ -132,22 +133,6 @@ export function programObjectFacts(
   };
 }
 
-/** The unit of the constructor, or the one around the literal. */
-const unitOfMaker =
-  (identity: IrPlanningIdentityContext) =>
-  ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
-    const unit = isLiteral
-      ? api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node))
-      : codeOf(declaration);
-    return unit ? unitOfCode(unit, identity) : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
-  };
-
-/** (#10199) `LegalizationProgram.convertedStructs`. */
-export const convertedStructs = (
-  { constructors, convertsStructs }: SealedFacts,
-  identity: IrPlanningIdentityContext,
-): IrClassShape | undefined => (convertsStructs ? headerShape(unitOfMaker(identity)(constructors[0]!)) : undefined);
-
 /** What the lowering needs of `facts`; the storage gets the globals of the prototypes. */
 export function prepareSealedProgram(
   facts: SealedFacts,
@@ -222,13 +207,6 @@ export function prepareSealedProgram(
 
 const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: IrLiftedFunctionArtifactIdentity } =>
   body.identity.parentId !== undefined;
-
-/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
-const unitOfCode = (
-  code: ts.Node,
-  { unitIdByDeclaration, classInitializersByDeclaration }: IrPlanningIdentityContext,
-): IrUnitId =>
-  api.isClassLike(code) ? classInitializersByDeclaration.get(code)!.instance! : unitIdByDeclaration.get(code)!;
 
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.

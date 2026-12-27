@@ -20,9 +20,10 @@ import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, mayCallBuiltIn, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
-import { convertsByPrototype, hasDirectText } from "./sealed-addends.js";
+import { hasDirectText } from "./sealed-addends.js";
 import { codeOf, fieldKey, type SealedCallable, sealedCallables, type SealedFunction } from "./sealed-callables.js";
 import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { convertsByPrototype } from "./sealed-conversions.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { isAccess, type Access, type Places, placesIn } from "./sealed-places.js";
@@ -91,7 +92,10 @@ export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
   /** (#10187) The accesses of elements that instances reach (`indexed-instances.ts`). */
   readonly indexed: ReadonlySet<ts.Node>;
-  /** (#10199) The method calls that instances reach, and other values that can have a built-in method there. */
+  /**
+   * (#10199) The method calls that instances reach, and other values that can have a built-in method there. The code can
+   * hold each of them twice, and it spells the name: elsewhere `general-uses.ts` makes the instances ordinary objects.
+   */
   readonly mixedCalls: ReadonlySet<ts.CallExpression>;
   readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
   /** (#9433) The object literals that make a struct. */

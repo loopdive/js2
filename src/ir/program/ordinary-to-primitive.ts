@@ -113,7 +113,7 @@ export function ordinaryToPrimitive(
   if (hint !== "default" || kind !== "object" || !b.inheritsDateHint) return step(order(hint === "string"), 0, result);
   const date = b.fresh();
   return [
-    ...b.inheritsDateHint(object, date),
+    ...b.inheritsDateHint(b.holder, date),
     b.branch(
       date,
       (r) => step(order(true), 0, r),

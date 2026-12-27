@@ -33,7 +33,7 @@ it calls one known `toString`. Any other conversion made every pair an ordinary 
 - **One rule for all conversions.** An operator, a key and a template do the same to an object as `+`: they call its
   `Symbol.toPrimitive`, `valueOf` or `toString`. `Conversions.addAddends` becomes `addOperands` and takes all of them.
 - **How a struct is converted** (`src/ir/program/sealed-method-holder.ts`): the general conversion looks its methods up from
-  the prototype that the struct holds, with the struct as `this`. `convertsByPrototype` (`sealed-addends.ts`) says for
+  the prototype that the struct holds, with the struct as `this`. `convertsByPrototype` (`sealed-conversions.ts`) says for
   which instances that is right: no conversion method of its own, no `Symbol.toPrimitive` anywhere, and no built-in one that
   reads the instance. The direct call of `+` stays where it was possible.
 - **Reasons that were none.** The text of an array converts its elements, and takes nothing out of them.

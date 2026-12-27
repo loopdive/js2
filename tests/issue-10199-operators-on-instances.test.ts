@@ -23,7 +23,7 @@ const USES: Record<string, string> = {
   comparisons: `out.push(p < 4, p <= 3, p > 3, p >= 4, 4 < p, p < p);`,
   "comparisons with a text": `out.push(p < "4", "30" > p);`,
   "loose equality": `out.push(p == 3, p == "4", p != 4, 3 == p, p == null, p == true);`,
-  "strict equality": `out.push(p === 3, p !== p, p === all);`.replace("all", "out"),
+  "strict equality": `out.push(p === 3, p !== p, p === out);`,
   arithmetic: `out.push(p - 1, p * 2, 6 / p, p % 2, p ** 2, 10 - p);`,
   "bit operations": `out.push(p | 1, p & 1, p ^ 1, p << 2, p >> 1, p >>> 1);`,
   "unary operators": `out.push(-p, +p, ~p, !p, typeof p, void p);`,
@@ -42,13 +42,13 @@ const USES: Record<string, string> = {
 /** What instances find under the names that a conversion asks for. */
 const METHODS: Record<string, string> = {
   "no methods of its own": "",
-  "\`valueOf\`": `P.prototype.valueOf = function () { log.push("v" + this.x); return this.x; };`,
+  "`valueOf`": `P.prototype.valueOf = function () { log.push("v" + this.x); return this.x; };`,
   both: `${TEXT} P.prototype.valueOf = function () { log.push("v" + this.x); return this.y; };`,
-  "\`valueOf\` that gives an object": `${TEXT} P.prototype.valueOf = function () { log.push("o"); return this; };`,
-  "\`toString\` that gives an object": `P.prototype.toString = function () { log.push("o"); return {}; };`,
-  "\`toString\` that throws": `P.prototype.toString = function () { throw new RangeError("r"); };`,
-  "\`toString\` that stores": `P.prototype.toString = function () { this.x += 1; return "" + this.x; };`,
-  "\`toString\` that is no function": `P.prototype.toString = 5;`,
+  "`valueOf` that gives an object": `${TEXT} P.prototype.valueOf = function () { log.push("o"); return this; };`,
+  "`toString` that gives an object": `P.prototype.toString = function () { log.push("o"); return {}; };`,
+  "`toString` that throws": `P.prototype.toString = function () { throw new RangeError("r"); };`,
+  "`toString` that stores": `P.prototype.toString = function () { this.x += 1; return "" + this.x; };`,
+  "`toString` that is no function": `P.prototype.toString = 5;`,
   "a prototype above": `function Q() {} Q.prototype.toString = function () { return "" + this.y; }; P.prototype = new Q(); P.prototype.sum = function () { return -this.x; };`,
 };
 
@@ -57,9 +57,28 @@ describe("#10199 an operator on an instance", () => {
 
   const all = `out.push(p < 4, p - 1, -p, p + 1, p == 3); var t = { 3: "three" }; out.push(t[p]); out.push(\`\${p}\`);`;
   for (const [name, methods] of Object.entries(METHODS)) it(name, () => check(program(all, methods), ["P"]));
+  const own = `P.prototype.toString = function () { return "prototype"; };`;
+  for (const name of ["toString", "valueOf"])
+    for (const [when, from, to] of [
+      ["from the constructor", "this.y = y;", `this.y = y; this.${name} = function () { return "own"; };`],
+      ["added later", "var p = new P(3, 20),", `var p = own(new P(3, 20)),`],
+    ] as const)
+      it(`its own \`${name}\` ${when}, beside elements`, () =>
+        check(
+          program(
+            `if (typeof p === "object") { p[1] = "e"; out.push(p[1]); } out.push("" + p, p < 4, \`\${p}\`);`,
+            `${own} function own(p) { p.${name} = function () { return "own"; }; return p; }`,
+          )
+            .replace(from, to)
+            .replace(`null, undefined`, `[5]`),
+          [],
+        ));
   it("in a script", () => checkScript(program(all, TEXT), ["P"]));
   it("where only instances come", () =>
     check(program(all, TEXT).replace(`[p, 7, "5", null, undefined, true, q]`, "[p, q]"), ["P"]));
+
+  it("beside a Date, whose default hint is another one", () =>
+    check(program(`out.push(p + 1, p == 3, "" + p, p < 4);`, `${TEXT} var time = new Date(0).getTime();`), ["P"]));
 
   const elements = `p[1] = "one"; out.push(p[1], p < 4, "" + p);`;
   it("that holds elements", () =>

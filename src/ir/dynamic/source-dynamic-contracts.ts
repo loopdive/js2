@@ -29,7 +29,7 @@
  */
 import type { RealmNeeds } from "../analysis/object-flow/realm-needs.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
-import { convertedStructs } from "../classes/sealed-program.js";
+import { convertedStructs, type SealedIdentity } from "../classes/sealed-units.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
@@ -826,7 +826,7 @@ export function programDynamicContracts(
     readonly numberFormatOwner: IrSourceId;
     readonly sharedFunctionInitializer?: IrUnitId;
     readonly sharedFunctionFallback?: IrUnitId;
-    readonly identity: IrPlanningIdentityContext;
+    readonly identity: SealedIdentity;
     readonly propertyReadBase?: IrFunctionIdentity;
     /** (#9218) `LegalizationProgram.realmCode`. */
     readonly realmCode?: IrFuncRef;
