@@ -10,6 +10,7 @@ import { ts } from "../src/ts-api.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileFixture, regionPlans, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter, instrumentCursorProofs, type ForcedCursorMiss } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const skip = `methods.skip = function() {
   done: while (this.pos < this.input.length) {
@@ -132,7 +133,7 @@ async function compileScanner() {
     const mod = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     for (const [i] of cases.entries()) run(mod, i);
-    return structuredClone(spy.mock.calls.at(-1)![0]);
+    return structuredClone(lastEmitted(spy)!);
   } finally {
     spy.mockRestore();
   }

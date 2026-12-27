@@ -5,7 +5,7 @@ import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { ts, forEachChild } from "../ts-api.js";
 import type { TypedAST } from "../checker/index.js";
 import type { CompileError, ImportDescriptor, ImportIntent } from "../index.js";
-import type { WasmModule } from "../ir/types.js";
+import type { ModuleHeader } from "../ir/types.js";
 import { hasExportModifier } from "./validation.js";
 
 /** The imports that one name says everything about: the clocks, the timer, the page and the random bits. */
@@ -18,7 +18,7 @@ const HOST_SERVICES: ReadonlyMap<string, ImportIntent> = new Map([
   [EMBEDDER_RANDOM.name, { type: "random_bits" }],
 ]);
 
-function classifyImport(name: string, mod: WasmModule<unknown>): ImportIntent {
+function classifyImport(name: string, mod: ModuleHeader): ImportIntent {
   // String literals
   const strValue = mod.stringLiteralValues.get(name);
   if (strValue !== undefined) return { type: "string_literal", value: strValue };
@@ -335,7 +335,7 @@ function classifyImport(name: string, mod: WasmModule<unknown>): ImportIntent {
 
 const NUMERIC_VAL_KINDS: ReadonlySet<string> = new Set(["i32", "i64", "f32", "f64", "v128", "i8", "i16"]);
 
-function buildImportManifest(mod: WasmModule<unknown>): ImportDescriptor[] {
+function buildImportManifest(mod: ModuleHeader): ImportDescriptor[] {
   const manifest: ImportDescriptor[] = [];
   // Codegen can request the same adapter helper from more than one lowering
   // path (for example, a Node fs call plus the surrounding numeric coercion

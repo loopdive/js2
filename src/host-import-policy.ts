@@ -2,7 +2,7 @@
 
 import { JS_STRING_COPIES, JS_STRING_MODULE } from "./shared/contracts/text-copy-abi.js";
 import type { ImportDescriptor, ImportIntent } from "./index.js";
-import type { WasmModule } from "./ir/types.js";
+import type { ModuleHeader, WasmModule } from "./ir/types.js";
 import type { CompileEnvironment, HostAcceleratorFamily } from "./target-profile.js";
 import { isDomCapabilityImportDescriptor, isDomInteractionImportDescriptor } from "./dom-capability-contract.js";
 
@@ -439,7 +439,7 @@ function classifyNonEnvImport(module: string, name: string, linkedNamespaces: Re
 
 /** Build a deterministic, machine-readable policy inventory for every import. */
 export function buildHostImportInventory(
-  mod: WasmModule<unknown>,
+  mod: ModuleHeader,
   envManifest: readonly ImportDescriptor[],
   linkedNamespaces: readonly string[] = [],
   environment?: CompileEnvironment,

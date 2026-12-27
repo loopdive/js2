@@ -25,8 +25,7 @@
  * form 0x50"), the same as for the gc target's objects on main.
  */
 
-import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
-import type { WasmModule } from "../ir/types.js";
+import type { FinishedModule } from "./finished-module.js";
 import { emitRelocatableBinary, type CodeRelocation } from "./binary.js";
 import { WasmEncoder } from "./encoder.js";
 import { LINKING_SUBSECTION, RELOC, SECTION, SYM_FLAGS, SYMTAB } from "./opcodes.js";
@@ -42,7 +41,7 @@ interface SymbolInfo {
 // ── emitObject ───────────────────────────────────────────────────────
 
 /** Emit a relocatable Wasm object file (.o) from an IR module */
-export function emitObject(mod: WasmModule<LoweredInstr>): Uint8Array {
+export function emitObject(mod: FinishedModule): Uint8Array {
   const { binary, relocations, codeSectionIndex, layout } = emitRelocatableBinary(mod);
   const { symbols, firstSymbol } = buildSymbolTable(mod, layout);
   const enc = new WasmEncoder();
@@ -87,7 +86,7 @@ type FirstSymbol = Record<"func" | "global" | "tag", number>;
  * final index.
  */
 function buildSymbolTable(
-  mod: WasmModule<unknown>,
+  mod: FinishedModule,
   layout: ModuleLayout,
 ): { symbols: SymbolInfo[]; firstSymbol: FirstSymbol } {
   const exported = { func: new Set<number>(), global: new Set<number>() };

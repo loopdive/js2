@@ -8,6 +8,7 @@ import type { Instr, WasmModule } from "../src/ir/types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -68,7 +69,7 @@ it("reuses ordinary storage while preserving virtual indices, closure properties
     runnerOptions(),
     freshRealmOut,
   );
-  const mod = emission.mock.calls.at(-1)?.[0];
+  const mod = lastEmitted(emission);
   if (!mod) throw new Error("Missing Wasm emission");
   expect(mod.imports).toEqual([]);
   observe(structuredClone(mod));

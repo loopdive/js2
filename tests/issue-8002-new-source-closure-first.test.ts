@@ -14,6 +14,7 @@ import { requiredPreparedEmission } from "../src/test262/test262-prepared-entry.
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -42,7 +43,7 @@ async function emitted(source: string): Promise<WasmModule> {
   const result = await compileAfterRpc(source, runnerOptions());
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   expect(requiredPreparedEmission(result)?.target).toBe("standalone");
-  return structuredClone(emission.mock.calls.at(-1)?.[0] as WasmModule);
+  return structuredClone(lastEmitted(emission)!);
 }
 
 const instantiate = (mod: WasmModule) =>

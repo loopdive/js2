@@ -8,6 +8,7 @@ import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren } from "../src/wasm/model/instruction-walk.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 // A site sets an ordinary object's property itself and leaves a closure and every primitive to the
 // program's shared write (#9768). A closure cannot fall through to the last primitive arm there.
@@ -156,7 +157,7 @@ it("sets an ordinary object in place, leaves other receivers to the shared write
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
     run(result.binary);
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing prepared Wasm emission");
     const mod = structuredClone(captured);
     const writes = instrument(mod, "mark");

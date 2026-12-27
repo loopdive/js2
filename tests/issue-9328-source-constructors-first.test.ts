@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import * as emitter from "../src/emit/binary.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const SOURCE = `
 function Pair(a, b) { this.a = a; this.b = b; }
@@ -44,7 +45,7 @@ it("answers as node for every kind of callee and result", async () => {
   (exports.__module_init as (() => void) | undefined)?.();
   expect((exports.run as (n: number) => number)(1)).toBe(1);
   // The shared function keeps to a source function: every other callee, with its many locals, has its own.
-  const { functions } = emission.mock.calls.at(-1)![0];
+  const { functions } = lastEmitted(emission)!;
   const locals = (name: string) => functions.find((fn) => fn.name === name)!.locals.length;
   expect(locals("__construct:2")).toBeLessThan(locals("__construct_other:2"));
 }, 120_000);

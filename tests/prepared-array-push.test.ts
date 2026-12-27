@@ -13,6 +13,7 @@ import {
   runnerOptions,
   throwsAsNode,
 } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -220,7 +221,7 @@ it("makes an array with its length and stores a pushed element without a propert
     expect(result.errors.map(({ message }) => message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = spy.mock.calls.at(-1)![0];
+    const mod = lastEmitted(spy)!;
     const callsOf = (name: string) => {
       const calls = new Set<string>();
       walkInstructionDag(mod.functions.find((fn) => fn.name.endsWith(name))!.body, (op) => {

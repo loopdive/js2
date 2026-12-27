@@ -18,11 +18,11 @@ import { bundleArtifactHash } from "../bundle-manifest.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
+import { type FinishedModule, packed, unpacked } from "../emit/finished-module.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
 import { buildLimits } from "../shared/contracts/build-preference.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
-import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { encodableProgram, gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
@@ -33,7 +33,7 @@ import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
 
 /** The hashes of the bodies a profile names, by function index. */
-function profiledBodies(profile: ColdRegionProfile, raw: WasmModule<LoweredInstr>): Map<number, string> {
+function profiledBodies(profile: ColdRegionProfile, raw: FinishedModule): Map<number, string> {
   const names = new Set(profile.functions.map(({ name }) => name));
   const hashes = new Map<number, string>();
   let index = 0;
@@ -65,7 +65,7 @@ function optimizeProgram(
   backend: CompileTargetProfile["backend"],
   options: PreparedProfileOptions,
   relocatableObject: boolean,
-  finish: (passed: NeutralProgram) => WasmModule<LoweredInstr>,
+  finish: (passed: NeutralProgram) => FinishedModule,
 ): NeutralProgram {
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
   let passed = finalizeInternalGcProgram(
@@ -89,7 +89,7 @@ function optimizeProgram(
 
 /** `started`: whether the program's top-level code ran to its end just now, so that the module begins behind it. */
 export interface LoweredPreparedProgram {
-  readonly module: WasmModule<LoweredInstr>;
+  readonly module: FinishedModule;
   readonly started: boolean;
   /** Of a program on a library: the whole module, which `module` alone is not. */
   readonly emitOnLibrary?: () => Uint8Array;
@@ -99,7 +99,7 @@ export interface LoweredPreparedProgram {
 export function lowerPreparedProgram(
   mod: WasmModule,
   { backend, environment }: CompileTargetProfile,
-  options: PreparedProfileOptions & Pick<CompileOptions, "prefer">,
+  options: PreparedProfileOptions & Pick<CompileOptions, "prefer" | "sourceMap">,
   relocatableObject: boolean,
   library?: CompiledLibrary,
   regExpSlots?: readonly number[],
@@ -113,7 +113,7 @@ export function lowerPreparedProgram(
   if (separate && (command || library || relocatableObject || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
   const nestedCalls = askedPosition(program, PAGE_EXCHANGE) !== undefined;
-  const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule<LoweredInstr> => {
+  const lower = (neutral: NeutralProgram, start?: StartModule): FinishedModule => {
     if (backend === "linear")
       return withTextMemory(
         lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start, nestedCalls }),
@@ -121,18 +121,19 @@ export function lowerPreparedProgram(
     const complete = encodableProgram(neutral);
     const lowered = start ? evaluateStartup(complete, start) : complete;
     // Another module that is joined with this one has data of its own, or none.
-    return library || relocatableObject || separate ? lowered : withStoredTexts(lowered, lowered !== complete);
+    if (library || relocatableObject || separate) return lowered;
+    return withStoredTexts(packed(lowered, options.sourceMap === true), lowered !== complete);
   };
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
-  const finish = (passed: NeutralProgram, start?: StartModule): WasmModule<LoweredInstr> =>
+  const finish = (passed: NeutralProgram, start?: StartModule): FinishedModule =>
     optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (library) {
     // Here the library is lowered too, but its passes and an early start would be made again for each program.
     if (backend === "linear") return { module: finish(program), started: false };
-    const placed = putOnLibrary(gcProgram(finish(program)), library, options.hostServices === true);
+    const placed = putOnLibrary(gcProgram(unpacked(finish(program))), library, options.hostServices === true);
     return { module: placed.module, started: false, emitOnLibrary: () => emitOnLibrary(placed) };
   }
   // What a caller asked to be told about property reads comes from those passes too.
@@ -140,7 +141,7 @@ export function lowerPreparedProgram(
   const passed = passes ? optimizeProgram(program, backend, options, relocatableObject, finish) : program;
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
-  if (command) return { module: toWasiCommand(gcProgram(finish(passed)), hidesTime), started: false };
+  if (command) return { module: toWasiCommand(gcProgram(unpacked(finish(passed))), hidesTime), started: false };
   const services = options.hostServices;
   const module = finish(
     passed,
@@ -150,7 +151,7 @@ export function lowerPreparedProgram(
   const started = optimizes && passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
   if (!services && !separate) return { module, started };
   // Both renumber functions, and read the numbers from GC instructions.
-  const lowered = gcProgram(module);
+  const lowered = gcProgram(unpacked(module));
   const finished = services ? withHostServices(lowered, hidesTime) : lowered;
   if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
   return { module: finished, started };

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { HostImportInventoryEntry } from "./host-import-policy.js";
-import type { WasmModule, ValType } from "./ir/types.js";
+import type { ModuleHeader, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
 import { domCapabilityImportContracts } from "./dom-capability-contract.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
@@ -239,7 +239,7 @@ function valTypeName(type: ValType): string {
 }
 
 function importSignature(
-  mod: WasmModule<unknown>,
+  mod: ModuleHeader,
   importIndex: number,
 ): Pick<CapabilityImportRequirement, "params" | "results"> {
   const desc = mod.imports[importIndex]?.desc;
@@ -306,7 +306,7 @@ function importContractMatches(
  * never interpret missing registry evidence as permission.
  */
 export function isValidatedPlatformCapabilityImport(
-  mod: WasmModule<unknown>,
+  mod: ModuleHeader,
   importIndex: number,
   capabilityId: string,
   providerId: CapabilityProviderId,
@@ -348,7 +348,7 @@ export function isValidatedPlatformCapabilityImport(
  * authority: user source may declare an ambient function named `__date_now`.
  */
 export function hasCertifiedStandaloneClockCapabilityProvider(
-  mod: WasmModule<unknown>,
+  mod: ModuleHeader,
   compilerCertifiedDemand: boolean,
   environment: CompileEnvironment,
 ): boolean {
@@ -506,7 +506,7 @@ const EMBEDDER_SERVICES: ReadonlySet<string> = new Set(
 
 /** Build the explicit platform-capability requirement set for one module. */
 export function buildCapabilityRequirements(
-  mod: WasmModule<unknown>,
+  mod: ModuleHeader,
   inventory: readonly HostImportInventoryEntry[],
   environment?: CompileEnvironment,
 ): PlatformCapabilityRequirement[] {
