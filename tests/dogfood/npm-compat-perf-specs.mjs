@@ -135,14 +135,15 @@ function __npmCompatPackageOperation(input) {
     nativeOperation: (namespace, input) => namespace.words(input).length + namespace.kebabCase(input).length,
   }),
   axios: SPEC({
-    sampleOp: "isAxiosError(config)",
-    importPath: "package/index.js",
+    sampleOp: "axios.isAxiosError({ config: { url: input } }) via axios/unsafe/helpers/isAxiosError.js",
+    // The published helper is the very function that index.js re-exports by name.
+    importPath: "package/lib/helpers/isAxiosError.js",
     staticInput: "https://example.com/npm",
     dynamicInput: (staticInput, seed) => `${staticInput}/${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "/" + (seed % 7)',
-    importClause: "{ isAxiosError }",
+    importClause: "{ default as isAxiosError }",
     operation: "isAxiosError({ config: { url: input } }) ? 1 : 0",
-    nativeOperation: (namespace, input) => (namespace.isAxiosError({ config: { url: input } }) ? 1 : 0),
+    nativeOperation: (namespace, input) => (namespace.default({ config: { url: input } }) ? 1 : 0),
   }),
   "react-dom": SPEC({
     sampleOp: "react-dom package import + text.length",
