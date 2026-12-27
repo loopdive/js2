@@ -59,6 +59,8 @@ export interface NativeReceiverSlots {
     readonly copyFour?: number;
     readonly replace?: number;
     readonly fieldRead?: number;
+    /** What answers the elements of a list of values (`plain-own-values.ts`). */
+    readonly ownElements?: number;
     readonly set: number;
     /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
     readonly define?: number;

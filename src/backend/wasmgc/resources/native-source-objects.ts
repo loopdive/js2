@@ -1343,6 +1343,15 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
+/** The only helper of the adapter that serves `feature`, where the program calls it. */
+export function nativeSourceObjectHelper(
+  tx: PhysicalModuleReservations,
+  pack: NativeSourceObjectReservations,
+  feature: NativeSourceObjectFeature,
+): FunctionReservation | undefined {
+  return requireOwner(tx, pack).own.get(feature)?.[0];
+}
+
 /**
  * The helpers this pack reserved and fills beside its served rows: the rows' own (a served row's function is the
  * row's), the whole of each requested sub-pack, and ToPropertyDescriptor.

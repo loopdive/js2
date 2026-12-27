@@ -79,21 +79,23 @@ export function eachEntry(
   ];
 }
 
-/** Leaves the block around it unless the first parameter is a plain object, which goes to `owner`. */
-export const admitPlainObject = (d: PlainObjectOperands, owner: number): NeutralInstr[] => {
+/** Leaves the block around it unless `object` pushes a plain object, which goes to `owner`. */
+export const admitPlainObject = (
+  d: PlainObjectOperands,
+  object: readonly NeutralInstr[],
+  owner: number,
+): NeutralInstr[] => {
   const leave: NeutralInstr = { op: "br_if", depth: 0 };
   return [
     globalGet(d.state),
     n(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     leave,
-    get(0),
-    { op: "value.to_object" },
+    ...object,
     objectIs(d.objectTypeIdx),
     { op: "i32.eqz" },
     leave,
-    get(0),
-    { op: "value.to_object" },
+    ...object,
     objectAs(d.objectTypeIdx),
     set(owner),
     ...guardOrdinaryObject(

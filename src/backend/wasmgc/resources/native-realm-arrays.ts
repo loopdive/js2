@@ -7,7 +7,7 @@
  */
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
-import { denseArrayFieldIndex } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
+import { denseArrayFieldIndex, nullable } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   buildDenseElements,
@@ -23,10 +23,14 @@ import {
   buildForInKeysDefinition,
   type PartialOwnKeyReceiver,
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
-import { buildPlainOwnValues } from "../../../runtime/wasmgc/values/plain-own-values.js";
+import { buildPlainOwnElements, buildPlainOwnValues } from "../../../runtime/wasmgc/values/plain-own-values.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { scopeScanGuardParameters } from "../../../shared/contracts/scope-scan-guard.js";
-import type { NativeSourceObjectOperation, NativeSourceObjectRow as Row } from "./native-source-objects.js";
+import type {
+  NativeSourceObjectOperation,
+  NativeSourceObjectOwnHelper,
+  NativeSourceObjectRow as Row,
+} from "./native-source-objects.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -469,6 +473,25 @@ const builtInListRow = (
   },
 });
 
+const requireArrays = (arrays: NativeRealmArrays | undefined): NativeRealmArrays => {
+  if (!arrays) throw new Error("native realm arrays: a list of values requires the realm's arrays");
+  return arrays;
+};
+
+/** (#9968) The elements of a list of values. The compact records answer theirs in it (`compact-record-values.ts`). */
+const OWN_VALUE_ELEMENTS: NativeSourceObjectOwnHelper = {
+  name: "own-value-elements",
+  signature: ({ arrays }) => ({
+    params: [{ kind: "anyref" }],
+    results: [nullable(requireArrays(arrays).dense.types.elementsTypeIdx)],
+  }),
+  body: ({ kernel, arrays }, tx) =>
+    buildPlainOwnElements({
+      ...nativeBuiltinFunctionOperands(tx, kernel),
+      elementsTypeIdx: requireArrays(arrays).dense.types.elementsTypeIdx,
+    }),
+};
+
 export const KEY_LIST_ROWS: Record<
   | "js.object.own-names"
   | "js.object.own-enumerable-names"
@@ -488,14 +511,9 @@ export const KEY_LIST_ROWS: Record<
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
   "js.object.try-own-values": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, arrays }, tx) => {
-      if (!arrays) throw new Error("native realm arrays: a list of values requires the realm's arrays");
-      return buildPlainOwnValues({
-        ...nativeBuiltinFunctionOperands(tx, kernel),
-        createArray: arrays.create.handle,
-        dense: arrays.dense.types,
-      });
-    },
+    own: [OWN_VALUE_ELEMENTS],
+    body: ({ arrays }, _tx, _records, [ownElements]) =>
+      buildPlainOwnValues(requireArrays(arrays).dense.types, requireArrays(arrays).create.handle, ownElements!),
   },
   "js.object.built-ins": builtInListRow([], buildBuiltInsDefinition),
   "js.object.built-in-keys": builtInListRow([EXTERNREF], buildBuiltInKeysDefinition),
