@@ -13,6 +13,7 @@ import type {
 import type { ts } from "../../ts-api.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
+import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
 import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
@@ -92,8 +93,7 @@ export interface ProgramObjectFacts {
   readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
   /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
   readonly becomesText?: (fn: ts.Node) => boolean;
-  /** (#9943) Whether nothing ever runs this function, so that its body needs no code. */
-  readonly neverRuns?: (fn: ts.Node) => boolean;
+  readonly needs?: RealmNeeds;
 }
 
 type WholeProgramInput = Pick<
@@ -129,10 +129,9 @@ export function programObjectFacts(
   const becomesText = known.types.flow.conversions.textsOfFunctions();
   const own = new Set(ownSources(sourceFiles));
   const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
-  const { functions } = known.types.flow;
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
-    neverRuns: (fn: ts.Node) => isOwn(fn) && !functions.isEverReached(fn),
+    needs: realmNeeds(known.types, sourceFiles),
   };
   if (!known.hasLayouts) return uses;
   const facts = sealedFacts(known.types);

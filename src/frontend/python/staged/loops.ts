@@ -59,14 +59,20 @@ type NextPass = (index: number) => Pass | undefined;
 /** A loop of the residual program, which starts with the pass `from` of the known ones. */
 type Rest = (from: number) => Completion;
 
-export function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completion {
+export function runLoop(run: Evaluator, scope: Scope, at: StatementOf<"for" | "while">): Completion {
+  const { otherwise } = at;
+  const end = at.kind === "for" ? runFor(run, scope, at) : runWhile(run, scope, at);
+  return behindLoop(run, end, otherwise.length ? () => runStatements(run, scope, otherwise) : undefined, at);
+}
+
+function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completion {
   return overValues(run, evaluate(run, scope, at.iterable), at, (value) => {
     assign(run, scope, at.target, value);
     return runStatements(run, scope, at.body);
   });
 }
 
-/** A loop over `values`. */
+/** A loop over `values`. The answer says how its last pass ended. */
 export function overValues(run: Evaluator, values: Value, at: Node, pass: (value: Value) => Completion): Completion {
   if (values.kind === "list" && !values.known) return overList(run, values.content as LaterList, at, pass);
   if (values.kind === "range") return overKnownRange(run, values, at, pass);
@@ -91,14 +97,14 @@ function overKnownRange(run: Evaluator, range: Range, at: Node, pass: (value: Va
   );
 }
 
-export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Completion {
+function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">): Completion {
   const { residual } = run;
   const rest = (): Completion => {
     let isEndless = false;
     return loop(
       run,
       at,
-      (body) => ({ kind: "while", condition: residual.make({ kind: "bool", value: true }), body }),
+      (body) => ({ kind: "while", condition: residual.make({ kind: "bool", value: true }), body, otherwise: [] }),
       () => ({ hasPass: isEndless, isEndless }),
       () => {
         const mark = run.heap.mark();
@@ -128,19 +134,11 @@ export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">)
   );
 }
 
-/** Run a loop whose passes are known. One that leaves code makes it a loop of the residual program, if there is one. */
-const repeated = (run: Evaluator, at: Node, next: NextPass, rest?: Rest): Completion =>
-  behindLoop(run, passesFrom(run, at, next, rest, 0, 0));
-
-/** The passes from `index` on. `copies`: how many of those before it have left code. */
-function passesFrom(
-  run: Evaluator,
-  at: Node,
-  next: NextPass,
-  rest: Rest | undefined,
-  index: number,
-  copies: number,
-): Completion {
+/**
+ * Run a loop whose passes are known, from the pass `index` on. One that leaves code makes it a loop of the residual
+ * program, if there is one. `copies`: how many of the passes before have left code.
+ */
+function repeated(run: Evaluator, at: Node, next: NextPass, rest?: Rest, index = 0, copies = 0): Completion {
   const { heap, residual } = run;
   for (; index < MAX_PASSES; index++) {
     const pass = next(index);
@@ -176,7 +174,7 @@ function passesFrom(
     const { end } = tried;
     if (isMixed(end)) {
       if (copies > MAX_NESTED) refuse("a loop that ends at a time known only at run time leaves too much code", at);
-      return resumed(run, end, "continue", () => passesFrom(run, at, next, rest, index + 1, copies), at);
+      return resumed(run, end, "continue", () => repeated(run, at, next, rest, index + 1, copies), at);
     }
     if (end && end !== "continue") return end;
   }
@@ -242,7 +240,7 @@ function overEach(
   return loop(
     run,
     at,
-    (body) => ({ kind: "for", target: run.residual.of(item), iterable, body }),
+    (body) => ({ kind: "for", target: run.residual.of(item), iterable, body, otherwise: [] }),
     () => ({ hasPass, isEndless: false }),
     () => pass(item),
   );
@@ -313,7 +311,7 @@ function loop(
     const loop = run.firstPassAhead.has(at) ? undefined : at;
     for (const { cells, name } of first)
       heap.blur(cells, name, `'${name}' needs a value before this loop, because it is used behind it`, at, loop);
-    return behindLoop(run, outcome.behind(!traits().isEndless));
+    return outcome.behind(!traits().isEndless);
   }
   return refuse("the values that this loop changes cannot be found", at);
 }
