@@ -7,7 +7,7 @@
  */
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
-import { denseArrayFieldIndex } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
+import { denseArrayFieldIndex, nullable } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   buildDenseElement,
@@ -27,10 +27,18 @@ import {
 } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { buildPlainOwnAssign } from "../../../runtime/wasmgc/values/plain-own-assign.js";
 import { buildPlainOwnCopy } from "../../../runtime/wasmgc/values/plain-own-copy.js";
-import { buildPlainOwnValues } from "../../../runtime/wasmgc/values/plain-own-values.js";
+import {
+  buildPlainOwnElements,
+  buildPlainOwnList,
+  type OwnElements,
+} from "../../../runtime/wasmgc/values/plain-own-values.js";
 import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { scopeScanGuardParameters } from "../../../shared/contracts/scope-scan-guard.js";
-import type { NativeSourceObjectOperation, NativeSourceObjectRow as Row } from "./native-source-objects.js";
+import type {
+  NativeSourceObjectOperation,
+  NativeSourceObjectOwnHelper,
+  NativeSourceObjectRow as Row,
+} from "./native-source-objects.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -374,6 +382,12 @@ export function nativePartialReceiverRefusals(
   });
 }
 
+/** The arrays of the realm, which `list` is one of. */
+const arraysFor = (list: string, arrays: NativeRealmArrays | undefined): NativeRealmArrays => {
+  if (!arrays) throw new Error(`native realm arrays: ${list} requires the realm's arrays`);
+  return arrays;
+};
+
 /**
  * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys
  * only for receivers with a complete own key table.
@@ -384,7 +398,7 @@ export function nativeRealmOwnKeyListDefinition(
   arrays: NativeRealmArrays | undefined,
   contract: OwnKeyListContract,
 ): ReturnType<typeof buildOwnKeyListDefinition> {
-  if (!arrays) throw new Error("native realm arrays: an own-key list requires the realm's arrays");
+  const { create, dense } = arraysFor("an own-key list", arrays);
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return buildOwnKeyListDefinition({
     ...d,
@@ -393,8 +407,8 @@ export function nativeRealmOwnKeyListDefinition(
     ownKeys: kernel.functions.ownKeys.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
     keys: OWN_KEY_LISTS[contract].keys,
-    createArray: arrays.create.handle,
-    arrays: denseArrayOperations(arrays.dense),
+    createArray: create.handle,
+    arrays: denseArrayOperations(dense),
     anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
   });
 }
@@ -492,22 +506,40 @@ const builtInListRow = (
 ): Row => ({
   signature: { params, results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => {
-    if (!arrays) throw new Error("native realm arrays: a list over the built-ins requires the realm's arrays");
+    const { create, dense } = arraysFor("a list over the built-ins", arrays);
     return build({
       ...nativeBuiltinFunctionOperands(tx, kernel),
-      createArray: arrays.create.handle,
-      freshArray: denseArrayOperations(arrays.dense),
+      createArray: create.handle,
+      freshArray: denseArrayOperations(dense),
     });
   },
 });
 
-/** (#9968, #10006) The values or the entries of a plain object at once (`plain-own-values.ts`). */
-const ownPropertyListRow = (listed: "values" | "entries"): Row => ({
-  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+/**
+ * (#9968, #10006) The values or the entries of a plain object in a sequence (`plain-own-values.ts`). The compact
+ * records answer their values in it (`compact-record-values.ts`).
+ */
+const ownElements = (listed: OwnElements): NativeSourceObjectOwnHelper => ({
+  name: `own-elements:${listed}`,
+  signature: ({ arrays }) => ({
+    params: [{ kind: "anyref" }],
+    results: [nullable(arraysFor("a list of values", arrays).dense.types.elementsTypeIdx)],
+  }),
   body: ({ kernel, arrays }, tx) => {
-    if (!arrays) throw new Error("native realm arrays: a list of values requires the realm's arrays");
+    const { create, dense } = arraysFor("a list of values", arrays);
     const operands = nativeBuiltinFunctionOperands(tx, kernel);
-    return buildPlainOwnValues({ ...operands, createArray: arrays.create.handle, dense: arrays.dense.types }, listed);
+    return buildPlainOwnElements({ ...operands, createArray: create.handle, dense: dense.types }, listed);
+  },
+});
+export const OWN_VALUE_ELEMENTS: NativeSourceObjectOwnHelper = ownElements("values");
+
+/** The array over these elements. */
+const ownPropertyListRow = (elements: NativeSourceObjectOwnHelper): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  own: [elements],
+  body: ({ arrays }, _tx, _records, [listed]) => {
+    const { create, dense } = arraysFor("a list of values", arrays);
+    return buildPlainOwnList({ createArray: create.handle, dense: dense.types }, listed!);
   },
 });
 
@@ -531,8 +563,8 @@ export const KEY_LIST_ROWS: Record<
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
   "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
-  "js.object.try-own-values": ownPropertyListRow("values"),
-  "js.object.try-own-entries": ownPropertyListRow("entries"),
+  "js.object.try-own-values": ownPropertyListRow(OWN_VALUE_ELEMENTS),
+  "js.object.try-own-entries": ownPropertyListRow(ownElements("entries")),
   "js.object.try-copy-own": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }, tx) => buildPlainOwnCopy(nativeBuiltinFunctionOperands(tx, kernel)),
