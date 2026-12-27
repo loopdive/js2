@@ -10,12 +10,13 @@ import { compileRealmLibrary } from "../../src/test262/compile-realm-library.js"
 import type { LibraryUses } from "./stored-library.js";
 
 const [input, output, uses] = process.argv.slice(2);
-const { asksHost, besideLinear, holds = [] }: LibraryUses = JSON.parse(uses!);
+const { asksHost, besideLinear, isForCommands, holds = [] }: LibraryUses = JSON.parse(uses!);
 setPreparedValidation(false);
 writeFileSync(
   output!,
   await compileRealmLibrary(readFileSync(input!, "utf8"), {
     fileName: "test.js",
+    target: isForCommands ? "wasi" : "standalone",
     hostServices: asksHost,
     besideLinear,
     realmLibraries: heldLibraries(holds),

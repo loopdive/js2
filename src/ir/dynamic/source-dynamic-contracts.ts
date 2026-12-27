@@ -27,9 +27,9 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
-import type { RealmNeeds } from "../analysis/object-flow/realm-needs.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
 import { convertedStructs, type SealedIdentity } from "../classes/sealed-units.js";
+import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
@@ -823,8 +823,9 @@ export function programDynamicContracts(
     realmCode,
     moduleExports,
     sealedFacts,
+    keepsStringMethods,
     needs,
-  }: {
+  }: Pick<ProgramObjectFacts, "sealedFacts" | "keepsStringMethods" | "needs"> & {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
     readonly numberFormatOwner: IrSourceId;
@@ -835,10 +836,6 @@ export function programDynamicContracts(
     /** (#9218) `LegalizationProgram.realmCode`. */
     readonly realmCode?: IrFuncRef;
     readonly moduleExports: ModuleExports;
-    /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
-    readonly sealedFacts?: SealedFacts;
-    /** (#9999) The same of what the program needs of the realm. */
-    readonly needs?: RealmNeeds;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
@@ -918,7 +915,7 @@ export function programDynamicContracts(
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      { ...input, sealedFacts, awaitsTyped: input.asyncFamilyProjection === "standalone-native" },
+      { ...input, sealedFacts, keepsStringMethods, awaitsTyped: input.asyncFamilyProjection === "standalone-native" },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },

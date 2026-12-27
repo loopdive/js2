@@ -17,7 +17,7 @@ import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
 import { Fact, Growth } from "./facts.js";
 import { Functions, HEIR } from "./functions.js";
-import type { LeadingKey } from "./keys.js";
+import type { KeySource, LeadingKey } from "./keys.js";
 import {
   From,
   isNullish,
@@ -114,8 +114,10 @@ export class ProgramFlow implements Machine {
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
   /** (#9943) Those that the file has as a text or an own name, which a key it does not spell can then be. */
-  readonly #givenKeys = new Set<LeadingKey>();
+  readonly #givenKeys: Record<KeySource, Set<LeadingKey>> = { text: new Set(), "JSON text": new Set() };
   readonly #keyGiven = new Fact(this.growth);
+  /** (#10163) Only then does a key count that a JSON text has. */
+  #parsesJson = false;
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
@@ -201,19 +203,26 @@ export class ProgramFlow implements Machine {
   /** Whether a key that the file does not spell in the access can be this one. */
   isGiven(key: LeadingKey): boolean {
     this.#keyGiven.read();
-    return this.#givenKeys.has(key);
+    return this.#givenKeys.text.has(key) || (this.#parsesJson && this.#givenKeys["JSON text"].has(key));
   }
 
-  giveKey(key: LeadingKey): void {
-    if (this.#givenKeys.has(key)) return;
-    this.#givenKeys.add(key);
+  giveKey(key: LeadingKey, source: KeySource): void {
+    const given = this.#givenKeys[source];
+    if (given.has(key)) return;
+    given.add(key);
     this.#keyGiven.changed();
+  }
+
+  parseJson(): void {
+    if (this.#parsesJson) return;
+    this.#parsesJson = true;
+    if (this.#givenKeys["JSON text"].size > 0) this.#keyGiven.changed();
   }
 
   /** The key of a property that an object gets itself: there `__proto__` is a name like any other. */
   ownKey(key: Key): Key {
     if (key !== "__proto__") return key;
-    this.giveKey(key);
+    this.giveKey(key, "text");
     return ANY;
   }
 
@@ -352,7 +361,8 @@ export class ProgramFlow implements Machine {
       else if (this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
       this.keptIn(object, value);
-      if (object.isBuiltIn && this.outside.mayRead(object, key)) this.outside.handOut(value, this.outside.anything);
+      if (isGlobalObject(object)) this.outside.handOut(value);
+      else if (object.isBuiltIn && this.outside.mayRead(object, key)) this.outside.handOutLoose(value);
     }
   }
 
@@ -450,6 +460,8 @@ export class ProgramFlow implements Machine {
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open(Reason.answer, at);
+      // As in `globalThis.JSON.parse(text)`.
+      this.parseJson();
       this.outside.call(selfOutside, args);
       this.outside.passTo(callee, join(selfOutside, argumentsFrom(args, 0)));
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, selfOutside, args, at) : unknown));

@@ -171,7 +171,7 @@ export class Functions {
   #run(fn: FunctionNode, self: Known, args: Arguments): Known {
     const { builtIns } = this.flow;
     const isBoxed = !this.flow.isStrict(fn) && [...self.types].some(isPrimitive);
-    const own = isBoxed ? builtIns.asObject(self, fn, () => builtIns.globalObject(fn)) : self;
+    const own = isBoxed ? builtIns.asObject(self, fn, () => builtIns.globalObject) : self;
     const activation = this.enter(fn, own, args);
     activation.isBoxed ||= isBoxed;
     return this.resultOf(fn);

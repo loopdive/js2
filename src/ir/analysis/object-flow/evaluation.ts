@@ -53,13 +53,14 @@ import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { keysOfType, leadingKeysOf, spelledKeys } from "./keys.js";
+import { keysOfType, leadingKeysIn, spelledKeys } from "./keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import { type Audit, isGlobalObjectName } from "./audit.js";
 import type { CallLimit } from "./call-limit.js";
 import type { Names } from "./names.js";
+import { placedArgument } from "./passed-names.js";
 import { Walk } from "./facts.js";
 import { type ProgramModules } from "./program-modules.js";
 import type { Activation } from "./functions.js";
@@ -117,7 +118,7 @@ export class Evaluation {
     audit?: Audit,
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
-      this.#keys((at as Partial<ts.CallExpression> | undefined)?.arguments?.[index], value);
+      this.#keys(at && placedArgument(at, index), value);
     this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, limit, audit);
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
@@ -308,7 +309,8 @@ export class Evaluation {
     if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
     if (api.isStringLiteralLike(node)) {
-      for (const key of leadingKeysOf(node)) this.flow.giveKey(key);
+      const given = leadingKeysIn(node);
+      for (const key of given?.keys ?? []) this.flow.giveKey(key, given!.source);
       return STRING;
     }
     if (api.isRegularExpressionLiteral(node))
@@ -394,7 +396,7 @@ export class Evaluation {
   }
 
   self(node: ts.Node): Known {
-    const atTop = this.isScript ? this.flow.builtIns.globalObject(node) : UNDEFINED;
+    const atTop = this.isScript ? this.flow.builtIns.globalObject : UNDEFINED;
     const self = this.place.own?.self ?? atTop;
     if (self.open || objectsOf(self).some(isGlobalObject)) this.#reachGlobals(node);
     return self;
@@ -426,9 +428,11 @@ export class Evaluation {
     // For the checker, `Object.extend = f` declares `Object` too where it has no library, and `{ g }` a property `g`.
     const isOther = declaration && (api.isIdentifier(declaration) || api.isShorthandPropertyAssignment(declaration));
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !isOther;
-    if (!builtIn && !isDeclared) return this.names.undeclared(symbol, node);
+    const created = builtIn || isDeclared ? undefined : this.names.created(node);
+    if (created) return created;
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
-    return isWritten ? join(builtIn ?? NONE, open(Reason.writtenGlobal, node)) : builtIn!;
+    if (isWritten) return join(builtIn ?? NONE, open(Reason.writtenGlobal, node), this.names.inherited(node));
+    return builtIn ?? this.names.undeclared(symbol, node);
   }
 
   /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */
@@ -601,7 +605,7 @@ export class Evaluation {
       for (const key of this.keysOf(node.argumentExpression)) this.flow.remove(object, key);
     } else {
       this.expression(node);
-      if (api.isIdentifier(node)) this.names.changeGlobal(node.text);
+      if (api.isIdentifier(node)) this.names.deleteGlobal(node.text);
     }
     return BOOLEAN;
   }

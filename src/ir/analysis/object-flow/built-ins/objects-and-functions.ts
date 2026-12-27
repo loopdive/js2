@@ -258,6 +258,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Reflect.setPrototypeOf": setPrototype(() => BOOLEAN),
   "JSON.parse": ({ args, at, in: { machine } }) => {
+    machine.parseJson();
     machine.outside.handOutLoose(argumentsFrom(args, 0));
     const revived = machine.call(
       argument(args, 1),

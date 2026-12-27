@@ -36,6 +36,8 @@ export interface Machine {
   ownKey(key: Key): Key;
   /** Whether a key that the file does not spell can be this one. */
   isGiven(key: LeadingKey): boolean;
+  /** The program can parse a JSON text. */
+  parseJson(): void;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void;
@@ -57,5 +59,8 @@ export interface Machine {
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
   readonly conversions: Pick<Conversions, "addOperands" | "answersAs">;
-  readonly outside: Pick<Outside, "anything" | "call" | "changed" | "has" | "touch" | "handOutLoose" | "mayStore">;
+  readonly outside: Pick<
+    Outside,
+    "anything" | "call" | "changed" | "has" | "leaves" | "touch" | "handOutLoose" | "mayStore"
+  >;
 }

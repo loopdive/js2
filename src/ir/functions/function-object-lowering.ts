@@ -484,6 +484,14 @@ export function knownCallee(value: IrValueId, signature: IrClosureSignature, bui
   return kind === "closure" || kind === "callable" ? value : builder.emitCallableOf(value, signature);
 }
 
+/** (#9360) The callee of a direct call: the `__self` that the code of a closure of `signature` takes. */
+export function closureOf(value: IrValueId, signature: IrClosureSignature, builder: IrFunctionBuilder): IrValueId {
+  const { kind } = builder.typeOf(value);
+  if (kind === "closure") return value;
+  const view = kind === "callable" ? value : builder.emitCoerceToExternref(value);
+  return builder.emitFrameHeld(view, { kind: "closure", signature });
+}
+
 /**
  * The operand of a built-in call from-ast intercepts, on the dynamic carrier. The Prepared path converts any other one as
  * a call's argument; the ordinary pipeline withdraws the function, as legacy has the typed form.

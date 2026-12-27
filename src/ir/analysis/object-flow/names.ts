@@ -77,7 +77,12 @@ export class Names {
       this.#declared.add(symbol.name);
       if (index.isAtTop(declaration) && !api.isExternalModule(declaration.getSourceFile()))
         this.#atTop.set(symbol.name, symbol);
-      if (index.isGlobalProperty(declaration)) this.#properties.set(symbol.name, symbol);
+      if (index.isGlobalProperty(declaration)) {
+        this.#properties.set(symbol.name, symbol);
+        // It can take the place of a property that the language gives, as `function parseInt() {}` does.
+        for (const object of objectsOf(flow.builtIns.globalObject))
+          object.store(symbol.name, open(Reason.writtenGlobal, declaration), () => NONE);
+      }
       const hidden = index.hiddenName(declaration);
       if (hidden) {
         this.#hidden.set(symbol, BEFORE_THE_FILE);
@@ -284,8 +289,8 @@ export class Names {
 
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
-    this.changeGlobal(name);
-    const { builtIns, outside, at } = this.flow;
+    this.#changeGlobal(name);
+    const { builtIns, at } = this.flow;
     const created = this.#created.get(name);
     // A setter in `Object.prototype` can run instead.
     if (created && !objectsOf(builtIns.prototype("Object")).some((object) => object.runsCode(name))) {
@@ -293,12 +298,16 @@ export class Names {
       return;
     }
     this.bind(created, open(Reason.writtenGlobal, at));
-    this.flow.store(builtIns.globalObject(at), name, value);
-    outside.handOut(value);
+    this.flow.store(builtIns.globalObject, name, value);
+  }
+
+  deleteGlobal(name: string): void {
+    this.flow.remove(this.flow.builtIns.globalObject, name);
+    this.#changeGlobal(name);
   }
 
   /** The file stores in the global `name`, or deletes it. */
-  changeGlobal(name: string): void {
+  #changeGlobal(name: string): void {
     if (this.#globalWrites.has(name)) return;
     this.#globalWrites.add(name);
     this.#writing.changed();
@@ -312,21 +321,27 @@ export class Names {
   /**
    * (#9115) A name that neither the file, the language nor its environment declares: where the file is the whole program
    * and nothing creates such a global either, a read throws, unless the global object inherits it from `Object.prototype`.
-   * `typeof` finds undefined before a store creates the name.
    */
   undeclared(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
-    const { outside, builtIns } = this.flow;
-    const inheritedFrom = (above: Known): Known => this.flow.stored(above, at.text, at, builtIns.globalObject(at));
-    const root = builtIns.prototype("Object");
-    const created = this.#created.get(at.text);
-    // Code that has the global object finds the name by `reachAsProperty`, as it finds those that the file declares.
-    if (created) return join(inheritedFrom(root), this.#cell(created), UNDEFINED);
-    const isKnown = this.isCompiled && !this.isDynamic && !this.suppliedGlobals.has(at.text);
-    if (isKnown && this.isMissing(symbol, at.text))
-      return this.isGlobalWritten(at.text)
-        ? open(Reason.writtenGlobal, at)
-        : inheritedFrom(join(outside.anyObject, root));
+    if (this.isCompiled && this.isMissing(symbol, at.text) && !this.suppliedGlobals.has(at.text))
+      return this.inherited(at);
     return open(Reason.name, at, at.text === "require" ? From.loader : From.host);
+  }
+
+  /**
+   * (#10165) What a name holds that only a store creates; `typeof` finds undefined before that. Code that has the global
+   * object finds the name by `reachAsProperty`, as it finds those that the file declares.
+   */
+  created(at: ts.Identifier): Known | undefined {
+    const created = this.#created.get(at.text);
+    return created && join(this.inherited(at, NONE), this.#cell(created), UNDEFINED);
+  }
+
+  /** What the global object gives for a name that it does not have itself; `unknown` can be above it, too. */
+  inherited(at: ts.Identifier, unknown = this.flow.outside.anyObject): Known {
+    const self = this.flow.builtIns.globalObject;
+    const above = objectsOf(self).map(({ prototypes }) => prototypes);
+    return this.flow.stored(join(unknown, ...above), at.text, at, self);
   }
 
   isGlobalWritten(name: string): boolean {
