@@ -204,7 +204,7 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
     expect(await types("a")).toBeGreaterThan(0);
     expect(await types("b")).toBeGreaterThan(0);
     expect(texts).toEqual(["a", "a", "b"]);
-    write("b", encodeLibrary({ ...decodeLibrary(compiled), slots: undefined })); // One that cannot ask for the time.
+    write("b", encodeLibrary({ ...decodeLibrary(compiled), host: "none", slots: undefined })); // One that cannot ask for the time.
     expect(await types("b")).toBeGreaterThan(0);
     expect(texts).toEqual(["a", "a", "b", "b"]);
   });

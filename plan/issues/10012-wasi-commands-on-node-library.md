@@ -59,8 +59,8 @@ Acceptance: programs with `node:fs`, `node:http`, `node:zlib` and `node:process`
 
 ## Result
 
-2026-12-27 on main `106191a692d` with #10020, Node 22, a 4-core cloud container. The library of all modules compiles in 407 s with
-11.1 GB of memory (643 s beside other work); it has 66.4 MB, 3.3 MB as shipped (Brotli). Compile times of one program, two at once:
+2026-12-27, Node 22, a 4-core cloud container. The library of all modules compiled in 407 s with 11.1 GB of memory on main
+`106191a692d`, and in 338 s with 8.1 GB on `327d85e840b`; it has 63.2 MB, about 3.3 MB as shipped (Brotli). Compile times of one program, two at once:
 
 | A command with | without the library | on it |
 |---|---|---|
