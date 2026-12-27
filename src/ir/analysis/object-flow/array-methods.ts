@@ -19,16 +19,22 @@ const VISITING = {
 export type VisitingMethod = keyof typeof VISITING;
 
 /** Those that make another array of the elements, and change nothing themselves. */
-const COPYING: ReadonlySet<string> = new Set(["filter", "map", "slice"] satisfies ArrayMethod[]);
+const COPYING: ReadonlySet<string> = new Set(["concat", "filter", "map", "slice"] satisfies ArrayMethod[]);
+
+/** (#9979) Those that look for a value. */
+const SEARCHING: ReadonlySet<string> = new Set(["includes", "indexOf"] satisfies ArrayMethod[]);
+export type SearchingMethod = "includes" | "indexOf";
 
 /** Those that change the array. */
 const CHANGING: ReadonlySet<string> = new Set(["pop", "push"] satisfies ArrayMethod[]);
 
-export type ArrayMethod = VisitingMethod | "pop" | "push" | "slice";
+export type ArrayMethod = VisitingMethod | SearchingMethod | "concat" | "join" | "pop" | "push" | "slice";
 
 export const isVisiting = (method: string | undefined): method is VisitingMethod =>
   method !== undefined && Object.hasOwn(VISITING, method);
 export const isCopying = (method: string | undefined): boolean => method !== undefined && COPYING.has(method);
+export const isSearching = (method: string | undefined): method is SearchingMethod =>
+  method !== undefined && SEARCHING.has(method);
 export const isChanging = (method: string | undefined): boolean => method !== undefined && CHANGING.has(method);
 
 /** The most arguments that the method can get here. No `this` for the function is among them. */
@@ -50,5 +56,6 @@ const PATH = /^Array\.prototype\.(\w+)$/;
 /** The one of these methods that the built-in function at `path` is. */
 export function arrayMethodAt(path: string | undefined): ArrayMethod | undefined {
   const name = path && PATH.exec(path)?.[1];
-  return name && (isVisiting(name) || isCopying(name) || isChanging(name)) ? (name as ArrayMethod) : undefined;
+  const isKnown = [isVisiting, isCopying, isSearching, isChanging].some((has) => has(name)) || name === "join";
+  return isKnown ? (name as ArrayMethod) : undefined;
 }

@@ -67,7 +67,11 @@ export function openLibrary(name: string, bytes: Uint8Array): Library {
   const imported = functions.length - object.code.length;
   attach(
     object.relocations.get("reloc.CODE") ?? [],
-    object.code.map(({ start, body }, index) => ({ start, size: body.length, part: functions[imported + index]! })),
+    object.code.map(({ offset, body }, index) => ({
+      start: offset,
+      size: body.length,
+      part: functions[imported + index]!,
+    })),
     targetOf,
   );
   attach(
@@ -95,22 +99,24 @@ interface PlacedData extends DataPart {
 /** Symbols that share memory are one part. Those without a size are only addresses. */
 function dataParts({ data, symbols }: ParsedObject): { data: PlacedData[]; partOf: Map<number, PlacedData> } {
   const placed = symbols
-    .flatMap(({ kind, index, name, extent }, symbol) =>
-      kind === SYMTAB_DATA && extent?.size ? [{ name, symbol, segment: data[index]!, ...extent }] : [],
+    .flatMap(({ kind, index, name, offset, size }, symbol) =>
+      kind === SYMTAB_DATA && offset !== undefined && size
+        ? [{ name, symbol, segment: data[index]!, offset, size }]
+        : [],
     )
-    .sort((left, right) => left.segment.start - right.segment.start || left.offset - right.offset);
+    .sort((left, right) => left.segment.offset - right.segment.offset || left.offset - right.offset);
   const parts: PlacedData[] = [];
   const partOf = new Map<number, PlacedData>();
   let current: PlacedData | undefined;
   for (const { name, symbol, segment, offset, size } of placed) {
-    const start = segment.start + offset;
+    const start = segment.offset + offset;
     if (!current || start >= current.start + current.bytes.length) {
       const address = constantAddress(segment.target!.offsetExpr) + offset;
       current = { kind: "data", names: [], references: [], address, bytes: new Uint8Array(), start };
       parts.push(current);
     }
     const end = Math.max(current.start + current.bytes.length, start + size);
-    current.bytes = segment.bytes.subarray(current.start - segment.start, end - segment.start);
+    current.bytes = segment.bytes.subarray(current.start - segment.offset, end - segment.offset);
     current.names.push(name);
     partOf.set(symbol, current);
   }
