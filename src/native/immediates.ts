@@ -4,7 +4,7 @@
 // calls. The translation in `function-to-llvm.ts` reads the immediates it uses itself.
 
 import { OP } from "../emit/opcodes.js";
-import { EXPLICIT_MEMORY, type Immediate, immediatesOf } from "../link/instructions.js";
+import { EXPLICIT_MEMORY, type Immediate, immediatesOf, isPrefix } from "../link/instructions.js";
 import type { CodeReader } from "./code-reader.js";
 import { heapType, type Signature, supported, valueType } from "./decode-module.js";
 
@@ -36,7 +36,7 @@ export function walk(code: CodeReader, visit: (op: number) => boolean): void {
 }
 
 export function skipImmediates(code: CodeReader, op: number): void {
-  const extended = op === OP.misc_prefix || op === OP.simd_prefix ? code.u32() : undefined;
+  const extended = isPrefix(op) ? code.u32() : undefined;
   for (const immediate of supported(() => immediatesOf(op, extended))) skip(code, immediate);
 }
 

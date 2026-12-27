@@ -6,8 +6,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { sharedBytesModule } from "../compiler/shared-bytes-module.js";
+import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
 import { moduleToLlvm, type NativeEntries } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
+import { SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
 
@@ -59,6 +62,10 @@ function webgpuFlags(folder: string): string[] {
   return [`-I${include}`, `-L${lib}`, "-lwgpu_native", ...[beside, lib].map((path) => `-Wl,-rpath,${path}`)];
 }
 
+/** The module behind the shared buffers of a program, with functions that the program and C can call. */
+const sharedBytesToLlvm = (): string =>
+  moduleToLlvm(sharedBytesModule(), { names: Object.keys(SHARED_BYTES), prefix: SHARED_BYTES_PREFIX });
+
 /**
  * Writes `binary`, which keeps its objects in linear memory, as a program for this machine. It is a WASI command unless
  * `main` starts it in another way.
@@ -83,12 +90,22 @@ export function buildExecutable(
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
   try {
-    const program = join(folder, "program.ll");
-    const runtime = join(folder, "runtime.c");
-    writeFileSync(program, text);
-    writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, ...(webgpu ? [WEBGPU_RUNTIME_C] : []), main.text].join("\n"));
+    const shares = text.includes(`@${SHARED_BYTES_PREFIX}`);
+    const parts = {
+      "program.ll": text,
+      ...(shares ? { "shared-bytes.ll": sharedBytesToLlvm() } : {}),
+      "runtime.c": [
+        RUNTIME_C,
+        WASI_RUNTIME_C,
+        ...(shares ? [SHARED_BYTES_C] : []),
+        ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
+        main.text,
+      ].join("\n"),
+    };
+    for (const [name, part] of Object.entries(parts)) writeFileSync(join(folder, name), part);
     const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu) : [])];
-    runClang(compiler, [...flags, program, runtime, "-o", unfinished, ...LINK], cpu);
+    const files = Object.keys(parts).map((name) => join(folder, name));
+    runClang(compiler, [...flags, ...files, "-o", unfinished, ...LINK], cpu);
     renameSync(unfinished, output);
   } finally {
     rmSync(folder, { recursive: true, force: true });

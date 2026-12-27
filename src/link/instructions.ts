@@ -92,9 +92,22 @@ const SIMD = ranges(
   [94, 255, NONE], // arithmetic and conversions
 );
 
+const ATOMIC = ranges(
+  [0, 2, ["address"]], // memory.atomic.notify and wait
+  [16, 78, ["address"]], // loads, stores and what does both
+);
+
+/** The opcodes that a number of an instruction follows. */
+const PREFIXED: ReadonlyMap<number, typeof PLAIN> = new Map([
+  [OP.misc_prefix, MISC],
+  [OP.simd_prefix, SIMD],
+  [OP.atomic_prefix, ATOMIC],
+]);
+export const isPrefix = (opcode: number): boolean => PREFIXED.has(opcode);
+
 /** What follows an opcode; `extended` is the number behind a prefix. */
 export function immediatesOf(opcode: number, extended?: number): readonly Immediate[] {
-  const table = extended === undefined ? PLAIN : opcode === OP.misc_prefix ? MISC : SIMD;
+  const table = (extended !== undefined && PREFIXED.get(opcode)) || PLAIN;
   const immediates = table.get(extended ?? opcode);
   if (!immediates)
     throw new Error(
@@ -113,7 +126,7 @@ export const EXPLICIT_MEMORY = 0x40;
 export function copyInstruction(source: ByteReader, out: WasmEncoder, map: IndexMap): number {
   const opcode = source.byte();
   out.byte(opcode);
-  const extended = opcode === OP.misc_prefix || opcode === OP.simd_prefix ? source.u32() : undefined;
+  const extended = isPrefix(opcode) ? source.u32() : undefined;
   if (extended !== undefined) out.u32(extended);
   for (const immediate of immediatesOf(opcode, extended)) copyImmediate(immediate, source, out, map);
   return opcode;
