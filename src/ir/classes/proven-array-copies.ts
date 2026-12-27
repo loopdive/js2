@@ -6,9 +6,16 @@ import { indexLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
-import { iteratedArray, provenElements, throwsForNullish } from "./proven-array-iteration.js";
-import { type ElementRange, GrowingArray, growingArray, type ProvenArray, provenArray } from "./proven-array-forms.js";
-import { number } from "./proven-array-keys.js";
+import { iteratedArray, throwsForNullish } from "./proven-array-iteration.js";
+import {
+  type ElementRange,
+  GrowingArray,
+  growingArray,
+  type ProvenArray,
+  provenArray,
+  when,
+} from "./proven-array-forms.js";
+import { number, numberKey } from "./proven-array-keys.js";
 import { type ArraySource, arrayToFill, growingStruct, growingVector } from "./proven-array-making.js";
 import type { SealedArray, SealedArrayCall, SealedArrays } from "./sealed-facts.js";
 import { F64, I32, type SealedShapes } from "./sealed-shapes.js";
@@ -33,6 +40,26 @@ export function sliceArray(
   return partOf(builder, array, known, { start, end }, known.made, shapes);
 }
 
+/** Gives `store` each of the `count` elements from `start` on, by its distance from there, and no hole. */
+function eachPresent(
+  builder: IrFunctionBuilder,
+  array: ProvenArray,
+  start: IrValueId,
+  count: IrValueId,
+  store: (index: IrValueId, element: IrValueId) => void,
+): void {
+  const { isHole, from } = array.elements;
+  indexLoop(builder, count, (index) => {
+    const content = array.read(numberKey(builder, builder.emitBinary("f64.add", start, index, F64)));
+    when(
+      builder,
+      isHole(content),
+      () => {},
+      () => store(index, from(content)),
+    );
+  });
+}
+
 /** The array `made` with the elements of the `known` one that the range has. */
 function partOf(
   builder: IrFunctionBuilder,
@@ -48,8 +75,7 @@ function partOf(
     const none = number(builder, 0);
     const count = builder.emitSelect(isEmpty, none, builder.emitBinary("f64.sub", end, start, F64), F64);
     const filled = arrayToFill(builder, made, shapes, count);
-    const { at } = provenElements(builder, array);
-    indexLoop(builder, count, (index) => filled.store(index, at(builder.emitBinary("f64.add", start, index, F64))));
+    eachPresent(builder, array, start, count, filled.store);
     return filled.value;
   };
   if (made?.elements !== known.elements || !(array instanceof GrowingArray)) return oneByOne();
@@ -85,16 +111,27 @@ class JoinedArray {
   add = (element: IrValueId): void => this.#push(this.#elements.into(element));
 
   #push(content: IrValueId): void {
-    growingArray(this.builder, this.value(), this.made, this.shapes, this.#elements).push([content]);
+    this.#array().push([content]);
   }
+
+  #array = (): GrowingArray => growingArray(this.builder, this.value(), this.made, this.shapes, this.#elements);
 
   /** The elements of the `known` array. */
   addAll(array: ProvenArray, known: SealedArray): void {
     const { builder, made, shapes } = this;
-    const { length, at } = provenElements(builder, array);
-    const count = length();
-    if (this.#joined) indexLoop(builder, count, (index) => this.add(at(index)));
-    else this.#joined = partOf(builder, array, known, { start: number(builder, 0), end: count }, made, shapes);
+    const start = number(builder, 0);
+    const count = array.length();
+    if (!this.#joined) {
+      this.#joined = partOf(builder, array, known, { start, end: count }, made, shapes);
+      return;
+    }
+    const joined = this.#array();
+    const before = joined.length();
+    const after = (index: IrValueId) => builder.emitBinary("f64.add", before, index, F64);
+    joined.setLength(after(count));
+    eachPresent(builder, array, start, count, (index, element) =>
+      joined.write(numberKey(builder, after(index)), this.#elements.into(element)),
+    );
   }
 }
 
@@ -122,7 +159,7 @@ export function joinArrays(
   return joined.value();
 }
 
-/** (#9979) `a.concat(…)`, which gets arrays and values that are none. */
+/** (#9979) `a.concat(…)`. Each argument is always a proven array or never an object (`array-calls.ts`). */
 export function concatArrays(
   call: ts.CallExpression,
   builder: IrFunctionBuilder,

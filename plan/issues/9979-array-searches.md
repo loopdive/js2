@@ -39,10 +39,13 @@ hash tables. `join` alone stands at the end of many programs that only build a l
   are one loop, which compares numbers without an object where both sides are numbers. The slots of the loops move to
   `classes/proven-array-slots.ts`, which `proven-array-callbacks.ts` shares.
 
+  `array-methods/vec-search-join.ts` has loops for number vectors, texts and Booleans, without holes that one can look for,
+  without mixed elements, and with a length that is a word. They stay apart.
+
 Not here: `sort`, `shift`, `unshift`, `splice`, `reverse`; `join` of nested arrays; `concat` of an instance.
 
-Acceptance: the programs of the test answer as in Node on both backends with exactly the named arrays proven; each method faster
-than on a hash table.
+Acceptance: the programs of the test answer as in Node on both backends with exactly the named arrays proven; the calls of the
+table faster than on a hash table.
 
 ## Test Results
 
@@ -50,12 +53,25 @@ than on a hash table.
 
 | | V8 | standalone before | after | linear before | after |
 | --- | --- | --- | --- | --- | --- |
-| `a.concat(a, 5)` and the sum | 0.54 | 9.60 | 2.07 | 7.52 | 1.68 |
+| `a.concat(a, 5)` and the sum | 0.54 | 9.60 | 2.27 | 7.52 | 1.89 |
 | `includes` of a number | 0.10 | 2.27 | 0.50 | 2.10 | 0.49 |
 | `indexOf` of a number | 0.08 | 1.53 | 0.36 | 1.33 | 0.35 |
 | `indexOf` of a text | 0.31 | 1.85 | 1.01 | 1.62 | 1.13 |
 | `join` of numbers | 7.98 | 9.36 | 7.82 | 8.47 | 7.04 |
 | `join` of texts | 2.33 | 3.30 | 2.56 | 2.96 | 2.54 |
 
-The 30 programs of `issue-9979-array-searches.test.ts` and 84 random programs answer as Node does. Some rows of older tests
+The 33 programs of `issue-9979-array-searches.test.ts` and 84 random programs answer as Node does. Some rows of older tests
 used `join` as their example of what is refused, or gave their answer by it, and now do so in another way.
+
+## Review
+
+A review with fresh context compared 125 programs and 21 random ones with Node, on both backends, and found no wrong answer
+that is new. Worked in:
+
+- `includes` tested each element for NaN. It now looks once whether the value itself is NaN.
+- `join` of a hole finds the element of a prototype, which the analysis did not count as converted. That was wrong before, too.
+- The rule for what an ordinary array cannot take says so again.
+
+- `concat` stored each hole of an array whose length goes beyond the vector, 2^23: 24 million holes took 35 s, where a hash
+  table took 4 s. Copies now leave the holes out. A check of that program, with Node, the claims and both backends, takes
+  16 s in all. `[0, ...a]` and `slice` gain the same.

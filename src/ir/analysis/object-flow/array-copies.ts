@@ -30,8 +30,8 @@ export function withHoles(
 }
 
 /**
- * Whether a proven array can only give its elements to another one at `node`: only code that makes a proven one
- * has a literal and `concat` take them, and an ordinary array would have undefined where the array `mayLack` one.
+ * Whether a proven array can only give its elements to another one at `node`: an ordinary literal or the ordinary `concat`
+ * cannot take them, and any other ordinary array would have undefined where the array `mayLack` one.
  */
 export const needsProvenCopy = (node: ArrayCopy["node"], method: ArrayMethod | undefined, mayLack: boolean): boolean =>
-  mayLack || method === undefined || method === "concat";
+  mayLack || api.isArrayLiteralExpression(node) || method === "concat";

@@ -3,6 +3,21 @@
 import { describeArrays, type Program } from "./helpers/array-programs.js";
 
 const PROGRAMS: readonly Program[] = [
+  [
+    "holes in a later array",
+    "const a = [1, , NaN, -0]; const b = [0].concat(a, a); b.push(4); const c = [2, ...b, ...a]; c[1] = 9; return all(b) + all(c) + all(a);",
+    ["[1, , NaN, -0]", "[0]", "[0].concat(a, a)", "[2, ...b, ...a]"],
+  ],
+  [
+    "texts of elements that a prototype has",
+    "class Q { constructor(v) { this.v = v; } toString() { this.v = 's'; return 'Q'; } } const q = new Q(1); class A extends Array {} A.prototype[1] = q; const a = new A(); a.length = 3; return a.join() + q.v;",
+    [],
+  ],
+  [
+    "a number or a text among numbers",
+    "const a = [1, NaN, 2]; const f = (v) => show(a.includes(v)) + a.indexOf(v); return f('1') + f(NaN) + f(2) + f(undefined) + f(p);",
+    ["[1, NaN, 2]"],
+  ],
   ["the characters of a text", "const a = [...'121']; return a.indexOf('2') + a.join('-');", []],
   [
     "numbers found",
