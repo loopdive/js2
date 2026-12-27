@@ -38,3 +38,5 @@ Acceptance: the app trains on the graphics processor of a Mac, draws while it do
   final loss. The 3,314.7 s that the first run showed include the pause.
 - The app's page in Chromium trains to the end: 27.4 s on a software driver of WebGPU, 8.3 to 11.7 s on the processor. With
   PyTorch's compiled kernels (#9905) its page has 1.5 MB; that build has not run on a Mac.
+- `tests/issue-9937-notebook-app.test.ts` builds the bundle and checks its two modules. CI has no Mac, so nothing there
+  compiles or opens the window.
