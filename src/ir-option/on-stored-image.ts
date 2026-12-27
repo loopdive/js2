@@ -20,7 +20,7 @@ const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): bo
   !own.some(({ text }) => RUNS_LATER.test(text)) && [...DEFERRING_GLOBALS].some(obtainableGlobals(own, checker));
 
 /** The smallest image a program can use, if any: by the names it has, and by whether it may print objects. */
-function imageFor({ sourceFiles, checker }: MultiTypedAST): LibraryImageSource | undefined {
+export function imageFor({ sourceFiles, checker }: MultiTypedAST): LibraryImageSource | undefined {
   const own = sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
   const names = spelledNames(own);
   if (NEED_MORE.some((name) => names.has(name))) return undefined;
@@ -31,21 +31,20 @@ function imageFor({ sourceFiles, checker }: MultiTypedAST): LibraryImageSource |
 /**
  * (#9263) The compile of a program with a compiled image of libraries, where there is a library store and the program
  * may (#9828) need a class of the web platform or print objects. A program that needs more than that, by the names it uses
- * or as `fitsNone` says, is compiled as ever. The result stays the object the compiler made: what is known about it
+ * or by its options, is compiled as ever. The result stays the object the compiler made: what is known about it
  * (`requiredPreparedUnsupportedCode`) hangs on that.
  */
 export async function compileOnStoredImage(
-  ast: MultiTypedAST,
-  fitsNone: boolean,
+  file: string,
+  source: LibraryImageSource | undefined,
   compileWith: (libraryImages: readonly LibraryImage[]) => Promise<CompileResult>,
 ): Promise<{ readonly result: CompileResult; readonly warnings: readonly CompileError[] }> {
   const warnings: CompileError[] = [];
-  const source = fitsNone ? undefined : imageFor(ast);
   if (!source) return { result: await compileWith([]), warnings };
   const library = await compiledLibrary(source.text).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
     const message = `A compiled library cannot be made, so this build takes longer (${reason}).`;
-    warnings.push({ message, line: 1, column: 1, severity: "warning", file: ast.entryFile.fileName });
+    warnings.push({ message, line: 1, column: 1, severity: "warning", file });
     return undefined;
   });
   return { result: await compileWith(library ? [{ source, load: () => library }] : []), warnings };

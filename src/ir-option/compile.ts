@@ -37,7 +37,8 @@ import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
-import { compileOnStoredImage } from "./on-stored-image.js";
+import { getApproxSourceLocation } from "../compiler/validation.js";
+import { compileOnStoredImage, imageFor } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
@@ -315,11 +316,8 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
   return JSON.stringify(map);
 }
 
-/**
- * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
- * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
- */
-export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+/** Finish checking before Prepared builds its own syntax trees. Only source texts, mappings and results cross over. */
+async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
   rejectRemovedOptions(options);
   const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
   const { files, locate: undefine } = definedProgram(provided.files, options.define);
@@ -383,7 +381,6 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const { system, webgpu } = libraries;
   const javaScript = system ? joinSystem(plain, system) : plain;
   if (webgpu) joinWebgpu(javaScript, webgpu);
-  const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
   if (page) joinPage(javaScript, page);
   const runsLater = mayRunLater(ast);
   // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
@@ -394,72 +391,108 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     : javaScript.entry;
   if (hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand)
     javaScript.files[entry] += JOBS_EXPORTS;
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, and has no library beside it.
+  const { freezeBuiltIns = false, guardKeys = false, hideTime = false } = options;
+  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime;
+  const usesHost = isCommand || page !== undefined || options.target === "linear";
+  const image = isOther || usesHost ? undefined : imageFor(ast);
+  const diagnostics = [
+    ...checkerErrors(ast, isTypeScriptSource, libraries).map(undefine),
+    ...lost.map((symbol) => ({
+      ...entryRow(
+        program.entry,
+        `The IR path does not export '${symbol.name}', only functions that carry data. ${LEGACY}`,
+        "warning",
+      ),
+      ...placeOf(declarationOf(symbol, ast)),
+    })),
+  ];
+  const laterWarnings = [...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
+    ...entryRow(program.entry, message, "warning"),
+    ...placeOf(at),
+  }));
+  return {
+    javaScript,
+    entry,
+    originalEntry: program.entry,
+    checkedFile: ast.entryFile.fileName,
+    anchor: getApproxSourceLocation(ast.entryFile),
+    lone: isLoneText(program),
+    joinSources: python.joinSources,
+    hasBridgeEntry,
+    library,
+    image,
+    undefine,
+    diagnostics,
+    laterWarnings,
+    // The bridge adds a statement and exports of its own.
+    hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
+    hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
+    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
+  };
+}
+
+/**
+ * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
+ * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
+ */
+export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+  const plan = await prepareForIr(given, options);
+  if ("success" in plan) return plan;
+  const { javaScript, entry, undefine } = plan;
+  const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
   const compileWith = (libraryImages: Test262CompileOptions["libraryImages"]) =>
     compileMulti(
       javaScript.files,
       entry,
       {
         allowJs: true,
-        enforceJsEarlyErrors: isLoneText(program),
+        enforceJsEarlyErrors: plan.lone,
         ...forwardedOptions(options),
         ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
-        joinSources: python.joinSources,
+        joinSources: plan.joinSources,
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
         hostServices: true,
         libraryImages,
-        realmLibraries: library && [library],
+        realmLibraries: plan.library && [plan.library],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
-        besideLinear: options.besideLinear && !hasBridgeEntry,
+        besideLinear: options.besideLinear && !plan.hasBridgeEntry,
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, and has no library beside it.
-  const { freezeBuiltIns = false, guardKeys = false, hideTime = false } = options;
-  const isOther = library !== undefined || freezeBuiltIns || guardKeys || hideTime;
-  const usesHost = isCommand || page !== undefined || options.target === "linear";
-  const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
+  const { result, warnings: libraryWarnings } = await compileOnStoredImage(plan.checkedFile, plan.image, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
+  // The primary and linear results can be edited independently.
+  const forResult = (rows: CompileError[]) => (options.besideLinear ? rows.map((row) => ({ ...row })) : rows);
   const present = (result: CompileResult): CompileResult => ({
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [
-      ...checkerErrors(ast, isTypeScriptSource, libraries).map(undefine),
-      ...lost.map((symbol) => ({
-        ...entryRow(
-          program.entry,
-          `The IR path does not export '${symbol.name}', only functions that carry data. ${LEGACY}`,
-          "warning",
-        ),
-        ...placeOf(declarationOf(symbol, ast)),
-      })),
+      ...forResult(plan.diagnostics),
       ...libraryWarnings.map(undefine),
       // The types of a program in JavaScript say nothing, and those of its TypeScript are judged above.
       ...result.errors
         .filter(({ code }) => !result.success || code === undefined)
         .map(locate)
         .filter((row) => !judgesLostTypes(row)),
-      ...unsupportedWarnings(result, program.entry),
-      ...[...warnings, ...languageWarnings(ast)].map(({ at, message }) => ({
-        ...entryRow(program.entry, message, "warning"),
-        ...placeOf(at),
-      })),
+      ...unsupportedWarnings(result, plan.originalEntry),
+      ...forResult(plan.laterWarnings),
     ],
-    // The bridge adds a statement and exports of its own.
-    hasMain: callsMain || (!isPython && targets.some(({ exportName }) => exportName === "main")),
-    hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
+    hasMain: plan.hasMain,
+    hasTopLevelStatements: plan.hasTopLevelStatements,
     performanceReport: requiredPreparedPerformanceReport(result),
-    dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
+    dts: plan.dts,
   });
-  const compiled = await applyOptimize(present(result), options, ast.entryFile);
+  const compiled = await applyOptimize(present(result), options, plan.anchor);
   if (!options.besideLinear || !compiled.success) return compiled;
   const linearOptions: CompileOptions = { ...options, target: "linear", besideLinear: false };
   const shared = linearResult(result);
   const linear = shared
-    ? await applyOptimize(present(shared), linearOptions, ast.entryFile)
+    ? await applyOptimize(present(shared), linearOptions, plan.anchor)
     : await compileOnIrPath(given, linearOptions);
   return { ...compiled, linear };
 }
