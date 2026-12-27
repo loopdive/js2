@@ -5,7 +5,6 @@
 // same committed, integrity-checked acorn@8.16.0 tarball used by the host
 // differential corpus.
 
-import "../../scripts/lib/direct-path.mjs";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 

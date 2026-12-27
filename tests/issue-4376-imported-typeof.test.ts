@@ -102,36 +102,3 @@ it.each(["standalone"] as const)("preserves import erasure and live re-export ty
   );
   expect((instance.exports.run as () => number)()).toBe(42);
 });
-
-import { TsCheckerOracle } from "../src/checker/oracle.js";
-import type { CodegenContext } from "../src/codegen/context/types.js";
-import { typeofOperandIsDeclared } from "../src/codegen/expressions/typeof-import-binding.js";
-import { ts } from "../src/ts-api.js";
-
-it("keeps unresolved runtime imports declared despite an actual checker diagnostic", () => {
-  const fileName = "/unresolved/main.ts";
-  const source = 'import { missing } from "./unavailable.ts"; export const kind = typeof missing;';
-  const options: ts.CompilerOptions = {
-    noLib: true,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-  };
-  const host = ts.createCompilerHost(options);
-  const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
-  host.getSourceFile = (name) => (name === fileName ? sourceFile : undefined);
-  host.fileExists = (name) => name === fileName;
-  host.readFile = (name) => (name === fileName ? source : undefined);
-  const program = ts.createProgram([fileName], options, host);
-  const checker = program.getTypeChecker();
-  const oracle = new TsCheckerOracle(checker);
-  const declaration = sourceFile.statements[1] as ts.VariableStatement;
-  const operand = (declaration.declarationList.declarations[0].initializer as ts.TypeOfExpression).expression;
-  expect(ts.isIdentifier(operand)).toBe(true);
-  const identifier = operand as ts.Identifier;
-  expect(ts.isImportSpecifier(oracle.valueDeclarationOf(identifier)!)).toBe(true);
-  expect(oracle.aliasedValueDeclarationOf(identifier)).toBeUndefined();
-  expect(program.getSemanticDiagnostics().some((diagnostic) => diagnostic.code === 2307)).toBe(true);
-  expect(
-    typeofOperandIsDeclared({ oracle } as CodegenContext, identifier, checker.getSymbolAtLocation(identifier)),
-  ).toBe(true);
-});

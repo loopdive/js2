@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #1178 — `string-hash` benchmark hits `wasm trap: call stack exhausted` at
@@ -48,7 +49,7 @@ describe("#1178 — long `text += <expr>` chains do not trap", () => {
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     const out = (inst.exports as any).run();
     // Concat 50K x's → length 50000, charAt(0) is "x" so penalty is 0.
     expect(out).toBe(50000);
@@ -75,7 +76,7 @@ describe("#1178 — long `text += <expr>` chains do not trap", () => {
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     // 20K iterations × 3 concats = 60K chars total. Pre-fix this trapped
     // with `call stack exhausted`. Post-fix the rope depth is irrelevant
     // because __str_copy_tree no longer recurses.
@@ -104,7 +105,7 @@ describe("#1178 — long `text += <expr>` chains do not trap", () => {
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     const out = (inst.exports as any).run();
     expect(out).toBe(97); // 'a'.charCodeAt(0)
   }, 60_000);

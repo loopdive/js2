@@ -11,21 +11,10 @@ const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const selector = join(repository, "scripts/select-changed-issue-tests.mjs");
 const workflow = readFileSync(join(repository, ".github/workflows/ci.yml"), "utf8");
 const pinned = [
-  "tests/issue-3529-selector-preclaim.test.ts",
   "tests/ir/fnctor-abi.test.ts",
-  "tests/ir/fnctor-admission.test.ts",
-  "tests/ir/fnctor-argument-projection.test.ts",
-  "tests/ir/fnctor-producer.test.ts",
-  "tests/ir/inline-small.test.ts",
-  "tests/ir/phase3c.test.ts",
   "tests/illegal-cast-closures-585.test.ts",
-  "tests/issue-1058-function-hoist-facts.test.ts",
   "tests/issue-1128-dstr-tdz.test.ts",
   "tests/issue-1528-closure-construct.test.ts",
-  "tests/issue-1712-capture-closure-dispatch.test.ts",
-  "tests/issue-3036-late-microtask-closure.test.ts",
-  "tests/issue-3520-closure-host-bridge-abi.test.ts",
-  "tests/issue-6419-closure-area-red-on-main.test.ts",
 ];
 const fixtureParent = join(repository, ".tmp/ci-file-shards");
 const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";

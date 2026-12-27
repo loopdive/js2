@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -9,10 +10,8 @@ async function run(body: string, flag: boolean | boolean[] = false, standalone =
   );
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const imports = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (imports as { __setInstance?: (instance: WebAssembly.Instance) => void }).__setInstance?.(instance);
-  const test = instance.exports.test as (flag: boolean) => unknown;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const test = wrapCompiledExports(result, instance).test as (flag: boolean) => unknown;
   return Array.isArray(flag) ? flag.map((value) => test(value)) : test(flag);
 }
 

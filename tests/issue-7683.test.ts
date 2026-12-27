@@ -14,12 +14,12 @@ import {
   asBlockId,
   asValueId,
   forEachInstrDeep,
-  verifyIrFunction,
   type IrBinop,
   type IrFunction,
   type IrInstr,
   type IrLabelId,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { ProgramRanges } from "../src/ir/analysis/program-ranges.js";
 import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";

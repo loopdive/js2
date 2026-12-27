@@ -19,6 +19,7 @@
 // drive lane only; gc/host + standalone stay byte-identical (legacy path).
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 interface GenExports {
   g: () => unknown;
@@ -35,7 +36,7 @@ async function instantiateAsyncGen(src: string): Promise<GenExports> {
   // Host-free: the module must request no imports.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports as unknown as GenExports;
 }
 

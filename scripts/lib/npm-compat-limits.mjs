@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { NPM_COMPAT_CATALOG } from "../../tests/dogfood/npm-compat-catalog.mjs";
+import { PACKAGE_ENTRY_LIMITS } from "../../tests/dogfood/package-entry-harness.mjs";
+
+// (#10048) Both inputs ran out of wall time or stack on these graphs. ESLint
+// also needs several minutes once the driver sees the installed package.
+const largeGraphs = new Set([
+  "eslint",
+  "jest",
+  "jsdom",
+  "lodash",
+  "stylelint",
+  "tailwindcss",
+  "three",
+  "typescript",
+  "webpack",
+]);
+
+/** One child covers the Prepared compile, wasm-opt and the timed operation. */
+export function packagePerfLimits(name) {
+  if (!largeGraphs.has(name)) return { timeoutMs: 120_000, nodeArgs: [] };
+  const entry = NPM_COMPAT_CATALOG.find((item) => item.name === name);
+  return { ...PACKAGE_ENTRY_LIMITS, timeoutMs: entry?.timeoutMs ?? PACKAGE_ENTRY_LIMITS.timeoutMs };
+}

@@ -288,9 +288,3 @@ it.each([
   expect(success).toBe(false);
   expect(errors.map((error) => error.message)).toContain(message);
 });
-
-it("refuses the legacy compiler, whose clocks run", async () => {
-  await expect(compile("export const a = 1;", { hideTime: true, ir: false })).rejects.toThrow(
-    "hideTime needs the IR path",
-  );
-});

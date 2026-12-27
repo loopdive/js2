@@ -20,6 +20,7 @@
 // Every assertion is a CONTENT assertion against the native JS answer (#4253):
 // the composite `s + q*100` shape distinguishes "s corrupted" (100) from "q
 // corrupted" (2) from "both fine" (102), so a regression names its victim.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -32,8 +33,8 @@ P.prototype.twice = function () { return this.step() + this.step(); };
 async function runStandalone(body: string): Promise<unknown> {
   const r = await compile(`${PRE}\n${body}`, { target: "standalone" });
   expect(r.success, r.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const exports = instance.exports as Record<string, () => unknown> & { _start?: () => void };
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const exports = wrapCompiledExports(r, instance) as Record<string, () => unknown> & { _start?: () => void };
   if (typeof exports._start === "function") exports._start();
   return exports.t();
 }

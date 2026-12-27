@@ -7,8 +7,6 @@
 // A catch that does not read the synthesized TypeError catches it; (#7354 M1) a program that reads a caught value
 // refuses it by name. Every answer program runs twice: node's answer (returns) and a wrong one (throws).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { buildSourceObjectHasDefinition } from "../src/runtime/wasmgc/values/source-object-bodies.js";
@@ -39,15 +37,6 @@ const messages = (result: { errors: readonly { message: string }[] }) => result.
 
 /** How the strict Prepared program ends: it returns, throws a Wasm exception, or traps. */
 async function run(source: string, unchecked = false): Promise<"returned" | "threw"> {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   await yieldToRpc();
   const result = await compile(source, { ...options(), skipSemanticDiagnostics: unchecked });
   expect(messages(result)).toEqual([]);

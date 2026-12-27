@@ -13,6 +13,7 @@
 // drive settlement with the module's own `__drain_microtasks` export.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runWasi(body: string): Promise<number> {
   const src = `
@@ -23,7 +24,7 @@ export function getResult(): number { return result; }
   const r = await compile(src, { fileName: "t.ts", target: "wasi" });
   expect(r.success, r.success ? "" : `CE: ${r.errors?.[0]?.message}`).toBe(true);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   const ex = instance.exports as Record<string, CallableFunction>;
   ex.run!();
   // settlement happens on microtasks; drive them to completion host-free.

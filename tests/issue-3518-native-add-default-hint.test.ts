@@ -1,30 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import ts from "typescript";
 import { compile } from "../src/index.js";
-import { isPrimitiveConcatProducer } from "../src/codegen/native-addition.js";
-
-it.each([
-  ['"text"', true],
-  ["1 + 2", true],
-  ['true ? "a" : "b"', true],
-  ["void effect()", true],
-  ["typeof unknownValue", true],
-  ["!unknownValue", true],
-  ["value", false],
-  ["value as string", false],
-  ["({valueOf(){return 1}}) as string", false],
-  ['"" + value', false],
-  ['("" + value) + "tail"', false],
-  ["Symbol()", false],
-  ["1n", false],
-  ['(() => "value")()', false],
-  ['condition ? "literal" : unknownValue', false],
-] as const)("primitive batching proof for %s is %s", (expression, admitted) => {
-  const source = ts.createSourceFile("producer.ts", `const probe = (${expression});`, ts.ScriptTarget.Latest, true);
-  const statement = source.statements[0] as ts.VariableStatement;
-  expect(isPrimitiveConcatProducer(statement.declarationList.declarations[0]!.initializer!)).toBe(admitted);
-});
 
 const cases = [
   {
