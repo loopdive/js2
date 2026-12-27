@@ -24,7 +24,7 @@ import { programTypeChecker } from "./program-type-checker.js";
 import { withoutTypeHints } from "./type-hints.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
-import { separateWrittenDefaultExport } from "./written-default-export.js";
+import { separateDefaultExport } from "./written-default-export.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
 // This module no longer probes `typeof window` / `typeof process` directly
@@ -1202,7 +1202,7 @@ export function analyzeMultiSource(
           parseUserSource(name, userContent, goal, true, multiFileScriptKind(name));
         const source = parse(moduleGoal?.has(name) ? asModule(languageVersion) : languageVersion);
         const lacksGoal = !ts.isExternalModule(source) && isImported(name);
-        return separateWrittenDefaultExport(lacksGoal ? parse(asModule(languageVersion)) : source);
+        return separateDefaultExport(lacksGoal ? parse(asModule(languageVersion)) : source);
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;

@@ -79,7 +79,8 @@ export class Definitions {
       const own = isStatic ? self : instance;
       const home = isStatic ? object : this.evaluation.flow.functions.prototypeOf(node);
       const place: Place = { own, inClass: node, home };
-      // The names are evaluated with the class, outside of its members.
+      // The names are evaluated with the class, outside of its members. The parser gives a static method named
+      // `constructor` no name.
       const keys = member.name ? this.evaluation.nameKeys(member.name) : ["constructor"];
       this.evaluation.within(place, () => {
         if (api.isClassStaticBlockDeclaration(member)) return this.evaluation.statements.statement(member.body);
