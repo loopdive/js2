@@ -133,17 +133,6 @@ describe("#2623 P-7b — B-4: observable Get(C,'resolve') in the single-realm (C
     `);
     expect(ret).toBe(1);
   });
-
-  it("minting stays on the host intrinsic (no behavior change vs main)", async () => {
-    const { ret } = await run(`
-      export function test(): any {
-        return Promise.resolve(7);
-      }
-    `);
-    expect(ret).toBeInstanceOf(Promise);
-    expect((ret as any).constructor).toBe(Promise);
-    expect(await ret).toBe(7);
-  });
 });
 
 describe("#2623 P-7b — the realm of the built-ins", () => {

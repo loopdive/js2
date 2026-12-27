@@ -1,10 +1,11 @@
 ---
 id: 10117
 title: "Remove what the old compiler needed from JavaScript: host imports, live objects, boundary policies"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
+completed: 2026-12-27
 priority: medium
 horizon: m
 feasibility: medium
@@ -58,3 +59,12 @@ ignored.
 
 `src/interp` and `src/experimental`, the DOM operations in `src/ir/from-ast.ts`, and the `host` target of
 `src/ir/runtime/host-capabilities.ts` are unused as well. Each needs its own decision.
+
+## Result
+
+- About 15,300 lines of `src` less, and about 5,000 lines of tests that only tested them.
+- A program's bytes do not change: `scripts/prepared-byte-identity.mts` gives the same for all proving programs.
+- A Boolean that a module answers is `true` for 1 and `false` for 0. The check for any other number is gone, because no
+  module can answer one.
+- Tests: `tests/issue-10117-host-side.test.ts` (thrown values, the clock of TypeScript and Python programs, instances of
+  another realm, older helper files) and `tests/issue-4401-host-import-policy.test.ts` (the table).

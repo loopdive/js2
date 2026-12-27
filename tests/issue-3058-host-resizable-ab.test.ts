@@ -31,7 +31,7 @@ async function run<T>(src: string): Promise<T> {
 async function runHostEval<T>(src: string): Promise<T> {
   const r = await compile(src);
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const imports = buildCompiledImports(r, undefined);
+  const imports = buildCompiledImports(r, undefined, { dynamicCode: "hostEval" });
   const { instance } = await WebAssembly.instantiate(r.binary, imports as unknown as WebAssembly.Imports);
   imports.setInstance?.(instance);
   return (instance.exports as { f: () => T }).f();
