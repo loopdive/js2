@@ -3,8 +3,11 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 
+/** An array that the compiler knows nothing of. */
+const LIST = `function list(n: any): any { const all = JSON.parse("[1.5]"); for (let i = 1; i < n * 30; i++) all.push(i % 7); return all; }`;
+
 async function compiled(body: string): Promise<{ run: (n: number) => unknown; wat: string }> {
-  const result = await compile(`export function run(n: number): number { ${body} }`, {
+  const result = await compile(`${LIST} export function run(n: number): number { ${body} }`, {
     target: "standalone",
     fileName: "loop-bounds.ts",
     emitWat: true,
@@ -24,7 +27,7 @@ const ITEMS = "const a = [3, 1, 4, 1, 5, 9, 2, 6]; let s = 0;";
 const ANEW = `+("" + n)`;
 const BOUNDS = [0, -0, 1, 3, 7.5, 8, -4, NaN];
 
-const inJs = (body: string, n: number): unknown => new Function("n", body)(n);
+const inJs = (body: string, n: number): unknown => new Function("n", `${LIST.replaceAll(": any", "")} ${body}`)(n);
 
 describe("#9659 a loop is checked in front", () => {
   it.each<[string, string, ReturnType<typeof checkIn>]>([
@@ -58,6 +61,11 @@ describe("#9659 a loop is checked in front", () => {
     [
       "an index of two dimensions in a variable",
       `${ITEMS} for (let y = 0; y < 3; y++) { const row = y * n; for (let x = 0; x < n; x++) s += a[(row + x) * 2 + 1] | 0; s += 1 / n; } return s;`,
+      "whole",
+    ],
+    [
+      "an index of two dimensions with a row of fixed length",
+      `const a = list(20); let s = 0; for (let y = 0; y < n; y++) for (let x = 0; x < 2; x++) s += a[y * 30 + x] * 2; return s;`,
       "whole",
     ],
     [

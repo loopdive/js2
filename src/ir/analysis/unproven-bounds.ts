@@ -4,7 +4,7 @@
  * number `n` may be the bound, so `i` has no end, and each read converts it.
  */
 import { numberComparisonOf } from "../../shared/contracts/number-comparisons.js";
-import { directUses, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { directUses, type IrInstr, type IrInstrUnary, type IrValueId } from "../core/nodes.js";
 import { effectsOf } from "./effects.js";
 import { int32Range, safeRange } from "./integer-range.js";
 import { instructionsOf } from "./loop-constants.js";
@@ -20,7 +20,13 @@ export interface UnprovenBounds {
   /** The slots of the counters, each with a read of it at such a comparison. */
   readonly counters: ReadonlyMap<number, IrValueId>;
   /** What the loop makes integers of that is computed from the counters. */
-  readonly conversions: readonly IrValueId[];
+  readonly conversions: readonly Conversion[];
+}
+
+/** A Number that an instruction makes an integer of, and what a range has to be that saves this. */
+interface Conversion {
+  readonly value: IrValueId;
+  readonly fits: typeof int32Range;
 }
 
 /** More would seldom be a bound, and each of them runs also where the loop does not. */
@@ -80,25 +86,34 @@ export function unprovenBoundsOf(loop: IrLoop, ranges: IntegerRanges): UnprovenB
   if (bounds.size === 0 || computations.size > MAX_COMPUTATIONS) return undefined;
 
   const counted = computedFrom(counters.keys(), inside);
-  const conversions = inside.flatMap(convertedBy).filter((value) => counted.has(value));
+  const conversions = conversionsIn(inside).filter(({ value }) => counted.has(value));
   if (conversions.length === 0) return undefined;
   const steps = inside.filter((instr) => computations.has(instr));
   return { bounds: [...bounds], computations: steps, counters, conversions };
 }
 
-/**
- * How many of the conversions start from an integer. An index past int32 is computed as an i64 (`wide-values.ts`), which
- * is as fast. None starts from one as long as a counter is a Number.
- */
+/** How many of the conversions start from an integer. None does as long as a counter is a Number. */
 export function savedConversions({ counters, conversions }: UnprovenBounds, ranges: IntegerRanges): number {
   if (![...counters.values()].every((counter) => int32Range(ranges.rangeOf(counter)))) return 0;
-  return conversions.filter((value) => safeRange(ranges.rangeOf(value))).length;
+  return conversions.filter(({ value, fits }) => fits(ranges.rangeOf(value))).length;
 }
 
-/** The Numbers that `instr` makes integers of: an index, or the operands of an operator on 32 bits. */
-function convertedBy(instr: IrInstr): readonly IrValueId[] {
-  if (instr.kind === "binary") return instr.op.startsWith("js.") ? [instr.lhs, instr.rhs] : [];
-  return instr.kind === "unary" && INTEGER_OF_NUMBER.has(instr.op) ? [instr.rand] : [];
+/**
+ * What `instrs` make integers of: an index, or the operands of an operator on 32 bits. An index past int32 is computed as
+ * an i64 (`wide-values.ts`), which is as fast. One that is converted back is compared with the Number it was made of, as
+ * for an array of unknown kind: only an int32 passes that test unseen.
+ */
+function conversionsIn(instrs: readonly IrInstr[]): readonly Conversion[] {
+  const isUnary = (instr: IrInstr): instr is IrInstrUnary => instr.kind === "unary";
+  const convertedBack = new Set(
+    instrs.filter(isUnary).flatMap(({ op, rand }) => (op === "f64.convert_i32_s" ? [rand] : [])),
+  );
+  return instrs.flatMap((instr): readonly Conversion[] => {
+    if (instr.kind === "binary" && instr.op.startsWith("js."))
+      return [instr.lhs, instr.rhs].map((value) => ({ value, fits: safeRange }));
+    if (instr.kind !== "unary" || !INTEGER_OF_NUMBER.has(instr.op)) return [];
+    return [{ value: instr.rand, fits: convertedBack.has(instr.result!) ? int32Range : safeRange }];
+  });
 }
 
 /** The values of `instrs` that arithmetic makes of what `slots` hold, also by way of other slots. */

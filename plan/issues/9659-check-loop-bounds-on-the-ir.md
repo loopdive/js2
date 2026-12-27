@@ -43,17 +43,20 @@ Number any more. So it computes each index as an f64 and tests whether that is a
 
 1. `src/ir/analysis/unproven-bounds.ts` (new): the counters of a loop that no range limits, the bounds that would limit
    them, and the conversions that would be saved. A bound may be computed in the loop from what no pass changes.
-2. `src/ir/passes/check-loop-bounds.ts` (new): puts the check and the second copy in, and asks the ranges by a trial
-   whether that saves a conversion. A loop where it does not stays as it is. All outermost loops of a function are tried
+2. `src/ir/passes/check-loop-bounds.ts` (new) chooses the loops: it asks the ranges by a trial whether a check saves a
+   conversion. `checked-loop-copies.ts` builds the two copies, `bound-checks.ts` the checks. A loop where it does not stays as it is. All outermost loops of a function are tried
    at once, then the loops in those that did not gain in full. The trial tells the registry of allocations nothing.
 3. Two checks: `abs(n) <= 2 ** 30`, and where that does not serve in full, whether `n` is an integer from 0 to 16,383,
    which makes `(y * n + x) * 4` an int32.
 4. The first copy gets slots of its own, because `narrowIntegers` picks one representation for each slot. They take over
    what the variables hold, and hand back what something behind the loop or its next run reads
-   (`seesEarlierRun` in `analysis/loop-slots.ts`, beside `seesLoop`).
+   (`outlives` in `analysis/loop-slots.ts`).
 5. It copies with what other passes use: `CopyBudget`, `LabelRanges` and `LoopCopy` of `analysis/loop-copies.ts`, where
    `withoutInstructions` moves from `divisible-loop.ts`, and the users and plain slots of `packed/reading.ts`.
-6. The front end's copies go: `control-flow/checked-counter-loop.ts`, `analysis/counter-loop-copies.ts`, `CheckedBounds`
+6. `program/guarded-number-loops.ts`: the copy for plain arrays hands back only what something reads behind it, by the
+   same question (`outlives`). It handed back the counters of the loops in it too (#10125), as Numbers, and so they
+   could not become integers.
+7. The front end's copies go: `control-flow/checked-counter-loop.ts`, `analysis/counter-loop-copies.ts`, `CheckedBounds`
    and the parameter `checked` in the analyses of int32 locals and character reads.
 
 ### Acceptance
