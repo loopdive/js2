@@ -14,6 +14,9 @@ area: tooling
 goal: performance
 related: [10129, 10172, 10208]
 assignee: "ttraenkler/bundle-lane"
+flat-dir-budget-allow:
+  - src/cli-part-threads.ts # 2026-12-27 (#10212): beside cli-library-store.ts, the other half of the command line's hosts
+  - src/part-worker.ts # 2026-12-27 (#10212): an entry of the package's build, like cli.ts
 ---
 
 # #10212 — The parts of a linked program are compiled at the same time
