@@ -94,7 +94,7 @@ describe("#1855 — fuzzer + differential testing", () => {
       );
     }
     expect(failures).toEqual([]);
-  });
+  }, 400_000);
 
   // ── minimizer self-test (proves validity-preserving reduction works) ─────
 

@@ -10,14 +10,8 @@ import { refuse } from "./diagnostics.js";
 import { askFormats } from "./formats.js";
 import { MATH_MODULE } from "./library.js";
 import { asFloat, floatConstant, numberOf, rangeOf } from "./numbers.js";
-import {
-  comparedExactly,
-  floatOfInteger,
-  isInteger,
-  isNumber,
-  shortInteger,
-  sizeOfInteger,
-} from "./objects/integers.js";
+import { isInteger, isNumber, shortInteger } from "./objects/integer-values.js";
+import { comparedExactly, floatOfInteger, sizeOfInteger } from "./objects/integers.js";
 import { writeText } from "./runtime-calls.js";
 import { hasOwnText, reprOf, textOf } from "./texts.js";
 import type { Expression, NumberComparison } from "./syntax.js";

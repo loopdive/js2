@@ -290,7 +290,7 @@ describe("#4519 member read on an undefined VALUE throws a catchable TypeError",
     ).toBe(1);
   });
 
-  it.fails("residual: a struct-typed slot holding undefined does not throw (pinned-struct read)", async () => {
+  it("residual: a struct-typed slot holding undefined does not throw (pinned-struct read)", async () => {
     expect(
       await runStandalone(`
         function C() { this.foo = 1; }
@@ -303,7 +303,7 @@ describe("#4519 member read on an undefined VALUE throws a catchable TypeError",
     ).toBe(1);
   });
 
-  it.fails("residual: element access on a module-scope `var` receiver does not throw", async () => {
+  it("residual: element access on a module-scope `var` receiver does not throw", async () => {
     expect(
       await runStandalone(`
         var out = 0;

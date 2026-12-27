@@ -25,9 +25,10 @@ type Expand = (instr: IrInstr) => readonly IrInstr[];
 type MemberGet = Extract<IrInstr, { kind: "dyn.member_get" }>;
 type Truthy = Extract<IrInstr, { kind: "dyn.truthy" }>;
 
-/** A string method's call: the read of its callee, and what it is named. */
+/** A string method's call: the read of its callee, the property that is read, and the method that a string has there. */
 interface StringCall {
   readonly read: MemberGet;
+  readonly property: string;
   readonly name: NonNullable<ReturnType<typeof nativeStringMethod>>;
 }
 
@@ -42,11 +43,18 @@ function stringCallsOf(
     for (const root of block.instrs)
       forEachInstrDeep(root, (instr) => {
         if (instr.kind !== "call" || closureMethodArity(instr.target.name) === undefined) return;
-        const name = nativeStringMethod(methodNameOfCall(instr, definitions));
+        const property = methodNameOfCall(instr, definitions);
+        const name = nativeStringMethod(property);
         const callee = instr.args[1]!;
         const read = definitions.get(uncoerced(callee, definitions)) as MemberGet;
-        if (name === undefined || useCounts.get(callee) !== 1 || useCounts.get(read.result!) !== 1) return;
-        calls.set(instr.result!, { read, name });
+        if (
+          property === undefined ||
+          name === undefined ||
+          useCounts.get(callee) !== 1 ||
+          useCounts.get(read.result!) !== 1
+        )
+          return;
+        calls.set(instr.result!, { read, property, name });
       });
   return calls;
 }
@@ -91,10 +99,11 @@ export function directStringCalls(
   /** Only tests that a call answers itself stay here once the call is met. */
   const tests = answerTests(fn, calls, useCounts);
   const answerOf: CallAnswer = (call, kindsOf) => {
-    const { read, name } = calls.get(call.result!) ?? {};
-    if (name === undefined) return undefined;
-    const receiver = kindsOf(read!.recv);
-    const isRealms = receiver.every((kind) => kind === "string") || b.program.memberIsRealms?.(name) === true;
+    const stringCall = calls.get(call.result!);
+    if (stringCall === undefined) return undefined;
+    const { read, property, name } = stringCall;
+    const receiver = kindsOf(read.recv);
+    const isRealms = receiver.every((kind) => kind === "string") || b.program.memberIsRealms?.(property) === true;
     const answer = isRealms ? stringMethodAnswer(name, receiver) : undefined;
     return answer && (receiver.length === 0 ? [] : [answer]);
   };

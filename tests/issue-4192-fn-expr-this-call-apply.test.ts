@@ -89,10 +89,10 @@ describe("#4192 `this` through .call/.apply on a variable-held function expressi
     `);
   });
 
-  it("a NULL receiver still yields `undefined` (the spec row that must not move)", async () => {
+  it("a NULL receiver of a function of strict code is `null`", async () => {
     await expectBoth(`
       var g = function () { return typeof this; };
-      __r = g.call(null) === "undefined" ? 1 : 0;
+      __r = g.call(null) === "object" ? 1 : 0;
     `);
   });
 

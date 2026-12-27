@@ -98,7 +98,7 @@ function classifyImport(entry: WasmModule["imports"][number]): HostImportPolicy 
 }
 
 /** Build a deterministic, machine-readable policy inventory for every import. */
-export function buildHostImportInventory(mod: WasmModule): HostImportInventoryEntry[] {
+export function buildHostImportInventory(mod: WasmModule<unknown>): HostImportInventoryEntry[] {
   return mod.imports.map((entry) =>
     Object.freeze({
       module: entry.module,

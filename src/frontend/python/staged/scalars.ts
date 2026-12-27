@@ -113,6 +113,13 @@ export function compared(
   if (!compare) return undefined;
   const [one, two] = [left as Scalar, right as Scalar];
   const comparable = ({ value }: Constant): number | string => (typeof value === "string" ? value : Number(value));
+  // Python goes by whole characters, JavaScript by halves of those beyond U+FFFF.
+  if (one.kind === "str" && two.kind === "str" && /[\ud800-\udfff]/.test(one.value + two.value)) {
+    const [codes, others] = [one, two].map(({ value }) => [...value].map((char) => char.codePointAt(0)!));
+    const place = codes!.findIndex((code, index) => code !== others![index]);
+    const [first, second] = place < 0 ? [codes!.length, others!.length] : [codes![place]!, others![place] ?? -1];
+    return bool(compare(first, second));
+  }
   if (isConstant(one) && isConstant(two)) return bool(compare(comparable(one), comparable(two)));
   // Not for a float, which can be nan.
   if (typeName(one) === "int" && keyOf(one) === keyOf(two)) return bool(compare(0, 0));

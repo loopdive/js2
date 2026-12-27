@@ -4,7 +4,7 @@ import type { ImportDescriptor } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
 
 /** The module's imports that `buildImports` supplies. */
-function buildImportManifest(mod: WasmModule): ImportDescriptor[] {
+function buildImportManifest(mod: WasmModule<unknown>): ImportDescriptor[] {
   return mod.imports.flatMap((entry) => {
     const service = embedderServiceOf(entry);
     return service ? [{ module: entry.module, name: entry.name, kind: "func" as const, intent: service.intent }] : [];
