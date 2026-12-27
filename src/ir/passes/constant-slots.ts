@@ -4,14 +4,14 @@
  * keeps in such a variable whether another one holds a number, and where the kinds are known it always does.
  */
 import { slotSsaOf, unguarded, type SlotDef, type SlotValue } from "../analysis/slot-ssa.js";
-import { valueDefinitions } from "../program/prepared-value-flow.js";
+import { definitionsOf } from "../analysis/value-ranges.js";
 import type { IrFunction, IrInstr, IrInstrConst, IrValueId } from "../nodes.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 export function constantSlots(fn: IrFunction): IrFunction {
   const reaching = fn.slots?.length ? slotSsaOf(fn)?.reaching : undefined;
   if (!reaching) return fn;
-  const definitions = valueDefinitions(fn);
+  const definitions = definitionsOf(fn);
   const constants = new Map<IrValueId, IrInstrConst>();
   for (const [read, def] of reaching) {
     const constant = constantOf(def, definitions);

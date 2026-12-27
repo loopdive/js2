@@ -97,6 +97,7 @@ export const VALUE_KIND = {
  */
 export const VALUE_BRIDGE_WRAPPER = new RegExp(`^${VALUE_BRIDGE_PREFIX}(call|rest|scalar)_([A-Za-z0-9]+)_(.*)$`);
 
+/** `Float16Array` is last: an engine that lacks it gets no further than the type of an array it has. */
 export const TYPED_ARRAY_NAMES = [
   "Uint8Array",
   "Uint8ClampedArray",
@@ -109,5 +110,6 @@ export const TYPED_ARRAY_NAMES = [
   "Float64Array",
   "BigInt64Array",
   "BigUint64Array",
+  "Float16Array",
 ] as const;
 export type TypedArrayName = (typeof TYPED_ARRAY_NAMES)[number];

@@ -267,6 +267,10 @@ export function codeImmediates(
       operands = SIMD_OPERANDS.get(sub);
       if (!operands) throw new Error("unsupported SIMD opcode " + sub);
       visit?.(offset, op, sub, fn);
+    } else if (op === 0xfe) {
+      const sub = r.u32();
+      operands = ["memarg"]; // Every atomic operation but `atomic.fence`, which js2 does not write.
+      visit?.(offset, op, sub, fn);
     } else if (op === 0xfb || op === 0xfc) {
       const sub = r.u32();
       if (sub > (op === 0xfb ? 30 : 17)) throw new Error("unsupported prefixed Wasm opcode");
