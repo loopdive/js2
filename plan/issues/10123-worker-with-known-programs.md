@@ -1,7 +1,7 @@
 ---
 id: 10123
 title: "Worker for programs that are known while js2 compiles"
-status: ready
+status: in-progress
 created: 2026-12-27
 updated: 2026-12-27
 priority: high
@@ -18,21 +18,36 @@ depends_on: [10122]
 
 ## Implementation Plan
 
-- `new Worker(...)` with a file (`"./worker.js"`, `new URL("./worker.js", import.meta.url)`) or, with `eval: true`, with a text
-  whose value the compiler knows. The parts of a text that are only known at run time may be numbers: a hole becomes a
-  parameter of the program, checked when the worker starts (the rule of `tests/test262-agent-programs.ts`, moved to `src/`).
-- Any other text: a compile warning that names the place, and an error when it is reached, as for other unsupported code.
-- Each program is compiled by itself and lies in a custom section of the main module, as the module for loop helpers does.
-- The host starts the thread and hands it the module and the shared memory: Node and web pages through the generated
-  imports, native through a process of its own, with the shared memory in both. A Wasm runtime without a way to start threads gets an error.
-- `workerData`, `postMessage`, `message`, `terminate`, `parentPort` and `isMainThread`. Values are copied by
-  `src/stdlib/web/structured-clone.ts`; a SharedArrayBuffer travels as its address.
-- A thread that ends, or is stopped at any place: the lock of the shared memory holds the number of the thread that took
-  it, and a function `end(thread)` waits for the lock unless that thread has it. Then it walks the list from its first waiter
-  along `next`, whose one write is what puts a waiter in or takes it out, drops those of the thread and writes the links back
-  and the end of the list again. The host calls it once the thread is gone.
-- A web page's own thread cannot sleep: such a program gives its host the turn instead (`yieldsToHost`), and the host enters
-  it again at the deadline or when its mail changes (`Atomics.waitAsync` on it in JavaScript).
-- Timers use their blocks again, so that a program can run for ever.
+The programs of `Worker`s are known while js2 compiles, each is compiled by itself, and the module of the program that
+starts them holds them. What starts a thread is the host, through one import, `js2:threads.ask`.
 
-Depends on #10122.
+- **Contract**, `src/shared/contracts/thread-host.ts`: the sections `js2:program` and `js2:shared-bytes`, the questions of
+  `ask`, and the record of a thread in the shared memory: its mail, whether it was stopped, how it ended, and the newest
+  message to it and from it.
+- **Compiler**, `src/compiler/worker-programs.ts`: puts a global in place of `node:worker_threads`, finds the texts of
+  `new Worker(text, { eval: true })` by the trial run (`ir/eval/trial`) and among constants, and joins the modules.
+  `src/ir-option/threaded-program.ts` does so for `compile()` and the `js2` command, `src/run/run-program.ts` for the executable that runs a file at once.
+- **Library**, `src/stdlib/worker-threads/`: `Worker`, `MessagePort` and the rest in JavaScript. A message is a structured
+  clone as bytes in a shared block. `stdlib/web/cloneable.ts` holds the rules that `structuredClone` has too.
+- **Hosts**: in Node `src/run/thread-cluster.ts` with a worker thread for each (`runCommand` of `@loopdive/js2/threads` for
+  users), and native `src/native/threads-c.ts` with a process for each. Every thread is a host for those it starts, because
+  its parent may be asleep.
+- **Errors**: a command that is a thread (`isThread`) writes what ends it to a stream of its own, which its host hands to
+  the parent. Before a thread sleeps in the shared memory it prints what it has.
+- **A thread that is ended anywhere** must not leave the lock of the shared memory taken. In Node a stopped thread ends at the
+  next lock it takes. A native host holds the lock itself while it kills a process.
+
+### Acceptance criteria
+
+- `tests/fixtures/worker-messages.cjs` (30 kinds of messages, errors of `postMessage`, transfer, shared buffers, `terminate`,
+  workers in workers) prints on linear memory what it prints in Node; a failing and an endless worker do so on WasmGC and native.
+- The tests of test262 that start agents pass with agents written on top of `Worker` (#10124).
+- Programs without `node:worker_threads` keep their bytes.
+- Quality: one place for each rule of structured cloning, one library for all targets, no host knowledge in it.
+
+### Left for later
+
+- Programs in files (`new Worker("./worker.js")`), `onmessage`, `MessageChannel`, `messageerror`, the global `Worker` of web pages.
+- A module for a JavaScript engine that is no WASI command: its main thread would have to give its host the turn.
+- Current Wasmtime starts no threads, so there such a program needs another host, such as Node.
+- Each worker program holds the runtime parts it uses: 1 to 2 MB with a quick build.
