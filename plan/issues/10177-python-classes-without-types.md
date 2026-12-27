@@ -53,6 +53,11 @@ Node 24, 2026-12-27, 300,000 rounds of a vector class without annotations (two c
 Of the 908 programs of earlier reviews none is worse and 5 more run. 820 generated programs with classes print what
 CPython prints. Test: `tests/issue-9882-python-objects.test.ts`, fixtures `classes-without-types` and `fields`.
 
-Not in this change: an instance as an object, for example in a list beside a text that a function takes without a known type.
+An independent review compared 832 more programs. It found no wrong output, an endless translation of `self.x = [self.x]`, and
+trees whose first node has no children refused. Both are fixed: a place that changes its type more than 8 times is an object, and a
+`None` that comes first says nothing about what else comes there. The methods of a class without any annotation now calculate with
+integers of any length, also those without parameters.
+
+Not in this change: `a.kids[0]` and `for kid in a.kids` where `kids` can be None and has instances inside (the next issue), and an instance as an object, for example in a list beside a text that a function takes without a known type.
 It is refused with a message. Numbers that are `int` in one instance and `float` in another are objects when the program
 calculates with them, which is right and slow.

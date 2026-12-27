@@ -239,7 +239,7 @@ function kindOf(type: ValueType): string {
 
 /** The method that can answer `operator` for two instances of `type`. */
 const orderOf = (type: InstanceType, operator: OrderComparison): PythonFunction | undefined =>
-  operator === "<" || operator === ">" ? type.method("__lt__") : undefined;
+  operator === "<" || operator === ">" ? type.special("__lt__") : undefined;
 
 /** The order of two instances; undefined if their class has none. */
 function ordered(

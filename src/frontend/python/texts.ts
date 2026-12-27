@@ -79,7 +79,7 @@ const SCALAR_TEXTS: Readonly<Record<ScalarType, (body: PythonBody, value: Python
 
 function textMethod(type: InstanceType, names: readonly string[], at: Node): PythonFunction {
   for (const name of names) {
-    const method = type.method(name);
+    const method = type.special(name);
     if (method) return method;
   }
   return refuse(`${type} has no ${names.at(-1)}, and its address is no text to rely on`, at);

@@ -39,7 +39,7 @@ import {
   isForeignField,
   isPattern,
   objectTargetOf,
-  openField,
+  isOpenField,
   store,
   type Target,
   targetOf,
@@ -336,8 +336,7 @@ function valueFor(body: PythonBody, target: Expression, value: Expression): Pyth
   const known = targetType(body, target);
   if (target.kind === "name" && (body.canChangeType(target.name) || (body.objects && body.isInferred(target.name))))
     return lowerExpression(body, value, known);
-  const open = openField(body, target);
-  if (open) return lowerExpression(body, value, expectedFor(body, value, open.type));
+  if (isOpenField(body, target)) return lowerExpression(body, value, expectedFor(body, value, known));
   if (!known) return lowerExpression(body, value);
   return typedOr(
     body,

@@ -17,6 +17,9 @@ export const TRANSLATE_AGAIN: unique symbol = Symbol("translate again");
 /** What the variables of a module are known under, beside those of its functions. */
 export const MODULE = "module";
 
+/** A place that changes its type more often than that can hold something that contains it: `self.x = [self.x]`. */
+const MAX_CHANGES = 8;
+
 /** More copies of one empty literal than any program needs whose types do not grow without end. */
 const MAX_COPIES = 50;
 
@@ -102,8 +105,9 @@ export class ObjectKnowledge {
       this.copies.set(place, copies + 1);
       const first = this.inside.size;
       types = Array.from({ length: count }, (_, index): OpenType => {
+        let changes = 0;
         const open = new OpenType(first + index / 2, (type) => {
-          this.found.set(open, type);
+          this.found.set(open, changes++ < MAX_CHANGES ? type : OBJECT);
           return this.restart();
         });
         return open;
@@ -111,6 +115,12 @@ export class ObjectKnowledge {
       this.inside.set(at, types);
     }
     return types;
+  }
+
+  /** The type of the place of an instance (`../places.ts`) or of the `None` that starts one. */
+  openTypeOf(at: Node): OpenType {
+    const [open] = this.openTypes(at, 1)!;
+    return open!;
   }
 
   /** The translation needs the type that `open` stands for, which nothing has told yet. */

@@ -46,7 +46,7 @@ export function boxed(body: PythonBody, value: PythonValue, at: Node): PythonVal
   const { knowledge } = objects;
   if (isAny(type) && knowledge.makeAnyObject()) throw TRANSLATE_AGAIN;
   // A copy would not see what changes the original, so what holds it has to hold an object from the start.
-  if (place && !isInstance(type)) return knowledge.openTypes(place, 1)![0]!.decide(OBJECT);
+  if (place && !isInstance(type)) return knowledge.openTypeOf(place).decide(OBJECT);
   const isNew =
     source?.kind === "name"
       ? body.holdObject(source.name)

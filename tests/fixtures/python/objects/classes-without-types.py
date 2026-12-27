@@ -269,3 +269,63 @@ class Version:
 found = [Version(3, 14), Version(2, 7), Version(3, 9)]
 found.sort()
 print(found, Version(1, 2) > Version(1, 1))
+
+
+class Branch:
+    def __init__(self, value, left=None, right=None):
+        self.value = value
+        self.left = left
+        self.right = right
+
+
+def total(branch):
+    if branch is None:
+        return 0
+    return branch.value + total(branch.left) + total(branch.right)
+
+
+print(total(Branch(1, Branch(2, Branch(4)), Branch(3))))
+
+
+class Wrapped:
+    def __init__(self, inside):
+        self.inside = inside
+
+    def wrap(self):
+        self.inside = [self.inside]
+
+
+wrapped = Wrapped(1)
+wrapped.wrap()
+wrapped.wrap()
+print(wrapped.inside)
+
+
+class Growing:
+    def __init__(self):
+        self.size = 1
+
+    def grow(self):
+        for _ in range(100):
+            self.size *= 3
+
+
+growing = Growing()
+growing.grow()
+print(growing.size)
+
+
+class Label:
+    def __init__(self, text):
+        self.text = text
+
+    def __str__(self):
+        return self.text
+
+
+print(Label("q"))
+label = Label(1)
+try:
+    print(label)
+except TypeError:
+    print("no text")

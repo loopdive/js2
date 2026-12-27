@@ -11,7 +11,7 @@ import { typedOr } from "./objects/fallback.js";
 import { shortInteger } from "./objects/integers.js";
 import { item, setItem, unpacked as partsOfObject } from "./objects/operations.js";
 import { foundAt, hasOpenPlaces, placed } from "./places.js";
-import type { Expression, ExpressionOf } from "./syntax.js";
+import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isList, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
 
@@ -46,10 +46,7 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
           write: (value) => {
             const { initialization, self } = own;
             const { type } = initialization;
-            if (!type.knows(name)) {
-              if (!hasOpenPlaces(type.module)) type.defineField(name, value.type, target);
-              else type.defineOpenField(name, foundAt(type.module, target) ?? value.type, target);
-            }
+            if (!type.knows(name)) defineField(type, name, value.type, target);
             storeField(body, self, name, value, target);
             body.bind(initialization.keyOf(name));
           },
@@ -73,26 +70,32 @@ export function objectTargetOf(body: PythonBody, target: Expression): Target {
   return { read: () => item(body, object, index), write: (value) => setItem(body, object, index, value) };
 }
 
+/** Let the class have the field that `__init__` assigns a value of the type `first` to at `at`. */
+function defineField(type: InstanceType, name: string, first: ValueType, at: Node): void {
+  if (hasOpenPlaces(type.module)) type.defineOpenField(name, foundAt(type.module, at) ?? first, at);
+  else type.defineField(name, first, at);
+}
+
 function storeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Expression): void {
   writeField(body, object, name, fieldValue(body, object.type, name, value), at);
 }
 
 function fieldValue(body: PythonBody, owner: ValueType, name: string, value: PythonValue): PythonValue {
-  const type = isInstance(owner) ? owner.field(name) : undefined;
+  if (!isInstance(owner)) return value;
+  const type = owner.field(name);
   if (!type) return value;
-  const place = (owner as InstanceType).placeOf(name);
+  const place = owner.placeOf(name);
   if (place) return placed(body, value, type, place);
   return adapted(body, type === "int" ? shortInteger(body, value) : value, type);
 }
 
-/** What a field can hold that the program does not declare; undefined for another target. */
-export function openField(body: PythonBody, target: Expression): { readonly type: ValueType | undefined } | undefined {
-  if (target.kind !== "attribute" || !hasOpenPlaces(body.module)) return undefined;
-  const { initialization } = body.unfinished(target.object) ?? {};
-  if (initialization && !initialization.type.knows(target.name)) return { type: foundAt(body.module, target) };
+/** Whether `target` is a field that takes any value, since the program does not declare it. */
+export function isOpenField(body: PythonBody, target: Expression): boolean {
+  if (target.kind !== "attribute") return false;
+  const { type } = body.unfinished(target.object)?.initialization ?? {};
+  if (type && !type.knows(target.name)) return hasOpenPlaces(type.module);
   const owner = targetType(body, target.object);
-  const isOpen = owner && isInstance(owner) && owner.field(target.name) && owner.placeOf(target.name);
-  return isOpen ? { type: owner.field(target.name) } : undefined;
+  return owner !== undefined && isInstance(owner) && owner.placeOf(target.name) !== undefined;
 }
 
 /** The type of what `target` holds, without evaluating it; undefined if that is not known yet. */

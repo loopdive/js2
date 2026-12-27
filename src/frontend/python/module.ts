@@ -119,13 +119,15 @@ function libraryFloat(value: Expression): number | undefined {
   return left.kind === "float" && right.kind === "float" && right.value !== 0 ? left.value / right.value : undefined;
 }
 
+const isMethod = (name: string, definition: FunctionDefinition): boolean => name !== definition.name;
+
 /** The class that a function belongs to, by its first parameter. */
 function receiverOf(
   name: string,
   definition: FunctionDefinition,
   [first]: readonly ValueType[],
 ): InstanceType | undefined {
-  return name !== definition.name && first && isInstance(first) ? first : undefined;
+  return isMethod(name, definition) && first && isInstance(first) ? first : undefined;
 }
 
 export class PythonModule {
@@ -417,15 +419,16 @@ export class PythonModule {
    * without types: its calls say what these are. The same holds for a class whose `__init__` has such.
    */
   requireAll(): void {
-    const untyped = new Set<Definition>();
+    const requireFunction = (name: string, { foreign }: FunctionDefinition): void => {
+      if (!foreign && !this.isUntyped(name)) this.function(name);
+    };
     for (const [name, definition] of this.definitions)
-      if (definition.kind === "class") {
-        if (!this.isUntyped(methodName(name, "__init__"))) this.class(name);
-        else for (const each of [definition, ...definition.methods]) untyped.add(each);
+      if (definition.kind === "function") {
+        if (!isMethod(name, definition)) requireFunction(name, definition);
+      } else if (!this.isUntyped(methodName(name, "__init__"))) {
+        this.class(name);
+        for (const method of definition.methods) requireFunction(methodName(name, method.name), method);
       }
-    for (const [name, definition] of this.definitions)
-      if (definition.kind === "function" && !definition.foreign && !this.isUntyped(name) && !untyped.has(definition))
-        this.function(name);
   }
 
   /** The function `name`, which becomes a part of the program when it is first asked for. */
@@ -435,7 +438,7 @@ export class PythonModule {
     const key = element ? `${name}[${keyOf(element)}]` : name;
     let found = this.functions.get(key);
     if (!found) {
-      const isInitializer = name !== definition.name && definition.name === "__init__";
+      const isInitializer = isMethod(name, definition) && definition.name === "__init__";
       const parameters = definition.parameters.map((each) => {
         if (each.annotation || !this.objects) return this.typeOf(typeOfParameter(each), element);
         return isInitializer && hasOpenPlaces(this) ? typeOfPlace(this, each) : OBJECT;

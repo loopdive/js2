@@ -10,7 +10,7 @@ import { currentType } from "./current-types.js";
 import type { PythonModule } from "./module.js";
 import { isLiteral } from "./literals.js";
 import { boxed } from "./objects/conversions.js";
-import type { OpenType } from "./open-types.js";
+import { isOpen, type OpenType } from "./open-types.js";
 import type { Expression, Node } from "./syntax.js";
 import { OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
@@ -18,21 +18,23 @@ import { adapted, isAny } from "./unions.js";
 /** The code of `module` can have places whose types the program tells. */
 export const hasOpenPlaces = ({ origin, objects }: PythonModule): boolean => origin === "program" && !!objects;
 
-const openAt = (module: PythonModule, at: Node): OpenType => module.objects!.knowledge.openTypes(at, 1)![0]!;
+const openAt = (module: PythonModule, at: Node): OpenType => module.objects!.knowledge.openTypeOf(at);
 
-/** The type of the place `at`, an `OpenType` as long as nothing tells it. */
+/** The type of the place `at` for code that uses its value: an `OpenType` as long as nothing tells it. */
 export const typeOfPlace = (module: PythonModule, at: Node): ValueType => currentType(module, openAt(module, at), at);
 
-/** The same, but undefined as long as nothing tells it: the first value can. */
+/** The type of the place `at` for code that stores a value there, which tells the type where this is undefined. */
 export const foundAt = (module: PythonModule, at: Node): ValueType | undefined =>
   module.objects!.knowledge.typeFor(openAt(module, at)) && typeOfPlace(module, at);
 
 /**
- * What `lowerExpression` should expect of `value` for a place of `type`, if that is known. What else comes to a place
- * that starts with None says of what type that is.
+ * What `lowerExpression` should expect of `value` for a place of `type`, if that is known. A `None` that comes first says
+ * nothing about the other values, so what it stands beside is a type of its own that one of these tells.
  */
 export function expectedFor(body: PythonBody, value: Expression, type: ValueType | undefined): ValueType | undefined {
-  if (value.kind === "none") return commonType(body.module, [type ?? typeOfPlace(body.module, value)], true);
+  const { module } = body;
+  if (value.kind === "none")
+    return commonType(module, [type && !isOpen(type) ? type : typeOfPlace(module, value)], true);
   // An expected type narrows an `Any`, but nothing is declared here.
   return isLiteral(value) ? type : undefined;
 }

@@ -103,15 +103,15 @@ export class InstanceType extends ReferenceType {
     const { name } = definition;
     if (!name.startsWith("__")) return;
     if (!SPECIAL_METHODS.has(name)) refuse(`the method '${name}' is not supported`, definition);
-    // What it is without types depends on the fields.
-    if (!this.hasVersions(name)) this.checkSignature(this.method(name)!);
+    // The version for instances needs the fields, so `special` checks it.
+    if (name === "__init__" || !this.isUntyped(name)) this.checkSignature(this.method(name)!);
   }
 
   private checkSignature({ definition, parameters, returns }: PythonFunction): void {
     const { name } = definition;
     const result = SPECIAL_METHODS.get(name);
-    // An object is checked where Python calls the method (`callSpecial`).
-    if (result && returns !== result && (returns !== OBJECT || definition.returns))
+    // If the answer can be of several types, `callSpecial` checks it.
+    if (result && returns !== result && (typeof returns === "string" || definition.returns))
       refuse(`${name} has to return ${result}`, definition);
     if (name === "__lt__" && (parameters.length !== 2 || parameters[1] !== this))
       refuse(`${name} takes the instance and another ${this}`, definition);
@@ -123,19 +123,31 @@ export class InstanceType extends ReferenceType {
   }
 
   method(name: string): PythonFunction | undefined {
+    return this.module.function(methodName(this.definition.name, name));
+  }
+
+  /** A special method, which Python calls with instances of the class. */
+  special(name: string): PythonFunction | undefined {
+    if (!this.isUntyped(name)) return this.method(name);
     const own = methodName(this.definition.name, name);
-    if (!this.hasVersions(name)) return this.module.function(own);
     const { parameters } = this.module.definition(own) as FunctionDefinition;
-    // Python calls the special ones with instances of the class.
     const types = parameters.map(({ annotation }) => (annotation ? this.module.typeOf(annotation) : this));
     const found = this.module.version(own, types);
     this.checkSignature(found);
     return found;
   }
 
-  /** Whether each call of the method says what types its parameters have. The places of `__init__` have one type each. */
-  private hasVersions(name: string): boolean {
-    return name !== "__init__" && this.module.isUntyped(methodName(this.definition.name, name));
+  /** Whether the program leaves out types of the method `name`. */
+  private isUntyped(name: string): boolean {
+    return this.module.isUntyped(methodName(this.definition.name, name));
+  }
+
+  /** Whether the class has no annotation at all. */
+  get isPlain(): boolean {
+    const { fields, methods } = this.definition;
+    const isPlain = ({ parameters: [, ...others], returns }: FunctionDefinition): boolean =>
+      !returns && !others.some(({ annotation }) => annotation);
+    return !fields.length && methods.every(isPlain);
   }
 
   /** What reads or writes a field of a foreign class. */

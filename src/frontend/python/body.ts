@@ -145,11 +145,13 @@ export class PythonBody {
   }
 
   /**
-   * Whether the code here is that of a function with a parameter or a result without a type. Its author says nothing about how large
-   * integers get, so one that can be too long for a number is an `INTEGER`.
+   * Whether the code here is that of a function with a parameter or a result without a type, or of a class without any
+   * annotation. Its author says nothing about how large integers get, so one that can be too long for a number is an
+   * `INTEGER`.
    */
   get hasLongIntegers(): boolean {
-    return this.module.origin === "program" && !!this.owner && isUntyped(this.owner.definition);
+    const { module, owner } = this;
+    return module.origin === "program" && !!owner && (isUntyped(owner.definition) || !!owner.receiver?.isPlain);
   }
 
   /** The variables of the code here that hold objects, as far as that is known. */
