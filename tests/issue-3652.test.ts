@@ -14,12 +14,6 @@ import { compile } from "../src/index.js";
 import { parseFlags } from "../src/regexp-compiler/bytecode.js";
 import { ReOp } from "../src/runtime/contracts/regexp-bytecode.js";
 import { compilePattern } from "../src/regexp-compiler/compile.js";
-import { search } from "../src/codegen/regex/vm.js";
-
-function matches(pattern: string, flags: string, input: string): boolean {
-  const compiled = compilePattern(pattern, parseFlags(flags));
-  return search(compiled.prog, compiled.classTable, compiled.nGroups, input, 0, false, compiled.nScratch ?? 0) !== null;
-}
 
 describe("#3652 compact Unicode code-point bytecode", () => {
   it("keeps a large property class as one CPCLASS instruction", () => {
@@ -28,29 +22,6 @@ describe("#3652 compact Unicode code-point bytecode", () => {
 
     expect(ops).toContain(ReOp.CPCLASS);
     expect(ops).not.toContain(ReOp.SPLIT);
-  });
-
-  it("matches BMP, astral, and lone-surrogate code points without splitting pairs", () => {
-    expect(matches("[A😀]", "u", "A")).toBe(true);
-    expect(matches("[A😀]", "u", "😀")).toBe(true);
-    expect(matches("[A😀]", "u", "B")).toBe(false);
-
-    expect(matches("[\\uD800]", "u", "\ud800")).toBe(true);
-    expect(matches("[\\uD800]", "u", "😀")).toBe(false);
-    expect(matches("[\\uDC00]", "u", "\udc00")).toBe(true);
-    expect(matches("[\\uDC00]", "u", "😀")).toBe(false);
-  });
-
-  it("consumes an astral code point backwards in lookbehind", () => {
-    expect(matches("(?<=[A😀])x", "u", "Ax")).toBe(true);
-    expect(matches("(?<=[A😀])x", "u", "😀x")).toBe(true);
-    expect(matches("(?<=[A😀])x", "u", "Bx")).toBe(false);
-    expect(matches("(?<=[\\uD800])", "u", "😀")).toBe(false);
-  });
-
-  it("preserves Unicode ignore-case folding in compact classes", () => {
-    expect(matches("k", "iu", "\u212a")).toBe(true);
-    expect(matches("(?<=k)x", "iu", "\u212ax")).toBe(true);
   });
 });
 

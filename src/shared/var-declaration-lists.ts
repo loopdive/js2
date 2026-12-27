@@ -12,7 +12,6 @@
 // script-level for-in or for-of head (`ScriptVarModel`).
 
 import { ts } from "../ts-api.js";
-import { ARRAY_UNSCOPABLES } from "./contracts/array-unscopables.js";
 import { opensVarScope } from "./var-scopes.js";
 
 /** A `var` list: not `let`, `const`, `using` or `await using`. */
@@ -94,15 +93,6 @@ export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): b
  * No caller has a default: each names its model.
  */
 export type ScriptVarModel = "statement-and-for-heads" | "with-for-in-of-heads";
-
-// Array.prototype @@unscopables is the one built-in exception to a plain HasProperty lookup: refuse the names it
-// can mask.
-const UNSCOPABLE_NAMES: ReadonlySet<string> = new Set(ARRAY_UNSCOPABLES);
-
-/** Names for which a native object-environment lookup can use HasProperty alone. */
-export function preparedWithBindingName(name: string): boolean {
-  return !UNSCOPABLE_NAMES.has(name);
-}
 
 /**
  * The binding a name in a `with` statement (a function in its body included) has past the object environment, which

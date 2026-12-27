@@ -10,8 +10,10 @@
 // timestamp. Standalone has no timezone DB, so every format is rendered in UTC
 // (matching the deterministic-clock / UTC-for-local decisions of the earlier
 // #2164 slices); the expected values below are Node's output under `TZ=UTC`.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /**
  * Compile in standalone mode and decode a native-string formatter result back
@@ -30,8 +32,8 @@ async function dateFormat(method: string, ts: number): Promise<string> {
   // No host-import leak — pure standalone module.
   expect((r.imports ?? []).map((i) => i.name)).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const ex = instance.exports as { build(): void; len(): number; at(i: number): number };
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as { build(): void; len(): number; at(i: number): number };
   ex.build();
   let s = "";
   for (let i = 0; i < ex.len(); i++) s += String.fromCharCode(ex.at(i));
@@ -91,20 +93,6 @@ describe("#2164 (formatters) — standalone Date string formats", () => {
     }
   });
 
-  it("toLocaleDateString falls back to the date form (Intl-free)", async () => {
-    expect(await dateFormat("toLocaleDateString", 1700000000000)).toBe("Tue Nov 14 2023");
-  });
-
-  it("toLocaleTimeString falls back to HH:mm:ss (Intl-free)", async () => {
-    expect(await dateFormat("toLocaleTimeString", 1700000000000)).toBe("22:13:20");
-  });
-
-  it("toLocaleString falls back to the full string form (Intl-free)", async () => {
-    expect(await dateFormat("toLocaleString", 0)).toBe(
-      "Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)",
-    );
-  });
-
   it("weekday is correct across positive and negative timestamps", async () => {
     // Spot-check the weekday computation: Jan 1 1970 = Thu; Nov 14 2023 = Tue;
     // Dec 31 1969 = Wed; a Sunday (Jan 4 1970 = day 3 → 3*86400000).
@@ -124,12 +112,124 @@ describe("#2164 (formatters) — standalone Date string formats", () => {
       `;
       const r = await compile(src, { target: "standalone" });
       expect(r.success, JSON.stringify(r.errors)).toBe(true);
-      const { instance } = await WebAssembly.instantiate(r.binary, {});
-      const ex = instance.exports as { build(): void; len(): number; at(i: number): number };
+      const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+      const ex = wrapCompiledExports(r, instance) as { build(): void; len(): number; at(i: number): number };
       ex.build();
       let s = "";
       for (let i = 0; i < ex.len(); i++) s += String.fromCharCode(ex.at(i));
       expect(s, `${method}(Invalid Date)`).toBe("Invalid Date");
     }
   });
+});
+
+describe("#2164 formatters) — standalone Date string formats", () => {
+  itAnswersAsNode([
+    [
+      "toLocaleDateString falls back to the date form (Intl-free)",
+      `let g: string = "";
+export function build(): void { g = new Date(1700000000000).toLocaleDateString(); }
+export function len(): number { return g.length; }
+export function at(i: number): number { return g.charCodeAt(i); }`,
+      [
+        ["build"],
+        ["len"],
+        ["at", 0],
+        ["at", 1],
+        ["at", 2],
+        ["at", 3],
+        ["at", 4],
+        ["at", 5],
+        ["at", 6],
+        ["at", 7],
+        ["at", 8],
+        ["at", 9],
+        ["at", 10],
+        ["at", 11],
+        ["at", 12],
+        ["at", 13],
+        ["at", 14],
+      ],
+    ],
+    [
+      "toLocaleTimeString falls back to HH:mm:ss (Intl-free)",
+      `let g: string = "";
+export function build(): void { g = new Date(1700000000000).toLocaleTimeString(); }
+export function len(): number { return g.length; }
+export function at(i: number): number { return g.charCodeAt(i); }`,
+      [["build"], ["len"], ["at", 0], ["at", 1], ["at", 2], ["at", 3], ["at", 4], ["at", 5], ["at", 6], ["at", 7]],
+    ],
+    [
+      "toLocaleString falls back to the full string form (Intl-free)",
+      `let g: string = "";
+export function build(): void { g = new Date(0).toLocaleString(); }
+export function len(): number { return g.length; }
+export function at(i: number): number { return g.charCodeAt(i); }`,
+      [
+        ["build"],
+        ["len"],
+        ["at", 0],
+        ["at", 1],
+        ["at", 2],
+        ["at", 3],
+        ["at", 4],
+        ["at", 5],
+        ["at", 6],
+        ["at", 7],
+        ["at", 8],
+        ["at", 9],
+        ["at", 10],
+        ["at", 11],
+        ["at", 12],
+        ["at", 13],
+        ["at", 14],
+        ["at", 15],
+        ["at", 16],
+        ["at", 17],
+        ["at", 18],
+        ["at", 19],
+        ["at", 20],
+        ["at", 21],
+        ["at", 22],
+        ["at", 23],
+        ["at", 24],
+        ["at", 25],
+        ["at", 26],
+        ["at", 27],
+        ["at", 28],
+        ["at", 29],
+        ["at", 30],
+        ["at", 31],
+        ["at", 32],
+        ["at", 33],
+        ["at", 34],
+        ["at", 35],
+        ["at", 36],
+        ["at", 37],
+        ["at", 38],
+        ["at", 39],
+        ["at", 40],
+        ["at", 41],
+        ["at", 42],
+        ["at", 43],
+        ["at", 44],
+        ["at", 45],
+        ["at", 46],
+        ["at", 47],
+        ["at", 48],
+        ["at", 49],
+        ["at", 50],
+        ["at", 51],
+        ["at", 52],
+        ["at", 53],
+        ["at", 54],
+        ["at", 55],
+        ["at", 56],
+        ["at", 57],
+        ["at", 58],
+        ["at", 59],
+        ["at", 60],
+        ["at", 61],
+      ],
+    ],
+  ]);
 });

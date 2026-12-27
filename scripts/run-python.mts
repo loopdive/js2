@@ -12,6 +12,7 @@ import { compileEvaluatedPython, compilePython, runPython } from "../src/compile
 import { PythonCompileError } from "../src/frontend/python/diagnostics.js";
 import type { SourceFile } from "../src/frontend/python/staged/program.js";
 import { buildExecutable } from "../src/native/build-executable.js";
+import { PYTHON_MAIN } from "../src/native/python-c.js";
 import { withTorch } from "./native-torch/library.mjs";
 
 const { values, positionals } = parseArgs({
@@ -50,8 +51,8 @@ try {
     ? compileEvaluatedPython({ name: file, text }, besides, { hostKernels, backend })
     : compilePython(text, { backend, fileName: file });
   if (out) writeFileSync(out, module);
-  if (native && torch) withTorch(torch, (library) => buildExecutable(module, native, { python: true, library }));
-  else if (native) buildExecutable(module, native, { python: true });
+  if (native && torch) withTorch(torch, (library) => buildExecutable(module, native, { library }, PYTHON_MAIN));
+  else if (native) buildExecutable(module, native, {}, PYTHON_MAIN);
   else if (!hostKernels) {
     const { output, error } = await runPython(module);
     process.stdout.write(output);

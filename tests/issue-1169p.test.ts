@@ -16,41 +16,22 @@
 // param while a separate legacy `builder()` constructs the array (since
 // `ArrayLiteralExpression` is not yet IR-lowered — see #1169o).
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
-import { buildImports } from "../src/runtime.js";
-
-const ENV_STUB = {
-  console_log_number: () => {},
-  console_log_string: () => {},
-  console_log_bool: () => {},
-};
+import { wrapCompiledExports } from "../src/runtime.js";
 
 interface InstantiateResult {
   instance: WebAssembly.Instance;
   exports: Record<string, unknown>;
 }
 
-async function compileAndInstantiate(source: string, experimentalIR: boolean): Promise<InstantiateResult> {
-  const r = await compile(source, { experimentalIR });
+async function compileAndInstantiate(source: string): Promise<InstantiateResult> {
+  const r = await compile(source);
   if (!r.success) {
-    throw new Error(`compile failed (${experimentalIR ? "IR" : "legacy"}): ${r.errors[0]?.message ?? "unknown"}`);
+    throw new Error(`compile failed (${"IR"}): ${r.errors[0]?.message ?? "unknown"}`);
   }
-  const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, {
-    env: built.env,
-    string_constants: built.string_constants,
-  });
-  return { instance, exports: instance.exports as Record<string, unknown> };
-}
-
-function selectionFor(source: string): Set<string> {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true });
-  return new Set(sel.funcs);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return { instance, exports: wrapCompiledExports(r, instance) as Record<string, unknown> };
 }
 
 describe("#1169p — IR Phase 4 Slice 13: String + Array prototype methods", () => {
@@ -65,19 +46,10 @@ describe("#1169p — IR Phase 4 Slice 13: String + Array prototype methods", () 
       }
     `;
 
-    it("IR selector claims lenOf", () => {
-      const sel = selectionFor(source);
-      expect(sel.has("lenOf"), `expected 'lenOf' claimed; got: ${[...sel].join(", ")}`).toBe(true);
-    });
-
     it("IR-compiled and legacy-compiled produce the same length", async () => {
-      const legacy = await compileAndInstantiate(source, false);
-      const ir = await compileAndInstantiate(source, true);
-      const arrLegacy = (legacy.exports.builder as () => unknown)();
+      const ir = await compileAndInstantiate(source);
       const arrIr = (ir.exports.builder as () => unknown)();
-      const legacyLen = (legacy.exports.lenOf as (a: unknown) => number)(arrLegacy);
       const irLen = (ir.exports.lenOf as (a: unknown) => number)(arrIr);
-      expect(legacyLen).toBe(4);
       expect(irLen).toBe(4);
     });
   });
@@ -90,17 +62,9 @@ describe("#1169p — IR Phase 4 Slice 13: String + Array prototype methods", () 
       }
     `;
 
-    it("IR selector claims lenPlusOne", () => {
-      const sel = selectionFor(source);
-      expect(sel.has("lenPlusOne")).toBe(true);
-    });
-
     it("matches between IR and legacy", async () => {
-      const legacy = await compileAndInstantiate(source, false);
-      const ir = await compileAndInstantiate(source, true);
-      const a1 = (legacy.exports.builder as () => unknown)();
+      const ir = await compileAndInstantiate(source);
       const a2 = (ir.exports.builder as () => unknown)();
-      expect((legacy.exports.lenPlusOne as (a: unknown) => number)(a1)).toBe(4);
       expect((ir.exports.lenPlusOne as (a: unknown) => number)(a2)).toBe(4);
     });
   });
@@ -114,17 +78,9 @@ describe("#1169p — IR Phase 4 Slice 13: String + Array prototype methods", () 
       }
     `;
 
-    it("IR selector claims isNonEmpty", () => {
-      const sel = selectionFor(source);
-      expect(sel.has("isNonEmpty")).toBe(true);
-    });
-
     it("matches between IR and legacy", async () => {
-      const legacy = await compileAndInstantiate(source, false);
-      const ir = await compileAndInstantiate(source, true);
-      const a1 = (legacy.exports.builder as () => unknown)();
+      const ir = await compileAndInstantiate(source);
       const a2 = (ir.exports.builder as () => unknown)();
-      expect((legacy.exports.isNonEmpty as (a: unknown) => number)(a1)).toBe(1);
       expect((ir.exports.isNonEmpty as (a: unknown) => number)(a2)).toBe(1);
     });
   });
@@ -138,19 +94,10 @@ describe("#1169p — IR Phase 4 Slice 13: String + Array prototype methods", () 
       }
     `;
 
-    it("IR selector claims sumLen", () => {
-      const sel = selectionFor(source);
-      expect(sel.has("sumLen")).toBe(true);
-    });
-
     it("matches between IR and legacy", async () => {
-      const legacy = await compileAndInstantiate(source, false);
-      const ir = await compileAndInstantiate(source, true);
-      const a1 = (legacy.exports.builder1 as () => unknown)();
-      const b1 = (legacy.exports.builder2 as () => unknown)();
+      const ir = await compileAndInstantiate(source);
       const a2 = (ir.exports.builder1 as () => unknown)();
       const b2 = (ir.exports.builder2 as () => unknown)();
-      expect((legacy.exports.sumLen as (a: unknown, b: unknown) => number)(a1, b1)).toBe(5);
       expect((ir.exports.sumLen as (a: unknown, b: unknown) => number)(a2, b2)).toBe(5);
     });
   });
@@ -168,11 +115,8 @@ describe("#1169p — IR Phase 4 Slice 13: String + Array prototype methods", () 
     `;
 
     it("compiles + runs identically under both modes", async () => {
-      const legacy = await compileAndInstantiate(source, false);
-      const ir = await compileAndInstantiate(source, true);
-      const a1 = (legacy.exports.builder as () => unknown)();
+      const ir = await compileAndInstantiate(source);
       const a2 = (ir.exports.builder as () => unknown)();
-      expect((legacy.exports.takeFirst as (a: unknown) => number)(a1)).toBe(1);
       expect((ir.exports.takeFirst as (a: unknown) => number)(a2)).toBe(1);
     });
   });

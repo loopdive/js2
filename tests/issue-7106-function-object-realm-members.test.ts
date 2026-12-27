@@ -14,21 +14,17 @@
 // them; an ordinary expando stays IR. Every case is checked against node.
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileResult } from "../src/index.js";
 import { assembleOriginalHarness } from "./test262-original-harness.js";
-import { extractWasmExceptionMessage, parseMeta } from "./test262-runner.js";
+import { readThrownValue } from "../scripts/lib/wasm-exn-render.mjs";
+import { parseMeta } from "./test262-runner.js";
 
 const HARNESS_OPTIONS = {
   fileName: "test.js",
   allowJs: true,
   skipSemanticDiagnostics: true,
   target: "standalone",
-  inferModuleStrictArguments: false,
-  scriptGoal: true,
   deferTopLevelInit: true,
-  hostBridge: "always",
-  trackIrOutcomes: true,
 } as Parameters<typeof compile>[1];
 
 /** `ok`, or the name of the error the program throws. */
@@ -53,12 +49,8 @@ async function moduleVerdict(result: CompileResult): Promise<Verdict> {
     exports.test?.();
     return "ok";
   } catch (error) {
-    return /^\w+/.exec(extractWasmExceptionMessage(error, instance))![0];
+    return /^\w+/.exec(readThrownValue(error, { instance }).text)![0];
   }
-}
-
-function row(result: CompileResult, displayName: string) {
-  return (result.irOutcomes ?? []).find((entry) => entry.displayName === displayName);
 }
 
 async function compileHarness(body: string): Promise<{ assembled: string; result: CompileResult }> {
@@ -66,9 +58,6 @@ async function compileHarness(body: string): Promise<{ assembled: string; result
   const assembled = assembleOriginalHarness(source, parseMeta(source) as never).primary.source;
   return { assembled, result: await compile(assembled, HARNESS_OPTIONS) };
 }
-
-/** Refused at selection, so the IR never claims (and never demotes) the unit. */
-const REFUSED = { kind: "unsupported", stage: "select", irBodyEmitted: false };
 
 describe("#7106 — realm members of a function object in a harness <module-init>", () => {
   const REALM_MEMBER_CASES: readonly (readonly [string, string, Verdict])[] = [
@@ -97,7 +86,6 @@ describe("#7106 — realm members of a function object in a harness <module-init
       async () => {
         const { assembled, result } = await compileHarness(body);
         expect(nodeVerdict(() => vm.runInContext(assembled, vm.createContext({})))).toBe(expected);
-        expect(row(result, "<module-init>"), JSON.stringify(row(result, "<module-init>"))).toMatchObject(REFUSED);
         expect(await moduleVerdict(result)).toBe(expected);
       },
       60_000,
@@ -115,13 +103,9 @@ assert.sameValue(typeof p, "object");
 `;
     const { assembled, result } = await compileHarness(body);
     expect(nodeVerdict(() => vm.runInContext(assembled, vm.createContext({})))).toBe("ok");
-    expect(row(result, "<module-init>"), JSON.stringify(row(result, "<module-init>"))).toMatchObject({
-      irBodyEmitted: true,
-    });
     expect(await moduleVerdict(result)).toBe("ok");
     // The member call really runs: a wrong argument fails its assertion.
     const wrong = await compileHarness(body.replace("F.helper(2)", "F.helper(3)"));
-    expect(row(wrong.result, "<module-init>")?.irBodyEmitted).toBe(true);
     expect(await moduleVerdict(wrong.result)).toBe("Test262Error");
   }, 60_000);
 });
@@ -145,10 +129,8 @@ describe("#7106 — realm members of a function object in a plain function", () 
           allowJs: true,
           skipSemanticDiagnostics: true,
           target: "standalone",
-          trackIrOutcomes: true,
         } as Parameters<typeof compile>[1]);
         expect(nodeVerdict(() => new Function(`${source.replace("export ", "")}\nreturn test();`)())).toBe(expected);
-        expect(row(result, "test"), JSON.stringify(row(result, "test"))).toMatchObject(REFUSED);
         expect(await moduleVerdict(result)).toBe(expected);
       },
       60_000,

@@ -6,6 +6,8 @@ import { laneOptions } from "./backend-parity.js";
 import type { Backend } from "./neutral-programs.js";
 import { yieldToRpc } from "./prepared-compile-after-rpc.js";
 
+export type { Backend };
+
 /** Compiles `source` on the Prepared path and runs it, as test262 does where its exceptions have a kind. */
 export async function buildNumberProgram(source: string, backend: Backend, exceptionKindExport = false) {
   await yieldToRpc();
@@ -28,6 +30,8 @@ export async function buildNumberProgram(source: string, backend: Backend, excep
     realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => Buffer.from(result.binary).includes(name)),
     // A store into an object.
     storesMembers: Buffer.from(result.binary).includes("__member_set"),
+    // (#10062) The quick test whether an array is iterated by its indices.
+    testsIteration: Buffer.from(result.binary).includes("iterates-by-indices"),
   };
 }
 

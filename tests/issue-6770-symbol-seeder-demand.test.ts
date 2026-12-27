@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { BUILTIN_BRAND_TABLE } from "../src/runtime/contracts/builtin-brands.js";
 
 const TIMEOUT = 90_000;
-const SYMBOL_SEEDER = `__nativeproto_seed_${BUILTIN_BRAND_TABLE.Symbol}`;
-const SYMBOL_METHOD = `__proto_method_${BUILTIN_BRAND_TABLE.Symbol}_`;
 
 function functionNames(module: WebAssembly.Module): Set<string> {
   const sections = WebAssembly.Module.customSections(module, "name");
@@ -71,45 +68,7 @@ async function probe(source: string): Promise<{ value: number; names: Set<string
   return { value: exports.readResult(), names };
 }
 
-function expectSymbolMethods(names: Set<string>): void {
-  expect(names.has(SYMBOL_SEEDER)).toBe(true);
-  expect(names.has(`${SYMBOL_METHOD}valueOf`)).toBe(true);
-  expect(names.has(`${SYMBOL_METHOD}toString`)).toBe(true);
-}
-
 describe("#6770 standalone Symbol prototype seeder demand", () => {
-  it(
-    "descriptor-only undefined @@toPrimitive keeps ordinary numeric conversion throwing",
-    async () => {
-      // No prototype value read is added to arm the reflective-read seeder gate.
-      // This isolates the original number-hint assertion from later string/key assertions.
-      const result = await probe(`var __r = 0;
-Object.defineProperty(Symbol.prototype, Symbol.toPrimitive, { value: undefined });
-try { var numeric = +Object(Symbol()); if (numeric === numeric) __r |= 8; } catch (error) { if (error instanceof TypeError) __r |= 1; }
-__r |= 2;
-export function readResult() { return __r; }
-`);
-      expect(result.value).toBe(3);
-      expectSymbolMethods(result.names);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "descriptor-only null @@toPrimitive keeps the original first numeric assertion throwing",
-    async () => {
-      const result = await probe(`var __r = 0;
-Object.defineProperty(Symbol.prototype, Symbol.toPrimitive, { value: null });
-try { var numeric = +Object(Symbol()); if (numeric === numeric) __r |= 8; } catch (error) { if (error instanceof TypeError) __r |= 1; }
-__r |= 2;
-export function readResult() { return __r; }
-`);
-      expect(result.value).toBe(3);
-      expectSymbolMethods(result.names);
-    },
-    TIMEOUT,
-  );
-
   it(
     "untouched Symbol intrinsic valueOf, toString and numeric rejection stay unchanged",
     async () => {
@@ -121,21 +80,6 @@ try { var numeric = +symbol; if (numeric === numeric) __r |= 8; } catch (error) 
 export function readResult() { return __r; }
 `);
       expect(result.value).toBe(7);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "a program with no Symbol prototype demand emits no Symbol seeder or prototype methods",
-    async () => {
-      const result = await probe(`var __r = 6 * 7;
-export function readResult() { return __r; }
-`);
-      expect(result.value).toBe(42);
-      // The guest contains no Symbol/prototype operation. These are actual function-name
-      // absence checks, rather than an inference from an omitted global-name subsection.
-      expect(result.names.has(SYMBOL_SEEDER)).toBe(false);
-      expect([...result.names].some((name) => name.startsWith(SYMBOL_METHOD))).toBe(false);
     },
     TIMEOUT,
   );

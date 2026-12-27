@@ -20,12 +20,8 @@
  * observable is the function return value — exactly what tests/linear-*.test.ts
  * assert. See tests/cross-backend/corpus.ts for the full rationale.
  *
- * The linear backend is incomplete, so many programs don't compile on it yet.
- * Those are marked `expectLinearUnsupported` and SKIPPED from the diff (the gap
- * is baselined, not gated) — but the harness still asserts they remain
- * unsupported, so the moment linear gains support the flag must be removed
- * (ratchet down). Only programs that compile on BOTH backends are diffed; a
- * divergence fails the test with a per-call repro pointer.
+ * Every program has to compile on both backends, and a divergence fails the test
+ * with a per-call repro pointer.
  *
  * Runtime is modest (compile each program twice + invoke a handful of calls),
  * so this runs in the normal vitest suite — no dedicated workflow needed.
@@ -89,37 +85,12 @@ describe("#1854 cross-backend differential (WasmGC vs linear)", () => {
 
       const linear = await run(program, "linear");
 
-      if (program.expectLinearUnsupported) {
-        // The gap is baselined: linear is not expected to compile this yet, so
-        // we skip the diff. But assert it STILL fails — if linear gained
-        // support, this assertion flips and prompts removing the flag (so the
-        // unsupported gap can only shrink, never silently grow).
-        expect(
-          linear.ok,
-          `${program.name} is flagged expectLinearUnsupported but now compiles+runs on linear — ` +
-            `remove the flag so this program is differentially gated.`,
-        ).toBe(false);
-        return;
-      }
-
-      // Not flagged ⇒ linear must compile and run. A new linear compile error
-      // on a previously-supported program is itself a regression to surface.
       expect(linear.ok, `linear backend failed to compile/run ${program.name}: ${linear.error}`).toBe(true);
 
       for (const call of program.calls) {
         const argStr = `${call.fn}(${call.args.join(", ")})`;
         const gcVal = invoke(gc.exports, call.fn, call.args);
         const linVal = invoke(linear.exports, call.fn, call.args);
-        if (call.expectLinearDivergence) {
-          // Known linear miscompile (#6793): measured, not skipped. Assert it
-          // STILL diverges so a fix forces the flag off (ratchet direction).
-          expect(
-            linVal,
-            `${program.name} :: ${argStr} is flagged expectLinearDivergence (${call.expectLinearDivergence}) but ` +
-              `linear now agrees with WasmGC (${JSON.stringify(gcVal)}) — remove the flag so this call is gated.`,
-          ).not.toStrictEqual(gcVal);
-          continue;
-        }
         expect(
           linVal,
           `Cross-backend DIVERGENCE in ${program.name} :: ${argStr} — ` +

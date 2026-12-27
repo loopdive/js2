@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
-import { compileAndInstantiate } from "../src/runtime-instantiate.ts";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 // #2587 — a static class method whose parameter is a nested object binding
 // pattern with a default initializer (the exact shape of the test262

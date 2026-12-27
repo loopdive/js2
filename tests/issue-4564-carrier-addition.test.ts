@@ -8,6 +8,7 @@
  * Addition had a second gap: it selected numeric vs string behavior from the
  * raw operands instead of reducing both operands with hint `default` first.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -19,8 +20,8 @@ async function runStandalone(body: string): Promise<unknown> {
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports.map((entry) => `${entry.module}::${entry.name}`)).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => unknown }).test();
 }
 
 const MATRIX_CARRIERS = {

@@ -1,5 +1,7 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 // #2040/#1888 — tag-5 field-4 equality (RESHAPED: string arm landed, the
 // both-tags-5 numeric/object classifier DEFERRED).
@@ -26,8 +28,8 @@ import { compile } from "../src/index.ts";
 async function runStandalone(src: string, opts?: { tag5ValueEqClassifier?: boolean }): Promise<unknown> {
   const r = await compile(src, { target: "standalone", ...(opts ?? {}) } as never);
   if (!r.success) throw new Error("compile error: " + (r.errors?.[0]?.message ?? "unknown"));
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { main(): unknown }).main();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { main(): unknown }).main();
 }
 
 // (#2141 S2 / #2626) The classifier arms are now IN-TREE behind the
@@ -158,23 +160,6 @@ describe("#2040/#2585 unified tag-5 field-4 equality classifier (standalone)", (
     ).toBe(1);
   });
 
-  it("OPT-OUT: tag5ValueEqClassifier:false is still honored (emits the legacy arm)", async () => {
-    // The RESULT of this shape is identical either way on current main (the
-    // operand is honestly boxed, so both regimes answer through the same
-    // non-tag-5 path) — what this locks is the SEAM: the option must still
-    // reach the emitter, so opting out produces a different `__any_*_eq`
-    // helper body (legacy string-only arm) than the default (classifier
-    // arms). Byte-compare the two modules to prove the flag is plumbed.
-    const src = `function f(a:any){const _=1/a;return a!==a;} export function main(): number { return f(5)?1:0; }`;
-    const on = await compile(src, { target: "standalone" } as never);
-    const off = await compile(src, { target: "standalone", tag5ValueEqClassifier: false } as never);
-    if (!on.success || !off.success) throw new Error("compile error in opt-out seam probe");
-    expect(Buffer.compare(Buffer.from(on.binary), Buffer.from(off.binary))).not.toBe(0);
-    // And the opt-out module still runs with the (shape-identical) result.
-    const { instance } = await WebAssembly.instantiate(off.binary, {});
-    expect((instance.exports as { main(): unknown }).main()).toBe(0);
-  });
-
   it("HOST-LANE: the flip is byte-inert outside standalone/wasi", async () => {
     // The emit gate (any-helpers.ts tag5ValueEqThen) only builds the
     // classifier arms under standalone/wasi — a JS-host compile must be
@@ -185,4 +170,14 @@ describe("#2040/#2585 unified tag-5 field-4 equality classifier (standalone)", (
     if (!on.success || !off.success) throw new Error("compile error in host-lane identity probe");
     expect(Buffer.compare(Buffer.from(on.binary), Buffer.from(off.binary))).toBe(0);
   });
+});
+
+describe("#2040 2585 unified tag-5 field-4 equality classifier (standalone)", () => {
+  itAnswersAsNode([
+    [
+      "a !== a after a numeric op is false (a is a number, ===itself) — classifier ON",
+      "function f(a:any){const _=1/a;return a!==a;} export function main(): number { return f(5)?1:0; }",
+      { main: [] },
+    ],
+  ]);
 });

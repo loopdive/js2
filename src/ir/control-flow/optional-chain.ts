@@ -49,6 +49,10 @@ function calledChain(call: ts.Expression): ts.OptionalChain | undefined {
 export const isChainExpression = (node: ts.Expression): node is ts.OptionalChain | ts.CallExpression =>
   ts.isOptionalChain(node) || calledChain(node) !== undefined;
 
+/** Whether `value`, which `node` lowers to, is what a carrier answered: `undefined` for a missing key. */
+export const readsMember = (node: ts.Expression, value: IrValueId, builder: IrFunctionBuilder): boolean =>
+  builder.isLastDynamicMemberRead(value) || (ts.isOptionalChain(node) && builder.typeOf(value).kind === "dynamic");
+
 /**
  * The links of a chain in evaluation order. A call takes its `this` from the member before it, so in `o.m?.()` the
  * member is the first link although the chain begins after it.

@@ -18,6 +18,7 @@ import {
 } from "../../contracts/regexp-bytecode.js";
 import {
   I32,
+  block,
   brIf,
   loop,
   resolveLabels,
@@ -73,6 +74,8 @@ import {
   CH,
   DIR,
   ENTRYPC,
+  EXIT_PC,
+  EXIT_UNIT,
   FAILED,
   FRAME,
   INB,
@@ -385,6 +388,40 @@ function executeStep(operands: Readonly<RegExpRunOperands>, spill: NeutralInstr[
   return dispatch([character, ...unit], slow);
 }
 
+// Recognize CHAR and SAVE CHAR. Only a failed test can skip the save.
+// The caller passes the cost of the other steps in its cycle.
+function literalExit(operands: Readonly<RegExpRunOperands>, base: number, done: string): NeutralInstr[] {
+  const at = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, EXIT_PC);
+  const literal = (saves: 0 | 1) => [
+    ...brIf(done, ne(at(saves * INSTR_WIDTH), c(ReOp.CHAR))),
+    ...set(REPEAT_COST, c(base + saves + 1)),
+    ...set(EXIT_UNIT, at(saves * INSTR_WIDTH + 1)),
+  ];
+  return if_(eq(at(0), c(ReOp.SAVE)), literal(1), literal(0));
+}
+
+// A lazy repetition of alternatives can return to this choice through
+// JMP -> SPLIT exit, here. A literal miss rules out the exit before any
+// observable effect. A single preceding SAVE is restored on that miss.
+// Keep every right-hand alternative, even when it overlaps the unit.
+function repeatCost(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  const at = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, EXIT_PC);
+  const after = (offset: number) => readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH + offset, A);
+  return block("cost", [
+    ...set(REPEAT_COST, c(2)),
+    ...brIf("cost", eq(add(get(A), c(1)), get(PC))),
+    ...set(REPEAT_COST, c(0)),
+    ...brIf("cost", ne(after(0), c(ReOp.JMP))),
+    ...if_(eq(tee(EXIT_PC, after(1)), get(PC)), set(REPEAT_COST, c(3))),
+    ...brIf("cost", get(REPEAT_COST)),
+    ...brIf("cost", ne(at(0), c(ReOp.SPLIT))),
+    ...brIf("cost", ne(at(2), get(PC))),
+    ...set(EXIT_PC, at(1)),
+    // Jump, lazy split, original split, preferred unit, plus the failed exit.
+    ...literalExit(operands, 4, "cost"),
+  ]);
+}
+
 // A branch does not consume input. Only read the subject when the
 // preferred path starts with an instruction we can execute here.
 function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
@@ -394,27 +431,31 @@ function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   // Opcodes 0 through CLASS consume exactly one unit on success. Leave
   // the last available step to SPLIT itself and let the loop handle exhaustion.
   const fuse = andThen(lt(get(STEPS), get(BUDGET)), lt(tee(OP, next), c(ReOp.CLASS + 1)));
-  // A preferred unit returns either directly to this split (x+) or
-  // through one jump (x*). Both paths leave captures untouched and
-  // advance by DIR. Charge the unit alone on entry, then the whole cycle.
-  const after = (offset: number) => readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH + offset, A);
-  const viaJump = and(eq(after(0), c(ReOp.JMP)), eq(after(1), get(PC)));
-  const cost = sel(I32, eq(add(get(A), c(1)), get(PC)), c(2), sel(I32, viaJump, c(3), c(0)));
+  // The preferred path can repeat directly (x+), through a jump (x*)
+  // or through a failed lazy exit. Charge the unit alone on entry,
+  // then the whole cycle. All three paths advance by DIR.
   const scan = resolveLabels([
     ...set(REPEAT_COST, c(1)),
-    ...loop("units", [
-      ...set(STEPS, add(get(STEPS), get(REPEAT_COST))),
-      ...currentUnit(operands),
-      ...if_(
-        choiceUnitMatches(operands),
-        [
-          ...if_(eq(get(REPEAT_COST), c(1)), [...set(REPEAT_COST, cost), ...set(PC, add(get(A), c(1)))]),
-          ...set(SP, add(get(SP), get(DIR))),
-          ...brIf("units", and(ne(get(REPEAT_COST), c(0)), ge(get(BUDGET), add(get(STEPS), get(REPEAT_COST))))),
-        ],
-        [...set(PC, get(B)), ...set(FAILED, eq(get(SP), get(TMPI)))],
-      ),
-    ]),
+    ...set(EXIT_UNIT, c(-2)), // neither a UTF-16 unit nor the boundary sentinel
+    ...block(
+      "done",
+      loop("units", [
+        ...currentUnit(operands),
+        // A possible exit must run normally, including any capture save.
+        // PC still names the jump, with no part of this cycle charged.
+        ...brIf("done", eq(get(CH), get(EXIT_UNIT))),
+        ...set(STEPS, add(get(STEPS), get(REPEAT_COST))),
+        ...if_(
+          choiceUnitMatches(operands),
+          [
+            ...if_(eq(get(REPEAT_COST), c(1)), [...repeatCost(operands), ...set(PC, add(get(A), c(1)))]),
+            ...set(SP, add(get(SP), get(DIR))),
+            ...brIf("units", and(ne(get(REPEAT_COST), c(0)), ge(get(BUDGET), add(get(STEPS), get(REPEAT_COST))))),
+          ],
+          [...set(PC, get(B)), ...set(FAILED, eq(get(SP), get(TMPI)))],
+        ),
+      ]),
+    ),
   ]);
   // A miss goes straight to B. Remember only the successful units,
   // newest first. An unfused split keeps just the original position.
@@ -465,6 +506,27 @@ function popFrame(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   ];
 }
 
+// All positions in a saved range consumed a unit. While restoring that
+// range, advance past proven misses without redispatching the same exit.
+// Let the ordinary VM try the last position and handle partial budgets.
+function skipLiteralMisses(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  return resolveLabels(
+    block("resume", [
+      ...brIf("resume", eq(get(SP), get(PENDING_FIRST))),
+      ...set(EXIT_PC, get(PC)),
+      ...literalExit(operands, 0, "resume"),
+      ...loop("retry", [
+        ...currentUnit(operands),
+        ...brIf("resume", eq(get(CH), get(EXIT_UNIT))),
+        ...brIf("resume", gt(add(get(STEPS), get(REPEAT_COST)), get(BUDGET))),
+        ...set(STEPS, add(get(STEPS), get(REPEAT_COST))),
+        ...set(SP, sub(get(SP), get(DIR))),
+        ...brIf("retry", ne(get(SP), get(PENDING_FIRST))),
+      ]),
+    ]),
+  );
+}
+
 /** The newest run shares live captures until it spills. After a pop,
  * restore them once and keep any remaining positions in locals again. */
 function backtracking(operands: Readonly<RegExpRunOperands>) {
@@ -484,6 +546,7 @@ function backtracking(operands: Readonly<RegExpRunOperands>) {
         [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP))],
         [...pop, ...set(PENDING_FIRST, frameField(operands.frameTypeIdx, 3))],
       ),
+      ...skipLiteralMisses(operands),
       ...if_(eq(get(SP), get(PENDING_FIRST)), clear(), [
         ...set(PENDING_PC, get(PC)),
         ...set(PENDING_SP, sub(get(SP), get(DIR))),

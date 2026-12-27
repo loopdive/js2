@@ -174,7 +174,7 @@ export function baseBlob(repoRoot, base, path) {
  * modifies — i.e. the PR's own issue file:
  *
  *   loc-budget-allow:
- *     - src/codegen/expressions/calls.ts
+ *     - src/ir/from-ast.ts
  *
  * (inline `key: [a, b]` and single-scalar `key: a` forms also accepted).
  * Only issue files IN THE DIFF are consulted, so an old allowance on main
