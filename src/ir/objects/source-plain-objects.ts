@@ -407,10 +407,6 @@ const derives = (node: ts.ClassLikeDeclaration): boolean =>
 const spreadsArguments = (node: ts.Node): boolean =>
   (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpreadArgument(node);
 
-/** (#9343) Whether `node` is a for-in over a string, whose String object it walks (`dynamicForInObject`). */
-const walksString = (node: ts.Node, stringTyped: ProgramLane["stringTyped"]): boolean =>
-  ts.isForInStatement(node) && stringTyped?.(node.expression) === true;
-
 const PLAIN_KEY_METHODS: readonly string[] = ["toExponential", "normalize"];
 
 /**
@@ -838,7 +834,7 @@ export function programObjects(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
     );
-    callsStringMethods ||= namesStringMethod(node, lane.declaresMember) || walksString(node, lane.stringTyped);
+    callsStringMethods ||= namesStringMethod(node, lane.declaresMember);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) addFamilies(realmFamilies, ctor.family, read?.member);

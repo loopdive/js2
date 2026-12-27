@@ -9,11 +9,11 @@ export const mayBeString = (type: ts.Type): boolean =>
   type.getSymbol()?.getName() === "String" ||
   (type.isUnion() && type.types.some(mayBeString));
 
-/** Whether `type` may be a string, a number or a Boolean, or an object of one. */
+const UNTYPED_OR_PRIMITIVE =
+  ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike;
+/** Whether `type` may be a string, a number or a Boolean, or an object of one. An untyped value may be any of them. */
 export const mayBePrimitive = (type: ts.Type): boolean =>
-  (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 ||
-  mayBeString(type) ||
-  (type.isUnion() && type.types.some(mayBePrimitive));
+  (type.flags & UNTYPED_OR_PRIMITIVE) !== 0 || mayBeString(type) || (type.isUnion() && type.types.some(mayBePrimitive));
 
 /** What `programObjects` asks `checker` about strings (`ProgramLane`). */
 export const stringLane = (
