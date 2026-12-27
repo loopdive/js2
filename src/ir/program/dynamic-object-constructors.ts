@@ -98,14 +98,6 @@ export function thisFamilyValue(
   );
 }
 
-/** ToObject of `value`, or an empty object where no object of its `kind` is made. */
-const objectOrEmpty = (
-  b: Pick<RealmConstructionBuilders, "selectorCall">,
-  value: IrValueId,
-  kind: CarrierKind,
-  result: IrValueId,
-): IrInstr[] => toObjectOf(b, value, kind, result)?.instrs ?? [realmCall("js.object.create-default", [], result)];
-
 /** `Object(…args)` or `new Object(…args)`, into the instruction's result. A Proxy is an object, so it stays itself. */
 export function dynamicObjectConstruction(
   b: RealmConstructionBuilders,
@@ -114,7 +106,8 @@ export function dynamicObjectConstruction(
 ): IrInstr[] {
   const value = args[0];
   if (value === undefined) return [realmCall("js.object.create-default", [], instr.result!)];
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => objectOrEmpty(b, value, kind, r);
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    toObjectOf(b, value, kind, r)?.instrs ?? [realmCall("js.object.create-default", [], r)];
   return b.answeringProxies.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
 }
 

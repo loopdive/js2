@@ -11,6 +11,7 @@
 import type ts from "typescript";
 import {
   From,
+  isNothing,
   isPrimitive,
   join,
   keep,
@@ -79,6 +80,7 @@ const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
 ]);
 
 const isBuiltIn = (type: Type): boolean => typeof type !== "string" && type.isBuiltIn;
+const isReached = ({ open }: Known): boolean => ((open?.from ?? 0) & From.reached) !== 0;
 const onlyBuiltIns = (value: Known): Known => keep(value, isBuiltIn);
 const withoutBuiltIns = (value: Known): Known => keep(value, (type) => !isBuiltIn(type));
 
@@ -102,6 +104,9 @@ export class Outside {
   readonly #touched = new Set<AbstractObject>();
   /** (#9999) The objects of the language among what was handed out, of which nothing else is kept. */
   readonly #builtInsHandedOut = new Set<AbstractObject>();
+  /** (#10174) A key that is not spelled led to what the file calls, and to what code outside the file got. */
+  #callsReached = false;
+  #reachedHandedOut = false;
   /** Functions that code outside the file calls, and that it can do nothing else with. */
   readonly #exported = new Set<AbstractObject>();
   /** Functions that the language calls by itself, with the names under which it does. */
@@ -170,7 +175,7 @@ export class Outside {
     return isSloppy ? builtIns.globalByMistake : UNDEFINED;
   }
 
-  /** What the file does to an object that it does not know, as the global one can be, shows in this one. */
+  /** What the file does to an object that it does not know shows in this one. */
   get anyObject(): Known {
     return only(this.#anyHandedOut);
   }
@@ -188,9 +193,22 @@ export class Outside {
     return this.flow.audit ? undefined : this.#anyHandedOut;
   }
 
-  /** (#9417) Whether an open value that got the property `name`, or lost it, can have been the global object. */
+  /** (#9417) Whether the global object can have got another property `name`, or lost it. */
   mayChangeGlobal(name: string): boolean {
-    return this.builtIns !== undefined && (this.builtIns.offers(name) || this.builtIns.isRemoved(name));
+    const objects = objectsOf(this.flow.builtIns.globalObject);
+    return this.flow.audit === undefined && objects.some((object) => !this.#isUntouched(object, name));
+  }
+
+  /** (#10174) Whether nothing can have changed the property `name` that the language gives the built-in `object`. */
+  leaves(object: AbstractObject, name: string): boolean {
+    // As in `get(Object, "define" + "Property")(get(String, "proto" + "type"), …)`.
+    if (this.#callsReached && this.#reachedHandedOut) return false;
+    return !this.#builtInsHandedOut.has(object) && this.#isUntouched(object, name);
+  }
+
+  #isUntouched(object: AbstractObject, name: string): boolean {
+    const isChanged = (place: AbstractObject): boolean => place.isRemoved(name) || place.isFixed(name);
+    return isNothing(object.gained(name)) && ![object, this.#anyHandedOut].some(isChanged);
   }
 
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */
@@ -231,6 +249,7 @@ export class Outside {
 
   /** A call of `callee`, of which nothing is known, gets the values. Finding what is among them walks all they hold. */
   passTo(callee: Known, values: Known): void {
+    this.#callsReached ||= isReached(callee);
     if (this.flow.audit) this.giveAway(handedTo(callee, values));
   }
 
@@ -247,6 +266,7 @@ export class Outside {
   /** Code outside the file, or one that does not spell it, gets the values. */
   handOut(values: Known, self: Known = NONE): void {
     this.touch(values);
+    this.#reachedHandedOut ||= isReached(values);
     for (const object of objectsOf(values)) {
       if (object.isBuiltIn) {
         this.#builtInsHandedOut.add(object);

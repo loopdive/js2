@@ -23,8 +23,11 @@ import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
+import { callsInSight } from "../functions/calls-in-sight.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
+import { typedArraysOfCalls } from "../functions/proven-types.js";
 import { planSourceGoal } from "../functions/this-binding.js";
+import type { TypedArrayFlow } from "../functions/typed-array-flow.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -94,6 +97,8 @@ export interface ProgramObjectFacts {
   /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
   readonly becomesText?: (fn: ts.Node) => boolean;
   readonly needs?: RealmNeeds;
+  /** (#10174) Whether the program's own code leaves the methods of `String.prototype` as they are. */
+  readonly keepsStringMethods?: boolean;
 }
 
 type WholeProgramInput = Pick<
@@ -132,9 +137,16 @@ export function programObjectFacts(
   const uses = {
     becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
     needs: realmNeeds(known.types, sourceFiles),
+    keepsStringMethods: known.types.flow.builtIns.keepsMethods("String.prototype"),
   };
   if (!known.hasLayouts) return uses;
-  const facts = sealedFacts(known.types);
+  // `provenTypes` asked the same with an older checker. Where the two disagree, `source-number-buffers.ts` takes the struct.
+  let typedArrays: TypedArrayFlow | undefined;
+  const isVector = (allocation: ts.NewExpression): boolean => {
+    typedArrays ??= typedArraysOfCalls(checker, sourceFiles, callsInSight(checker, sourceFiles, program.entry));
+    return typedArrays.groupOf(allocation) !== undefined;
+  };
+  const facts = sealedFacts(known.types, isVector);
   if (facts.temporaryConstructions.size > 0) input.tellLinearOnlyStep?.("temporary objects");
   return {
     ...uses,

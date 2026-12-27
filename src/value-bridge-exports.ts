@@ -11,6 +11,7 @@ import {
 } from "./shared/contracts/value-bridge-abi.js";
 import type { WasmExport } from "./ir/types.js";
 import { ts } from "./ts-api.js";
+import { containsArguments } from "./shared/identifier-positions.js";
 
 /** One exported function, as the wrapper calls it. */
 export interface BridgedExport {
@@ -267,6 +268,13 @@ function looksLikeNumbers(oracle: TypeOracle, signature: ts.Signature, returned:
   );
 }
 
+const declaresRest = (signature: ts.Signature): boolean =>
+  declaredParameters(signature).at(-1)?.dotDotDotToken !== undefined;
+
+/** Whether a function may use more arguments than its parameters take: its code reads `arguments`, or is not known. */
+const takesMore = ({ declaration }: ts.Signature, js: boolean): boolean =>
+  !declaration || (js && !ts.isArrowFunction(declaration) && ts.forEachChild(declaration, containsArguments) === true);
+
 /** What a wrapper has to know about the parameters to call the function. */
 function describeCall(
   types: ExportedFunction,
@@ -276,16 +284,15 @@ function describeCall(
 ): Pick<BridgedExport, "slots" | "typedArrays" | "required" | "hasRest" | "plainNumbers" | "scalars" | "declaration"> {
   const { signatures, typeOf, resultOf } = types;
   const longest = signatures.reduce((a, b) => (b.parameters.length > a.parameters.length ? b : a));
-  const readsArguments = longest.parameters.length > declaredParameters(longest).length;
-  const hasRest =
-    readsArguments ||
-    signatures.some((signature) => declaredParameters(signature).at(-1)?.dotDotDotToken !== undefined);
+  const hasRest = signatures.some((signature) => declaresRest(signature) || takesMore(signature, js));
+  /** A slot of its own takes the arguments behind the parameters. */
+  const unnamed = hasRest && !declaresRest(longest) ? [undefined] : [];
   const optional = signatures.flatMap((signature) =>
     declaredParameters(signature).flatMap((parameter, index) =>
       parameter.questionToken || parameter.initializer ? [index] : [],
     ),
   );
-  // An explicit rest parameter hides the synthetic one for `arguments`. Fixed parameters may still be omitted.
+  // Fixed parameters may still be omitted.
   const required = hasRest
     ? 0
     : Math.min(longest.parameters.length, ...optional, ...signatures.map(({ parameters }) => parameters.length));
@@ -297,7 +304,7 @@ function describeCall(
     if (claim) return claim === "f64" ? CONVERTED.number : CONVERTED.string;
     return declared && isNumberByUse(oracle, declared, index) ? CONVERTED.number : undefined;
   };
-  const slots = longest.parameters.map(slotOf);
+  const slots = [...longest.parameters.map(slotOf), ...unnamed];
   return {
     slots,
     plainNumbers:
@@ -306,7 +313,7 @@ function describeCall(
       slots.includes(undefined) &&
       signatures.length === 1 &&
       looksLikeNumbers(oracle, longest, resultOf(longest)),
-    typedArrays: longest.parameters.map((parameter) => typedArrayOf(typeOf(parameter))),
+    typedArrays: [...longest.parameters.map((parameter) => typedArrayOf(typeOf(parameter))), ...unnamed],
     required,
     hasRest,
     scalars: scalarSignature(types, required, hasRest),

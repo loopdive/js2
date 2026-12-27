@@ -33,7 +33,7 @@ import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding
 import { isHoistedVar } from "../functions/function-hoisting.js";
 import { lazyCallsInSight } from "../functions/calls-in-sight.js";
 import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
-import { someReturnedValue } from "../functions/function-returns.js";
+import { someReturnedValue } from "../../shared/function-returns.js";
 import {
   callReadsBinding,
   isInitializedInModule,
@@ -68,8 +68,12 @@ import {
   sourceDynamicLocals,
 } from "./source-dynamic-locals.js";
 import { loweringTrace } from "../lowering/lowering-trace.js";
-import { arrayIterationIsRealms, memberIsRealms, prototypeRoutes } from "../realm/pristine-prototypes.js";
-import { sourcesOfLibraries } from "../realm-library/program-parts.js";
+import {
+  arrayIterationIsRealms,
+  memberIsRealms,
+  type OwnCode,
+  stringMethodRoutes,
+} from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
@@ -102,15 +106,14 @@ interface PristineRealm {
   readonly memberIsRealms: (name: string) => boolean;
 }
 
-/** (#10092) `freezesBuiltIns`: only the libraries among the sources run before the realm's objects are frozen. */
 function pristineRealm(
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
   dynamicCarrier: boolean,
-  freezesBuiltIns: boolean,
+  own: OwnCode,
 ): PristineRealm {
   const stringMethodsArePristine = (): boolean => {
-    const routes = prototypeRoutes("String", freezesBuiltIns ? sourcesOfLibraries(sourceFiles) : sourceFiles, isNumber);
+    const routes = stringMethodRoutes(sourceFiles, isNumber, own);
     loweringTrace.changesStringMethods(routes);
     return routes.length === 0;
   };
@@ -167,14 +170,12 @@ type RealmCalls = RealmGlobals & {
   readonly preparedTypedConversionCall: (call: ts.CallExpression) => boolean;
 };
 
-interface ProgramKnowledge {
+interface ProgramKnowledge extends OwnCode {
   readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
-  readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals">;
+  readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals" | "arrays">;
   /** The native async family resumes each frame with the value's own type. */
   readonly awaitsTyped?: boolean;
-  /** (#9262) The realm's built-ins are frozen before the program's own code runs. */
-  readonly freezesBuiltIns?: boolean;
 }
 
 type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
@@ -184,7 +185,7 @@ const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts, awaitsTyped, freezesBuiltIns = false }: ProgramKnowledge,
+  { checker, oracle, sealedFacts, awaitsTyped, ...own }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -436,6 +437,7 @@ function provenanceWith(
             solved,
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
+            structMemory: (array) => sealedFacts?.arrays.memoryOf(array),
             calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
             isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker),
@@ -473,7 +475,7 @@ function provenanceWith(
     lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
-    pristineRealm: () => pristineRealm(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, freezesBuiltIns),
+    pristineRealm: () => pristineRealm(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, own),
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
     localHoldsLateNumbers: (declaration) => isLocal(declaration) && locals.holdsLateNumbers(declaration),

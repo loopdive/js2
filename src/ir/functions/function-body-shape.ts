@@ -3,7 +3,7 @@ import { ts } from "../../ts-api.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { neverCompletes } from "../control-flow/endless-loops.js";
 import { alwaysEndsIn } from "../control-flow/jumps.js";
-import { everyReturn, someReturnedValue, statementsThroughReturn } from "./function-returns.js";
+import { everyReturn, someReturnedValue, statementsThroughReturn } from "../../shared/function-returns.js";
 
 /**
  * (#7106 S1b) Does control always leave `body` through a `return` / `throw`?

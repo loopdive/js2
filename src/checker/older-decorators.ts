@@ -4,13 +4,17 @@
  * runs, but get other arguments: the prototype, the name of the property and its descriptor. The declared types tell most
  * of them apart, and such a decorator is an error instead of a program with wrong values.
  */
+import { aliasedSymbolAt } from "../shared/aliased-symbol.js";
+import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { decoratorsOf, isDecorated, otherAccessor } from "../shared/class-syntax.js";
+import { someReturnedValue } from "../shared/function-returns.js";
 import { nodesOf } from "../shared/syntax-nodes.js";
 import { ts } from "../ts-api.js";
+import { type WrittenKind, type WrittenKinds, writtenTypes } from "./written-types.js";
 
 /** No code of TypeScript's own. */
 const REFUSAL_CODE = 10131000;
-const KEY_TYPE = ts.TypeFlags.StringLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.NumberLike;
+const KEY_KINDS: ReadonlySet<WrittenKind> = new Set<WrittenKind>(["string", "symbol", "number"]);
 
 /** (#10162) TypeScript's errors about decorators in places where its older ones have no meaning, by its codes. */
 const MISPLACED = {
@@ -49,29 +53,62 @@ const decoratorsIn = (sources: readonly ts.SourceFile[]): readonly ts.Decorator[
   sources.filter(({ text }) => text.includes("@")).flatMap((source) => nodesOf(source, ts.isDecorator));
 
 /** An error at each decorator in `sources` that only the older decorators have: of a parameter, or by its declared types. */
-export const olderDecoratorErrors = (checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): ts.Diagnostic[] =>
-  decoratorsIn(sources).flatMap((decorator) => {
-    const reason = ts.isParameter(decorator.parent) ? "decorates a parameter" : olderArgument(decorator, checker);
+export function olderDecoratorErrors(checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): ts.Diagnostic[] {
+  const kindsOf = writtenTypes(checker);
+  return decoratorsIn(sources).flatMap((decorator) => {
+    const reason = ts.isParameter(decorator.parent)
+      ? "decorates a parameter"
+      : olderArgument(signaturesOf(decorator.expression, checker), (type) => isKey(type, checker, kindsOf));
     return reason ? [refusal(decorator, reason)] : [];
   });
+}
 
-/** What every signature of `decorator` takes that the proposal does not pass: it calls with a value and a context object. */
-function olderArgument({ expression }: ts.Decorator, checker: ts.TypeChecker): string | undefined {
-  const [reason, ...others] = checker
-    .getTypeAtLocation(expression)
-    .getCallSignatures()
-    .map(({ parameters: [, second, third] }) => {
-      if (second && isKey(checker.getTypeOfSymbol(second), checker))
-        return "takes the name of a property as its second argument";
-      return third && isRequired(third) ? "takes a third argument" : undefined;
-    });
+/** The signatures that the declaration of `decorator` writes: of a call, those of the function that it answers. */
+function signaturesOf(decorator: ts.Expression, checker: ts.TypeChecker): readonly ts.Signature[] {
+  const node = skipOuterExpressions(decorator);
+  if (!ts.isCallExpression(node)) {
+    const symbol = aliasedSymbolAt(checker, node);
+    return symbol ? checker.getTypeOfSymbol(symbol).getCallSignatures() : [];
+  }
+  const factory = checker.getResolvedSignature(node)?.declaration;
+  if (!factory) return [];
+  if (factory.type && ts.isTypeNode(factory.type)) return checker.getTypeFromTypeNode(factory.type).getCallSignatures();
+  return returnedFunctions(factory).flatMap((fn) => checker.getSignatureFromDeclaration(fn) ?? []);
+}
+
+/** The functions that `fn` answers as it writes them. */
+function returnedFunctions(fn: ts.Node): readonly ts.SignatureDeclaration[] {
+  const { body } = fn as ts.FunctionLikeDeclaration;
+  const values: ts.Expression[] = [];
+  if (body && ts.isBlock(body)) someReturnedValue(body, (value) => values.push(value) === 0);
+  else if (body) values.push(body);
+  return values
+    .map(skipOuterExpressions)
+    .filter((value) => ts.isArrowFunction(value) || ts.isFunctionExpression(value));
+}
+
+/** What each of `signatures` takes that the proposal does not pass: it calls with a value and a context object. */
+function olderArgument(
+  signatures: readonly ts.Signature[],
+  namesKey: (type: ts.TypeNode) => boolean,
+): string | undefined {
+  const [reason, ...others] = signatures.map(({ parameters: [, second, third] }) => {
+    const type = second && (second.valueDeclaration as ts.ParameterDeclaration | undefined)?.type;
+    if (type && namesKey(type)) return "takes the name of a property as its second argument";
+    return third && isRequired(third) ? "takes a third argument" : undefined;
+  });
   return others.every(Boolean) ? reason : undefined;
 }
 
-/** Whether every value of `type` but `undefined` is a property key; a type parameter and `keyof T` say it by their bound. */
-function isKey(type: ts.Type, checker: ts.TypeChecker): boolean {
-  const bound = checker.getNonNullableType(checker.getBaseConstraintOfType(type) ?? type);
-  return bound.isUnion() ? bound.types.every((each) => isKey(each, checker)) : (bound.flags & KEY_TYPE) !== 0;
+/** Whether every value of `type` but a missing one is a property key. A type parameter says it by its bound. */
+function isKey(type: ts.TypeNode, checker: ts.TypeChecker, kindsOf: (type: ts.TypeNode) => WrittenKinds): boolean {
+  if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.KeyOfKeyword) return true;
+  const parameter = ts.isTypeReferenceNode(type)
+    ? checker.getSymbolAtLocation(type.typeName)?.declarations?.find(ts.isTypeParameterDeclaration)
+    : undefined;
+  if (parameter) return parameter.constraint !== undefined && isKey(parameter.constraint, checker, kindsOf);
+  const kinds = [...(kindsOf(type) ?? ["object" as const])].filter((kind) => kind !== "undefined" && kind !== "null");
+  return kinds.length > 0 && kinds.every((kind) => KEY_KINDS.has(kind));
 }
 
 const isRequired = ({ valueDeclaration }: ts.Symbol): boolean =>

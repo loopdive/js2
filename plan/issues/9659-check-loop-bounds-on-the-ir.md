@@ -105,7 +105,7 @@ Median time in ms, Node 25.9, `optimize: 3`, 2026-12-27, e4b81555ac before and w
 
 ### Checks
 
-- `tests/issue-9659-checked-loop-bounds.test.ts`: 34 programs. Each safeguard was taken out once, and a test failed.
+- `tests/issue-9659-checked-loop-bounds.test.ts`: 34 programs, and a chain of 100,000 definitions. Each safeguard was taken out once, and a test failed.
 - Random loops against Node on both backends, also with `JS2WASM_IR_CHECK_PROOFS=1`: about 80,000 calls, none wrong.
 - Two reviews with fresh context. The second one found no wrong answer in 65 programs and 10,000 random calls, but a
   stack overflow on 1,600 loops in one function, exponential time on `t1 = t0 + t0; t2 = t1 + t1; …`, quadratic time in

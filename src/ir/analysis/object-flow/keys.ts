@@ -50,12 +50,14 @@ export function keysOfType(type: Type): readonly Key[] {
   }
 }
 
-/** `__proto__` itself, or in a JSON text. */
-const PROTOTYPE_KEY = /^__proto__$|"__proto__"/;
+/** What can make `__proto__` a key that the file does not spell in the access; a JSON text does only where one is parsed. */
+export type PrototypeKeySource = "text" | "JSON text" | "JSON.parse";
 
-/** (#9943) Whether the text can be used as the key `__proto__` later, and not only be compared or spell one here. */
-export function givesPrototypeKey(text: ts.StringLiteralLike): boolean {
-  if (!PROTOTYPE_KEY.test(text.text)) return false;
-  const { parent } = outermostParenthesized(text);
-  return !(isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent));
+/** (#9943) How the text can give the key `__proto__` later, where it is not only compared or spells one here. */
+export function prototypeKeyIn(node: ts.StringLiteralLike): PrototypeKeySource | undefined {
+  const source = node.text === "__proto__" ? "text" : node.text.includes('"__proto__"') ? "JSON text" : undefined;
+  if (!source) return undefined;
+  const { parent } = outermostParenthesized(node);
+  const isUsedHere = isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent);
+  return isUsedHere ? undefined : source;
 }

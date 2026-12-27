@@ -67072,6 +67072,51 @@
           "workloadId": "styled-css-v1"
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-27T22:23:02.134Z",
+      "sourceRevision": "b33385ba73afea6751959d626a36a13ab528b72c",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "tailwindcss": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.5532272323609906,
+            "dynamic": 0.3988484721048786
+          }
+        },
+        "axios": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.04291969877524747,
+            "dynamic": 0.06685773473760659
+          }
+        },
+        "moment": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.20542883865034522,
+            "dynamic": 0.23543398662476508
+          }
+        },
+        "three": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.009871621648020034,
+            "dynamic": 0.056780286916967494
+          }
+        },
+        "lit": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.7155076553327202,
+            "dynamic": 2.3523663724226735
+          }
+        }
+      }
     }
   ]
 }
