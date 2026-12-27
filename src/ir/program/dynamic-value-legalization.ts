@@ -29,6 +29,7 @@ import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from
  * (#7354 T) `null` is the carrier's null reference, as on the ordinary standalone pipeline; `undefined` is the
  * non-null singleton, so the two stay apart under strict equality and the `undefined` probe.
  */
+import { definitionsOf } from "../analysis/value-ranges.js";
 import { irValueTypes, numberInBox } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import {
@@ -235,6 +236,7 @@ import {
   ARRAY_APPEND_HELPER,
   ARRAY_SPREAD_HELPER,
   isArrayLiteralCall,
+  realmCall,
   realmConstructorOf,
   sourceRealmSelector,
   globalObjectSelector,
@@ -285,7 +287,6 @@ import {
   type ChainBuilders,
   conversionBuilders,
   knownKinds,
-  valueDefinitions,
   type AbortSite,
 } from "./dynamic-value-chains.js";
 import {
@@ -326,12 +327,17 @@ function valueUses(
   const guardSourceEntries = program.objects.functions && program.observesNewTarget === false;
   let sourceEntries: Map<IrValueId, string | null> | undefined;
   const useCounts = new Map<IrValueId, number>();
+  let keyUses: Map<IrValueId, number> | undefined;
   const updatedSlots = new Set<number>();
   const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
   for (const block of fn.blocks) {
     for (const root of block.instrs)
       forEachInstrDeep(root, (instr) => {
         directUses(instr).forEach(countUse);
+        if (instr.kind === "dyn.member_get" || instr.kind === "dyn.member_set") {
+          keyUses ??= new Map();
+          keyUses.set(instr.key, (keyUses.get(instr.key) ?? 0) + 1);
+        }
         if (instr.kind === "for.loop")
           for (const step of instr.update) if (step.kind === "slot.write") updatedSlots.add(step.slotIndex);
         if (instr.kind !== "global.set" || !guardSourceEntries) return;
@@ -352,7 +358,11 @@ function valueUses(
     const read = value === undefined ? undefined : definitions.get(value);
     return holdsArrays && read?.kind === "slot.read" && updatedSlots.has(read.slotIndex);
   };
-  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex };
+  const repeatedKey = (id: IrValueId) => {
+    const count = keyUses?.get(id);
+    return count !== undefined && count > 1 && count === useCounts.get(id);
+  };
+  return { useCounts, sourceEntries, guardSourceEntries, isLoopIndex, repeatedKey };
 }
 
 /**
@@ -528,7 +538,8 @@ export function legalizeDynamicValues(
 ): IrFunction {
   if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
-  const definitions = valueDefinitions(fn);
+  // `directStringCalls` adds the values it defines.
+  const definitions = new Map(definitionsOf(fn));
   const admitted = admittedKinds(program);
   const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const uses = valueUses(fn, definitions, program, boxedNumber);
@@ -747,6 +758,16 @@ export function legalizeDynamicValues(
         // the program.
         if (instr.target.name === IR_CLOSURE_ARGUMENT_LIST && !program.sharedBuiltinCaller)
           return builders.abort(instr, "spread arguments in a program without top-level code", instr.result!);
+        // A slice can retain its hash across accesses. Leave coercion and hashing to the actual operations.
+        if (
+          instr.target.binding.kind === "unit" &&
+          instr.resultType?.kind === "dynamic" &&
+          instr.result != null &&
+          uses.repeatedKey(instr.result)
+        ) {
+          const raw = fresh();
+          return [{ ...instr, result: raw }, realmCall("js.object.keep-key-hash", [raw], instr.result)];
+        }
         const projected = functionValueOperand(instr);
         if (projected !== undefined) return intoCarrier(instr, projected, carrierKindOf(projected, types, definitions));
         return instr.target.binding.kind === "runtime" &&
@@ -812,7 +833,7 @@ export function refuseUnadmittedThrows(fn: IrFunction): void {
       });
   if (throws.length === 0) return;
   const types = irValueTypes(fn);
-  const definitions = valueDefinitions(fn);
+  const definitions = definitionsOf(fn);
   for (const value of throws)
     if (carrierKindOf(value, types, definitions) === undefined)
       gap(`throw of a value outside the dynamic carrier's kinds (${unadmittedValue(value, types, definitions)})`);

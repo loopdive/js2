@@ -3,6 +3,7 @@
 import type {
   IrBinop,
   IrConst,
+  IrInstr,
   IrInstrBinary,
   IrInstrCall,
   IrInstrIntrinsic,
@@ -16,6 +17,17 @@ import { MACHINE_BINARY, MACHINE_UNARY, type MachineBinop, type MachineUnop } fr
 import { calledIntrinsic } from "../core/node-questions.js";
 import { foldMachineBinary, foldMachineUnary } from "./fold-machine-operators.js";
 import { isWordOperator } from "../core/number-operators.js";
+
+/** An instruction whose answer literal operands may decide. */
+export type Foldable = Extract<IrInstr, { readonly kind: "binary" | "unary" | "intrinsic" | "call" | "string.concat" }>;
+const FOLDABLE: { readonly [kind in Foldable["kind"]]: true } = {
+  binary: true,
+  unary: true,
+  intrinsic: true,
+  call: true,
+  "string.concat": true,
+};
+export const isFoldable = (instr: IrInstr): instr is Foldable => instr.kind in FOLDABLE;
 
 /** What `operator` answers, where its constant operands decide it. */
 export function foldOperator(

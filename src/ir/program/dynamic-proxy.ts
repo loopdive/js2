@@ -17,6 +17,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { statementIf } from "../core/statements.js";
 import { PROXY_LENGTH, type ObjectTrap, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import { definePropertyOrThrow, describedBy, ordinaryDefine } from "./dynamic-define-property.js";
 import { hasProperty, paddedArguments, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -49,7 +50,7 @@ import {
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, linksFunctionsToProxies, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { ownKeys } from "./dynamic-proxy-own-keys.js";
 import { byLink } from "./prototype-chain-links.js";
 import { invariant, targetOf } from "./proxy-target-checks.js";
@@ -119,8 +120,9 @@ export interface InternalMethod {
    * (#8596) Where the method looks at the prototype: its steps on an object whose prototype is a proxy or a function
    * (`proxy-realm-bodies.ts`), by the object that holds its own properties and its prototype. (#9401) `own` may be the
    * object itself, so its realm operations must not go on to the prototype. Any other method is `forward` on `own`.
+   * (#9756) `object` is the whole value, for a method whose answer names it.
    */
-  readonly linked?: (own: IrValueId, prototype: IrValueId) => Arm;
+  readonly linked?: (own: IrValueId, prototype: IrValueId, object: IrValueId) => Arm;
 }
 
 /** `held` where `own` itself holds `key`, else `inherited`. */
@@ -284,8 +286,8 @@ export function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: I
       (prototype: IrValueId): Arm =>
       (r) => {
         const own = b.fresh();
-        b.kinds.learn(own, ["object"]);
-        return [...targetOf(reached)(own), ...linked(own, prototype)(r)];
+        b.kinds.learn(own, linksFunctionsToProxies(b.program) ? ["function", "object"] : ["object"]);
+        return [...targetOf(reached)(own), ...linked(own, prototype, reached)(r)];
       };
     return byLink(b, reached, onLinked, trapped(reached), resultType);
   };
@@ -335,6 +337,39 @@ const unlessAbsent =
   (b: ObjectStaticBuilders, absent: IrValueId, present: Arm, absentAnswer: boolean): Arm =>
   (result) => [b.branch(absent, (s) => [booleanConst(absentAnswer, s)], present, result, BOOLEAN)];
 
+const differsFrom =
+  (b: ObjectStaticBuilders, value: IrValueId, actual: IrValueId): Arm =>
+  (r) => {
+    const same = b.fresh();
+    return [
+      realmCall("js.object.same-value", [value, actual], same),
+      { kind: "unary", op: "i32.eqz", rand: same, result: r, resultType: BOOLEAN },
+    ];
+  };
+
+/** After the trap, matching own data satisfies even the frozen-property rule.
+ * A null probe is inconclusive, including when the trap itself answered null. */
+function checkValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  trap: "get" | "set",
+  target: IrValueId,
+  key: IrValueId,
+  value: IrValueId,
+  accessorAdmits: Arm,
+): IrInstr[] {
+  const [own, miss, inspect] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    realmCall("js.object.try-read-own-data", [target, key], own),
+    { kind: "unary", op: "ref.is_null", rand: own, result: miss, resultType: BOOLEAN },
+    ...unlessAbsent(b, miss, differsFrom(b, value, own), true)(inspect),
+    statementIf(
+      inspect,
+      checkTarget(b, instr, trap, target, key, fixedProperty(b, instr, value, trap, accessorAdmits)),
+    ),
+  ];
+}
+
 /**
  * §10.5.8 step 10 and §10.5.9 step 10: a non-configurable own property of the target fixes what the trap may answer.
  * A read-only data property's value must be SameValue to `value`; an accessor whose `accessor` function is
@@ -357,12 +392,8 @@ const fixedProperty =
         descriptor,
         "writable",
         (t) => {
-          const [actual, same] = [b.fresh(), b.fresh()];
-          return [
-            ...descriptorField(b, instr, descriptor, "value", actual),
-            realmCall("js.object.same-value", [value, actual], same),
-            { kind: "unary", op: "i32.eqz", rand: same, result: t, resultType: BOOLEAN },
-          ];
+          const actual = b.fresh();
+          return [...descriptorField(b, instr, descriptor, "value", actual), ...differsFrom(b, value, actual)(t)];
         },
         s,
       );
@@ -505,20 +536,13 @@ export const proxyGet = (
     resultType: CARRIER,
     operands: [key, receiver],
     called: (target, answer, r) => [
-      ...checkTarget(
-        b,
-        instr,
-        "get",
-        target,
-        key,
-        fixedProperty(b, instr, answer, "get", (s) => {
-          const absent = b.fresh();
-          return [
-            ...b.kindTest(instr, "undefined", answer, absent),
-            { kind: "unary", op: "i32.eqz", rand: absent, result: s, resultType: BOOLEAN },
-          ];
-        }),
-      ),
+      ...checkValue(b, instr, "get", target, key, answer, (s) => {
+        const absent = b.fresh();
+        return [
+          ...b.kindTest(instr, "undefined", answer, absent),
+          { kind: "unary", op: "i32.eqz", rand: absent, result: s, resultType: BOOLEAN },
+        ];
+      }),
       carried(answer, r),
     ],
     forward,
@@ -553,15 +577,7 @@ export const proxySet = (
         instr,
         answer,
         true,
-        () =>
-          checkTarget(
-            b,
-            instr,
-            "set",
-            target,
-            key,
-            fixedProperty(b, instr, value, "set", (s) => [booleanConst(true, s)]),
-          ),
+        () => checkValue(b, instr, "set", target, key, value, (s) => [booleanConst(true, s)]),
         r,
       ),
     forward: forwardedSet(b, instr, key, value, receiver, guarded),
@@ -647,12 +663,8 @@ function checkLockedPrototype(
 ): IrInstr[] {
   const differs = b.fresh();
   const compared: Arm = (s) => {
-    const [prototype, same] = [b.fresh(), b.fresh()];
-    return [
-      objectOperation(b, "get-prototype-of", [target], prototype),
-      realmCall("js.object.same-value", [answer, prototype], same),
-      { kind: "unary", op: "i32.eqz", rand: same, result: s, resultType: BOOLEAN },
-    ];
+    const prototype = b.fresh();
+    return [objectOperation(b, "get-prototype-of", [target], prototype), ...differsFrom(b, answer, prototype)(s)];
   };
   return [
     ...byExtensibility(b, target, (s) => [booleanConst(false, s)], compared, differs),
@@ -945,13 +957,18 @@ const setPrototypeOf: ObjectTrapMethods["setPrototypeOf"] = (b, instr, [proto]) 
       result,
     ),
   forward: (target) => ordinarySetPrototype(b, instr, target, proto),
-  // The realm changes no such link: a change is the abort, also one refused as a cycle.
-  linked: (own, prototype) => (r) => {
-    const same = b.fresh();
+  // The realm changes the link of an object that holds its own properties itself; any other change is the abort, also one
+  // refused as a cycle.
+  linked: (own, prototype, object) => (r) => {
+    const [same, isOwn] = [b.fresh(), b.fresh()];
     const change: Arm = (s) => byExtensibility(b, own, unsupportedChange(b, instr), (t) => [booleanConst(false, t)], s);
-    return [
+    const ofOther: Arm = (s) => [
       realmCall("js.object.same-value", [prototype, proto], same),
-      b.branch(same, (s) => [booleanConst(true, s)], change, r, BOOLEAN),
+      b.branch(same, (t) => [booleanConst(true, t)], change, s, BOOLEAN),
+    ];
+    return [
+      realmCall("js.object.same-value", [own, object], isOwn),
+      b.branch(isOwn, ordinarySetPrototype(b, instr, own, proto), ofOther, r, BOOLEAN),
     ];
   },
 });
