@@ -3,10 +3,20 @@
  * (#9491) Compile a Python file and run it: `pnpm run python <file.py> [--backend linear] [--out <file.wasm>]`.
  * With `--evaluate` it needs no types and can import `torch`, files beside it (#9550) and the Python packages that
  * `--packages <folder>` holds, such as `.venv/lib/python3.13/site-packages` (#10094).
+ * A program that js2 cannot compile runs in CPython's interpreter, and the command says so. `--no-interpreter` refuses it
+ * instead. `--store <folder>` keeps the loaded packages for the next time (#10103).
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { brotliDecompressSync } from "node:zlib";
+import type { InstalledFiles } from "../src/compiler/python-interpreter/packages.js";
+import {
+  interpretedPython,
+  interpreterReport,
+  type PackageStore,
+  type PythonInterpreter,
+} from "../src/compiler/python-interpreter/program.js";
 import { moduleFinder } from "../src/compiler/python-files.js";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
 import { PythonCompileError } from "../src/frontend/python/diagnostics.js";
@@ -16,15 +26,18 @@ const { values, positionals } = parseArgs({
   options: {
     backend: { type: "string", default: "wasmgc" },
     evaluate: { type: "boolean" },
+    "no-interpreter": { type: "boolean" },
     out: { type: "string" },
     packages: { type: "string", multiple: true, default: [] },
+    store: { type: "string" },
   },
 });
-const { backend, evaluate, out, packages } = values;
+const { backend, evaluate, out, packages, store, "no-interpreter": withoutInterpreter } = values;
 const [file] = positionals;
 if (!file || (backend !== "wasmgc" && (backend !== "linear" || evaluate))) {
   console.error(
-    "usage: run-python.mts <file.py> [--evaluate [--packages <folder>] | --backend wasmgc|linear] [--out <file.wasm>]",
+    "usage: run-python.mts <file.py> [--evaluate | --backend wasmgc|linear] [--packages <folder>]\n" +
+      "         [--no-interpreter | --store <folder>] [--out <file.wasm>]",
   );
   process.exit(2);
 }
@@ -36,16 +49,69 @@ const moduleOf = moduleFinder(
   existsSync,
 );
 
+/** The files of a folder by their path in it, without other projects and caches. */
+function filesIn(folder: string, prefix = ""): [string, () => Uint8Array][] {
+  return readdirSync(folder, { withFileTypes: true })
+    .filter(({ name }) => !/^(?:\..*|node_modules|__pycache__)$/.test(name))
+    .flatMap((entry) => {
+      const path = join(folder, entry.name);
+      return entry.isDirectory()
+        ? filesIn(path, `${prefix}${entry.name}/`)
+        : [[prefix + entry.name, () => new Uint8Array(readFileSync(path))]];
+    });
+}
+
+/** As Python does, the first of several folders that has a file wins. */
+const filesOf = (folders: readonly string[]): InstalledFiles =>
+  new Map(folders.toReversed().flatMap((folder) => filesIn(folder)));
+
+function interpreter(): PythonInterpreter {
+  const read = (name: string): Buffer =>
+    readFileSync(new URL(`../third_party/cpython/interpreter${name}`, import.meta.url));
+  return {
+    module: new Uint8Array(read(".wasm")),
+    library: JSON.parse(brotliDecompressSync(read("-library.json.br")).toString()),
+  };
+}
+
+function storeIn(folder: string): PackageStore {
+  mkdirSync(folder, { recursive: true });
+  const pathOf = (key: string): string => join(folder, `${key}.wasm`);
+  return {
+    get: (key) => (existsSync(pathOf(key)) ? new Uint8Array(readFileSync(pathOf(key))) : undefined),
+    set: (key, module) => writeFileSync(pathOf(key), module),
+  };
+}
+
+const text = readFileSync(file, "utf8");
+
+const compiled = (): Uint8Array =>
+  evaluate ? compileEvaluatedPython({ name: file, text }, moduleOf) : compilePython(text, { backend, fileName: file });
+
+async function interpreted(refusal: PythonCompileError): Promise<Uint8Array> {
+  const input = { main: { name: file!, text }, beside: filesOf([dirname(file!)]), installed: filesOf(packages) };
+  const program = await interpretedPython(input, interpreter(), store === undefined ? undefined : storeIn(store));
+  console.error(interpreterReport(file!, refusal, program));
+  return program.binary;
+}
+
+async function moduleOfProgram(): Promise<Uint8Array> {
+  try {
+    return compiled();
+  } catch (error) {
+    if (!(error instanceof PythonCompileError) || withoutInterpreter) throw error;
+    return interpreted(error);
+  }
+}
+
 try {
-  const text = readFileSync(file, "utf8");
-  const module = evaluate
-    ? compileEvaluatedPython({ name: file, text }, moduleOf)
-    : compilePython(text, { backend, fileName: file });
+  const module = await moduleOfProgram();
   if (out) writeFileSync(out, module);
-  const { output, error } = await runPython(module);
+  const { output, error, errorOutput } = await runPython(module);
   process.stdout.write(output);
+  if (errorOutput) process.stderr.write(errorOutput);
   if (error !== undefined) {
-    console.error(error);
+    if (!errorOutput?.includes(error)) console.error(error);
     process.exitCode = 1;
   }
 } catch (error) {

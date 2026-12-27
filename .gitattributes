@@ -17,3 +17,5 @@ website/public/acorn/acorn.wasm           -filter -diff -merge binary
 website/public/packages/*.wasm            -filter -diff -merge binary
 # (#9518) What the demo pages run: served as it is too.
 website/public/demos/**/*.wasm             -filter -diff -merge binary
+# (#10103) CPython with its interpreter: the compiler reads the file, also in a checkout without LFS.
+third_party/cpython/interpreter*            -filter -diff -merge binary

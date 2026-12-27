@@ -284,6 +284,11 @@ finds modules in the folder that `pip` or `uv` installs into, such as `.venv/lib
 that is in none of the folders raises `ModuleNotFoundError`; one of Python's own that is missing here is refused where the program
 uses it. A part of a package in C counts as not installed.
 
+**What js2 cannot compile** ([#10103](../../../plan/issues/10103-python-interpreter-fallback.md)) runs in CPython's interpreter
+(`src/compiler/python-interpreter/`, [ADR-0026](../../../docs/adr/0026-interpreter-for-python-that-does-not-compile.md)). `pnpm run
+python` says so each time, with the place and the reason; `--no-interpreter` refuses the program instead. `--store <folder>` keeps
+the loaded packages, so the next program with the same ones needs not load them.
+
 **PyTorch's own files** ([#9887](../../../plan/issues/9887-pytorch-own-python-files.md)) give `torch.nn` its modules,
 initialization, hooks, state and messages. They mention many operations that do not exist here. `_staged.absent` stands for
 such a name: PyTorch's files may hold it, calling it is refused, and so is a program that names it. To add a module of

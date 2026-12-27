@@ -13,10 +13,12 @@ export interface PythonRun {
   readonly output: string;
   /** What ended the program, as the last line of Python's own report: `ValueError: the text`. */
   readonly error: string | undefined;
+  /** What a program in CPython's interpreter wrote to `sys.stderr`, with Python's whole report of `error`. */
+  readonly errorOutput?: string;
 }
 
 /** What a call from the host printed, and the error that ended it. */
-export type PythonOutcome = Omit<PythonRun, "exports">;
+export type PythonOutcome = Omit<PythonRun, "exports" | "errorOutput">;
 
 let randomBits: (() => number) | undefined;
 
@@ -39,9 +41,14 @@ export async function runPython(module: Uint8Array, device?: GPUDevice): Promise
   try {
     await (host ? waitingCall(start) : start)();
   } catch (thrown) {
-    return { exports, ...raisedOutcome(thrown, printedText(exports)) };
+    return { exports, ...raisedOutcome(thrown, printedText(exports)), ...errorOutput(exports) };
   }
-  return { exports, output: printedText(exports), error: undefined };
+  return { exports, output: printedText(exports), error: undefined, ...errorOutput(exports) };
+}
+
+function errorOutput(exports: PythonRun["exports"]): Pick<PythonRun, "errorOutput"> {
+  const { __stderr_prepare: prepare } = exports;
+  return prepare ? { errorOutput: printedText({ ...exports, __stdout_prepare: prepare }) } : {};
 }
 
 export function outcomeOf(exports: PythonRun["exports"], call: () => unknown): PythonOutcome {
