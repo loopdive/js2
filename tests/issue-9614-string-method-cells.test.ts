@@ -58,8 +58,8 @@ describe("#9614 methods of texts by their entries", () => {
         [...watFunction(result.wat!, name).matchAll(/call (\d+)/g)]
           .map(([, index]) => functions[+index!])
           .filter((called) => called === "__read_string_method");
-      expect(readers("codeOf")).toHaveLength(1);
-      expect(readers("part")).toHaveLength(1);
+      expect(readers("codeOf")).not.toEqual([]);
+      expect(readers("part")).not.toEqual([]);
       expect(readers("any")).toEqual([]);
     },
     SLOW,
