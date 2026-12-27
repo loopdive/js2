@@ -6,6 +6,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 export type ErrorNameValue =
   | { readonly kind: "global"; readonly index: number; readonly representation: "gc" | "externref" }
   | { readonly kind: "callable"; readonly handle: number; readonly representation: "gc" }
+  | { readonly kind: "argument"; readonly index: number; readonly representation: "externref" }
   | { readonly kind: "legacy-missing" };
 
 /**
@@ -37,7 +38,9 @@ export function buildErrorConstructorBody(
       ? [{ op: "value.null" }]
       : name.kind === "global"
         ? [{ op: "global.get", index: name.index }]
-        : [{ op: "call", funcIdx: name.handle }];
+        : name.kind === "argument"
+          ? [{ op: "local.get", index: name.index }]
+          : [{ op: "call", funcIdx: name.handle }];
   if (name.kind !== "legacy-missing" && name.representation === "gc") nameInstrs.push({ op: "value.from_object" });
   const messageInstrs: NeutralInstr[] =
     argCount > 0

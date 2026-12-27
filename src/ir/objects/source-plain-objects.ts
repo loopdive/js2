@@ -148,7 +148,7 @@ import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { makesRealms } from "../realm/realm-entry.js";
 import { emulatesUndefined } from "../realm/undefined-emulation-entry.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
-import { copiesDataProperties, destructuring } from "../bindings/destructuring-pattern-shape.js";
+import { copiesDataProperties, destructuring, takenPropertyName } from "../bindings/destructuring-pattern-shape.js";
 import { OWN_KEY_LISTS, ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -156,6 +156,8 @@ import { classHeritage, isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
 import { isNameOrText, exactKey, keyValues, memberKeyOf } from "./key-values.js";
+import { namesFunction } from "../../shared/named-evaluation.js";
+import { namesOnlyVariable } from "./variable-names.js";
 import { iteratesArgument, iteratesStringAt, iteratesValue, namesIteratingStatic } from "./iterated-values.js";
 import { newTargetSurvey } from "./new-target-survey.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
@@ -300,15 +302,14 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
     crossRealm,
     note(node: ts.Identifier | ts.StringLiteralLike) {
       if (spellsErrorFunction(node) || spellsProtoAccessor(node)) reads.add(node.text);
-      const { parent } = node;
       const text = builtinMethodName(node.text);
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       const named = VALUE_BUILTIN_NAMES.has(text) || (crossRealm && CONSTRUCTOR_NAMES.has(text));
       // A call by an older name (`text.trimLeft()`) takes the method as a value: only the newer name has a direct call.
       const isOlderName = text !== node.text;
       if (!named || (!crossRealm && !isOlderName && isCalledOrDefinedMember(node))) return;
-      if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
-        bindings.add(text);
+      // `{ at = () => 1 }` names the function and takes the member.
+      if (namesFunction(node) && takenPropertyName(node.parent) !== node) bindings.add(text);
       else reads.add(text);
     },
     /** Whether the source reads `name` as a value; {@link reserve} decides which of these reads may answer a built-in. */
@@ -483,6 +484,13 @@ function spelledFacts() {
 }
 
 const isIterationKind = (name: string): boolean => ITERATION_KINDS.some((kind) => kind === name);
+
+/** The name or string may be the key of a built-in's member: it names no variable, nor a key of the program's own. */
+const mayNameBuiltinMember = (
+  node: ts.Node,
+  declaresMember: ProgramLane["declaresMember"],
+): node is ts.Identifier | ts.StringLiteralLike =>
+  isNameOrText(node) && !namesOnlyVariable(node) && !namesOwnKey(node, declaresMember);
 
 /** What `programObjects` reads of the program's lane, each documented there. */
 export interface ProgramLane {
@@ -940,7 +948,7 @@ export function programObjects(
       namesArrayIterationKind ||=
         isIterationKind(member) && !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
     }
-    if (isNameOrText(node) && !isFoldedTagName(node) && !namesOwnKey(node, lane.declaresMember)) {
+    if (mayNameBuiltinMember(node, lane.declaresMember) && !isFoldedTagName(node)) {
       methodNames.noteNode(node);
       if (!conversionPresenceKeys?.has(node)) methods.note(node);
     }
