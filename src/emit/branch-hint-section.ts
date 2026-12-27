@@ -30,17 +30,21 @@ export function writeBranchHintSection(hints: BranchHints, module: WasmEncoder):
 }
 
 export function readBranchHints(module: WebAssembly.Module): BranchHints {
+  const contents = WebAssembly.Module.customSections(module, BRANCH_HINT_SECTION);
+  return new Map(contents.flatMap((content) => [...decodeBranchHints(new Uint8Array(content))]));
+}
+
+/** Reads what stands behind the name of the section. */
+export function decodeBranchHints(content: Uint8Array): BranchHints {
   const hints = new Map<number, BranchHint[]>();
-  for (const content of WebAssembly.Module.customSections(module, BRANCH_HINT_SECTION)) {
-    const reader = new Reader(new Uint8Array(content));
-    for (let functions = reader.u32(); functions > 0; functions--) {
-      const branches: BranchHint[] = [];
-      hints.set(reader.u32(), branches);
-      for (let count = reader.u32(); count > 0; count--) {
-        const offset = reader.u32();
-        const [usually] = reader.blob();
-        branches.push({ offset, usually: usually === 0 ? 0 : 1 });
-      }
+  const reader = new Reader(content);
+  for (let functions = reader.u32(); functions > 0; functions--) {
+    const branches: BranchHint[] = [];
+    hints.set(reader.u32(), branches);
+    for (let count = reader.u32(); count > 0; count--) {
+      const offset = reader.u32();
+      const [usually] = reader.blob();
+      branches.push({ offset, usually: usually === 0 ? 0 : 1 });
     }
   }
   return hints;
