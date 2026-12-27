@@ -54,7 +54,7 @@ source `index-bounds/values.ts` (a literal on the right), `loop-counter.ts` (a l
   is the same question; the other place would have closed a cycle of imports.
 - **A length that is no longer pure.** `f() & 0` has a range of one value now, and still calls `f`. Who takes a range of
   one value for a constant and does not evaluate the expression asks `staticIntegerConstant`, which wants every operand
-  known. It replaces `constantInteger` and the same test in `allocatedFill`.
+  known, down to the names and literals. It replaces `constantInteger` and the same test in `allocatedFill`.
 - **BigInt.** `a & b` of two BigInts is a BigInt, so one operand must be a known Number. With one of each the operator
   throws.
 - **Acceptance.** The radix sort is as fast as with `| 0`; every answer of the operators lies in the range for all pairs
@@ -70,5 +70,8 @@ source `index-bounds/values.ts` (a literal on the right), `loop-counter.ts` (a l
 | --- | --- | --- | --- | --- | --- |
 | WasmGC | 1.66 ms | 0.07 ms | 0.07 ms | 84 KB | 51 KB |
 | linear memory | 1.91 ms | 0.06 ms | 0.07 ms | 120 KB | 37 KB |
+
+The direct compiler computed `(k * 3) % 7` in i32 where the product could wrap. A masked `k` would have reached that more
+often, so the dividend must fit int32 there now.
 
 `issue-3760` (20 tests) and `issue-4150` (1 test) fail on main with the same tests.

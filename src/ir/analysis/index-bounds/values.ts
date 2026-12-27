@@ -102,7 +102,7 @@ export function valueClaims(
     const { left, right } = node;
     const divisor = numericLiteralValue(right);
     const scale = scaleOf(node);
-    const most = bitwiseRangeOf(node)?.max;
+    const most = rangeByLiterals(node)?.max;
     if (most !== undefined && holds({ kind: "order", least: ZERO, greatest, slack: slack - most })) return true;
     switch (operatorOf(node)) {
       case ts.SyntaxKind.PlusToken:
@@ -186,7 +186,7 @@ export function valueClaims(
     const { left, right } = node;
     const divisor = numericLiteralValue(right);
     const scale = scaleOf(node);
-    const fewest = bitwiseRangeOf(node)?.min;
+    const fewest = rangeByLiterals(node)?.min;
     if (fewest !== undefined && holds({ kind: "order", least, greatest: ZERO, slack: slack + fewest })) return true;
     switch (operatorOf(node)) {
       case ts.SyntaxKind.PlusToken:
@@ -289,8 +289,8 @@ function isWholeOrPart(value: ts.Expression, isWhole: (part: ts.Expression) => b
   return Math.abs(numericLiteralValue(node.right) ?? 0) >= 1 && isWhole(node.left);
 }
 
-/** The integers that a bitwise operator can answer, whatever its operands are that are no literals. */
-export function bitwiseRangeOf(node: ts.BinaryExpression): IntegerRange | undefined {
+/** The integers that a bitwise operator can answer, by those of its operands that are literals. */
+export function rangeByLiterals(node: ts.BinaryExpression): IntegerRange | undefined {
   const [left, right] = [node.left, node.right].map((operand) => {
     const value = numericLiteralValue(operand);
     return Number.isInteger(value) ? { min: value!, max: value! } : undefined;

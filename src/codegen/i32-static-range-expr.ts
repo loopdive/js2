@@ -2,6 +2,7 @@
 import { ts } from "../ts-api.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { getLocalType } from "./context/locals.js";
+import { int32Range } from "../ir/analysis/integer-range.js";
 import { staticIntegerRange } from "../ir/analysis/static-numeric-range.js";
 import { withSpeculativeCompile } from "./context/speculative.js";
 
@@ -62,6 +63,8 @@ function emitStaticI32Expression(ctx: CodegenContext, fctx: FunctionContext, exp
   ) {
     return false;
   }
+  // (#10052) A dividend past int32 would wrap before the remainder is taken.
+  if (op === ts.SyntaxKind.PercentToken && !int32Range(staticIntegerRange(ctx, current.left))) return false;
   if (!emitStaticI32Expression(ctx, fctx, current.left)) return false;
   if (!emitStaticI32Expression(ctx, fctx, current.right)) return false;
   fctx.body.push({

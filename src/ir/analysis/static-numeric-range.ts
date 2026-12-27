@@ -52,10 +52,9 @@ export function staticIntegerConstant(
 ): number | undefined {
   const isKnown = (part: ts.Expression): boolean => {
     const node = skipOuterExpressions(part);
+    if (!staticIntegerRange(ctx, node)) return false;
     if (ts.isPrefixUnaryExpression(node)) return isKnown(node.operand);
-    return ts.isBinaryExpression(node)
-      ? isKnown(node.left) && isKnown(node.right)
-      : staticIntegerRange(ctx, node) !== undefined;
+    return !ts.isBinaryExpression(node) || (isKnown(node.left) && isKnown(node.right));
   };
   const range = staticIntegerRange(ctx, expression);
   return range && range.min === range.max && isKnown(expression) ? range.min : undefined;
