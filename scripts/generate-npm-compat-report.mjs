@@ -923,25 +923,9 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
 // Assemble
 // ---------------------------------------------------------------------------
 function knownBugsFor(name) {
-  const map = {
-    acorn: [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }],
-    marked: [{ issue: 3715, summary: "TS 'evolving array type' inference unimplemented — blocks compile entirely" }],
-    clsx: [{ issue: 3749, summary: "for...in over an array of heterogeneously-shaped object literals derefs null" }],
-    cookie: [
-      {
-        issue: 3750,
-        summary: "a property assigned dynamically inside a loop/switch onto an object is silently dropped",
-      },
-    ],
-    eslint: [
-      {
-        issue: 3672,
-        summary:
-          "the real multi-file Linter graph is still beyond the bounded mainline compile/runtime integration frontier",
-      },
-    ],
-  };
-  return map[name] ?? [];
+  // Cards label these as open issues. Current compile, API and benchmark failures
+  // come from the measurement itself, including runs where only one axis fails.
+  return name === "acorn" ? [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }] : [];
 }
 
 // Upstream adapters deliberately keep tests that require browser, DOM, Jest,
