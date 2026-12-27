@@ -3,19 +3,18 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { holdsNodeLibrary } from "../compiler/console-library.js";
 import { mayPrintObjects } from "../compiler/console-uses.js";
-import { DEFERRING_GLOBALS, LIBRARY_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
-import { CONSOLE_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
+import { DEFERRING_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
+import { intlLibrary } from "../compiler/intl-library.js";
+import { CONSOLE_IMAGE, INTL_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
 import { FILES_ON_IMAGE, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../compiler/node-image.js";
-import { obtainableGlobals, spelledNames } from "../compiler/run-time-names.js";
+import { obtainableGlobals } from "../compiler/run-time-names.js";
+import { demandedLibraries } from "../compiler/realm-library-supply.js";
 import type { CompileError, CompileResult } from "../index.js";
-import type { Test262CompileOptions } from "../test262/test262-prepared-entry.js";
+import { suppliesOf, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { compiledLibrary, ensureLibraryStore, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
 import type { LibraryLink } from "../shared/contracts/library-link.js";
-
-/** The globals whose library no image holds. */
-const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.includes(name));
 
 /**
  * Whether a program can obtain a timer without a name that tells: the host could not resume it (`mayRunLater`). Only on
@@ -24,14 +23,18 @@ const NEED_MORE = [...LIBRARY_GLOBALS].filter((name) => !WEB_IMAGE.globals.inclu
 const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): boolean =>
   !own.some(({ text }) => RUNS_LATER.test(text)) && [...DEFERRING_GLOBALS].some(obtainableGlobals(own, checker));
 
-/** The smallest image a program can use, if any: by the names it has, and by whether it may print objects. */
+/** The smallest image that holds the libraries a program needs, if any, or prints its objects. */
 function imageFor(ast: MultiTypedAST): LibraryImageSource | undefined {
-  const { sourceFiles, checker } = ast;
-  const own = ownSources(ast);
-  const names = spelledNames(own);
-  if (NEED_MORE.some((name) => names.has(name))) return undefined;
-  if (WEB_IMAGE.globals.some((name) => names.has(name))) return hidesTimers(own, checker) ? undefined : WEB_IMAGE;
-  return mayPrintObjects(sourceFiles, checker) ? CONSOLE_IMAGE : undefined;
+  const { sourceFiles, checker, entryFile } = ast;
+  const { sources } = demandedLibraries(
+    suppliesOf({}, intlLibrary(ast, []), false),
+    ast,
+    !ts.isExternalModule(entryFile),
+    [],
+  );
+  if (sources.length === 0) return mayPrintObjects(sourceFiles, checker) ? CONSOLE_IMAGE : undefined;
+  if (hidesTimers(ownSources(ast), checker)) return undefined;
+  return [WEB_IMAGE, INTL_IMAGE].find(({ holds }) => sources.every(({ library }) => holds.includes(library.name)));
 }
 
 /** What the compile of a program on images has beside that of any other. */
@@ -77,7 +80,7 @@ async function compileOn(
   compileWith: CompileWith,
 ): Promise<QuickCompile> {
   let warnings: CompileError[] = [];
-  const library = await compiledLibrary(source.text).catch((error: unknown) => {
+  const library = await compiledLibrary(source).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
     warnings = slowerBuild(ast, `A compiled library cannot be made, so this build takes longer (${reason}).`);
     return undefined;
@@ -88,9 +91,9 @@ async function compileOn(
 
 /**
  * (#9263) The compile of a program with a compiled image of libraries, where there is a library store and the program
- * may print objects, (#9828) need a class of the web platform or (#9294) import a module of Node. A program that needs more than that, by the
- * names it uses or as `fitsNone` says, is compiled as ever. The result stays the object the compiler made: what is known
- * about it (`requiredPreparedUnsupportedCode`) hangs on that.
+ * may print objects, need (#9828) a class of the web platform, (#9858) `Intl` or `Temporal`, or (#9294) import a module of
+ * Node. A program that needs more than that, or as `fitsNone` says, is compiled as ever. The result
+ * stays the object the compiler made: what is known about it (`requiredPreparedUnsupportedCode`) hangs on that.
  */
 export async function compileOnStoredImage(
   ast: MultiTypedAST,

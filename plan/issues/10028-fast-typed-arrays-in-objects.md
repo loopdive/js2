@@ -105,6 +105,10 @@ machine):
 - On linear memory a comparison and a `select` make every NaN of a float32 the canonical one, instead of ten
   instructions on its bits.
 
+- The copy for the usual turns of a loop ([#10111](10111-array-loops.md)), which landed in between, is left by its tests,
+  so no loop with a test for null was divided any more. With `threads`, a loop whose tests answer the same in each turn
+  gets none: the division has them asked in front as well.
+
 ### Not proven, and as slow as before
 
 - An array in a place that holds arrays of several element types, also the parameter of one function that gets both.
