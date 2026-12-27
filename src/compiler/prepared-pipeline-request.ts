@@ -69,6 +69,7 @@ export function preparedPresentationRequest(
       entryAst,
       diagnosticAnchor: input.diagnosticAnchor,
       sourcesContent: input.sourcesContent,
+      completeModule: input.completeModule,
     },
   };
 }

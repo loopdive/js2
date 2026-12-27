@@ -62,6 +62,7 @@ import { emitWat } from "./emit/wat.js";
 import { withCustomSection } from "./emit/wasm-sections.js";
 import { profilePhase } from "./compile-profile.js";
 import { resolveCompileTargetProfile } from "./target-profile.js";
+import type { CompletedModule } from "./compiler/kernel-image.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
 import { optimizeBinaryAsync, requestedOptimization } from "./optimize.js";
 import { renderPreparedWit } from "./wit-generator.js";
@@ -636,12 +637,14 @@ export interface PipelineInput {
    */
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
+  /** Adds what a frontend of another language needs in the module once all passes have run. */
+  completeModule?: (module: WasmModule) => CompletedModule;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */
 export type PipelineOutputContext = Pick<
   PipelineInput,
-  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent"
+  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent" | "completeModule"
 > & {
   readonly regExpSlots?: readonly number[];
   readonly preparedStartup?: Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>["startup"];
@@ -827,7 +830,8 @@ function finalizePipelineModule(
   let regExpModule: Uint8Array | undefined;
   let encodingModule = mod;
   let startedWhileCompiling = false;
-  let emitOnLibrary: LoweredPreparedProgram["emitOnLibrary"];
+  /** Where part of the code was compiled beforehand. */
+  let emitLinked: LoweredPreparedProgram["emitOnLibrary"];
   let libraryModule: LibraryModule | undefined;
   let programPart: Uint8Array | undefined;
   try {
@@ -835,10 +839,12 @@ function finalizePipelineModule(
       ({
         module: encodingModule,
         started: startedWhileCompiling,
-        emitOnLibrary,
+        emitOnLibrary: emitLinked,
         regExpModule,
       } = lowerPreparedProgram(mod, targetProfile, options, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
+    const completed = input.completeModule?.(encodingModule);
+    if (completed) ({ module: encodingModule, emit: emitLinked } = completed);
   } catch (e) {
     return emitFailed(e);
   }
@@ -880,8 +886,8 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let sourceMapJson: string | undefined;
   try {
-    if (emitOnLibrary) {
-      ({ binary, libraryModule, programPart } = profilePhase("emit-binary", emitOnLibrary));
+    if (emitLinked) {
+      ({ binary, libraryModule, programPart } = profilePhase("emit-binary", emitLinked));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
