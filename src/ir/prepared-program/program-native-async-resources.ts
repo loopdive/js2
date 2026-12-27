@@ -9,7 +9,7 @@ import { preparedIrDataMismatch } from "../program/data.js";
 import {
   indexNativeStringValueOwners,
   occurrenceAt,
-  occurrenceRows,
+  occurrencesOfKind,
   borrowsSameObjects,
   collectNativeStringValueDemands,
   type NativeStringValueDemands,
@@ -190,9 +190,8 @@ export function planPreparedNativeDelayCombinatorResources(
   if (options.target !== "standalone") delayCombinatorInvalid("resources require the standalone target");
   const demands = collectNativeStringValueDemands(program, projection);
   const uses: NativeDelayCombinatorRequirements["uses"][number][] = [];
-  for (const { occurrence, bufferIndex, instruction: call } of occurrenceRows(demands)) {
+  for (const { occurrence, bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"])) {
     const buffer = demands.buffers[bufferIndex]!;
-    if (call.kind !== "call") continue;
     const declaration = irNativeAsyncCallableDeclaration(call.target);
     if (declaration?.feature !== "async.native.delay" && declaration?.feature !== "async.native.all") continue;
     const policyMismatch = nativeAsyncCallablePolicyMismatch(declaration.feature, projection.prepared.manifest.policy);

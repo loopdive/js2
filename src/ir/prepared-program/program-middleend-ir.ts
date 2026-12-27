@@ -80,6 +80,7 @@ export function optimizePreparedIrProgramIr(
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
   const {
     hygiene,
+    cleanedAfter,
     foldAnswers,
     validate,
     validateStep,
@@ -182,13 +183,16 @@ export function optimizePreparedIrProgramIr(
   // A checked program computes with f64.
   const { checkProofs: checked } = controls;
   const divided = (fn: IrFunction): IrFunction => {
+    if (fn.asyncPlan) return fn;
     const integers = foldedRanges.rangesOf(fn);
-    const next = divideIntegers(mathOfIntegers(fn, integers), integers);
-    return next === fn ? fn : hygiene(next);
+    return cleanedAfter(fn, (packed) => {
+      const hasMath = mathOfIntegers(packed, integers);
+      return divideIntegers(packed, integers) || hasMath;
+    });
   };
   const functions = checked ? folded : mapArray(folded, divided);
   const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions, exported);
-  const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges)));
+  const widened = (fn: IrFunction) => (checked ? fn : hygiene(widenIntegers(fn, ranges, cleanedAfter)));
   const numbered = (checked ? checkProofs : narrowIntegers)(functions, ranges);
   const shared =
     controls.threads && backend === "linear" && standalone

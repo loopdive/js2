@@ -7,6 +7,7 @@ import * as oldBindings from "../src/ir/callable-bindings.js";
 import * as bindings from "../src/ir/core/callable-bindings.js";
 import * as oldEffects from "../src/ir/effects.js";
 import * as effects from "../src/ir/analysis/effects.js";
+import { checkForged } from "./helpers/forged-schedule.js";
 import * as oldIntrinsics from "../src/ir/intrinsics.js";
 import * as catalog from "../src/ir/core/intrinsics.js";
 import * as intrinsic from "../src/ir/analysis/intrinsics.js";
@@ -176,8 +177,8 @@ describe("semantic diagnostics and shared effect authority", () => {
     expect(effects.effectsOf(readSlot, cache)).toBe(readEffect);
     expect(effects.effectsArePure(readEffect)).toBe(false);
     expect(effects.effectsConflict(readEffect, effects.effectsOf(writeSlot))).toBe(true);
-    expect(effects.verifyEmissionSchedule([readSlot, writeSlot], [0, 1], [false, false], () => [])).toEqual([]);
-    expect(effects.verifyEmissionSchedule([readSlot, writeSlot], [1, 0], [true, false], () => [])).toEqual([
+    expect(checkForged([readSlot, writeSlot], [0, 1])).toEqual([]);
+    expect(checkForged([readSlot, writeSlot], [1, 0])).toEqual([
       {
         defIndex: 0,
         pastIndex: 1,
@@ -458,10 +459,9 @@ it("actually compiles legacy/core types, wider runtime features and located nega
     ["Runtime.IntrinsicDefinition", "Core.IntrinsicDefinition<Runtime.RuntimeFeature>"],
     ["Legacy.IntrinsicDefinition", "Runtime.IntrinsicDefinition"],
     ["OldEffects.IrEffects", "Effects.IrEffects"],
-    ["OldEffects.EmissionScheduleViolation", "Effects.EmissionScheduleViolation"],
     ["typeof Legacy.IntrinsicEffectEvidence", "typeof Intrinsic.IntrinsicEffectEvidence"],
   );
-  expect(pairs).toHaveLength(15);
+  expect(pairs).toHaveLength(14);
   const equalities = pairs.map(
     ([left, right], index) => "const identity" + index + ": Equal<" + left + ", " + right + "> = true;",
   );

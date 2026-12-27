@@ -4,8 +4,9 @@ import { verifyIrIntrinsicSignature } from "../analysis/intrinsics.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { isPlainCarrier } from "../core/node-questions.js";
 import type { IrFunction, IrInstrIntrinsic, IrValueId } from "../core/nodes.js";
+import { Kind } from "../packed/codes.js";
 import { renameEverywhere, replaceInstruction } from "../packed/edits.js";
-import { operation } from "../packed/operations.js";
+import { BOOLEAN_BOX, NUMBER_BOX, NUMBER_UNBOX, operation } from "../packed/operations.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { F64 } from "./new-values.js";
@@ -13,10 +14,6 @@ import { F64 } from "./new-values.js";
 /** What a carrier was made from. */
 const Boxed = { nothing: 0, number: 1, boolean: 2, string: 3 } as const;
 
-const TO_EXTERNREF = operation("coerce.to_externref");
-const NUMBER_BOX = operation("js.number.box");
-const BOOLEAN_BOX = operation("js.boolean.box");
-const NUMBER_UNBOX = operation("js.number.unbox");
 const AS_STRING = operation("js.value.as_string");
 
 /**
@@ -48,7 +45,7 @@ class ForwardedBoxes {
     const types = irValueTypes(packed.fn);
     for (const instr of packed.inOrder()) {
       const does = packed.operationOf(instr);
-      if (does === TO_EXTERNREF) this.#copy(packed, instr, types);
+      if (does === Kind["coerce.to_externref"]) this.#copy(packed, instr, types);
       else if (does === NUMBER_BOX || does === BOOLEAN_BOX || does === NUMBER_UNBOX || does === AS_STRING) {
         if (verifyIrIntrinsicSignature(packed.sources[instr] as IrInstrIntrinsic, types).length > 0) continue;
         const value = packed.operandOf(instr, 0);
