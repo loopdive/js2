@@ -5,9 +5,10 @@ import type { IrFunction } from "../core/nodes.js";
 import { FixedParts } from "./fixed-parts.js";
 import type { PackedFunction } from "./packed-function.js";
 import { readFunction } from "./read-function.js";
+import { unpackFunction } from "./unpack-function.js";
 
-/** How much text the parts may hold, in characters. */
-const MOST_TEXT = 10_000_000;
+/** How large the parts may get, in characters and words. */
+const LARGEST_PARTS = 10_000_000;
 
 const readings = new KnownByFunction<PackedFunction>();
 /** What the functions of a compiler that keeps running have in common; started anew before it gets too large. */
@@ -17,7 +18,7 @@ let parts = new FixedParts();
 export function readingOf(fn: IrFunction): PackedFunction {
   const reading = readings.get(fn);
   if (reading) return reading.known;
-  if (parts.textLength > MOST_TEXT) parts = new FixedParts();
+  if (parts.size > LARGEST_PARTS) parts = new FixedParts();
   return readings.set(fn, readFunction(fn, parts)).known;
 }
 
@@ -31,7 +32,7 @@ export function onPacked(fn: IrFunction, change: (packed: PackedFunction) => boo
   if (fn.blocks.some(({ id }, place) => (id as number) !== place)) return fn;
   const packed = readingOf(fn);
   readings.forget(fn);
-  const after = change(packed) ? packed.unpacked() : fn;
+  const after = change(packed) ? unpackFunction(packed) : fn;
   readings.set(after, packed);
   return after;
 }

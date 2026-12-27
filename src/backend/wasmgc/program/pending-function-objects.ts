@@ -9,9 +9,15 @@
  * the next read. The pass comes after every pass that knows an initializer by its body or a bag by its read.
  */
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { isLocalAccess, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type {
+  FuncTypeDef,
+  ProgramTextSlots,
+  StructTypeDef,
+  TypeDef,
+  WasmFunction,
+} from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
@@ -32,6 +38,10 @@ import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { sharedFunctionMetadata } from "./function-metadata.js";
 import { freeName } from "./function-names.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+/** Where a function reads the bag of its closure, and where it initializes one. */
+const SITES = seek(["record.get", "call"]);
 
 type FunctionCode = Pick<WasmFunction<NeutralInstr>, "locals" | "body">;
 
@@ -50,10 +60,9 @@ interface Pending {
   readonly make: number;
 }
 
-export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
-  { closureRoot, initializers, builtinTypes }: FunctionObjectSlots,
-): M {
+export function postponeFunctionObjects<
+  M extends PhysicalModuleStorage<NeutralInstr> & { readonly programTexts?: ProgramTextSlots },
+>(mod: M, { closureRoot, initializers, builtinTypes }: FunctionObjectSlots): M {
   const table = indexPhysicalTypes(mod.types).entries;
   const bag = (table[closureRoot]!.definition as StructTypeDef).fields[CLOSURE_BAG_FIELD_IDX]!.type;
   const types: TypeDef[] = [...mod.types];
@@ -68,13 +77,20 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
       exported: false,
     }) - 1;
 
+  const keeper = mod.programTexts?.keepSourceText;
+  const sourceInitializer = keeper === undefined ? undefined : physicalFunctionIndex(mod, keeper);
   const pending = initializers.map((index): Pending => {
     const fn = mod.functions[index]!;
     const [closure, ...held] = (table[fn.typeIdx]!.definition as FuncTypeDef).params;
     const type = addType({
       kind: "struct",
       name: "$PendingFunctionObject",
-      fields: held.map((value, i) => ({ name: `held${i}`, type: value, mutable: false })),
+      fields: held.map((value, i) => ({
+        name: `held${i}`,
+        type: value,
+        mutable: false,
+        ...(index === sourceInitializer && i === held.length - 1 && { keepsSourceText: true as const }),
+      })),
     });
     functions[index] = {
       ...fn,
@@ -111,16 +127,12 @@ export function postponeFunctionObjects<M extends PhysicalModuleStorage<NeutralI
     op.op === "call" ? sites.get(physicalFunctionIndex(mod, op.funcIdx)) : undefined;
   for (const [index, fn] of mod.functions.entries()) {
     if (sites.has(index)) continue;
-    let reads = false,
-      initializes = false;
-    walkInstructionDag(fn.body, (op) => {
-      reads ||= isBagRead(op);
-      initializes ||= initializer(op) !== undefined;
-    });
-    if (!reads && !initializes) continue;
+    const rows = rowsOf(fn.body, SITES);
+    const reads = rows.some((row) => isBagRead(siteAt(row).op));
+    if (!reads && !rows.some((row) => initializer(siteAt(row).op))) continue;
     const { params } = table[fn.typeIdx]!.definition as FuncTypeDef;
     const load = reads ? bagReader(closureRoot, bag, pending, read, params.length + fn.locals.length) : undefined;
-    const rewrite = projectionRewriter((ops, child) => {
+    const rewrite = projectionRewriter(SITES, (ops, child) => {
       const out: NeutralInstr[] = [];
       for (const op of ops) {
         const site = initializer(op);

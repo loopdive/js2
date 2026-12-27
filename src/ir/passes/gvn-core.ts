@@ -101,10 +101,11 @@ import { mayAnswerRead, readAnsweredBy } from "../analysis/stored-reads.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import { directUses, type IrFunction, type IrInstr } from "../nodes.js";
-import { dropInstruction, renameOperands } from "../packed/edits.js";
+import { dropInstruction, renameOperands, replaceInstruction } from "../packed/edits.js";
 import { NO_LABEL, Part } from "../packed/fixed-parts.js";
 import { onPacked } from "../packed/reading.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { objectOf } from "../packed/unpack-function.js";
 import { ValueNumbers } from "../packed/value-numbers.js";
 import { branchesTakenApart } from "./branches-taken-apart.js";
 import { MemoryVersions } from "./memory-versions.js";
@@ -146,7 +147,7 @@ export const gvnCore = (fn: IrFunction, options: GvnOptions, counters: GvnCounte
 
 /** Whether a value of `packed` took the place of another one. */
 export function reuseValues(packed: PackedFunction, { poison }: GvnOptions, counters: GvnCounters): boolean {
-  if (packed.blocks.length === 0) return false;
+  if (packed.blockCount === 0) return false;
   const changed = new ValueReuse(packed, poison ?? false, counters).run();
   counters.functions++;
   return changed;
@@ -177,14 +178,14 @@ class ValueReuse {
 
   /** Walks the dominator tree with one scope per block. */
   run(): boolean {
-    const { blocks } = this.packed;
-    const predecessors = edgesInto(blocks.map(({ targets }) => targets));
-    const { children } = dominanceOfGraph(blocks.map(({ targets }) => [...new Set(targets)]));
+    const { packed } = this;
+    const successors = packed.successors();
+    const predecessors = edgesInto(successors);
+    const { children } = dominanceOfGraph(successors.map((targets) => [...new Set(targets)]));
     const walk = (place: number): void => {
       const scope = this.#numbers.size;
       if (predecessors[place]! > 1) this.#memory.overwriteAll();
-      const block = blocks[place]!;
-      block.first = this.#buffer(block.first);
+      packed.blockFirst[place] = this.#buffer(packed.blockFirst[place]!);
       const memory = this.#memory.mark;
       for (const child of children[place]!) {
         this.#memory.goBack(memory);
@@ -193,7 +194,8 @@ class ValueReuse {
       this.#numbers.leave(scope);
     };
     walk(0);
-    for (const { uses, useCount } of blocks) this.#renameUses(uses, useCount);
+    for (let block = 0; block < packed.blockCount; block++)
+      this.#renameUses(packed.blockUses[block]!, packed.blockUseCount[block]!);
     return this.#changed;
   }
 
@@ -212,8 +214,8 @@ class ValueReuse {
   #buffer(first: number): number {
     const { packed } = this;
     let start = first;
-    for (let instr = first, last = NONE; instr !== NONE; instr = packed.next.at[instr]!) {
-      this.#renameUses(packed.uses.at[instr]!, packed.useCount.at[instr]!);
+    for (let instr = first, last = NONE; instr !== NONE; instr = packed.next[instr]!) {
+      this.#renameUses(packed.uses[instr]!, packed.useCount[instr]!);
       const flags = packed.flagsOf(instr);
       if (flags & Part.holdsBuffers) {
         // One fresh scope for each buffer: see the header for why one rule covers if-arms, loop bodies and try alike.
@@ -221,7 +223,7 @@ class ValueReuse {
         if (flags & Part.startsWithCondition) this.#loop(instr);
         else packed.mapBuffers(instr, (nested) => this.#scope(nested));
         // It names results of its buffers too, and a duplicate among them may be gone.
-        this.#renameUses(packed.uses.at[instr]!, packed.useCount.at[instr]!);
+        this.#renameUses(packed.uses[instr]!, packed.useCount[instr]!);
         if (!(flags & Part.isIf) || this.#isTakenApart(instr)) {
           last = instr;
           continue;
@@ -233,8 +235,8 @@ class ValueReuse {
       if (!this.#isNumberable(instr) || !this.#reuse(instr) || !this.#mayThrow(instr)) last = instr;
       else {
         // The first one did not throw, so this one would not either. `deadCode` cannot know that, and would keep it.
-        if (last === NONE) start = packed.next.at[instr]!;
-        else packed.next.at[last] = packed.next.at[instr]!;
+        if (last === NONE) start = packed.next[instr]!;
+        else packed.next[last] = packed.next[instr]!;
         dropInstruction(packed, instr, undefined);
         this.#changed = true;
       }
@@ -251,14 +253,14 @@ class ValueReuse {
   #loop(loop: number): void {
     const { packed } = this;
     const flags = packed.flagsOf(loop);
-    const start = packed.buffers.at[loop]!;
+    const start = packed.buffers[loop]!;
     const condition = flags & Part.hasLoopParams ? start + 1 : start;
-    const { at } = packed.firsts;
-    if (condition !== start) at[start] = this.#scope(at[start]!);
-    at[condition] = this.#buffer(at[condition]!);
+    const { firsts } = packed;
+    if (condition !== start) firsts[start] = this.#scope(firsts[start]!);
+    firsts[condition] = this.#buffer(firsts[condition]!);
     const left = this.#memory.mark;
-    const end = start + packed.bufferCount.at[loop]!;
-    for (let buffer = condition + 1; buffer < end; buffer++) at[buffer] = this.#scope(at[buffer]!);
+    const end = start + packed.bufferCount[loop]!;
+    for (let buffer = condition + 1; buffer < end; buffer++) firsts[buffer] = this.#scope(firsts[buffer]!);
     if (!this.#hasBreak(loop)) this.#memory.goBack(left);
   }
 
@@ -266,17 +268,17 @@ class ValueReuse {
   #hasBreak(loop: number): boolean {
     const { packed } = this;
     const labels = packed.parts.label.at;
-    const label = labels[packed.part.at[loop]!]!;
+    const label = labels[packed.part[loop]!]!;
     if (label === NO_LABEL) return false;
     return packed.someInside(
       loop,
-      (instr) => (packed.flagsOf(instr) & Part.isBreak) !== 0 && labels[packed.part.at[instr]!] === label,
+      (instr) => (packed.flagsOf(instr) & Part.isBreak) !== 0 && labels[packed.part[instr]!] === label,
     );
   }
 
   #recordWrites(instr: number): void {
     const { part, parts } = this.packed;
-    const number = part.at[instr]!;
+    const number = part[instr]!;
     if (this.packed.flagsOf(instr) & Part.writesAnyMemory) this.#memory.overwriteAll();
     const start = parts.writes.at[number]!;
     const end = start + parts.writeCount.at[number]!;
@@ -287,7 +289,7 @@ class ValueReuse {
   #recordAnswer(instr: number): void {
     if (!this.#reusesReads) return;
     const { packed } = this;
-    const write = packed.objectOf(instr);
+    const write = objectOf(packed, instr);
     if (!mayAnswerRead(write)) return;
     // No clean-up pass gives a value another type, so those of the function as it was read still hold.
     const stored = readAnsweredBy(write, (value) => (this.#types ??= irValueTypes(packed.fn)).get(value));
@@ -304,13 +306,13 @@ class ValueReuse {
   /** Whether an instruction with a result does nothing but answer it, is worth a local, and reads memory of known kinds. */
   #isNumberable(instr: number): boolean {
     const { packed } = this;
-    if (packed.result.at[instr] === NONE || packed.sourceOf(instr).alloc !== undefined) return false;
+    if (packed.result[instr] === NONE || packed.alloc[instr] !== NONE) return false;
     if (packed.flagsOf(instr) & Part.staysAtItsUse) return false;
     // One that may throw goes at once where it is a duplicate, and then nothing else may name it.
-    const holdsSite = (inside: number): boolean => packed.sourceOf(inside).alloc !== undefined;
+    const holdsSite = (inside: number): boolean => packed.alloc[inside] !== NONE;
     if (this.#mayThrow(instr) && (!this.#reusesReads || packed.someInside(instr, holdsSite))) return false;
     return !packed.someInside(instr, (inside) => {
-      const readsForNow = !this.#reusesReads && packed.parts.readCount.at[packed.part.at[inside]!]! > 0;
+      const readsForNow = !this.#reusesReads && packed.parts.readCount.at[packed.part[inside]!]! > 0;
       return readsForNow || (packed.flagsOf(inside) & (Part.isNoValue | Part.readsAnyMemory)) !== 0;
     });
   }
@@ -318,7 +320,7 @@ class ValueReuse {
   /** Answers whether an earlier value took the place of its result. */
   #reuse(instr: number): boolean {
     const { packed } = this;
-    const result = packed.result.at[instr]!;
+    const result = packed.result[instr]!;
     this.#ask(instr);
     const canonical = this.#numbers.find();
     if (canonical === undefined) this.#numbers.add(result);
@@ -335,10 +337,10 @@ class ValueReuse {
 
   /** Not every value has a stand-in. Then nothing changes: poison must make the mechanism visible, not half apply it. */
   #poison(instr: number): void {
-    const poisoned = poisonInstr(this.packed.sourceOf(instr));
+    const poisoned = poisonInstr(this.packed.sources[instr]!);
     if (!poisoned) return;
     this.counters.poisoned++;
-    this.packed.replace(instr, poisoned);
+    replaceInstruction(this.packed, instr, poisoned);
     this.#changed = true;
   }
 
@@ -348,9 +350,9 @@ class ValueReuse {
     this.#numbers.key.length = 0;
     // What the arms of an `if` compute has other ids in each copy, so it goes by its place.
     const places = new Map<number, number>();
-    if (packed.bufferCount.at[instr])
+    if (packed.bufferCount[instr])
       packed.forEachInside(instr, (inside) => {
-        const value = packed.result.at[inside]!;
+        const value = packed.result[inside]!;
         if (value !== NONE && inside !== instr) places.set(value, END_OF_BUFFER - 1 - places.size);
       });
     this.#addToKey(instr, places);
@@ -359,13 +361,13 @@ class ValueReuse {
   #addToKey(instr: number, places: ReadonlyMap<number, number>): void {
     const { packed } = this;
     const { key } = this.#numbers;
-    const part = packed.part.at[instr]!;
+    const part = packed.part[instr]!;
     key.push(part);
     packed.forEachOperand(instr, (value) => key.push(places.get(value) ?? value));
     this.#memory.addStates(part, key);
-    if (!packed.bufferCount.at[instr]) return;
+    if (!packed.bufferCount[instr]) return;
     packed.forEachBuffer(instr, (first) => {
-      for (let nested = first; nested !== NONE; nested = packed.next.at[nested]!) this.#addToKey(nested, places);
+      for (let nested = first; nested !== NONE; nested = packed.next[nested]!) this.#addToKey(nested, places);
       key.push(END_OF_BUFFER);
     });
   }
