@@ -28,11 +28,14 @@ const KEPT = -1;
 
 type ListNumbers = Pick<Int32Array, "length" | "some" | "every" | typeof Symbol.iterator> & ArrayLike<number>;
 
-/** What a list can be made of: a row that there is, or a new instruction, each also with other lists nested in it. */
+/**
+ * What a list can be made of: a row that there is, or a new instruction, each also with other lists nested in it or with
+ * another `first` operand.
+ */
 export type CodeEntry =
   | number
   | LoweredInstr
-  | { readonly of: number | LoweredInstr; readonly nested: readonly number[] };
+  | { readonly of: number | LoweredInstr; readonly nested?: readonly number[]; readonly first?: number };
 
 const words = new DataView(new ArrayBuffer(8));
 const isWord = (value: unknown): value is number => typeof value === "number" && (value | 0) === value;
@@ -329,10 +332,12 @@ export class PackedCode {
     let next = start;
     for (const entry of entries) {
       const row = next++;
-      const { of, nested } = typeof entry === "object" && "of" in entry ? entry : { of: entry, nested: undefined };
+      const { of, nested, first }: Exclude<CodeEntry, number | LoweredInstr> =
+        typeof entry === "object" && "of" in entry ? entry : { of: entry };
       if (typeof of === "number") this.#copyRow(of, row);
       else this.#write(row, of);
       if (nested) this.setNested(row, nested);
+      if (first !== undefined) this.setWord(row, 0, first);
     }
     [this.#start[list], this.#end[list]] = [start, next];
   }
@@ -586,9 +591,13 @@ export function openingBlock(code: PackedCode, list: number) {
   return { list: inner!, block };
 }
 
-/** A copy of `list`, and of what is nested in it, with other numbers of locals. */
-export function withLocals(code: PackedCode, list: number, numberOf: (local: number) => number): number {
-  const copies = new Map<number, number>();
+/** A copy of `list`, and of what is nested in it, with other numbers of locals. `copies` gets the copy of each list. */
+export function withLocals(
+  code: PackedCode,
+  list: number,
+  numberOf: (local: number) => number,
+  copies: Map<number, number> = new Map(),
+): number {
   const copy = code.copyOf(list, copies);
   for (const inner of copies.values())
     for (let row = code.start(inner); row < code.end(inner); row++)

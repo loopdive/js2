@@ -504,8 +504,9 @@ export function fusePropertyReads<
     const switches = forwardI32SwitchCalls(pack(lowered), moved?.direct, numberProjection);
     const proven = inlineHeat && (new Map() as InlinedGuardSites);
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
-    const inlined = inlineProfiledMethods(unpackModule(small) as unknown as M, moved?.direct, inlineHeat);
-    const complete = specializeArrayReads(pack(outlineBuiltinArms(inlined, builtinIdentity)), layout, {
+    const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
+    const arms = outlineBuiltinArms(unpackModule(inlined) as unknown as M, builtinIdentity);
+    const complete = specializeArrayReads(pack(arms), layout, {
       get: slots.get,
       fused: helper,
     });

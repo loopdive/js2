@@ -6,6 +6,7 @@ import { lowerToLinearMemory } from "../../src/backend/linear/module-lowering.js
 import { widenNonDefaultableTypes } from "../../src/compiler/output.js";
 import { emitBinary } from "../../src/emit/binary.js";
 import { createEmptyModule } from "../../src/ir/types.js";
+import { walkInstructionDag } from "../../src/wasm/model/instruction-walk.js";
 import type { ValType } from "../../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../../src/wasm/model/neutral-instructions.js";
 import type { RecordRole } from "../../src/wasm/model/record-roles.js";
@@ -107,4 +108,15 @@ export function outcome(call: () => number | bigint): number | bigint | "trap" {
     if (error instanceof WebAssembly.RuntimeError) return "trap";
     throw error;
   }
+}
+
+/** The rows of the instructions of `mod` in `packed`, which holds the same code. */
+export function rowsOf(mod: NeutralModule, packed: Packed<NeutralModule>): Map<NeutralInstr, number> {
+  const rows = new Map<NeutralInstr, number>();
+  for (const [index, { body }] of mod.functions.entries()) {
+    const ops: NeutralInstr[] = [];
+    walkInstructionDag(body, (op) => void ops.push(op));
+    packed.code.walk(packed.functions[index]!.list, (row) => void rows.set(ops.shift()!, row));
+  }
+  return rows;
 }

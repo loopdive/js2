@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
-import {
-  outlineInlinedGuardMisses,
-  outlineScannerDispatchMisses,
-} from "../src/backend/wasmgc/program/outline-cursor-slice-miss.js";
+import { outlineScannerDispatchMisses } from "../src/backend/wasmgc/program/outline-cursor-slice-miss.js";
+import { outlineInlinedGuardMisses } from "../src/backend/wasmgc/program/outline-inlined-guard-miss.js";
 import { i32Const as n, localGet as get, localSet as set } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
+import { unpackModule } from "../src/wasm/physical/packed-code.js";
+import { inColumns } from "./helpers/gc-module.js";
+import { emitGc, neutralModule, type NeutralModule, rowsOf } from "./helpers/neutral-programs.js";
 
 const any = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
@@ -211,7 +211,14 @@ it("shares a copied guarded miss with two live outputs and keeps effects and exc
     { name: "missError", desc: { kind: "tag", index: 0 } },
   );
   const chosen = new Set([0]);
-  const out = outlineInlinedGuardMisses(mod, chosen, () => false);
+  const packed = inColumns(mod);
+  const outlined = outlineInlinedGuardMisses(packed, chosen, () => false);
+  const out = unpackModule<NeutralModule>(outlined.module);
+  const rows = rowsOf(out, outlined.module);
+  const [oldRows, newBody] = [rowsOf(mod, packed), out.functions[0]!.body];
+  expect(newBody.slice(3).map((op) => outlined.origins.get(rows.get(op)!))).toEqual(
+    mod.functions[0]!.body.slice(3).map((op) => oldRows.get(op)),
+  );
   expect(out.functions[1]!.name).toMatch(/^__module_cold_chunk_inline_miss_/);
   expect(out.functions[0]!.locals.map(({ name }) => name)).toEqual(["first", "second"]);
   expect(out.functions[1]!.locals.map(({ name }) => name)).toEqual(["scratch", "second"]);
@@ -235,7 +242,9 @@ it("shares a copied guarded miss with two live outputs and keeps effects and exc
       expect(log.value).toBe(121);
     }
   }
-  expect(outlineInlinedGuardMisses(mod, chosen, (_owner, op) => op === coldOnly)).toBe(mod);
+  const isCold = (_owner: number, row: number) => row === oldRows.get(coldOnly);
+  expect(outlineInlinedGuardMisses(packed, chosen, isCold).module).toBe(packed);
   region.body.splice(1, 0, { op: "br", depth: 0 });
-  expect(outlineInlinedGuardMisses(mod, chosen, () => false)).toBe(mod);
+  const leaving = inColumns(mod);
+  expect(outlineInlinedGuardMisses(leaving, chosen, () => false).module).toBe(leaving);
 });
