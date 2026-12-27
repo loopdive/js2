@@ -77,14 +77,14 @@ IR program and introduces some additional code for linking.
 
 ### `--library-link <whole-program|static|dynamic>`
 
-How a program gets js2's own libraries: `console`'s printing of objects, timers, and
-the web platform's classes such as `URL` and `Response`. `--library-link=<m>` also works.
+How a program gets js2's own libraries: `console`'s printing of objects, timers,
+the web platform's classes such as `URL` and `Response`, `Intl` and `Temporal`. `--library-link=<m>` also works.
 
 | Value | Build | File | Speed of the program |
 |-------|-------|------|----------------------|
 | `whole-program` (default) | Compiles and optimizes the libraries with the program. | One, the smallest in total. | The fastest. |
-| `static` | Puts a library that was compiled before into the module. | One, 2 to 5 MB. | Slower. |
-| `dynamic` | Writes that library beside the program. | A small one per program, and one library, often of 2 to 3 MB, for all of them. | As `static`. |
+| `static` | Puts a library that was compiled before into the module. | One, 2 to 5 MB, about 11 MB with `Intl` or `Temporal`. | Slower. |
+| `dynamic` | Writes that library beside the program. | A small one per program, and one library, often of 2 to 3 MB, more with `Intl` or `Temporal`, for all of them. | As `static`. |
 
 ```sh
 js2wasm example.ts --library-link dynamic -o dist
@@ -245,10 +245,24 @@ the `all-proposals` caveat), plus `bun -b` and Deno — see the runtime matrix i
 ### `--beside-linear`
 
 Writes `<name>.linear.wasm` and `<name>.linear.imports.js` beside the usual output: the same program for linear memory, as
-`--target linear` makes it. Only with `--target standalone`. The two share the compile up to the
-target's own steps, which saves up to nearly half of the time of two compiles. A program that exports functions to JavaScript
-is compiled twice, because linear memory carries their texts in another way. In the API: `besideLinear: true`, and
-`result.linear`.
+`--target linear` makes it. Only with `--target standalone` or `wasi`. The two share the compile up to the
+target's own steps, which saves up to nearly half of the time of two compiles. Some programs are compiled for linear memory on their own
+all the same: those that export functions to JavaScript, because linear memory carries their texts in another way, and those that
+gain from a step that only linear memory has, such as loops calculated in wide vectors. In the API: `besideLinear: true`,
+and `result.linear`.
+
+### `--beside-native`
+
+Writes the program for this machine too, `<name>` without an extension, as [`--native`](#--native) makes it. Only with
+`--target wasi`. With both options one call writes all three programs:
+
+```bash
+js2wasm app.js --target wasi --beside-linear --beside-native
+```
+
+`--native-cpu` counts for it too. `--native-webgpu` needs `--native`, because WASI has no graphics processor for the
+other programs. In the API `besideNative: true` gives `result.native`, the module
+that such a program is built from.
 
 ### `--standalone`
 
@@ -335,6 +349,9 @@ the US, Britain and India. For any other language it uses English, as the standa
 locale without data, and `resolvedOptions().locale` answers `en-US`. A warning names each place
 that asks for a language without data, and the first whose language is known only at run time.
 To support a choice of languages, spell their tags: `const LANGUAGES = ["de", "fr"]`.
+A development build on the compiled library (see `--cache-dir`) has all these languages, whatever
+the program spells, and `toLocaleString` always answers as `Intl` does; the warnings hold for the
+build without it.
 
 TypeScript has no types for `Temporal` yet: its values are `any` in the program.
 
@@ -522,25 +539,33 @@ itself, or from `<dir>`: ship the two files together.
 Keeps the optimized functions of a build in `<dir>` (safe to delete; `--cache-dir=<dir>` also works), and
 later builds link them instead of making them again. The output is the same.
 
+The finished build is kept too. While the program, its options, js2 and
+`wasm-opt` stay the same, the next build takes it from there: less than a second
+for a program that takes half a minute to compile. Builds that failed, or that
+`wasm-opt` gave up on, are not kept.
+
 With `-O0` or `--prefer quick-build`, a build for development, a
-program that prints objects is linked to a compiled console library, and one
-that uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
-`crypto`, `structuredClone` and so on) to a compiled library of these. Such a
-build takes less than half the time. The npm package brings both libraries; in
-a checkout of js2 the first build makes the one it needs, which takes about a
-minute. The module has 2 to 5 MB, more with the web classes or where the program
-picks built-ins by names made at run time (`Math[name]()`).
+program that prints objects is linked to a compiled console library, one that
+uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
+`crypto`, `structuredClone` and so on) to a compiled library of these, and one
+that uses `Intl`, `Temporal` or a method with a locale
+(`n.toLocaleString("de")`) to one that has these too. Such a build takes less
+than half the time. The npm package brings the three libraries; in a checkout of
+js2 the first build makes the one it needs, which takes one to three minutes.
+The module has 2 to 5 MB, with `Intl` or `Temporal` about 11 MB, and more where
+the program picks built-ins by names made at run time (`Math[name]()`).
 
 A program that imports modules of Node (`node:util`, `node:crypto` and the like)
-is linked to a third library, which holds them all and comes with the npm
+is linked to a fourth library, which holds them all and comes with the npm
 package only. Such a build takes about ten seconds instead of one to two
 minutes. The module has about 17 MB, and always asks its host for the time, a
 wake-up and random numbers. WASI commands get no library, nor does such a program
-whose first file neither imports nor exports anything.
+whose first file neither imports nor exports anything, or that uses `Intl` or
+`Temporal` too.
 
-`Temporal`, `Intl` and `--emit-wat` compile without a library. A program that
-does not fit on the library is compiled as without the cache, and a warning says
-why.
+`--emit-wat` compiles without a library. A program that needs more than a
+library holds is compiled as without the cache, and so is, with a warning, one
+that does not fit on it.
 
 ### `--host-bridge <auto|off>`
 

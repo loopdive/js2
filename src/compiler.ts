@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { OPTIMIZER_WARNING } from "./shared/contracts/optimizer-warning.js";
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { ts } from "./ts-api.js";
 import { markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
@@ -20,6 +21,7 @@ import {
   type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
+import type { LinearOnlyStep } from "./ir/prepared-program/linear-only-steps.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
 import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
@@ -560,8 +562,8 @@ export async function applyOptimize(
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
-    if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning");
-    else result.errors.push({ message, line: 0, column: 0, severity: "warning" });
+    if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning", OPTIMIZER_WARNING);
+    else result.errors.push({ message, line: 0, column: 0, severity: "warning", code: OPTIMIZER_WARNING });
   };
   const requested = requestedOptimization(options);
   if (!requested) {
@@ -717,7 +719,11 @@ export function runPreparedIrPipelinePresentation(
   if (library)
     for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
       markOnCompiledLibrary(source, library.globals);
-  const requested = preparedPipelineRequest(input, unlowerableBodies);
+  const linearLacks = new Set<LinearOnlyStep>();
+  const requested = preparedPipelineRequest(
+    input.besideLinear ? { ...input, tellLinearOnlyStep: (step) => void linearLacks.add(step) } : input,
+    unlowerableBodies,
+  );
   if (requested.kind !== "request") return requested;
   const { request, targetProfile } = requested;
   const { options } = request.output;
@@ -754,6 +760,7 @@ export function runPreparedIrPipelinePresentation(
     startup: prepared.startup,
     artifacts,
     linearArtifacts: linear && preparedPipelineArtifacts(finalizePipelineModule(linear.output, emitted, linear.form)),
+    linearLacks,
     ...(finalization ? { finalization: finalization.receipt! } : {}),
   };
 }
