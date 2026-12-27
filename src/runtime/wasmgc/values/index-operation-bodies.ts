@@ -20,12 +20,14 @@ import {
   requireFillingElement,
 } from "./dense-array-bodies.js";
 import {
+  block,
   f64Const as f64,
   i32Const,
   ifEmpty,
   localGet as get,
   localSet as set,
   localTee as tee,
+  miss,
 } from "./emit-idioms.js";
 
 const [OBJECT, INDEX, VALUE] = [0, 1, 2];
@@ -151,6 +153,35 @@ function denseIndexOperation(
   };
 }
 
+/** The read of a hole of a dense or filling array, unless the elements are in the table. */
+function readHole(
+  d: DenseArrayOperations,
+  array: readonly NeutralInstr[],
+  undefinedValue: readonly NeutralInstr[],
+): NeutralInstr[] {
+  const isAbsent = (field: "elements" | "filling"): NeutralInstr[] => [
+    ...array,
+    denseArrayField(d, field),
+    { op: "object.is_null" },
+  ];
+  return [
+    ...isAbsent("elements"),
+    ...isAbsent("filling"),
+    { op: "i32.and" },
+    miss,
+    // The table can hold a property for a larger key, which is no element from 2 ** 32 - 1 on.
+    get(INDEX),
+    f64(LARGEST_DENSE_LENGTH),
+    { op: "f64.lt" },
+    { op: "i32.eqz" },
+    miss,
+    ...array,
+    { op: "object.non_null" },
+    { op: "call", funcIdx: d.indexFreeChain },
+    ifEmpty([...undefinedValue, { op: "return" }]),
+  ];
+}
+
 /** The same for an array that is filling, the write that begins to fill one, and the read of a hole of either. */
 function fillingArms(
   operation: IndexOperation,
@@ -162,34 +193,14 @@ function fillingArms(
   const requireElement = requireFillingElement(d, { array, filling: elements, index }, [{ op: "br", depth: 1 }]);
   const arms: Partial<Record<IndexOperation, NeutralInstr[]>> = {
     get: [
-      {
-        op: "block",
-        blockType: { kind: "empty" },
-        body: [
-          ...requireElement,
-          get(elements),
-          get(index),
-          { op: "sequence.get", type: d.elementsTypeIdx },
-          { op: "return" },
-        ],
-      },
-      get(array),
-      denseArrayField(d, "elements"),
-      { op: "object.is_null" },
-      get(array),
-      denseArrayField(d, "filling"),
-      { op: "object.is_null" },
-      { op: "i32.and" },
-      { op: "br_if", depth: 0 }, // Its elements are in the table.
-      get(INDEX),
-      f64(LARGEST_DENSE_LENGTH),
-      { op: "f64.lt" }, // A key above 2 ** 32 - 2 can be a property that is no element.
-      { op: "i32.eqz" },
-      { op: "br_if", depth: 0 },
-      get(array),
-      { op: "object.non_null" },
-      { op: "call", funcIdx: d.indexFreeChain },
-      ifEmpty([...undefinedValue, { op: "return" }]),
+      block([
+        ...requireElement,
+        get(elements),
+        get(index),
+        { op: "sequence.get", type: d.elementsTypeIdx },
+        { op: "return" },
+      ]),
+      ...readHole(d, [get(array)], undefinedValue),
     ],
     has: [...requireElement, i32Const(1), { op: "return" }],
     set: [
@@ -205,22 +216,18 @@ function fillingArms(
   if (!arm) return [];
   const object: NeutralInstr[] = [get(OBJECT), { op: "value.to_object" }];
   return [
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        ...object,
-        { op: "object.is", type: d.arrayTypeIdx },
-        { op: "i32.eqz" },
-        { op: "br_if", depth: 0 },
-        get(INDEX),
-        { op: "i32.trunc_sat_f64_u" },
-        set(index),
-        ...object,
-        { op: "object.as", type: d.arrayTypeIdx },
-        set(array),
-        ...arm,
-      ],
-    },
+    block([
+      ...object,
+      { op: "object.is", type: d.arrayTypeIdx },
+      { op: "i32.eqz" },
+      miss,
+      get(INDEX),
+      { op: "i32.trunc_sat_f64_u" },
+      set(index),
+      ...object,
+      { op: "object.as", type: d.arrayTypeIdx },
+      set(array),
+      ...arm,
+    ]),
   ];
 }

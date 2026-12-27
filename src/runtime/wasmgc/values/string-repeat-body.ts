@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { minimum, repeatToEnd } from "./doubling-copy.js";
-import { i32Const, localGet, localSet, localTee } from "./emit-idioms.js";
+import { repeatToEnd } from "./doubling-copy.js";
+import { i32Const, localGet, localSet, localTee, minimum } from "./emit-idioms.js";
 import { flatStringParams } from "./string-flat-params.js";
 import {
   NATIVE_STR_FIELD_DATA,

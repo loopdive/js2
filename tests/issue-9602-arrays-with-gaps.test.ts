@@ -38,6 +38,12 @@ const PROGRAMS: Readonly<Record<string, string>> = {
     for (let i = 0; i < 20; i++) put(a, 100 + 2 * i, i);
     put(a, 1000000, "far"); say(sum(a), at(a, 100), at(a, 101), at(a, 1000000));
     put(a, 101, "new"); say(sum(a), at(a, 101));`,
+  "two elements as far apart as places allow, and one place more": `
+    for (const far of [143, 144, 145, 146]) {
+      const up = put(put([], 0, "a"), far, "b"); say(sum(up), at(up, 0), at(up, 1), at(up, far), at(up, far + 1));
+      const down = put(put([], 1000 + far, "b"), 1000, "a"); say(sum(down), at(down, 1000), at(down, 999), at(down, 1000 + far));
+      put(up, 1, "c"); put(down, 1001, "c"); say(sum(up), sum(down), at(up, 1), at(down, 1001));
+    }`,
   "the largest indices": `
     for (const i of [1073741822, 1073741823, 1073741824, 2147483647, 2147483648, 4294967294, 4294967295, 4294967296]) {
       const a = put([], i, "x"); say(i, a.length, at(a, i), at(a, i - 1), at(a, i + 1), Object.keys(a).length);

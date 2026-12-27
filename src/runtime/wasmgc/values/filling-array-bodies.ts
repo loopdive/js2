@@ -26,14 +26,18 @@ import {
   ifEmpty,
   localGet as get,
   localSet as set,
+  localSlotTable,
   localTee as tee,
+  maximum,
+  minimum,
 } from "./emit-idioms.js";
 
 /**
- * The span of a filling array's elements is at most this many places, and {@link PLACES_PER_ELEMENT} more for each: a
- * sparser array is smaller in the table, where an element takes some 60 bytes and a place here takes 4.
+ * The span of a filling array's elements is at most this many places, and {@link PLACES_PER_ELEMENT} more for each. A
+ * place takes 4 bytes, and an element in the table some 60. Many short arrays with two elements far apart are the case
+ * that keeps the number small.
  */
-const FREE_PLACES = 1024;
+const FREE_PLACES = 128;
 const PLACES_PER_ELEMENT = 8;
 /**
  * A dense array of more elements fills again only once it has twice as many as when it last became dense. Each time takes
@@ -48,26 +52,26 @@ const add: NeutralInstr = { op: "i32.add" };
 const subtract: NeutralInstr = { op: "i32.sub" };
 const answer = (value: number): NeutralInstr[] => [i32Const(value), { op: "return" }];
 const refuse = ifEmpty(answer(0));
-const choose = (a: NeutralInstr[], compare: "i32.lt_u" | "i32.gt_u", b: NeutralInstr[]): NeutralInstr[] => [
-  ...a,
-  ...b,
-  ...a,
-  ...b,
-  { op: compare },
-  { op: "select" },
-];
 
-const LOCALS = ["filling", "larger", "first", "places", "count", "place", "span", "copied"] as const;
+const FIRST_LOCAL = 3;
 /** The parameters and locals of {@link buildFillArray}. */
-const L = Object.freeze({
-  array: 0,
-  index: 1,
-  value: 2,
-  ...(Object.fromEntries(LOCALS.map((name, n) => [name, 3 + n])) as Record<(typeof LOCALS)[number], number>),
-});
+const slots = (d: DenseArrayTypes) => {
+  const { at, locals } = localSlotTable(FIRST_LOCAL, {
+    filling: { name: "filling", type: nullable(d.elementsTypeIdx) },
+    larger: { name: "larger", type: nullable(d.elementsTypeIdx) },
+    first: i32Local("first"),
+    places: i32Local("places"),
+    count: i32Local("count"),
+    place: i32Local("place"),
+    span: i32Local("span"),
+    copied: i32Local("copied"),
+  });
+  return { L: { array: 0, index: 1, value: 2, ...at }, locals };
+};
+type Slots = ReturnType<typeof slots>["L"];
 
 /** A dense array starts to fill, with its own sequence, or with a new one around the index where it has no element. */
-function startFilling(d: DenseArrayTypes, requireFreeChain: readonly NeutralInstr[]): NeutralInstr[] {
+function startFilling(d: DenseArrayTypes, L: Slots, requireFreeChain: readonly NeutralInstr[]): NeutralInstr[] {
   const requireNoNull = counterLoopInstrs<NeutralInstr>({
     i: L.copied,
     bound: [get(L.count)],
@@ -101,7 +105,7 @@ function startFilling(d: DenseArrayTypes, requireFreeChain: readonly NeutralInst
         { op: "sequence.new_default", type: d.elementsTypeIdx },
         set(L.filling),
         get(L.index),
-        ...choose([get(L.index)], "i32.lt_u", [i32Const(FIRST_PLACES / 2)]),
+        ...minimum([get(L.index)], [i32Const(FIRST_PLACES / 2)]),
         subtract,
         set(L.first),
       ],
@@ -125,8 +129,8 @@ function startFilling(d: DenseArrayTypes, requireFreeChain: readonly NeutralInst
   ];
 }
 
-/** A sequence at least twice as long that has a place for the index too, or a refusal where that makes it too sparse. */
-function widen(d: DenseArrayTypes): NeutralInstr[] {
+/** A sequence twice as long, or down to index 0, with a place for the index, or a refusal where that is too sparse. */
+function widen(d: DenseArrayTypes, L: Slots): NeutralInstr[] {
   const below: NeutralInstr[] = [get(L.index), get(L.first), { op: "i32.lt_u" }];
   const end: NeutralInstr[] = [get(L.first), get(L.places), add];
   return [
@@ -143,14 +147,14 @@ function widen(d: DenseArrayTypes): NeutralInstr[] {
     add,
     { op: "i32.gt_u" },
     refuse,
-    ...choose([get(L.span)], "i32.gt_u", [get(L.places), i32Const(1), { op: "i32.shl" }]),
+    ...maximum([get(L.span)], [get(L.places), i32Const(1), { op: "i32.shl" }]),
     set(L.span),
     i32Const(0),
     set(L.copied),
     ...below,
     ifEmpty([
       // It ends where it ended, and begins with index 0 at the earliest.
-      ...choose([get(L.span)], "i32.lt_u", end),
+      ...minimum([get(L.span)], end),
       tee(L.span),
       get(L.places),
       subtract,
@@ -187,6 +191,7 @@ function widen(d: DenseArrayTypes): NeutralInstr[] {
  * It starts to fill a dense array, or goes on to fill one. A hole asks the prototypes for a setter first.
  */
 export function buildFillArray(d: DenseArrayTypes & { readonly indexFreeChain: FuncHandle }): Definition {
+  const { L, locals } = slots(d);
   const element: NeutralInstr[] = [get(L.filling), get(L.place)];
   const store: NeutralInstr[] = [...element, get(L.value), { op: "sequence.set", type: d.elementsTypeIdx }];
   const requireFreeChain: NeutralInstr[] = [
@@ -208,11 +213,7 @@ export function buildFillArray(d: DenseArrayTypes & { readonly indexFreeChain: F
     writeDenseArrayField(d, "filling"),
   ];
   return {
-    locals: [
-      { name: "filling", type: nullable(d.elementsTypeIdx) },
-      { name: "larger", type: nullable(d.elementsTypeIdx) },
-      ...LOCALS.slice(2).map(i32Local),
-    ],
+    locals,
     body: [
       get(L.value),
       isNull,
@@ -225,7 +226,7 @@ export function buildFillArray(d: DenseArrayTypes & { readonly indexFreeChain: F
       denseArrayField(d, "filling"),
       tee(L.filling),
       isNull,
-      ifEmpty(startFilling(d, requireFreeChain), [
+      ifEmpty(startFilling(d, L, requireFreeChain), [
         get(L.array),
         denseArrayField(d, "first"),
         set(L.first),
@@ -248,11 +249,12 @@ export function buildFillArray(d: DenseArrayTypes & { readonly indexFreeChain: F
         { op: "i32.eqz" },
         ifEmpty([...store, ...answer(1)]),
       ]),
+      // Asked again after a start, which is rare: asked before, every write over an element would pay for it.
       ...requireFreeChain,
       get(L.place),
       get(L.places),
       { op: "i32.ge_u" },
-      ifEmpty(widen(d)),
+      ifEmpty(widen(d, L)),
       ...store,
       get(L.array),
       get(L.count),

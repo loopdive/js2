@@ -8,7 +8,7 @@
  * Whatever does not fit makes the array an ordinary one for good: {@link buildDenseArrayExpose} moves the elements into
  * the table and leaves no sequence behind. The search for an own entry does so on its own when it is asked for an element
  * ({@link buildDenseArrayFind}), so code that knows only the table never misses one. The same holds for an array that is
- * being filled from its end (`filling-array-bodies.ts`).
+ * filling, which has holes (`filling-array-bodies.ts`).
  */
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
