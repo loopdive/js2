@@ -152,7 +152,7 @@ type RealmCalls = RealmGlobals & {
 interface ProgramKnowledge {
   readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
-  readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals">;
+  readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals" | "arrays">;
 }
 
 type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
@@ -414,6 +414,7 @@ function provenanceWith(
             solved,
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
+            structMemory: (array) => sealedFacts?.arrays.memoryOf(array),
             calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
             isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker),

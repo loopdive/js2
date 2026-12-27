@@ -10,9 +10,10 @@ import { type ArrayMethod, isChanging, isCopying, isVisiting } from "./array-met
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, type Type } from "./known.js";
 import type { AbstractObject } from "./objects.js";
+import type { TypedArrayUses } from "./typed-array-uses.js";
 import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
-type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 /** The path of the built-in object that the value is, where it can be no other. */
 export const onlyBuiltIn = ({ types, open }: Known): string | undefined => {
@@ -68,6 +69,7 @@ export class ArrayUses {
     /** Whether iterating an array reads one index after the other and runs no other code. */
     private readonly iteratesByIndex: boolean,
     private readonly methodAt: (call: ts.CallExpression) => ArrayMethod | undefined,
+    private readonly typedArrays: Pick<TypedArrayUses, "isAnswered">,
   ) {
     const prototypes = objectsOf(known.flow.builtIns.prototype("Function"));
     this.#aboveFunctions = new Set(prototypes.flatMap((each) => [...each.chain()]));
@@ -111,7 +113,7 @@ export class ArrayUses {
   #pattern(node: ts.BindingPattern): void {
     const value = takenApart(node, this.known);
     if (!value) this.areAll = true;
-    else if (this.iteratesByIndex && onlyNamesElements(node)) this.receivers.push(value);
+    else if (this.iteratesByIndex && onlyNamesElements(node) && !hasTypedArray(value)) this.receivers.push(value);
     else this.#add(value);
   }
 
@@ -124,6 +126,11 @@ export class ArrayUses {
     if (objectsOf(value).length === 0) return;
     const outer = outermostParenthesized(node);
     const { parent } = outer;
+    if (hasTypedArray(value)) {
+      if (this.typedArrays.isAnswered(outer, value)) this.receivers.push(value);
+      else if (!this.#isHandedOn(outer, parent) || this.#isTakenApart(parent)) this.#add(value);
+      return;
+    }
     const isReceiver =
       (api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent)) && parent.expression === outer;
     if (isReceiver) {
@@ -148,9 +155,7 @@ export class ArrayUses {
   #isAnswered(access: Access): boolean {
     const { parent } = outermostParenthesized(access);
     if (api.isCallExpression(parent) && parent.expression === access) return this.methodAt(parent) !== undefined;
-    const isCalled =
-      (api.isCallExpression(parent) || api.isNewExpression(parent)) && skipsTo(parent.expression, access);
-    if (access.questionDotToken || isDeleteOperand(access) || isCalled) return false;
+    if (access.questionDotToken || isDeleteOperand(access) || isCallee(access)) return false;
     const isStored = isStoreTarget(access);
     if (isStored && !isPlainStore(access)) return false;
     if (api.isPropertyAccessExpression(access))
@@ -210,11 +215,16 @@ export class ArrayUses {
 
   /** Whether the value goes to a place whose own uses show, or only its identity matters. */
   #isHandedOn(node: ts.Expression, parent: ts.Node): boolean {
-    if (api.isVariableDeclaration(parent)) return parent.initializer === node;
+    if (
+      api.isVariableDeclaration(parent) ||
+      api.isParameter(parent) ||
+      api.isPropertyDeclaration(parent) ||
+      api.isPropertyAssignment(parent)
+    )
+      return parent.initializer === node;
     if (api.isBinaryExpression(parent)) return this.#isOperand(node, parent);
     if (api.isCallExpression(parent) || api.isNewExpression(parent))
       return parent.expression !== node && (this.#runsOwnCode(parent) || this.#isStoredIn(parent));
-    if (api.isPropertyAssignment(parent)) return parent.initializer === node;
     if (api.isPrefixUnaryExpression(parent)) return parent.operator === api.SyntaxKind.ExclamationToken;
     if (api.isReturnStatement(parent)) return isPlainFunction(api.findAncestor(parent, api.isFunctionLike));
     if (api.isArrowFunction(parent)) return isPlainFunction(parent);
@@ -253,6 +263,12 @@ export class ArrayUses {
     }
   }
 
+  /** (#10028) Whether it is the call of a method that does more with an array than to store it. */
+  #isTakenApart(call: ts.Node): boolean {
+    const method = api.isCallExpression(call) ? this.methodAt(call) : undefined;
+    return method !== undefined && method !== "push";
+  }
+
   /** Whether the call adds its arguments to an array, whose own uses then show what becomes of them. */
   #isStoredIn(call: ts.CallExpression | ts.NewExpression): boolean {
     return api.isCallExpression(call) && this.methodAt(call) !== undefined;
@@ -286,6 +302,8 @@ export class ArrayUses {
 /** What an array of numbers with holes gives, and what an access takes as a key: `a[undefined]` is no element. */
 export const isNumberOrHole = (type: Type): boolean => isNumber(type) || type === "undefined";
 
+const hasTypedArray = (value: Known): boolean => objectsOf(value).some((object) => object.isTypedArray);
+
 /** A primitive that `==` compares with what an object converts to. */
 const isConverted = (type: Type): boolean => isPrimitive(type) && !isNullish(type);
 
@@ -297,8 +315,14 @@ function isChange(access: Access): boolean {
 
 const skipsTo = (outer: ts.Expression, node: ts.Expression): boolean => outer === outermostParenthesized(node);
 
+/** Whether a call or `new` runs what the access finds. */
+export function isCallee(access: Access): boolean {
+  const { parent } = outermostParenthesized(access);
+  return (api.isCallExpression(parent) || api.isNewExpression(parent)) && skipsTo(parent.expression, access);
+}
+
 /** The target of `=`, of an operator that stores, or of a step. */
-function isPlainStore(access: Access): boolean {
+export function isPlainStore(access: Access): boolean {
   const outer = outermostParenthesized(access);
   const { parent } = outer;
   if (api.isPrefixUnaryExpression(parent) || api.isPostfixUnaryExpression(parent)) return true;

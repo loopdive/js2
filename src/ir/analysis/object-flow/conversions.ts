@@ -4,7 +4,7 @@
 // the file spells. (#9902) And which functions can themselves become text, so that the program has to keep it.
 import type { ts } from "../../../ts-api.js";
 import { asOfArray } from "./engine-properties.js";
-import { join, type Known, NONE, objectsOf } from "./known.js";
+import { join, keep, type Known, NONE, objectsOf } from "./known.js";
 import { type AbstractObject, argument, type Arguments, argumentsFrom, Cell, type Key, SYMBOL } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { isFunction } from "./source-index.js";
@@ -20,7 +20,7 @@ export const NUMBERS: ReadonlySet<Key> = new Set(["length", "lastIndex"]);
 const KEEPS =
   /^Function\.prototype\.(apply|bind|call)$|^Array\.(isArray|of)$|^Array\.prototype\.(at|concat|every|fill|filter|find|findIndex|forEach|includes|indexOf|lastIndexOf|map|pop|push|reduce|reduceRight|reverse|shift|slice|some|splice|unshift)$|^(Weak)?(Map|Set)(\.prototype\.(add|delete|get|has|set|forEach))?$|^Promise$|^Object\.is$|^Object\.prototype\.(isPrototypeOf|toString|valueOf)$|^Boolean$/;
 
-/** (#9765) These store what they get in a typed array, which converts it. */
+/** (#9765) These store what they get in a typed array, which converts it and nothing else. */
 const CONVERTS = /^%TypedArray%\.(of|prototype\.fill)$/;
 
 /**
@@ -53,6 +53,9 @@ const likeArrays = (value: Known): Known => ({
   types: new Set(objectsOf(value).filter(({ isIterable }) => !isIterable)),
 });
 
+const withoutTypedArrays = (value: Known): Known =>
+  keep(value, (type) => typeof type === "string" || !type.isTypedArray);
+
 const isOnlyArray = ({ types, open }: Known): boolean =>
   !open && [...types].every((type) => typeof type !== "string" && type.isBuiltIn && type.origin.at === "Array");
 
@@ -69,8 +72,11 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
       argument(args, 0),
       ...objectsOf(self).flatMap((array) => [...array.chain()].map((each) => each.indexed())),
     );
+  if (CONVERTS.test(path)) return argumentsFrom(args, 0);
+  // (#10028) It takes the numbers of a typed array as they are.
+  if (path === "%TypedArray%.prototype.set") return join(withoutTypedArrays(argument(args, 0)), argumentsFrom(args, 1));
   const like = asOfArray(path);
-  if (!KEEPS.test(like) || CONVERTS.test(path)) return join(self, argumentsFrom(args, 0));
+  if (!KEEPS.test(like)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];
   if (!method) return NONE;
   const indexes =

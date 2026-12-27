@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Which conversions of a number to an i32 only make an index (#8964): each user either tests that the i32 is below a
- * constant length, or runs only where such a test holds. What the conversion answers for a number outside is never seen.
+ * length, or runs only where such a test holds. What the conversion answers for a number outside is never seen.
  */
 import {
   collectTerminatorUses,
@@ -16,18 +16,26 @@ import {
 import { decidedComparisons } from "./slot-tests.js";
 import type { IrDefinitions } from "./value-ranges.js";
 
+/** An i32 that is never negative, or a constant of either size. */
+export interface TestedLength {
+  readonly value: IrValueId;
+  readonly constant?: number;
+}
+
 /** `length` of the test `index < length`, which reads the index without its sign. */
-export function testedLength({ op, rhs }: IrInstrBinary, defs: IrDefinitions): number | undefined {
+export function testedLength({ op, rhs }: IrInstrBinary, defs: IrDefinitions): TestedLength | undefined {
   const bound = defs.get(rhs);
+  // (#10028) What a vector has is below 2^31.
+  if (op === "i32.lt_u" && bound?.kind === "vec.len") return { value: rhs };
   if ((op !== "i32.lt_u" && op !== "i64.lt_u") || bound?.kind !== "const" || !("value" in bound.value))
     return undefined;
-  const length = Number(bound.value.value);
-  return length > 0 ? length : undefined;
+  const constant = Number(bound.value.value);
+  return constant > 0 ? { value: rhs, constant } : undefined;
 }
 
 export interface IndexTest {
   readonly number: IrValueId;
-  readonly length: number;
+  readonly length: TestedLength;
 }
 
 /**
@@ -37,9 +45,9 @@ export interface IndexTest {
 export function indexTestOf(instr: IrInstr, defs: IrDefinitions): IndexTest | undefined {
   if (instr.kind === "binary") {
     const length = testedLength(instr, defs);
-    const index = length === undefined ? undefined : defs.get(instr.lhs);
+    const index = defs.get(instr.lhs);
     const isConverted = index?.kind === "unary" && index.op === "i32.trunc_sat_f64_s";
-    return isConverted ? { number: index.rand, length: length! } : undefined;
+    return length && isConverted ? { number: index.rand, length } : undefined;
   }
   if (instr.kind !== "if" || instr.cond !== instr.elseValue) return undefined;
   const [isInteger, isBelow] = [defs.get(instr.cond), defs.get(instr.thenValue)];

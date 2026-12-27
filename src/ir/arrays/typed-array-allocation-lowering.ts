@@ -31,6 +31,13 @@ export function lowerTypedArrayAllocation(
   if (!found) return undefined;
   const { builder } = host;
   const { memory, source } = found;
+  const array = allocateFor(memory, source, host);
+  return memory.struct ? host.resolver!.sealedSites!.typedArrays.make(builder, array, memory) : array;
+}
+
+/** The vector of the numbers that the constructor gets, or of as many zeros. */
+function allocateFor(memory: NumberMemory, source: ts.Expression, host: NumberBufferLoweringHost): IrValueId {
+  const { builder } = host;
   if (!isTable(source)) return allocate(memory, lowerLength(source, memory, host), builder);
   const values = source.elements.map((value) => asStored(lowerStoredValue(value, memory, host), memory, builder));
   const array = allocate(memory, i32(builder, values.length), builder);

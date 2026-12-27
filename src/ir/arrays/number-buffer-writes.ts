@@ -32,7 +32,7 @@ export function lowerNumberBufferWrite(call: ts.CallExpression, host: NumberBuff
 
 function lowerFill({ array, memory, value, start, end }: Fill, host: NumberBufferLoweringHost): void {
   const { builder } = host;
-  const elements = accessMemory(array, memory, host);
+  const elements = accessMemory(array, memory, "fill", host);
   const number = asStored(lowerStoredValue(value, memory, host), memory, builder);
   // An `undefined` end is none, so the range goes up to the length.
   const from = start && lowerPlace(start, host);
@@ -44,8 +44,8 @@ function lowerFill({ array, memory, value, start, end }: Fill, host: NumberBuffe
 /** Upward: only an array copied onto itself shares its memory with the target. */
 function lowerCopy({ array, memory, source, from, offset }: Copy, host: NumberBufferLoweringHost): void {
   const { builder } = host;
-  const elements = accessMemory(array, memory, host);
-  const copied = accessMemory(source, from, host);
+  const elements = accessMemory(array, memory, "set", host);
+  const copied = accessMemory(source, from, "length", host);
   const start = offset && builder.emitUnary("i32.trunc_sat_f64_s", lowerPlace(offset, host), I32);
   const length = copied.length();
   if (start !== undefined || !fitsInto(from, memory)) {

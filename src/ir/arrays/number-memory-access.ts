@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * How the elements of memory of numbers are reached: (#8886) an instruction names a number buffer, and (#9091) a typed
- * array that is a value is a vector that never grows, with the same elements.
+ * array that is a value is a vector that never grows, with the same elements. (#10028) A struct can hold that vector.
  */
 import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { BUFFER_LAYOUTS, holdsIntegers } from "../core/number-buffers.js";
+import type { TypedArrayStructs } from "../classes/proven-typed-arrays.js";
+import { BUFFER_LAYOUTS, holdsIntegers, type IrNumberBuffer } from "../core/number-buffers.js";
 import type { NumberMemory } from "../dynamic/source-number-buffers.js";
-import { irVal, type IrValueId } from "../nodes.js";
+import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { I32, i32 } from "./place-loops.js";
 
 /** Reads and stores elements whose places are in range. */
@@ -19,6 +21,7 @@ export interface NumberMemoryAccess {
 
 export interface NumberMemoryHost {
   readonly builder: IrFunctionBuilder;
+  readonly resolver?: { readonly sealedSites?: { readonly typedArrays: TypedArrayStructs } };
   /** Reads the name of a buffer: it throws before the declaration is evaluated. */
   readonly checkInitialized: (name: ts.Expression) => void;
   /** The typed array that is a value. */
@@ -28,10 +31,44 @@ export interface NumberMemoryHost {
 const F64 = irVal({ kind: "f64" });
 const IN_BOUNDS = { inBounds: true } as const;
 
-/** The memory `array` evaluates to. */
-export function accessMemory(array: ts.Expression, memory: NumberMemory, host: NumberMemoryHost): NumberMemoryAccess {
-  const { buffer } = memory;
-  if (!buffer) return typedArrayAccess(host.lowerArray(array), memory, host.builder);
+/**
+ * Evaluates `array`. Its memory is there once the member is named: only then does the access throw for null and
+ * undefined.
+ */
+export function reachMemory(
+  array: ts.Expression,
+  memory: NumberMemory,
+  host: NumberMemoryHost,
+): (operation: (array: IrValueId) => void) => NumberMemoryAccess {
+  const { builder, resolver } = host;
+  if (memory.buffer) {
+    const access = bufferAccess(array, memory.buffer, host);
+    return () => access;
+  }
+  const value = host.lowerArray(array);
+  if (!memory.struct) return () => typedArrayAccess(value, memory, builder);
+  const { open } = resolver!.sealedSites!.typedArrays;
+  return (operation) =>
+    typedArrayAccess(
+      open(builder, value, memory, () => operation(value)),
+      memory,
+      builder,
+    );
+}
+
+/** The same for the access of a member by its `name`. */
+export function accessMemory(
+  array: ts.Expression,
+  memory: NumberMemory,
+  name: string,
+  host: NumberMemoryHost,
+): NumberMemoryAccess {
+  const { builder } = host;
+  const key = () => builder.emitBox(builder.emitStringConst(name), irDynamic(JS_TAG_IDS.String));
+  return reachMemory(array, memory, host)((value) => void builder.emitDynMemberGet(value, key()));
+}
+
+function bufferAccess(array: ts.Expression, buffer: IrNumberBuffer, host: NumberMemoryHost): NumberMemoryAccess {
   const { builder } = host;
   host.checkInitialized(array);
   return {

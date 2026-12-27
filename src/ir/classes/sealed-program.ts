@@ -22,8 +22,11 @@ import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
+import { callsInSight } from "../functions/calls-in-sight.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
+import { typedArraysOfCalls } from "../functions/proven-types.js";
 import { planSourceGoal } from "../functions/this-binding.js";
+import type { TypedArrayFlow } from "../functions/typed-array-flow.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -118,7 +121,12 @@ export function programObjectFacts(
   const own = new Set(ownSources(sourceFiles));
   const text = { becomesText: (fn: ts.Node) => !own.has(fn.getSourceFile()) || becomesText(fn) };
   if (!known.hasLayouts) return text;
-  const facts = sealedFacts(known.types);
+  let typedArrays: TypedArrayFlow | undefined;
+  const isVector = (allocation: ts.NewExpression): boolean => {
+    typedArrays ??= typedArraysOfCalls(checker, sourceFiles, callsInSight(checker, sourceFiles, entry));
+    return typedArrays.groupOf(allocation) !== undefined;
+  };
+  const facts = sealedFacts(known.types, isVector);
   return {
     ...text,
     sealedFacts: facts.areWorthStructs ? facts : undefined,

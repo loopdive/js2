@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Which numbers of a function are computed as an i64 (#8964): an integer past int32 that f64 holds exactly, such as the
- * index `x * 15 + i` of two int32, and an integer or NaN, such as an element of a typed array that may be missing.
+ * index `x * 15 + i` of two int32, an integer or NaN, such as an element of a typed array that may be missing, and what
+ * `index-numbers.ts` finds.
  *
  * NaN is an i64 far below every safe integer. Adding to it leaves it there, and most comparisons answer for it what they
  * answer for NaN. A number that some user takes as an f64 stays one, unless a loop counts it and that user is outside of
@@ -22,6 +23,7 @@ import { asVal } from "../core/types.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { functionContents } from "./function-contents.js";
 import { indexConversionsOf } from "./index-conversions.js";
+import { IndexNumbers } from "./index-numbers.js";
 import { int32Range, integersOf, safeRange, type NumberRange } from "./integer-range.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { isWordOperator } from "../core/number-operators.js";
@@ -55,6 +57,7 @@ export function mayHoldWideValues(fn: IrFunction): boolean {
 export class WideValues {
   private readonly uses: FunctionUses;
   private readonly indexes: ReadonlySet<IrInstrUnary>;
+  private readonly indexNumbers: IndexNumbers;
   private readonly loops: LoopAccesses;
 
   constructor(
@@ -63,6 +66,7 @@ export class WideValues {
   ) {
     this.uses = usesOf(fn);
     this.indexes = indexConversionsOf(fn, ranges.defs);
+    this.indexNumbers = new IndexNumbers(ranges, this.uses, this.indexes);
     this.loops = loopAccessesOf(fn);
   }
 
@@ -121,7 +125,7 @@ export class WideValues {
   private readonly staysNumber = this.solved((number: IrValueId): boolean => {
     const def = this.ranges.defs.get(number);
     if (def && (!def.resultType || asVal(def.resultType)?.kind !== "f64")) return true;
-    if (!isExact(this.ranges.numbersOf(number))) return true;
+    if (!isExact(this.ranges.numbersOf(number)) && !this.indexNumbers.has(number)) return true;
     if (this.isEitherWay(number)) return false;
     if (!def || (!this.isReadOutsideLoops(number) && this.isReadAsNumber(number))) return true;
     // A kind that is let through here belongs into `mayHoldWideValues` too.

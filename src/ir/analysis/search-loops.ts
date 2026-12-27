@@ -139,7 +139,7 @@ class SearchCondition {
   }
 
   private isIndexTest(comparison: IrInstrBinary): boolean {
-    const length = testedLength(comparison, this.defs);
+    const length = testedLength(comparison, this.defs)?.constant;
     if (length === undefined) return false;
     this.tests.push({ index: this.wholeIndexOf(comparison.lhs), length });
     return true;

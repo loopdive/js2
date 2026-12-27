@@ -19,6 +19,10 @@ export const copiesToArrays = (flow: ProgramFlow): boolean =>
   isPlain(flow, flow.builtIns.prototype("Array"), ["constructor"]) &&
   isPlain(flow, flow.builtIns.global("Array")!, [SYMBOL]);
 
+/** (#10028) Whether the file leaves alone what an access of such a typed array finds that is no element. */
+export const keepsMembers = (flow: ProgramFlow, name: string): boolean =>
+  isPlain(flow, flow.builtIns.prototype(name), ["length", "undefined"]);
+
 /** Whether the file leaves alone what stands under the `keys` in the object and in those it inherits from. */
 const isPlain = (flow: ProgramFlow, object: Known, keys: readonly string[]): boolean =>
   objectsOf(join(object, flow.outside.anyObject))

@@ -72,7 +72,11 @@ class IntegerWidening {
     const test = indexTestOf(instr, this.ranges.defs);
     if (test && values.isWide(test.number)) {
       const { result, resultType, site } = instr;
-      const rhs = this.added.constantWide(BigInt(test.length), instr, out);
+      const { value, constant } = test.length;
+      const rhs =
+        constant === undefined
+          ? this.added.wide({ kind: "unary", op: "i64.extend_i32_u", rand: value }, instr, out)
+          : this.added.constantWide(BigInt(constant), instr, out);
       out.push({ kind: "binary", op: "i64.lt_u", lhs: toWide(test.number), rhs, result, resultType, site });
     } else if (instr.kind === "slot.write" && values.isWideSlot(instr.slotIndex)) {
       out.push(mapDirectUses(instr, toWide));

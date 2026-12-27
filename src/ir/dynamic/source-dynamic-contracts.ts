@@ -826,7 +826,7 @@ export function programDynamicContracts(
     readonly realmCode?: IrFuncRef;
     readonly moduleExports: ModuleExports;
     /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
-    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "literals" | "bodies">;
+    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "literals" | "arrays" | "bodies">;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;

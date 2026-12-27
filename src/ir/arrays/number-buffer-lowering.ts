@@ -9,17 +9,27 @@ import { ts } from "../../ts-api.js";
 import { isDiscardedValue } from "../analysis/i32-slots.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { holdsIntegers, type IrNumberBuffer } from "../core/number-buffers.js";
+import { OPTIONAL_NUMBER } from "../classes/sealed-shapes.js";
+import { fromContent } from "../classes/sealed-values.js";
 import { PROPERTY_PLACES } from "../dynamic/undefined-property.js";
 import type { NumberBufferAccess, NumberMemory } from "../dynamic/source-number-buffers.js";
 import type { SourceNumberVectors } from "../dynamic/source-number-vectors.js";
 import { irBool } from "../numeric/boolean-brand.js";
+import { emitF64Hole } from "../numeric/f64-undefined-marker.js";
 import { emitF64IsIntegral } from "../numeric/numeric-slot-coercion.js";
-import { accessMemory, loadNumber, loadStored, type NumberMemoryHost } from "./number-memory-access.js";
+import {
+  accessMemory,
+  loadNumber,
+  loadStored,
+  type NumberMemoryAccess,
+  type NumberMemoryHost,
+  reachMemory,
+} from "./number-memory-access.js";
 import { I32, i32, when } from "./place-loops.js";
 import { asVal, irDynamic, type IrType, irVal, type IrValueId } from "../nodes.js";
 
 /** The resolver's number buffers, on the lane that has them. */
-export interface NumberBufferResolver {
+export interface NumberBufferResolver extends NonNullable<NumberMemoryHost["resolver"]> {
   readonly numberVectors?: Pick<SourceNumberVectors, "buffers" | "equatesMissing" | "isDynamic">;
 }
 
@@ -76,8 +86,8 @@ export function lowerNumberBufferRead(
   const { builder } = host;
   const { memory, missing } = found;
   if (!ts.isElementAccessExpression(access))
-    return toF64(accessMemory(access.expression, memory, host).length(), builder);
-  const element = elementOf(access, found, host);
+    return toF64(accessMemory(access.expression, memory, "length", host).length(), builder);
+  const element = elementOf(access, found, host)();
   return missing === "undefined" ? element.readValue() : element.read(missing);
 }
 
@@ -99,7 +109,7 @@ export function isPresentBufferInteger(read: ts.Expression, resolver: NumberBuff
 /** ToInt32 of the read. */
 export function lowerBufferInteger({ access, found }: BufferInteger, host: NumberBufferLoweringHost): IrValueId {
   const { builder } = host;
-  const element = elementOf(access, found, host);
+  const element = elementOf(access, found, host)();
   const noElement = (): IrValueId => (found.property ? toInt32(element.readMissing(NaN), builder) : i32(builder, 0));
   return element.whenInRange(element.loadStored, noElement, I32);
 }
@@ -112,25 +122,25 @@ export function lowerNumberBufferStore(
 ): IrValueId | undefined {
   const found = host.resolver?.numberVectors?.buffers.accessOf(access);
   if (!found) return undefined;
-  const element = elementOf(access, found, host);
+  const elementFor = elementOf(access, found, host);
   // The property takes the value as it is.
   const isOnlyStored = isDiscardedValue(access.parent) && !found.property;
   const assigned = isOnlyStored ? lowerStoredValue(value, found.memory, host) : host.lowerValue(value);
-  element.store(assigned);
+  elementFor(assigned).store(assigned);
   return assigned;
 }
 
-/** `access op= …`, `access++`: `update` answers the new value for the old one. */
+/** `access op= …`, `access++`: `update` answers the new value for the old one, and gives `asNumber` its operand. */
 export function lowerNumberBufferUpdate(
   access: ts.ElementAccessExpression,
   host: NumberBufferLoweringHost,
-  update: (old: IrValueId) => IrValueId,
+  update: (old: IrValueId, asNumber: (value: IrValueId) => IrValueId) => IrValueId,
 ): { readonly old: IrValueId; readonly updated: IrValueId } | undefined {
   const found = host.resolver?.numberVectors?.buffers.accessOf(access);
   if (!found) return undefined;
-  const element = elementOf(access, found, host);
+  const element = elementOf(access, found, host)();
   const old = element.read(NaN);
-  const updated = update(old);
+  const updated = update(old, (value) => toF64(toNumber(value, host.builder), host.builder));
   element.store(updated);
   return { old, updated };
 }
@@ -244,12 +254,37 @@ function missingOf(
   };
 }
 
-/** The element an access names, its index evaluated once. */
+/**
+ * Evaluates the array and the key of an access, once, and answers the element: for an assignment once there is a value to
+ * be `stored`, as null and undefined throw only then.
+ */
 function elementOf(access: ts.ElementAccessExpression, found: NumberBufferAccess, host: NumberBufferLoweringHost) {
   const { builder } = host;
+  const memoryFor = reachMemory(access.expression, found.memory, host);
+  const key = host.lowerKey(access);
+  return (stored?: IrValueId) => {
+    const name = () => (isDynamic(key.key, builder) ? key.key : boxed(builder, toF64(key.key, builder)));
+    const elements = memoryFor((array) => {
+      if (stored === undefined) builder.emitDynMemberGet(array, name());
+      else
+        builder.emitDynMemberSet(
+          array,
+          name(),
+          isDynamic(stored, builder) ? stored : boxed(builder, toF64(stored, builder)),
+          false,
+        );
+    });
+    return elementAt(elements, key, found, builder);
+  };
+}
+
+function elementAt(
+  elements: NumberMemoryAccess,
+  { key: named, integral, proven }: ElementKey,
+  found: NumberBufferAccess,
+  builder: IrFunctionBuilder,
+) {
   const { memory } = found;
-  const elements = accessMemory(access.expression, memory, host);
-  const { key: named, integral, proven } = host.lowerKey(access);
   const key = numberOrNaN(named, builder);
   const isWord = isI32(key, builder);
   const index = isWord ? key : builder.emitUnary("i32.trunc_sat_f64_s", key, I32);
@@ -270,7 +305,15 @@ function elementOf(access: ts.ElementAccessExpression, found: NumberBufferAccess
     loadStored: (): IrValueId => loadStored(elements, index, memory, builder),
     load,
     readMissing,
-    readValue: (): IrValueId => whenInRange(() => boxed(builder, load()), readValue, irDynamic()),
+    readValue: (): IrValueId => {
+      if (found.property) return whenInRange(() => boxed(builder, load()), readValue, irDynamic());
+      const number = () => builder.emitQuietNumber(load());
+      return fromContent(
+        builder,
+        whenInRange(number, () => emitF64Hole(builder), F64),
+        OPTIONAL_NUMBER,
+      );
+    },
     read: (answer: number): IrValueId => whenInRange(load, () => readMissing(answer), F64),
     store: (value: IrValueId): void => {
       const number = asStored(value, memory, builder);
