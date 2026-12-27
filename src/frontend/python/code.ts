@@ -80,8 +80,8 @@ export interface ForeignCode {
   /** What the foreign functions need before the first call. */
   begin?(builder: IrFunctionBuilder): void;
   readonly definitionsOf: ModuleStorage["definitionsOf"];
-  /** The function for a definition that is `foreign`, called like one in Python. `builder` is empty. */
-  lower(signature: FunctionSignature, builder: IrFunctionBuilder): IrFunction;
+  /** The function for a definition that is `foreign`, called like one in Python. `begin` gives the builder for one with this result. */
+  lower(signature: FunctionSignature, begin: (returns: ResultType) => IrFunctionBuilder): IrFunction;
 }
 
 export interface PlacedFunction {
@@ -199,7 +199,7 @@ export class PythonCode implements ModuleStorage {
     if (definition.isGenerator) return this.generatorRef(owner, returns as IteratorType);
     if (definition.foreign)
       return this.place(name, definition, { exported: false, needsLayout: false }, (id) =>
-        foreign!.lower(owner, this.functionBuilder(id, returns, false)),
+        foreign!.lower(owner, (result) => this.functionBuilder(id, result, false)),
       ).ref;
     // A name of the prelude cannot be one of the program's.
     const isProgram = module.origin === "program";

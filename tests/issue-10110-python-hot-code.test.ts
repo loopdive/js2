@@ -68,6 +68,24 @@ describe("compiled code of a Python session", () => {
     expect(enter("i > 100000")).toBe("True\n");
   });
 
+  it("lets code catch Ctrl-C", () => {
+    let asked = 0;
+    const { enter, notes } = started({ isInterrupted: () => ++asked === 200 });
+    enter("i = 0");
+    enter("def count():\n    global i\n    while True: i += 1");
+    enter("def caught():\n    try:\n        count()\n    except KeyboardInterrupt:\n        return i > 1000");
+    expect(enter("caught()")).toBe("True\n");
+    expect(notes).toContain("while: compiled");
+  });
+
+  it("knows the library's math", () => {
+    const { enter, notes } = started();
+    enter("import math");
+    enter("r = 0.0");
+    enter("for i in range(9): r += math.sqrt(i)");
+    expect(notes).toEqual(["for: compiled"]);
+  });
+
   it("compiles only what takes long enough", () => {
     const { enter, notes } = started({ isEager: false });
     enter("total = 0");

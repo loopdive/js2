@@ -2,25 +2,16 @@
 /** Compiled code of a session: made for the values that are there now, and run on copies of them. */
 import type { ProgramInput } from "../../../program-input.js";
 import type { HostStub } from "../../../../shared/contracts/host-stub.js";
-import type { StatementOf } from "../../syntax.js";
 import { NONE, type Value } from "../../staged/values.js";
-import { type Changes, Crossing, type Exports } from "./crossing.js";
+import { Crossing, type Exports } from "./crossing.js";
+import { type Changes, changesOf } from "./effects.js";
 import { OWN } from "./crossing-code.js";
 import { Dependencies } from "./dependencies.js";
+import type { Source } from "./entries.js";
 import type { Layout } from "./layouts.js";
-import { nodesOf } from "./names.js";
 import { PAUSE, unitInput } from "./program.js";
 import { Mismatch, Unfit } from "./unfit.js";
-import {
-  cellsOf,
-  type Entry,
-  ITEMS,
-  RESULT,
-  type UnitProgram,
-  unitProgram,
-  type Values,
-  type Variable,
-} from "./unit-code.js";
+import { cellsOf, type Entry, ITEMS, RESULT, unitProgram, type Values, type Variable } from "./unit-code.js";
 
 /** The rest of the compiler; `hosts` are the functions of the program that it has to import. */
 export type Compile = (input: ProgramInput, hosts: readonly HostStub[]) => Uint8Array;
@@ -40,11 +31,6 @@ export interface Run {
   readonly crossing: number;
 }
 
-/** Methods that change a list or a dict. */
-const CHANGING: ReadonlySet<string> = new Set(
-  "append extend insert pop popitem remove clear sort reverse update setdefault".split(" "),
-);
-
 export class Unit {
   private readonly module: WebAssembly.Module;
   private instance: Exports | undefined;
@@ -52,9 +38,12 @@ export class Unit {
   private readonly variables: readonly Variable[];
   private readonly layouts: ReadonlyMap<string, Layout>;
   private readonly dependencies: Dependencies;
+  private readonly uncounted: number;
 
   /** Throws `Unfit` or a `PythonCompileError` for code that cannot be compiled. */
   constructor(
+    /** What the loop goes over. */
+    readonly source: Source | undefined,
     entryWith: (dependencies: Dependencies) => Entry,
     values: Values,
     compile: Compile,
@@ -64,7 +53,8 @@ export class Unit {
     const { entry, program } = unitProgram(entryWith, this.dependencies, values);
     this.variables = entry.variables;
     this.layouts = program.layouts;
-    this.changes = changesOf(program);
+    this.changes = changesOf(program.code);
+    this.uncounted = program.uncounted;
     this.module = new WebAssembly.Module(compile(unitInput(program), [PAUSE]) as BufferSource);
   }
 
@@ -74,13 +64,14 @@ export class Unit {
   }
 
   /** Throws `Mismatch` for values of other types, `Failed` and `Interrupted`; then nothing has changed. */
-  run(values: Values, depth: number, ...args: readonly number[]): Run {
+  run(values: Values, depth: number, args: readonly number[]): Run {
+    if (depth < this.uncounted) throw new Failed("too few calls are left");
     return this.guarded(() => {
       const began = performance.now();
       const program = this.started();
       const crossing = new Crossing(program);
       program[`${OWN}reset`]!();
-      program[`${OWN}allow`]!(depth);
+      program[`${OWN}allow`]!(depth - this.uncounted);
       for (const each of this.variables) crossing.set(each.slot, this.layoutOf(each.slot), heldBy(each, values));
       if (values.items) crossing.set(ITEMS, this.layoutOf(ITEMS), values.items);
       const entered = performance.now();
@@ -137,20 +128,3 @@ const heldBy = (variable: Variable, values: Values): Value =>
 const absent = ({ name }: Variable): never => {
   throw new Mismatch(`'${name}' has no value`);
 };
-
-function changesOf({ code }: UnitProgram): Changes {
-  const targets = [
-    ...nodesOf(code, "assign").flatMap(({ target, also = [] }) => [target, ...also]),
-    ...nodesOf(code, "augmented", "for").map(({ target }) => target),
-    ...nodesOf(code, "delete").flatMap((each) => each.targets),
-  ];
-  const calls = nodesOf(code, "call").some(({ callee }) => callee.kind === "attribute" && CHANGING.has(callee.name));
-  return {
-    fields: new Set(nodesOf(targets, "attribute").map(({ name }) => name)),
-    contents: calls || nodesOf(targets, "index").length > 0 || nodesOf(code, "augmented").some(isExtension),
-  };
-}
-
-/** `items += more` changes the list itself. */
-const isExtension = ({ operator, value }: StatementOf<"augmented">): boolean =>
-  (operator === "+" || operator === "*") && value.kind !== "int" && value.kind !== "float";

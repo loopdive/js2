@@ -14,8 +14,6 @@ export type Shape =
   | { readonly kind: "dict"; readonly key: Shape | undefined; readonly value: Shape | undefined }
   | { readonly kind: "instance"; readonly type: ClassObject };
 
-export type Fields = ReadonlyMap<string, Shape | undefined>;
-
 const MOST_NESTED = 10;
 
 export class Shapes {

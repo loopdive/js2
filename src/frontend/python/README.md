@@ -368,18 +368,24 @@ objects have now, with their types. `annotating/` finds the types in between, an
 
 | File | Task |
 | --- | --- |
-| `tier.ts` | what is worth compiling, how many passes run at once, when compiled code is given up |
+| `tier.ts`, `site.ts` | what is worth compiling, and when compiled code is given up |
+| `passes.ts` | how many passes of a loop run at once |
 | `unit.ts` | one piece of compiled code: whether it still fits, a run of it |
 | `unit-code.ts`, `entries.ts` | the typed program, and its entry: some passes of a loop, or a call |
-| `dependencies.ts` | the functions, classes and variables that the code gets to, and whether they are still the same |
-| `shapes.ts`, `layouts.ts` | the types of values, and one class or table for each |
+| `dependencies.ts`, `effects.ts` | the functions, classes and variables that the code gets to, whether they are still the same, and what it changes |
+| `shapes.ts`, `layouts.ts`, `typed-classes.ts` | the types of values, and one class or table for each |
+| `started-sums.ts` | the sum of an empty list of floats, which is an integer |
 | `crossing-code.ts`, `crossing.ts` | values into the program and changes back, by functions of numbers |
 | `program.ts` | the program for the optimizer; `src/compiler/python-session.ts` has the rest of the compiler |
 
 Compiled code works on copies. Only when it has succeeded, its changes go to the objects of the session. After an exception, an `int`
-beyond 2^53 - 1, a full stack or Ctrl-C the copies are dropped and the interpreter does the same part again, so every message and
-every limit is the interpreter's. The compiler refuses more than the interpreter does; such code stays interpreted. That
+beyond 2^53 - 1, a full stack or Ctrl-C the copies are dropped and the interpreter does the same part again, so every error
+that a session shows is the interpreter's. The compiler refuses other things than the interpreter; what it refuses stays interpreted. That
 includes `__init__` called directly, functions made in functions, and loops that show values. `SessionHost.note` tells the reason.
+
+What compiled code can still change: a number, text or tuple that it has moved is an equal one, so js2 can refuse an `is` that it
+answered before. An object that it has made has its fields in the order of those that were there. Code that the interpreter refuses,
+such as `del items[0]` in a function, can work once it is compiled. A NaN that compiled code makes itself is not found in a list.
 
 ## Python's library
 

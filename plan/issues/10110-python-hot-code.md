@@ -1,10 +1,11 @@
 ---
 id: 10110
 title: "Python at a prompt: compile hot loops and functions for the objects that are there"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-27
 updated: 2026-12-27
+completed: 2026-12-27
 priority: medium
 horizon: m
 feasibility: hard
@@ -34,14 +35,36 @@ A piece of hot code becomes a typed Python program of its own (`src/frontend/pyt
 - `crossing-code.ts` and `crossing.ts` copy values in and changes back, through functions of numbers written in Python.
 - **Nothing changes before a run has succeeded.** After an exception, an integer that is too large or Ctrl-C the result is
   dropped, and the interpreter does the same part again. So all messages and all limits stay the interpreter's.
-- `tier.ts` measures: it compiles what has taken as long as the compiler would, runs loops in parts of about 50 ms, and gives up
+- `site.ts` and `passes.ts` measure: it compiles what has taken as long as the compiler would, runs loops in parts of about 50 ms, and gives up
   code that is slower than the interpreter. Code is dropped when a function or class it relies on is not the same any more, and
   compiled again for values of other types.
 - `Tier` in `staged/evaluator.ts` is the one interface to the interpreter; `src/compiler/python-session.ts` brings the compiler.
 
 Acceptance criteria:
 
-- [ ] Every session gives the same answers with and without compiled code, also if everything is compiled at once.
-- [ ] Ctrl-C stops compiled code. A redefined function is used from the next call on.
-- [ ] Programs that are compiled keep their bytes.
-- [ ] Quality: no second compiler and no second set of types; one interface to the interpreter.
+- [x] Every session gives the same answers with and without compiled code, also if everything is compiled at once.
+- [x] Ctrl-C stops compiled code. A redefined function is used from the next call on.
+- [x] Programs that are compiled keep their bytes.
+- [x] Quality: no second compiler and no second set of types; one interface to the interpreter.
+
+## Result
+
+Measured on 2026-12-27, Node 22, 4 shared cores, a cold compiler, interpreter against compiled (`h.mts`, one run each):
+
+| Program | Interpreter | Compiled |
+| --- | --- | --- |
+| a loop of 3 million passes | 12.3 s | 0.6 s |
+| `fib(27)` | 3.7 s | 0.25 s |
+| primes up to 100,000 | 16.5 s | 0.2 s |
+| 100 objects, 3,000 steps | 5.5 s | 1.8 s |
+| eight steps of Life on 64 x 64 | 3.3 s | 1.2 s |
+| counting 32,400 words in a dict | 0.5 s | 2.4 s |
+
+The last row is slower: the compiler needs a second for its first program with a dict. The prompt therefore compiles a small
+program while the first command is typed.
+
+- 355 random programs with CPython 3.13's answers, everything compiled: no other answer. 11 of them end with a refusal.
+- 28 Python programs of the fixtures have the same bytes as before.
+- A review with fresh eyes ran 115 sessions and found 14 faults, among them: the distance of a `range` was part of the code, a
+  method could change a variable unnoticed, a class defined again was not noticed. All that gave a wrong value are fixed; the rest is
+  in the README ("Hot code of a session").

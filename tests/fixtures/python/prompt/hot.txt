@@ -431,3 +431,189 @@ a, b, last
 (2, 'y', 2)
 
 ====
+def last_of(a, b, s):
+    t = 0
+    i = 0
+    for i in range(a, b, s):
+        t += i % 7
+    return t, i
+-->
+
+====
+last_of(0, 30, 1), last_of(0, 30, 1), last_of(0, 90, 3), last_of(30, 0, -1)
+-->
+((85, 29), (85, 29), (87, 87), (87, 1))
+
+====
+n = 0
+-->
+
+====
+def now():
+    return n
+-->
+
+====
+class Counter:
+    def bump(self):
+        global n
+        n += 1
+-->
+
+====
+c = Counter()
+-->
+
+====
+for i in range(20):
+    total = now()
+    c.bump()
+-->
+
+====
+n, total
+-->
+(20, 19)
+
+====
+def is_true(x):
+    return 1 if x else 2
+-->
+
+====
+is_true(c), is_true(c)
+-->
+(1, 1)
+
+====
+Counter.__bool__ = lambda self: False
+-->
+
+====
+is_true(c), is_true(c)
+-->
+(2, 2)
+
+====
+class Copied:
+    def __init__(self, x):
+        self.x = x
+    def clone(self):
+        return Copied(self.x + 1)
+-->
+
+====
+def cloned(o):
+    return o.clone().x
+-->
+
+====
+o = Copied(1)
+-->
+
+====
+cloned(o), cloned(o)
+-->
+(2, 2)
+
+====
+class Copied:
+    def __init__(self, x):
+        self.x = x * 100
+-->
+
+====
+cloned(o), cloned(o)
+-->
+(200, 200)
+
+====
+class Empty:
+    pass
+-->
+
+====
+e = Empty()
+-->
+
+====
+e.x = 5
+-->
+
+====
+def both(o):
+    n = Empty()
+    return n.x + o.x
+-->
+
+====
+both(e)
+-->
+!AttributeError: 'Empty' object has no attribute 'x'
+====
+both(e)
+-->
+!AttributeError: 'Empty' object has no attribute 'x'
+====
+del sum
+-->
+
+====
+def mean(v):
+    return sum(v), sum([x * 0.5 for x in v])
+-->
+
+====
+mean([0.5]), mean([0.25, 1.5]), mean([])
+-->
+((0.5, 0.25), (1.75, 0.875), (0, 0))
+
+====
+import math
+-->
+
+====
+r = 0.0
+-->
+
+====
+for i in range(50):
+    r += math.sqrt(i)
+-->
+
+====
+r
+-->
+231.96473279165528
+
+====
+def leaf(n):
+    return n
+-->
+
+====
+def deep(n):
+    return leaf(n) if n == 0 else deep(n - 1)
+-->
+
+====
+deep(3), deep(4)
+-->
+(0, 0)
+
+====
+def ord(c):
+    return 65
+-->
+
+====
+def ends(s):
+    return s + "z", ord(s)
+-->
+
+====
+ends("ac"), ends("bc")
+-->
+(('acz', 65), ('bcz', 65))
+
+====

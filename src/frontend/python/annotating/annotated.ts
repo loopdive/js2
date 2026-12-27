@@ -55,7 +55,7 @@ function resultOf(definition: FunctionDefinition, returns: FunctionTerms["return
 }
 
 /** `node` with the fields that `edits` gives to nodes in it. What does not change stays the same object. */
-function edited<T>(node: T, edits: ReadonlyMap<object, object>): T {
+export function edited<T>(node: T, edits: ReadonlyMap<object, object>): T {
   if (typeof node !== "object" || node === null) return node;
   if (Array.isArray(node)) {
     const elements = node.map((each) => edited(each, edits));

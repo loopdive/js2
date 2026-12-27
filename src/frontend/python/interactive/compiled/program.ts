@@ -22,7 +22,8 @@ const supportCode = (blanks: UnitProgram["blanks"]): ForeignCode => ({
       const returns: Annotation = made ? { kind: "name", name: made.text, position } : { kind: "none", position };
       return { kind: "function", foreign: "kernel", name, parameters: [], returns, body: [], position };
     }),
-  lower: ({ returns }, builder) => {
+  lower: ({ returns }, begin) => {
+    const builder = begin(returns);
     builder.openBlock();
     if (returns === "None") {
       // The host's takes its place. No caller learns anything from raw instructions.

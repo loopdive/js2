@@ -46,9 +46,10 @@ export class KernelCode implements ForeignCode {
   }
 
   /** The C function behind the conversions of its numbers. */
-  lower: ForeignCode["lower"] = ({ name, definition, returns }, builder) => {
+  lower: ForeignCode["lower"] = ({ name, definition, returns }, begin) => {
     const at = { position: { ...definition.position, file: FILE } };
     const { type, ref } = this.module.function(name, this.unit, at);
+    const builder = begin(returns);
     const given = type.parameters.map((_, index) => builder.addParam(`arg${index}`, F64));
     builder.openBlock();
     const code = new Code(builder);

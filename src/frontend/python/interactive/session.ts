@@ -9,7 +9,8 @@ import type { FileScope } from "../staged/scope.js";
 import { runStatements } from "../staged/statements.js";
 import { reprOf } from "../staged/text.js";
 import { float, NONE, type Value } from "../staged/values.js";
-import { CompilingTier, type TierHost } from "./compiled/tier.js";
+import type { TierHost } from "./compiled/site.js";
+import { CompilingTier } from "./compiled/tier.js";
 import type { Compile } from "./compiled/unit.js";
 import { Descriptions } from "./descriptions.js";
 import { LiveHeap } from "./live-heap.js";
@@ -60,10 +61,13 @@ const CLOCKS: Readonly<Record<string, () => number>> = {
 export class PythonSession {
   private readonly evaluation: Evaluation;
   private readonly main: FileScope;
+  /** Somebody wants it, and the command has not ended yet. */
+  private hasToStop = false;
 
   constructor(private readonly host: SessionHost) {
     const descriptions = new Descriptions();
-    const isInterrupted = (): boolean => host.isInterrupted?.() ?? false;
+    // Compiled code asks too, but only the interpreter can stop, inside of the `try` where it is.
+    const isInterrupted = (): boolean => (this.hasToStop ||= host.isInterrupted?.() ?? false);
     const { compile } = host;
     this.evaluation = evaluation(host.find, undefined, {
       tier: compile && new CompilingTier({ compile, isInterrupted, note: host.note, isEager: host.isEager }),
@@ -82,7 +86,9 @@ export class PythonSession {
         return float(clock());
       },
       proceed: (at) => {
-        if (isInterrupted()) raise("KeyboardInterrupt", "", at);
+        if (!isInterrupted()) return;
+        this.hasToStop = false;
+        raise("KeyboardInterrupt", "", at);
       },
     });
     const { names, load, open } = this.evaluation;
@@ -97,6 +103,7 @@ export class PythonSession {
 
   /** Run a whole command. What it did before an error stays, as in Python. */
   enter(command: string): Outcome {
+    this.hasToStop = false;
     try {
       const statements = parsePython(command);
       const end = this.run.inFile(this.main, START, () => runStatements(this.run, this.main, statements));

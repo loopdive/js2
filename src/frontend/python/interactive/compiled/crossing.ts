@@ -13,27 +13,19 @@ import {
   tuple,
   type Value,
 } from "../../staged/values.js";
-import type { Node } from "../../syntax.js";
 import { OWN } from "./crossing-code.js";
+import type { Changes } from "./effects.js";
 import type { Layout, LayoutOf } from "./layouts.js";
+import { START } from "./names.js";
 import { Mismatch, Unfit } from "./unfit.js";
 
 export type Exports = Readonly<Record<string, (...args: number[]) => number>>;
-
-/** What the code can change besides variables. */
-export interface Changes {
-  /** The names of attributes that it assigns. */
-  readonly fields: ReadonlySet<string>;
-  /** Lists and dicts. */
-  readonly contents: boolean;
-}
 
 type Changeable = Instance | ListObject | DictObject;
 type ChangeableLayout = LayoutOf<"instance" | "list" | "dict">;
 
 /** Finding the place of a list means to look at all others. */
 const MOST_LISTS = 5000;
-const NOWHERE: Node = { position: { line: 1, column: 1 } };
 
 export class Crossing {
   private readonly places = new Map<Changeable, { readonly layout: ChangeableLayout; readonly place: number }>();
@@ -65,6 +57,8 @@ export class Crossing {
       case "float":
       case "bool":
         if (value.kind !== layout.kind) break;
+        // Python finds it in a list by its identity, which a number has none of here.
+        if (value.kind === "float" && Number.isNaN(value.value)) throw new Unfit("a NaN");
         return Number((value as { readonly value: number | boolean }).value);
       case "str":
         if (value.kind !== "str") break;
@@ -158,9 +152,7 @@ export class Crossing {
       } else if (contents) steps.push(this.contentChange(value));
     }
     for (let next = this.waiting.pop(); next; next = this.waiting.pop()) steps.push(this.contentOf(next));
-    return () => {
-      for (const step of steps) step();
-    };
+    return inOrder(steps);
   }
 
   /** All of an object that the code has made. */
@@ -168,9 +160,7 @@ export class Crossing {
     if (value.kind !== "instance") return this.contentChange(value);
     const layout = this.places.get(value)!.layout as LayoutOf<"instance">;
     const steps = [...layout.fields].map(([name, each]) => this.fieldChange(value, layout, name, each));
-    return () => {
-      for (const step of steps) step();
-    };
+    return inOrder(steps);
   }
 
   private fieldChange(object: Instance, layout: LayoutOf<"instance">, name: string, type: Layout): () => void {
@@ -189,9 +179,8 @@ export class Crossing {
       const now = Array.from({ length: this.run(layout, "len#", place) }, (_, index) =>
         this.outOf(inside, get(place, index, this.placeOf(items[index])), items[index]),
       );
-      const isSame = now.length === items.length && now.every((each, index) => each === items[index]);
       return () => {
-        if (!isSame) value.cells.set("items", tuple(now));
+        if (!isSame(now, items)) value.cells.set("items", tuple(now));
       };
     }
     const { key, value: held } = layout as LayoutOf<"dict">;
@@ -206,7 +195,7 @@ export class Crossing {
     return () => {
       value.cells.clear();
       value.keys.clear();
-      for (const [name, each] of now) enter(value, name, each, NOWHERE);
+      for (const [name, each] of now) enter(value, name, each, START);
     };
   }
 
@@ -224,7 +213,7 @@ export class Crossing {
         if (before?.kind === layout.kind && Object.is(before.value, given)) return before;
         return layout.kind === "int" ? int(given) : float(given);
       case "bool":
-        return bool(given !== 0);
+        return before?.kind === "bool" && Number(before.value) === given ? before : bool(given !== 0);
       case "str": {
         if (before?.kind === "str" && this.texts.get(before.value) === given) return before;
         const length = this.run(layout, "len#", given);
@@ -236,13 +225,13 @@ export class Crossing {
       case "optional":
         if (!this.run(layout, "has#", given)) return NONE;
         return this.outOf(layout.inside, this.run(layout, "get#", given, this.placeOf(before)), before);
-      case "tuple":
-        return tuple(
-          layout.elements.map((each, index) => {
-            const old = before?.kind === "tuple" ? before.items[index] : undefined;
-            return this.outOf(each, this.run(layout, `get#_${index}`, given, this.placeOf(old)), old);
-          }),
+      case "tuple": {
+        const old = before?.kind === "tuple" ? before.items : [];
+        const now = layout.elements.map((each, index) =>
+          this.outOf(each, this.run(layout, `get#_${index}`, given, this.placeOf(old[index])), old[index]),
         );
+        return isSame(now, old) ? before! : tuple(now);
+      }
       default:
         if (given < 0) return NONE;
         return this.objects.get(layout)?.[given] ?? this.made(layout, given);
@@ -261,3 +250,10 @@ export class Crossing {
     return value;
   }
 }
+
+const isSame = (one: readonly Value[], other: readonly Value[]): boolean =>
+  one.length === other.length && one.every((each, index) => each === other[index]);
+
+const inOrder = (steps: readonly (() => void)[]) => (): void => {
+  for (const step of steps) step();
+};

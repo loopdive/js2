@@ -2,27 +2,19 @@
 /** A loop or a function of a session as a program of its own: what it uses, and an entry that the host calls. */
 import { inferred } from "../../annotating/annotated.js";
 import { returnsValue } from "../../annotating/flow.js";
-import type { ModuleTerms } from "../../annotating/module-terms.js";
 import { annotationOf as annotationOfTerm } from "../../annotating/terms.js";
 import { parsePython } from "../../parser.js";
 import type { Scope } from "../../staged/scope.js";
-import type { Cells, ClassObject, ListObject, Value } from "../../staged/values.js";
-import type {
-  Annotation,
-  ClassDefinition,
-  Declaration,
-  Expression,
-  ExpressionOf,
-  FunctionDefinition,
-  Node,
-  Parameter,
-  Statement,
-  StatementOf,
-} from "../../syntax.js";
+import type { Cells, ListObject, Value } from "../../staged/values.js";
+import type { Annotation, Expression, FunctionDefinition, Parameter, Statement } from "../../syntax.js";
+import { STARTED, withStartedSums } from "./started-sums.js";
+import { classCode, fieldsOf, withFields } from "./typed-classes.js";
+import { EMPTY_LIST, NONE, variable, firstValue } from "./first-values.js";
+import { requireSilent } from "./effects.js";
 import { blank, crossingCode, OWN, PLACE } from "./crossing-code.js";
 import { type Dependencies, recursive } from "./dependencies.js";
 import { type Layout, type LayoutOf, Layouts } from "./layouts.js";
-import { nodesOf, rewritten } from "./names.js";
+import { nodesOf, rewritten, START } from "./names.js";
 import { annotationOf, anyway, type Shape, Shapes } from "./shapes.js";
 import { Unfit } from "./unfit.js";
 
@@ -61,6 +53,8 @@ export interface UnitProgram {
   /** Those among them that are the session's own code. */
   readonly code: readonly Statement[];
   readonly layouts: ReadonlyMap<string, Layout>;
+  /** So many calls can be nested without being counted. */
+  readonly uncounted: number;
   /** By the names of the functions that make them. */
   readonly blanks: ReadonlyMap<string, LayoutOf<"instance">>;
 }
@@ -73,7 +67,6 @@ const LEFT = `${OWN}left`;
 /** How often the code gets to a loop or a function before it asks the host whether to stop. */
 const FULL = 1_000_000;
 
-const START: Node = { position: { line: 1, column: 1 } };
 const TICK = parsePython(`${FUEL} -= 1\nif ${FUEL} < 0:\n    ${OWN}pause()`);
 const global = (...names: readonly string[]): Statement => ({ kind: "global", names, ...START });
 
@@ -84,6 +77,10 @@ def ${OWN}pause() -> None:
     global ${FUEL}
     ${FUEL} = ${FULL}
     ${ASK}()
+def ${STARTED}(length: int) -> int:
+    if length == 0:
+        raise ValueError("0 or 0.0")
+    return 0
 def ${OWN}allow(calls: int) -> None:
     global ${LEFT}
     ${LEFT} = calls
@@ -96,35 +93,26 @@ export function unitProgram(
   values: Values,
 ): { readonly entry: Entry; readonly program: UnitProgram } {
   for (;;) {
+    const { size } = dependencies;
     const entry = entryWith(dependencies);
-    const { size } = dependencies.shared;
     const shapes = new Shapes();
     const variables = shapesOf(entry, values, shapes);
     for (const type of shapes.classes.keys()) dependencies.addClass(type);
-    // The methods of those classes can use other variables, which can hold instances of other classes.
-    if (dependencies.shared.size !== size) continue;
+    // Methods of those classes can change variables of the entry, or use others with instances of more classes.
+    if (dependencies.size !== size) continue;
     requireSilent(entry.shown, dependencies);
+    requireFree(entry, dependencies);
     return { entry, program: typed(entry, dependencies, shapes, variables) };
   }
 }
 
-const GIVING_NONE: ReadonlySet<string> = new Set("append extend insert remove clear sort reverse update".split(" "));
+/** What the code around that of the session is written with. */
+const TAKEN = "len range ord chr sum int float bool str list tuple dict ValueError".split(" ");
 
-/** The prompt shows what `values` are, unless they are None. */
-function requireSilent(values: readonly Expression[], { functions, classes }: Dependencies): void {
-  const methods = [...classes.values()].flatMap(({ definition }) => definition!.methods);
-  const giveNone = (name: string, known: readonly FunctionDefinition[], isBuiltin: boolean): boolean => {
-    const found = known.filter((each) => each.name === name);
-    return found.length ? !found.some(returnsValue) : isBuiltin;
-  };
-  for (const value of values) {
-    const callee = value.kind === "call" ? value.callee : undefined;
-    const isSilent =
-      callee?.kind === "attribute"
-        ? giveNone(callee.name, methods, GIVING_NONE.has(callee.name))
-        : callee?.kind === "name" && giveNone(callee.name, [...functions.values()], false);
-    if (!isSilent) throw new Unfit("the prompt shows a value of an expression in it");
-  }
+function requireFree({ variables }: Entry, dependencies: Dependencies): void {
+  const names = new Set(variables.map(({ name }) => name));
+  const taken = TAKEN.find((name) => names.has(name) || dependencies.defines(name));
+  if (taken) throw new Unfit(`'${taken}' has another meaning`);
 }
 
 /** The shapes of what the variables of the module hold, by their names. */
@@ -163,7 +151,7 @@ function typed(
     ...entry.code,
     ...functions,
   ];
-  const { statements: found, module } = inferred(own, []);
+  const { statements: found, module } = inferred(withStartedSums(own), []);
   const fields = new Map(
     [...dependencies.classes.values()].map((type) => [type.name, fieldsOf(type, module, shapes)] as const),
   );
@@ -175,7 +163,11 @@ function typed(
   const statements = found.map((each) => {
     if (each.kind === "function") return withParameters(each);
     if (each.kind === "class")
-      return withFields({ ...each, methods: each.methods.map(withParameters) }, fields.get(each.name)!);
+      return withFields(
+        { ...each, methods: each.methods.map(withParameters) },
+        fields.get(each.name)!,
+        dependencies.isMentioned(each.name),
+      );
     if (each.kind !== "assign" || each.target.kind !== "name") return each;
     const { name } = each.target;
     const term = module.variables.get(name);
@@ -198,6 +190,7 @@ function typed(
       ...parsePython(crossingCode(layouts.all, roots)),
     ],
     code: statements,
+    uncounted: functions.length + classes.flatMap(({ methods }) => methods).length,
     layouts: roots,
     blanks,
   };
@@ -211,89 +204,6 @@ const withParameters = (definition: FunctionDefinition): FunctionDefinition => (
     annotation: each.annotation ?? anyway({ kind: "none" }, START),
   })),
 });
-
-function fieldsOf(type: ClassObject, { classes }: ModuleTerms, shapes: Shapes): ReadonlyMap<string, Annotation> {
-  const fields = new Map<string, Annotation>();
-  const terms = classes.get(type.name)!.fields;
-  const held = shapes.classes.get(type);
-  for (const name of new Set([...(held?.keys() ?? []), ...terms.keys()])) {
-    const term = terms.get(name);
-    fields.set(name, (term && annotationOfTerm(term, START)) ?? anyway(held?.get(name) ?? { kind: "none" }, START));
-  }
-  return fields;
-}
-
-const NONE: Expression = { kind: "none", ...START };
-const EMPTY_LIST: Expression = { kind: "list", elements: [], ...START };
-
-type Declared = StatementOf<"assign"> & { readonly target: ExpressionOf<"name"> };
-
-const variable = (name: string, annotation: Annotation | undefined, empty: Expression): Declared => ({
-  kind: "assign",
-  target: { kind: "name", name, ...START },
-  annotation,
-  value: annotation ? firstValue(annotation) : empty,
-  ...START,
-});
-
-/** Any value of the type. */
-function firstValue(annotation: Annotation): Expression {
-  if (annotation.kind === "quoted") return firstValue(annotation.type);
-  if (annotation.kind === "list") return EMPTY_LIST;
-  if (annotation.kind === "dict") return { kind: "dict", entries: [], ...START };
-  if (annotation.kind === "tuple") return { kind: "tuple", elements: annotation.elements.map(firstValue), ...START };
-  if (annotation.kind !== "name") return NONE;
-  switch (annotation.name) {
-    case "int":
-    case "float":
-      return { kind: annotation.name, value: 0, ...START };
-    case "bool":
-      return { kind: "bool", value: false, ...START };
-    case "str":
-      return { kind: "str", value: "", ...START };
-    default:
-      return NONE;
-  }
-}
-
-/** The class with the fields that its instances have now. */
-function classCode(type: ClassObject, methods: readonly FunctionDefinition[], shapes: Shapes): ClassDefinition {
-  const definition = type.definition!;
-  const found = [...(shapes.classes.get(type) ?? [])].flatMap(([name, shape]) => {
-    const annotation = annotationOf(shape, START);
-    return annotation ? [{ name, annotation, ...START }] : [];
-  });
-  const known = new Set(found.map(({ name }) => name));
-  const place: Declaration = { name: PLACE, annotation: { kind: "name", name: "int", ...START }, ...START };
-  const fields = [...found, ...definition.fields.filter(({ name }) => !known.has(name)), place];
-  return { ...definition, fields, methods: methods.map(withPlace) };
-}
-
-function withPlace(method: FunctionDefinition): FunctionDefinition {
-  const [self] = method.parameters;
-  if (method.name !== "__init__" || !self) return method;
-  return { ...method, body: [...parsePython(`${self.name}.${PLACE} = 0`), ...method.body] };
-}
-
-/** `definition` with all fields, and with an `__init__` if the code has none because it only gets finished instances. */
-function withFields(definition: ClassDefinition, types: ReadonlyMap<string, Annotation>): ClassDefinition {
-  const fields = [...types].map(([name, annotation]) => ({ name, annotation, ...START }));
-  const { methods } = definition;
-  if (methods.some(({ name }) => name === "__init__")) return { ...definition, fields };
-  const self: Parameter = {
-    name: "self",
-    annotation: { kind: "name", name: definition.name, ...START },
-    ...NO_DEFAULT,
-  };
-  const body = fields.map(({ name, annotation }): Statement => {
-    const target: Expression = { kind: "attribute", object: { kind: "name", name: "self", ...START }, name, ...START };
-    return { kind: "assign", target, annotation: undefined, value: firstValue(annotation), ...START };
-  });
-  const returns: Annotation = { kind: "none", ...START };
-  const initializer: Statement = { kind: "function", name: "__init__", parameters: [self], returns, body, ...START };
-  return { ...definition, fields, methods: [initializer, ...methods] };
-}
-const NO_DEFAULT = { standard: undefined, ...START };
 
 /** Let `body` ask the host from time to time whether to stop. */
 export const interruptible = (body: readonly Statement[]): readonly Statement[] =>

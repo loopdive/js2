@@ -8,18 +8,18 @@ import type { FunctionObject } from "../../staged/values.js";
 import type { Expression, FunctionDefinition, Statement, StatementOf } from "../../syntax.js";
 import { OWN } from "./crossing-code.js";
 import type { Dependencies } from "./dependencies.js";
-import { nameNode, nodesOf, rewritten, usedNames } from "./names.js";
+import { nameNode, nodesOf, rewritten, START, usedNames } from "./names.js";
 import { Unfit } from "./unfit.js";
 import { type Entry, interruptible, ITEMS, RESULT, type Variable } from "./unit-code.js";
 
 /** How a run of `OWN + "run"` ended. */
 export const End = { passes: 0, over: 1, returned: 2 } as const;
 
-const [FROM, TO] = [`${OWN}from`, `${OWN}to`];
+const [FROM, TO, STEP] = [`${OWN}from`, `${OWN}to`, `${OWN}step`];
 const slotOf = (name: string): string => `${OWN}v_${name}`;
 
-/** What a loop goes over: numbers with this distance, the elements of a list, or nothing for a `while`. */
-export type Source = { readonly kind: "range"; readonly step: number } | { readonly kind: "items" | "while" };
+/** What a loop goes over: the elements of a list, nothing for a `while`, or numbers, of which most are next to each other. */
+export type Source = "range" | "next numbers" | "items" | "while";
 
 export function loopEntry(
   at: StatementOf<"for" | "while">,
@@ -30,45 +30,44 @@ export function loopEntry(
   const names = variableNames(at, scope, dependencies);
   dependencies.useAttributes(at);
   const changed = localNames([at]);
-  const { shared } = dependencies;
-  const changedByFunctions = globalsOf(dependencies);
-  const variables = [...names].map(([name, cells]): Variable => {
-    const isOfFile = cells === scope.module.cells;
-    const isShared = isOfFile && shared.has(name);
-    return {
-      name,
-      isOfFile,
-      slot: isShared ? name : slotOf(name),
-      isChanged: changed.has(name) || (isShared && changedByFunctions.has(name)),
-    };
-  });
-  const own = variables.filter(({ slot, name }) => slot !== name);
+  const own = [...names]
+    .filter(([name, cells]) => cells !== scope.module.cells || !dependencies.shared.has(name))
+    .map(([name, cells]): Variable => {
+      const isOfFile = cells === scope.module.cells;
+      return { name, isOfFile, slot: slotOf(name), isChanged: changed.has(name) };
+    });
+  const isOwn = new Set(own.filter(({ isOfFile }) => isOfFile).map(({ name }) => name));
+  const isAssigned = (name: string): boolean => names.get(name) === scope.module.cells && changed.has(name);
+  const shared = sharedVariables(dependencies, isAssigned).filter(({ name }) => !isOwn.has(name));
   const load = own.map(({ name, slot }) => assignment(name, slot));
   const store = own.filter(({ isChanged }) => isChanged).map(({ name, slot }) => assignment(slot, name));
   const end = (how: number): readonly Statement[] => [...store, ...parsePython(`return ${how}`)];
 
-  const body = rewritten(at.body, (each, isInLoop) => {
-    if (each.kind === "break" && !isInLoop) return end(End.over);
-    if (each.kind !== "return") return [each];
-    return [assigning(RESULT, each.value ?? { kind: "none", position: each.position }), ...end(End.returned)];
-  });
   if (nodesOf(at.body, "try").some((each) => nodesOf(each, "return", "break").length))
     throw new Unfit("a 'try' with a way out of the loop");
   const hasResult = nodesOf(at.body, "return").some(({ value }) => value && value.kind !== "none");
-  const globals = variables.map(({ slot }) => slot);
-  const loop = passes(at, source, body, end(End.over));
+  const body = rewritten(at.body, (each, isInLoop) => {
+    if (each.kind === "break" && !isInLoop) return end(End.over);
+    if (each.kind !== "return") return [each];
+    const value = each.value ?? { kind: "none", position: each.position };
+    return [...(hasResult ? [assigning(RESULT, value)] : []), ...end(End.returned)];
+  });
+  const globals = [
+    `${OWN}fuel`,
+    ...(hasResult ? [RESULT] : []),
+    ...(source === "items" ? [ITEMS] : []),
+    ...[...own, ...shared].map(({ slot }) => slot),
+  ];
   const code = [
-    ...parsePython(
-      `global ${[`${OWN}fuel`, RESULT, ...(source.kind === "items" ? [ITEMS] : []), ...globals].join(", ")}`,
-    ),
+    ...parsePython(`global ${globals.join(", ")}`),
     ...load,
-    ...interruptible(loop),
+    ...interruptible(passes(at, source, body, end(End.over))),
     ...end(End.passes),
   ];
   return {
-    code: [runFunction([FROM, TO], hasResult ? code : withoutResult(code), at)],
-    variables: [...variables, ...sharedVariables(dependencies, scope, names)],
-    takesItems: source.kind === "items",
+    code: [runFunction([FROM, TO, STEP], code, at)],
+    variables: [...own, ...shared],
+    takesItems: source === "items",
     shown: scope.running ? [] : nodesOf(at, "expression").map(({ value }) => value),
     returnsValue: hasResult,
   };
@@ -102,16 +101,15 @@ function globalsOf({ functions, classes }: Dependencies): ReadonlySet<string> {
   return new Set(nodesOf(code, "global").flatMap(({ names }) => names));
 }
 
-/** The variables of the file that only functions use. */
-function sharedVariables(
-  dependencies: Dependencies,
-  { module: { cells } }: Scope,
-  known: ReadonlyMap<string, Scope["cells"]>,
-): readonly Variable[] {
+/** The variables of the file that functions use. */
+function sharedVariables(dependencies: Dependencies, isAssigned = (_name: string) => false): readonly Variable[] {
   const changed = globalsOf(dependencies);
-  return [...dependencies.shared]
-    .filter((name) => known.get(name) !== cells)
-    .map((name) => ({ name, isOfFile: true, slot: name, isChanged: changed.has(name) }));
+  return [...dependencies.shared].map((name) => ({
+    name,
+    isOfFile: true,
+    slot: name,
+    isChanged: changed.has(name) || isAssigned(name),
+  }));
 }
 
 /** `body` for the passes from `FROM` to `TO`; `over`: what to do where the loop ends by itself. */
@@ -133,8 +131,9 @@ function passes(
     const [loop, count] = parsePython(`while ${FROM} < ${TO}: pass\n${FROM} += 1`) as [StatementOf<"while">, Statement];
     return [{ ...loop, body: [leave({ kind: "not", operand: at.condition, position }), count, ...body] }];
   }
-  if (source.kind === "range") {
-    const [loop] = parsePython(`for _ in range(${FROM}, ${TO}, ${source.step}): pass`) as [StatementOf<"for">];
+  if (source !== "items") {
+    const step = source === "range" ? `, ${STEP}` : "";
+    const [loop] = parsePython(`for _ in range(${FROM}, ${TO}${step}): pass`) as [StatementOf<"for">];
     return [{ ...loop, target: at.target, body, position }];
   }
   const [loop, test, item] = parsePython(
@@ -152,15 +151,6 @@ const assigning = (name: string, value: Expression): Statement => ({
   position: value.position,
 });
 const assignment = (target: string, value: string): Statement => assigning(target, nameNode(value, START));
-const START = { position: { line: 1, column: 1 } };
-
-/** Code that only ends with None says so by the way it ends. */
-const withoutResult = (code: readonly Statement[]): readonly Statement[] =>
-  rewritten(code, (each) => {
-    if (each.kind === "global") return [{ ...each, names: each.names.filter((name) => name !== RESULT) }];
-    const isResult = each.kind === "assign" && each.target.kind === "name" && each.target.name === RESULT;
-    return isResult ? [] : [each];
-  });
 
 function runFunction(
   names: readonly string[],
@@ -191,7 +181,7 @@ export function callEntry(callee: FunctionObject, scope: Scope, dependencies: De
   const code = hasResult ? `global ${RESULT}\n${RESULT} = ${call}` : call;
   return {
     code: [runFunction([], parsePython(`${code}\nreturn ${End.returned}`), definition)],
-    variables: [...variables, ...sharedVariables(dependencies, scope, new Map())],
+    variables: [...variables, ...sharedVariables(dependencies)],
     takesItems: false,
     shown: [],
     returnsValue: hasResult,

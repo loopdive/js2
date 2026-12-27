@@ -69,4 +69,7 @@ export function rewritten(
   });
 }
 
+/** For code that stands nowhere in the session. */
+export const START: Node = { position: { line: 1, column: 1 } };
+
 export const nameNode = (name: string, { position }: Node): Expression => ({ kind: "name", name, position });

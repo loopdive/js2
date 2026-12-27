@@ -74,9 +74,9 @@ function translated(
   const foreign: ForeignCode | undefined = imports.size
     ? {
         definitionsOf: (statement) => imports.get(statement)!.definitions,
-        lower: (signature, builder) => {
+        lower: (signature, begin) => {
           const exit = exits.add(signature);
-          return exitCaller(exit, placeOf(exit)!, builder);
+          return exitCaller(exit, placeOf(exit)!, begin(exit.returns));
         },
       }
     : undefined;

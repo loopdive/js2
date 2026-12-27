@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Why code stays interpreted. Nobody sees these: the interpreter answers instead. */
+/** Why code stays interpreted. No command ends with these; `SessionHost.note` tells them. */
 
 /** The code, or the values that it works on, cannot be compiled. */
 export class Unfit extends Error {}

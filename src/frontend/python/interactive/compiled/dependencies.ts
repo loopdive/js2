@@ -3,7 +3,7 @@
 import type { FileScope } from "../../staged/scope.js";
 import type { Cells, ClassObject, FunctionObject, Value } from "../../staged/values.js";
 import type { ClassDefinition, FunctionDefinition, Statement } from "../../syntax.js";
-import { nodesOf, usedNames } from "./names.js";
+import { nodesOf, START, usedNames } from "./names.js";
 import { Unfit } from "./unfit.js";
 
 /** What a compiled program would do beside its results. */
@@ -23,6 +23,10 @@ export class Dependencies {
   readonly shared = new Set<string>();
   readonly imports = new Map<string, Statement>();
   private readonly facts: Fact[] = [];
+  /** How many names each class has: a new one can be a method that Python calls by itself. */
+  private readonly sizes = new Map<Cells, number>();
+  /** The names whose meaning is known and not that of a variable. */
+  private readonly definitions = new Set<string>();
   private readonly attributes = new Set<string>();
   private readonly methods = new Set<FunctionDefinition>();
   private unused: FunctionObject[] = [];
@@ -31,7 +35,25 @@ export class Dependencies {
 
   /** Whether nothing has changed that this code relies on. */
   get holds(): boolean {
-    return this.facts.every(({ cells, name, value }) => cells.peek(name) === value);
+    return (
+      this.facts.every(({ cells, name, value }) => cells.peek(name) === value) &&
+      [...this.sizes].every(([cells, size]) => cells.size === size)
+    );
+  }
+
+  /** Grows as long as something new is found. */
+  get size(): number {
+    return this.functions.size + this.classes.size + this.methods.size + this.shared.size + this.imports.size;
+  }
+
+  /** Whether `name` is the program's own. */
+  defines(name: string): boolean {
+    return this.functions.has(name) || this.classes.has(name) || this.shared.has(name);
+  }
+
+  /** Whether the code can make instances of a class of the program. */
+  isMentioned(name: string): boolean {
+    return this.definitions.has(name);
   }
 
   /** `names` are used by code outside of functions. Answers those that are variables of the file. */
@@ -52,10 +74,16 @@ export class Dependencies {
     const known = this.classes.get(type.name);
     if (known === type) return;
     const { definition, cells } = type;
-    if (known || this.functions.has(type.name)) throw new Unfit(`there are two with the name '${type.name}'`);
+    if (known || this.defines(type.name)) throw new Unfit(`there are two with the name '${type.name}'`);
     if (!definition || type.isFromLibrary || type.metaclass) throw new Unfit(`the class '${type.name}'`);
     this.classes.set(type.name, type);
-    for (const [name, value] of cells) this.facts.push({ cells, name, value: value as Value });
+    for (const [name, value] of cells) {
+      this.facts.push({ cells, name, value: value as Value });
+      const isMethod = definition.methods.some((method) => method.name === name);
+      if (!isMethod && (value.kind === "function" || (name.startsWith("__") && !PLAIN.has(name))))
+        throw new Unfit(`'${type.name}.${name}' is not in the code of the class`);
+    }
+    this.sizes.set(cells, cells.size);
     for (const method of definition.methods) {
       const member = cells.peek(method.name);
       if (member?.kind !== "function" || member.definition !== method)
@@ -106,11 +134,13 @@ export class Dependencies {
   private meaningOf(name: string): "variable" | "definition" {
     const { cells } = this.file;
     const value = cells.peek(name) as Value | undefined;
+    if (this.classes.has(name) && this.classes.get(name) !== value) throw new Unfit(`'${name}' is something else now`);
     if (value && !DEFINED.has(value.kind)) return "variable";
     if (value?.kind === "class") this.useAttribute("__init__");
-    if (this.functions.has(name) || this.classes.has(name) || this.imports.has(name)) return "definition";
+    if (this.definitions.has(name)) return "definition";
     if (EFFECTS.has(name)) throw new Unfit(`'${name}' does something outside`);
     this.facts.push({ cells, name, value });
+    this.definitions.add(name);
     if (value?.kind === "function") {
       if (value.name !== name) throw new Unfit(`'${name}' is another name of '${value.name}'`);
       // Before its code, which can call it.
@@ -120,22 +150,26 @@ export class Dependencies {
       if (value.name !== name) throw new Unfit(`'${name}' is another name of '${value.name}'`);
       this.addClass(value);
     } else if (value?.kind === "module") {
-      if (value.name !== "math" || value.origin !== "library") throw new Unfit(`the module '${value.name}'`);
-      this.imports.set(name, { kind: "import", module: "math", local: name, position: START });
+      if (name !== "math" || value.name !== name || value.origin !== "library")
+        throw new Unfit(`the module '${value.name}'`);
+      this.imports.set(name, { kind: "import", module: "math", ...START });
     } else if (value) throw new Unfit(`'${name}' is a value of type ${value.kind}`);
     return "definition";
   }
 }
 
-const START = { line: 1, column: 1 };
+/** What every class has. */
+const PLAIN: ReadonlySet<string> = new Set(["__module__", "__qualname__", "__doc__", "__annotations__"]);
 const DEFINED: ReadonlySet<Value["kind"]> = new Set<Value["kind"]>(["function", "class", "module", "builtin"]);
 
 /** The functions of `code` that can call themselves, by way of others too; a method counts under its own name. */
 export function recursive(functions: ReadonlyMap<string, FunctionDefinition>, classes: readonly ClassDefinition[]) {
   const all = [...functions.values(), ...classes.flatMap(({ methods }) => methods)];
   const calls = new Map<string, Set<string>>();
+  // Python calls them by itself, for `f"{x}"` as well as for `x == y`.
+  const special = all.map(({ name }) => name).filter((name) => name.startsWith("__") && name !== "__init__");
   for (const { name, body } of all) {
-    const own = calls.get(name) ?? new Set<string>();
+    const own = calls.get(name) ?? new Set(special);
     for (const each of usedNames(body)) own.add(each);
     for (const each of nodesOf(body, "attribute")) own.add(each.name);
     calls.set(name, own);
