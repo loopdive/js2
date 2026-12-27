@@ -267,6 +267,14 @@ export class Outside {
     }
   }
 
+  /** The argument lists with which the language calls a method that it finds under these names. */
+  #passedUnder(names: readonly Key[]): readonly Arguments[] {
+    const passed = names.map((name) => PASSED.get(name));
+    return passed.includes(undefined)
+      ? [{ listed: [], more: this.anything }]
+      : passed.map((listed) => ({ listed: listed! }));
+  }
+
   /** Runs what was handed out, each at the first moment that it can. */
   callFromOutside(): void {
     const { clock } = this.flow;
@@ -285,7 +293,7 @@ export class Outside {
       if (names.every((name) => CONVERSIONS.has(name)) && !self.open && !objectsOf(self).some(canConvert)) return;
       // `toJSON: Date.prototype.toJSON` calls `toISOString`, another method of the object.
       if (object.isBuiltIn) return this.handOut(self);
-      const calls = this.#argumentsFor(names).map((args) => object.code!.call(self, args, this.source));
+      const calls = this.#passedUnder(names).map((args) => object.code!.call(self, args, this.source));
       const result = join(...calls);
       // What `exec` gives is taken apart by the built-in methods of a regular expression.
       if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
@@ -295,14 +303,6 @@ export class Outside {
       this.handOut(code!.call(UNDEFINED, { listed: [], more: this.anything }, this.source)),
     );
     runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
-  }
-
-  /** The argument lists with which the language calls a method that it finds under these names. */
-  #argumentsFor(names: readonly Key[]): readonly Arguments[] {
-    const passed = names.map((name) => PASSED.get(name));
-    return passed.includes(undefined)
-      ? [{ listed: [], more: this.anything }]
-      : passed.map((listed) => ({ listed: listed! }));
   }
 
   #runAccessors(object: AbstractObject): void {
