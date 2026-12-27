@@ -37,7 +37,8 @@ The pull request of #8896 could not carry the fix: a change of this workflow or 
   exclusion of a test that is gone goes. `scripts/issue-tests-gate.mjs`: its comment names the entry points that exist.
 - Root tests that could not finish or were wrong in that run:
   - `issue-5194-es2015-typedarray-set-r2` ran 50 test262 files that CI's test262 job runs anyway. Its own programs stay.
-  - `real-world-node-deno`: compiling Node's own `crypto` needs 2.5 GB, more than a test process has.
+  - `real-world-node-deno`: compiling Node's own `crypto` needs 2.5 GB, more than a test process has. Programs that
+    read `process`, `Buffer` or `Deno` are refused by name, and compile with `ir: true`; the file now checks both.
   - `issue-7025-standalone-react-harness`: says what `document` does today without a page.
   - Four files expected a type error to stop a compile; since #9870 that needs `checkTypes`:
     `typescript-diagnostic-failures`, `js-default-inferred-param-ts2345`, `issue-2616`, `issue-6794-cli`.
@@ -50,4 +51,5 @@ scripts pass (`tests/issue-7014.test.ts`, `tests/issue-7014-integrity.test.ts`,
 
 - Without a page, `document.implementation` throws a TypeError where Node throws a ReferenceError.
 - `typedArray.set("678")` is a named error.
-- Compiling `node:crypto` takes 78 s and 2.5 GB, the experimental bytecode VM (`tests/ir-bytecode-wasmgc-vm.test.ts`) 49 s.
+- Compiling `node:crypto` takes 78 s and 2.5 GB, the experimental bytecode VM (`tests/ir-bytecode-wasmgc-vm.test.ts`) 49 s, a
+  program that makes a `Response` 87 s.
