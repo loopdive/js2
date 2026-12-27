@@ -1,17 +1,20 @@
 // <benchmark-targets></benchmark-targets>
 //
 // (#10056) Chooses what the benchmarks of a page show: every target side by side, or one of them. The choice is in the
-// URL (`?target=native`), so a link keeps it. The targets and their names are those of the conformance pages.
+// URL (`?target=native`, `?target=all`), so a link keeps it; without one it is linear memory, js2's main target. The targets and their names are those of the conformance pages.
 import { element } from "./benchmark-bar.js";
 import { TARGETS } from "./benchmark-speed-data.js";
 
 const PARAM = "target";
+const ALL = "all";
+const DEFAULT = "linear";
 const CHANGED = "benchmark-target-changed";
 
 /** The key of the chosen target, or null for all of them. */
 export function chosenTarget() {
   const target = new URLSearchParams(location.search).get(PARAM);
-  return Object.hasOwn(TARGETS, target) ? target : null;
+  if (target === ALL) return null;
+  return Object.hasOwn(TARGETS, target) ? target : DEFAULT;
 }
 
 /** Calls `show` with the chosen target, now and after every change. */
@@ -22,8 +25,8 @@ export function whenTargetChosen(show) {
 
 function withTarget(href, target) {
   const url = new URL(href, location.href);
-  if (target) url.searchParams.set(PARAM, target);
-  else url.searchParams.delete(PARAM);
+  if (target === DEFAULT) url.searchParams.delete(PARAM);
+  else url.searchParams.set(PARAM, target ?? ALL);
   return url.href;
 }
 
