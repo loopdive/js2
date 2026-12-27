@@ -168,8 +168,8 @@ function isTextRunner(node: ts.Node): boolean {
   const value = outermostParenthesized(node as ts.Expression);
   const { parent } = value;
   if (ts.isExpressionWithTypeArguments(parent)) return true;
-  if (ts.isTypeOfExpression(parent) || (ts.isBinaryExpression(parent) && COMPARISONS.has(parent.operatorToken.kind)))
-    return false;
+  if (ts.isTypeOfExpression(parent) || ts.isExpressionStatement(parent)) return false;
+  if (ts.isBinaryExpression(parent) && COMPARISONS.has(parent.operatorToken.kind)) return false;
   if (ts.isVariableDeclaration(parent)) return !(ts.isIdentifier(parent.name) && isPrivateName(parent.name.text));
   // The rewrite has seen the calls by name.
   const isCalled = (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === value;

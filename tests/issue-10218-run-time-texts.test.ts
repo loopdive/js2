@@ -208,7 +208,7 @@ describe("#10218 scripts, and programs without QuickJS", () => {
   }, 120_000);
 
   it("adds nothing to a program whose texts are known", async () => {
-    const known = "export const two = () => eval('1 + 1') + new Function('return 1')();";
+    const known = "export const two = () => { eval; return eval('1 + 1') + new Function('return 1')(); };";
     const [allowed, refused] = await Promise.all(
       [true, false].map((runtimeEvalProvider) => compile(known, { fileName: "entry.js", runtimeEvalProvider })),
     );

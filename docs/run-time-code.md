@@ -53,10 +53,9 @@ Everything else:
 - `import()` and `import` in a text do not work.
 - Calls that go back and forth between a function of the program and one of a text can nest some 50 times. Then they throw
   a `RangeError`.
-- Code from a text is interpreted, and each step from one side to the other takes some microseconds. Do large loops on one
+- Code from a text is interpreted, and each step from one side to the other takes up to 0.1 ms. Do large loops on one
   side.
-
-It is no sandbox: the code can do what the program can do.
+- A program with QuickJS asks its host for the time (the import `env.__date_now`), as every program with `Date` does.
 
 ## How it works
 
