@@ -1178,6 +1178,20 @@ comparing main against an older committed snapshot would freeze an accepted
 change. The job then explicitly dispatches `deploy-pages.yml`, because
 `[skip ci]` suppresses push-triggered deployment.
 
+### The website on runboxed.org (#9940)
+
+After GitHub Pages, `deploy-pages.yml` publishes the same `dist/pages` as the
+Cloudflare Worker `js2-website` on `https://runboxed.org`
+(`website/cloudflare/`). The step needs the repository secret
+`CLOUDFLARE_API_TOKEN` (Cloudflare's token template "Edit Cloudflare Workers",
+limited to the one account and the zone `runboxed.org`) and skips itself
+without it.
+
+Cloudflare's free plan takes at most 20,000 files of 25 MiB each, and the site
+has about 57,000. `website/cloudflare/assetsignore` leaves out the test262
+sources and the raw result rows; the Worker reads those, and any path it does
+not know, from GitHub Pages. So GitHub Pages has to stay on.
+
 ---
 
 ## 7. Mapping: required check → workflow → why

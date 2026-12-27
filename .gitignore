@@ -199,3 +199,6 @@ tests/dogfood/.react-dom-upstream-suite-project/
 .ir-measurement-download/
 .ir-measurements-known.json
 vitest-blob/
+
+# Local state of `wrangler dev` (website/cloudflare)
+.wrangler/
