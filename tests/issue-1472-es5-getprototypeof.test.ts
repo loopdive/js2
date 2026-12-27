@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 type Target = "gc" | "standalone";
 
@@ -29,33 +30,6 @@ async function run(source: string, target: Target): Promise<{ value: unknown; en
     envImports: result.imports.filter((i) => i.module === "env").map((i) => i.name),
   };
 }
-
-const INTRINSIC_RELATIONS = `
-  export function test(): number {
-    let n = 0;
-    if (Object.getPrototypeOf(Object) === Function.prototype) n++;
-    if (Object.getPrototypeOf(Function) === Function.prototype) n++;
-    if (Object.getPrototypeOf(Array) === Function.prototype) n++;
-    if (Object.getPrototypeOf(String) === Function.prototype) n++;
-    if (Object.getPrototypeOf(Boolean) === Function.prototype) n++;
-    if (Object.getPrototypeOf(Number) === Function.prototype) n++;
-    if (Object.getPrototypeOf(Date) === Function.prototype) n++;
-    if (Object.getPrototypeOf(RegExp) === Function.prototype) n++;
-    if (Object.getPrototypeOf(Error) === Function.prototype) n++;
-    if (Object.getPrototypeOf(EvalError) === Error) n++;
-    if (Object.getPrototypeOf(RangeError) === Error) n++;
-    if (Object.getPrototypeOf(ReferenceError) === Error) n++;
-    if (Object.getPrototypeOf(SyntaxError) === Error) n++;
-    if (Object.getPrototypeOf(TypeError) === Error) n++;
-    if (Object.getPrototypeOf(URIError) === Error) n++;
-    if (Object.getPrototypeOf(Math) === Object.prototype) n++;
-    if (Object.getPrototypeOf(JSON) === Object.prototype) n++;
-    if (Object.getPrototypeOf(true) === Boolean.prototype) n++;
-    if (Object.getPrototypeOf("x") === String.prototype) n++;
-    if (Object.getPrototypeOf(1) === Number.prototype) n++;
-    return n;
-  }
-`;
 
 const VALUE_FLOW_RELATIONS = `
   function Base() {}
@@ -110,12 +84,6 @@ const SHADOWED_OBJECT = `
 
 describe("#1472 ES5 Object.getPrototypeOf intrinsic and value-flow semantics", () => {
   for (const target of ["standalone"] as const) {
-    it(`${target}: resolves ES5 intrinsic constructor, namespace, and primitive prototype identities`, async () => {
-      const result = await run(INTRINSIC_RELATIONS, target);
-      expect(result.value).toBe(20);
-      if (target === "standalone") expect(result.envImports).toEqual([]);
-    });
-
     it(`${target}: preserves prototype identity through ordinary values and constructor instances`, async () => {
       const result = await run(VALUE_FLOW_RELATIONS, target);
       expect(result.value).toBe(11);
@@ -134,4 +102,37 @@ describe("#1472 ES5 Object.getPrototypeOf intrinsic and value-flow semantics", (
       if (target === "standalone") expect(result.envImports).toEqual([]);
     });
   }
+});
+
+describe("#1472 ES5 Object.getPrototypeOf intrinsic and value-flow semantics", () => {
+  itAnswersAsNode([
+    [
+      "standalone: resolves ES5 intrinsic constructor, namespace, and primitive prototype identities",
+      `export function test(): number {
+  let n = 0;
+  if (Object.getPrototypeOf(Object) === Function.prototype) n++;
+  if (Object.getPrototypeOf(Function) === Function.prototype) n++;
+  if (Object.getPrototypeOf(Array) === Function.prototype) n++;
+  if (Object.getPrototypeOf(String) === Function.prototype) n++;
+  if (Object.getPrototypeOf(Boolean) === Function.prototype) n++;
+  if (Object.getPrototypeOf(Number) === Function.prototype) n++;
+  if (Object.getPrototypeOf(Date) === Function.prototype) n++;
+  if (Object.getPrototypeOf(RegExp) === Function.prototype) n++;
+  if (Object.getPrototypeOf(Error) === Function.prototype) n++;
+  if (Object.getPrototypeOf(EvalError) === Error) n++;
+  if (Object.getPrototypeOf(RangeError) === Error) n++;
+  if (Object.getPrototypeOf(ReferenceError) === Error) n++;
+  if (Object.getPrototypeOf(SyntaxError) === Error) n++;
+  if (Object.getPrototypeOf(TypeError) === Error) n++;
+  if (Object.getPrototypeOf(URIError) === Error) n++;
+  if (Object.getPrototypeOf(Math) === Object.prototype) n++;
+  if (Object.getPrototypeOf(JSON) === Object.prototype) n++;
+  if (Object.getPrototypeOf(true) === Boolean.prototype) n++;
+  if (Object.getPrototypeOf("x") === String.prototype) n++;
+  if (Object.getPrototypeOf(1) === Number.prototype) n++;
+  return n;
+}`,
+      { test: [] },
+    ],
+  ]);
 });

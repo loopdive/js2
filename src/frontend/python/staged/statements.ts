@@ -9,16 +9,17 @@ import type {
   Statement,
   StatementOf,
 } from "../syntax.js";
+import { findAttribute, requirePresent } from "./attributes.js";
 import { branched } from "./branches.js";
 import { classOf } from "./classes.js";
-import { Ended, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, functionOf, truthOf } from "./expressions.js";
+import { contained, runRaise, runTry } from "./exceptions.js";
 import { runFor, runWhile } from "./loops.js";
-import { operated } from "./operators.js";
+import { operated, SPECIAL } from "./operators.js";
 import type { Scope } from "./scope.js";
 import { assign, reference, remove } from "./targets.js";
-import { reprOf, textOf } from "./text.js";
+import { textOf } from "./text.js";
 import { type ListObject, NONE, str, tuple, type Value } from "./values.js";
 
 /** How control leaves a block before its end. */
@@ -54,38 +55,24 @@ const CONTROL = {
     return end;
   },
   return: (run, scope, { value }) => ({ kind: "return", value: value ? evaluate(run, scope, value) : NONE }),
-  raise: (run, scope, at) => {
-    const { error } = at;
-    const [callee, args] = error.kind === "call" ? [error.callee, error.args] : [error, []];
-    if (callee.kind !== "name" || args.length > 1) return refuse("only a built-in exception can be raised", at);
-    const textFor = callee.name === "KeyError" ? reprOf : textOf;
-    const text = args[0] ? textFor(run, evaluate(run, scope, args[0]), at) : str("");
-    return run.raiseText(callee.name, text, at, true);
-  },
+  raise: runRaise,
+  try: runTry,
   break: () => "break",
   continue: () => "continue",
 } satisfies { readonly [K in Statement["kind"]]?: Run<K, Completion> };
 
-const IN_PLACE: Partial<Record<ArithmeticOperator, string>> = {
-  "+": "__iadd__",
-  "-": "__isub__",
-  "*": "__imul__",
-  "/": "__itruediv__",
-  "//": "__ifloordiv__",
-  "%": "__imod__",
-  "**": "__ipow__",
-  "@": "__imatmul__",
-};
-
 const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]: Run<K, void> } = {
-  function: (run, scope, at) =>
-    define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at)),
+  function: (run, scope, at) => {
+    define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at));
+  },
   class: (run, scope, at) => define(run, scope, at, () => classOf(run, scope, at)),
   from: (run, scope, at) => {
-    const module = run.importModule(at.module, at);
-    for (const { name, local, position } of at.names) {
-      const found = module.origin === "absent" ? undefined : module.cells.get(name);
-      bind(run, scope, local, found ?? run.importModule(`${at.module}.${name}`, { position }));
+    const name = scope.module.isLibrary ? absolute(at.module, scope.module.fileName) : at.module;
+    const module = run.importModule(name, at);
+    for (const { name: part, local, position } of at.names) {
+      const found = module.origin === "absent" ? undefined : findAttribute(run, module, part, at);
+      if (found) requirePresent(run, found, at);
+      bind(run, scope, local, found ?? run.importModule(`${name}.${part}`, { position }));
     }
   },
   import: (run, scope, { module, local, ...at }) => {
@@ -94,6 +81,12 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
   },
   global: (_, scope, { names }) => {
     for (const name of names) scope.globals.add(name);
+  },
+  nonlocal: (_, scope, at) => {
+    for (const name of at.names) {
+      if (!scope.outer?.around(name)?.running) refuse(`no binding for nonlocal '${name}' found`, at);
+      scope.nonlocals.add(name);
+    }
   },
   pass: () => {},
   future: () => {},
@@ -143,6 +136,12 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
   return undefined;
 }
 
+/** The module that `.name` means in the module `from`: a dot for each step up. */
+function absolute(name: string, from: string): string {
+  const [dots] = /^\.*/.exec(name)!;
+  return dots ? [...from.split(".").slice(0, -dots.length), name.slice(dots.length)].join(".") : name;
+}
+
 const bind = (run: Evaluator, scope: Scope, name: string, value: Value): void =>
   run.heap.set(scope.target(name), name, value);
 
@@ -169,7 +168,7 @@ function changedInPlace(
   value: Value,
   at: Node,
 ): Value | undefined {
-  if (old.kind !== "list") return run.special(old, IN_PLACE[operator] ?? "", [value], at);
+  if (old.kind !== "list") return run.special(old, `__i${SPECIAL[operator]}__`, [value], at);
   if (operator === "+") run.callMethod(old, "extend", [value], at);
   else run.heap.set(old.cells, "items", tuple((operated(run, operator, old, value, at) as ListObject).items));
   return old;
@@ -179,18 +178,7 @@ function changedInPlace(
 function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, contexts: readonly Value[]): Completion {
   if (contexts.every((context) => context.kind === "instance" && context.type.isFromLibrary))
     return runStatements(run, scope, at.body);
-  const unsupported = (): never => refuse("a 'with' whose code may raise an exception is not supported", at);
-  let end: Completion;
-  const code = run.residual.inside(() => {
-    try {
-      end = runStatements(run, scope, at.body);
-    } catch (error) {
-      if (error instanceof Raised || error instanceof Ended) unsupported();
-      throw error;
-    }
-  });
-  // Anything but a call that prints can fail.
-  if (code.some(({ kind }) => kind !== "expression")) unsupported();
-  run.residual.append(code);
-  return end;
+  const refusal = "a 'with' whose code may raise an exception is not supported";
+  const { end, raised } = contained(run, () => runStatements(run, scope, at.body), refusal, at);
+  return raised ? refuse(refusal, at) : end;
 }

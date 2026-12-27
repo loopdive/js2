@@ -10,15 +10,10 @@ import { type BuildPreference, buildLimits } from "../../../shared/contracts/bui
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
 import { runsOnce } from "./contexts.js";
-import { type KnownTypes, knownTypesWhile } from "./known-types.js";
+import { GivenUp } from "./given-up.js";
+import { type KnownTypes, knownTypesWhile, MOST_CALLS } from "./known-types.js";
 import { programModules } from "./program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "./sealed-layouts.js";
-
-/**
- * (#9445) Octane's programs take up to 6,000 calls and Acorn 31,000; a package that keeps every built-in in a table takes
- * millions, as each of them may be the setter that a store runs.
- */
-const MOST_CALLS = 200_000;
 
 export interface WholeProgram {
   /** All files, in the order in which they run. (#8373) Those of the realm's libraries are no part of the program. */
@@ -31,6 +26,8 @@ export interface WholeProgram {
 
 export interface ProgramTypes {
   readonly types: KnownTypes;
+  /** Whether objects with a layout can come of it: only then do the other answers about the program pay. */
+  readonly hasLayouts: boolean;
   /** Whether code gets a variable of the module that does not import it by name. It counts as one that anybody writes. */
   handsOutVariable(source: ts.SourceFile): boolean;
 }
@@ -40,6 +37,7 @@ interface Run {
   readonly guardsKeys: boolean;
   /** The program's files, then the names of the globals that its libraries define. */
   readonly parts: readonly unknown[];
+  /** Undefined where the modules cannot be taken together, or the analysis takes too long. */
   readonly found: ProgramTypes | undefined;
 }
 
@@ -47,24 +45,46 @@ interface Run {
 const runs = new WeakMap<ts.SourceFile, Run>();
 
 /**
- * What is known of `program`; undefined where no layout can come of it, its modules cannot be taken together, or the
- * analysis takes too long.
+ * What is known of `program`; undefined where neither a layout nor a shorter program can come of it, or nothing is
+ * known.
  */
 export function programTypes(
   { sourceFiles, entry, isScript, guardsKeys = false, prefer }: WholeProgram,
   checker: ts.TypeChecker,
   exports: ModuleExports,
+  givenUp = new GivenUp(),
 ): ProgramTypes | undefined {
   const sources = ownSources(sourceFiles);
-  if (!sources.some((source) => mayHaveLayouts(source, checker, prefer))) return undefined;
+  const wantsLayouts = sources.some((source) => mayHaveLayouts(source, checker, prefer));
+  if (!wantsLayouts && !sources.some(hasLongFunctions)) return undefined;
+  const found = lastRun({ sources, sourceFiles, entry, isScript, guardsKeys }, checker, exports, givenUp);
+  return found && { ...found, hasLayouts: wantsLayouts && found.hasLayouts };
+}
+
+type Runnable = Required<Omit<WholeProgram, "prefer">> & { readonly sources: readonly ts.SourceFile[] };
+
+/** The analysis itself, which goes on where layouts turn out to be impossible, as the texts need its end. */
+function lastRun(
+  { sources, sourceFiles, entry, isScript, guardsKeys }: Runnable,
+  checker: ts.TypeChecker,
+  exports: ModuleExports,
+  givenUp: GivenUp,
+): ProgramTypes | undefined {
   const suppliedGlobals = libraryGlobals(sourceFiles);
   const parts = [...sources, ...suppliedGlobals];
   const last = runs.get(entry);
   if (last?.isScript === isScript && last.guardsKeys === guardsKeys && isSameList(last.parts, parts)) return last.found;
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   const assumptions = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, mostCalls: MOST_CALLS };
-  const types = modules && knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
-  const found = types && { types, handsOutVariable: modules.handsOutVariable };
+  const arePossible = whileLayoutsArePossible();
+  let hasLayouts = true;
+  const goesOn = (...state: Parameters<typeof arePossible>): boolean => {
+    hasLayouts &&= arePossible(...state);
+    return true;
+  };
+  const types =
+    modules && givenUp.unless("whole program", sources, () => knownTypesWhile(goesOn, entry, checker, assumptions));
+  const found = types && { types, hasLayouts, handsOutVariable: modules.handsOutVariable };
   runs.set(entry, { isScript, guardsKeys, parts, found });
   return found;
 }
@@ -84,6 +104,19 @@ function mayHaveLayouts(source: ts.SourceFile, checker: ts.TypeChecker, prefer: 
       ? !isGlobalName(node.expression, source, checker)
       : optimizes && isPlainLiteral(node) && !runsOnce(node),
   );
+}
+
+/** (#9902) Fewer characters of functions are not worth the analysis that tells whether the program needs their texts. */
+const LONG = 4_000;
+
+/** Whether the functions of a JavaScript file, which keep their texts, are long together. */
+function hasLongFunctions(source: ts.SourceFile): boolean {
+  let length = 0;
+  const isLong = (node: ts.Node): boolean => {
+    if (!api.isFunctionLike(node) && !api.isClassLike(node)) return api.forEachChild(node, isLong) === true;
+    return (length += node.end - node.pos) > LONG;
+  };
+  return (source.flags & api.NodeFlags.JavaScriptFile) !== 0 && isLong(source);
 }
 
 const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>

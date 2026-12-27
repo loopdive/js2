@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
 
 async function runStandalone(source: string): Promise<number> {
   const result = await compile(source, {
@@ -10,11 +9,7 @@ async function runStandalone(source: string): Promise<number> {
     target: "standalone",
   });
   expect(result.success, (result.errors ?? []).map((e) => e.message).join("\n")).toBe(true);
-  const instance = await instantiateTest262Module(
-    result.binary,
-    {},
-    { target: "standalone", providerLabel: "issue-4674-switch-caseblock" },
-  );
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   return (instance.exports as { test(): number }).test();
 }
 

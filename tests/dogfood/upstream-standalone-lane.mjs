@@ -215,21 +215,11 @@ function trapFrames(thrown) {
   return frames.length > 0 ? ` @ ${frames.join(" < ")}` : "";
 }
 
-/** Imports that are no finding: the exception tag that linked modules share, and what the embedder provides. */
-const PROVIDED = new Set(["env.__exn:tag", ...UpstreamEmbedder.provides]);
+const PROVIDED = new Set(UpstreamEmbedder.provides);
 
-/**
- * Host imports a standalone module retained, as `module.name:kind`.
- *
- * A package-linked project (`packageLinking`, the npm provider cache) is
- * several Wasm modules: the consumer imports each provider's exports under the
- * provider's `js2wasm:npm:*` namespace, and every module shares one exception
- * tag (`env.__exn`). Those are Wasm-to-Wasm links supplied by the linker, not
- * host capabilities, so they are not counted, and neither are the embedder's services. Anything else is.
- */
-function standaloneHostImports(module, linkNamespaces) {
+/** Host imports that a standalone module retained beside the embedder's services, as `module.name:kind`. */
+function standaloneHostImports(module) {
   return WebAssembly.Module.imports(module)
-    .filter(({ module: ns }) => !linkNamespaces.has(ns))
     .map(({ module: ns, name, kind }) => `${ns}.${name}:${kind}`)
     .filter((entry) => !PROVIDED.has(entry));
 }
@@ -248,22 +238,15 @@ export class StandaloneHostImportError extends Error {
 /**
  * Validate and instantiate a standalone compile result, with an embedder of its own as its only host, on the page
  * of `document` if there is one. Throws
- * `StandaloneHostImportError` when the consumer or any linked provider declares an import it does not provide.
+ * `StandaloneHostImportError` when it declares an import that the embedder does not provide.
  * @returns {Promise<{ instance: WebAssembly.Instance, embedder: UpstreamEmbedder }>}
  */
 export async function instantiateStandaloneResult(result, document) {
-  const providers = result.linkedModules ?? [];
-  const linkNamespaces = new Set(providers.map((provider) => provider.namespace));
-  const consumer = await WebAssembly.compile(result.binary);
-  const modules = [consumer, ...(await Promise.all(providers.map(({ binary }) => WebAssembly.compile(binary))))];
-  const hostImports = modules.flatMap((module) => standaloneHostImports(module, linkNamespaces));
+  const program = await WebAssembly.compile(result.binary);
+  const hostImports = standaloneHostImports(program);
   if (hostImports.length > 0) throw new StandaloneHostImportError([...new Set(hostImports)]);
-  const embedder = new UpstreamEmbedder(consumer, document);
-  const instance =
-    providers.length > 0
-      ? // Loaded lazily: a runner without linked modules needs no compiler.
-        (await (await import("../../src/index.ts")).instantiateLinkedProject(result, embedder.imports)).instance
-      : await WebAssembly.instantiate(consumer, embedder.imports);
+  const embedder = new UpstreamEmbedder(program, document);
+  const instance = await WebAssembly.instantiate(program, embedder.imports);
   embedder.attach(instance);
   return { instance, embedder };
 }

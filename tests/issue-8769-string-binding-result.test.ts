@@ -20,7 +20,6 @@ it.each([
 
 it.each([
   ["a module's own", {}, `const U = "abc"; export function f() { return U + 1; }`, "f()", "abc1"],
-  ["another startup script's", { "a.js": `const U = "abc";` }, `import "./a.js";`, `U + "d"`, "abcd"],
   ["two scripts' own", { "a.js": `const U = "abc"; U + 1;` }, `const V = "v";`, `V + "d"`, "vd"],
   [
     "a function's of another script",

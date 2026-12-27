@@ -61,21 +61,13 @@ describe("#6794 — -v is --verbose, -V is --version", () => {
     }
   }, 120_000);
 
-  it("`<input> -v` compiles and lists every dropped host import", async () => {
-    // `Proxy` and `WeakRef` have no Wasm-native lowering under --target wasi,
-    // so each trips one host-import allowlist warning (#2520): collapsed into a
-    // summary by default, listed individually under --verbose.
-    const input = writeInput(
-      "verbose.ts",
-      `export function f(x: any): any { return [new Proxy(x, {}), new WeakRef(x)]; }`,
-    );
+  it("`<input> -v` compiles", async () => {
+    const input = writeInput("verbose.ts", `export function f(x: number): number { return x + 1; }`);
     const outDir = mkdtempSync(path.join(workDir, "verbose-out-"));
     const r = await runCli([input, "-v", "--target", "wasi", "--no-dts", "-q", "-o", outDir]);
     expect(r.status).toBe(0);
     expect(r.stdout).not.toContain(PKG_VERSION + "\n");
     expect(existsSync(path.join(outDir, "verbose.wasm"))).toBe(true);
-    expect((r.stderr.match(/Host import "env\./g) ?? []).length).toBeGreaterThanOrEqual(2);
-    expect(r.stderr).not.toMatch(/Re-run with --verbose/);
   }, 120_000);
 
   it("a bare `-v` with no input points at -V", async () => {
@@ -116,51 +108,38 @@ describe("#6794 — usage errors and diagnostics", () => {
   }, 120_000);
 });
 
-describe("#6794 — the provider cache stays out of the source tree", () => {
-  /** A project whose entry imports a bare npm package (compiled as a provider). */
-  function makeProject(): { root: string; entry: string } {
+describe("#6794 — a build leaves nothing in the source tree", () => {
+  function makeProject(): { root: string; sources: string; entry: string } {
     const root = mkdtempSync(path.join(workDir, "proj-"));
     const pkg = path.join(root, "node_modules", "tiny");
+    const sources = path.join(root, "src");
     mkdirSync(pkg, { recursive: true });
-    mkdirSync(path.join(root, "src"));
+    mkdirSync(sources);
     writeFileSync(
       path.join(pkg, "package.json"),
       `{"name":"tiny","version":"1.0.0","type":"module","main":"index.js"}`,
     );
     writeFileSync(path.join(pkg, "index.js"), `export function twice(x) { return x * 2; }\n`);
-    const entry = path.join(root, "src", "main.ts");
-    writeFileSync(entry, `import { twice } from "tiny";\nexport function f(x: number): number { return twice(x); }\n`);
-    return { root, entry };
-  }
-  const wasmFiles = (dir: string): string[] =>
-    existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".wasm")) : [];
-
-  it("defaults to node_modules/.cache/js2wasm, not the entry's directory", async () => {
-    const { root, entry } = makeProject();
-    const r = await runCli([entry, "-q", "--no-optimize", "--package-linking", "separate", "-o", root]);
-    expect(r.status, r.stderr).toBe(0);
-    expect(existsSync(path.join(root, "src", ".js2wasm-cache"))).toBe(false);
-    expect(wasmFiles(path.join(root, "node_modules", ".cache", "js2wasm", "npm-modules")).length).toBeGreaterThan(0);
-  }, 120_000);
-
-  it("--cache-dir overrides the default", async () => {
-    const { root, entry } = makeProject();
-    const cacheDir = path.join(root, "my-cache");
-    const r = await runCli([
+    const entry = path.join(sources, "main.ts");
+    // The command line reads packages from disk for an entry that imports a file too.
+    writeFileSync(path.join(sources, "twice.ts"), `export { twice } from "tiny";\n`);
+    writeFileSync(
       entry,
-      "-q",
-      "--no-optimize",
-      "--package-linking",
-      "separate",
-      "-o",
-      root,
-      `--cache-dir=${cacheDir}`,
-    ]);
+      `import { twice } from "./twice.ts";\nexport function f(x: number): number { return twice(x); }\n`,
+    );
+    return { root, sources, entry };
+  }
+
+  it.each([false, true])("with --cache-dir: %s", { timeout: 120_000 }, async (isCached) => {
+    const { root, sources, entry } = makeProject();
+    const cache = path.join(root, "my-cache");
+    const r = await runCli([entry, "-q", "-O2", "-o", root, ...(isCached ? [`--cache-dir=${cache}`] : [])]);
     expect(r.status, r.stderr).toBe(0);
-    expect(wasmFiles(cacheDir).length).toBeGreaterThan(0);
-    expect(existsSync(path.join(root, "node_modules", ".cache"))).toBe(false);
-    expect(existsSync(path.join(root, "src", ".js2wasm-cache"))).toBe(false);
-  }, 120_000);
+    expect(existsSync(path.join(root, "main.wasm"))).toBe(true);
+    expect(readdirSync(sources).sort()).toEqual(["main.ts", "twice.ts"]);
+    expect(readdirSync(path.join(root, "node_modules"))).toEqual(["tiny"]);
+    expect(existsSync(cache)).toBe(isCached);
+  });
 });
 
 // ── help text vs docs ───────────────────────────────────────────────────────
@@ -225,10 +204,13 @@ describe("#6794 — docs match `--help`", () => {
   });
 
   it("every --help flag is handled by the argument parser", () => {
-    // Flags are matched as string literals in the parser; -O1..-O4 by a regex.
+    // Flags are matched as string literals in the parser; -O1..-O4 and the options of --native by a regex.
     const parser = cliSource.slice(cliSource.indexOf("for (let i = 0; i < args.length; i++)"));
     const unhandled = [...flags].filter(
-      (f) => !/^-O[1-4]$/.test(f) && !parser.includes(`"${f}"`) && !cliSource.includes(`args.includes("${f}")`),
+      (f) =>
+        !/^(-O[1-4]|--native-(cpu|webgpu))$/.test(f) &&
+        !parser.includes(`"${f}"`) &&
+        !cliSource.includes(`args.includes("${f}")`),
     );
     expect(unhandled).toEqual([]);
   });

@@ -177,12 +177,8 @@ export interface CallableExport extends Omit<BridgedExport, "localName"> {
   readonly unaided: boolean;
 }
 
-/** The exports of the entry file that JavaScript cannot call as they are. */
-export function bridgedExports(...program: Parameters<typeof callableExports>): BridgedExport[] {
-  return callableExports(...program).filter(
-    (target): target is CallableExport & BridgedExport => !target.unaided && target.localName !== undefined,
-  );
-}
+/** `export { f as "a name" }` has no wrapper: its name would have to be one. */
+export const isIdentifierName = (name: string): boolean => /^[\p{ID_Continue}$]+$/u.test(name);
 
 export function callableExports(
   entry: ts.SourceFile,
@@ -203,8 +199,7 @@ export function callableExports(
   const exports: CallableExport[] = [];
   for (const exported of checker.getExportsOfModule(module)) {
     const signatures = checker.getTypeOfSymbolAtLocation(exported, entry).getCallSignatures();
-    // `export { f as "a name" }` has no wrapper: its name would have to be one.
-    if (signatures.length === 0 || !/^[\p{ID_Continue}$]+$/u.test(exported.name)) continue;
+    if (signatures.length === 0 || !isIdentifierName(exported.name)) continue;
     const types = signatures.flatMap(signatureTypes);
     // A function cannot cross; such an export keeps handing over the module's own closures.
     if (types.some(callable)) continue;
@@ -268,7 +263,8 @@ function describeCall(
       parameter.questionToken || parameter.initializer ? [index] : [],
     ),
   );
-  const required = readsArguments
+  // An explicit rest parameter hides the synthetic one for `arguments`. Fixed parameters may still be omitted.
+  const required = hasRest
     ? 0
     : Math.min(longest.parameters.length, ...optional, ...signatures.map(({ parameters }) => parameters.length));
   const slotOf = (parameter: ts.Symbol, index: number): string | undefined => {

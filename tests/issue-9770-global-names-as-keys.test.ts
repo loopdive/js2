@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9770) A key of a binding pattern names a property, also where the page or the host has a global of that name.
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
 
@@ -17,10 +17,6 @@ const PROGRAM = `${NAMES.map(
   export function take() {
     return ${NAMES.map((name) => `${name}Of({ ${name}: 1 }) + ${name}Or({}) + ${name}In({ ${name}: { at: 300 } })`).join(" + ")};
   }`;
-
-// The path that a user gets, which stops at a global it does not serve.
-beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
-afterAll(() => void vi.unstubAllEnvs());
 
 describe("#9770 names of globals as keys of binding patterns", () => {
   it.each(["m.js", "m.ts"])("are properties in %s", async (fileName) => {

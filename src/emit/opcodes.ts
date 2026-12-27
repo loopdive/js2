@@ -184,6 +184,7 @@ export const OP = {
   i64_trunc_sat_f64_u: 0x07,
   /** SIMD prefix byte — all SIMD instructions start with 0xFD */
   simd_prefix: 0xfd,
+  atomic_prefix: 0xfe,
 } as const;
 
 /**
@@ -455,6 +456,7 @@ export const GC = {
   ref_test_null: 0x15,
   ref_cast: 0x16,
   ref_cast_null: 0x17,
+  br_on_cast: 0x18,
   any_convert_extern: 0x1a,
   extern_convert_any: 0x1b,
   ref_i31: 0x1c,
@@ -533,33 +535,4 @@ export const RELOC = {
   // R_WASM_EVENT_INDEX_LEB). This was 11, so a tag relocation written by the
   // emitter was parsed as unknown by `src/link/reader.ts` (which uses 10).
   R_WASM_TAG_INDEX_LEB: 10,
-} as const;
-
-/** Symbol flags for the linking section symbol table */
-export const SYM_FLAGS = {
-  WASM_SYM_BINDING_WEAK: 0x01,
-  WASM_SYM_BINDING_LOCAL: 0x02,
-  WASM_SYM_VISIBILITY_HIDDEN: 0x04,
-  WASM_SYM_UNDEFINED: 0x10,
-  WASM_SYM_EXPORTED: 0x20,
-  WASM_SYM_EXPLICIT_NAME: 0x40,
-  WASM_SYM_NO_STRIP: 0x80,
-} as const;
-
-/** Symbol kinds for the linking section symbol table */
-export const SYMTAB = {
-  SYMTAB_FUNCTION: 0,
-  SYMTAB_DATA: 1,
-  SYMTAB_GLOBAL: 2,
-  SYMTAB_SECTION: 3,
-  SYMTAB_EVENT: 4,
-  SYMTAB_TABLE: 5,
-} as const;
-
-/** Linking section subsection types */
-export const LINKING_SUBSECTION = {
-  WASM_SEGMENT_INFO: 5,
-  WASM_INIT_FUNCS: 6,
-  WASM_COMDAT_INFO: 7,
-  WASM_SYMBOL_TABLE: 8,
 } as const;

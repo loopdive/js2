@@ -19,9 +19,9 @@ export function branchesTakenApart(packed: PackedFunction): (branch: number) => 
   return (branch) => {
     if (packed.flagsOf(branch) & Part.isBoolean) return true;
     facts ??= factsOfValues(packed);
-    const result = packed.result.at[branch]!;
-    const start = packed.uses.at[branch]!;
-    const arms = facts[packed.operands.at[start + 1]!]! | facts[packed.operands.at[start + 2]!]!;
+    const result = packed.result[branch]!;
+    const start = packed.uses[branch]!;
+    const arms = facts[packed.operands[start + 1]!]! | facts[packed.operands[start + 2]!]!;
     const uses = Fact.isCompared | Fact.isUsedOtherwise;
     return (arms & Fact.isNaN) !== 0 && result !== NONE && (facts[result]! & uses) === Fact.isCompared;
   };
@@ -29,12 +29,11 @@ export function branchesTakenApart(packed: PackedFunction): (branch: number) => 
 
 function factsOfValues(packed: PackedFunction): Uint8Array {
   const facts = new Uint8Array(packed.valueRange);
-  for (const { first } of packed.blocks)
-    packed.forEach(first, (instr) => {
-      const flags = packed.flagsOf(instr);
-      const use = flags & Part.isComparison ? Fact.isCompared : Fact.isUsedOtherwise;
-      packed.forEachOperand(instr, (value) => (facts[value]! |= use));
-      if (flags & Part.isNaN) facts[packed.result.at[instr]!]! |= Fact.isNaN;
-    });
+  packed.forEachInstruction((instr) => {
+    const flags = packed.flagsOf(instr);
+    const use = flags & Part.isComparison ? Fact.isCompared : Fact.isUsedOtherwise;
+    packed.forEachOperand(instr, (value) => (facts[value]! |= use));
+    if (flags & Part.isNaN) facts[packed.result[instr]!]! |= Fact.isNaN;
+  });
   return facts;
 }

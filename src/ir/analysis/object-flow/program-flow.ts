@@ -293,9 +293,9 @@ export class ProgramFlow implements Machine {
   }
 
   /** A built-in gets the objects, and may use all that they hold. */
-  convert(values: Known, reason: string, at: ts.Node): void {
+  convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void {
     this.list(values, reason, at);
-    this.conversions.add(values);
+    this.conversions.add(values, builtIn);
   }
 
   remove(from: Known, key: Key): void {

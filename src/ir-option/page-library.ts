@@ -13,6 +13,7 @@ import {
   OPERATIONS,
   REPLY,
   SEND,
+  SHORT,
   START,
   TAG,
   TAGS,
@@ -37,7 +38,7 @@ function accessor(name: string, kind: MemberKind): string {
   const key = JSON.stringify(name);
   if (kind === "method") return `  ${name}(...args) { return run(${operation("call")}, this, ${key}, args); }`;
   return `  get ${name}() { return askEmpty(${operation("get")}, this.${B}id, ${key}); }
-  set ${name}(value) { assign(this, ${key}, value); }`;
+  set ${name}(value) { assign(this, ${key}, value, ${kind === "assignedMethod"}); }`;
 }
 
 const accessors = (members: PageNames["members"]): string =>
@@ -305,9 +306,11 @@ export function pageLibrary(names: PageNames): string {
   const prototype = accessors(members) + when("subclasses", SUBCLASSES.define);
   const symbols = when("tags", symbolGetter("toStringTag")) + when("iterators", ITERATORS.member);
   const hasPrototypes = isExtended || parts.has("prototypes");
+  const sendsOwner = hasPrototypes && parts.has("names");
+  const owner = sendsOwner ? ", owner" : "";
   const memberSetup = [when("classes", INSTANCES.member), when("statics", STATICS.member)].join("");
   const helpers = [
-    hasPrototypes ? PROTOTYPES.helper : "",
+    hasPrototypes ? PROTOTYPES.helper(parts.has("names")) : "",
     when("classes", INSTANCES.helper),
     when("statics", STATICS.helper(statics)),
     when("subclasses", SUBCLASSES.helper(memberSetup)),
@@ -319,25 +322,25 @@ export function pageLibrary(names: PageNames): string {
 ${pageObjects({ members, accessors: prototype, symbols, hasNames: parts.has("names"), hasPrototypes })}
 
 ${LINE(parts, hasPrototypes)}
-const objects = [];
+const objects = ${when("names", "slots()", "[]")};
 const functions = [];
 const numbers = new Map();
 
-function run(operation, object, name, args) {
+function run(operation, object, name, args${owner}) {
 ${when("listeners", LISTENERS.options)}${members.has("forEach") ? BOUND_CALLBACK : ""}  const id = object.${B}id;
   // Each caller supplies its private rest array. Byte views keep their identity for copy-back.
   for (let index = 0; index < args.length; index++) args[index] = toPage(args[index]);
-  const value = exchange(operation, id, name, args);
+  const value = exchange(operation, id, name, args${owner});
 ${when("bytes", BYTES.written)}  return fromPage(value);
 }
 
 /** Whether \`value\` is an object of the program, which the page can only copy. */
 const isOwn = (value) => typeof value === "object" && value !== null && !(value instanceof PageObject);
 
-/** An object under a name that the page's object does not have stays the program's own, and the same. */
-function assign(object, name, value) {
+/** Ask who owns a method before assigning it. A saved method still invokes the page's implementation by name. */
+function assign(object, name, value, mayBeMethod) {
   const id = object.${B}id;
-  const isOfPage = id !== undefined && (!isOwn(value) || askEmpty(${operation("takes")}, id, name));
+  const isOfPage = id !== undefined && ((!mayBeMethod && !isOwn(value)) || askEmpty(${operation("takes")}, id, name));
   if (isOfPage) askOne(${operation("set")}, id, name, toPage(value));
   else Object.defineProperty(object, name, { value, writable: true, enumerable: true, configurable: true });
 }
@@ -391,7 +394,7 @@ ${hasPrototypes ? `    case ${TAG.object}: return prototypes[value.content] ?? o
     case ${TAG.error}: return errorOf(value.content);
 ${when("promises", PROMISES)}${when("iterators", ITERATORS.fromPage)}${when("bigints", BIGINTS.fromPage)}    case ${TAG.record}: return recordOf(value.content);
   }
-  throw new TypeError("The IR path does not take this value from the page yet");
+  throw new TypeError("js2 does not take this value from the page yet");
 }
 
 /** How many requests of the program are being answered. */
@@ -399,40 +402,73 @@ let waiting = 0;
 
 /** What the next request says about the reply before it. */
 let lastReply = ${REPLY.none};
+let shortRequests = false;
 
 const ask = (operation, object, name, values) => fromPage(exchange(operation, object, name, values));
 
+/** Zero asks the caller to use the ordinary stream. Preserve negative zero. */
+function shortValue(value) {
+  if (typeof value === "number") {
+    return (value >>> 0) === value && value < ${SHORT.text - 1} && 1 / value > 0 ? value + 1 : 0;
+  }
+  if (typeof value !== "string") return 0;
+  const known = sentTexts.get(value);
+  return known < ${SHORT.slot - SHORT.text} ? ${SHORT.text} + known : 0;
+}
+
+function shortHeader(operation, object, name) {
+  if (!shortRequests || lastReply !== ${REPLY.read} || typeof object !== "number" ||
+      object >= ${SHORT.objects} || (object >>> 0) !== object) return 0;
+  const member = sentTexts.get(name);
+  if (member === undefined || member >= ${SHORT.slot}) return 0;
+  return ${SHORT.start} - ${SHORT.object} * object - ${SHORT.operation} * operation - ${SHORT.member} * member;
+}
+
 /** Convert arguments before starting the request. Conversion can itself call the page. */
 function askEmpty(operation, object, name) {
+  const head = shortHeader(operation, object, name);
+  if (head) return fromPage(finishRequest(head));
   beginRequest(operation, object, name);
-  return fromPage(finishRequest());
+  return fromPage(finishRequest(${SEND}));
 }
 
 function askOne(operation, object, name, value) {
+  const head = shortHeader(operation, object, name);
+  const a = head && shortValue(value);
+  if (a) return fromPage(finishRequest(head - ${SHORT.slot} * a));
   beginRequest(operation, object, name);
   write(value);
-  return fromPage(finishRequest());
+  return fromPage(finishRequest(${SEND}));
 }
 
-function exchange(operation, object, name, values) {
-  beginRequest(operation, object, name);
-  for (let index = 0; index < values.length; index++) write(values[index]);
-  return finishRequest();
+function exchange(operation, object, name, values${owner}) {
+  const count = values.length;
+  if (count <= 2${sendsOwner ? " && owner === undefined" : ""}) {
+    const head = shortHeader(operation, object, name);
+    if (head) {
+      const a = count ? shortValue(values[0]) : 0;
+      const b = count === 2 ? shortValue(values[1]) : 0;
+      if ((!count || a) && (count !== 2 || b)) return finishRequest(head - ${SHORT.slot} * a - b);
+    }
+  }
+  beginRequest(operation, object, name${owner});
+  for (let index = 0; index < count; index++) write(values[index]);
+  return finishRequest(${SEND});
 }
 
-function beginRequest(operation, object, name) {
+function beginRequest(operation, object, name${owner}) {
   if (object === undefined) throw new TypeError("Illegal invocation");
   newTexts = undefined;
-  ${EXCHANGE_CALL}(+(${START} - ${TAGS} * object - operation - ${OPERATIONS.length} * lastReply));
-  writeText(name);
+  shortRequests = ${EXCHANGE_CALL}(+(${START} - ${TAGS} * object - operation - ${OPERATIONS.length} * lastReply)) === ${SHORT.start};
+${sendsOwner ? `  if (owner !== undefined) writeHead(${TAG.method}, owner);\n` : ""}  writeText(name);
 }
 
 /** Send the request and read the value of its reply, or throw it. */
-function finishRequest() {
-  const texts = newTexts;
+function finishRequest(end) {
+  const texts = end <= ${SHORT.start} ? undefined : newTexts;
   lastReply = ${REPLY.lost};
   waiting++;
-  const head = ${EXCHANGE_CALL}(${SEND});
+  const head = ${EXCHANGE_CALL}(+end);
   waiting--;
   // The page may have called the program, whose requests are over.
   lastReply = ${REPLY.lost};

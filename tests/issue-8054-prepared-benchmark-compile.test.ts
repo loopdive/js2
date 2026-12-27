@@ -183,7 +183,7 @@ describe("#8054 a compile that throws is a failed row, not a dead run", () => {
         iterations: 1,
         warmup: 1,
       });
-      expect(results.map((r) => r.strategy)).toEqual(["js", "gc-native", "linear-memory"]);
+      expect(results.map((r) => r.strategy)).toEqual(["js", "gc-native", "linear-memory", "native"]);
       for (const row of results.slice(1)) {
         expect(row).toMatchObject({
           status: "failed",
@@ -284,14 +284,14 @@ describe("#8054 published report and history", () => {
 });
 
 describe("#8054 benchmarks/run.ts lanes", () => {
-  it("measures gc-native and linear-memory on the Prepared path and names it on every Wasm row", async () => {
+  it("measures every target on the Prepared path and names it on every compiled row", async () => {
     const def = {
       ...mixedBenchmarks.find((d) => d.name === "mixed/fibonacci")!,
       iterations: 2,
       warmup: 1,
     };
     const results = await runBenchmark(def);
-    expect(results.map((r) => r.strategy)).toEqual(["js", "gc-native", "linear-memory"]);
+    expect(results.map((r) => r.strategy)).toEqual(["js", "gc-native", "linear-memory", "native"]);
     expect(results[0]!.compilerPath).toBeUndefined();
     for (const row of results.slice(1)) expect(row.compilerPath).toBe(PREPARED_COMPILER_PATH);
     for (const row of results.slice(1)) {
@@ -308,6 +308,6 @@ describe("#8054 benchmarks/run.ts CLI", () => {
       encoding: "utf8",
     });
     expect(run.status).toBe(2);
-    expect(run.stderr).toContain("Unknown strategy: host-call (known: js, gc-native, linear-memory)");
+    expect(run.stderr).toContain("Unknown strategy: host-call (known: js, gc-native, linear-memory, native)");
   }, 60_000);
 });

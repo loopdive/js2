@@ -17,6 +17,8 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function runF64(expr: string, target?: "standalone" | "wasi"): Promise<number> {
   const opts: Record<string, unknown> = { fileName: "test.ts" };
@@ -24,7 +26,7 @@ async function runF64(expr: string, target?: "standalone" | "wasi"): Promise<num
   const r = await compile(`export function test(): number { return ${expr}; }`, opts);
   if (!r.success) throw new Error("compile error: " + (r.errors?.[0]?.message ?? "unknown"));
   const imports = buildImports(r.imports, undefined, r.stringPool, {});
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports.test as () => number)();
 }
 
@@ -63,11 +65,6 @@ describe("#2654 standalone decimal parse precision (parseFloat / Number)", () =>
     });
   }
 
-  it("wasi target shares the same correctly-rounded path", async () => {
-    expect(await runF64(`parseFloat("0.3")`, "wasi")).toBe(0.3);
-    expect(await runF64(`Number("99.99")`, "wasi")).toBe(99.99);
-  });
-
   it("no regression: integers, exponents, hex, whitespace, sign", async () => {
     expect(await runF64(`Number("42")`, "standalone")).toBe(42);
     expect(await runF64(`Number("0xFF")`, "standalone")).toBe(255);
@@ -89,4 +86,19 @@ describe("#2654 standalone decimal parse precision (parseFloat / Number)", () =>
     expect(Number.isFinite(big)).toBe(true);
     expect(Math.abs(big - 1e300) / 1e300).toBeLessThan(1e-15);
   });
+});
+
+describe("#2654 standalone decimal parse precision (parseFloat / Number)", () => {
+  itAnswersAsNode([
+    [
+      'parseFloat("0.3") matches host in standalone',
+      `export function test(): number { return parseFloat("0.3"); }`,
+      { test: [] },
+    ],
+    [
+      'Number("99.99") matches host in standalone',
+      `export function test(): number { return Number("99.99"); }`,
+      { test: [] },
+    ],
+  ]);
 });

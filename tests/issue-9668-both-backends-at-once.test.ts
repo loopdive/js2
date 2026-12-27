@@ -42,12 +42,12 @@ describe("#9668 the pool runs the second target behind the first", () => {
   let pool: CompilerPool | undefined;
   afterEach(() => pool?.shutdown());
   const start = async (size: number) => {
-    pool = new CompilerPool(size, "unified", join(import.meta.dirname, "fixtures", "compiler-pool-beside-worker.mjs"));
+    pool = new CompilerPool(size, join(import.meta.dirname, "fixtures", "compiler-pool-beside-worker.mjs"));
     await pool.ready();
     return pool;
   };
   it("which runs the program that the first one compiled", async () => {
-    pool = new CompilerPool(1, "unified");
+    pool = new CompilerPool(1);
     await pool.ready();
     const options = {
       wholeProgram: { kind: "prepared-program-required", version: 1 } as const,
@@ -58,7 +58,7 @@ describe("#9668 the pool runs the second target behind the first", () => {
       [PROGRAMS["a text that grows"], "pass"],
       [`throw new TypeError("no");`, "fail"],
     ] as const) {
-      const { standalone, linear } = pool.runTestBesideLinear(source, options, 60_000);
+      const { standalone, linear } = pool.runTestBesideLinear(source, options, 60_000, false);
       expect(await standalone).toMatchObject({ status });
       // A second compile would take milliseconds.
       expect(await linear).toMatchObject({ status, compileMs: expect.closeTo(0, 0) });
@@ -69,7 +69,7 @@ describe("#9668 the pool runs the second target behind the first", () => {
 
   it("in the same process, before any waiting job", async () => {
     const one = await start(1);
-    const { standalone, linear } = one.runTestBesideLinear("both", {}, 5_000);
+    const { standalone, linear } = one.runTestBesideLinear("both", {}, 5_000, false);
     const other = one.runTest("other", {}, 5_000);
     const [first, second, third] = [await seen(standalone), await seen(linear), await seen(other)];
     expect(first).toMatchObject({ call: 1, target: "standalone", besideLinear: true });
@@ -78,19 +78,19 @@ describe("#9668 the pool runs the second target behind the first", () => {
   });
 
   it("also when the first one killed its process", async () => {
-    const { standalone, linear } = (await start(2)).runTestBesideLinear("crash", {}, 5_000);
+    const { standalone, linear } = (await start(2)).runTestBesideLinear("crash", {}, 5_000, false);
     await expect(standalone).resolves.toMatchObject({ status: "compile_error" });
     expect(await seen(linear)).toMatchObject({ target: "linear" });
   });
 
   it("and leaves linear memory out of the first one's retry, which it may have killed", async () => {
-    const { standalone, linear } = (await start(1)).runTestBesideLinear("crash beside", {}, 5_000);
+    const { standalone, linear } = (await start(1)).runTestBesideLinear("crash beside", {}, 5_000, false);
     expect(await seen(standalone)).toMatchObject({ target: "standalone" });
     expect(await seen(linear)).toMatchObject({ target: "linear" });
   });
 
   it("also behind a job that takes too long", async () => {
-    const { standalone, linear } = (await start(1)).runTestBesideLinear("hang", {}, 1_000);
+    const { standalone, linear } = (await start(1)).runTestBesideLinear("hang", {}, 1_000, false);
     await expect(standalone).resolves.toMatchObject({ status: "compile_timeout" });
     expect(await seen(linear)).toMatchObject({ target: "linear", call: 1 });
   });

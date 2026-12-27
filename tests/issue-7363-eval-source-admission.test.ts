@@ -40,7 +40,6 @@ const SETTINGS = [
   ["skipSemanticDiagnostics", { ...options, skipSemanticDiagnostics: true } as Test262CompileOptions],
 ] as const;
 
-const NO_PROVIDER = "ir/from-ast: eval statement has no eval provider in <module-init>";
 /** A qualifying site of `text` that is never lowered. */
 const deadSite = (text: string) => `do { break; eval(${JSON.stringify(text)}); } while (false);`;
 
@@ -78,11 +77,10 @@ describe("#7363 RV7432 B1 — a text the compile's gates refuse joins no program
     },
   );
 
-  it.each(SETTINGS)("a reached site keeps main's refusal (%s)", async (_setting, settings) => {
-    expect(await gaps('try { eval("l: l: 1"); } catch (e) {}', settings)).toEqual([NO_PROVIDER]);
-    expect(await gaps('eval("/(?<a>.)\\\\k<b>/");', settings)).toEqual([NO_PROVIDER]);
-    // A malformed text is no site at all.
-    expect(await gaps('eval("1 +");', settings)).toEqual([NO_PROVIDER]);
+  it.each(SETTINGS)("a reached site throws the SyntaxError of its text (%s)", async (_setting, settings) => {
+    expect(await gaps('try { eval("l: l: 1"); } catch (e) {}', settings)).toEqual([]);
+    expect(await gaps('eval("/(?<a>.)\\\\k<b>/");', settings)).toEqual([]);
+    expect(await gaps('eval("1 +");', settings)).toEqual([]);
   });
 
   // A diagnostic no gate refuses is tolerated in a text as in an entry: the text joins, and the site is claimed. The
@@ -115,10 +113,8 @@ if (caught !== true) throw 1;`;
     expect(await sourcesOf(deadSite("parseInt(1)"))).toEqual(["test.js"]);
   });
 
-  it("an entry's own diagnostics stay main's", async () => {
-    expect(await gaps(`var y = 1;\ny = "s";\n${deadSite("1")}`)).toEqual([
-      "Type 'string' is not assignable to type 'number'.",
-    ]);
+  it("(#9818) an entry in JavaScript has no type errors", async () => {
+    expect(await gaps(`var y = 1;\ny = "s";\n${deadSite("1")}`)).toEqual([]);
   });
 
   // `o.p` is TS2339 in the entry, which the compile tolerates: the text changes nothing.

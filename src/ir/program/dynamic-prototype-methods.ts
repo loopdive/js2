@@ -164,7 +164,7 @@ import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
   canMakeWrapper,
   holdsFamily,
-  mayReplaceSymbolMethod,
+  reachesSymbol,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
   reachesIteratorSetters,
@@ -544,7 +544,8 @@ const spelledValueRungs = (program: LegalizationProgram): BuiltinRung[] =>
  * descriptor, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds
  * the Function family.
  */
-export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
+export function heldBuiltinRungs(program: LegalizationProgram): readonly BuiltinRung[] {
+  if (program.sourceBuiltins) return program.sourceBuiltins().rungs;
   const { objects } = program;
   // An algorithm that converts objects is refused in a program that names `Symbol` without holding the realm's: such a
   // program has no rung for it, whose refusal in the realm's built-in caller no function would own.
@@ -553,9 +554,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
       .map((name) => identityRung(objectPrototypeMethodId(name), OBJECT_PROTOTYPE_ALGORITHMS[name], { name })),
-    ...(objects.methodValues.has(PROTO_KEY)
-      ? [identityRung(PROTO_GETTER_ID, protoGetter, {}), identityRung(PROTO_SETTER_ID, protoSetter, {})]
+    ...(objects.methodValues.has(PROTO_KEY) || objects.readsListedNames
+      ? [identityRung(PROTO_GETTER_ID, protoGetter, {})]
       : []),
+    ...(objects.methodValues.has(PROTO_KEY) ? [identityRung(PROTO_SETTER_ID, protoSetter, {})] : []),
     ...(holdsFamily(program, "wrapper")
       ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
           identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {
@@ -689,7 +691,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "regexp")
       ? [
-          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
+          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => reachesSymbol(objects, name)).map(({ name, id }) =>
             identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
           ),
           identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),

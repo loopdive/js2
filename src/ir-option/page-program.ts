@@ -199,7 +199,12 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     declarationOf(name.text) !== undefined &&
     (mirrored.has(name.text) || checker.getSymbolAtLocation(name)?.declarations?.some(isDomDeclaration) === true);
   const needsNames = runTimeNames(checker, (name) => all.has(name));
+  // A prototype can reach an untyped delete or an alias of Reflect.deleteProperty.
+  let mayDelete = false;
   const visit = (node: ts.Node): void => {
+    mayDelete ||=
+      ts.isDeleteExpression(node) ||
+      ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "deleteProperty");
     const name = isOfRealm(node, checker) ? undefined : memberName(node)?.text;
     if (name !== undefined) {
       // The name says what the member is, also where the checker does not know the object.
@@ -229,9 +234,10 @@ export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
     ts.forEachChild(node, visit);
   };
   own.forEach(visit);
-  for (const name of given) members.set(name, "property");
+  for (const name of given) members.set(name, "assignedMethod");
   if (statics.size > 0) parts.add("statics");
   if (extendsPageClass(own, isPageClass)) parts.add("subclasses");
+  if (mayDelete && (parts.has("prototypes") || parts.has("subclasses"))) parts.add("names");
   for (const name of members.keys()) addParts(parts, all.get(name)?.declared ?? "");
   for (const name of globals) addParts(parts, declarationOf(name)!.getText());
   return { warnings, joined: { files, globals, members, realm, statics, probed, mirrored, replaced, parts } };

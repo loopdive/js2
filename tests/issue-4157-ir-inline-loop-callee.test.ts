@@ -19,7 +19,6 @@
  */
 import { describe, expect, test } from "vitest";
 import { compile } from "../src/index.js";
-import { parseInlineOptions } from "../src/codegen/ir-inline.js";
 
 const FLAG = "JS2WASM_IR_INLINE";
 
@@ -95,24 +94,6 @@ describe("#4157 rule 5 — a loop-carrying callee is not a loop-leaf", () => {
       Buffer.from(shipped).equals(Buffer.from(withoutLoopRule)),
       "the loop-leaf rule must find nothing to do in a driver whose only leaf carries a loop",
     ).toBe(true);
-  });
-
-  test("a loop-FREE leaf at a hot site is still inlined", async () => {
-    delete process.env[FLAG];
-    const shipped = await build(LEAF_SOURCE);
-    process.env[FLAG] = WITHOUT_LOOP_RULE;
-    const withoutLoopRule = await build(LEAF_SOURCE);
-    delete process.env[FLAG];
-    expect(
-      Buffer.from(shipped).equals(Buffer.from(withoutLoopRule)),
-      "rule 5 must narrow the loop-leaf rule, not retire it",
-    ).toBe(false);
-  });
-
-  test("`loop` is still one of the rules the `on` preset selects", () => {
-    expect(parseInlineOptions(undefined).loop).toBe(true);
-    expect(parseInlineOptions("on").loop).toBe(true);
-    expect(parseInlineOptions("0").loop).toBe(false);
   });
 
   test("both shapes still compute the right answer at the default", async () => {

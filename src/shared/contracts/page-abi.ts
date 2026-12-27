@@ -38,6 +38,28 @@ export const START = -2;
 /** More than there are tags, or operations times the states of {@link REPLY}. */
 export const TAGS = 64;
 
+/**
+ * A host can answer an ordinary request start with SHORT.start. Only after
+ * this offer and a read reply, a program may send a whole request in one
+ * exactly represented negative integer. Its distance below SHORT.start
+ * contains 16 bits for the object, 6 for the operation, 10 for a known
+ * member and 10 for each of two arguments, most significant field first.
+ * A zero slot is absent. 1..text-1 are nonnegative integers plus one.
+ * The other slots name acknowledged texts. The reply is unchanged.
+ */
+const slot = 2 ** 10;
+const member = slot * slot;
+const op = member * slot;
+export const SHORT = {
+  start: -(2 ** 52),
+  objects: 2 ** 16,
+  object: op * TAGS,
+  operation: op,
+  member,
+  slot,
+  text: slot / 2,
+} as const;
+
 export const TAG = {
   undefined: 0,
   null: 1,
@@ -56,7 +78,7 @@ export const TAG = {
   list: 9,
   /** The number of an object of the page. */
   object: 10,
-  /** The same, and the name of its method follows. */
+  /** The same, and the name of its method follows. In a call request the object is the declaring prototype. */
   method: 11,
   /** The number of a promise of the page. */
   promise: 12,
@@ -179,7 +201,14 @@ export type PageRequest =
   | readonly [operation: "global", object: number, member: string]
   | readonly [operation: "get", object: number, member: string]
   | readonly [operation: "set", object: number, member: string, value: Wire]
-  | readonly [operation: "call" | "new", object: number, member: string, ...args: readonly Wire[]]
+  | readonly [operation: "new", object: number, member: string, ...args: readonly Wire[]]
+  /** A method selected on a page prototype retains that holder independently of the call receiver. */
+  | readonly [
+      operation: "call",
+      object: number,
+      member: string | { readonly o: number; readonly m: string },
+      ...args: readonly Wire[],
+    ]
   /** Whether the value is an instance of the member, a class. */
   | readonly [operation: "instance", object: number, member: string, value: Wire]
   /** The functions of the program that a promise calls once it is settled. */
@@ -192,9 +221,12 @@ export type PageRequest =
   | readonly [operation: "throw", object: number, member: string, value: Wire]
   /**
    * What a program with names that it only knows at run time asks about one: whether the object has the member, whether
-   * it takes a value for it, and whether it lists the member as its own.
+   * it takes a value for it, and the kind of own member. For "owns", undefined means absent, a boolean means
+   * an own data member's enumerability, and [enumerable, hasGetter, hasSetter] describes an own accessor.
    */
-  | readonly [operation: "has" | "takes" | "owns", object: number, member: string]
+  | readonly [operation: "has" | "owns", object: number, member: string]
+  /** A store probe asks about Storage and DOMStringMap independently of any write to the empty key. */
+  | readonly [operation: "takes", object: number, member: string, storeProbe?: true]
   /** `isCovered`: the program had a value of its own there, which hid the page's. */
   | readonly [operation: "delete", object: number, member: string, isCovered: Wire]
   /** The names of the members that the object lists as its own. */

@@ -4,6 +4,8 @@
  * that the compiler's checks also compile, each on its own; in `programs/` all that needs other files or languages.
  */
 
+import { isNodeProgram, loadNodeProgram, nodeExample } from "./node-programs.js";
+
 export interface Example {
   /** The file that starts the program. */
   readonly entry: string;
@@ -32,7 +34,21 @@ export const EXAMPLE_GROUPS: readonly ExampleGroup[] = [
     folder: "python",
     examples: [
       { entry: "programs/python/primes.py" },
+      { entry: "programs/python/orders.py" },
+      {
+        entry: "programs/python/torch-webgpu/generate.py",
+        files: ["programs/python/torch-webgpu/model.py"],
+      },
+      { entry: "programs/python/queue.py" },
       { entry: "programs/python/readings/main.ts", files: ["programs/python/readings/readings.py"] },
+    ],
+  },
+  {
+    folder: "node",
+    examples: [
+      nodeExample("server", "requests.txt"),
+      nodeExample("report", "README.md", "src/cart.js", "src/format.js"),
+      nodeExample("pack", "access.log"),
     ],
   },
 ];
@@ -54,6 +70,7 @@ const texts = import.meta.glob<string>(["./examples/**/*.ts", "./programs/**/*.{
 
 /** The text of each file, by path. */
 export async function loadExample({ entry, files = [] }: Example): Promise<Record<string, string>> {
+  if (isNodeProgram(entry)) return loadNodeProgram(entry);
   const loaded = [entry, ...files].map(async (path) => [path, await texts[`./${path}`]!()] as const);
   return Object.fromEntries(await Promise.all(loaded));
 }

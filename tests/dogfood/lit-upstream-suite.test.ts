@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { runDogfoodScript } from "./run-dogfood-script";
-import { compileProject, instantiateLinkedProject } from "../../src/index.ts";
+import { compileProject } from "../../src/index.ts";
+import { instantiateProject } from "../helpers/instantiate-project.js";
 
 // @ts-expect-error — .mjs dogfood setup has no declaration file
 import { loadLitUpstreamSuitePin, setupLitImplementation } from "./setup-lit-upstream-suite.mjs";
@@ -15,25 +16,19 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SCORED_FLOOR = 652;
 
 describe("lit upstream suite", () => {
-  it("compiles a published Lit provider once across test entries", async () => {
+  it("compiles an entry that imports a published Lit package", async () => {
     const implementation = setupLitImplementation();
     const projectRoot = join(implementation.root, ".js2wasm-link-test");
     const entry = join(projectRoot, "entry.ts");
     mkdirSync(projectRoot, { recursive: true });
-    const cacheDir = mkdtempSync(join(projectRoot, ".cache-"));
     writeFileSync(
       entry,
       'import { isServer } from "lit-html/is-server.js"; export function run(): number { return isServer ? 1 : 0; }\n',
     );
-    const options = { allowJs: true, emitWat: false, skipSemanticDiagnostics: true, packageCacheDir: cacheDir };
-    const first = await compileProject(entry, options);
-    expect(first.linkPlan).toMatchObject({ mode: "separate", compiledProviders: 1, cachedProviders: 0 });
-    const linked = await instantiateLinkedProject(first);
+    const result = await compileProject(entry, { allowJs: true, skipSemanticDiagnostics: true });
+    const { instance } = await instantiateProject(result);
     // Without a page, a package's branch for Node is taken, and there `isServer` is true.
-    expect(linked.instance.exports.run?.()).toBe(1);
-
-    const second = await compileProject(entry, options);
-    expect(second.linkPlan).toMatchObject({ mode: "separate", compiledProviders: 0, cachedProviders: 1 });
+    expect(instance.exports.run?.()).toBe(1);
   });
 
   it("pins the source revision matching the published implementation packages", () => {

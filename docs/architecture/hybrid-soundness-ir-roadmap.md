@@ -1,5 +1,9 @@
 # Hybrid type-soundness × IR-migration roadmap
 
+> **History.** Written while js2 still had its first compiler, which wrote Wasm straight from the syntax tree
+> (`src/codegen/`, `src/codegen-linear/`). That compiler was removed in December 2026 (#8896). For the structure of today
+> see [`codegen-axes.md`](codegen-axes.md).
+
 > **Decision of record.** The project lead chose the **hybrid** type-soundness
 > direction on 2026-06-28 (decision issue
 > [`#2755`](../../plan/issues/2755-evaluate-type-soundness-approach.md)). This

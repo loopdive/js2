@@ -287,18 +287,41 @@ export class MemoryRegions {
       ...[writeGlobal(patience), writeGlobal(due), set(limit), set(region)],
     ];
     const collect = [
-      get(start),
-      this.#leaveAll(),
-      i32(0),
-      set(region),
-      ...this.#collector.inLoop(start, live),
-      ...this.#free.clear(),
+      ...[...this.#endingAll(start, this.#collector.inLoop(start, live)), i32(0), set(region)],
       ...[readGlobal(patience), this.#afterCollection(), writeGlobal(patience), set(limit)],
     ];
     return [
       ...[this.#allocator.top, get(limit), op("i32.gt_u")],
       when([...this.#collector.isDue(start), when(collect, look)]),
     ];
+  }
+  /** `[] -> []`: `collect` moves what was allocated since the heap ended at `start`. Every region that began since then ends. */
+  #endingAll(start: number, collect: readonly Instr[]): Instr[] {
+    return [get(start), this.#leaveAll(), ...collect, ...this.#free.clear()];
+  }
+  /**
+   * (#10017) The `code` of a recursive function with results of these types. When it has allocated enough, all of that is
+   * collected. The local `start` is for its beginning. The rest is in a helper, because each local makes the stack of a
+   * recursive function run out earlier.
+   */
+  collectingAtEnd(code: readonly Instr[], start: number, types: readonly ValType[]): Instr[] {
+    return [this.#allocator.top, set(start), ...code, get(start), this.#endOfRecursion(types)];
+  }
+  /** `[results, start] -> [results]` */
+  #endOfRecursion(types: readonly ValType[]): Instr {
+    const results = types.map((type, index) => ({ type, read: get(index), write: set(index) }));
+    const references = results.filter(({ type }) => this.#types.isReference(type));
+    const start = types.length;
+    const kinds = types.map(
+      (type) => (this.#types.isReference(type) ? "reference_" : "") + this.#types.carrier(type).kind,
+    );
+    const carriers = types.map((type) => this.#types.carrier(type));
+    const body = (): Instr[] => [
+      ...this.#collector.isDueAtEnd(start),
+      when(this.#endingAll(start, this.#collector.atEnd(start, references))),
+      ...results.map(({ read }) => read),
+    ];
+    return call(this.#sink.helper(["__end_of_recursion", ...kinds].join("_"), [...carriers, I32], carriers, [], body));
   }
   /**
    * `[patience] -> [limit, patience]`: the loop tries a region sooner than before. A collection comes in the place of one

@@ -1,0 +1,4 @@
+*.wasm
+*.imports.js
+*.wat
+*.performance.json

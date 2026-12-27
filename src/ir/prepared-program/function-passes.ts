@@ -5,12 +5,12 @@
 
 import { functionStage, type StageState } from "../function-objects/function-stage.js";
 import type { IrFunction } from "../nodes.js";
-import { FixedParts } from "../packed/fixed-parts.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
+import { type BulkElements, storeInBulk } from "../passes/bulk-loops.js";
 import { cleanUp, type CleanUpChoices } from "../passes/clean-up.js";
-import type { ProgramAnswers } from "../passes/constant-fold.js";
+import { foldConstants, type ProgramAnswers } from "../passes/constant-fold.js";
 import { constantSlots } from "../passes/constant-slots.js";
 import { convertIndexes } from "../passes/convert-indexes.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
@@ -42,6 +42,8 @@ export interface FunctionPassChoices {
   readonly widensLoops: boolean;
   /** Whether a search compares several elements at once. */
   readonly searchesInRuns: boolean;
+  /** (#10016) From how many elements on one instruction stores them, if ever. */
+  readonly bulkElements: BulkElements | undefined;
   readonly batch: StringConcatManyPolicy["batch"];
   readonly verifyDominanceNaive: boolean;
   readonly verifyIntermediateAllocations: boolean;
@@ -57,7 +59,6 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     decidedBranches: "take-arm",
     ...(gvnMode === "off" ? {} : { reuseValues: reuse }),
     finished,
-    parts: new FixedParts(),
   };
   const hygiene = (fn: IrFunction): IrFunction => cleanUp(fn, cleaning);
   const validate = (fn: IrFunction): IrFunction => {
@@ -83,7 +84,10 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
   return {
     hygiene,
-    foldAnswers: (fn: IrFunction, answers: ProgramAnswers) => cleanUp(fn, cleaning, answers),
+    /** A function that `change` changes, cleaned up. */
+    cleanedAfter: (fn: IrFunction, change: (packed: PackedFunction) => boolean) => cleanUp(fn, cleaning, change),
+    foldAnswers: (fn: IrFunction, answers: ProgramAnswers) =>
+      cleanUp(fn, cleaning, (packed) => foldConstants(packed, { ...cleaning, answers })),
     validate,
     validateStep,
     withoutBoxes,
@@ -96,7 +100,8 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     }),
     /** After the ranges are read, which is what `splitTestedValues` made slots for: they are in the way of all that follows. */
     unrolled: stage("unrolled", (fn) => {
-      const clean = hygiene(plainSlotsToValues(fn));
+      const plain = hygiene(plainSlotsToValues(fn));
+      const clean = choices.bulkElements === undefined ? plain : hygiene(storeInBulk(plain, choices.bulkElements));
       return groupsIterations ? hygiene(unrollAndJam(clean)) : clean;
     }),
     /** After `staticArrays`, which is no stage: it asks which functions of the program lead back to this one. */

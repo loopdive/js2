@@ -5,23 +5,16 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-
 import { analyzeSource } from "../src/checker/index.js";
 import { compile } from "../src/index.js";
-import {
-  IrFunctionBuilder,
-  irSupportGlobalRef,
-  irVal,
-  irUnitFuncRef,
-  lowerFunctionAstToIr,
-  verifyIrBackendLegality,
-  type IrFunction,
-  type IrModule,
-  type IrObjectShape,
-} from "../src/ir/index.js";
+import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { irSupportGlobalRef } from "../src/ir/abi-bindings.js";
+import { irVal, type IrFunction, type IrModule, type IrObjectShape } from "../src/ir/nodes.js";
+import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
+import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
+import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { PORFFOR_KIND_NAMES, porfforRendererOutputText, type PorfforNode } from "../src/experimental/porffor/compat.js";
 import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
 import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
@@ -281,7 +274,7 @@ describe("#3297 JavaScript / linear-Wasm / Porffor-C differential", () => {
       >;
       const expected = [js.ordered!(), js.directArgs!(), js.loopSum!(), js.forSum!(), js.classify!(-4)];
 
-      const linear = await compile(DIFF_SOURCE, { target: "linear", experimentalIR: true });
+      const linear = await compile(DIFF_SOURCE, { target: "linear" });
       expect(linear.success, linear.errors.map((error) => error.message).join("\n")).toBe(true);
       const { instance } = await WebAssembly.instantiate(linear.binary);
       const exports = instance.exports as Record<string, (...args: number[]) => number>;
