@@ -15,6 +15,7 @@ export function requireTypedFunction(definition: FunctionDefinition): void {
 
 export function requireTypedClass(definition: ClassDefinition): void {
   refuseDecorators(definition);
+  if (definition.metaclass) refuse("a metaclass is not supported", definition.metaclass);
   const [base] = definition.bases ?? [];
   if (base) refuse("a class that extends another one is not supported", base);
   for (const statement of definition.body ?? []) requireMember(statement);
