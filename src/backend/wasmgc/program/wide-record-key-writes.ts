@@ -108,7 +108,7 @@ export const placedWrite = ({ index }: GeneralAccess, withPlace: number): Placed
   kind: "write",
   index,
   withPlace,
-  keyOf: (ops, i, setKey) => setKey(ops, i),
+  keyOf: (_, setKey) => setKey,
   // An array keeps its elements and its length outside of ordinary entries (`wide-record-array-keys.ts`).
   takes: (name) => name !== undefined && name !== "length" && !/^\d/.test(name),
 });

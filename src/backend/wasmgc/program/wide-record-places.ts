@@ -23,18 +23,15 @@ import {
   block,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
-import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
+import { atPosition } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { projectionRewriter } from "./closed-projection.js";
-import { literalName } from "./literal-property-key.js";
-import { type SetSites, setKeys } from "./operand-start.js";
-import { literalKeyOperands } from "./receiver-helper-sites.js";
+import { type CodeEntry, type Packed, type PackedCode, withChangedLists } from "../../../wasm/physical/packed-code.js";
+import { rowCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { literalKeyRows, literalName } from "./literal-property-key.js";
+import { type KeyRow, setKeyRows } from "./operand-start.js";
 import { accessLocals } from "./wide-record-access.js";
-import { PLACE, SHAPE, type WideLayout, hasRow, rowOf } from "./wide-record-layout.js";
-import { contains, seek } from "../../../wasm/physical/code-columns.js";
+import { hasRow, PLACE, rowOf, SHAPE, type WideLayout } from "./wide-record-layout.js";
 
 /** The record in parameter 0 and its shape. Leaves the block for anything else, also for a record without a shape. */
 export const loadWideRecord = (d: WideLayout, owner: number, shape: number): NeutralInstr[] => [
@@ -115,8 +112,8 @@ export interface PlacedAccess {
   readonly index: number;
   readonly withPlace: number;
   readonly kind: "read" | "write";
-  /** The key of the call at `i`, if its other operands are those that `withPlace` stands for. */
-  keyOf(ops: readonly NeutralInstr[], i: number, sites: SetSites): NeutralInstr | undefined;
+  /** The row of the call's key, if its other operands are those that `withPlace` stands for. */
+  keyOf(code: PackedCode, setKey: KeyRow): KeyRow;
   /** Whether `withPlace` takes a key with this text. */
   takes(name: string | undefined): boolean;
 }
@@ -130,13 +127,15 @@ export interface PlacedKey {
 
 /** Every access of a literal key asks the rows of its last accesses first. `keys` has the literals by their globals. */
 export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
+  mod: Packed<M>,
   d: WideLayout,
   accesses: readonly PlacedAccess[],
-): { readonly module: M; readonly keys: ReadonlyMap<number, PlacedKey> } {
-  const isCall = directCallMatcher(mod);
-  const setSites = setKeys(mod);
-  const literalKeys = literalKeyOperands(mod, d.hashedString);
+): { readonly module: Packed<M>; readonly keys: ReadonlyMap<number, PlacedKey> } {
+  const { code } = mod;
+  const calls = rowCallMatcher(mod);
+  const setKey = setKeyRows(mod);
+  const finders = accesses.map((access) => ({ ...access, keyOf: access.keyOf(code, setKey) }));
+  const literalKeys = literalKeyRows(mod, d.hashedString);
   const globals = [...mod.globals];
   const keys = new Map<number, PlacedKey>();
   const placeOf = (key: number): PlacedKey => {
@@ -155,25 +154,31 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
     return placed;
   };
   const own = new Set(accesses.flatMap(({ index, withPlace }) => [index, withPlace]));
-  const calls = seek([], mod, { calls: accesses.map(({ index }) => index) });
+  const isSought = code.holding((row) => accesses.some(({ index }) => calls(row, index)));
   const functions = mod.functions.map((fn, index) => {
-    if (own.has(index) || !contains(fn.body, calls)) return fn;
+    if (own.has(index) || !isSought(fn.list)) return fn;
     const literalKey = literalKeys(fn);
-    const rewrite = projectionRewriter(calls, (ops, child) => {
-      const out: NeutralInstr[] = [];
-      for (const [i, op] of ops.entries()) {
-        const access = accesses.find((candidate) => isCall(op, candidate.index));
-        const key = access && literalKey(access.keyOf(ops, i, setSites));
-        if (access && key !== undefined && access.takes(literalName(mod.globals[key], d)) && !forcesMiss()) {
-          const placed = placeOf(key);
-          placed[access.kind]++;
-          const call = atPosition<NeutralInstr>({ op: "call", funcIdx: access.withPlace }, op[SOURCE_POS]);
-          out.splice(-1, 1, globalGet(placed.place), call);
-        } else out.push(rewriteChildren(op, child));
+    const list = withChangedLists(code, fn.list, isSought, (list, keep) => {
+      const [start, end] = [code.start(list), code.end(list)];
+      const out: CodeEntry[] = [];
+      for (let row = start; row < end; row++) {
+        const access = finders.find(({ index }) => calls(row, index));
+        const keyRow = access?.keyOf(row, start);
+        const key = keyRow === undefined ? undefined : literalKey(keyRow);
+        const takes = key !== undefined && access!.takes(literalName(mod.globals[key], d));
+        if (!takes || forcesMiss()) {
+          out.push(keep(row));
+          continue;
+        }
+        const placed = placeOf(key);
+        placed[access!.kind]++;
+        out.pop();
+        const call: NeutralInstr = { op: "call", funcIdx: access!.withPlace };
+        out.push(globalGet(placed.place), atPosition(call, code.position(row)));
       }
       return out;
     });
-    return withBody(fn, rewrite(fn.body));
+    return { ...fn, list };
   });
   return { module: { ...mod, globals, functions }, keys };
 }

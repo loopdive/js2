@@ -10,23 +10,15 @@
 // the instruction object itself is needed only by a pass that writes a new one.
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
-import { claimWords, withRows } from "../../shared/contracts/word-memory.js";
+import { claimWords, withRoomFor, withRows } from "../../shared/contracts/word-memory.js";
 import { nests, walkChildren } from "../model/instruction-walk.js";
 import type { NeutralInstr } from "../model/neutral-instructions.js";
 import { STABLE_FUNC_BASE } from "./function-handles.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
+import { opNumber } from "./operation-numbers.js";
 
 export type Code = readonly NeutralInstr[];
 type OpName = NeutralInstr["op"];
-
-const opNumbers = new Map<OpName, number>();
-
-/** The number of an operation in the column `op`. Those that a pass names while it is loaded get the first numbers. */
-export function opNumber(op: OpName): number {
-  let number = opNumbers.get(op);
-  if (number === undefined) opNumbers.set(op, (number = opNumbers.size));
-  return number;
-}
 
 const CALL = opNumber("call");
 const RETURN_CALL = opNumber("return_call");
@@ -127,12 +119,9 @@ class CodeColumns {
 
   private makeRoomForRows(): void {
     const { rows } = this;
-    let room = rows.op.length;
-    if (this.rowCount <= room) return;
-    while (room < this.rowCount) room *= 2;
-    [rows.op, rows.operand, rows.detail, rows.firstNested, rows.nestedCount, rows.list] = withRows(
+    [rows.op, rows.operand, rows.detail, rows.firstNested, rows.nestedCount, rows.list] = withRoomFor(
       [rows.op, rows.operand, rows.detail, rows.firstNested, rows.nestedCount, rows.list],
-      room,
+      this.rowCount,
     );
   }
 
@@ -330,7 +319,7 @@ export function seek(
   { calls = [], values = [] }: { calls?: Targets; values?: Targets } = {},
 ): Sought {
   const numbers = ops.map(opNumber);
-  const wanted = new Uint8Array(opNumbers.size);
+  const wanted = new Uint8Array(Math.max(-1, ...numbers) + 1);
   const mask = new Int32Array(BELOW_WORDS);
   for (const number of numbers) {
     wanted[number] = 1;

@@ -3,14 +3,16 @@
 import { expect, it } from "vitest";
 import { ownDataProbe, guardsOrdinaryBase } from "../src/backend/wasmgc/program/inline-own-data-read.js";
 import {
-  planBuiltinSingletonReads,
+  markBuiltinReads,
+  readBuiltinsInPlace,
   registerBuiltinSingletonReads,
+  registeredBuiltinRealm,
 } from "../src/backend/wasmgc/program/builtin-singleton-reads.js";
 import { BUILTIN_REALM_INITIALIZED } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { i32Const as n, ifEmpty } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { COMPARABLE_OBJECT, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
+import { emitGc, neutralModule, type NeutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const any = { kind: "anyref" } as const;
@@ -101,6 +103,11 @@ function fixture() {
   return mod;
 }
 
+function inPlace(mod: NeutralModule): NeutralModule {
+  const realm = registeredBuiltinRealm(mod.types)!;
+  return onColumns((packed) => readBuiltinsInPlace(packed, realm), markBuiltinReads(mod, realm));
+}
+
 function instantiate(mod: NeutralModule) {
   return new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod)))).exports as {
     read: () => number;
@@ -113,12 +120,12 @@ function instantiate(mod: NeutralModule) {
 
 it("shares an initialized state check across native singleton reads and leaves unrelated getters alone", () => {
   const mod = fixture();
-  const next = planBuiltinSingletonReads(mod)!(mod);
+  const next = inPlace(mod);
   const read = next.functions[3]!;
   expect(read.body.filter((op) => op.op === "global.get" && op.index === 0)).toHaveLength(1);
   expect(read.locals.map((local) => local.name)).toEqual(["builtinRealmReady"]);
-  expect(next.functions[5]).toBe(mod.functions[5]);
-  expect(next.functions[6]).toBe(mod.functions[6]);
+  expect(next.functions[5]).toEqual(mod.functions[5]);
+  expect(next.functions[6]).toEqual(mod.functions[6]);
   const exports = instantiate(next);
   expect(exports.read()).toBe(11);
   expect(exports.initializations.value).toBe(1);
@@ -129,9 +136,29 @@ it("shares an initialized state check across native singleton reads and leaves u
   expect(exports.initializations.value).toBe(3);
 });
 
+it("reads in place where another function has a copy of the program's code, but not in native code", () => {
+  const mod = fixture();
+  const realm = registeredBuiltinRealm(mod.types)!;
+  const marked = markBuiltinReads(mod, realm);
+  marked.functions.push({ ...marked.functions[3]!, name: "copy" });
+  const next = onColumns((packed) => readBuiltinsInPlace(packed, realm), marked);
+  expect(next.functions[8]!.body).toEqual(next.functions[3]!.body);
+  expect(next.functions[6]!.body).toEqual(mod.functions[6]!.body);
+});
+
+it("reads in place wherever a function uses a list that it uses more than once", () => {
+  const mod = fixture();
+  const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
+  const shared = [call(1), { op: "drop" } as const];
+  mod.functions[3]!.body = [block(shared), block([block(shared)]), nil];
+  const [first, second] = inPlace(mod).functions[3]!.body as { body: NeutralInstr[] }[];
+  expect(first!.body.map(({ op }) => op)).toEqual(["global.get", "i32.const", "i32.eq", "if", "drop"]);
+  expect(second!.body).toEqual([first]);
+});
+
 it("uses the original initializer during reentry and after failure or a state write", () => {
   const mod = fixture();
-  const next = planBuiltinSingletonReads(mod)!(mod);
+  const next = inPlace(mod);
   const reentry = instantiate(next);
   reentry.state.value = 1;
   expect(() => reentry.read()).toThrow(WebAssembly.RuntimeError);
