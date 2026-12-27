@@ -45,7 +45,7 @@ import { emitBackwardArrayScan, type BackwardMaskBinding } from "./arrays/backwa
 import { emitScopeScanGuards } from "./arrays/scope-scan-lowering.js";
 import { emitCursorSliceAdvance } from "./strings/cursor-slice-advance.js";
 import { carrierOperand, isFunctionObjectValue } from "./functions/function-object-lowering.js";
-import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
+import { armHint, armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
 import {
   bufferInteger,
   isPresentBufferInteger,
@@ -316,7 +316,7 @@ import { makeUnitSynthetic } from "./modules/module-init.js";
 import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody } from "./modules/module-init-chunk-lowering.js";
 import { lowerCompilerCall } from "./realm/compiler-calls.js";
-import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
+import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "../shared/function-returns.js";
 import { isInertStatement } from "../shared/inert-statement.js";
 import { irTypeAssignable } from "./core/type-assignability.js";
 import { describeIrType } from "./describe-ir-type.js";
@@ -12283,8 +12283,7 @@ function lowerCompoundAssignment(
     rhsFamily === "boolean" &&
     mayBeElementRead(rhs, additiveLaneOf(cx).leafReadsElement);
   if (addsMissing || !compoundWriteAdmissible(compoundOp, slotFamily, rhsFamily, toNumber)) {
-    // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an externref value yielded by a generator in
-    // `s += v`) is a typed refusal.
+    // (#3565) An RHS without a numeric carrier, as a generator can yield in `s += v`: a refusal, no contradiction.
     demoteToLegacy(
       "compound-assign-unsupported",
       `ir/from-ast: compound assign RHS has no numeric carrier (got ${describeIrType(rhsType)}) in ${cx.funcName}`,
@@ -12886,12 +12885,10 @@ function lowerConditional(expr: ts.ConditionalExpression, cx: LowerCtx, hint?: I
   }
 
   if (laneMixedConditional(expr, cx)) return lowerCarrierConditional(expr, cx);
-  // Hint the true arm f64 and the false arm with the true arm's type so both
-  // land on the same carrier (matches the `lowerNullish` convention).
   return lowerConditionalBranches(
     expr,
     cx,
-    (arm, armCx, trueType) => lowerExpr(arm, armCx, trueType ?? irVal({ kind: "f64" })),
+    (arm, armCx, trueType) => lowerExpr(arm, armCx, armHint(trueType)),
     (ttype, ftype) => {
       const tVal = asVal(ttype);
       const fVal = asVal(ftype);

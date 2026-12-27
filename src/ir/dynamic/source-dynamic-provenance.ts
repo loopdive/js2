@@ -33,7 +33,7 @@ import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding
 import { isHoistedVar } from "../functions/function-hoisting.js";
 import { lazyCallsInSight } from "../functions/calls-in-sight.js";
 import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
-import { someReturnedValue } from "../functions/function-returns.js";
+import { someReturnedValue } from "../../shared/function-returns.js";
 import {
   callReadsBinding,
   isInitializedInModule,

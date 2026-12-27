@@ -306,10 +306,8 @@ export function lowerIrFunctionBody<S, Slot>(
   }
   const slotWasmIdx = (slotIndex: number): number => slotBase + slotIndex;
 
-  // The right operand of a JS bitwise op waits in a local while the left one goes through ToInt32: one local of the
-  // operand's type per function, made at its first use.
-  let jsBitwiseRhsIdxF64: number | null = null;
-  let jsBitwiseRhsIdxI32: number | null = null;
+  // The right operand of `Math.imul` waits in a local while the left one goes through ToInt32, made at its first use.
+  let mathImulRhsIdx: number | null = null;
   let mathMinMaxScratch: WasmMathMinMaxScratch | null = null;
   let dateSnapshotScratch: { timestamp: number; packed: number; year: number } | null = null;
   const ensureDateSnapshotScratch = (): { timestamp: number; packed: number; year: number } => {
@@ -369,7 +367,7 @@ export function lowerIrFunctionBody<S, Slot>(
     vecElementScratch.set(key, idx);
     return idx;
   };
-  // (#3739) The i64 locals of ToInt32 in a bitwise operator, made on first use.
+  // (#3739) The i64 locals of ToInt32, made on first use.
   let jsBitwiseI64Scratch: WasmInt32CoercionScratch | null = null;
   const ensureJsBitwiseI64Scratch = (): WasmInt32CoercionScratch => {
     if (jsBitwiseI64Scratch === null) {
@@ -387,22 +385,13 @@ export function lowerIrFunctionBody<S, Slot>(
     }
     return jsBitwiseI64Scratch;
   };
-  const ensureJsBitwiseRhsI32 = (): number => {
-    if (jsBitwiseRhsIdxI32 === null) {
-      jsBitwiseRhsIdxI32 = func.params.length + locals.length;
+  const ensureMathImulRhs = (): number => {
+    if (mathImulRhsIdx === null) {
+      mathImulRhsIdx = func.params.length + locals.length;
       const type: ValType = { kind: "i32" };
-      locals.push({ name: "$js_bitwise_rhs_i32", type, logicalType: { kind: "val", val: type } });
+      locals.push({ name: "$math_imul_rhs", type, logicalType: { kind: "val", val: type } });
     }
-    return jsBitwiseRhsIdxI32;
-  };
-  const ensureJsBitwiseRhs = (rhsIsI32: boolean): number => {
-    if (rhsIsI32) return ensureJsBitwiseRhsI32();
-    if (jsBitwiseRhsIdxF64 === null) {
-      jsBitwiseRhsIdxF64 = func.params.length + locals.length;
-      const type: ValType = { kind: "f64" };
-      locals.push({ name: "$js_bitwise_rhs", type, logicalType: { kind: "val", val: type } });
-    }
-    return jsBitwiseRhsIdxF64;
+    return mathImulRhsIdx;
   };
   const ensureMathMinMaxScratch = (): WasmMathMinMaxScratch => {
     if (mathMinMaxScratch === null) {
@@ -945,8 +934,7 @@ export function lowerIrFunctionBody<S, Slot>(
     storeValues,
     ctrlStack,
     dynamicScratch,
-    ensureJsBitwiseRhs,
-    ensureJsBitwiseRhsI32,
+    ensureMathImulRhs,
     ensureJsBitwiseI64Scratch,
     ensureMathMinMaxScratch,
     ensureDateSnapshotScratch,

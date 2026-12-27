@@ -19,6 +19,7 @@ import { INDEX } from "../analysis/object-flow/objects.js";
 import { type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isInitializedInModule, preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
+import { isLibrarySource, leavesBuiltIns } from "../realm-library/program-parts.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { enclosingFunction } from "./function-declaration-values.js";
 import {
@@ -92,11 +93,13 @@ export function provenTypes(
   const declared: ReadonlySet<ts.Node> = new Set(proven.map(({ declaration }) => declaration));
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
   // Where no module does more than pass values, the entry, whose results the host gets.
-  const [source = entry, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
+  const [source = entry, ...others] = sources.filter(
+    (each) => !leavesBuiltIns(each) && !onlyPassesValues(each, checker),
+  );
   if (others.length > 0 || sharesRealm || guardsKeys) return proven;
   const numberOf = (node: ts.Node) =>
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
-  const types = flowOver(source, checker, { proven: numberOf, isScript });
+  const types = flowOver(source, checker, { proven: numberOf, isScript, hasLibrary: sources.some(isLibrarySource) });
   if (!types) return proven;
   for (const fn of calls.keys() as Iterable<NamedFunction>)
     if (fn.getSourceFile() === source)

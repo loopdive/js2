@@ -39,6 +39,8 @@ const TOO_DEEP = "maximum recursion depth exceeded";
 
 /** What the library does around a loop, so that its body can use the same memory again. */
 export interface LoopMemory {
+  /** Whether it is the memory of this value. */
+  owns(value: Instance): boolean;
   begin(at: Node): Value;
   /** The variable with the address that all views of the same elements have in common. */
   readonly storageOf: (tensor: Instance) => Dynamic;
@@ -94,8 +96,8 @@ export class Evaluator {
   readonly residual = new Residual();
   readonly object = objectClass(this);
   readonly type = typeClass(this);
-  /** The library's, once the program has loaded it. */
-  memory: LoopMemory | undefined;
+  /** Of each library with memory that the program has loaded. */
+  readonly memories: LoopMemory[] = [];
   /** The methods of `str` that are written in Python. */
   textMethods!: () => Cells;
   /** The exceptions whose handlers run, the innermost last. */
@@ -112,6 +114,8 @@ export class Evaluator {
     readonly findModule: (name: string, at: Node) => ModuleObject | undefined,
     /** The module `name` in a library, which the library imports itself. */
     readonly partOf: (library: ModuleObject, name: string, at: Node) => ModuleObject | undefined,
+    /** The loops that set something in their first pass which is needed behind them. */
+    readonly firstPassAhead: ReadonlySet<Node>,
     readonly live?: Live,
   ) {
     this.heap = live?.heap ?? new Heap();

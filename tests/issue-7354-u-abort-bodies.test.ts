@@ -217,17 +217,20 @@ describe("#7354 U — what still refuses at compile time, by the same text", () 
   );
 });
 
-describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (TypeScript: an exported function)", () => {
+describe("#7354 U — a dynamic value passed to a function that the host calls with a number (TypeScript)", () => {
   // `x` is read before its initializer, so its home is the dynamic value; `h` is the entry of `f1` for the host, which takes
   // a number (#9270), read back from the module's exports. Each `g` is one too, or it would leave the program (#9577).
   const PREFIX =
     "import { h } from './test'; var e = f(); var x = 1; function f() { return x; } export { f1 as h }; function f1(n: number): number { return n; }";
-  const FLOW = "a dynamic value flows into number without a conversion (CallExpression)";
-  const ts = async (source: string, policy: "abort" | "refuse" = "abort") => {
+  const ts = async (source: string) => {
     await yieldToRpc();
-    const options = { ...preparedOptions(), fileName: "test.ts", allowJs: false };
-    const result = await compile(source, options, undefined, policy);
-    if (!result.success) return { refused: result.errors.map((error) => error.message).join("\n") };
+    const result = await compile(
+      source,
+      { ...preparedOptions(), fileName: "test.ts", allowJs: false },
+      undefined,
+      "abort",
+    );
+    expect(result.errors).toEqual([]);
     const table = requiredPreparedAbortBodies(result)!.map((row) => `${row.name}: ${row.detail}`);
     let outcome = "returned";
     try {
@@ -238,20 +241,17 @@ describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (T
     return { outcome, table };
   };
 
-  it(
-    "inside a function: the function aborts, and only when entered; without the policy the program is refused",
-    async () => {
-      const program = `${PREFIX} export function g() { return h(x); } var y = h(2);`;
-      expect(await ts(program)).toEqual({ outcome: "returned", table: [`g: ${FLOW}`] });
-      expect(await ts(`${program} g();`)).toEqual({ outcome: "RuntimeError", table: [`g: ${FLOW}`] });
-      expect((await ts(program, "refuse")).refused).toContain(FLOW);
+  // (#10009) Its annotation is a hint that is gone by then: the value is converted, as in a JavaScript file.
+  it.each([
+    ["inside a function", `${PREFIX} export function g() { return h(x); } if (g() !== 1) throw 1;`],
+    ["at top level", `${PREFIX} if (h(x) !== 1) throw 1;`],
+  ])(
+    "%s: it arrives as the number it is",
+    async (_, program) => {
+      expect(await ts(program)).toEqual({ outcome: "returned", table: [] });
     },
     SLOW,
   );
-
-  it("at top level: refused, by the same text", async () => {
-    expect((await ts(`${PREFIX} h(x);`)).refused).toContain(FLOW);
-  });
 
   it(
     "a function that also has a lowering refusal: one row, the first refusal",
@@ -265,7 +265,7 @@ describe("#7354 U — a refusal of the dynamic-value legalization's flow rule (T
   );
 
   it(
-    "the rule does not read the statements of a function that has the abort body",
+    "a function expression that has the abort body",
     async () => {
       expect(
         await ts(`${PREFIX} var g = function () { var r = ${UNLOWERABLE}; return h(x); }; var t = typeof g;`),

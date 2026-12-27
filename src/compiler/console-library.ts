@@ -13,6 +13,7 @@ import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import {
   CONSOLE_BINARIES,
   CONSOLE_COLLECTIONS,
+  CONSOLE_CUSTOM_TEXTS,
   CONSOLE_DATES,
   CONSOLE_INSPECTION,
   CONSOLE_OUTPUT,
@@ -77,13 +78,23 @@ const makesWrapper = (node: ts.Node): boolean =>
     ? isWrapperClass(node.expression) && node.arguments?.length !== 0
     : ts.isExpressionWithTypeArguments(node) && isWrapperClass(node.expression);
 
+/** `Symbol.for(name)`: only a name that the code spells tells that it is not Node's `nodejs.util.inspect.custom`. */
+const mayMakeAnySymbol = (node: ts.Node): boolean => {
+  if (!(ts.isIdentifier(node) || ts.isStringLiteralLike(node)) || node.text !== "for") return false;
+  const { parent: access } = node;
+  const [name] =
+    ts.isCallExpression(access.parent) && access.parent.expression === access ? access.parent.arguments : [];
+  return name === undefined || !ts.isStringLiteralLike(name);
+};
+
 /** Each optional part, by the nodes without one of which a program makes no object of its kinds. */
-const PARTS: readonly (readonly [text: string, isNeededBy: (node: ts.Node) => boolean])[] = [
+export const CONSOLE_PARTS: readonly (readonly [text: string, isNeededBy: (node: ts.Node) => boolean])[] = [
   [CONSOLE_COLLECTIONS, spells(/^(Map|Set)$/)],
   [CONSOLE_DATES, spells(/^Date$/)],
   [CONSOLE_REGEXPS, (node) => ts.isRegularExpressionLiteral(node) || spells(/^RegExp$/)(node)],
   [CONSOLE_BINARIES, spells(/^(.+Array|(Shared)?ArrayBuffer|DataView|TextEncoder)$/)],
   [CONSOLE_WRAPPERS, makesWrapper],
+  [CONSOLE_CUSTOM_TEXTS, (node) => mayMakeAnySymbol(node) || spells(/^inspect$/)(node)],
 ];
 
 function holds(sources: readonly ts.SourceFile[], isSought: (node: ts.Node) => boolean): boolean {
@@ -91,7 +102,12 @@ function holds(sources: readonly ts.SourceFile[], isSought: (node: ts.Node) => b
   return sources.some(visit);
 }
 
-export const CONSOLE_LIBRARY: RealmLibrary = { name: "console", globals: [], members: CONSOLE_METHODS };
+export const CONSOLE_LIBRARY: RealmLibrary = {
+  name: "console",
+  globals: [],
+  members: CONSOLE_METHODS,
+  holder: "console",
+};
 
 const METHODS = CONSOLE_METHODS.map((name) => `console.${name}`);
 
@@ -99,7 +115,15 @@ const libraryText = (parts: readonly string[]): string =>
   `${[CONSOLE_INSPECTION, ...parts, CONSOLE_OUTPUT].join("")}export {};\n`;
 
 /** (#9263) The library with every part, for programs that are not known when it is compiled. */
-export const WHOLE_CONSOLE = libraryText(PARTS.map(([text]) => text));
+export const WHOLE_CONSOLE = libraryText(CONSOLE_PARTS.map(([text]) => text));
+
+/** The library with `parts` of the optional ones. */
+export const consoleWith = (parts: readonly string[]): SourceSupply => ({
+  library: CONSOLE_LIBRARY,
+  kind: "source",
+  text: libraryText(parts),
+  inner: METHODS,
+});
 
 /** Whether the program holds Node's library, which makes a compile too long to try it without the console library. */
 export const holdsNodeLibrary = ({ sourceFiles }: MultiTypedAST): boolean =>
@@ -109,6 +133,9 @@ export const holdsNodeLibrary = ({ sourceFiles }: MultiTypedAST): boolean =>
 export function consoleLibrary(ast: MultiTypedAST): SourceSupply | undefined {
   const sources = ownSources(ast.sourceFiles).filter(({ fileName }) => !isNodeLibraryFile(fileName));
   if (!mayPrintObjects(sources, ast.checker)) return undefined;
-  const parts = PARTS.filter(([, isNeededBy]) => holds(sources, isNeededBy)).map(([text]) => text);
-  return { library: CONSOLE_LIBRARY, kind: "source", text: libraryText(parts), inner: METHODS };
+  // Classes of Node's library give their own texts.
+  const isGiven = (text: string): boolean => text === CONSOLE_CUSTOM_TEXTS && holdsNodeLibrary(ast);
+  return consoleWith(
+    CONSOLE_PARTS.filter(([text, isNeededBy]) => isGiven(text) || holds(sources, isNeededBy)).map(([text]) => text),
+  );
 }

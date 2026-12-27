@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildStringConstants } from "../src/runtime.js";
 
 const SIMPLE_SOURCE = `
   export function add(a: number, b: number): number {
@@ -43,7 +42,6 @@ describe("emitWat option (#693)", () => {
         substring: (s: string, start: number, end: number) => s.substring(start, end),
         charCodeAt: (s: string, i: number) => s.charCodeAt(i),
       },
-      string_constants: buildStringConstants(result.stringPool),
     } as WebAssembly.Imports);
 
     expect((instance.exports as any).add(2, 3)).toBe(5);
