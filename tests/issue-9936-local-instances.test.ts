@@ -181,9 +181,7 @@ describe("#9936 programs", { timeout: 120_000 }, () => {
     expect(built.success).toBe(true);
     const loop = /\(func \$sum\b[\s\S]*?\n {2}\(/.exec(built.wat!)![0];
     expect(loop).toContain("loop");
-    expect(loop).not.toContain("struct.new");
-    // Only the remainder of large numbers is a call.
-    expect(loop.match(/\bcall\b/g)).toHaveLength(1);
+    expect(loop).not.toMatch(/\bstruct\.new\b|\bcall\b/);
   });
 
   const PROGRAMS: Record<string, string> = {
