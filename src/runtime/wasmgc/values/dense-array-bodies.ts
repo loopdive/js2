@@ -279,7 +279,7 @@ export function buildDenseArrayExpose(
 }
 
 /** `[room] -> []`: `elements` becomes a sequence with that much room, which begins with its first `size` elements. */
-const moveToLarger = (
+export const moveToLarger = (
   d: DenseArrayTypes,
   { elements, larger, size }: Readonly<Record<"elements" | "larger" | "size", number>>,
 ): NeutralInstr[] => [
@@ -382,12 +382,13 @@ export const appendToFreshArray = (
 ];
 
 /**
- * The array the caller has just made (an externref in the local `array`), empty so far, gets the first `count` places of
- * the sequence `elements` as its elements.
+ * The array the caller has just made (an externref in the local `array`), empty so far, gets the first `length` places
+ * of the sequence `elements` as its elements.
  */
 export function adoptElements(
   d: DenseArrayTypes,
-  { array, count, elements }: Readonly<Record<"array" | "count" | "elements", number>>,
+  { array, elements }: Readonly<Record<"array" | "elements", number>>,
+  length: readonly NeutralInstr[],
 ): NeutralInstr[] {
   const fresh: NeutralInstr[] = [get(array), { op: "value.to_object" }, { op: "object.as", type: d.arrayTypeIdx }];
   return [
@@ -395,9 +396,9 @@ export function adoptElements(
     get(elements),
     writeDenseArrayField(d, "elements"),
     ...fresh,
-    get(count),
+    ...length,
     writeDenseArrayField(d, "size"),
-    ...storeDenseLength(d, fresh, [get(count)]),
+    ...storeDenseLength(d, fresh, length),
   ];
 }
 
@@ -432,7 +433,7 @@ export function gatherFreshArray(
       { op: "sequence.set", type: d.elementsTypeIdx },
       ...increment(count),
     ],
-    finish: adoptElements(d, { array, count, elements }),
+    finish: adoptElements(d, { array, elements }, [get(count)]),
   };
 }
 

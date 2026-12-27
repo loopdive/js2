@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { reachedTexts } from "../src/ir/eval/reached-texts.js";
 import { tryOut } from "../src/ir/eval/trial/trial-run.js";
 import { ts } from "../src/ts-api.js";
-import { preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
+import { preparedLines, prints, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const agree = (rows: Record<string, string>) => {
   for (const [title, source] of Object.entries(rows)) it(title, () => printsAsNode(`${source}\nprint("end");`));
@@ -24,6 +24,10 @@ function found(source: string): (readonly string[])[] {
   visit(file);
   return sites;
 }
+
+/** Makes an object whose iterator does some work for each value, and is done where `isDone` says so. */
+const ITERATOR = `var count = 0; function of(isDone) { return { [Symbol.iterator]: function () { return { next: function () {
+  for (var i = 0, sum = 0; i < 300; i++) sum += i; count++; return { done: isDone(), value: sum }; } }; } }; }`;
 
 describe("#9563 the trial run finds the texts", () => {
   it.each([
@@ -51,6 +55,43 @@ describe("#9563 the trial run finds the texts", () => {
     ["none that input makes", `eval(String(Date.now()));`, [[]]],
     ["after a loop without an end", `while (true) {} eval("1" + 1);`, [["11"]]],
     ["after a built-in that a Symbol is given to", `"".repeat(Symbol("")); eval("1" + 1);`, [["11"]]],
+    ["of a RegExp's source", `eval("/" + /a[/]b/u.source + "/u"); eval(/c/g + ".x");`, [["/a[/]b/u"], ["/c/g.x"]]],
+    [
+      "after a loop that leaves an endless iterator",
+      `${ITERATOR} for (var x of of(() => false)) break; eval("1" + 1);`,
+      [["11"]],
+    ],
+    ["while an iterator goes on", `${ITERATOR} for (var x of of(() => count > 1)) eval("a" + count);`, [["a1"]]],
+    [
+      "behind what a RegExp has",
+      `var r = /a/g; r.test("a"); if (r.lastIndex > 0 && "sticky" in r) eval("1" + 1);`,
+      [["11"]],
+    ],
+    [
+      "of a member that is named like a symbol",
+      `var o = { "Symbol.iterator": "1" }; for (var k in o) eval(o[k] + 1);`,
+      [["11"]],
+    ],
+    [
+      "behind a symbol of a class",
+      `class C { [Symbol.iterator]() {} } if (new C()[Symbol.iterator]) eval("1" + 1);`,
+      [["11"]],
+    ],
+    [
+      "after loops whose lists grow",
+      `for (var i = 0; i < 30; i++) { var a = ["1"]; for (var x of a) { eval(x); if (x.length > Date.now()) a.push(x + 1); } } eval("1" + 1);`,
+      [["1"], ["11"]],
+    ],
+    [
+      "behind an iterator that does not say its end",
+      `${ITERATOR} if (Array.from(of(() => Date.now() > 1)).length === 3) eval([...of(() => Date.now() > 1), "1+1"].join(""));`,
+      [["1+1"]],
+    ],
+    [
+      "behind a key that code of the program makes",
+      `var n = 0, k = { toString() { n++; return "a"; } }, o = { a: 1 }; o[k] += 1; eval("1+" + n);`,
+      [["1+1"]],
+    ],
     ["after a loop that declares nothing", `for (let in { a: 1 }) {} eval("1" + 1);`, [["11"]]],
   ])("%s", (_title, source, texts) => {
     expect(found(source)).toEqual(texts);
@@ -98,8 +139,30 @@ describe("#9563 a name that a text declares means what it did", () => {
   });
 });
 
+/** V8 takes `eval(...list)` for an indirect eval; §13.3.6.1 knows no such exception. */
+it("#9812 the first of the values that an iterator hands out runs as a direct eval", () =>
+  prints(
+    `var texts = ["x = 1", "x = 2"], count = 0, x = "global";
+    var object = { [Symbol.iterator]: function () {
+      return { next: function () { return { done: count++ >= texts.length, value: texts[count - 1] }; } };
+    } };
+    (function () { var x = "local"; eval(...object); print(x); })();
+    print(x + count);`,
+    ["1", "global3"],
+  ));
+
 describe("#9563 the texts run", () => {
   agree({
+    "with the source and the flags of a RegExp": `
+      var r = /a[/]b\\/c/gi, same = eval("/" + r.source + "/" + r.flags);
+      print([same.source === r.source, eval(String(r)).flags, eval(r.toString()).test("A/B/C")].join());
+      print(eval("'" + typeof r + "'"));`,
+    "of an object that is walked": `
+      var a0 = "zero", a1 = "one", o = { k: "1", [Symbol.iterator]() {
+        var n = 0; return { next() { return { done: n >= 2, value: "a" + n++ }; } };
+      } };
+      for (var text of o) print(eval(text));
+      for (var key in o) print(eval("o." + key + "+1"));`,
     "through parameters and loops": `
       function test(code) { try { return eval(code); } catch (e) { return e.name; } }
       var out = [];

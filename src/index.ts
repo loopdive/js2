@@ -379,8 +379,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
   environment?: "wasi";
   /**
-   * (#9529) The host of an IR command answers the calls of `navigator.gpu`, as a native program does that was built with
-   * wgpu-native. Without it `navigator.gpu` is something the program asks for and the host does not have.
+   * (#9529) The host of an IR command answers the calls of `navigator.gpu`, as wgpu-native does for a native program.
+   * (#9883) A Python program finds `torch.accelerator`, and asks its embedder for `webgpu-kernels` if it uses that.
    */
   webgpu?: boolean;
   /** Emit WAT debug output (default: true) */
@@ -605,6 +605,11 @@ export interface CompileOptions extends PreparedProfileOptions {
   externals?: string[];
   /** Enable hardened mode: reject eval, Function constructor, with, __proto__ at compile time */
   hardened?: boolean;
+  /**
+   * (#9870) Report the type errors of TypeScript files, as `tsc` does; one that the compiler grades as an error stops the
+   * compile. Without it a type is a hint, and a wrong one behaves as in JavaScript. The legacy compiler always checks.
+   */
+  checkTypes?: boolean;
   /** Skip semantic diagnostics for faster compilation (checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
   /** Generate a WIT (WebAssembly Interface Types) file from exported functions.

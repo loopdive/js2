@@ -60,6 +60,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
 
   // Which programs compile, and as what.
   allowJs: "read",
+  checkTypes: "read",
   skipSemanticDiagnostics: "forwarded",
   enforceJsEarlyErrors: "forwarded",
   strictJsSyntax: refused("Use 'enforceJsEarlyErrors', which stops on every early error.", false),

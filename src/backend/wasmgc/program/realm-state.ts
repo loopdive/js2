@@ -4,7 +4,13 @@ import { BUILTIN_REALM_INITIALIZED as ready } from "../../../runtime/wasmgc/valu
 import { i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { closedScalarInterface } from "./closed-projection.js";
-import { replaceChildren, walkInstructionDag, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import {
+  keptList,
+  replaceChildren,
+  walkInstructionDag,
+  walkChildren,
+  withBody,
+} from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { codeRows, contains, mayContain, rowsOf, seek, siteAt, valuesIn } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -411,8 +417,11 @@ export function carryRealmState<M extends PhysicalModuleStorage<NeutralInstr>>(
       const seen = memo[fact]!;
       const prev = seen.get(ops);
       if (prev) return prev;
+      // A shared block gets one version for each way into it, by what is known there. Only the first may be the block
+      // itself: two versions without changes would look shared again to the passes behind this one. `rewriteChildren`
+      // would undo that, since it compares what a list holds.
+      const mayBeKept = emit && !memo.some((version) => version.has(ops));
       const out: NeutralInstr[] = [];
-      seen.set(ops, out);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
         if (witness) {
@@ -493,12 +502,17 @@ export function carryRealmState<M extends PhysicalModuleStorage<NeutralInstr>>(
             }
           }
         }
-        // A shared block gets one version for each way into it, by what is known there. Kept as the block itself, a
-        // version without changes would look shared again to the passes behind this one.
-        const mapped = replaceChildren(op, (child) => scan(child, fact));
-        if (emit) out.push(mapped);
+        let kept = true;
+        const mapped = replaceChildren(op, (child) => {
+          const version = scan(child, fact);
+          kept &&= version === child;
+          return version;
+        });
+        if (emit) out.push(kept ? op : mapped);
       }
-      return out;
+      const version = mayBeKept ? keptList(ops, out) : out;
+      seen.set(ops, version);
+      return version;
     }
     return scan(body, entry);
   }
@@ -512,7 +526,7 @@ export function carryRealmState<M extends PhysicalModuleStorage<NeutralInstr>>(
     const entry = entries.get(i);
     return i === initialize || (entry === undefined && !witness)
       ? fn
-      : { ...fn, body: visit(fn.body, entry ?? Unknown, true) };
+      : withBody(fn, visit(fn.body, entry ?? Unknown, true));
   });
   return { ...mod, functions };
 }

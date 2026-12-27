@@ -62,6 +62,7 @@ import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js
 import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
+import { GivenUp } from "../ir/analysis/object-flow/given-up.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import {
   type CompileBackend,
@@ -641,7 +642,8 @@ function present(
     libraries: [],
     writtenOver: new Map(),
   };
-  const analyze = (graph: Record<string, string>) => {
+  const givenUp = new GivenUp();
+  const analyze = (graph: Record<string, string>, holdsEvals = analysis.writtenOver.size > 0) => {
     const ast = analyzeMultiSource(
       graph,
       entryFile,
@@ -651,19 +653,22 @@ function present(
         skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
         ...(standalone &&
-          standaloneSourceAnalysis({
-            isScript: scriptGoal,
-            sharesRealm: options.sharesRealm,
-            guardsKeys: options.guardKeys,
-            globalNames: options.globalNames,
-          })),
+          standaloneSourceAnalysis(
+            {
+              isScript: scriptGoal,
+              sharesRealm: options.sharesRealm,
+              guardsKeys: options.guardKeys,
+              globalNames: options.globalNames,
+            },
+            givenUp,
+          )),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
-    if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
+    if (readable && !holdsEvals) keepSourcePlaces(ast.entryFile, source, readable);
     return withoutDiagnostics(
       markedAsWritten(ast, analysis.writtenOver),
       (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryName(analysis.libraries, diagnostic),
@@ -699,24 +704,32 @@ function present(
     const elidedFiles = givesTexts ? withRealmTexts(unelided, entryFile) : unelided;
     return { files: elidedFiles, checked: elidedFiles === deferringFiles ? deferringAst : undefined };
   };
-  const selected = selectSources();
-  if ("success" in selected) return selected;
-  const elidedFiles = selected.files;
-  const elidedAst = selected.checked ?? analyze(elidedFiles);
-  const compileWritten = (graph: Graph): CompileResult => {
-    const joins = (libraries: readonly SourceSupply[]) =>
-      Object.assign(analysis, { libraries, writtenOver: graph.writtenOver });
+  const plan = (graph: Graph): LibraryPlan | CompileResult => {
+    const { writtenOver } = graph;
+    const joins = (libraries: readonly SourceSupply[]) => Object.assign(analysis, { libraries, writtenOver });
     joins([]);
-    return presentWithTexts(request, graph, analyze, joins);
+    return planWithTexts(request, graph, analyze, joins);
   };
-  const asSupplied: Graph = { files: elidedFiles, ast: elidedAst, writtenOver: new Map() };
-  if (!standalone || options.allowJs !== true) return compileWritten(asSupplied);
-  // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
-  const inlined = withWrittenForms(elidedFiles, elidedAst, analyze, options);
-  const result = compileWritten(inlined);
-  if (result.success || inlined.writtenOver.size === 0) return result;
-  const supplied = compileWritten(asSupplied);
-  return supplied.success ? supplied : result;
+  // (#10027) End the selection frame before building a new graph. Only overwritten texts need the old graph for retry.
+  let fallback: Graph | undefined;
+  const select = (): LibraryPlan | CompileResult => {
+    const selected = selectSources();
+    if ("success" in selected) return selected;
+    const { files, checked } = selected;
+    const ast = checked ?? analyze(files);
+    if (!standalone || options.allowJs !== true) return plan({ files, ast, writtenOver: new Map() });
+    // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
+    const inlined = withWrittenForms(files, ast, (graph) => analyze(graph, true), options);
+    if (inlined.writtenOver.size) fallback = { files, ast, writtenOver: new Map() };
+    return plan(inlined);
+  };
+  const run = (choice: LibraryPlan | CompileResult) => "success" in choice ? choice : compileLibraries(choice);
+  const result = run(select());
+  if (result.success || !fallback) return result;
+  const supplied = plan(fallback);
+  fallback = undefined;
+  const retry = run(supplied);
+  return retry.success ? retry : result;
 }
 
 const entryKeyOf = (files: Record<string, string>, entryFile: string): string =>
@@ -729,13 +742,29 @@ function withRealmTexts(files: Record<string, string>, entryFile: string): Recor
   return text === files[key] ? files : { ...files, [key]: text };
 }
 
-/** `present`'s compile of one written graph, with the scripts of its dynamic code and the realm libraries it demands. */
-function presentWithTexts(
+interface LibraryPlan {
+  readonly request: PresentRequest;
+  readonly files: Record<string, string>;
+  readonly original?: MultiTypedAST;
+  readonly analyze: (graph: Record<string, string>) => MultiTypedAST;
+  readonly joins: (libraries: readonly SourceSupply[]) => void;
+  readonly codeTexts: readonly LiteralDynamicCodeText[];
+  readonly demanded: DemandedLibraries;
+  readonly makesOthers: boolean;
+  readonly inspection?: SourceSupply;
+  readonly aborts?: ConsoleAborts;
+}
+
+// (#8759, #9338) On a compiled library a program that needs another must have its sources.
+const sourcesBeside = (demanded: DemandedLibraries) => demanded.compiled ? demanded.asSources : demanded.sources;
+
+/** Find the scripts and realm libraries of one written graph, including console retries. */
+function planWithTexts(
   request: PresentRequest,
   { files: analyzedFiles, ast: analyzedAst, writtenOver }: Graph,
-  analyze: (graph: Record<string, string>) => MultiTypedAST,
-  joins: (libraries: readonly SourceSupply[]) => void,
-): CompileResult {
+  analyze: LibraryPlan["analyze"],
+  joins: LibraryPlan["joins"],
+): LibraryPlan | CompileResult {
   const { entryFile, options, scriptGoal, isolatedEval, profile } = request;
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
@@ -760,6 +789,39 @@ function presentWithTexts(
       "identifier uses the reserved dynamic-function prefix",
     );
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
+  // The libraries are JavaScript.
+  const dynamicCode = parsedDynamicCode(codeTexts);
+  const makesOthers = makesRealms([analyzedAst.entryFile]);
+  const codes = dynamicCode.map(({ code }) => code);
+  const intl = options.allowJs ? intlLibrary(analyzedAst, codes) : undefined;
+  const supplies = intl ? suppliesOf(options, intl, makesOthers) : [];
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
+  const beside = sourcesBeside(demanded);
+  const joined = options.allowJs && makesOthers && beside ? withLibraryInScript(analyzedFiles, entryKey, beside) : undefined;
+  if (joined) {
+    const { files, named } = joined;
+    const next = { ...request, options: { ...options, realmLibraries: [...(options.realmLibraries ?? []), named] } };
+    return planWithTexts(next, { files, ast: analyze(files), writtenOver }, analyze, joins);
+  }
+  const inspection = options.allowJs && beside ? consoleLibrary(analyzedAst) : undefined;
+  const aborts = inspection && !holdsNodeLibrary(analyzedAst)
+    ? new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.environment === "wasi")
+    : undefined;
+  const plan = { request, files: analyzedFiles, analyze, joins, codeTexts, makesOthers, inspection, aborts };
+  // An image can still use the original graph. Without one, a nonempty source list always gets a new checker.
+  if (!demanded.sources.length || demanded.compiled || options.libraryImages?.length || options.needsImage )
+    return { ...plan, original: analyzedAst, demanded };
+  // Intl's lazy text and realm factory close over the old checker. Keep web parts by identity for joinWebLibrary.
+  const sources = demanded.sources.map((supply): SourceSupply =>
+    supply === intl ? { kind: "source", library: intl.library, text: intl.text } : supply,
+  );
+  return { ...plan, demanded: { sources } };
+}
+
+function compileLibraries({
+  request, files: analyzedFiles, original: analyzedAst, analyze, joins, codeTexts, demanded, makesOthers, inspection, aborts,
+}: LibraryPlan): CompileResult {
+  const { options, entryFile, scriptGoal } = request;
   let misfit: CompileError | undefined;
   const compileWith = ({ sources, compiled }: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     const libraries = joinWebLibrary(sources);
@@ -769,7 +831,7 @@ function presentWithTexts(
     const programFiles = libraries.length
       ? withLibrarySources(analyzedFiles, libraries, options.freezeBuiltIns)
       : analyzedFiles;
-    const programAst = libraries.length
+    const programAst = libraries.length || !analyzedAst
       ? analyze(programFiles)
       : compiled
         ? withoutDiagnostics(analyzedAst, (diagnostic) => missesCompiledGlobal(compiled, diagnostic))
@@ -778,27 +840,13 @@ function presentWithTexts(
       presentAnalyzed({ ...target, meetAbort, misfit }, graph, ast, added, compiled),
     );
   };
-  // The libraries are JavaScript.
-  const dynamicCode = parsedDynamicCode(codeTexts);
-  const makesOthers = makesRealms([analyzedAst.entryFile]);
-  const codes = dynamicCode.map(({ code }) => code);
-  const supplies = options.allowJs ? suppliesOf(options, analyzedAst, codes, makesOthers) : [];
-  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
-  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No
-  // source library joins a program on a compiled one, (#9338) which then needs that one's text.
-  const beside = demanded.compiled ? demanded.asSources : demanded.sources;
+  const beside = sourcesBeside(demanded);
   if (!options.allowJs || !beside) return compileWith(demanded);
-  const joined = makesOthers ? withLibraryInScript(analyzedFiles, entryKey, beside) : undefined;
-  if (joined) {
-    const { files, named } = joined;
-    const next = { ...request, options: { ...options, realmLibraries: [...(options.realmLibraries ?? []), named] } };
-    return presentWithTexts(next, { files, ast: analyze(files), writtenOver }, analyze, joins);
-  }
   // (#9482) On an image that holds `sources`, or with their texts where there is none or the program does not fit on it.
   const compileWithSources = (sources: readonly SourceSupply[], meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     try {
       // What did not fit once does not fit with one library more.
-      const compiled = misfit || makesOthers ? undefined : imageOf(options.libraryImages ?? [], sources, analyzedAst, scriptGoal);
+      const compiled = misfit || makesOthers || !analyzedAst ? undefined : imageOf(options.libraryImages ?? [], sources, analyzedAst, scriptGoal);
       const onImage = compiled && compileWith({ sources: [], compiled });
       if (onImage?.success) return onImage;
       if (onImage) misfit = imageMisfit(entryFile, onImage.errors[0]?.message);
@@ -810,16 +858,16 @@ function presentWithTexts(
   };
   const compileDemanded = (meetAbort?: PresentRequest["meetAbort"]): CompileResult =>
     demanded.compiled ? compileWith(demanded, meetAbort) : compileWithSources(beside, meetAbort);
-  const inspection = consoleLibrary(analyzedAst);
   if (!inspection) return compileDemanded();
   const inspected = [...beside, inspection];
-  if (holdsNodeLibrary(analyzedAst)) return compileWithSources(inspected);
-  const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.environment === "wasi");
-  try {
-    const result = compileDemanded(aborts.meet);
-    if (result.startedWhileCompiling || !aborts.met) return result;
-  } catch (error) {
-    if (!aborts.met) throw error;
+  if (!aborts) return compileWithSources(inspected);
+  if (aborts.trialPays) {
+    try {
+      const result = compileDemanded(aborts.meet);
+      if (result.startedWhileCompiling || !aborts.met) return result;
+    } catch (error) {
+      if (!aborts.met) throw error;
+    }
   }
   const inspecting = compileWithSources(inspected);
   return inspecting.success ? inspecting : compileWith(demanded);
@@ -852,11 +900,9 @@ function withLibraryInScript(files: Record<string, string>, entryKey: string, so
  */
 function suppliesOf(
   { realmLibraries = [] }: Test262CompileOptions,
-  ast: MultiTypedAST,
-  dynamicCode: readonly ts.SourceFile[],
+  intl: SourceSupply,
   makesOthers: boolean,
 ): readonly RealmLibrarySupply[] {
-  const intl = intlLibrary(ast, dynamicCode);
   const own = [...GLOBAL_LIBRARIES, intl];
   const hasGlobalOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
     one.library.globals.some((name) => library.globals.includes(name));

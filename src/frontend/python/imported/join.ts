@@ -2,18 +2,19 @@
 /** An imported Python module: the TypeScript module for its exports, and its code in the program that imports it. */
 import { IrFunctionBuilder } from "../../../ir/builder.js";
 import { irUnitFuncRef } from "../../../ir/core/callable-bindings.js";
-import type { IrFunction, IrValueId } from "../../../ir/core/nodes.js";
+import type { IrClassShape, IrFunction, IrValueId } from "../../../ir/core/nodes.js";
 import { irTypeEquals, type IrType } from "../../../ir/core/types.js";
 import type { IrProgramSourcePreparation } from "../../../ir/prepared-program/program-source.js";
 import type { ProgramAbiDerivedUnitRecord } from "../../../ir/program/abi.js";
 import { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import { createDerivedIrUnitId, createIrSourceId, createIrUnitId } from "../../../shared/contracts/identity-values.js";
+import { annotated } from "../annotating/annotated.js";
 import { type CodeHome, type ForeignCode, globalBindings, PythonCode } from "../code.js";
 import { isLibrary } from "../library.js";
 import type { ImportedNames, Statement } from "../syntax.js";
 import { EXTERNREF, F64, irTypeOf, isNumeric, STRING } from "../types.js";
-import type { BorderType, Entry } from "./entries.js";
+import { type BorderType, type Entry, isPython } from "./entries.js";
 import { type Exit, Exits } from "./exits.js";
 import { facadeOf, type ImportedFile, RAISE, START } from "./facade.js";
 
@@ -46,7 +47,8 @@ export function importedPython(
   const imports = new Map<ImportedNames, ImportedFile>();
   for (const statement of statements)
     if (statement.kind === "from" && !isLibrary(statement)) imports.set(statement, fileOf(statement));
-  const module = { name, statements, imports };
+  const foreign = [...imports.values()].flatMap(({ definitions }) => definitions);
+  const module = { name, statements: annotated(statements, foreign), imports };
   // The types of the exports are known once the module is translated, here into a program that nobody uses. This also
   // finds all that the frontend refuses, so `join` succeeds.
   const { facade } = translated(module, placeholderHome(), placeholderOf);
@@ -66,6 +68,7 @@ function translated(
   { name, statements, imports }: Module,
   home: CodeHome,
   placeOf: (border: Entry | Exit) => Place | undefined,
+  numberArrays?: IrClassShape,
 ) {
   const exits = new Exits();
   const foreign: ForeignCode | undefined = imports.size
@@ -80,7 +83,7 @@ function translated(
   const code = new PythonCode(statements, { ...home, moduleName: name, ...(foreign && { foreign }) });
   code.exposeInstances();
   const start = code.translate();
-  const { text, entries } = facadeOf(code, exits.all, [...imports.values()]);
+  const { text, entries } = facadeOf(code, exits.all, [...imports.values()], numberArrays);
   const bodies = [...entries, startEntry(start)].flatMap((entry) => {
     const place = placeOf(entry);
     return place ? [entryBody(entry, place, code, home)] : [];
@@ -152,7 +155,7 @@ function join(program: IrProgramSourcePreparation, fileName: string, module: Mod
     },
     unitId: (ordinal) => unitId(ordinal + 1),
   };
-  const python = translated(module, home, ({ name }) => functionNamed(name));
+  const python = translated(module, home, ({ name }) => functionNamed(name), program.numberArrays);
   // The bodies of the entries take the place of the facade's own.
   for (const fn of python.functions) functions.set(fn.unitId, fn);
   const bindings = [...plan.bindings, ...globalBindings(sourceId, python.globals, firstGlobal)];
@@ -211,17 +214,21 @@ function exitCaller(
   return builder.finish();
 }
 
-const carried = (type: BorderType): IrType => (type === "js" ? EXTERNREF : irTypeOf(type));
+const carried = (type: BorderType): IrType => (isPython(type) ? irTypeOf(type) : EXTERNREF);
 
-/** `id`, which the facade has checked. */
+/** `id`, which the facade has checked. (#9872) No float in Python has the bits that mark a hole in an array. */
 function fromJavaScript(builder: IrFunctionBuilder, id: IrValueId, type: BorderType): IrValueId {
   const wanted = carried(type);
+  if (type === "float") return builder.emitQuietNumber(numberFrom(builder, id));
   if (irTypeEquals(builder.typeOf(id), wanted)) return id;
   if (type === "bool") return builder.emitIntrinsic("js.value.to_boolean", [id]);
-  if (wanted === F64) return builder.emitIntrinsic("js.number.unbox", [id]);
+  if (type === "int") return numberFrom(builder, id);
   if (wanted === STRING) return builder.emitIntrinsic("js.value.as_string", [id]);
   return builder.emitFrameHeld(id, wanted);
 }
+
+const numberFrom = (builder: IrFunctionBuilder, id: IrValueId): IrValueId =>
+  irTypeEquals(builder.typeOf(id), F64) ? id : builder.emitIntrinsic("js.number.unbox", [id]);
 
 function toJavaScript(
   builder: IrFunctionBuilder,
@@ -231,6 +238,6 @@ function toJavaScript(
 ): IrValueId {
   if (id === undefined || type === "None") return builder.emitIntrinsic("js.value.undefined", []);
   if (irTypeEquals(builder.typeOf(id), wanted)) return id;
-  if (type === "js" || !isNumeric(type)) return builder.emitCoerceToExternref(id);
+  if (!isPython(type) || !isNumeric(type)) return builder.emitCoerceToExternref(id);
   return builder.emitIntrinsic(type === "bool" ? "js.boolean.box" : "js.number.box", [id]);
 }
