@@ -1378,6 +1378,7 @@ export function requireCompletedNativeRuntimeSlots(
           stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
+          copyOwn: intrinsicIndex("js.object.try-copy-own"),
           ...(k.arrays && {
             arrays: {
               ...arrayReadSlots(tx, k.arrays, k.kernel.objects),

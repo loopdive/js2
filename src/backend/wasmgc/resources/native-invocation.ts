@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { NOT_A_FUNCTION } from "../../../shared/contracts/dynamic-call-helpers.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { COMPARABLE_OBJECT } from "../../../wasm/model/neutral-instructions.js";
@@ -87,6 +88,17 @@ import {
   type NativeBooleanBoxReservations,
 } from "./native-booleans.js";
 import { objectResultIsBoolean } from "../../../ir/program/native-object-result-values.js";
+
+/**
+ * A stored library and its callers reserve the same dispatchers, even
+ * when one side has no dynamic calls. Their bodies must refer to the
+ * same literal. Standalone accessor-only packs keep their own wording.
+ */
+export function invocationFailureMessage(requirements: NativeInvocationRequirements | undefined): string {
+  return requirements?.source.demands.program.wholeRuntime || requirements?.uses.some((use) => use.dynamicCallee)
+    ? NOT_A_FUNCTION
+    : "Value is not callable";
+}
 
 export interface NativeInvocationDependencies {
   readonly source: NativeSourceClosureTypes;
@@ -204,7 +216,7 @@ function authenticate(
       dependencies.valueDependencies,
     );
   requireNativeStringLiteral(tx, dependencies.strings, "TypeError");
-  requireNativeStringLiteral(tx, dependencies.strings, "Value is not callable");
+  requireNativeStringLiteral(tx, dependencies.strings, invocationFailureMessage(requirements));
   if (
     dependencies.valueDependencies.strings.kind !== "native-string" ||
     dependencies.valueDependencies.strings.stringPack !== dependencies.strings
@@ -697,7 +709,7 @@ export function fillNativeInvocationResources(
         }
       : {}),
   };
-  const literal = requireNativeStringLiteral(tx, strings, "Value is not callable");
+  const literal = requireNativeStringLiteral(tx, strings, invocationFailureMessage(pack.requirements));
   const failure: ClosureInvocationFailure = {
     newTypeError: pack.errors.newTypeError.handle,
     exceptionTag,
