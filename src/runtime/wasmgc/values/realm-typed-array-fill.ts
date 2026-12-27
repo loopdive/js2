@@ -7,9 +7,11 @@ import {
   carrierOf,
   type Definition,
   elementSize,
+  inSharedMemory,
   type RealmBufferOperands,
   slotOf,
 } from "./realm-buffer-bodies.js";
+import { buildSharedFillLoop } from "./shared-memory-bodies.js";
 import { elementStart, liveElementCount } from "./realm-typed-array-bodies.js";
 
 const [TYPED_ARRAY, FROM, TO] = [0, 1, 2];
@@ -48,7 +50,13 @@ export function buildTypedArrayFillDefinition(d: RealmBufferOperands): Definitio
       get(size),
       { op: "i32.mul" },
       set(total),
-      ...repeatToEnd(d.bytesTypeIdx, [get(view), slotOf(d, "data")], { filled, total, start }),
+      ...inSharedMemory(
+        d,
+        view,
+        { kind: "empty" },
+        (access) => buildSharedFillLoop(access, { view, size, start, total }),
+        repeatToEnd(d.bytesTypeIdx, [get(view), slotOf(d, "data")], { filled, total, start }),
+      ),
     ],
   };
 }

@@ -8,7 +8,7 @@ import { isDropped } from "../../wasm/physical/started-module.js";
 import type { FuncTypeDef, Import, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
 import { physicalTypeDefinition } from "../../wasm/physical/type-layout.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
+import { importCount, physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import { localGet } from "../wasmgc/values/emit-idioms.js";
 
 /** The export that starts a program whose instance does not. */
@@ -49,7 +49,7 @@ function addSignature({ types }: PhysicalModuleStorage, { params, results }: Sig
   return types.reduce((count, type) => count + (type.kind === "rec" ? type.types.length : 1), -1);
 }
 
-/** Imports `hosts` into a module without imports, in front of its own functions: the first is function 0. */
+/** Imports `hosts` in front of the module's own functions and behind the functions it imports already. */
 export function importHostFunctions(module: PhysicalModuleStorage, hosts: readonly HostFunction[]): Import[] {
   const imports = hosts.map(
     ({ module: from, name, ...signature }): Import => ({
@@ -58,9 +58,10 @@ export function importHostFunctions(module: PhysicalModuleStorage, hosts: readon
       desc: { kind: "func", typeIdx: addSignature(module, signature) },
     }),
   );
+  const first = importCount(module, "func");
   module.imports.push(...imports);
-  const shift = liveFunctionShifter(0, hosts.length);
-  const moved = (handle: FuncHandle): FuncHandle => (inLiveShiftRange(handle, 0) ? handle + hosts.length : handle);
+  const shift = liveFunctionShifter(first, hosts.length);
+  const moved = (handle: FuncHandle): FuncHandle => (inLiveShiftRange(handle, first) ? handle + hosts.length : handle);
   for (const { body } of module.functions) shift(body);
   for (const { init } of module.globals) shift(init);
   if (module.startFuncIdx !== undefined) module.startFuncIdx = moved(module.startFuncIdx);
@@ -130,18 +131,19 @@ export function replaceBody(
   if (position !== undefined) functions[position] = { ...functions[position]!, ...code };
 }
 
-/** Imports the host's functions into a module without imports, and makes each stub call its own. */
+/** Imports the host's functions, and makes each stub call its own. */
 export function connectHosts(module: PhysicalModuleStorage, stubs: readonly HostStub[]): void {
+  const first = importCount(module, "func");
   const places = stubs.map(({ name }) => position(module.functions, name)!);
   const calls = stubs.map(({ host, from }, index): HostFunction => {
     const { params, results } = signatureAt(module, module.functions[places[index]!]!.typeIdx);
     return { module: from, name: host, params, results };
   });
   importHostFunctions(module, calls);
-  calls.forEach(({ params }, funcIdx) =>
-    replaceBody(module, places[funcIdx], {
+  calls.forEach(({ params }, at) =>
+    replaceBody(module, places[at], {
       locals: [],
-      body: [...params.map((_, index) => localGet(index)), { op: "call", funcIdx }],
+      body: [...params.map((_, index) => localGet(index)), { op: "call", funcIdx: first + at }],
     }),
   );
 }

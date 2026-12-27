@@ -23,6 +23,7 @@ export function sharedBytesModule(): Uint8Array {
     name: SHARED_BYTES_MEMORY,
     desc: { kind: "memory", min: 1, max: SHARED_BYTES_PAGES, shared: true },
   });
+  module.globals.push({ name: "mailbox", type: { kind: "i32" }, mutable: true, init: [{ op: "i32.const", value: 0 }] });
   const names = Object.keys(SHARED_BYTES) as SharedBytesFunction[];
   const bodies = sharedBytesBodies((name) => call(names.indexOf(name)));
   names.forEach((name, index) => {

@@ -5,6 +5,7 @@ import type { WasmModule, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
 import { domCapabilityImportContracts } from "./dom-capability-contract.js";
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "./shared/contracts/webgpu-kernels-abi.js";
+import { SHARED_BYTES_CAPABILITY, SHARED_BYTES_IMPORT } from "./shared/contracts/shared-bytes.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
 import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
@@ -207,6 +208,12 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
     ["dom:subtree-read", "dom:subtree-write", "dom:create-element", "dom:event-listen", "dom:style-write"],
     ["f64"],
     ["f64"],
+  ),
+  // (#10122) The memory that programs on several threads share. One module, the same for all of them, has the functions.
+  [SHARED_BYTES_CAPABILITY]: capability(
+    SHARED_BYTES_CAPABILITY,
+    ["memory:share"],
+    [provider("embedder", ["none", "unknown", "wasi"], SHARED_BYTES_IMPORT)],
   ),
   [EMBEDDER_WEBGPU_KERNELS.capabilityId]: capability(
     EMBEDDER_WEBGPU_KERNELS.capabilityId,

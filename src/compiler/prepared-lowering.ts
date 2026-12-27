@@ -8,6 +8,7 @@ import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
 import { askedPosition } from "../runtime/platform/host-functions.js";
+import { connectSharedBytes } from "../runtime/platform/shared-bytes/connect-program.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { PAGE_EXCHANGE } from "../shared/contracts/page-abi.js";
@@ -136,12 +137,16 @@ export function lowerPreparedProgram(
   const passed = passes ? optimizeProgram(program, backend, options, finish) : program;
   const hidesTime = options.hideTime === true;
   // What a command does on starting is for its host to see, so it does not start now.
-  if (command) return { module: toWasiCommand(finish(passed), hidesTime), started: false };
+  if (command)
+    return { module: connectSharedBytes(toWasiCommand(finish(passed), hidesTime), !hidesTime), started: false };
   const services = options.hostServices;
   const module = finish(passed, services ? (program) => startModule(trappingOnServices(program)) : startModule);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
   const started = optimizes && passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
-  const finished = services ? withHostServices(module, hidesTime) : module;
+  const finished = connectSharedBytes(
+    services ? withHostServices(module, hidesTime) : module,
+    services === true && !hidesTime,
+  );
   if (separate && regExpSlots) return { ...separateRegExp(finished, regExpSlots), started };
   return { module: finished, started };
 }

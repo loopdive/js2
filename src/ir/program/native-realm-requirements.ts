@@ -50,6 +50,7 @@ import {
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
   SHARED_BUFFER_RESIZE_CONTRACTS,
+  SHARED_MEMORY_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
   BUFFER_RESIZE_CONTRACTS,
   BUFFER_TRANSFER_CONTRACTS,
@@ -795,7 +796,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
-  bufferFamily(SHARED_BUFFER_CREATION, [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS], BUFFER_FAMILY),
+  bufferFamily(
+    SHARED_BUFFER_CREATION,
+    [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS, ...SHARED_MEMORY_CONTRACTS],
+    BUFFER_FAMILY,
+  ),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone. (#8402) Math holds
   // every member the realm calls natively, because a key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any
   // of them.

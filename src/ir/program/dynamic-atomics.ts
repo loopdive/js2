@@ -3,6 +3,7 @@
  * (#8540) §25.4 The Atomics functions, as algorithms of the realm's plain object (`REALM_OBJECT_ALGORITHMS`,
  * `dynamic-prototype-methods.ts`), over the contracts the TypedArrays have. A program of the Prepared path is one
  * agent: nothing runs between an element's Get and its Set, so the specification's steps are atomic as they stand.
+ * (#10122) Where it shares its buffers' bytes with programs on other threads they are `dynamic-shared-memory.ts`'.
  *
  * Every function on an element validates its TypedArray and its index first ({@link onIntegerTypedArray},
  * {@link atAtomicIndex}), then converts its operands to its content type (`dynamic-atomic-content.ts`). The ones that
@@ -18,21 +19,31 @@ import { byContent, carriedText, type AtomicContent, type AtomicOperation } from
 import { toIndex } from "./dynamic-buffer.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { branded, requireBrand } from "./dynamic-builtin-methods.js";
-import {
-  addWaiter,
-  asyncResult,
-  letAgentsRun,
-  mayHoldWaiters,
-  notifyWaiters,
-  passTime,
-  type WaitedElement,
-} from "./dynamic-agent-waiters.js";
+import { asyncResult, letAgentsRun, notifyWaiters, passTime } from "./dynamic-agent-waiters.js";
 import { integerOrInfinity, nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { paddedArguments, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeError, rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import {
+  blockThread,
+  enlisted,
+  notifyPrograms,
+  promiseFor,
+  replaceElement,
+  untilUndisturbed,
+} from "./dynamic-shared-memory.js";
 import { heldElementConstructors, isElementType } from "./dynamic-typed-array-content.js";
 import { anyOf, boxedBoolean, type Arm } from "./dynamic-value-chains.js";
-import { CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { addWaiter, mayHoldWaiters, placeOf, type WaitedElement } from "./dynamic-waiter-list.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  booleanConst,
+  booleanOf,
+  carried,
+  numberConst,
+  statementIf,
+} from "./dynamic-value-types.js";
 
 /** A validated element: its TypedArray and its index there (a Number). */
 interface AtomicElement {
@@ -192,11 +203,21 @@ const readModifyWrite = (name: AtomicsMethod, operation?: AtomicOperation): Algo
     const { instr, typedArray, index } = element;
     const [operand, old] = [b.fresh(), b.fresh()];
     const written = operation === undefined ? operand : b.fresh();
+    const converted = [...content.operand(instr, value!, operand), ...revalidate(b, element)];
+    const read = (r: IrValueId) => readElement(b, content, element, r);
+    const combine = (r: IrValueId) =>
+      operation === undefined ? [] : content.combine(instr, operation, r, operand, written);
+    if (b.program.objects.sharesBytes) {
+      const attempt = (seen: IrValueId, done: IrValueId) => [
+        ...combine(seen),
+        ...replaceElement(b, instr, content, element, [seen, written], done),
+      ];
+      return [...converted, ...untilUndisturbed(b, read, attempt, result)];
+    }
     return [
-      ...content.operand(instr, value!, operand),
-      ...revalidate(b, element),
-      ...readElement(b, content, element, old),
-      ...(operation === undefined ? [] : content.combine(instr, operation, old, operand, written)),
+      ...converted,
+      ...read(old),
+      ...combine(old),
       content.write(typedArray, index, written),
       carried(old, result),
     ];
@@ -206,11 +227,28 @@ const readModifyWrite = (name: AtomicsMethod, operation?: AtomicOperation): Algo
 const compareExchange = onContent("compareExchange", (b, content, element, [expected, replacement], result) => {
   const { instr, typedArray, type, index } = element;
   const [expectedOperand, replacementOperand, old, same] = Array.from({ length: 4 }, b.fresh);
-  return [
+  const converted = [
     ...content.operand(instr, expected!, expectedOperand!),
     ...content.operand(instr, replacement!, replacementOperand!),
     ...revalidate(b, element),
-    ...readElement(b, content, element, old!),
+  ];
+  const read = (r: IrValueId) => readElement(b, content, element, r);
+  if (b.program.objects.sharesBytes) {
+    const attempt = (seen: IrValueId, done: IrValueId) => [
+      ...content.sameBits(instr, type, seen, expectedOperand!, same!),
+      b.branch(
+        same!,
+        (r) => replaceElement(b, instr, content, element, [seen, replacementOperand!], r),
+        (r) => [booleanConst(true, r)],
+        done,
+        BOOLEAN,
+      ),
+    ];
+    return [...converted, ...untilUndisturbed(b, read, attempt, result)];
+  }
+  return [
+    ...converted,
+    ...read(old!),
     ...content.sameBits(instr, type, old!, expectedOperand!, same!),
     statementIf(same!, [content.write(typedArray, index, replacementOperand!)]),
     carried(old!, result),
@@ -260,6 +298,8 @@ interface WaitMode {
   readonly admit: (b: ObjectStaticBuilders, instr: IrInstr, wait: Arm) => Arm;
   /** The wait at `element` for `timeout` milliseconds, which are more than 0 (Infinity: without end). */
   readonly suspend: (b: ObjectStaticBuilders, instr: IrInstr, element: WaitedElement, timeout: IrValueId) => Arm;
+  /** (#10122) The same of a waiter that is in the list of all programs already. */
+  readonly suspendAmongPrograms: typeof blockThread;
 }
 
 /**
@@ -286,6 +326,7 @@ const blocking: WaitMode = {
       ),
     ];
   },
+  suspendAmongPrograms: blockThread,
 };
 
 /** (#8846) The agent goes on, and a promise stands for the wait: a program that calls it holds Promises. */
@@ -297,7 +338,11 @@ const promised: WaitMode = {
   admit: (_b, _instr, wait) => wait,
   suspend: (b, instr, element, timeout) => (r) => {
     const promise = b.fresh();
-    return [...addWaiter(b, instr, element, timeout, promise), ...asyncResult(b, instr, true, promise, r)];
+    return [...addWaiter(b, instr, placeOf(b, element), timeout, promise), ...asyncResult(b, instr, true, promise, r)];
+  },
+  suspendAmongPrograms: (b, instr, waiter, timeout) => (r) => {
+    const promise = b.fresh();
+    return [...promiseFor(b, instr, waiter, timeout, promise), ...asyncResult(b, instr, true, promise, r)];
   },
 };
 
@@ -319,7 +364,7 @@ function toTimeout(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, re
 
 /** DoWait (§25.4.3.14) of `Atomics.<name>` on an element of a shared buffer. */
 const doWait =
-  (name: "wait" | "waitAsync", { answer, admit, suspend }: WaitMode): Algorithm =>
+  (name: "wait" | "waitAsync", { answer, admit, suspend, suspendAmongPrograms }: WaitMode): Algorithm =>
   (b, { instr, args }, result) => {
     const padded = elementArguments(b, instr, name, args);
     const [typedArray, requested, value, limit] = padded.values as [IrValueId, IrValueId, IrValueId, IrValueId];
@@ -328,22 +373,26 @@ const doWait =
       (content: AtomicContent): Arm =>
       (r) => {
         const [expected, timeout, old, equal, zero, waits] = Array.from({ length: 6 }, b.fresh);
-        const awaited: Arm = (s) => [
-          numberConst(0, zero!),
-          booleanOf("f64.lt", zero!, timeout!, waits!),
-          b.branch(
-            waits!,
-            suspend(b, instr, { typedArray, index }, timeout!),
-            answer(b, instr, "timed-out"),
-            s,
-            CARRIER,
-          ),
-        ];
-        const compared: Arm = (s) => [
-          ...readElement(b, content, { instr, typedArray, index }, old!),
-          ...content.sameBits(instr, type, old!, expected!, equal!),
-          b.branch(equal!, awaited, answer(b, instr, "not-equal"), s, CARRIER),
-        ];
+        const element = { typedArray, index };
+        const [timedOut, notEqual] = [answer(b, instr, "timed-out"), answer(b, instr, "not-equal")];
+        const whereItWaits =
+          (wait: Arm, otherwise: Arm): Arm =>
+          (s) => [
+            numberConst(0, zero!),
+            booleanOf("f64.lt", zero!, timeout!, waits!),
+            b.branch(waits!, wait, otherwise, s, CARRIER),
+          ];
+        const whereEqual =
+          (whole: Arm): Arm =>
+          (s) => [
+            ...readElement(b, content, { instr, ...element }, old!),
+            ...content.sameBits(instr, type, old!, expected!, equal!),
+            b.branch(equal!, whole, notEqual, s, CARRIER),
+          ];
+        const suspended = (waiter: IrValueId) => suspendAmongPrograms(b, instr, waiter, timeout!);
+        const compared = b.program.objects.sharesBytes
+          ? whereItWaits(enlisted(b, instr, content, element, expected!, suspended, notEqual), whereEqual(timedOut))
+          : whereEqual(whereItWaits(suspend(b, instr, element, timeout!), timedOut));
         return [
           ...content.operand(instr, value, expected!),
           ...toTimeout(b, instr, limit, timeout!),
@@ -368,6 +417,12 @@ const doWait =
     return [...padded.instrs, ...onIntegerTypedArray(b, instr, name, typedArray, WAITABLE_ELEMENTS, onShared)(result)];
   };
 
+/** The waiters at `element` that `notify` wakes, at most `limit`; their number into `woken`. */
+function wakeWaiters(b: ObjectStaticBuilders, element: AtomicElement, limit: IrValueId, woken: IrValueId): IrInstr[] {
+  if (b.program.objects.sharesBytes) return notifyPrograms(b, element.instr, element, limit, woken);
+  return mayHoldWaiters(b.program) ? notifyWaiters(b, element.instr, element, limit, woken) : [numberConst(0, woken)];
+}
+
 /** §25.4.15: an absent count is no limit; one below 1 wakes nobody. */
 const notify = onElement(
   "notify",
@@ -384,7 +439,7 @@ const notify = onElement(
         limit,
         F64,
       ),
-      ...(mayHoldWaiters(b.program) ? notifyWaiters(b, instr, element, limit, woken) : [numberConst(0, woken)]),
+      ...wakeWaiters(b, element, limit, woken),
       b.intrinsic(instr, "js.number.box", [woken], result),
     ];
   },

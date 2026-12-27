@@ -724,14 +724,19 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
   NATIVE_STRING_METHOD_NAMES.has(node.name.text) &&
   !namesOwnKey(node.name, declaresMember);
 
+/** (#10122) Whether the program names the bytes of a shared buffer, or takes some by their name. */
+const namesSharedBytes = (identifiers: ReadonlySet<string>): boolean =>
+  [AGENT_ENTRIES.sharedBufferName, AGENT_ENTRIES.sharedBufferNamed].some((name) => identifiers.has(name));
+
 /** What the `identifiers` and `families` of a program say about how its agent runs. */
 const entryFacts = (
   sourceFiles: readonly ts.SourceFile[],
   identifiers: ReadonlySet<string>,
   families: ReadonlySet<RealmFamily>,
   { isCommand = false, moduleNamespaces = false, yieldsToHost = false }: ProgramLane,
-) =>
-  whereTrue({
+) => {
+  const sharesBytes = namesSharedBytes(identifiers);
+  return whereTrue({
     isCommand,
     moduleNamespaces,
     schedulesAgents: identifiers.has(AGENT_ENTRIES.scheduler),
@@ -739,8 +744,13 @@ const entryFacts = (
     tracksRejections: identifiers.has(TRACK_REJECTIONS_ENTRY),
     carriesAsyncContext: identifiers.has(ASYNC_CONTEXT_ENTRY),
     emulatesUndefined: emulatesUndefined(identifiers, sourceFiles),
-    yieldsToHost: yieldsToHost && (identifiers.has("queueMicrotask") || holdsWaiters(families)),
+    sharesBytes,
+    // A buffer of another program may grow.
+    resizableBuffers: sharesBytes,
+    // Its thread sleeps itself, so that a waiter of another one can wake it.
+    yieldsToHost: yieldsToHost && !sharesBytes && (identifiers.has("queueMicrotask") || holdsWaiters(families)),
   });
+};
 
 /** A literal key calls a String method that takes a pattern too (`s["match"](…)`). */
 const namesPatternMethod = (memberNames: ReadonlySet<string>): boolean =>
@@ -963,6 +973,7 @@ export function programObjects(
   if (rootless || derivedClasses || methods.reads(PROTO_KEY)) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
+  if (namesSharedBytes(identifiers)) realmFamilies.add("sharedBuffer");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
   iteratorKey = (iterates && reserveTrappedIteration(realmFamilies, computedRead, methods)) || iteratorKey;
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {

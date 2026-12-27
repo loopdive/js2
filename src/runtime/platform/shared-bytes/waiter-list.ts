@@ -6,7 +6,19 @@
 import type { SharedBytesFunction } from "../../../shared/contracts/shared-bytes.js";
 import { get, i32, I32, op, set, when } from "../../../wasm/model/instruction-builders.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { allocateWords, assign, at, atomic, type Body, field, guarded, load, store, WORD } from "./shared-words.js";
+import {
+  allocateWords,
+  assign,
+  at,
+  atomic,
+  type Body,
+  field,
+  guarded,
+  load,
+  type Place,
+  store,
+  WORD,
+} from "./shared-words.js";
 
 const RECORD = { next: 0, previous: 4, address: 8, mailbox: 12, woken: 16, size: 24 } as const;
 
@@ -53,13 +65,27 @@ const nanoseconds = (milliseconds: Instr[]): Instr[] => [
   op("i64.trunc_sat_f64_s"),
 ];
 
+/** The word that the waiters of this instance are woken through, which the first who asks for it takes. */
+const MAILBOX: { readonly get: Instr; readonly set: Instr } = {
+  get: { op: "global.get", index: 0 },
+  set: { op: "global.set", index: 0 },
+};
+/** `fresh` is a local for it. */
+const openMailbox = (fresh: number): Instr[] => [
+  MAILBOX.get,
+  op("i32.eqz"),
+  when([...guarded(newRecord(fresh, 8)), get(fresh), MAILBOX.set]),
+];
+const mailbox: Place = { base: [MAILBOX.get], offset: 0 };
+
 /** `own` calls another function of the module. */
 export function listBodies(own: (name: SharedBytesFunction) => Instr) {
   const enlist = (): Body => {
-    const [address, size, expected, mailbox, waiter, last] = [0, 1, 2, 3, 4, 5];
+    const [address, size, expected, waiter, last] = [0, 1, 2, 3, 4];
     return {
       locals: [I32, I32],
       body: [
+        ...openMailbox(last),
         ...guarded([
           ...[get(address), get(size), own("read"), get(expected), op("i64.eq")],
           when([
@@ -72,7 +98,7 @@ export function listBodies(own: (name: SharedBytesFunction) => Instr) {
               ...setLink(waiter, "next", [i32(0)]),
               ...setLink(waiter, "previous", [get(last)]),
               ...setLink(waiter, "address", [get(address)]),
-              ...setLink(waiter, "mailbox", [get(mailbox)]),
+              ...setLink(waiter, "mailbox", [MAILBOX.get]),
               ...setLink(waiter, "woken", [i32(0)]),
               get(last),
               when(setLink(last, "next", [get(waiter)]), store(at(WORD.first), [get(waiter)])),
@@ -85,14 +111,14 @@ export function listBodies(own: (name: SharedBytesFunction) => Instr) {
     };
   };
   const notify = (): Body => {
-    const [address, most, woken, waiter, next, previous, mailbox] = [0, 1, 2, 3, 4, 5, 6];
+    const [address, most, woken, waiter, next, previous, box] = [0, 1, 2, 3, 4, 5, 6];
     const wake: Instr[] = [
       ...unlink(waiter, next, previous),
-      ...assign(mailbox, link(waiter, "mailbox")),
+      ...assign(box, link(waiter, "mailbox")),
       ...setLink(waiter, "woken", [i32(1)]),
-      ...atomic("i32.atomic.rmw.add", field(mailbox, 0), [i32(1)]),
+      ...atomic("i32.atomic.rmw.add", field(box, 0), [i32(1)]),
       op("drop"),
-      ...atomic("memory.atomic.notify", field(mailbox, 0), [i32(-1)]),
+      ...atomic("memory.atomic.notify", field(box, 0), [i32(-1)]),
       op("drop"),
       ...assign(woken, [get(woken), i32(1), op("i32.add")]),
     ];
@@ -131,16 +157,13 @@ export function listBodies(own: (name: SharedBytesFunction) => Instr) {
       ],
     };
   };
-  const mailbox = 0;
   return {
     enlist: enlist(),
     notify: notify(),
     leave: leave(),
     isWoken: { body: link(0, "woken") },
-    openMailbox: { locals: [I32], body: [...guarded(newRecord(0, 8)), get(0)] },
-    mail: { body: load(field(mailbox, 0)) },
-    sleep: {
-      body: [...atomic("memory.atomic.wait32", field(mailbox, 0), [get(1)], nanoseconds([get(2)])), op("drop")],
-    },
+    mail: { locals: [I32], body: [...openMailbox(0), ...load(mailbox)] },
+    // Whoever sleeps has asked for the mail before.
+    sleep: { body: [...atomic("memory.atomic.wait32", mailbox, [get(0)], nanoseconds([get(1)])), op("drop")] },
   } satisfies Partial<Record<SharedBytesFunction, Body>>;
 }

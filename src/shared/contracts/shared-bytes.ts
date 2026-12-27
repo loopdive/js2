@@ -8,6 +8,7 @@
 /** The module that a program imports them from, and what that one imports the memory as. */
 export const SHARED_BYTES_IMPORT = "js2:shared-bytes";
 export const SHARED_BYTES_MEMORY = "memory";
+export const SHARED_BYTES_CAPABILITY = "shared-bytes";
 /** The most pages the memory can have. Every import of it says the same number. */
 export const SHARED_BYTES_PAGES = 32_768;
 
@@ -35,22 +36,23 @@ export const SHARED_BYTES = {
   write: { params: ["i32", "i32", "i64"], results: [] },
   /** `(address, size, expected, replacement) -> bits` that were there. It writes where those are the expected ones. */
   exchange: { params: ["i32", "i32", "i64", "i64"], results: ["i64"] },
-  /** `() -> mailbox`: a number that changes whenever one of the waiters with this mailbox is woken. */
-  openMailbox: { params: [], results: ["i32"] },
   /**
-   * `(address, size, expected, mailbox) -> waiter`, the last one in the list; 0 where the element is not as expected. Nobody
-   * can come between the comparison and the list. Each waiter has to be {@link SHARED_BYTES.leave}d.
+   * `(address, size, expected) -> waiter`, the last one in the list; 0 where the element is not as expected. Nobody can come
+   * between the comparison and the list. Each waiter has to be {@link SHARED_BYTES.leave}d.
    */
-  enlist: { params: ["i32", "i32", "i64", "i32"], results: ["i32"] },
+  enlist: { params: ["i32", "i32", "i64"], results: ["i32"] },
   /** `(address, most) -> woken`: takes the first waiters for the address out of the list. */
   notify: { params: ["i32", "f64"], results: ["i32"] },
   /** `(waiter) -> woken`, or 0 as long as it is in the list. */
   isWoken: { params: ["i32"], results: ["i32"] },
   /** `(waiter) -> woken`: takes it out of the list if it still is there, and forgets it. */
   leave: { params: ["i32"], results: ["i32"] },
-  /** `(mailbox) -> number`. */
-  mail: { params: ["i32"], results: ["i32"] },
-  /** `(mailbox, number, milliseconds)`: sleeps until the mailbox has another number, or for that time at most. */
-  sleep: { params: ["i32", "i32", "f64"], results: [] },
+  /** `() -> mail`: a number that changes whenever one of the waiters of this instance is woken. */
+  mail: { params: [], results: ["i32"] },
+  /** `(mail, milliseconds)`: sleeps until there is other mail, or for that time at most. */
+  sleep: { params: ["i32", "f64"], results: [] },
 } as const satisfies Record<string, Signature>;
 export type SharedBytesFunction = keyof typeof SHARED_BYTES;
+
+/** The name that a program's function for one of them ends with, until the finished program imports it. */
+export const sharedBytesStub = (name: SharedBytesFunction): string => `shared-bytes:${name}`;

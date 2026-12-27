@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { EMBEDDER_WEBGPU_KERNELS, WEBGPU_KERNEL_HOST } from "./shared/contracts/webgpu-kernels-abi.js";
+import { SHARED_BYTES_CAPABILITY, SHARED_BYTES_IMPORT } from "./shared/contracts/shared-bytes.js";
 import { JS_STRING_COPIES, JS_STRING_MODULE } from "./shared/contracts/text-copy-abi.js";
 import type { ImportDescriptor, ImportIntent } from "./index.js";
 import type { WasmModule } from "./ir/types.js";
@@ -404,6 +405,14 @@ function classifyNonEnvImport(module: string, name: string, linkedNamespaces: Re
   if (module === "wasi_snapshot_preview1" || module.startsWith("node:")) {
     return policy("platform-capability", module, 4398, false, "declared platform/provider ABI");
   }
+  if (module === SHARED_BYTES_IMPORT)
+    return policy(
+      "platform-capability",
+      SHARED_BYTES_CAPABILITY,
+      10122,
+      false,
+      "the memory that programs on threads share",
+    );
   if (module === WEBGPU_KERNEL_HOST) {
     const family = EMBEDDER_WEBGPU_KERNELS.capabilityId;
     return policy("platform-capability", family, 9883, false, "explicit embedder graphics processor for kernels");

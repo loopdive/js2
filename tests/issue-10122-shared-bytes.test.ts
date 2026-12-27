@@ -86,12 +86,11 @@ describe("#10122 shared bytes", () => {
 
   const WAIT = `
     const [block, limit] = args;
-    const mailbox = bytes.openMailbox();
-    const waiter = bytes.enlist(block, 4, 0n, mailbox);
+    const waiter = bytes.enlist(block, 4, 0n);
     if (waiter === 0) return "not-equal";
     const end = performance.now() + limit;
-    for (let mail = bytes.mail(mailbox); !bytes.isWoken(waiter) && performance.now() < end; mail = bytes.mail(mailbox))
-      bytes.sleep(mailbox, mail, end - performance.now());
+    for (let mail = bytes.mail(); !bytes.isWoken(waiter) && performance.now() < end; mail = bytes.mail())
+      bytes.sleep(mail, end - performance.now());
     return bytes.leave(waiter) ? "ok" : "timed-out";`;
 
   it("wakes as many threads as it is told to, and the others time out", async () => {
@@ -111,13 +110,12 @@ describe("#10122 shared bytes", () => {
   it("wakes in the order of the waits, and uses a record again", () => {
     const bytes = attach(newMemory());
     const block = bytes.allocate(8, 8);
-    const mailbox = bytes.openMailbox();
-    const waiters = [0, 4, 0, 0].map((place) => bytes.enlist(block + place, 4, 0n, mailbox));
+    const waiters = [0, 4, 0, 0].map((place) => bytes.enlist(block + place, 4, 0n));
     const woken = () => waiters.map((waiter) => bytes.isWoken(waiter));
     expect([bytes.notify(block, 0.5), bytes.notify(block, 0)]).toEqual([1, 0]);
     expect(woken()).toEqual([1, 0, 0, 0]);
-    expect([bytes.leave(waiters[2]!), bytes.mail(mailbox)]).toEqual([0, 1]);
-    const again = bytes.enlist(block, 4, 0n, mailbox);
+    expect([bytes.leave(waiters[2]!), bytes.mail()]).toEqual([0, 1]);
+    const again = bytes.enlist(block, 4, 0n);
     expect(again).toBe(waiters[2]);
     expect(bytes.notify(block, 1)).toBe(1);
     expect(woken()).toEqual([1, 0, 0, 1]);
