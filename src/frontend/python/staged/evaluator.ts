@@ -110,8 +110,8 @@ export class Evaluator {
     /** Whether a list whose length only the run knows can become one of the residual program. */
     readonly hasLaterLists: boolean,
     readonly builtins: ReadonlyMap<string, Value>,
-    /** The module `name`, which runs when it is first asked for. */
-    readonly importModule: (name: string, at: Node) => ModuleObject,
+    /** The module `name`, which runs when it is first asked for; undefined: there is none. */
+    readonly findModule: (name: string, at: Node) => ModuleObject | undefined,
     /** The module `name` in a library, which the library imports itself. */
     readonly partOf: (library: ModuleObject, name: string, at: Node) => ModuleObject | undefined,
     /** The loops that set something in their first pass which is needed behind them. */
@@ -119,6 +119,11 @@ export class Evaluator {
     readonly live?: Live,
   ) {
     this.heap = live?.heap ?? new Heap();
+  }
+
+  /** The module `name` and, before it, the packages that it is in. */
+  importModule(name: string, at: Node): ModuleObject {
+    return this.findModule(name, at) ?? raise("ModuleNotFoundError", `No module named '${name}'`, at);
   }
 
   call(callee: Value, args: Arguments, at: Node): Value {

@@ -422,7 +422,7 @@ function classifyNonEnvImport(module: string, name: string, linkedNamespaces: Re
 
 /** Build a deterministic, machine-readable policy inventory for every import. */
 export function buildHostImportInventory(
-  mod: WasmModule,
+  mod: WasmModule<unknown>,
   envManifest: readonly ImportDescriptor[],
   linkedNamespaces: readonly string[] = [],
   environment?: CompileEnvironment,

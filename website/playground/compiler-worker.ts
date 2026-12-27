@@ -1,10 +1,22 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#10042) Compiles and runs the code snippets of the website, away from the page, which can end an endless loop. */
+/**
+ * Compiles away from the page, which stays quick and can end an endless loop: the code snippets of the website, which
+ * also run here (#10042), and the optimized build whose size the playground shows. One worker for both, because each
+ * worker's script holds a compiler of its own.
+ */
 import type { CompileError } from "../../src/index.js";
 import { compileProgram } from "./compile-program.js";
+import { optimizedSize, type OptimizedSize, type SizeRequest } from "./optimized-build.js";
 import type { LinkedProgram } from "./program-link.js";
 import { instantiateStandalone, mainAnswer, type StandaloneInstance } from "./standalone-embedder.js";
 import "./ts-lib-files.js";
+
+export type CompilerRequest =
+  | { readonly kind: "run"; readonly files: LinkedProgram }
+  | { readonly kind: "measure"; readonly program: SizeRequest };
+
+/** `undefined` for a program without an optimized build. */
+export type SizeMessage = OptimizedSize | undefined;
 
 export type SnippetMessage =
   | { readonly kind: "compiling" | "running" }
@@ -39,6 +51,12 @@ async function run(files: LinkedProgram): Promise<void> {
   send({ kind: "done", compileTime });
 }
 
-self.addEventListener("message", ({ data }: MessageEvent<LinkedProgram>) => {
-  run(data).catch((error: unknown) => send({ kind: "error", text: String(error) }));
+self.addEventListener("message", ({ data }: MessageEvent<CompilerRequest>) => {
+  if (data.kind === "run") run(data.files).catch((error: unknown) => send({ kind: "error", text: String(error) }));
+  else {
+    optimizedSize(data.program).then(
+      (size) => self.postMessage(size satisfies SizeMessage),
+      () => self.postMessage(undefined satisfies SizeMessage),
+    );
+  }
 });

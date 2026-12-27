@@ -10,7 +10,7 @@ import { FORMATS_MODULE } from "./library.js";
 import { type Conversion, percentParts } from "./percent.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isOptional } from "./optionals.js";
-import { isInteger } from "./objects/integers.js";
+import { isInteger } from "./objects/integer-values.js";
 import { reprOf, textOf } from "./texts.js";
 import { elementsOf, isTuple, isTupleValue } from "./tuples.js";
 import { OBJECT, type ValueType } from "./types.js";

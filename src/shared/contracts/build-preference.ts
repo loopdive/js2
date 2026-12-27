@@ -13,6 +13,9 @@ export type BuildPreference = "fast" | "compact" | "quick-build";
  */
 export type LaneWidth = 128 | "open";
 
+/** (#10170) `CompileOptions.optimizer`: what optimizes the finished module in front of Binaryen. */
+export type ModuleOptimizer = "llvm";
+
 /** What the compile options leave to the passes over the IR. No choice changes a result. */
 export interface BuildChoices {
   /** (#9027) `CompileOptions.prefer`. */

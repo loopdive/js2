@@ -329,6 +329,7 @@ export class ModuleObject {
     readonly cells: Cells,
     /** Of a module that nobody has, the first use of a name is refused. */
     readonly origin: "program" | "library" | "absent",
+    readonly fileName = "unknown location",
   ) {}
 }
 

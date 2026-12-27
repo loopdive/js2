@@ -18,6 +18,7 @@ import {
   requiredPreparedAbortBodies,
   requiredPreparedEmission,
 } from "../src/test262/test262-prepared-entry.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -98,7 +99,7 @@ async function build(propertyReadProfiling?: PropertyReadProfiling) {
     expect(result.errors.map((e) => e.message)).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const captured = spy.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(spy);
     if (!captured) throw new Error("Missing module");
     const mod = new WebAssembly.Module(result.binary);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
