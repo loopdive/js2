@@ -5,7 +5,7 @@
 import { ERROR_CAPTURE_STACK_TRACE } from "../../../runtime/contracts/realm-error-family.js";
 import type { ts } from "../../../ts-api.js";
 import { asOfArray } from "./engine-properties.js";
-import { join, type Known, NONE, objectsOf } from "./known.js";
+import { join, keep, type Known, NONE, objectsOf, type Type } from "./known.js";
 import {
   type AbstractObject,
   ANY,
@@ -34,12 +34,19 @@ const KEEPS =
 /** (#9765) These store what they get in a typed array, which converts it. */
 const CONVERTS = /^%TypedArray%\.(of|prototype\.fill)$/;
 
+/** These read `then` and the constructor of their object, and only hand on or call what they get. */
+const ON_PROMISES = /^Promise\.prototype\.(then|catch|finally)$/;
+
+/** These call what they get after the pattern, where it is a function. */
+const REPLACES = /^String\.prototype\.replace(All)?$/;
+
 /**
  * (#9902) These turn what they get into text at most itself, as a key or as `this`, but nothing that it holds. For any
  * other, all it holds counts.
  */
 const LEAVES_HELD: readonly RegExp[] = [
   /^(Reflect|Math|WeakMap|WeakSet|Map|Set|Number)(\.|$)/,
+  ON_PROMISES,
   // These two make a key of what a list holds.
   /^Object(\.(?!fromEntries$|groupBy$).*)?$/,
   /^(Function\.prototype\.toString|JSON\.stringify|Array\.isArray|parseFloat|parseInt)$/,
@@ -67,14 +74,20 @@ const likeArrays = (value: Known): Known => ({
 const isOnlyArray = ({ types, open }: Known): boolean =>
   !open && [...types].every((type) => typeof type !== "string" && type.isBuiltIn && type.origin.at === "Array");
 
+const isNoFunction = (type: Type): boolean => typeof type === "string" || type.code === undefined;
+
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
   if (path === "Object.create") return argumentsFrom(args, 1);
+  // It reads no text of a function that gets the properties. Any other object keeps the general layout.
+  if (path === "Object.defineProperties") return join(keep(argument(args, 0), isNoFunction), argumentsFrom(args, 1));
   // The function that it gets only names the calls to leave out.
   if (path === `Error.${ERROR_CAPTURE_STACK_TRACE}`) return argument(args, 0);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
+  if (ON_PROMISES.test(path)) return self;
+  if (REPLACES.test(path)) return join(self, argument(args, 0), keep(argumentsFrom(args, 1), isNoFunction));
   // (#9979) It makes a text of each element, also of one that a prototype has where the array has a hole.
   if (path === "Array.prototype.join")
     return join(
@@ -162,8 +175,9 @@ export class Conversions {
   textsOfFunctions(): (code: ts.Node) => boolean {
     const converted = new Set([...this.#becomeText(), ...this.#withHeld(new Set(objectsOf(this.#unpacked)))]);
     const kept = new Set<ts.Node | string>();
+    // The text of an instance is not that of its class. Code outside the file finds the class through one that it gets.
     for (const object of this.flow.objects())
-      if (object.isHandedOut || converted.has(object)) kept.add(object.origin.at);
+      if (object.isHandedOut || (object.code && converted.has(object))) kept.add(object.origin.at);
     return (code) => kept.has(code);
   }
 

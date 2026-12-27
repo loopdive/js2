@@ -513,17 +513,21 @@ export class AbstractObject {
     return this.prototypes.open !== undefined || this.inheritsFrom("Object.prototype");
   }
 
-  /** What a read of `name` can find that the file stored, and not the language. */
-  added(name: string): Known {
-    return join(...[...this.chain()].map((each) => each.gained(name)));
+  /** What a read of `name` can find that the file stored, and not the language; `run` says what a getter counts as. */
+  added(name: string, run?: Run): Known {
+    return join(...[...this.chain()].map((each) => each.gained(name, run)));
   }
 
   /** The same without what the object inherits. */
-  gained(name: string): Known {
+  gained(name: string, run: Run = (getter) => getter): Known {
     const { builtIns } = this.progress.outside;
     const places = this.isBuiltIn && builtIns ? [this, builtIns] : [this];
     return join(
-      ...places.flatMap((each) => [...each.#held(name), each.#others, ...each.#found(each.#accessors.get, name)]),
+      ...places.flatMap((each) => [
+        ...each.#held(name),
+        each.#others,
+        ...each.#found(each.#accessors.get, name).map(run),
+      ]),
     );
   }
 

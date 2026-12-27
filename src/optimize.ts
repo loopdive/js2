@@ -16,7 +16,7 @@
  */
 
 import { inlineHintArgs } from "./inline-hints.js";
-import { buildLimits, type BuildPreference } from "./shared/contracts/build-preference.js";
+import { buildLimits, type BuildPreference, type ModuleOptimizer } from "./shared/contracts/build-preference.js";
 import {
   BINARYEN_BASE_FEATURE_FLAGS,
   BINARYEN_COMPACT_IMPORTS_DISABLE_FLAG,
@@ -151,14 +151,16 @@ const COPIED_CALLEE_OPTION = "--flexible-inline-max-function-size";
  */
 const ENLARGED_CALLER = ["--inline-max-combined-binary-size", 200_000] as const;
 
-/** What the compile options ask of Binaryen: nothing without a level or a preference, or for a quick build. */
+/** What the compile options ask of the optimizers: nothing without a level or another wish, or for a quick build. */
 export function requestedOptimization({
   prefer,
-  optimize = prefer !== undefined,
+  optimizer,
+  optimize = prefer !== undefined || optimizer !== undefined,
   target,
 }: {
   readonly optimize?: boolean | 1 | 2 | 3 | 4;
   readonly prefer?: BuildPreference;
+  readonly optimizer?: ModuleOptimizer;
   readonly target?: string;
 }): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints" | "exactTypeTests"> | undefined {
   const { optimizes, shrinks } = buildLimits(prefer);
@@ -595,6 +597,50 @@ function withBinaryenSettings<T>(binaryen: any, settings: Readonly<Record<string
   }
 }
 
+/**
+ * What js2 emits (#1580), by the names that Binaryen had for it over time. One missing makes it refuse the module.
+ *
+ * Never `Features.All` (#1973): it holds custom descriptors, sometimes without a name, and with them Binaryen turns
+ * `(ref $T)` into `(ref (exact $T))`, which V8, JavaScriptCore and Wasmtime up to 44 reject.
+ */
+const EMITTED_FEATURES = [
+  "BulkMemory",
+  "BulkMemoryOpt",
+  "MutableGlobals",
+  "SignExt",
+  "TruncSat",
+  "NontrappingFPToInt",
+  "TailCall",
+  "Multivalue",
+  "TypedFunctionReferences",
+  "Strings",
+  "GCNNLocals",
+  "RelaxedSIMD",
+  "ExtendedConst",
+  "SIMD128",
+  "Atomics",
+  "MultiMemory",
+  "CallIndirectOverlong",
+];
+
+/** The mask for Binaryen's module; a version without one of the names does without it. */
+function binaryenFeatures(
+  flags: Readonly<Record<string, number | undefined>>,
+  {
+    gc,
+    referenceTypes,
+    exceptionHandling,
+  }: Required<Pick<OptimizeOptions, "gc" | "referenceTypes" | "exceptionHandling">>,
+): number {
+  const names = [
+    ...EMITTED_FEATURES,
+    ...(gc ? ["GC", "ReferenceTypes"] : []),
+    ...(referenceTypes ? ["ReferenceTypes"] : []),
+    ...(exceptionHandling ? ["ExceptionHandling"] : []),
+  ];
+  return names.reduce((mask, name) => mask | (flags[name] ?? 0), 0);
+}
+
 function optimizeWithBinaryenModule(
   binaryen: any,
   binary: Uint8Array,
@@ -607,55 +653,17 @@ function optimizeWithBinaryenModule(
   const featureFlags = binaryen.Features ?? binaryen.features;
   if (!featureFlags) return null;
 
+  const features = binaryenFeatures(featureFlags, { gc, referenceTypes, exceptionHandling });
   let mod: any;
   try {
-    mod = binaryen.readBinary(binary);
+    // Without the features, the reader takes the module for one without GC and refuses its types (#10217).
+    mod = binaryen.readBinary(binary, features);
   } catch (e) {
     // Binaryen may not support all WasmGC features we emit
     return null;
   }
 
   try {
-    // Set features on the module. #1580: enable the full superset js2wasm
-    // can emit so wasm-opt doesn't bail on saturating-float-to-int,
-    // tail-call, multivalue, typed-function-references, or strings. The
-    // binaryen Features bitset accepts ORs; unknown flags on older binaryen
-    // simply read as 0 and are no-ops. The "All" feature mask covers
-    // everything binaryen knows about — equivalent to the CLI
-    // `--all-features`.
-    // #1973: build the mask by OR-ing the NAMED feature keys, never starting
-    // from `Features.All`. binaryen 125's `All` (0x3FFFFF) includes an *unnamed*
-    // custom-descriptors bit (0x200000) that its JS Features enum does not
-    // expose as a key, so the `CustomDescriptors !== undefined` guard below
-    // silently no-ops and `mod.optimize()` can rewrite `(ref $T)` → `(ref (exact
-    // $T))` — a type stock V8/JSC and wasmtime ≤ 44 reject. OR-ing only the
-    // named keys covers everything js2wasm emits (the explicit list below is the
-    // same superset as the non-`All` branch) without that latent bit.
-    let features = 0;
-    if (gc) features |= (featureFlags.GC ?? 0) | (featureFlags.ReferenceTypes ?? 0);
-    if (referenceTypes) features |= featureFlags.ReferenceTypes ?? 0;
-    if (exceptionHandling) features |= featureFlags.ExceptionHandling ?? 0;
-    features |= featureFlags.BulkMemory ?? 0;
-    features |= featureFlags.MutableGlobals ?? 0;
-    features |= featureFlags.SignExt ?? 0;
-    features |= featureFlags.TruncSat ?? 0;
-    features |= featureFlags.TailCall ?? 0;
-    features |= featureFlags.Multivalue ?? 0;
-    features |= featureFlags.TypedFunctionReferences ?? 0;
-    features |= featureFlags.Strings ?? 0;
-    features |= featureFlags.GCNNLocals ?? 0;
-    features |= featureFlags.RelaxedSIMD ?? 0;
-    features |= featureFlags.ExtendedConst ?? 0;
-    features |= featureFlags.SIMD128 ?? 0;
-    features |= featureFlags.Atomics ?? 0;
-    features |= featureFlags.MultiMemory ?? 0;
-    features |= featureFlags.CallIndirectOverlong ?? 0;
-    // Defensive: if a future binaryen DOES name the CustomDescriptors bit, still
-    // clear it (its GC passes introduce the unparseable exact types). On 125 the
-    // key is undefined, so OR-ing named keys above already excludes the bit.
-    if (featureFlags.CustomDescriptors !== undefined) {
-      features &= ~featureFlags.CustomDescriptors;
-    }
     mod.setFeatures(features);
 
     // `optimize` follows settings that all modules share. The try_table reshape stays with the program (#7168).

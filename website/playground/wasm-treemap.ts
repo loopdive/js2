@@ -1198,6 +1198,8 @@ export class WasmTreemap {
   private tooltip: HTMLElement;
   private treemapEl: HTMLElement;
   private infoBar: HTMLElement;
+  /** What the info bar says about the optimized build of the binary. */
+  private optimizedNote = "";
   private breadcrumbsBar: HTMLElement;
   private controlsBar: HTMLElement;
 
@@ -1354,25 +1356,35 @@ export class WasmTreemap {
     this.rebuild();
   }
 
+  /** Say `note` about the optimized build beside the size of the binary; an empty one takes it away. */
+  showOptimizedNote(note: string) {
+    this.optimizedNote = note;
+    if (this.wasmData) this.renderInfoBar(this.wasmData);
+  }
+
   private rebuild() {
     const data = this.wasmData!;
     this.totalFileSize = data.fileSize;
     this.treeRoot = this.viewMode === "functions" ? this.buildFunctionsTree(data) : this.buildSectionsTree(data);
 
+    this.renderInfoBar(data);
+    this.zoomStack = [];
+    this.renderCurrentView();
+  }
+
+  private renderInfoBar(data: WasmData) {
     // Info bar \u2014 for components, aggregate stats across embedded core modules.
     const stats = aggregateStats(data);
     this.infoBar.style.display = "flex";
     this.infoBar.textContent = [
       `${formatSize(data.fileSize)}${data.isComponent ? " (component)" : ""}`,
+      ...(this.optimizedNote ? [this.optimizedNote] : []),
       `Code: ${formatSize(stats.codeSize)}`,
       `${stats.funcs} funcs`,
       `${stats.imports} imports`,
       `${stats.exports} exports`,
       ...(data.isComponent ? [`${stats.modules} core modules`] : []),
     ].join("  \u00b7  ");
-
-    this.zoomStack = [];
-    this.renderCurrentView();
   }
 
   // ─── Tree building ────────────────────────────────────────────────────
@@ -2092,7 +2104,7 @@ function aggregateStats(data: WasmData): ModuleStats {
   return acc;
 }
 
-function formatSize(bytes: number): string {
+export function formatSize(bytes: number): string {
   if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB";
   if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";
   return bytes + " B";

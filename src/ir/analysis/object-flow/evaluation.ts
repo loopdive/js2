@@ -312,7 +312,7 @@ export class Evaluation {
     return (
       api.isIdentifier(node) &&
       isNothing({ types, open }) &&
-      this.symbolOf(node) === undefined &&
+      this.names.isMissing(this.symbolOf(node), node.text) &&
       !this.names.isDeclaredSomewhere(node.text)
     );
   }
@@ -498,6 +498,7 @@ export class Evaluation {
     // The options, whose properties it reads.
     this.flow.outside.handOut(argument(args, 1));
     const { audit, builtIns } = this.flow;
+    if (this.modules.loadsNothing(node)) return builtIns.promise(node, NONE);
     if (!audit) return open("imported module", node);
     if (importPhase(node) === "evaluate") return open("imported module", node, From.host);
     audit.importing(node);
