@@ -50,7 +50,7 @@ test("a new tip is measured only once the interval has passed since the last att
     assert.equal(step(REFRESH_INTERVAL_MS - 1, [run(fields)]), "none");
     assert.equal(step(REFRESH_INTERVAL_MS, [run(fields)]), "measure");
   }
-  // A dispatch without the IR job (a legacy rerun or bisect) is no attempt.
+  // A run without the producer job (a queue check) is no attempt.
   assert.equal(step(0, [run({ producer: "absent" })]), "measure");
 });
 
@@ -129,17 +129,11 @@ function dispatchedLinear(answers) {
   const [args, ...others] = dispatched;
   assert.deepEqual(others, []);
   const linear = args.pop();
-  assert.deepEqual(
-    args,
-    ["workflow", "run", MEASUREMENT_WORKFLOW, "--repo", "loopdive/js2", "--ref", "main"].concat(
-      ["-f", "compiler_path_measurement=true"],
-      ["-f"],
-    ),
-  );
+  assert.deepEqual(args, ["workflow", "run", MEASUREMENT_WORKFLOW, "--repo", "loopdive/js2", "--ref", "main", "-f"]);
   return linear;
 }
 
-test("refresh dispatches an IR-only, unpromoted full measurement on main, with linear memory when due (#9811)", () => {
+test("refresh dispatches a full measurement on main, with linear memory when due (#9811)", () => {
   const artifact = (head_sha, run = {}) => ({
     created_at: new Date().toISOString(),
     workflow_run: { head_sha, head_branch: "main", head_repository_id: 1, repository_id: 1, ...run },
@@ -213,10 +207,9 @@ test("the full run that the refresh dispatches starts it again at its end (#9881
   assert.match(refreshWorkflow, /ENDING_RUN: \$\{\{ inputs\.ending_run \}\}/);
 });
 
-test("the producer job name and the dispatch input exist in the measurement workflow", () => {
+test("the producer job name and the target input exist in the measurement workflow", () => {
   const workflow = fs.readFileSync(join(root, ".github/workflows", MEASUREMENT_WORKFLOW), "utf8");
   // WasmGC's job has the bare name; what the name of another lane's job ends with keeps it apart.
   assert.ok(workflow.includes(`name: ${PRODUCER_JOB}\${{ matrix.lane.suffix }}\n`));
-  assert.match(workflow, /\n {6}compiler_path_measurement:\n/);
   assert.match(workflow, /\n {6}linear_memory:\n/);
 });

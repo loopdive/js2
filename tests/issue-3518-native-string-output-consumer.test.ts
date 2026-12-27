@@ -140,7 +140,6 @@ describe("prepared source string output through the actual consumer", () => {
   });
   it.each([
     "export function run(): void { console.log(42); }",
-    'export function run(console: number): void { console.log("line"); }',
     'export function run(): void { console.log("a", "b"); }',
     'export function run(): void { console.log?.("line"); }',
   ])("keeps unsupported console shape explicit: %s", (text) => {

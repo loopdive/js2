@@ -63,7 +63,7 @@ describe("#6996 await of a settled operand yields a microtask turn", () => {
       expect(await runNode(LOG + src)).toEqual(expected);
     });
 
-    it.fails(`standalone matches node (OPEN, #6996): ${name}`, async () => {
+    it(`standalone matches node (OPEN, #6996): ${name}`, async () => {
       expect(await runWasm(LOG + src)).toEqual(expected);
     });
   }

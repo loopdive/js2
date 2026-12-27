@@ -18,11 +18,12 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
+import { compile } from "../src/index.js";
 import { restoreHostBuiltins } from "./test262-restore-builtins.js";
 import { runTest262File } from "./test262-runner.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
-type Lane = "host" | "standalone" | "wasi";
+type Lane = "standalone" | "wasi";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TEST262_ROOT = join(REPO_ROOT, "test262");
@@ -39,32 +40,23 @@ const EXACT_ROWS = [
 
 const HAVE_TEST262 = existsSync(join(TEST262_ROOT, "harness", "assert.js"));
 
-async function runControl(source: string, lane: Lane): Promise<{ value: number; imports: string[] }> {
+async function runControl(source: string, lane: Lane): Promise<number> {
   const result = await compile(source, {
     allowJs: true,
     fileName: "issue-5317-r4-join-separator.ts",
     skipSemanticDiagnostics: true,
-    ...(lane === "standalone" ? { target: "standalone" as const } : {}),
-    ...(lane === "wasi" ? { target: "wasi" as const } : {}),
+    target: lane,
   });
   expect(
     result.success,
     `${lane} control compile failed:\n${result.errors?.map((error) => `L${error.line}: ${error.message}`).join("\n") ?? ""}`,
   ).toBe(true);
-  if (!result.success) return { value: -1, imports: [] };
 
-  const module = await WebAssembly.compile(result.binary);
-  const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
-  if (lane === "standalone" || lane === "wasi") {
-    expect(imports, `${lane} join controls must emit zero imports`).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    return { value: (instance.exports as { test: () => number }).test(), imports };
-  }
-
-  const built = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
-  built.setInstance?.(instance);
-  return { value: (instance.exports as { test: () => number }).test(), imports };
+  const imports = result.imports.map((entry) => `${entry.module}::${entry.name}`);
+  const others = imports.filter((name) => lane !== "wasi" || !name.startsWith("wasi_snapshot_preview1::"));
+  expect(others, `${lane} join controls must ask nothing of the host`).toEqual([]);
+  const { instance } = await instantiateOnWasi(result.binary);
+  return (instance.exports as { test: () => number }).test();
 }
 
 /** The typed-array lane: undefined => ",", object => ToString, null => "null". */
@@ -227,19 +219,10 @@ const CONTROL_CASES = [
 
 describe("#5317 r4 — TypedArray.prototype.join separator coercion", () => {
   for (const { name, source, lanes } of CONTROL_CASES) {
-    if (lanes.some((lane) => lane === "host")) {
-      it(`host control: ${name}`, { timeout: CORPUS_TIMEOUT }, async () => {
-        expect((await runControl(source, "host")).value).toBe(0);
+    for (const lane of lanes)
+      it(`${lane} control: ${name}`, { timeout: CORPUS_TIMEOUT }, async () => {
+        expect(await runControl(source, lane)).toBe(0);
       });
-    }
-    for (const hostFreeLane of ["standalone", "wasi"] as const) {
-      if (!lanes.some((lane) => lane === hostFreeLane)) continue;
-      it(`${hostFreeLane} control: ${name}`, { timeout: CORPUS_TIMEOUT }, async () => {
-        const outcome = await runControl(source, hostFreeLane);
-        expect(outcome.value).toBe(0);
-        expect(outcome.imports).toEqual([]);
-      });
-    }
   }
 
   for (const relativePath of EXACT_ROWS) {

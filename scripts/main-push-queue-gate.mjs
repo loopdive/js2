@@ -105,7 +105,7 @@
 // `workflow_dispatch` escape hatch, which knowingly accepts one churn event.
 //
 // `--fallback <text>` declares that ANOTHER already-gated path re-lands this
-// same artifact (e.g. `refresh-baseline`'s main-repo audit copy is re-landed by
+// same artifact (e.g. a workflow's audit copy is re-landed by
 // the hourly, gated `baseline-summary-sync.yml`). When a fallback is declared,
 // the artifact cannot freeze even if this push never happens, so an UNKNOWN
 // freshness reading DEFERS instead of failing open. Only pass it when the

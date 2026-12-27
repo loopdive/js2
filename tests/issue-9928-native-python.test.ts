@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compileEvaluatedPython, compilePython, runPython } from "../src/compiler/python-program.js";
+import { PYTHON_MAIN } from "../src/native/python-c.js";
 import { nativeProgram } from "./native-helpers.js";
 
 const evaluated = (text: string, hostKernels = false) =>
@@ -27,7 +28,7 @@ describe("a Python program with torch", { timeout: 120_000 }, () => {
   });
 
   it("becomes a program for this machine", () => {
-    const program = nativeProgram(evaluated(BOTH_KINDS_OF_MEMORY), { python: true });
+    const program = nativeProgram(evaluated(BOTH_KINDS_OF_MEMORY), {}, PYTHON_MAIN);
     const { stdout, stderr, status } = program.run();
     program.remove();
     expect([String(stdout), stderr, status]).toEqual([PRINTED, "", 0]);
@@ -47,18 +48,18 @@ void js2_pytorch_gelu(const memory *m, unsigned to, unsigned x, int count) {
       "import torch\nprint(torch.nn.functional.gelu(torch.tensor([1.0, 2.0, 3.0])).tolist())",
       true,
     );
-    const program = nativeProgram(binary, { python: true, library: { module: "pytorch", link: [source] } });
+    const program = nativeProgram(binary, { library: { module: "pytorch", link: [source] } }, PYTHON_MAIN);
     const { stdout } = program.run();
     program.remove();
     rmSync(folder, { recursive: true });
     expect(String(stdout)).toBe("[2.0, 4.0, 6.0]\n");
-    expect(() => nativeProgram(binary, { python: true })).toThrow("the import pytorch.gelu");
+    expect(() => nativeProgram(binary, {}, PYTHON_MAIN)).toThrow("the import pytorch.gelu");
   });
 });
 
 it("prints every character, and an exception on the other stream", { timeout: 60_000 }, () => {
   const text = 'print("a\u00fc\u20ac")\nraise ValueError("n\u00f6")\n';
-  const program = nativeProgram(compilePython(text, { backend: "linear" }), { python: true });
+  const program = nativeProgram(compilePython(text, { backend: "linear" }), {}, PYTHON_MAIN);
   const { stdout, stderr, status } = program.run();
   program.remove();
   expect([String(stdout), stderr, status]).toEqual(["a\u00fc\u20ac\n", "ValueError: n\u00f6\n", 1]);

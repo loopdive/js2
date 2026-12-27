@@ -9,7 +9,8 @@ import {
 import { runSink } from "../src/experimental/bytecode/bytecode-vm.js";
 import type { IrObjectStructLowering } from "../src/ir/backend/handles.js";
 import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
-import { type IrFunction, type IrLowerResolver, asBlockId, asValueId, irVal } from "../src/ir/index.js";
+import { type IrFunction, asBlockId, asValueId, irVal } from "../src/ir/nodes.js";
+import { type IrLowerResolver } from "../src/ir/lower.js";
 // #1584 (a0-tail): the REAL production lowerer, generic over the sink. The arm
 // at the bottom of this file drives it (not a hand-lowerer) through a
 // BytecodeEmitter for the #1715 three functions — the (a0) acceptance criterion.

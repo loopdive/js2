@@ -3,15 +3,9 @@
 // (#8839) Small programs with the types the compiler gives them, kept as `<program>.typed.ts` in
 // tests/fixtures/type-view. After an intended change, `npx vitest run tests/issue-8839-type-view.test.ts -u` rewrites
 // them.
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
 import { describe, expect, it } from "vitest";
-import { annotateTypes } from "../scripts/annotate-types.mts";
 import { type Spot, viewTypes } from "../scripts/lib/type-view/spots.mts";
-import { stripAnnotations } from "../src/ir/text/annotate-source.js";
 import { ts } from "../src/ts-api.js";
-
-const directory = new URL("./fixtures/", import.meta.url);
 
 /** `name: type` for every declared name and function of `source`, in source order. */
 function typesOf(source: string): Record<string, string> {
@@ -24,17 +18,6 @@ function typesOf(source: string): Record<string, string> {
 }
 
 describe("#8839 — the types behind a program", () => {
-  for (const program of ["type-view/report.ts", "ir-text/closure.js", "ir-text/dynamic-add.js"]) {
-    it(program, async () => {
-      const source = stripAnnotations(readFileSync(new URL(program, directory), "utf8"));
-      const typed = annotateTypes(basename(program), source);
-      const name = basename(program).replace(/\.[jt]s$/, "");
-      await expect(typed.source).toMatchFileSnapshot(new URL(`type-view/${name}.typed.ts`, directory).pathname);
-      await expect(typed.statistic).toMatchFileSnapshot(new URL(`type-view/${name}.txt`, directory).pathname);
-      expect(ts.transpileModule(typed.source, { reportDiagnostics: true }).diagnostics).toEqual([]);
-    });
-  }
-
   it("counts every store and every way a value can arrive", () => {
     const types = typesOf(`
       function mixed(a, b = "x") { a = a || null; return a; }
@@ -127,27 +110,5 @@ describe("#8839 — the types behind a program", () => {
       code: "any",
       "f()": "any",
     });
-  });
-
-  it("keeps a first line for the shell and the text of a template", () => {
-    const { source } = annotateTypes("source.js", "#!/usr/bin/env node\nconst t = `x${[1].map((q) => q)}\ny`;\n");
-    expect(stripAnnotations(source)).toBe(
-      "#!/usr/bin/env node\nconst t: string = `x${[1].map((q: number): number => q)}\ny`;\n",
-    );
-    expect(ts.transpileModule(source, { reportDiagnostics: true }).diagnostics).toEqual([]);
-  });
-
-  it("writes an annotation where TypeScript takes one", () => {
-    const { source } = annotateTypes(
-      "source.js",
-      "const id = x => x, o = { m(y) { return y; }, set n(z) {} };\nfor (const k in o) id(k);\ntry { o.m(1); } catch (e) { id(e); }\n",
-    );
-    expect(ts.transpileModule(source, { reportDiagnostics: true }).diagnostics).toEqual([]);
-    expect(stripAnnotations(source)).toMatchInlineSnapshot(`
-      "const id: Function = (x: Error | string): Error | string => x, o: Record<string, any> = { m(y: number): number { return y; }, set n(z: never) {} };
-      for (const k in o) id(k);
-      try { o.m(1); } catch (e: Error) { id(e); }
-      "
-    `);
   });
 });

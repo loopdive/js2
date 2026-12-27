@@ -23,9 +23,8 @@ describe("#9824 besideLinear", { timeout: 120_000 }, () => {
     expect(plain(both.linear!)).toEqual(plain(await compile(source, { ir: true, target: "linear" })));
   });
 
-  it("refuses another target than standalone, and the direct path", async () => {
+  it("refuses another target than standalone", async () => {
     const linear = await compile("1;", { ir: true, target: "linear", besideLinear: true });
     expect(linear.errors.map(({ message }) => message).join()).toContain(`'besideLinear' with target "linear"`);
-    await expect(compile("1;", { ir: false, besideLinear: true })).rejects.toThrow("needs the IR path");
   });
 });

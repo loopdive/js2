@@ -41,11 +41,12 @@ describe("type errors", () => {
     expect([success, errors]).toEqual([true, []]);
   });
 
-  it("a TypeScript file next to it keeps its own", async () => {
+  it("a TypeScript file next to it keeps its own with `checkTypes`", async () => {
     const main = `import { run } from "./loose.js"; const text: string = 1; export const go = (): number => run();`;
     const { success, errors } = await compileMulti({ "loose.js": LOOSE, "main.ts": main }, "main.ts", {
       allowJs: true,
       ir: true,
+      checkTypes: true,
     });
     expect(success).toBe(false);
     expect(errors.map(({ file, code }) => [file, code])).toEqual([["main.ts", 2322]]);

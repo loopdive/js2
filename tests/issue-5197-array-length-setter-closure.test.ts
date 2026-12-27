@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
@@ -18,8 +19,8 @@ for (const type of ["any", "any[]"]) {
       const imports = WebAssembly.Module.imports(module);
       console.log(JSON.stringify({ ...receipt, imports }));
       expect(imports).toEqual([]);
-      const instance = new WebAssembly.Instance(module, {});
-      expect(typeof instance.exports.setLength).toBe("function");
+      const instance = new WebAssembly.Instance(module, result.importObject);
+      expect(typeof wrapCompiledExports(result, instance).setLength).toBe("function");
     } catch (error) {
       console.log(JSON.stringify({ ...receipt, failure: String(error) }));
       throw error;
@@ -85,8 +86,8 @@ for (const [name, body] of [
     expect(result.success).toBe(true);
     const module = new WebAssembly.Module(result.binary);
     expect(WebAssembly.Module.imports(module)).toEqual([]);
-    const instance = new WebAssembly.Instance(module, {});
-    const actual = (instance.exports.test as () => number)();
+    const instance = new WebAssembly.Instance(module, result.importObject);
+    const actual = (wrapCompiledExports(result, instance).test as () => number)();
     console.log(JSON.stringify({ name, actual, native }));
     expect(actual).toBe(native);
   });

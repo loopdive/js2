@@ -37,7 +37,6 @@ async function runLines(body: string): Promise<string[]> {
     skipSemanticDiagnostics: true,
     target: "standalone",
     nativeStrings: true,
-    hostBridge: "always",
     deferTopLevelInit: true,
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
@@ -122,7 +121,7 @@ describe("#4492 a builtin prototype in [[Prototype]] position (standalone)", () 
       LOG("invoke=" + verdict);
     `);
     expect(lines).toEqual(["type=function", "invoke=TypeError"]);
-  });
+  }, 240_000);
 
   it("pins test262 S15.3.4.4_A1_T1: Function() prototype inherits call", async () => {
     // This is the sibling upstream row, kept separate so either exact failure

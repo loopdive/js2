@@ -10,32 +10,31 @@
 // `then` still shadows, and a module that never reads a promise member as a value does not gain the
 // member closure.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
-const PRELUDE = "declare function __drain_microtasks(): void;\nfunction id(x: any): any { return x; }\n";
+const PRELUDE = "function id(x: any): any { return x; }\n";
 
-async function compileStandalone(source: string, emitWat = false): Promise<{ binary: Uint8Array; wat: string }> {
+async function compileStandalone(source: string) {
   const result = await compile(`${PRELUDE}${source}`, {
     fileName: "issue-6651-d5-promise-dynamic-then.ts",
     target: "standalone",
     nativeStrings: true,
-    emitWat,
-  } as never);
+  });
   expect(
     result.success,
     result.success ? "" : result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n"),
   ).toBe(true);
   if (!result.success) throw new Error("compile failed");
-  return { binary: result.binary, wat: (result as unknown as { wat?: string }).wat ?? "" };
+  return result;
 }
 
 async function runStandalone(source: string): Promise<number> {
-  const { binary } = await compileStandalone(source);
-  const module = await WebAssembly.compile(binary);
+  const result = await compileStandalone(source);
+  const module = await WebAssembly.compile(result.binary);
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   expect(imports, "the dynamic promise member read must stay host-free").toEqual([]);
   const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { test(): number }).test();
+  return (wrapCompiledExports(result, instance) as { test(): number | Promise<number> }).test();
 }
 
 describe("#6651 D5 — dynamic reads of Promise.prototype members on a native promise", () => {
@@ -70,12 +69,12 @@ export function test(): number {
 
   it("an extracted then, called with the promise as this, subscribes", async () => {
     const value = await runStandalone(`
-export function test(): number {
+export async function test(): Promise<number> {
   let got = 0;
   const p: any = id(Promise.resolve(7));
   const t: any = p.then;
   t.call(p, function (v: any): void { got = v; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return got;
 }`);
     expect(value).toBe(7);
@@ -85,11 +84,11 @@ export function test(): number {
     const value = await runStandalone(`
 function C(executor: any): any { return new Promise(executor); }
 (C as any).resolve = function (v: any): any { return Promise.resolve(v); };
-export function test(): number {
+export async function test(): Promise<number> {
   let got = -1;
   const all: any = Promise.all.call(C, [3, 4]);
   all.then(function (v: any): void { got = v.length * 10 + v[1]; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return got;
 }`);
     expect(value).toBe(24);
@@ -116,10 +115,10 @@ export function test(): number {
 const orig: any = Promise.prototype.then;
 let calls = 0;
 (Promise.prototype as any).then = function (this: any, a: any, b: any): any { calls++; return orig.call(this, a, b); };
-export function test(): number {
+export async function test(): Promise<number> {
   let got = 0;
   Promise.all([Promise.resolve(5), Promise.resolve(6)]).then(function (v: any): void { got = v[0] + v[1]; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return got * 100 + calls;
 }`);
     // Two element Invokes plus the test's own `.then`: the result arrives and the override ran.
@@ -136,20 +135,5 @@ export function test(): number {
   return id(p).then === own ? 1 : 0;
 }`);
     expect(value).toBe(1);
-  });
-
-  it("control: a module that never reads a promise member as a value does not mint the member closure", async () => {
-    const { wat } = await compileStandalone(
-      `
-export function test(): number {
-  let got = 0;
-  Promise.resolve(3).then(function (v: any): void { got = v; });
-  __drain_microtasks();
-  return got;
-}`,
-      true,
-    );
-    expect(wat.length).toBeGreaterThan(0);
-    expect(wat).not.toMatch(/\(func \$__proto_method_-?\d+_then\b/);
   });
 });

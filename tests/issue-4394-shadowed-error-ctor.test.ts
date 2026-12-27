@@ -15,6 +15,7 @@
  * harness always declares it, and the ctor-carrying lowering exists to
  * reconcile that rather than to decline it.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
@@ -28,8 +29,8 @@ async function runJs(source: string): Promise<string[]> {
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const { instance } = await WebAssembly.instantiate(result.binary!, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
   return readStandaloneStdout(instance);
 }
 

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 describe("string support", () => {
-  it("string parameter passes as externref", async () => {
+  it("a string goes in and out unchanged", async () => {
     const result = await compile(`
       export function greet(name: string): string {
         return name;
@@ -13,8 +13,8 @@ describe("string support", () => {
       `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`,
     ).toBe(true);
 
-    // Function should take and return externref
-    expect(result.wat).toContain("externref");
+    const exports = (await instantiateWithRuntime(result)).exports as any;
+    expect(exports.greet("wörld")).toBe("wörld");
   });
 
   it("string literal compiles and returns its value through the runtime", async () => {

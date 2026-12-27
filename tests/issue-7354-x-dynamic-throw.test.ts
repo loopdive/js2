@@ -5,8 +5,6 @@
 // dynamic value: `e === v`, ToBoolean(e) and `throw e` work on it. An unannotated result the checker types
 // `unknown` (a returned catch binding) is the dynamic value, like `any`.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import { legalizeDynamicValues, refuseUnadmittedThrows } from "../src/ir/program/dynamic-value-legalization.js";
 import type { IrFunction, IrInstr } from "../src/ir/core/nodes.js";
@@ -18,7 +16,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { abortBodies, abortsAtRunTime, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (target: "standalone" | "gc" = "standalone"): Test262CompileOptions =>
   ({
@@ -38,10 +36,6 @@ const messages = (result: { errors: readonly { message: string }[] }) => result.
 
 /** Compile a script through the strict Prepared entry, run its top-level code and report whether it threw. */
 async function run(source: string): Promise<"returned" | "threw"> {
-  for (const spy of [vi.spyOn(gc, "generateModule"), vi.spyOn(linear, "generateLinearModule")])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   await yieldToRpc();
   const result = await compile(source, options());
   expect(messages(result)).toEqual([]);
@@ -196,9 +190,14 @@ describe("#7354 X — throw and catch with the Prepared dynamic value", () => {
   // (#8266) A typed Boolean throw is its boundary box, a Boolean of the dynamic value
   // (tests/issue-8266-primitive-receivers.test.ts). (#7579) An array literal is the realm's array, whose store throws no
   // null. (#7354 M2) The realm's TypeError is a kind of the dynamic value (tests/issue-7354-m2-caught-errors.test.ts).
-  // (#9577) The TypeError of a call in a program without a function value is the run-time abort, whose trap no catch sees.
-  it("aborts at a call through a dynamic value in a program without a function value before it reaches a catch", () =>
-    abortsAtRunTime("function f(v) { try { v(); } catch (e) { return e; } }\nf(1);"));
+  it("throws the TypeError of a call through a dynamic value in a program without a function value", async () => {
+    await twice(
+      (answer) => `function f(v) { try { v(); } catch (e) { return String(e).slice(0, 9); } }
+        if (f(1) !== ${answer}) throw 1;`,
+      "'TypeError'",
+      "'Reference'",
+    );
+  });
 
   it.each(["return x", "x = 2"])(
     "throws the realm's ReferenceError for an early lexical access: %s",

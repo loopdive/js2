@@ -51,7 +51,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 /** Same env save/restore shape as `tests/issue-3780-allocation-lowerings.test.ts`. */
 async function runStandalone(source: string, env?: Record<string, string>): Promise<unknown> {
@@ -70,20 +70,16 @@ async function runStandalone(source: string, env?: Record<string, string>): Prom
     }
   }
   if (!result.success) throw new Error(`compile failed: ${result.errors.map((e) => e.message).join("; ")}`);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  (instance.exports as Record<string, () => void>).__module_init?.();
-  return (instance.exports as Record<string, () => unknown>).main!();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  (wrapCompiledExports(result, instance) as Record<string, () => void>).__module_init?.();
+  return (wrapCompiledExports(result, instance) as Record<string, () => unknown>).main!();
 }
 
 async function runHost(source: string): Promise<unknown> {
   const result = await compile(source, { fileName: "t.mjs", skipSemanticDiagnostics: true });
   if (!result.success) throw new Error(`compile failed: ${result.errors.map((e) => e.message).join("; ")}`);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (imports as { setExports?: (e: Record<string, Function>) => void }).setExports?.(
-    instance.exports as Record<string, Function>,
-  );
-  return (instance.exports as Record<string, () => unknown>).main!();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, () => unknown>).main!();
 }
 
 /**

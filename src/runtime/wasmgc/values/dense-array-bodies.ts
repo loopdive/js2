@@ -279,7 +279,7 @@ export function buildDenseArrayExpose(
 }
 
 /** `[room] -> []`: `elements` becomes a sequence with that much room, which begins with its first `size` elements. */
-const moveToLarger = (
+export const moveToLarger = (
   d: DenseArrayTypes,
   { elements, larger, size }: Readonly<Record<"elements" | "larger" | "size", number>>,
 ): NeutralInstr[] => [

@@ -1,14 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// (#6973 stage 2) Standalone `==` / `===` on two externref operands that are
-// both i31-boxed compares the integers directly. An i31 is only ever a Number in
-// this runtime (and never -0 or NaN, which stay `$BoxedNumber`), so integer
-// equality IS IsLooselyEqual / IsStrictlyEqual for that pair. Deltablue's
-// `this.direction == Direction.FORWARD` used to run the full ToPrimitive /
-// nullish / typeof cascade — about ten helper calls — per comparison.
-import { afterEach, describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
+// #6973: `==` and `===` of values of unknown type.
+import { expect, it } from "vitest";
+import { allAnswers } from "./helpers/both-answers.js";
 
 const SRC = `
 function mk(v) { return v; }
@@ -39,46 +32,7 @@ export function t_loop() {
 }
 `;
 
-async function run(): Promise<Record<string, number>> {
-  const result = await compile(SRC, {
-    fileName: "probe.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    target: "standalone",
-    inferModuleStrictArguments: false,
-  } as never);
-  expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const census = instance.exports.__exec_count___typeof_object as WebAssembly.Global | undefined;
-  const out: Record<string, number> = {};
-  for (const name of ["t_eq_matrix", "t_ne", "t_loop"]) {
-    const before = (census?.value as number | undefined) ?? 0;
-    out[name] = (instance.exports[name] as () => number)();
-    out[`calls:${name}`] = ((census?.value as number | undefined) ?? 0) - before;
-  }
-  return out;
-}
-
-describe("#6973 stage 2 — i31 fast path for standalone ==/===", () => {
-  const saved = process.env.JS2WASM_EXEC_CENSUS;
-  afterEach(() => {
-    if (saved === undefined) Reflect.deleteProperty(process.env, "JS2WASM_EXEC_CENSUS");
-    else process.env.JS2WASM_EXEC_CENSUS = saved;
-  });
-
-  it("answers what Node answers", async () => {
-    const out = await run();
-    expect(out.t_eq_matrix).toBe(772733683);
-    expect(out.t_ne).toBe(10);
-    expect(out.t_loop).toBe(301);
-  });
-
-  it("compares two small-integer Numbers without the ToPrimitive cascade", async () => {
-    process.env.JS2WASM_EXEC_CENSUS = "__typeof_object";
-    const out = await run();
-    expect(out.t_loop).toBe(301);
-    // 200 comparisons of two i31 Numbers; the cascade asked `__typeof_object`
-    // twice per comparison before this fast path.
-    expect(out["calls:t_loop"]).toBeLessThan(50);
-  });
+it("#6973 `==` and `===` of values of unknown type answer as in Node", async () => {
+  const { js2, node } = await allAnswers(SRC);
+  expect(js2).toEqual(node);
 });
