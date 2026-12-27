@@ -26,12 +26,15 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
 export function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
   for (const statement of statements) {
     visit(statement);
-    if (statement.kind === "if") eachStatement([...statement.then, ...statement.otherwise], visit);
-    else if (statement.kind === "try") {
-      const { body, handlers, otherwise, last } = statement;
-      eachStatement([...body, ...handlers.flatMap((handler) => handler.body), ...otherwise, ...last], visit);
-    } else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
+    if (statement.kind === "if") eachStatement(statement.then, visit);
+    else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
       eachStatement(statement.body, visit);
+    else if (statement.kind === "try") {
+      eachStatement(statement.body, visit);
+      for (const handler of statement.handlers) eachStatement(handler.body, visit);
+    }
+    if ("otherwise" in statement) eachStatement(statement.otherwise, visit);
+    if (statement.kind === "try") eachStatement(statement.last, visit);
   }
 }
 
