@@ -59,6 +59,7 @@ export type IrSyntheticUnitRole =
   | `imported-source:${string}`
   | "ir-async-state"
   | IrLiftedBodyRole
+  | "loop-passes"
   | "monomorphization-clone"
   | "parameter-guess"
   | "string-length";
