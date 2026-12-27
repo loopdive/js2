@@ -7,6 +7,7 @@ import {
   type PageReply,
   type PageRequest,
   REPLY,
+  SHORT,
   START,
   TAG,
   TAGS,
@@ -20,13 +21,23 @@ const disagree = (): never => {
 
 /** Collects the numbers of a request, has it answered, and hands out those of the reply. */
 export function pageExchange(answer: (request: PageRequest) => PageReply): (number: number) => number {
-  const read = requestReader();
+  const texts: string[] = [];
+  const read = requestReader(texts);
   const writer = replyWriter();
   let request: number[] = [];
   let reply: readonly number[] = [];
   let position = 0;
   let isStarted = false;
+  // The page can call the program again before answering this request.
+  const respond = (packet: PageRequest): number => {
+    // A short request also supersedes any interrupted stream.
+    if (request.length) request.length = 0;
+    reply = writer.write(answer(packet));
+    position = 1;
+    return reply[0]!;
+  };
   const send = (): number => {
+    if (!request.length) return disagree();
     const head = START - request[0]!;
     const tag = head % TAGS;
     const lastReply = Math.floor(tag / OPERATIONS.length);
@@ -35,23 +46,41 @@ export function pageExchange(answer: (request: PageRequest) => PageReply): (numb
     isStarted = true;
     writer.settle(lastReply === REPLY.read);
     const operation = OPERATIONS[tag % OPERATIONS.length]!;
-    // The page may call the program, which sends requests of its own, before there is an answer.
-    reply = writer.write(answer(read(request, operation, Math.floor(head / TAGS))));
-    position = 1;
-    return reply[0]!;
+    return respond(read(request, operation, Math.floor(head / TAGS)));
   };
   return (number) => {
     if (number >= 0) return request.push(number);
     if (number === NEXT) return position < reply.length ? reply[position++]! : disagree();
     if (Number.isNaN(number)) return send();
+    if (number <= SHORT.start) {
+      if (!isStarted || !Number.isSafeInteger(number)) return disagree();
+      writer.settle(true);
+      return respond(shortRequest(SHORT.start - number, texts));
+    }
     request = [number];
-    return 0;
+    return SHORT.start;
   };
 }
 
+function shortValue(slot: number, texts: readonly string[]): Wire {
+  return slot < SHORT.text ? slot - 1 : (texts[slot - SHORT.text] ?? disagree());
+}
+
+function shortRequest(code: number, texts: readonly string[]): PageRequest {
+  const header = code / SHORT.member;
+  const object = Math.floor(code / SHORT.object);
+  const op = OPERATIONS[(code / SHORT.operation) & (TAGS - 1)] ?? disagree();
+  const member = texts[header & (SHORT.slot - 1)] ?? disagree();
+  const a = (code / SHORT.slot) & (SHORT.slot - 1);
+  const b = code & (SHORT.slot - 1);
+  if (!a) return b ? disagree() : ([op, object, member] as PageRequest);
+  const first = shortValue(a, texts);
+  if (!b) return [op, object, member, first] as PageRequest;
+  return [op, object, member, first, shortValue(b, texts)] as PageRequest;
+}
+
 /** Reads the values that follow the first number of a request. */
-function requestReader() {
-  const texts: string[] = [];
+function requestReader(texts: string[]) {
   let numbers: readonly number[] = [];
   let at = 0;
   const text = (length: number): string => {
