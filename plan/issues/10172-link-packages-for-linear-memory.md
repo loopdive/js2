@@ -76,7 +76,7 @@ the bytes they had before. 97 programs from the review of #10129 print the same 
 they do so on WasmGC too, and one (`const [a, b] = [1, 2]` with a replaced array iterator) where the whole build is wrong
 and the linked one agrees with Node.
 
-Review by a fresh reader (about 60 more programs: BigInt, typed arrays, classes, generators, async functions and errors
+Review by a fresh reader (more programs: BigInt, typed arrays, classes, generators, async functions and errors
 across parts, 3,000 calls from the host): no wrong output and no invalid module. Fixed from it: a linked program with
 `eval` imported `__random_bits`, which WasmGC does not there; the lowering of a program on a library is a function of its
 own for each backend instead of four conditions in `lowerPreparedProgram`; only globals that the library's host slots
