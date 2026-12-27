@@ -160,15 +160,15 @@ export class BuiltIns {
 
   /** The value of a global name, or undefined where there is none. */
   global(name: string): Known | undefined {
-    if (name === GLOBAL_OBJECT) return this.globalObject(this.source);
+    if (name === GLOBAL_OBJECT) return this.globalObject;
     // Not every host has it.
-    if (HOST_NAMES.has(name)) return join(this.globalObject(this.source), UNDEFINED);
+    if (HOST_NAMES.has(name)) return join(this.globalObject, UNDEFINED);
     const kind = engineProperty("", name);
     return kind === undefined ? this.#property("Object.prototype", name) : this.#value(name, kind);
   }
 
-  globalObject(at: ts.Node): Known {
-    return this.machine.audit ? only(this.#object(GLOBAL_OBJECT)) : open("the global object", at);
+  get globalObject(): Known {
+    return only(this.#object(GLOBAL_OBJECT));
   }
 
   /** (#9859) The same for a sloppy function that other code calls without an object, which it may not be made for. */
@@ -441,7 +441,7 @@ export class BuiltIns {
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
     if (this.machine.audit && RUNS_TEXT.has(path))
       return this.#givesGlobalObject(call)
-        ? this.function(at, "global", { call: () => this.globalObject(at) })
+        ? this.function(at, "global", { call: () => this.globalObject })
         : this.machine.audit.runText(at);
     const { global } = CALLED_AS_NEW.exec(path)?.groups ?? {};
     if (global === "Array") {

@@ -329,7 +329,7 @@ export class Evaluation {
   }
 
   self(node: ts.Node): Known {
-    const atTop = this.isScript ? this.flow.builtIns.globalObject(node) : UNDEFINED;
+    const atTop = this.isScript ? this.flow.builtIns.globalObject : UNDEFINED;
     const self = this.place.own?.self ?? atTop;
     if (self.open || objectsOf(self).some(isGlobalObject)) this.#reachGlobals(node);
     return self;
@@ -361,7 +361,8 @@ export class Evaluation {
     // `Object.extend = f` declares `Object` too where the checker has no library.
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
-    if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
+    if (isWritten)
+      return join(builtIn ?? NONE, this.names.inherited(node), open("global name that the file writes", node));
     return builtIn ?? this.names.undeclared(symbol, node);
   }
 

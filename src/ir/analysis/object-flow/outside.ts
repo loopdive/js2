@@ -170,16 +170,20 @@ export class Outside {
     return this.flow.audit ? undefined : this.#anyHandedOut;
   }
 
-  /** (#9417) Whether an open value that got the property `name`, or lost it, can have been the global object. */
+  /** (#9417) Whether the global object can have got another property `name`, or lost it. */
   mayChangeGlobal(name: string): boolean {
-    return this.builtIns !== undefined && (this.builtIns.offers(name) || this.builtIns.isRemoved(name));
+    const [object] = objectsOf(this.flow.builtIns.globalObject);
+    return this.flow.audit === undefined && !this.#isUntouched(object!, name);
   }
 
   /** (#10174) Whether nothing can have changed the property `name` that the language gives the built-in `object`. */
   leaves(object: AbstractObject, name: string): boolean {
+    return !this.#builtInsHandedOut.has(object) && this.#isUntouched(object, name);
+  }
+
+  #isUntouched(object: AbstractObject, name: string): boolean {
     const isChanged = (place: AbstractObject): boolean => place.isRemoved(name) || place.isFixed(name);
-    const places = [object, this.#anyHandedOut];
-    return !this.#builtInsHandedOut.has(object) && isNothing(object.added(name)) && !places.some(isChanged);
+    return isNothing(object.gained(name)) && ![object, this.#anyHandedOut].some(isChanged);
   }
 
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */

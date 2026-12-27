@@ -315,7 +315,8 @@ export class ProgramFlow implements Machine {
       if (key !== "__proto__") object.store(key, value, runOn(self));
       else if (this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
-      if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
+      if (object.isBuiltIn && (isGlobalObject(object) || this.outside.mayRead(key)))
+        this.outside.handOut(value, this.outside.anything);
     }
   }
 
