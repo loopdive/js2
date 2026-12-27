@@ -71,6 +71,10 @@ export class Evaluator {
       case "instance":
         if (callee.type.find("__call__")) return this.callMethod(callee, "__call__", args.values, at, args.keywords);
         return raise("TypeError", `'${typeName(callee)}' object is not callable`, at);
+      case "module":
+        return callee.origin === "absent"
+          ? refuse(`the module '${callee.name}' is not supported`, at)
+          : raise("TypeError", "'module' object is not callable", at);
       default:
         return refuse(`'${typeName(callee)}' object is not callable`, at);
     }
