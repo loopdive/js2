@@ -27,6 +27,7 @@ export type VectorCallable =
   | "elem-set.f64"
   | "elem-set.externref"
   | "fill.externref"
+  | "slice.externref"
   | `${IrVectorOperation}.f64`
   | `new-typed.${TypedArrayStorage}`;
 
@@ -75,6 +76,12 @@ export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
   ]),
   "append.f64": declaration("append.f64", irVecOperationSymbol("append", F64), [vectorOf(F64), F64], [I32]),
   "slice.f64": declaration("slice.f64", irVecOperationSymbol("slice", F64), [vectorOf(F64), I32, I32], [vectorOf(F64)]),
+  "slice.externref": declaration(
+    "slice.externref",
+    irVecOperationSymbol("slice", EXTERNREF),
+    [vectorOf(EXTERNREF), I32, I32],
+    [vectorOf(EXTERNREF)],
+  ),
   "fill.f64": declaration("fill.f64", irVecOperationSymbol("fill", F64), [vectorOf(F64), F64, I32, I32]),
   "reverse.f64": declaration("reverse.f64", irVecOperationSymbol("reverse", F64), [vectorOf(F64)]),
   "fill.externref": declaration("fill.externref", irVecOperationSymbol("fill", EXTERNREF), [
@@ -98,6 +105,7 @@ export const VECTOR_CALLABLE_ELEMENT: Readonly<Record<VectorCallable, VectorCall
   "elem-set.externref": "externref",
   "append.f64": "f64",
   "slice.f64": "f64",
+  "slice.externref": "externref",
   "fill.f64": "f64",
   "reverse.f64": "f64",
   "fill.externref": "externref",

@@ -233,6 +233,7 @@
         "src/ir/analysis/loop-constants.ts",
         "src/ir/analysis/loop-forms.ts",
         "src/ir/analysis/loop-passes.ts",
+        "src/ir/analysis/loop-reads.ts",
         "src/ir/analysis/integer-polynomial.ts",
         "src/ir/analysis/number-functions.ts",
         "src/ir/analysis/divisible-loop.ts",

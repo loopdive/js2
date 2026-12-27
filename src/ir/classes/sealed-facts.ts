@@ -76,8 +76,8 @@ export interface SealedArrays {
   readonly exist: boolean;
   /** The array that `node` makes, other than by a method. */
   madeAt(node: ts.Expression): SealedArray | undefined;
-  /** (#9848) The array whose elements the loop reads in turn. */
-  iteratedBy(loop: ts.ForOfStatement): SealedArray | undefined;
+  /** The array whose elements a loop (#9848) or a literal (#9888) reads in turn. */
+  iterated(list: ts.Expression): SealedArray | undefined;
   /** What stands before the dot or the bracket of an access, or what the pattern around a part takes apart. */
   readonly accesses: ReadonlyMap<ts.Node, SealedArray>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedArrayCall>;
@@ -337,7 +337,7 @@ function factsWith({ known, arrays, layouts, places, temporary }: Analysis, priv
       arrays: {
         exist: arrays.exist,
         madeAt: here((node) => (api.isCallExpression(node) && arrays.methodAt(node) ? undefined : arrayMadeAt(node))),
-        iteratedBy: here(({ expression }) => arrayAt(expression)),
+        iterated: here(arrayAt),
         accesses: new Map<ts.Node, SealedArray>([
           ...found(
             accesses,
