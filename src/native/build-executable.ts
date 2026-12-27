@@ -40,6 +40,15 @@ export interface NativeOptions {
   readonly compiler?: string;
   /** The folder of a release of wgpu-native, with `include` and `lib`, for a program that uses WebGPU. */
   readonly webgpu?: string;
+  readonly library?: NativeLibrary;
+}
+
+/** Functions that a program imports and this machine's code answers. */
+export interface NativeLibrary {
+  /** The module that they are imported from: `js2_<module>_<name>` is the function in C, which gets the memory first. */
+  readonly module: string;
+  /** Files and options for clang. */
+  readonly link: readonly string[];
 }
 
 /** The part in C that starts the module, and the exports it calls. */
@@ -71,13 +80,13 @@ const sharedBytesToLlvm = (): string =>
 export function nativeSources(
   binary: Uint8Array,
   main: ProgramMain = COMMAND,
-  hasWebgpu = false,
+  { webgpu, library }: Pick<NativeOptions, "webgpu" | "library"> = {},
 ): Record<string, string> {
-  const text = moduleToLlvm(binary, main.entries);
+  const text = moduleToLlvm(binary, main.entries, library?.module);
   const shares = text.includes(`@${SHARED_BYTES_PREFIX}`);
   const threads = text.includes("@js2_ask_threads(") ? nativeThreads(binary) : undefined;
   const modules = { "program.ll": text, ...threads?.modules };
-  if (!hasWebgpu && Object.values(modules).some((module) => module.includes("@js2_webgpu(")))
+  if (webgpu === undefined && Object.values(modules).some((module) => module.includes("@js2_webgpu(")))
     throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   return {
     ...modules,
@@ -88,7 +97,7 @@ export function nativeSources(
       WASI_RUNTIME_C,
       ...(shares ? [SHARED_BYTES_C] : []),
       ...(threads ? [threads.host] : []),
-      ...(hasWebgpu ? [WEBGPU_RUNTIME_C] : []),
+      ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
       main.text,
     ].join("\n"),
   };
@@ -101,7 +110,7 @@ export function nativeSources(
 export function buildExecutable(
   binary: Uint8Array,
   output: string,
-  { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu }: NativeOptions = {},
+  { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu, library }: NativeOptions = {},
   main: ProgramMain = COMMAND,
 ): { compiler: string } {
   if (process.platform === "win32")
@@ -111,15 +120,15 @@ export function buildExecutable(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
     );
   const compiler = findClang(wanted);
-  const parts = nativeSources(binary, main, webgpu !== undefined);
+  const parts = nativeSources(binary, main, { webgpu, library });
   // Beside the result, so that it appears there finished or not at all.
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
   try {
     for (const [name, part] of Object.entries(parts)) writeFileSync(join(folder, name), part);
     const flags = ["-O3", ...(webgpu ? webgpuFlags(webgpu) : [])];
-    const files = Object.keys(parts).map((name) => join(folder, name));
-    runClang(compiler, [...flags, ...files, "-o", unfinished, ...LINK], cpu);
+    const inputs = [...Object.keys(parts).map((name) => join(folder, name)), ...(library?.link ?? [])];
+    runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...LINK], cpu);
     renameSync(unfinished, output);
   } finally {
     rmSync(folder, { recursive: true, force: true });

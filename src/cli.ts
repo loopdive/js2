@@ -581,7 +581,7 @@ const compileOptions = {
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
-  ...(emitPerformanceReport ? {} : { performanceReport: false }),
+  ...(emitPerformanceReport ? explainMode && { performanceReport: "unknowns" as const } : { performanceReport: false }),
   ...(checkTypes ? { checkTypes } : {}),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,

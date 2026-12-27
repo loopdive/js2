@@ -277,7 +277,8 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Part | Where |
 | --- | --- |
 | Evaluation: `evaluator.ts`, `expressions.ts`, `statements.ts`, `classes.ts`, `builtins.ts`, `methods.ts` | compile time |
-| Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
+| Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it; `completions.ts`: `break`, `continue` and `return` there | stay in the residual program |
+| Lists that change at a place, or a number of times, that only the run knows: `lists.ts`, `comprehensions.ts` | lists of the residual program, of numbers, truth values or texts |
 | `torch.nn`: PyTorch's own files, unchanged, in `torch/generated/`, written by `scripts/build-pytorch-files.mts` | compile time |
 | Tensors and the operations that those files call, in Python: `torch/{tensors,operations}.ts`; the names around them: `torch/modules.ts` | compile time, down to addresses |
 | Kernels in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
@@ -287,6 +288,13 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 
 `libraries.ts` lists the libraries: their modules in Python, and the kernels in C that `_kernels` gives them. Only the
 C of libraries that the program imports is read. `standard/` has the modules of Python's own library.
+
+**`random`** ([#10018](../../../plan/issues/10018-python-random-in-the-playground.md)) is CPython's own `random.py`. Below it
+is the Mersenne Twister of `random-code.ts`, in typed Python, so a program with a seed prints on both backends what it
+prints with CPython, up to the last digit of `log` and `exp`. Without a seed the state comes from the import
+`env.__random_bits`. Refused: a text, a float or `bytes` as the seed, `getstate`, `SystemRandom`, more than 53 bits at once
+(when the program runs), and a random one of several objects. A dict or a set cannot get a new key that only the run knows (`NotImplementedError`
+if only the run finds out), which `sample` needs for a few values of a long range.
 
 **PyTorch's own files** ([#9887](../../../plan/issues/9887-pytorch-own-python-files.md)) give `torch.nn` its modules,
 initialization, hooks, state and messages. They mention many operations that do not exist here. `_staged.absent` stands for
@@ -301,6 +309,11 @@ memory and stack. They are compiled with Wasm's SIMD.
 
 **Kernels outside** ([#9920](../../../plan/issues/9920-python-host-kernels.md)). With `hostKernels: true` the host calculates matrix
 products, softmax, GELU and layer norm on the program's memory, as `examples/python-wasmtime-host/` does with PyTorch.
+
+**Programs for this machine** ([#9928](../../../plan/issues/9928-native-python.md)). `pnpm run python <file.py> --evaluate
+--native <program>` goes through the linear backend and clang (`src/native/`). With `--native-torch <python>` the kernels are those of
+the PyTorch that this interpreter has (`scripts/native-torch/`); the program then needs that installation when it runs. What it
+prints appears when it ends.
 
 **Devices** ([#9883](../../../plan/issues/9883-torch-webgpu.md)). With the option `accelerator: "webgpu"`,
 `torch.accelerator` finds one, and tensors that the program moves there are calculated there. Reading a result
@@ -317,6 +330,7 @@ the capability `webgpu-kernels`; the playground provides it and shows what was p
 
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
+- `sum` of an empty list of floats that only the run knows is `0.0`, as in typed programs.
 - `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
 - Integers in tensors have 32 bits, and results beyond that wrap around; PyTorch has 64.
 - Results of `exp`, `erf` and the like can differ from PyTorch's in the last bit, since it uses vector code of its own.
@@ -329,7 +343,8 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
   when it runs.
 - `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
-- A program that calls kernels compiles for the WasmGC backend only.
+- On linear memory, the objects of a program that uses arrays have 256 MB, since its arrays are what makes the memory grow.
+- `compile` takes a program that calls kernels for the WasmGC backend only; `compileEvaluatedPython` takes both.
 
 A program that starts with a Python file and has no other files than Python takes this way by itself if the typed
 frontend refuses it ([#9886](../../../plan/issues/9886-python-without-types-in-the-playground.md)), as in the
@@ -337,8 +352,8 @@ playground. Without kernels, `imported/` takes the residual program like any typ
 `compileWithKernels` does. If both ways refuse a program, the message is that of the evaluation, which knows more of the
 language. A Python file that TypeScript imports is not evaluated: its callers are not known to it.
 
-`--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
-that only the run knows.
+`--evaluate` is no way for programs that work on their input: it refuses new keys and a depth of recursion that only the
+run knows.
 
 ## Values without a known type
 

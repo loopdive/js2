@@ -10,6 +10,7 @@ import {
   type NativeModule,
   NativeUnsupportedError,
   type ValueType,
+  type Signature,
 } from "./decode-module.js";
 import {
   functionReference,
@@ -44,8 +45,15 @@ export interface NativeEntries {
   readonly prefix?: string;
 }
 
-export const moduleToLlvm = (bytes: Uint8Array, entries: NativeEntries = { names: ["_start"] }): string =>
-  wholeModule(translateModule(bytes, entries));
+/**
+ * `library` is the module whose imports are functions of C, `js2_<library>_<name>`, that take the memory first and
+ * answer nothing.
+ */
+export const moduleToLlvm = (
+  bytes: Uint8Array,
+  entries: NativeEntries = { names: ["_start"] },
+  library?: string,
+): string => wholeModule(translateModule(bytes, entries, library));
 
 export const wholeModule = ({ functions, variables, start, frame }: TranslatedModule): string =>
   frame([
@@ -63,11 +71,11 @@ export interface TranslatedModule {
   readonly frame: (definitions: readonly string[]) => string;
 }
 
-export function translateModule(bytes: Uint8Array, entries: NativeEntries): TranslatedModule {
+export function translateModule(bytes: Uint8Array, entries: NativeEntries, library?: string): TranslatedModule {
   const module = decodeModule(bytes);
   const names = moduleNames(module);
   const prefix = entries.prefix ?? "js2_";
-  const host = hostFunctions(module, names);
+  const host = hostFunctions(module, names, library);
   const slots = Math.max(1, ...module.tags.map((tag) => module.types[tag]!.params.length));
   // Before the globals, which get their names here.
   const functions = module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn));
@@ -239,7 +247,12 @@ interface HostFunction {
   readonly takesMemory: boolean;
 }
 
-function hostFunction(from: string, name: string): HostFunction | undefined {
+function hostFunction(
+  { module: from, name }: NativeModule["imports"][number],
+  { params: own }: Signature,
+  library: string | undefined,
+): HostFunction | undefined {
+  if (from === library) return { symbol: `@js2_${from}_${name}`, params: own, results: [], takesMemory: true };
   if (from === SHARED_BYTES_IMPORT && Object.hasOwn(SHARED_BYTES, name)) {
     const { params, results } = SHARED_BYTES[name as keyof typeof SHARED_BYTES];
     return { symbol: `@${SHARED_BYTES_PREFIX}${name}`, params, results, takesMemory: false };
@@ -254,12 +267,14 @@ function hostFunction(from: string, name: string): HostFunction | undefined {
 function hostFunctions(
   module: NativeModule,
   names: ModuleNames,
+  library: string | undefined,
 ): { readonly declarations: Iterable<string>; readonly functions: readonly LlvmFunction[] } {
   const memory = module.exports.find(({ kind, name }) => kind === "memory" && name === "memory")?.index;
   const declarations = new Set<string>();
-  const functions = module.imports.map(({ module: from, name, type }, index): LlvmFunction => {
-    const host = hostFunction(from, name);
+  const functions = module.imports.map((imported, index): LlvmFunction => {
+    const { module: from, name, type } = imported;
     const signature = module.types[type]!;
+    const host = hostFunction(imported, signature, library);
     if (!host) throw new NativeUnsupportedError(`the import ${from}.${name}`);
     const { symbol, params, takesMemory } = host;
     if (signature.params.join() !== params.join() || signature.results.join() !== host.results.join())
@@ -284,6 +299,8 @@ const TEST_THROWN = [
   "  %thrown = icmp ne i32 %tag, 0",
   `  br i1 %thrown, label %stop, label %go, ${RARELY}`,
   "stop:",
+  // The runtime may call another function of the program to tell what happened.
+  "  store i32 0, ptr @thrown",
   ...trap("uncaught exception").map((line) => `  ${line}`),
   "go:",
 ];

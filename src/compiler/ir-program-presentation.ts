@@ -1018,9 +1018,16 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       ? { ...capture.input, inlineProfile: { profile: callTargets, hashesByFile } }
       : capture.input;
   const run = () => runIrProgramDriver(input, capture.backend, request.library);
-  const isReported = capture.context.options.performanceReport === true;
+  const { performanceReport } = capture.context.options;
+  const isReported = performanceReport === true || performanceReport === "unknowns";
+  let stringRoutes: readonly ts.Node[] | undefined = performanceReport === "unknowns" ? [] : undefined;
   const isTraced = capture.backend.sourceMap || isReported;
-  const result = isTraced ? loweringTrace.record(run, { placesCode: capture.backend.sourceMap }) : run();
+  const result = isTraced
+    ? loweringTrace.record(run, {
+        placesCode: capture.backend.sourceMap,
+        observeStringMethods: stringRoutes && ((places) => void (stringRoutes = places as readonly ts.Node[])),
+      })
+    : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -1156,7 +1163,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       units,
       derivedUnits,
       abi,
-      ...(isReported && { reported: reportedProgram(program, capture.input.sourceFiles) }),
+      ...(isReported && { reported: reportedProgram(program, capture.input, stringRoutes) }),
     }),
     emission,
     output: Object.freeze({

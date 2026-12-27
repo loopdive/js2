@@ -54,7 +54,12 @@ COLD __attribute__((noreturn)) void trap(const char *reason) {
   write_error("\n");
   _exit(134);
 }
-__attribute__((cold, noreturn)) void js2_trap(u32 reason) { trap(trap_reasons[reason]); }
+/* What a program does first when nothing catches its exception. */
+static void (*on_uncaught)(void);
+__attribute__((cold, noreturn)) void js2_trap(u32 reason) {
+  if (reason == UNCAUGHT && on_uncaught) on_uncaught();
+  trap(trap_reasons[reason]);
+}
 
 /* Memories */
 #define PAGE 65536u
@@ -137,7 +142,10 @@ static __attribute__((noinline)) void js2_prepare(int count, char **list) {
 }
 `;
 
-export const RUNTIME_C = `#define TRAP_REASONS ${TRAPS.map((reason) => JSON.stringify(reason)).join(", ")}\n${TEXT}`;
+const DEFINITIONS = `#define TRAP_REASONS ${TRAPS.map((reason) => JSON.stringify(reason)).join(", ")}
+#define UNCAUGHT ${TRAPS.indexOf("uncaught exception")}
+`;
+export const RUNTIME_C = `${DEFINITIONS}${TEXT}`;
 
 export const MAIN_C = String.raw`
 void js2__start(void);
