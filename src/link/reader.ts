@@ -135,8 +135,9 @@ export interface SymbolInfo {
   name: string;
   index: number;
   flags: number;
-  /** Where in its segment the data of a symbol begins. */
+  /** Where in its segment the data of a symbol begins, and how long it is. */
   offset?: number;
+  size?: number;
 }
 
 export interface RelocEntry {
@@ -177,6 +178,7 @@ export const R_WASM_GLOBAL_INDEX_LEB = 7;
 export const R_WASM_FUNCTION_OFFSET_I32 = 8;
 export const R_WASM_SECTION_OFFSET_I32 = 9;
 export const R_WASM_TAG_INDEX_LEB = 10;
+export const R_WASM_MEMORY_ADDR_REL_SLEB = 11;
 export const R_WASM_TABLE_INDEX_LEB = 15;
 export const R_WASM_TABLE_NUMBER_LEB = 20;
 
@@ -187,6 +189,7 @@ const RELOC_HAS_ADDEND = new Set([
   R_WASM_MEMORY_ADDR_I32,
   R_WASM_FUNCTION_OFFSET_I32,
   R_WASM_SECTION_OFFSET_I32,
+  R_WASM_MEMORY_ADDR_REL_SLEB,
 ]);
 
 // ── Linking subsection types ──────────────────────────────────────
@@ -588,6 +591,7 @@ function parseSymbolTable(r: ByteReader, _end: number, obj: ParsedObject): void 
     let name = "";
     let index = 0;
     let offset: number | undefined;
+    let size: number | undefined;
 
     switch (kind) {
       case SYMTAB_FUNCTION:
@@ -605,7 +609,7 @@ function parseSymbolTable(r: ByteReader, _end: number, obj: ParsedObject): void 
         if (!(flags & SYMBOL_UNDEFINED)) {
           index = r.u32(); // segment index
           offset = r.u32();
-          r.u32(); // size
+          size = r.u32();
         }
         break;
       }
@@ -617,7 +621,7 @@ function parseSymbolTable(r: ByteReader, _end: number, obj: ParsedObject): void 
         throw new Error(`Unknown symbol kind: ${kind}`);
     }
 
-    obj.symbols.push({ kind, name, index, flags, offset });
+    obj.symbols.push({ kind, name, index, flags, offset, size });
   }
 }
 

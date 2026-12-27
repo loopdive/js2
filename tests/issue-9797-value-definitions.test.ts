@@ -12,8 +12,9 @@ function body(instrs: IrInstr[], asyncPlan?: object): IrFunction {
     name: "probe",
     unitId: "probe",
     params: [],
-    blocks: [{ instrs, terminator: { kind: "return", values: [] } }],
+    blocks: [{ blockArgs: [], instrs, terminator: { kind: "return", values: [] } }],
     asyncPlan,
+    valueCount: 4,
   } as unknown as IrFunction;
 }
 

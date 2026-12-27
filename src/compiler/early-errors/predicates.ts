@@ -10,6 +10,7 @@ import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isRealmCode } from "../../ir/realm/realm-code.js";
 
 /** Text that holds a LineTerminator (§12.3). */
 export const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
@@ -146,6 +147,11 @@ export function isStrictMode(node: ts.Node): boolean {
     }
     if (ts.isClassDeclaration(current) || ts.isClassExpression(current)) {
       result = true;
+      break;
+    }
+    // (#10058) The texts given to another realm are sloppy code of their own, whatever the Script they stand in.
+    if (isRealmCode(current)) {
+      result = false;
       break;
     }
     if (
