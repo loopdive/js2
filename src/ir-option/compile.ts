@@ -18,6 +18,7 @@ import {
   requiredPreparedPerformanceReport,
   requiredPreparedUnsupportedCode,
 } from "../test262/test262-prepared-entry.js";
+import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
@@ -141,9 +142,9 @@ const judgesLostTypes = ({ code, file }: CompileError): boolean =>
 const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
 
 /**
- * (#9363) The errors of a program that is no JavaScript, or undefined. The gates: the syntax of each TypeScript source
- * and of a lone JavaScript text, and with `checkTypes` (#9870) TypeScript's types. JavaScript in a graph of files is
- * tolerated: a CommonJS file there may return at its top level.
+ * (#9363) The errors of a program that is no JavaScript, or undefined. The gates: the syntax of each source, and with
+ * `checkTypes` (#9870) TypeScript's types. (#9929) CommonJS, which may be any JavaScript file of a graph that is no
+ * Module, may return at its top level.
  */
 function sourceErrors(
   ast: MultiTypedAST,
@@ -151,18 +152,24 @@ function sourceErrors(
   options: CompileOptions,
   libraries: CommandLibraries,
 ): CompileError[] | undefined {
-  const judged = (source: ts.SourceFile): boolean =>
-    isTypeScriptSource(source) || (isLoneText(program) && source === ast.entryFile);
+  const isLone = isLoneText(program);
+  // TypeScript takes every `.cjs` file for a Module.
+  const isCommonJs = (source: ts.SourceFile): boolean =>
+    !isLone && isInJavaScriptFile(source) && (source.fileName.endsWith(".cjs") || !ts.isExternalModule(source));
   const fails = (source: ts.SourceFile): boolean =>
     options.checkTypes && isTypeScriptSource(source)
       ? sourceFailsCompileGates(source, ast, options)
-      : sourceFailsToParse(source, ast, options);
-  const sources = ast.sourceFiles.filter(judged);
-  if (!sources.some(fails)) return undefined;
-  const early = sources.flatMap((source) =>
-    sourceEarlyErrors(source, options).map((error) => ({ ...error, file: source.fileName })),
-  );
-  return [...checkerErrors(ast, judged, options, libraries), ...early];
+      : sourceFailsToParse(source, ast, options, isCommonJs(source));
+  const judged = (source: ts.SourceFile): boolean => isTypeScriptSource(source) || isInJavaScriptFile(source);
+  const failed = new Set(ast.sourceFiles.filter((source) => judged(source) && fails(source)));
+  if (failed.size === 0) return undefined;
+  const reported = (source: ts.SourceFile): boolean => failed.has(source) || isTypeScriptSource(source);
+  const early = ast.sourceFiles
+    .filter(reported)
+    .flatMap((source) =>
+      sourceEarlyErrors(source, options, isCommonJs(source)).map((error) => ({ ...error, file: source.fileName })),
+    );
+  return [...checkerErrors(ast, reported, options, libraries), ...early];
 }
 
 /** A WASI host shares numbers only with a command, as the direct path's commands do. */
