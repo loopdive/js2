@@ -16,6 +16,7 @@ import { literalFieldName } from "./literal-field-name.js";
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { UNDEFINED_EMULATION } from "../realm/undefined-emulation-entry.js";
 import { mayReflectNewTarget } from "./new-target-survey.js";
+import { isLibrarySource } from "../realm-library/program-parts.js";
 
 /**
  * The static that `node` names as a member: `create` of `Object.create`, or of a pattern that takes it from `Object`, a
@@ -57,7 +58,8 @@ const isFunctionConstructor = ({ family }: RealmConstructor): boolean => family 
 
 /**
  * Reads the nodes of a program one by one, then answers. `byName` are the constructors that the program reads off the
- * global object.
+ * global object. (#10082) js2's own libraries make no function a prototype, but `Object.create` has a name in the one of
+ * Intl, and the proxy carrier keeps every object of the program from a layout of its own.
  */
 export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
   const functionNames = new Set<string>();
@@ -65,9 +67,12 @@ export function functionPrototypeSurvey(byName: readonly RealmConstructor[]) {
   let [givesFunction, readsPrototypes, createIsValue, reflectsNewTarget] = [false, false, false, false];
   let [setsLiterals, changesInstances] = [false, false];
   let functionIsValue = byName.some(isFunctionConstructor);
+  let inLibrary = false;
   return {
     /** `objectStatic` is the static of `Object` that `node` calls, `value` the realm constructor it reads as a value. */
     note(node: ts.Node, objectStatic: string | undefined, value: RealmConstructor | undefined): void {
+      if (ts.isSourceFile(node)) inLibrary = isLibrarySource(node);
+      if (inLibrary) return;
       functionIsValue ||= value !== undefined && isFunctionConstructor(value);
       reflectsNewTarget ||= mayReflectNewTarget(node);
       const ofInstances = instancePrototype(node);
