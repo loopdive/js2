@@ -1133,6 +1133,7 @@ export import parseIsolatedEntityName = typescript.parseIsolatedEntityName;
 export import parseJsonText = typescript.parseJsonText;
 export import reduceEachLeadingCommentRange = typescript.reduceEachLeadingCommentRange;
 export import reduceEachTrailingCommentRange = typescript.reduceEachTrailingCommentRange;
+export import resolveTripleslashReference = typescript.resolveTripleslashReference;
 export import setOriginalNode = typescript.setOriginalNode;
 export import setTextRange = typescript.setTextRange;
 export import skipPartiallyEmittedExpressions = typescript.skipPartiallyEmittedExpressions;

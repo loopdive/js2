@@ -538,6 +538,18 @@ function unorderedRemoveFirstItemWhere(array, predicate) {
 function startsWith(str, prefix, ignoreCase) {
   return ignoreCase ? equateStringsCaseInsensitive(str.slice(0, prefix.length), prefix) : str.lastIndexOf(prefix, 0) === 0;
 }
+function or(...fs) {
+  return (...args) => {
+    let lastResult;
+    for (const f of fs) {
+      lastResult = f(...args);
+      if (lastResult) {
+        return lastResult;
+      }
+    }
+    return lastResult;
+  };
+}
 function isNodeLikeSystem() {
   return typeof process !== "undefined" && !!process.nextTick && !process.browser && typeof require !== "undefined";
 }
@@ -3021,6 +3033,14 @@ function pathIsRelative(path) {
 function fileExtensionIs(path, extension) {
   return path.length > extension.length && endsWith(path, extension);
 }
+function fileExtensionIsOneOf(path, extensions) {
+  for (const extension of extensions) {
+    if (fileExtensionIs(path, extension)) {
+      return true;
+    }
+  }
+  return false;
+}
 function hasTrailingDirectorySeparator(path) {
   return path.length > 0 && isAnyDirectorySeparator(path.charCodeAt(path.length - 1));
 }
@@ -3253,6 +3273,19 @@ function ensureTrailingDirectorySeparator(path) {
   return path;
 }
 var relativePathSegmentRegExp = /\/\/|(?:^|\/)\.\.?(?:$|\/)/;
+function forEachAncestorDirectory(directory, callback) {
+  while (true) {
+    const result = callback(directory);
+    if (result !== void 0) {
+      return result;
+    }
+    const parentPath = getDirectoryPath(directory);
+    if (parentPath === directory) {
+      return void 0;
+    }
+    directory = parentPath;
+  }
+}
 
 // src/compiler/diagnosticInformationMap.generated.ts
 function diag(code, category, key, message, reportsUnnecessary, elidedInCompatabilityPyramid, reportsDeprecated) {
@@ -3390,12 +3423,17 @@ var Diagnostics = {
   Declaration_or_statement_expected_This_follows_a_block_of_statements_so_if_you_intended_to_write_a_destructuring_assignment_you_might_need_to_wrap_the_whole_assignment_in_parentheses: diag(2809, 1 /* Error */, "Declaration_or_statement_expected_This_follows_a_block_of_statements_so_if_you_intended_to_write_a_d_2809", "Declaration or statement expected. This '=' follows a block of statements, so if you intended to write a destructuring assignment, you might need to wrap the whole assignment in parentheses."),
   Namespace_name_cannot_be_0: diag(2819, 1 /* Error */, "Namespace_name_cannot_be_0_2819", "Namespace name cannot be '{0}'."),
   Compiler_option_0_requires_a_value_of_type_1: diag(5024, 1 /* Error */, "Compiler_option_0_requires_a_value_of_type_1_5024", "Compiler option '{0}' requires a value of type {1}."),
+  The_root_value_of_a_0_file_must_be_an_object: diag(5092, 1 /* Error */, "The_root_value_of_a_0_file_must_be_an_object_5092", "The root value of a '{0}' file must be an object."),
   VERSION: diag(6036, 3 /* Message */, "VERSION_6036", "VERSION"),
   Locale_must_be_of_the_form_language_or_language_territory_For_example_0_or_1: diag(6048, 1 /* Error */, "Locale_must_be_of_the_form_language_or_language_territory_For_example_0_or_1_6048", "Locale must be of the form <language> or <language>-<territory>. For example '{0}' or '{1}'."),
   Unable_to_open_file_0: diag(6050, 1 /* Error */, "Unable_to_open_file_0_6050", "Unable to open file '{0}'."),
   Corrupted_locale_file_0: diag(6051, 1 /* Error */, "Corrupted_locale_file_0_6051", "Corrupted locale file {0}."),
+  File_0_does_not_exist: diag(6096, 3 /* Message */, "File_0_does_not_exist_6096", "File '{0}' does not exist."),
+  Found_package_json_at_0: diag(6099, 3 /* Message */, "Found_package_json_at_0_6099", "Found 'package.json' at '{0}'."),
   Numeric_separators_are_not_allowed_here: diag(6188, 1 /* Error */, "Numeric_separators_are_not_allowed_here_6188", "Numeric separators are not allowed here."),
   Multiple_consecutive_numeric_separators_are_not_permitted: diag(6189, 1 /* Error */, "Multiple_consecutive_numeric_separators_are_not_permitted_6189", "Multiple consecutive numeric separators are not permitted."),
+  File_0_exists_according_to_earlier_cached_lookups: diag(6239, 3 /* Message */, "File_0_exists_according_to_earlier_cached_lookups_6239", "File '{0}' exists according to earlier cached lookups."),
+  File_0_does_not_exist_according_to_earlier_cached_lookups: diag(6240, 3 /* Message */, "File_0_does_not_exist_according_to_earlier_cached_lookups_6240", "File '{0}' does not exist according to earlier cached lookups."),
   Language_and_Environment: diag(6254, 3 /* Message */, "Language_and_Environment_6254", "Language and Environment"),
   Set_the_JavaScript_language_version_for_emitted_JavaScript_and_include_compatible_library_declarations: diag(6705, 3 /* Message */, "Set_the_JavaScript_language_version_for_emitted_JavaScript_and_include_compatible_library_declaratio_6705", "Set the JavaScript language version for emitted JavaScript and include compatible library declarations."),
   The_0_modifier_can_only_be_used_in_TypeScript_files: diag(8009, 1 /* Error */, "The_0_modifier_can_only_be_used_in_TypeScript_files_8009", "The '{0}' modifier can only be used in TypeScript files."),
@@ -8169,6 +8207,14 @@ function getErrorSpanForNode(sourceFile, node) {
   }
   return createTextSpanFromBounds(pos, errorNode.end);
 }
+function isImportCall(n) {
+  if (n.kind !== 214 /* CallExpression */) return false;
+  const e = n.expression;
+  return e.kind === 102 /* ImportKeyword */ || isMetaProperty(e) && e.keywordToken === 102 /* ImportKeyword */ && e.name.escapedText === "defer";
+}
+function isLiteralImportTypeNode(n) {
+  return isImportTypeNode(n) && isLiteralTypeNode(n.argument) && isStringLiteral(n.argument.literal);
+}
 function isPrologueDirective(node) {
   return node.kind === 245 /* ExpressionStatement */ && node.expression.kind === 11 /* StringLiteral */;
 }
@@ -8305,6 +8351,20 @@ function isInJSFile(node) {
 }
 function isInJSDoc(node) {
   return !!node && !!(node.flags & 16777216 /* JSDoc */);
+}
+function isRequireCall(callExpression, requireStringLiteralLikeArgument) {
+  if (callExpression.kind !== 214 /* CallExpression */) {
+    return false;
+  }
+  const { expression, arguments: args } = callExpression;
+  if (expression.kind !== 80 /* Identifier */ || expression.escapedText !== "require") {
+    return false;
+  }
+  if (args.length !== 1) {
+    return false;
+  }
+  const arg = args[0];
+  return !requireStringLiteralLikeArgument || isStringLiteralLike(arg);
 }
 function isStringDoubleQuoted(str, sourceFile) {
   return getSourceTextOfNodeFromSourceFile(sourceFile, str).charCodeAt(0) === 34 /* doubleQuote */;
@@ -8447,6 +8507,24 @@ function getInitializerOfBinaryExpression(expr) {
     expr = expr.right;
   }
   return expr.right;
+}
+function getExternalModuleName(node) {
+  switch (node.kind) {
+    case 273 /* ImportDeclaration */:
+    case 279 /* ExportDeclaration */:
+    case 352 /* JSDocImportTag */:
+      return node.moduleSpecifier;
+    case 272 /* ImportEqualsDeclaration */:
+      return node.moduleReference.kind === 284 /* ExternalModuleReference */ ? node.moduleReference.expression : void 0;
+    case 206 /* ImportType */:
+      return isLiteralImportTypeNode(node) ? node.argument.literal : void 0;
+    case 214 /* CallExpression */:
+      return node.arguments[0];
+    case 268 /* ModuleDeclaration */:
+      return node.name.kind === 11 /* StringLiteral */ ? node.name : void 0;
+    default:
+      return Debug.assertNever(node);
+  }
 }
 function isJSDocTypeAlias(node) {
   return node.kind === 347 /* JSDocTypedefTag */ || node.kind === 339 /* JSDocCallbackTag */ || node.kind === 341 /* JSDocEnumTag */;
@@ -9005,6 +9083,31 @@ function isPropertyAccessEntityNameExpression(node) {
 function isPrototypeAccess(node) {
   return isBindableStaticAccessExpression(node) && getElementOrPropertyAccessName(node) === "prototype";
 }
+function readJsonOrUndefined(path, hostOrText) {
+  const jsonText = isString(hostOrText) ? hostOrText : hostOrText.readFile(path);
+  if (!jsonText) return void 0;
+  let result = tryParseJson(jsonText);
+  if (result === void 0) {
+    const looseResult = parseConfigFileTextToJson(path, jsonText);
+    if (!looseResult.error) {
+      result = looseResult.config;
+    }
+  }
+  return result;
+}
+function readJson(path, host) {
+  return readJsonOrUndefined(path, host) || {};
+}
+function tryParseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return void 0;
+  }
+}
+function directoryProbablyExists(directoryName, host) {
+  return !host.directoryExists || host.directoryExists(directoryName);
+}
 function getLastChild(node) {
   let lastChild;
   forEachChild(node, (child) => {
@@ -9225,6 +9328,13 @@ function createFileDiagnostic(file, start, length2, message, ...args) {
     reportsDeprecated: message.reportsDeprecated
   };
 }
+function formatMessage(message, ...args) {
+  let text = getLocaleSpecificMessage(message);
+  if (some(args)) {
+    text = formatStringFromArgs(text, args);
+  }
+  return text;
+}
 function createCompilerDiagnostic(message, ...args) {
   let text = getLocaleSpecificMessage(message);
   if (some(args)) {
@@ -9364,6 +9474,37 @@ function messageTextEqualityComparer(m1, m2) {
 }
 function getLanguageVariant(scriptKind) {
   return scriptKind === 4 /* TSX */ || scriptKind === 2 /* JSX */ || scriptKind === 1 /* JS */ || scriptKind === 6 /* JSON */ ? 1 /* JSX */ : 0 /* Standard */;
+}
+function walkTreeForJSXTags(node) {
+  if (!(node.transformFlags & 2 /* ContainsJsx */)) return void 0;
+  return isJsxOpeningLikeElement(node) || isJsxFragment(node) ? node : forEachChild(node, walkTreeForJSXTags);
+}
+function isFileModuleFromUsingJSXTag(file) {
+  return !file.isDeclarationFile ? walkTreeForJSXTags(file) : void 0;
+}
+function isFileForcedToBeModuleByFormat(file, options) {
+  return (getImpliedNodeFormatForEmitWorker(file, options) === 99 /* ESNext */ || fileExtensionIsOneOf(file.fileName, [".cjs" /* Cjs */, ".cts" /* Cts */, ".mjs" /* Mjs */, ".mts" /* Mts */])) && !file.isDeclarationFile ? true : void 0;
+}
+function getSetExternalModuleIndicator(options) {
+  switch (getEmitModuleDetectionKind(options)) {
+    case 3 /* Force */:
+      return (file) => {
+        file.externalModuleIndicator = isFileProbablyExternalModule(file) || !file.isDeclarationFile || void 0;
+      };
+    case 1 /* Legacy */:
+      return (file) => {
+        file.externalModuleIndicator = isFileProbablyExternalModule(file);
+      };
+    case 2 /* Auto */:
+      const checks = [isFileProbablyExternalModule];
+      if (options.jsx === 4 /* ReactJSX */ || options.jsx === 5 /* ReactJSXDev */) {
+        checks.push(isFileModuleFromUsingJSXTag);
+      }
+      checks.push(isFileForcedToBeModuleByFormat);
+      const combined = or(...checks);
+      const callback = (file) => void (file.externalModuleIndicator = combined(file, options));
+      return callback;
+  }
 }
 function createComputedCompilerOptions(options) {
   return options;
@@ -9605,6 +9746,9 @@ var _computedOptions = createComputedCompilerOptions({
   }
 });
 var getEmitScriptTarget = _computedOptions.target.computeValue;
+var getEmitModuleKind = _computedOptions.module.computeValue;
+var getEmitModuleResolutionKind = _computedOptions.moduleResolution.computeValue;
+var getEmitModuleDetectionKind = _computedOptions.moduleDetection.computeValue;
 function moduleResolutionSupportsPackageJsonExportsAndImports(moduleResolution) {
   return moduleResolution >= 3 /* Node16 */ && moduleResolution <= 99 /* NodeNext */ || moduleResolution === 100 /* Bundler */;
 }
@@ -9613,6 +9757,19 @@ function getStrictOptionValue(compilerOptions, flag) {
 }
 function getNameOfScriptTarget(scriptTarget) {
   return forEachEntry(targetOptionDeclaration.type, (value, key) => value === scriptTarget ? key : void 0);
+}
+function getJSXImplicitImportBase(compilerOptions, file) {
+  const jsxImportSourcePragmas = file == null ? void 0 : file.pragmas.get("jsximportsource");
+  const jsxImportSourcePragma = isArray(jsxImportSourcePragmas) ? jsxImportSourcePragmas[jsxImportSourcePragmas.length - 1] : jsxImportSourcePragmas;
+  const jsxRuntimePragmas = file == null ? void 0 : file.pragmas.get("jsxruntime");
+  const jsxRuntimePragma = isArray(jsxRuntimePragmas) ? jsxRuntimePragmas[jsxRuntimePragmas.length - 1] : jsxRuntimePragmas;
+  if ((jsxRuntimePragma == null ? void 0 : jsxRuntimePragma.arguments.factory) === "classic") {
+    return void 0;
+  }
+  return compilerOptions.jsx === 4 /* ReactJSX */ || compilerOptions.jsx === 5 /* ReactJSXDev */ || compilerOptions.jsxImportSource || jsxImportSourcePragma || (jsxRuntimePragma == null ? void 0 : jsxRuntimePragma.arguments.factory) === "automatic" ? (jsxImportSourcePragma == null ? void 0 : jsxImportSourcePragma.arguments.factory) || compilerOptions.jsxImportSource || "react" : void 0;
+}
+function getJSXRuntimeImport(base, options) {
+  return base ? `${base}/${options.jsx === 5 /* ReactJSXDev */ ? "jsx-dev-runtime" : "jsx-runtime"}` : void 0;
 }
 function ensureScriptKind(fileName, scriptKind) {
   return scriptKind || getScriptKindFromFileName(fileName) || 3 /* TS */;
@@ -9763,6 +9920,46 @@ function getEscapedTextOfJsxNamespacedName(node) {
 }
 function getTextOfJsxNamespacedName(node) {
   return `${idText(node.namespace)}:${idText(node.name)}`;
+}
+function forEachDynamicImportOrRequireCall(file, includeTypeSpaceImports, requireStringLiteralLikeArgument, cb) {
+  const isJavaScriptFile = isInJSFile(file);
+  const r = /import|require/g;
+  while (r.exec(file.text) !== null) {
+    const node = getNodeAtPosition(
+      file,
+      r.lastIndex,
+      /*includeJSDoc*/
+      includeTypeSpaceImports
+    );
+    if (isJavaScriptFile && isRequireCall(node, requireStringLiteralLikeArgument)) {
+      cb(node, node.arguments[0]);
+    } else if (isImportCall(node) && node.arguments.length >= 1 && (!requireStringLiteralLikeArgument || isStringLiteralLike(node.arguments[0]))) {
+      cb(node, node.arguments[0]);
+    } else if (includeTypeSpaceImports && isLiteralImportTypeNode(node)) {
+      cb(node, node.argument.literal);
+    } else if (includeTypeSpaceImports && isJSDocImportTag(node)) {
+      const moduleNameExpr = getExternalModuleName(node);
+      if (moduleNameExpr && isStringLiteral(moduleNameExpr) && moduleNameExpr.text) {
+        cb(node, moduleNameExpr);
+      }
+    }
+  }
+}
+function getNodeAtPosition(sourceFile, position, includeJSDoc) {
+  const isJavaScriptFile = isInJSFile(sourceFile);
+  let current = sourceFile;
+  const getContainingChild = (child) => {
+    if (child.pos <= position && (position < child.end || position === child.end && child.kind === 1 /* EndOfFileToken */)) {
+      return child;
+    }
+  };
+  while (true) {
+    const child = isJavaScriptFile && includeJSDoc && hasJSDocNodes(current) && forEach(current.jsDoc, getContainingChild) || forEachChild(current, getContainingChild);
+    if (!child || isMetaProperty(child)) {
+      return current;
+    }
+    current = child;
+  }
 }
 
 // src/compiler/factory/baseNodeFactory.ts
@@ -23967,6 +24164,112 @@ function tagNamesAreEquivalent(lhs, rhs) {
 }
 
 // src/compiler/commandLineParser.ts
+var libEntries = [
+  // JavaScript only
+  ["es5", "lib.es5.d.ts"],
+  ["es6", "lib.es2015.d.ts"],
+  ["es2015", "lib.es2015.d.ts"],
+  ["es7", "lib.es2016.d.ts"],
+  ["es2016", "lib.es2016.d.ts"],
+  ["es2017", "lib.es2017.d.ts"],
+  ["es2018", "lib.es2018.d.ts"],
+  ["es2019", "lib.es2019.d.ts"],
+  ["es2020", "lib.es2020.d.ts"],
+  ["es2021", "lib.es2021.d.ts"],
+  ["es2022", "lib.es2022.d.ts"],
+  ["es2023", "lib.es2023.d.ts"],
+  ["es2024", "lib.es2024.d.ts"],
+  ["esnext", "lib.esnext.d.ts"],
+  // Host only
+  ["dom", "lib.dom.d.ts"],
+  ["dom.iterable", "lib.dom.iterable.d.ts"],
+  ["dom.asynciterable", "lib.dom.asynciterable.d.ts"],
+  ["webworker", "lib.webworker.d.ts"],
+  ["webworker.importscripts", "lib.webworker.importscripts.d.ts"],
+  ["webworker.iterable", "lib.webworker.iterable.d.ts"],
+  ["webworker.asynciterable", "lib.webworker.asynciterable.d.ts"],
+  ["scripthost", "lib.scripthost.d.ts"],
+  // ES2015 Or ESNext By-feature options
+  ["es2015.core", "lib.es2015.core.d.ts"],
+  ["es2015.collection", "lib.es2015.collection.d.ts"],
+  ["es2015.generator", "lib.es2015.generator.d.ts"],
+  ["es2015.iterable", "lib.es2015.iterable.d.ts"],
+  ["es2015.promise", "lib.es2015.promise.d.ts"],
+  ["es2015.proxy", "lib.es2015.proxy.d.ts"],
+  ["es2015.reflect", "lib.es2015.reflect.d.ts"],
+  ["es2015.symbol", "lib.es2015.symbol.d.ts"],
+  ["es2015.symbol.wellknown", "lib.es2015.symbol.wellknown.d.ts"],
+  ["es2016.array.include", "lib.es2016.array.include.d.ts"],
+  ["es2016.intl", "lib.es2016.intl.d.ts"],
+  ["es2017.arraybuffer", "lib.es2017.arraybuffer.d.ts"],
+  ["es2017.date", "lib.es2017.date.d.ts"],
+  ["es2017.object", "lib.es2017.object.d.ts"],
+  ["es2017.sharedmemory", "lib.es2017.sharedmemory.d.ts"],
+  ["es2017.string", "lib.es2017.string.d.ts"],
+  ["es2017.intl", "lib.es2017.intl.d.ts"],
+  ["es2017.typedarrays", "lib.es2017.typedarrays.d.ts"],
+  ["es2018.asyncgenerator", "lib.es2018.asyncgenerator.d.ts"],
+  ["es2018.asynciterable", "lib.es2018.asynciterable.d.ts"],
+  ["es2018.intl", "lib.es2018.intl.d.ts"],
+  ["es2018.promise", "lib.es2018.promise.d.ts"],
+  ["es2018.regexp", "lib.es2018.regexp.d.ts"],
+  ["es2019.array", "lib.es2019.array.d.ts"],
+  ["es2019.object", "lib.es2019.object.d.ts"],
+  ["es2019.string", "lib.es2019.string.d.ts"],
+  ["es2019.symbol", "lib.es2019.symbol.d.ts"],
+  ["es2019.intl", "lib.es2019.intl.d.ts"],
+  ["es2020.bigint", "lib.es2020.bigint.d.ts"],
+  ["es2020.date", "lib.es2020.date.d.ts"],
+  ["es2020.promise", "lib.es2020.promise.d.ts"],
+  ["es2020.sharedmemory", "lib.es2020.sharedmemory.d.ts"],
+  ["es2020.string", "lib.es2020.string.d.ts"],
+  ["es2020.symbol.wellknown", "lib.es2020.symbol.wellknown.d.ts"],
+  ["es2020.intl", "lib.es2020.intl.d.ts"],
+  ["es2020.number", "lib.es2020.number.d.ts"],
+  ["es2021.promise", "lib.es2021.promise.d.ts"],
+  ["es2021.string", "lib.es2021.string.d.ts"],
+  ["es2021.weakref", "lib.es2021.weakref.d.ts"],
+  ["es2021.intl", "lib.es2021.intl.d.ts"],
+  ["es2022.array", "lib.es2022.array.d.ts"],
+  ["es2022.error", "lib.es2022.error.d.ts"],
+  ["es2022.intl", "lib.es2022.intl.d.ts"],
+  ["es2022.object", "lib.es2022.object.d.ts"],
+  ["es2022.string", "lib.es2022.string.d.ts"],
+  ["es2022.regexp", "lib.es2022.regexp.d.ts"],
+  ["es2023.array", "lib.es2023.array.d.ts"],
+  ["es2023.collection", "lib.es2023.collection.d.ts"],
+  ["es2023.intl", "lib.es2023.intl.d.ts"],
+  ["es2024.arraybuffer", "lib.es2024.arraybuffer.d.ts"],
+  ["es2024.collection", "lib.es2024.collection.d.ts"],
+  ["es2024.object", "lib.es2024.object.d.ts"],
+  ["es2024.promise", "lib.es2024.promise.d.ts"],
+  ["es2024.regexp", "lib.es2024.regexp.d.ts"],
+  ["es2024.sharedmemory", "lib.es2024.sharedmemory.d.ts"],
+  ["es2024.string", "lib.es2024.string.d.ts"],
+  ["esnext.array", "lib.es2023.array.d.ts"],
+  ["esnext.collection", "lib.esnext.collection.d.ts"],
+  ["esnext.symbol", "lib.es2019.symbol.d.ts"],
+  ["esnext.asynciterable", "lib.es2018.asynciterable.d.ts"],
+  ["esnext.intl", "lib.esnext.intl.d.ts"],
+  ["esnext.disposable", "lib.esnext.disposable.d.ts"],
+  ["esnext.bigint", "lib.es2020.bigint.d.ts"],
+  ["esnext.string", "lib.es2022.string.d.ts"],
+  ["esnext.promise", "lib.es2024.promise.d.ts"],
+  ["esnext.weakref", "lib.es2021.weakref.d.ts"],
+  ["esnext.decorators", "lib.esnext.decorators.d.ts"],
+  ["esnext.object", "lib.es2024.object.d.ts"],
+  ["esnext.array", "lib.esnext.array.d.ts"],
+  ["esnext.regexp", "lib.es2024.regexp.d.ts"],
+  ["esnext.string", "lib.es2024.string.d.ts"],
+  ["esnext.iterator", "lib.esnext.iterator.d.ts"],
+  ["esnext.promise", "lib.esnext.promise.d.ts"],
+  ["esnext.float16", "lib.esnext.float16.d.ts"],
+  ["esnext.error", "lib.esnext.error.d.ts"],
+  ["esnext.sharedmemory", "lib.esnext.sharedmemory.d.ts"],
+  ["decorators", "lib.decorators.d.ts"],
+  ["decorators.legacy", "lib.decorators.legacy.d.ts"]
+];
+var libMap = new Map(libEntries);
 var targetOptionDeclaration = {
   name: "target",
   shortName: "t",
@@ -23997,6 +24300,52 @@ var targetOptionDeclaration = {
   description: Diagnostics.Set_the_JavaScript_language_version_for_emitted_JavaScript_and_include_compatible_library_declarations,
   defaultValueDescription: 1 /* ES5 */
 };
+function parseConfigFileTextToJson(fileName, jsonText) {
+  const jsonSourceFile = parseJsonText(fileName, jsonText);
+  return {
+    config: convertConfigFileToObject(
+      jsonSourceFile,
+      jsonSourceFile.parseDiagnostics,
+      /*jsonConversionNotifier*/
+      void 0
+    ),
+    error: jsonSourceFile.parseDiagnostics.length ? jsonSourceFile.parseDiagnostics[0] : void 0
+  };
+}
+function convertConfigFileToObject(sourceFile, errors, jsonConversionNotifier) {
+  var _a;
+  const rootExpression = (_a = sourceFile.statements[0]) == null ? void 0 : _a.expression;
+  if (rootExpression && rootExpression.kind !== 211 /* ObjectLiteralExpression */) {
+    errors.push(createDiagnosticForNodeInSourceFile(
+      sourceFile,
+      rootExpression,
+      Diagnostics.The_root_value_of_a_0_file_must_be_an_object,
+      getBaseFileName(sourceFile.fileName) === "jsconfig.json" ? "jsconfig.json" : "tsconfig.json"
+    ));
+    if (isArrayLiteralExpression(rootExpression)) {
+      const firstObject = find(rootExpression.elements, isObjectLiteralExpression);
+      if (firstObject) {
+        return convertToJson(
+          sourceFile,
+          firstObject,
+          errors,
+          /*returnValue*/
+          true,
+          jsonConversionNotifier
+        );
+      }
+    }
+    return {};
+  }
+  return convertToJson(
+    sourceFile,
+    rootExpression,
+    errors,
+    /*returnValue*/
+    true,
+    jsonConversionNotifier
+  );
+}
 function convertToJson(sourceFile, rootExpression, errors, returnValue, jsonConversionNotifier) {
   if (!rootExpression) {
     return returnValue ? {} : void 0;
@@ -24079,6 +24428,97 @@ function convertToJson(sourceFile, rootExpression, errors, returnValue, jsonConv
 }
 function getCompilerOptionValueTypeString(option) {
   return option.type === "listOrElement" ? `${getCompilerOptionValueTypeString(option.element)} or Array` : option.type === "list" ? "Array" : isString(option.type) ? option.type : "string";
+}
+
+// src/compiler/moduleNameResolver.ts
+function trace(host, message, ...args) {
+  host.trace(formatMessage(message, ...args));
+}
+function isTraceEnabled(compilerOptions, host) {
+  return !!compilerOptions.traceResolution && host.trace !== void 0;
+}
+function isPackageJsonInfo(entry) {
+  return !!(entry == null ? void 0 : entry.contents);
+}
+var nodeModulesPathPart = "/node_modules/";
+function pathContainsNodeModules(path) {
+  return path.includes(nodeModulesPathPart);
+}
+function getTemporaryModuleResolutionState(packageJsonInfoCache, host, options) {
+  return {
+    host,
+    compilerOptions: options,
+    traceEnabled: isTraceEnabled(options, host),
+    failedLookupLocations: void 0,
+    affectingLocations: void 0,
+    packageJsonInfoCache,
+    features: 0 /* None */,
+    conditions: emptyArray,
+    requestContainingDirectory: void 0,
+    reportDiagnostic: noop,
+    isConfigLookup: false,
+    candidateIsFromPackageJsonField: false,
+    resolvedPackageDirectory: false
+  };
+}
+function getPackageScopeForPath(directory, state) {
+  return forEachAncestorDirectoryStoppingAtGlobalCache(
+    state.host,
+    directory,
+    (dir) => getPackageJsonInfo(
+      dir,
+      /*onlyRecordFailures*/
+      false,
+      state
+    )
+  );
+}
+function getPackageJsonInfo(packageDirectory, onlyRecordFailures, state) {
+  var _a, _b, _c, _d, _e, _f;
+  const { host, traceEnabled } = state;
+  const packageJsonPath = combinePaths(packageDirectory, "package.json");
+  if (onlyRecordFailures) {
+    (_a = state.failedLookupLocations) == null ? void 0 : _a.push(packageJsonPath);
+    return void 0;
+  }
+  const existing = (_b = state.packageJsonInfoCache) == null ? void 0 : _b.getPackageJsonInfo(packageJsonPath);
+  if (existing !== void 0) {
+    if (isPackageJsonInfo(existing)) {
+      if (traceEnabled) trace(host, Diagnostics.File_0_exists_according_to_earlier_cached_lookups, packageJsonPath);
+      (_c = state.affectingLocations) == null ? void 0 : _c.push(packageJsonPath);
+      return existing.packageDirectory === packageDirectory ? existing : { packageDirectory, contents: existing.contents };
+    } else {
+      if (existing.directoryExists && traceEnabled) trace(host, Diagnostics.File_0_does_not_exist_according_to_earlier_cached_lookups, packageJsonPath);
+      (_d = state.failedLookupLocations) == null ? void 0 : _d.push(packageJsonPath);
+      return void 0;
+    }
+  }
+  const directoryExists = directoryProbablyExists(packageDirectory, host);
+  if (directoryExists && host.fileExists(packageJsonPath)) {
+    const packageJsonContent = readJson(packageJsonPath, host);
+    if (traceEnabled) {
+      trace(host, Diagnostics.Found_package_json_at_0, packageJsonPath);
+    }
+    const result = { packageDirectory, contents: { packageJsonContent, versionPaths: void 0, resolvedEntrypoints: void 0, peerDependencies: void 0 } };
+    if (state.packageJsonInfoCache && !state.packageJsonInfoCache.isReadonly) state.packageJsonInfoCache.setPackageJsonInfo(packageJsonPath, result);
+    (_e = state.affectingLocations) == null ? void 0 : _e.push(packageJsonPath);
+    return result;
+  } else {
+    if (directoryExists && traceEnabled) {
+      trace(host, Diagnostics.File_0_does_not_exist, packageJsonPath);
+    }
+    if (state.packageJsonInfoCache && !state.packageJsonInfoCache.isReadonly) state.packageJsonInfoCache.setPackageJsonInfo(packageJsonPath, { packageDirectory, directoryExists });
+    (_f = state.failedLookupLocations) == null ? void 0 : _f.push(packageJsonPath);
+  }
+}
+function forEachAncestorDirectoryStoppingAtGlobalCache(host, directory, callback) {
+  var _a;
+  const globalCache = (_a = host == null ? void 0 : host.getGlobalTypingsCacheLocation) == null ? void 0 : _a.call(host);
+  return forEachAncestorDirectory(directory, (ancestorDirectory) => {
+    const result = callback(ancestorDirectory);
+    if (result !== void 0) return result;
+    if (ancestorDirectory === globalCache) return false;
+  }) || void 0;
 }
 
 // src/compiler/checker.ts
@@ -24214,6 +24654,11 @@ function extractSingleNode(nodes) {
 }
 
 // src/compiler/program.ts
+function resolveTripleslashReference(moduleName, containingFile) {
+  const basePath = getDirectoryPath(containingFile);
+  const referencedFileName = isRootedDiskPath(moduleName) ? moduleName : combinePaths(basePath, moduleName);
+  return normalizePath(referencedFileName);
+}
 function flattenDiagnosticMessageText(diag2, newLine, indent3 = 0) {
   if (isString(diag2)) {
     return diag2;
@@ -24235,6 +24680,34 @@ function flattenDiagnosticMessageText(diag2, newLine, indent3 = 0) {
     }
   }
   return result;
+}
+function getImpliedNodeFormatForFileWorker(fileName, packageJsonInfoCache, host, options) {
+  const moduleResolution = getEmitModuleResolutionKind(options);
+  const shouldLookupFromPackageJson = 3 /* Node16 */ <= moduleResolution && moduleResolution <= 99 /* NodeNext */ || pathContainsNodeModules(fileName);
+  return fileExtensionIsOneOf(fileName, [".d.mts" /* Dmts */, ".mts" /* Mts */, ".mjs" /* Mjs */]) ? 99 /* ESNext */ : fileExtensionIsOneOf(fileName, [".d.cts" /* Dcts */, ".cts" /* Cts */, ".cjs" /* Cjs */]) ? 1 /* CommonJS */ : shouldLookupFromPackageJson && fileExtensionIsOneOf(fileName, [".d.ts" /* Dts */, ".ts" /* Ts */, ".tsx" /* Tsx */, ".js" /* Js */, ".jsx" /* Jsx */]) ? lookupFromPackageJson() : void 0;
+  function lookupFromPackageJson() {
+    const state = getTemporaryModuleResolutionState(packageJsonInfoCache, host, options);
+    const packageJsonLocations = [];
+    state.failedLookupLocations = packageJsonLocations;
+    state.affectingLocations = packageJsonLocations;
+    const packageJsonScope = getPackageScopeForPath(getDirectoryPath(fileName), state);
+    const impliedNodeFormat = (packageJsonScope == null ? void 0 : packageJsonScope.contents.packageJsonContent.type) === "module" ? 99 /* ESNext */ : 1 /* CommonJS */;
+    return { impliedNodeFormat, packageJsonLocations, packageJsonScope };
+  }
+}
+function getImpliedNodeFormatForEmitWorker(sourceFile, options) {
+  var _a, _b;
+  const moduleKind = getEmitModuleKind(options);
+  if (100 /* Node16 */ <= moduleKind && moduleKind <= 199 /* NodeNext */) {
+    return sourceFile.impliedNodeFormat;
+  }
+  if (sourceFile.impliedNodeFormat === 1 /* CommonJS */ && (((_a = sourceFile.packageJsonScope) == null ? void 0 : _a.contents.packageJsonContent.type) === "commonjs" || fileExtensionIsOneOf(sourceFile.fileName, [".cjs" /* Cjs */, ".cts" /* Cts */]))) {
+    return 1 /* CommonJS */;
+  }
+  if (sourceFile.impliedNodeFormat === 99 /* ESNext */ && (((_b = sourceFile.packageJsonScope) == null ? void 0 : _b.contents.packageJsonContent.type) === "module" || fileExtensionIsOneOf(sourceFile.fileName, [".mjs" /* Mjs */, ".mts" /* Mts */]))) {
+    return 99 /* ESNext */;
+  }
+  return void 0;
 }
 
 // src/services/utilities.ts
@@ -24704,6 +25177,7 @@ export {
   findAncestor,
   flattenDiagnosticMessageText,
   forEachChild,
+  forEachDynamicImportOrRequireCall,
   forEachLeadingCommentRange,
   forEachTrailingCommentRange,
   getAllJSDocTags,
@@ -24714,6 +25188,8 @@ export {
   getDefaultLibFileName,
   getEffectiveConstraintOfTypeParameter,
   getEffectiveTypeParameterDeclarations,
+  getErrorSpanForNode,
+  getImpliedNodeFormatForFileWorker,
   getJSDocAugmentsTag,
   getJSDocClassTag,
   getJSDocCommentsAndTags,
@@ -24735,6 +25211,8 @@ export {
   getJSDocType,
   getJSDocTypeParameterTags,
   getJSDocTypeTag,
+  getJSXImplicitImportBase,
+  getJSXRuntimeImport,
   getLeadingCommentRanges,
   getLineAndCharacterOfPosition,
   getModifiers,
@@ -24743,6 +25221,7 @@ export {
   getOriginalNode,
   getParseTreeNode,
   getPositionOfLineAndCharacter,
+  getSetExternalModuleIndicator,
   getShebang,
   getTextOfJSDocComment,
   getTrailingCommentRanges,
@@ -25055,10 +25534,12 @@ export {
   isWhiteSpaceSingleLine,
   isWithStatement,
   isYieldExpression,
+  libMap,
   parseIsolatedEntityName,
   parseJsonText,
   reduceEachLeadingCommentRange,
   reduceEachTrailingCommentRange,
+  resolveTripleslashReference,
   setOriginalNode,
   setTextRange,
   skipParentheses,

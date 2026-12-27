@@ -27,6 +27,7 @@ import {
 } from "./js-variable-split.js";
 import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
+import type { SourceProgram } from "./source-program.js";
 import { aliasedSymbol } from "../shared/aliased-symbol.js";
 import {
   hasDynamicScope,
@@ -431,7 +432,7 @@ export function withSplitVariables(ast: TypedAST, isAccepted: (ast: TypedAST) =>
 }
 
 /** How to split the variables of `file` in `original`: those whose type is certain at every name. */
-function findSplit(original: ts.Program, file: ts.SourceFile): Split {
+function findSplit(original: SourceProgram, file: ts.SourceFile): Split {
   const declared: Declared = new Map();
   for (;;) {
     const checker = programTypeChecker(programWith(original, [file]));

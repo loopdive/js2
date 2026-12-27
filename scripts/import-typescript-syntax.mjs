@@ -29,8 +29,16 @@ const LEFT_OUT = new Set(["createSourceMapSource"]);
 const EXPORTED_NAMES = [
   "SyntaxKind",
   "flattenDiagnosticMessageText",
+  "forEachDynamicImportOrRequireCall",
+  "getErrorSpanForNode",
+  "getImpliedNodeFormatForFileWorker",
+  "getJSXImplicitImportBase",
+  "getJSXRuntimeImport",
+  "getSetExternalModuleIndicator",
   "isAccessExpression",
   "isFileProbablyExternalModule",
+  "libMap",
+  "resolveTripleslashReference",
   "skipParentheses",
   "version",
 ];

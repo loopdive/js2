@@ -11,6 +11,7 @@ import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { ts } from "../ts-api.js";
 import { globalNames } from "./global-names.js";
 import { programTypeChecker } from "./program-type-checker.js";
+import type { SourceProgram } from "./source-program.js";
 
 /** The binder's fields, which TypeScript's public types leave out. */
 type BoundSymbol = ts.Symbol & { readonly exportSymbol?: ts.Symbol };
@@ -76,7 +77,7 @@ function isHiddenFrom(
  * The checker of `program`, whose answers for the variables that the names of JavaScript files mean, and for the names of
  * globals, come from the binder's tables.
  */
-export function boundNames(program: ts.Program): ts.TypeChecker {
+export function boundNames(program: SourceProgram): ts.TypeChecker {
   const checker = programTypeChecker(program);
   const globals = globalNames(program);
   const { getMergedSymbol } = checker as unknown as { getMergedSymbol(symbol: ts.Symbol): ts.Symbol };

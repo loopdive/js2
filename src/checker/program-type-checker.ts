@@ -15,7 +15,9 @@
  * it answers `any` for the `import` of `import(x)`. It gets the same answers here.
  */
 import { isImportExpression } from "../shared/import-calls.js";
+import { isJavaScriptSyntax } from "../shared/js-source-file.js";
 import { ts } from "../ts-api.js";
+import type { SourceProgram } from "./source-program.js";
 
 /** `ts.Symbol` with the binder's internal link to the symbol that contains it. */
 type BoundSymbol = ts.Symbol & { parent?: ts.Symbol };
@@ -24,10 +26,10 @@ type BoundSymbol = ts.Symbol & { parent?: ts.Symbol };
 const COMPUTED_NAME = "__computed";
 
 /** `program`'s checker. It binds every file, so the members to complete exist when it returns. */
-export function programTypeChecker(program: ts.Program): ts.TypeChecker {
+export function programTypeChecker(program: SourceProgram): ts.TypeChecker {
   const checker = program.getTypeChecker();
   const files = program.getSourceFiles();
-  for (const file of files) if ((file.flags & ts.NodeFlags.JavaScriptFile) !== 0) completeComputedMembers(file);
+  for (const file of files) if (isJavaScriptSyntax(file)) completeComputedMembers(file);
   if (files.some((file) => !file.isDeclarationFile && /\bdefer\b/.test(file.text))) answerDeferCallees(checker);
   return checker;
 }
