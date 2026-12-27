@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9968) The entries of a plain object, read off its table: what the quick answers of for-in (`plain-for-in-keys.ts`)
- * and `Object.values` (`plain-own-values.ts`) share. An entry holds the number it was
+ * (#9968) The entries of a plain object, read off its table: what the quick answers of for-in (`plain-for-in-keys.ts`),
+ * `Object.values` (`plain-own-values.ts`) and an object spread (`plain-own-copy.ts`) share. An entry holds the number it was
  * created by. Names have the order of these numbers, which have gaps where a property was deleted.
  */
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";

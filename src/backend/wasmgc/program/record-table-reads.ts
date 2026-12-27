@@ -19,7 +19,7 @@ import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/mod
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { mayReplaceTable, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { codeRows, mayContain, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
 import { opNumber } from "../../../wasm/physical/operation-numbers.js";
 
@@ -75,7 +75,7 @@ export function guardLiveRecord(d: LiveRecord, receiver: number, owner: number):
  * nextSeq remain up to date, including during reentrant calls from user code. */
 export function mapReaders(
   mod: PhysicalModuleStorage<NeutralInstr>,
-  d: Pick<NativeReceiverSlots, "object" | "grow">,
+  d: Pick<NativeReceiverSlots, "object" | "grow" | "copyOwn">,
 ): Set<number> | undefined {
   const readers = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
@@ -83,7 +83,7 @@ export function mapReaders(
       const { op, operand, detail } = codeRows();
       if (operand[row] !== d.object || detail[row] !== O.props) continue;
       if (op[row] === FIELD_READ) readers.add(i);
-      else if (i !== d.grow) return;
+      else if (!mayReplaceTable(d, i)) return;
     }
   }
   return readers;

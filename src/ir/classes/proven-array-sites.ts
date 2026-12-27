@@ -9,6 +9,8 @@ import { irDynamic } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { IR_DYN_FOR_OF_ARRAY } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { i32LiteralValue } from "../analysis/i32-slots.js";
+import { emitNullishTest } from "../control-flow/logical-select.js";
+import { irBool } from "../numeric/boolean-brand.js";
 import { throwIfNullish } from "./present-values.js";
 import { arrayElements } from "./proven-array-elements.js";
 import { arrayToFill } from "./proven-array-making.js";
@@ -102,6 +104,21 @@ export function provenElements(
     length: () => array.length(),
     at: (index) => array.elements.from(array.read(numberKey(builder, index))),
   };
+}
+
+/** (#9872) `Array.isArray` of such an array, or of null or undefined. */
+export function lowerArrayTest(
+  call: ts.CallExpression,
+  builder: IrFunctionBuilder,
+  { tests }: SealedArrays,
+  { value }: SealedCallSource,
+): IrValueId | undefined {
+  const known = tests.get(call);
+  if (!known) return undefined;
+  const asked = value(call.arguments[0]!);
+  return known.mayBeNullish
+    ? builder.emitUnary("i32.eqz", emitNullishTest(builder, asked), irBool())
+    : builder.emitConst({ kind: "bool", value: true }, irBool());
 }
 
 /** The call of a method on such an array, or undefined where it is another call. */
