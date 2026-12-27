@@ -3953,6 +3953,14 @@
       "nextBoundary": "Move with src/cli.ts: the store contract it implements lies beside the stages of src/ir/function-objects."
     },
     {
+      "path": "src/cli-heap.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9989",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/cli-performance-report.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

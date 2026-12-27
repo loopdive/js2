@@ -282,6 +282,9 @@ plain function. The generated file holds the code of those functions and of all 
 `__pytorch_*`, and `src/link/compiled-functions.ts` puts those that a program reaches into its module, with the same
 memory and stack. They are compiled with Wasm's SIMD.
 
+**Kernels outside** ([#9920](../../../plan/issues/9920-python-host-kernels.md)). With `hostKernels: true` the host calculates matrix
+products, softmax, GELU and layer norm on the program's memory, as `examples/python-wasmtime-host/` does with PyTorch.
+
 **Devices** ([#9883](../../../plan/issues/9883-torch-webgpu.md)). With the option `accelerator: "webgpu"`,
 `torch.accelerator` finds one, and tensors that the program moves there are calculated there. Reading a result
 (`.item()`, `.tolist()`, `.cpu()`) waits for it; nothing else does. Such a program needs a host with WebGPU:
