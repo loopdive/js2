@@ -3,6 +3,7 @@
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
 import { isTopLevelClass } from "../../../shared/class-syntax.js";
+import { isUnheldGlobalName } from "../../program/builtin-prototype-keys.js";
 import {
   isConstantDeclarationList,
   isTopLevelStatementDeclaration,
@@ -303,6 +304,11 @@ export class Names {
     this.#writing.changed();
   }
 
+  /** No declaration, or only one in the types of a host, which the import of a `node:` module brings. */
+  isMissing(symbol: ts.Symbol | undefined, name: string): boolean {
+    return symbol === undefined || isUnheldGlobalName(name);
+  }
+
   /**
    * (#9115) A name that neither the file, the language nor its environment declares: where the file is the whole program
    * and nothing creates such a global either, a read throws, unless the global object inherits it from `Object.prototype`.
@@ -315,7 +321,8 @@ export class Names {
     const created = this.#created.get(at.text);
     // Code that has the global object finds the name by `reachAsProperty`, as it finds those that the file declares.
     if (created) return join(inheritedFrom(root), this.#cell(created), UNDEFINED);
-    if (this.isCompiled && symbol === undefined && !this.isDynamic && !this.suppliedGlobals.has(at.text))
+    const isKnown = this.isCompiled && !this.isDynamic && !this.suppliedGlobals.has(at.text);
+    if (isKnown && this.isMissing(symbol, at.text))
       return this.isGlobalWritten(at.text)
         ? open(Reason.writtenGlobal, at)
         : inheritedFrom(join(outside.anyObject, root));

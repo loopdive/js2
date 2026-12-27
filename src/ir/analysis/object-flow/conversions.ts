@@ -91,8 +91,10 @@ export const joinedBy = (path: string, self: Known): Known =>
 
 /** What the built-in function at `path` converts, or reads the properties of. */
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
-  // The prototype, or the object that gets the properties, stays as it is.
-  if (path === "Object.create" || path === "Object.defineProperties") return argumentsFrom(args, 1);
+  // The prototype stays as it is.
+  if (path === "Object.create") return argumentsFrom(args, 1);
+  // It reads no text of a function that gets the properties. Any other object keeps the general layout.
+  if (path === "Object.defineProperties") return join(keep(argument(args, 0), isNoFunction), argumentsFrom(args, 1));
   // The function that it gets only names the calls to leave out.
   if (path === `Error.${ERROR_CAPTURE_STACK_TRACE}`) return argument(args, 0);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
