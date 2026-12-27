@@ -250,8 +250,7 @@ function callGraph(
           }
         } else if (op.op === "record.set" && writesHere !== null && writesReference(op)) {
           writesHere = addStructWrite(writesHere, internWrite(op));
-        } else if (op.op === "call_indirect" || op.op === "function.call" || op.op === "function.tail_call")
-          writesHere = null;
+        } else if (op.op === "call_indirect" || op.op === "function.call" || isTailCall(op)) writesHere = null;
         walkChildren(op, visit);
       }
     }
@@ -1145,6 +1144,7 @@ function referenceScanner(ctx: FunctionFacts) {
           result(last && fact(state, last));
           state = undefined;
           break;
+        case "return_call_indirect":
         case "function.tail_call":
           result();
           state = undefined;
