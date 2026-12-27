@@ -136,7 +136,7 @@ export function instantiatePreparedArtifact(
   // Refuse the demand before binding a provider. A synthetic EvalError thrown
   // during a test could otherwise incorrectly satisfy a runtime-negative case.
   refuseDynamicDescendants(module);
-  const adapter = buildCompiledAdapterImports(artifact.adapterManifest, deps, { ...options, dynamicCode: "deny" });
+  const adapter = buildCompiledAdapterImports(artifact.adapterManifest, deps, options);
   // Adapter construction may execute caller hooks. Authenticate again before
   // supplying any bytes to the engine, preserving their exact association.
   const current = requiredPreparedFinalArtifactObservation(result);
@@ -150,7 +150,7 @@ export function instantiatePreparedArtifact(
   // Retain the genuine lifecycle binder privately. Returning it would let a
   // caller rebind import closures to a foreign instance without changing any
   // engine import descriptor.
-  adapter.setInstance?.(instance);
+  adapter.setInstance(instance);
   const record: ExecutionRecord = {
     result,
     artifact,

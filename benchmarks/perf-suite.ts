@@ -357,7 +357,7 @@ async function compileWorkload(source: string): Promise<{ run: () => number; bin
   }
 
   const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
+  const { instance } = await instantiateWasm(result.binary, imports.env);
   imports.setInstance?.(instance);
 
   const run = (instance.exports as Record<string, Function>).run;

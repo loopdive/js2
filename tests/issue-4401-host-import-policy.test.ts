@@ -1,95 +1,32 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-import { compile, type ImportDescriptor } from "../src/index.js";
-import { classifyHostImport } from "../src/host-import-policy.js";
+import { buildHostImportInventory } from "../src/host-import-policy.js";
+import { compile } from "../src/index.js";
+import { createEmptyModule, type Import } from "../src/ir/types.js";
 
-const descriptor = (name: string, intent: ImportDescriptor["intent"]): ImportDescriptor => ({
-  module: "env",
-  name,
-  kind: "func",
-  intent,
-});
+const FUNCTION: Import["desc"] = { kind: "func", typeIdx: 0 };
+
+function classify(module: string, name: string, desc = FUNCTION) {
+  const mod = createEmptyModule();
+  mod.imports.push({ module, name, desc });
+  const { classification, family } = buildHostImportInventory(mod)[0]!;
+  return `${classification}: ${family}`;
+}
 
 describe("#4401 host import policy inventory", () => {
-  it("keeps capability, adapter, semantic, accelerator, and unknown classifications distinct", () => {
-    expect(
-      classifyHostImport(descriptor("console_log_string", { type: "console_log", variant: "string" })),
-    ).toMatchObject({ classification: "platform-capability", family: "console" });
-    expect(classifyHostImport(descriptor("__str_to_mem", { type: "builtin", name: "__str_to_mem" }))).toMatchObject({
-      classification: "value-adapter",
-      family: "js-value-bridge",
-    });
-    expect(
-      classifyHostImport(descriptor("__unwrap_for_wasm", { type: "builtin", name: "__unwrap_for_wasm" })),
-    ).toMatchObject({
-      classification: "value-adapter",
-      family: "js-value-bridge",
-      ownerIssue: 4399,
-    });
-    expect(classifyHostImport(descriptor("string_trim", { type: "string_method", method: "trim" }))).toMatchObject({
-      classification: "unknown",
-      family: "retired-host-semantics",
-      ownerIssue: 6979,
-    });
-    expect(classifyHostImport(descriptor("Math_sin", { type: "math", method: "sin" }))).toMatchObject({
-      classification: "host-accelerator",
-      nativeFallback: true,
-    });
-    expect(
-      classifyHostImport(descriptor("__boundary_object_get", { type: "boundary_object", operation: "get" })),
-    ).toMatchObject({
-      classification: "value-adapter",
-      family: "boundary-object",
-      ownerIssue: 4399,
-    });
-    expect(
-      classifyHostImport(descriptor("__boundary_callback_call_1", { type: "boundary_callback", arity: 1 })),
-    ).toMatchObject({
-      classification: "value-adapter",
-      family: "callbacks",
-      ownerIssue: 4399,
-    });
-    expect(classifyHostImport(descriptor("mystery", { type: "builtin", name: "mystery" }))).toMatchObject({
-      classification: "unknown",
-      ownerIssue: 6979,
-    });
-    expect(classifyHostImport(descriptor("__reflect_get", { type: "builtin", name: "__reflect_get" }))).toMatchObject({
-      classification: "unknown",
-      family: "retired-host-semantics",
-      ownerIssue: 6979,
-    });
-    expect(classifyHostImport(descriptor("el", { type: "declared_function", name: "el" }))).toMatchObject({
-      classification: "platform-capability",
-      family: "declared:el",
-    });
-  });
-
-  it("names no regime-gap family once the last one closed (#6979, #5385)", () => {
-    const gap = (name: string, intent: ImportDescriptor["intent"]) => classifyHostImport(descriptor(name, intent));
-    // (#6979 S7-b re-merge, 2026-11-05) `eager-generator-buffer` closed with
-    // #7010: a declined generator shape is a compile error, so the `__gen_*` /
-    // `__create_*generator` eager host buffer is a retired import like the rest.
-    expect(gap("__gen_next", { type: "builtin", name: "__gen_next" })).toMatchObject({
-      classification: "unknown",
-      ownerIssue: 6979,
-    });
-    expect(gap("__create_async_generator", { type: "builtin", name: "__create_async_generator" })).toMatchObject({
-      classification: "unknown",
-      ownerIssue: 6979,
-    });
-    // (#6979 S7-b) Closed gaps: #7011 (native SharedArrayBuffer) and #7012
-    // (in-module Temporal helpers) retired their host imports.
-    expect(
-      gap("SharedArrayBuffer_new", { type: "extern_class", className: "SharedArrayBuffer", action: "new" }),
-    ).toMatchObject({ classification: "unknown", ownerIssue: 6979 });
-    expect(
-      gap("__temporal_plain_date_to_string", { type: "builtin", name: "__temporal_plain_date_to_string" }),
-    ).toMatchObject({ classification: "unknown", ownerIssue: 6979 });
-    expect(gap("Map_new", { type: "extern_class", className: "Map", action: "new" })).toMatchObject({
-      classification: "unknown",
-      ownerIssue: 6979,
-    });
+  it.each([
+    ["env", "__date_now", "platform-capability: clock"],
+    ["env", "__monotonic_now", "platform-capability: monotonic-clock"],
+    ["env", "__wake_after", "platform-capability: wake"],
+    ["env", "__random_bits", "platform-capability: randomness"],
+    ["env", "__page_exchange", "platform-capability: page"],
+    ["wasi_snapshot_preview1", "clock_time_get", "platform-capability: clock"],
+    ["wasi_snapshot_preview1", "fd_write", "platform-capability: wasi_snapshot_preview1"],
+    ["env", "string_trim", "unknown: undeclared-import"],
+    ["other", "__date_now", "unknown: undeclared-import"],
+  ])("%s.%s is %s", (module, name, expected) => {
+    expect(classify(module, name)).toBe(expected);
   });
 
   it("publishes a Promise subclass on the native provider with no implicit semantic fallback", async () => {
@@ -109,22 +46,11 @@ describe("#4401 host import policy inventory", () => {
     });
     expect(native.success, native.errors.map((error) => error.message).join("; ")).toBe(true);
     expect(native.hostImportSummary?.byClassification.unknown).toBe(0);
-
-    // (#6979) The S6 kill switch and the host-assisted profile, the two ways to
-    // reach the host Promise semantic fallback, are gone.
   });
 
-  describe("#6707 linker-owned shared exception tag", () => {
-    it("keys on the non-func manifest kind, not on the name alone", () => {
-      const intent = { type: "builtin", name: "__exn" } as const;
-      expect(classifyHostImport({ ...descriptor("__exn", intent), kind: "global" })).toMatchObject({
-        classification: "instance-lifecycle",
-        family: "shared-exception-tag",
-        ownerIssue: 5226,
-        nativeFallback: true,
-      });
-      expect(classifyHostImport(descriptor("__exn", intent))).toMatchObject({ classification: "unknown" });
-    });
+  it("knows the linker's exception tag by its kind, not by its name alone (#6707)", () => {
+    expect(classify("env", "__exn", { kind: "tag", typeIdx: 0 })).toBe("instance-lifecycle: shared-exception-tag");
+    expect(classify("env", "__exn")).toBe("unknown: undeclared-import");
   });
 
   it("keeps a standalone generator on the native carrier whether or not native-first is spelled out", async () => {
@@ -157,15 +83,11 @@ describe("#4401 host import policy inventory", () => {
 });
 
 describe("#6979 universal publication gate", () => {
-  const retiredHostImport = `export function run(): number { return 1; }`;
-  it("rejects a retired host-semantic import on every WasmGC profile", () => {
-    const string = descriptor("string_trim", { type: "string_method", method: "trim" });
-    for (const environment of ["javascript", "wasi", "none"] as const) {
-      expect(classifyHostImport(string, environment).classification).toBe("unknown");
-    }
-  });
   it("moves the strict gc build onto the native regime", async () => {
-    const result = await compile(retiredHostImport, { fileName: "issue-6979-strict.ts", strictNoHostImports: true });
+    const result = await compile(`export function run(): number { return 1; }`, {
+      fileName: "issue-6979-strict.ts",
+      strictNoHostImports: true,
+    });
     expect(result.success).toBe(true);
     expect(result.targetProfile?.nativeRegime).toBe(true);
   });

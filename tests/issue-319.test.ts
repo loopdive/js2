@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile, compileToWat, type CompileResult } from "../src/index.js";
-import { buildStringConstants, wrapCompiledExports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 function buildImports(result: CompileResult): WebAssembly.Imports {
   const env: Record<string, Function> = {
@@ -30,7 +30,6 @@ function buildImports(result: CompileResult): WebAssembly.Imports {
       substring: (s: string, start: number, end: number) => s.substring(start, end),
       charCodeAt: (s: string, i: number) => s.charCodeAt(i),
     },
-    string_constants: buildStringConstants(result.stringPool),
   } as WebAssembly.Imports;
 }
 

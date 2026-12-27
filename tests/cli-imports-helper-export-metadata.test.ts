@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 // The CLI's generated `<name>.imports.js` must carry enough metadata for a
 // consumer to get MARSHALLED exports, not opaque WasmGC handles.
 //
-// The API path hands `result.exportSignatures`/`exportBoundaryPolicies` to
+// The API path hands `result.exportSignatures` to
 // `wrapExports` (or uses `wrapCompiledExports`), but a CLI compile ends at the
 // filesystem: before `wrapInstance` existed, a post-CLI consumer could
 // instantiate the module and still only see raw handles — `makePoint(1, 2)`
@@ -42,7 +42,6 @@ describe("CLI imports helper — export metadata", () => {
     const { helper } = compile();
     expect(helper).toContain("export function wrapInstance(");
     expect(helper).toContain("signatures: adapterManifest.exportSignatures");
-    expect(helper).toContain("boundaryPolicies: adapterManifest.exportBoundaries");
   }, 120_000);
 
   it("returns marshalled exports from instantiateBytes, unlike the raw instance", async () => {

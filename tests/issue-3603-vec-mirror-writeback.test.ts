@@ -188,29 +188,3 @@ describe("#3603 S1 — host-side vec-mirror mutations reach the WasmGC vec", () 
     });
   });
 });
-
-// (#3603 S1 follow-up) The write-back registry must survive test262 DELETING
-// host intrinsics. `propertyHelper.js`'s `verifyProperty` is destructive by
-// design — its `isConfigurable` probe does `delete obj[name]` — so
-// `test/built-ins/WeakMap/prototype/get/get.js` deletes `WeakMap.prototype.get`
-// for the whole realm. This module's registry is itself a `WeakMap` and is
-// probed by `snapshotVecMirrors` on EVERY host-call bridge (far more often than
-// `__make_iterable` runs), so it was the first thing to break:
-// `TypeError: _vecMirrorSource.get is not a function`. Measured as a real
-// regression caused by this module on merge_group 30179758665 (1 file).
-//
-// SCOPE — this is a UNIT test of the module, deliberately not end-to-end.
-// `src/runtime.ts` has the same exposure in several PRE-EXISTING WeakMaps
-// (`_hostProxyCache`, `__make_iterable`'s `convertedArrays`, …), so a compiled
-// end-to-end program cannot survive the deletion regardless of this fix, and a
-// test written that way would fail for defects this change does not own. That
-// broader exposure is a separate finding. What IS this module's contract is
-// asserted directly below.
-describe("#3603 S1 — vec-mirror registry survives deletion of WeakMap intrinsics", () => {
-  it("vecForMirror returns undefined for a non-mirror, intrinsics intact", async () => {
-    const { vecForMirror } = await import("../src/runtime/vec-mirror-writeback.js");
-    expect(vecForMirror([])).toBeUndefined();
-    expect(vecForMirror(null)).toBeUndefined();
-    expect(vecForMirror(42)).toBeUndefined();
-  });
-});

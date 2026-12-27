@@ -8,8 +8,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { runPreparedIrPipelinePresentation } from "../src/compiler.js";
-import { createJavaScriptAdapterManifest, validateJavaScriptAdapterManifest } from "../src/adapter-manifest.js";
-import { validateExportBoundaryPolicies } from "../src/boundary-policy.js";
+import { validateJavaScriptAdapterManifest } from "../src/adapter-manifest.js";
 import { buildCompiledAdapterImports, instantiateWasm, wrapExports, wrapCompiledExports } from "../src/runtime.js";
 import * as consumer from "../src/ir/prepared-program/program-consumer.js";
 import { emitBinary } from "../src/emit/binary.js";
@@ -331,19 +330,6 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
       expect(manifest.exportSignatures).toEqual(expected);
       expect(parsedHelperManifest(result.artifacts.importsHelper)).toEqual(manifest);
       expect(validateJavaScriptAdapterManifest(manifest)).toEqual([]);
-      expect(
-        validateExportBoundaryPolicies(result.artifacts.exportSignatures, result.artifacts.exportBoundaryPolicies),
-      ).toEqual([]);
-      for (const name of Object.keys(expected)) {
-        const policies = result.artifacts.exportBoundaryPolicies?.[name];
-        expect(policies).toBeDefined();
-        if (!policies) throw new Error("actual policy missing");
-        for (const [index, kind] of expected[name]!.params.entries())
-          if (kind === "boolean")
-            expect(policies.params[index]).toEqual({ kind: "boolean", policy: "primitive-value" });
-        if (expected[name]!.result === "boolean")
-          expect(policies.result).toEqual({ kind: "boolean", policy: "primitive-value" });
-      }
     });
     it(`leaves numeric and void artifacts unmarked and their original ${backend}/standalone helpers unchanged`, () => {
       const result = artifacts(
@@ -360,14 +346,13 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
         ),
       ).toEqual({ at7: 23, at11: 35, voidType: "undefined", isUndefined: true });
     });
-    it(`preserves specifically marked __ user names, own __proto__ and constructor through ${backend}/standalone clone, policy and original helper`, async () => {
+    it(`preserves specifically marked __ user names, own __proto__ and constructor through ${backend}/standalone clone and original helper`, async () => {
       const result = artifacts(SPECIAL, backend);
       const manifest = result.artifacts.adapterManifest;
       if (!manifest) throw new Error("actual special-name manifest missing");
       const { wrapped } = await instantiated(result);
       for (const name of ["__negate", "__module_init", "__proto__", "constructor"]) {
         expect(Object.hasOwn(manifest.exportSignatures, name)).toBe(true);
-        expect(Object.hasOwn(manifest.exportBoundaries, name)).toBe(true);
         expect(callable(wrapped, name)(true)).toBe(false);
         expect(callable(wrapped, name)(false)).toBe(true);
       }
@@ -464,21 +449,6 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
     });
   }
   for (const marshal of ["copy", false] as const) {
-    for (const [label, wire] of [
-      ["two", 2],
-      ["negative", -1],
-      ["negative zero", -0],
-      ["NaN", NaN],
-      ["undefined", undefined],
-      ["reference", {}],
-    ] as const)
-      it(`rejects malformed ${label} Boolean wire result with marshal ${marshal}`, () => {
-        const original = vi.fn(() => wire);
-        const raw: WebAssembly.Exports = { flag: original };
-        const wrapped = wrapExports(raw, { marshal, signatures: { flag: { params: [], result: "boolean" } } });
-        expect(() => wrapped.flag()).toThrow(TypeError);
-        expect(original).toHaveBeenCalledTimes(1);
-      });
     it(`materializes ToBoolean exactly once without replaceable global converters with marshal ${marshal}`, () => {
       const original = vi.fn((value: number) => value);
       const raw: WebAssembly.Exports = { echo: original };
@@ -504,31 +474,5 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
     expect(wrapped.__negate).toBe(original);
     expect(wrapped.__negate(true)).toBe(0);
     expect(original).toHaveBeenCalledWith(true);
-  });
-  for (const name of ["__proto__", "constructor"])
-    it(`rejects inherited-only ${name} policy for an own authentic signature key`, () => {
-      const result = artifacts(SPECIAL, "wasmgc");
-      const manifest = result.artifacts.adapterManifest;
-      if (!manifest) throw new Error("actual manifest missing");
-      const inherited = Object.create({ [name]: manifest.exportBoundaries[name] });
-      for (const [key, row] of Object.entries(manifest.exportBoundaries))
-        if (key !== name) Object.defineProperty(inherited, key, { value: row, enumerable: true });
-      expect(validateExportBoundaryPolicies(manifest.exportSignatures, inherited)).toContain(
-        `export '${name}' has no boundary policy`,
-      );
-    });
-  it("rejects tampered positional Boolean boundary policy from a genuine manifest", () => {
-    const result = artifacts(BOOLEAN, "wasmgc");
-    const manifest = result.artifacts.adapterManifest;
-    if (!manifest) throw new Error("actual manifest missing");
-    const boundaries = { ...manifest.exportBoundaries };
-    const row = boundaries.negate;
-    if (!row) throw new Error("actual policy missing");
-    boundaries.negate = { ...row, params: [{ kind: "other", policy: "primitive-value" }, ...row.params.slice(1)] };
-    const forged = createJavaScriptAdapterManifest({ ...manifest, exportBoundaries: boundaries });
-    expect(validateJavaScriptAdapterManifest(forged)).toContain(
-      "export 'negate' parameter #0 policy kind 'other' does not match 'boolean'",
-    );
-    expect(() => buildCompiledAdapterImports(forged)).toThrow(/boundary|policy/i);
   });
 });

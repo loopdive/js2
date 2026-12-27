@@ -45,7 +45,6 @@ async function wasmValue(source: string, args: readonly number[], seed: number):
     const built = buildImports(r.imports, ENV_STUB, r.stringPool);
     const { instance } = await WebAssembly.instantiate(r.binary, {
       env: built.env,
-      string_constants: built.string_constants,
     });
     built.setInstance?.(instance);
     const main = (instance.exports as Record<string, unknown>).main;

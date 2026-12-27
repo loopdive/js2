@@ -2,7 +2,7 @@
 // (#5337) Run the playground's compiled-acorn load sequence on JavaScriptCore.
 //
 // iOS Safari's engine deviates from V8 in two identity guarantees the host
-// bridge authenticates with (see src/runtime/exported-function-identity.ts),
+// bridge once authenticated with (issue 5337),
 // and a test that only runs under V8 cannot see either. This bundles the
 // runtime for a bare JS shell and runs the AST panel's exact steps under `jsc`
 // (WebKitGTK: `apt-get install libjavascriptcoregtk-bin`; macOS: the shell in

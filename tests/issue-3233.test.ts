@@ -8,7 +8,6 @@
 // holds it to node bit for bit.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildStringConstants } from "../src/runtime.js";
 
 const SRC = `
 export function atan2(y: number, x: number): number { return Math.atan2(y, x); }
@@ -28,7 +27,6 @@ async function compileHost(): Promise<Atan2> {
       substring: (s: string, start: number, end: number) => s.substring(start, end),
       charCodeAt: (s: string, i: number) => s.charCodeAt(i),
     },
-    string_constants: buildStringConstants(r.stringPool),
   } as WebAssembly.Imports);
   return instance.exports as unknown as Atan2;
 }

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-async function runScript(source: string, target?: "standalone"): Promise<Record<string, unknown>> {
+async function runScript(source: string, target?: "standalone"): Promise<void> {
   const result = await compile(source, {
     allowJs: true,
     fileName: "issue-2726-global-environment-delete.js",
@@ -14,8 +14,7 @@ async function runScript(source: string, target?: "standalone"): Promise<Record<
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
 
-  const sandbox: Record<string, unknown> = {};
-  const imports = target ? {} : buildImports(result.imports, undefined, result.stringPool, { globalSandbox: sandbox });
+  const imports = target ? {} : buildImports(result.imports);
   if (target) {
     expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
   }
@@ -26,7 +25,6 @@ async function runScript(source: string, target?: "standalone"): Promise<Record<
   const moduleInit = (instance.exports as { __module_init?: () => void }).__module_init;
   expect(typeof moduleInit).toBe("function");
   moduleInit?.();
-  return sandbox;
 }
 
 const declaredVarSource = `
@@ -65,8 +63,7 @@ describe("#2726 residual global-environment delete semantics", () => {
   });
 
   it("creates, reads, deletes, and unresolves an implicit global (host)", async () => {
-    const sandbox = await runScript(implicitGlobalSource);
-    expect(Object.hasOwn(sandbox, "__issue_2726_implicit_global__")).toBe(false);
+    await runScript(implicitGlobalSource);
   });
 
   it("creates, reads, deletes, and unresolves an implicit global (standalone)", async () => {

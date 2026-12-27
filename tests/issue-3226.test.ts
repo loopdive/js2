@@ -11,7 +11,6 @@
 // separately by a ~10,900-case sweep (0 mismatches).
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildStringConstants } from "../src/runtime.js";
 
 const SRC = `
 export function exp(x: number): number { return Math.exp(x); }
@@ -37,7 +36,6 @@ async function compileHost(): Promise<MathExports> {
       substring: (s: string, start: number, end: number) => s.substring(start, end),
       charCodeAt: (s: string, i: number) => s.charCodeAt(i),
     },
-    string_constants: buildStringConstants(r.stringPool),
   } as WebAssembly.Imports);
   return instance.exports as unknown as MathExports;
 }

@@ -6,7 +6,6 @@
 // against native Math, in both host and standalone modes.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildStringConstants } from "../src/runtime.js";
 
 const SRC = `
 export function cbrt(x: number): number { return Math.cbrt(x); }
@@ -34,7 +33,6 @@ async function compileHost(): Promise<MathExports> {
       substring: (s: string, start: number, end: number) => s.substring(start, end),
       charCodeAt: (s: string, i: number) => s.charCodeAt(i),
     },
-    string_constants: buildStringConstants(r.stringPool),
   } as WebAssembly.Imports);
   return instance.exports as MathExports;
 }

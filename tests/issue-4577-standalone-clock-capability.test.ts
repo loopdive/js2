@@ -13,7 +13,6 @@ const CLOCK_DESCRIPTOR: ImportDescriptor = Object.freeze({
   name: "__date_now",
   kind: "func",
   intent: Object.freeze({ type: "date_now" }),
-  paramCount: 0,
 });
 
 function moduleWithClockImport(params: ValType[] = [], results: ValType[] = [{ kind: "f64" }]): WasmModule {
@@ -33,7 +32,7 @@ function moduleWithClockImport(params: ValType[] = [], results: ValType[] = [{ k
 }
 
 function clockRequirement(module: WasmModule, environment: "none") {
-  const inventory = buildHostImportInventory(module, [CLOCK_DESCRIPTOR], [], environment);
+  const inventory = buildHostImportInventory(module);
   const requirements = buildCapabilityRequirements(module, inventory, environment);
   expect(requirements).toHaveLength(1);
   return requirements[0]!;
@@ -42,13 +41,12 @@ function clockRequirement(module: WasmModule, environment: "none") {
 describe("#4577 standalone clock capability", () => {
   it("selects the exact clock@1 embedder manifest for environment none", () => {
     const module = moduleWithClockImport();
-    const inventory = buildHostImportInventory(module, [CLOCK_DESCRIPTOR], [], "none");
+    const inventory = buildHostImportInventory(module);
     expect(inventory).toEqual([
       expect.objectContaining({
         module: "env",
         name: "__date_now",
         kind: "func",
-        intentType: "date_now",
         classification: "platform-capability",
         family: "clock",
         ownerIssue: 4577,

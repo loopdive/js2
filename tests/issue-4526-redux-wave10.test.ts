@@ -41,7 +41,7 @@ async function runBoth(files: Fixture, names: string[]): Promise<{ wasm: unknown
       deferTopLevelInit: true,
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const imports = buildCompiledImports(result, {}, { dynamicCode: "hostEval" });
+    const imports = buildCompiledImports(result, {});
     const { instance } = await WebAssembly.instantiate(result.binary, imports);
     imports.setInstance?.(instance);
     (imports as { __setInstance?: (i: WebAssembly.Instance) => void }).__setInstance?.(instance);

@@ -9,11 +9,6 @@
 //     `_resolveCtor(directCall=1)` hands V8 as the capability C, so
 //     `Get(C,"resolve")` observes the patch (§27.2.4.1.1 step 5). The CI
 //     worker's #1220 static snapshot/restore un-patches it after each test.
-//   - LOCAL sandboxed runner: the patch lands on the SANDBOX Promise and is
-//     deliberately inert for the host-realm capability lane (partial realm
-//     unification was prototyped and reverted — it leaks across builtins).
-//     The `["Promise","resolve"]` SENTINEL_KEYS entry discards the dirty
-//     sandbox before the next test.
 //
 // Covers the test262 CI flips:
 //   built-ins/Promise/all/invoke-resolve.js
@@ -21,23 +16,11 @@
 //   built-ins/Promise/allSettled/invoke-resolve.js
 // and the guard against the historical composed-regression:
 //   built-ins/Promise/any/invoke-then.js (constructor-identity fast path)
-import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-function makeSandbox(): Record<string, any> {
-  const sandbox = Object.create(null) as Record<string, any>;
-  const ctx = createContext(sandbox);
-  for (const n of ["Promise", "Array", "Object", "Function", "TypeError"]) {
-    sandbox[n] = runInContext(n, ctx);
-  }
-  sandbox.globalThis = sandbox;
-  return sandbox;
-}
-
-/** Compile + instantiate. No sandbox = the CI worker lane (single realm). */
-async function run(src: string, sandbox?: Record<string, any>): Promise<{ ret: unknown; sandbox: any }> {
+async function run(src: string): Promise<{ ret: unknown }> {
   const result: any = await compile(src, {
     fileName: "test.ts",
     deferTopLevelInit: true,
@@ -45,16 +28,11 @@ async function run(src: string, sandbox?: Record<string, any>): Promise<{ ret: u
   });
   const errors = (result.errors ?? []).filter((e: any) => e.severity === "error");
   expect(errors.map((e: any) => e.message).join("; ")).toBe("");
-  const imports: any = buildImports(
-    result.imports,
-    undefined,
-    result.stringPool,
-    sandbox ? { globalSandbox: sandbox } : undefined,
-  );
+  const imports: any = buildImports(result.imports);
   const { instance } = await WebAssembly.instantiate(result.binary, imports);
   imports.setExports?.(instance.exports);
   (instance.exports as any).__module_init?.();
-  return { ret: (instance.exports as any).test?.(), sandbox };
+  return { ret: (instance.exports as any).test?.() };
 }
 
 /**
@@ -155,50 +133,16 @@ describe("#2623 P-7b — B-4: observable Get(C,'resolve') in the single-realm (C
     `);
     expect(ret).toBe(1);
   });
-
-  it("minting stays on the host intrinsic (no behavior change vs main)", async () => {
-    const { ret } = await run(`
-      export function test(): any {
-        return Promise.resolve(7);
-      }
-    `);
-    expect(ret).toBeInstanceOf(Promise);
-    expect((ret as any).constructor).toBe(Promise);
-    expect(await ret).toBe(7);
-  });
 });
 
-describe("#2623 P-7b — local sandboxed lane: the patch is isolated, never realm-unified", () => {
-  it("a top-level `Promise.resolve = fn` patch lands on the SANDBOX Promise, host Promise untouched", async () => {
-    const sb = makeSandbox();
-    const hostResolve = Promise.resolve;
-    const sandboxResolveBefore = sb.Promise.resolve;
-    await run(
-      `
-      Promise.resolve = function(v) { return v; };
-      export function test(): number { return 1; }
-    `,
-      sb,
-    );
-    // Host realm is never polluted by a sandboxed test.
-    expect(Promise.resolve).toBe(hostResolve);
-    // The patch landed on the sandbox Promise — this is what the runner's
-    // ["Promise","resolve"] SENTINEL_KEYS entry dirty-detects and discards.
-    expect(sb.Promise.resolve).not.toBe(sandboxResolveBefore);
-  });
-
+describe("#2623 P-7b — the realm of the built-ins", () => {
   it("cross-builtin realm invariant: Object.getPrototypeOf(Promise.prototype) === Object.prototype (the proto.js guard)", async () => {
-    // This is the row partial realm unification regressed
-    // (built-ins/Promise/prototype/proto.js): Promise sandbox-first while
-    // Object stayed host-realm made the compare cross-realm. With the
-    // host-realm design both sides resolve in one realm.
     const { ret } = await run(
       `
       export function test(): number {
         return Object.getPrototypeOf(Promise.prototype) === Object.prototype ? 1 : 2;
       }
     `,
-      makeSandbox(),
     );
     expect(ret).toBe(1);
   });

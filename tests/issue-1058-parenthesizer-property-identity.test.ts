@@ -258,7 +258,7 @@ describe("#1058 parenthesizer callable-property identity", () => {
     const imports = result.importObject ?? {};
     const { instance } = await WebAssembly.instantiate(result.binary, imports);
     (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    const exports = wrapExports(instance, { marshal: "live", signatures: result.exportSignatures }) as unknown as {
+    const exports = wrapExports(instance, { signatures: result.exportSignatures }) as unknown as {
       probe(): number;
       probeNodeArray(): number;
       makeNodeArray(): Array<{ value: number }> & { pos: number; end: number };
@@ -309,7 +309,7 @@ describe("#1058 parser to NodeFactory callable seam", () => {
     const imports = result.importObject ?? {};
     const { instance } = await WebAssembly.instantiate(result.binary, imports);
     (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    const exports = wrapExports(instance, { marshal: "live", signatures: result.exportSignatures }) as unknown as {
+    const exports = wrapExports(instance, { signatures: result.exportSignatures }) as unknown as {
       parseHeritage(): number;
       parseHeritageWithoutTypeArguments(): number;
     };
