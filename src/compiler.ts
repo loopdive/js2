@@ -2,7 +2,7 @@
 import { OPTIMIZER_WARNING } from "./shared/contracts/optimizer-warning.js";
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { ts } from "./ts-api.js";
-import { markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
+import { markOnCompiledLibrary, markReplacedGlobals, markStartupGoesOn } from "./ir/realm-library/program-parts.js";
 import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import { type TypedAST, type MultiTypedAST } from "./checker/index.js";
@@ -734,8 +734,12 @@ export function runPreparedIrPipelinePresentation(
   library?: CompiledLibrary,
 ): PreparedIrPipelinePresentationResult {
   if (library)
-    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
+    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])]) {
       markOnCompiledLibrary(source, library.globals);
+      if (!library.part) continue;
+      markReplacedGlobals(source, library.part.replacedGlobals);
+      if (!library.part.isLast) markStartupGoesOn(source);
+    }
   const linearLacks = new Set<LinearOnlyStep>();
   const requested = preparedPipelineRequest(
     input.besideLinear ? { ...input, tellLinearOnlyStep: (step) => void linearLacks.add(step) } : input,
@@ -837,6 +841,7 @@ function finalizePipelineModule(
   /** Where part of the code was compiled beforehand. */
   let emitLinked: LoweredPreparedProgram["emitOnLibrary"];
   let libraryModule: LibraryModule | undefined;
+  let programPart: Uint8Array | undefined;
   try {
     if (input.preparedStartup)
       ({
@@ -890,7 +895,7 @@ function finalizePipelineModule(
   let sourceMapJson: string | undefined;
   try {
     if (emitLinked) {
-      ({ binary, libraryModule } = profilePhase("emit-binary", emitLinked));
+      ({ binary, libraryModule, programPart } = profilePhase("emit-binary", emitLinked));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
@@ -989,6 +994,7 @@ function finalizePipelineModule(
     binary,
     ...(regExpModule && { regExpModule }),
     ...(libraryModule && { libraryModule }),
+    ...(programPart && { programPart }),
     wat,
     dts,
     importsHelper,

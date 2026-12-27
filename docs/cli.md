@@ -124,6 +124,38 @@ command that uses more of Node on a library (see `--cache-dir`).
 `--explain` and `--cpu-profile` always compile whole. Builds for development use
 `static` where you don't choose (see `--cache-dir`).
 
+### `--package-link <whole-program|static>`
+
+How a program gets its npm packages. `--package-link=<m>` also works.
+
+| Value | Build after an edit | File |
+|-------|---------------------|------|
+| `whole-program` (default) | Compiles and optimizes the packages again, with the program. | The smallest. |
+| `static` | Compiles only the part that has the edit, and joins it with the finished others. | Several megabytes larger. |
+
+```sh
+js2wasm example.js --package-link static -O0
+```
+
+js2 cuts the program where its packages begin and end, in the order the files run. Each part is
+compiled on js2's compiled libraries (`--library-link static`), kept in the directory of `--cache-dir`,
+or without that option in the cache directory of the system, and used by every program that has the
+same part. Imports keep their meaning. While the packages start,
+the global object has a property `__js2ProgramParts` that a list of all its properties shows; it is
+gone before the program's own last part runs. Between two parts js2 optimizes nothing: a call from one
+to the other is as slow as a call of an unknown function, and a report on slow code covers only the last part. So a linked build is for quick
+edits, not for shipping: Acorn parses about 9 times slower linked than compiled whole for WasmGC, and about 4.5 times
+slower for linear memory. `-O0` leaves out Binaryen, which would
+optimize the joined program as a whole and take most of the time that linking saves.
+
+This works for WasmGC (the default target) and for linear memory (`--target linear`), where the finished parts are kept
+before their objects get addresses. No library for linear memory is shipped, so the first such build on a computer
+compiles it, which takes about half a minute; it is kept for all later ones. A program for WASI is compiled whole. A program is also compiled whole, with a
+warning that names the reason, where a module awaits at its top
+level, loads another by `import()` or imports it with a phase or an attribute, and where the program needs what a compiled library does not
+have, such as QuickJS. Parts stay together where modules import each other, or where a package assigns an exported
+variable after it started. With the compiler API, pass `packageLink: "static"` to `compileProject`.
+
 ### `--wat`
 
 Emit only the WebAssembly text format to stdout. No `.wasm` / `.d.ts` /

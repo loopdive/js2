@@ -9,6 +9,7 @@ import { ts as api } from "../../../ts-api.js";
 import { anyNode } from "../../../shared/identifier-positions.js";
 import { type BuildPreference, buildLimits } from "../../../shared/contracts/build-preference.js";
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
+import { TYPED_ARRAYS } from "../../dynamic/number-memory-allocations.js";
 import { libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
 import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
@@ -118,16 +119,15 @@ const isSameList = (one: readonly unknown[], other: readonly unknown[]): boolean
 
 /**
  * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something
- * that pays: a constructor of the program that `new` runs, or a literal in code that can run again. A build without
- * optimizers does not look for the literals.
+ * that pays: a constructor of the program that `new` runs, a typed array (#10098), or a literal in code that can run
+ * again. A build without optimizers does not look for the last two.
  */
 function mayHaveLayouts(source: ts.SourceFile, checker: ts.TypeChecker, prefer: BuildPreference | undefined): boolean {
   const { optimizes } = buildLimits(prefer);
-  return anyNode(source, (node) =>
-    api.isNewExpression(node)
-      ? !isGlobalName(node.expression, source, checker)
-      : optimizes && isPlainLiteral(node) && !runsOnce(node),
-  );
+  return anyNode(source, (node) => {
+    if (!api.isNewExpression(node)) return optimizes && isPlainLiteral(node) && !runsOnce(node);
+    return !isGlobalName(node.expression, source, checker) || (optimizes && TYPED_ARRAYS.has(node.expression.text));
+  });
 }
 
 /** (#9902) Fewer characters of functions are not worth the analysis that tells whether the program needs their texts. */
@@ -144,6 +144,6 @@ function hasLongFunctions(source: ts.SourceFile): boolean {
 }
 
 /** Whether `node` is a name that `source` does not declare, as in `new Map()`. */
-const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
+const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): node is ts.Identifier =>
   api.isIdentifier(node) &&
   !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);

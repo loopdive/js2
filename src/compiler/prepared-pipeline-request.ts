@@ -82,6 +82,7 @@ export function preparedPipelineArtifacts(
     binary: result.binary,
     ...(result.regExpModule && { regExpModule: result.regExpModule }),
     ...(result.libraryModule && { libraryModule: result.libraryModule }),
+    ...(result.programPart && { programPart: result.programPart }),
     wat: result.wat,
     dts: result.dts,
     importsHelper: result.importsHelper,

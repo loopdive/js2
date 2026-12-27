@@ -6,7 +6,7 @@ import type { CompileOptions } from "../index.js";
 import { type StartedModule, type StartModule, withEmptiedArray } from "../wasm/physical/started-module.js";
 import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
-import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
+import { trappingOnServices, withHostServices, withLibraryHosts } from "../runtime/platform/embedder/host-services.js";
 import { askedPosition, contractPosition } from "../runtime/platform/host-functions.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
@@ -41,7 +41,20 @@ import { toGcModule } from "../wasm/physical/packed-gc-form.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { NeutralProgram } from "./library-bodies.js";
-import { type CompiledLibrary, emitOnLibrary, hostFor, libraryPart, putOnLibrary } from "./program-library.js";
+import { emitPart } from "./linked-parts.js";
+import { joinNeutralParts, storePart } from "./neutral-parts.js";
+import { reachedFunctions } from "./library-links.js";
+import {
+  askedSlots,
+  type CompiledLibrary,
+  emitOnLibrary,
+  hostFor,
+  libraryEnd,
+  type LibraryHost,
+  libraryPart,
+  putOnLibrary,
+  withoutLibraryStart,
+} from "./program-library.js";
 import { emitBesideLibrary } from "./shared-library.js";
 import { separateRegExp } from "./regexp-link.js";
 import type { PreparedProfileOptions } from "./ir-program-presentation.js";
@@ -67,10 +80,95 @@ function withCopyingConcat(program: NeutralProgram): NeutralProgram {
   return { ...program, functions };
 }
 
-/** Linear memory takes the library's bodies, not its module, so the program is a whole one. */
-function onBodies(program: NeutralProgram, { bodies }: CompiledLibrary): NeutralProgram {
+const DROPPED: Pick<NeutralProgram["functions"][number], "locals" | "body"> = {
+  locals: [],
+  body: [{ op: "unreachable" }],
+};
+
+/** Linear memory takes the library's bodies, not its module, so the program is a whole one, with the parts before it. */
+function onBodies(program: NeutralProgram, library: CompiledLibrary) {
+  const { bodies, prefix, part, links, onlyReached } = library;
   if (!bodies) throw new Error("the compiled library is for WasmGC only");
-  return bodies.putInto(program);
+  const end = libraryEnd(prefix);
+  const own = bodies.putInto(program, end.global);
+  const whole = part?.earlier?.length ? joinNeutralParts(own, part.earlier, end) : own;
+  const reached = reachedFunctions(whole, links, !onlyReached);
+  // What nothing calls costs no time and asks no host.
+  const functions = whole.functions.map((fn, index) =>
+    index >= end.function || reached.has(index) ? fn : { ...fn, ...DROPPED },
+  );
+  return { bodies, whole: { ...whole, functions } };
+}
+
+/** A part that linear memory gets with the last one. Nothing of it can run before, so there is no module to check. */
+function keptPart(program: NeutralProgram, { prefix }: CompiledLibrary): LoweredPreparedProgram {
+  const programPart = storePart(program, libraryEnd(prefix));
+  return {
+    module: createEmptyModule(),
+    started: false,
+    emitOnLibrary: () => ({ binary: programPart, programPart }),
+  };
+}
+
+type LoweringOptions = PreparedProfileOptions & Pick<CompileOptions, "prefer" | "sourceMap" | "libraryLink">;
+
+/** Whether what the program calls may call it in turn, before it answers. */
+const hasNestedCalls = (program: NeutralProgram): boolean =>
+  [PAGE_EXCHANGE, ENGINE].some((contract) => askedPosition(program, contract) !== undefined);
+
+interface LinearLowering {
+  readonly start?: StartModule;
+  readonly keepsPositions: boolean;
+  readonly reserved?: number;
+  readonly nestedCalls: boolean;
+  readonly library?: CompiledLibrary;
+}
+
+function lowerToLinear(neutral: NeutralProgram, { library, ...settings }: LinearLowering): FinishedModule {
+  const lowered = lowerToLinearMemory(neutral, { ...settings, library: library && libraryPart(library) });
+  const module =
+    contractPosition(lowered, UNITS_ADDRESS) === undefined ? lowered : withTextMemory(gcProgram(unpacked(lowered)));
+  const kept = library?.bodies?.kept;
+  return kept ? packInto(kept.code(settings.keepsPositions), unpacked(module)) : module;
+}
+
+/** The library has had its passes, and a start ahead of time would be made again for each program. */
+function lowerOnBodies(
+  program: NeutralProgram,
+  library: CompiledLibrary,
+  { prefer, hostServices, sourceMap }: LoweringOptions,
+): LoweredPreparedProgram {
+  if (library.part?.isLast === false) return keptPart(program, library);
+  const nestedCalls = hasNestedCalls(program);
+  const keepsPositions = sourceMap === true;
+  const { bodies, whole } = onBodies(program, library);
+  const passed = finalizeWithoutPasses(withCopyingConcat(whole), bodies.code(keepsPositions));
+  const neutral = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
+  const module = lowerToLinear(neutral, { keepsPositions, nestedCalls, library });
+  if (!hostServices) return { module, started: false };
+  return { module: withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library)), started: false };
+}
+
+/** The program on a library that is finished already: the passes are for a closed module. */
+function lowerOnModule(
+  program: NeutralProgram,
+  library: CompiledLibrary,
+  host: LibraryHost,
+  { prefer, libraryLink, sourceMap }: LoweringOptions,
+): LoweredPreparedProgram {
+  const passed = finalizeWithoutPasses(program, new PackedCode(sourceMap === true, "neutral"));
+  const module = gcProgram(unpackModule(toGcModule(buildLimits(prefer).optimizes ? shareLocals(passed) : passed)));
+  if (libraryLink === "dynamic") {
+    // The library serves programs that reach other functions, too.
+    const beside = putOnLibrary(module, { ...library, onlyReached: false }, host);
+    return { module: beside.module, started: false, emitOnLibrary: () => emitBesideLibrary(beside) };
+  }
+  const placed = putOnLibrary(module, library, host);
+  return {
+    module: placed.module,
+    started: false,
+    emitOnLibrary: () => (library.part ? emitPart(placed) : { binary: emitOnLibrary(placed) }),
+  };
 }
 
 /** The passes over the closed program. `finish` answers the module that a profile names its places in. */
@@ -110,49 +208,49 @@ function optimizeProgram(
 export interface LoweredPreparedProgram {
   readonly module: FinishedModule;
   readonly started: boolean;
-  /** Of a program on a library: the whole module, which `module` alone is not, or the program and the library beside it. */
-  readonly emitOnLibrary?: () => { readonly binary: Uint8Array; readonly libraryModule?: LibraryModule };
+  /**
+   * Of a program on a library: the whole module, which `module` alone is not, or the program and the library beside it, or
+   * one part of a program.
+   */
+  readonly emitOnLibrary?: () => {
+    readonly binary: Uint8Array;
+    readonly libraryModule?: LibraryModule;
+    readonly programPart?: Uint8Array;
+  };
   readonly regExpModule?: Uint8Array;
 }
 
 export function lowerPreparedProgram(
   mod: WasmModule,
   { backend, environment }: CompileTargetProfile,
-  options: PreparedProfileOptions & Pick<CompileOptions, "prefer" | "sourceMap" | "libraryLink">,
+  options: LoweringOptions,
   library?: CompiledLibrary,
   regExpSlots?: readonly number[],
 ): LoweredPreparedProgram {
   const emitted = neutralProgram(mod);
-  const program = backend === "linear" ? withCopyingConcat(library ? onBodies(emitted, library) : emitted) : emitted;
   const command = environment === "wasi";
-  if (backend === "linear" && library && (command || options.hostServices))
-    throw new Error("a program on a compiled library for linear memory cannot ask its host");
   const separate = options.regExpLink === "separate";
   if (separate && (command || library || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
-  const nestedCalls =
-    !command && [PAGE_EXCHANGE, ENGINE].some((contract) => askedPosition(program, contract) !== undefined);
+  if (library) {
+    if (command && backend === "linear")
+      throw new Error("a WASI command for linear memory cannot be on a compiled library");
+    const behind = library.part?.isFirst === false ? withoutLibraryStart(emitted, library) : emitted;
+    return backend === "linear"
+      ? lowerOnBodies(behind, library, options)
+      : lowerOnModule(behind, library, hostFor(environment, options), options);
+  }
+  const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
+  const nestedCalls = !command && hasNestedCalls(program);
   const keepsPositions = options.sourceMap === true;
-  const lowerToLinear = (neutral: NeutralProgram, start?: StartModule): FinishedModule => {
-    const reserved = command ? hostAreaEnd(neutral) : undefined;
-    const lowered = lowerToLinearMemory(neutral, {
-      ...{ start, keepsPositions, reserved, nestedCalls },
-      library: library && libraryPart(library),
-    });
-    const module =
-      contractPosition(lowered, UNITS_ADDRESS) === undefined ? lowered : withTextMemory(gcProgram(unpacked(lowered)));
-    const kept = library?.bodies?.kept;
-    return kept ? packInto(kept.code(keepsPositions), unpacked(module)) : module;
-  };
   const lowerToGc = (neutral: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
     const code = toGcModule(neutral);
-    if (library) return code;
     const lowered = start ? evaluateStartup(code, start) : code;
     // Another module that is joined with this one has data of its own, or none.
     return separate ? lowered : withStoredTexts(lowered, lowered !== code);
   };
   // (#10080) The passes know functions by the shape of their code, and a frame is as large as its locals.
-  const overflow = library ? undefined : program.stackOverflow;
+  const overflow = program.stackOverflow;
   const counted = (ready: NeutralProgram): NeutralProgram =>
     overflow === undefined ? ready : countStackDepth(ready, overflow);
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
@@ -161,29 +259,17 @@ export function lowerPreparedProgram(
   const finish = (passed: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
     const whole = start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed;
     const shared = optimizes ? shareLocals(whole) : whole;
-    if (backend === "linear") return lowerToLinear(counted(unpackModule(shared)), start);
+    if (backend === "linear") {
+      const neutral = counted(unpackModule(shared));
+      const reserved = command ? hostAreaEnd(neutral) : undefined;
+      return lowerToLinear(neutral, { start, keepsPositions, reserved, nestedCalls });
+    }
     return lowerToGc(
       overflow !== undefined ? packModule(counted(unpackModule(shared)), keepsPositions, "neutral") : shared,
       start,
     );
   };
   const emptyCode = () => new PackedCode(keepsPositions, "neutral");
-  // The passes are for a closed module, and a library (#8635) is finished already.
-  if (library) {
-    const code = backend === "linear" ? library.bodies?.code(keepsPositions) : undefined;
-    const module = finish(finalizeWithoutPasses(program, code ?? emptyCode()));
-    // Here the library is lowered too, but its passes and an early start would be made again for each program.
-    if (backend === "linear") return { module, started: false };
-    const lowered = gcProgram(unpacked(module));
-    const host = hostFor(environment, options);
-    if (options.libraryLink === "dynamic") {
-      // The library serves programs that reach other functions, too.
-      const beside = putOnLibrary(lowered, { ...library, onlyReached: false }, host);
-      return { module: beside.module, started: false, emitOnLibrary: () => emitBesideLibrary(beside) };
-    }
-    const placed = putOnLibrary(lowered, library, host);
-    return { module: placed.module, started: false, emitOnLibrary: () => ({ binary: emitOnLibrary(placed) }) };
-  }
   // What a caller asked to be told about property reads comes from those passes too.
   const passes = optimizes || options.propertyReadProfiling !== undefined;
   const passed = passes
