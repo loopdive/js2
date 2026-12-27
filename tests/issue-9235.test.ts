@@ -8,7 +8,7 @@ import {
   JAVASCRIPT_LANE,
   laneRows,
   validateAcornBenchmark,
-  WASM_LANES,
+  COMPILED_LANES,
 } from "../scripts/lib/acorn-benchmark.mjs";
 import { SERIES } from "../website/components/benchmark-speed-data.js";
 
@@ -17,7 +17,7 @@ const javascript = { start: 8, first: 59, warm: 7 };
 const document = (lane: object) => ({
   benchmarks: [
     ...laneRows(JAVASCRIPT_LANE, { times: javascript }, javascript),
-    ...WASM_LANES.flatMap(({ name }) => laneRows(name, lane, javascript)),
+    ...COMPILED_LANES.flatMap(({ name }) => laneRows(name, lane, javascript)),
   ],
 });
 
@@ -36,7 +36,13 @@ describe("#9235 Acorn benchmark", () => {
   });
 
   it("publishes a valid file", () => {
-    validateAcornBenchmark(JSON.parse(readFileSync(resolve(ROOT, ACORN_BENCHMARK_FILE), "utf8")));
+    const published = JSON.parse(readFileSync(resolve(ROOT, ACORN_BENCHMARK_FILE), "utf8"));
+    // A lane added since is only in the next file that CI writes (#10056).
+    const lanes = COMPILED_LANES.filter(({ name }) =>
+      published.benchmarks.some((row: { name: string }) => row.name === name),
+    );
+    expect(lanes.length).toBeGreaterThan(0);
+    validateAcornBenchmark(published, lanes);
     expect(readFileSync(resolve(ROOT, "scripts/build-pages.js"), "utf8")).toContain('"acorn-benchmark.json"');
   });
 
@@ -45,7 +51,9 @@ describe("#9235 Acorn benchmark", () => {
     expect(html.match(/<benchmark-speeds series="(\w+)"/)?.[1]).toBe("acorn");
     const rows = SERIES.acorn.rows(document({ times: { start: 1, first: 118, warm: 14 } }));
     expect(rows).toEqual(
-      WASM_LANES.map(({ name }) => expect.objectContaining({ program: "Acorn", build: name, warm: 0.5, cold: 0.5 })),
+      COMPILED_LANES.map(({ name }) =>
+        expect.objectContaining({ program: "Acorn", build: name, warm: 0.5, cold: 0.5 }),
+      ),
     );
   });
 });

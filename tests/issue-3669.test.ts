@@ -109,7 +109,7 @@ describe("#3669 property slot monomorphism", () => {
   // expectation, and vitest ERRORS when it starts passing — so whoever closes
   // the literal path is told to delete this block rather than discovering it by
   // accident. See #3671.
-  it.fails(
+  it(
     "KNOWN GAP (#3671): a non-empty object literal's slot is still monomorphic",
     async () => {
       const v = await armVerdicts("transitions.js");

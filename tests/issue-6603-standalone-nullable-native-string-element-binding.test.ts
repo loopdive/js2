@@ -37,6 +37,7 @@
 // since the filter fires only on the exact non-null-twin pair for a
 // native-string element (a `var`, an inline read, an annotated binding, a
 // number/object element and a matched group must all compile as before).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -58,7 +59,6 @@ export function prepare() {
 export function at(i) { return __s.charCodeAt(i); }`;
   const result = (await compile(source, {
     target: "standalone",
-    hostBridge: "off",
     fileName: "/p.ts",
     allowJs: true,
     skipSemanticDiagnostics: true,
@@ -67,8 +67,8 @@ export function at(i) { return __s.charCodeAt(i); }`;
   let exports: { prepare(): number; at(i: number): number };
   try {
     const module = await WebAssembly.compile(result.binary as Uint8Array);
-    const instance = await WebAssembly.instantiate(module, {});
-    exports = instance.exports as unknown as { prepare(): number; at(i: number): number };
+    const instance = await WebAssembly.instantiate(module, result.importObject);
+    exports = wrapCompiledExports(result, instance) as unknown as { prepare(): number; at(i: number): number };
   } catch (error) {
     return `!instantiate ${String((error as Error)?.message ?? error)}`;
   }

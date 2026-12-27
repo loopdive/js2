@@ -1,6 +1,6 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
-import { buildImports } from "../src/runtime.ts";
 
 // #2563 — Private-field/getter brand-check read on a receiver that is a
 // closed-over MODULE-LEVEL variable produced an INVALID Wasm module.
@@ -32,9 +32,8 @@ async function run(source: string): Promise<number> {
       throw new Error("invalid wasm: " + String(e));
     }
   }
-  const imports = buildImports(r.imports, undefined, (r as any).stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  return (instance.exports as any).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as any).test();
 }
 
 describe("#2563 private-field read on closed-over module global emits valid wasm", () => {

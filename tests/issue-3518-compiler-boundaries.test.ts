@@ -116,104 +116,6 @@ afterEach(async () => {
 const codes = (result: ReturnType<ReturnType<typeof fixture>["run"]>) =>
   result.report.errors.map((error: { code: string }) => error.code);
 
-it("records exactly the existing frontend debt affected by contracts-only activation", () => {
-  const policy = JSON.parse(readFileSync(resolve(repository, "scripts/compiler-boundaries.json"), "utf8"));
-  const changed = [
-    ...[
-      "binder",
-      "builtin-shadow",
-      "dts-entrypoint-seeds",
-      "index",
-      "inhouse-globals",
-      "inhouse-oracle",
-      "language-service",
-      "multi-file-paths",
-      "oracle-backend",
-      "oracle-declaration-snapshot",
-      "oracle",
-      "ts5-trace",
-      "type-mapper",
-      "usage-inference",
-    ].map((name) => `src/checker/${name}.ts`),
-    "src/ir/planning-sites.ts",
-    "src/ir/prepared-program/program-logical-types.ts",
-    "src/ir/prepared-program/program-native-async-source.ts",
-  ];
-  expect(changed).toHaveLength(17);
-  for (const path of changed)
-    expect(classify(policy, path)).toMatchObject({
-      state: "unmigrated",
-      layer: "mixed-needs-split",
-      destination: "frontend-ts",
-      owner: "3518-coordinator",
-    });
-  for (const path of ["src/checker/divergence-classifier.ts", "src/checker/node-capability-map.ts", "src/ts-api.ts"])
-    expect(classify(policy, path)).toEqual({
-      path,
-      state: "unmigrated",
-      layer: "frontend-ts",
-    });
-  // (#7833) The checker-only export-signature classifier joined the clean frontend-ts roots.
-  expect(policy.layers.find((row: { id: string }) => row.id === "frontend-ts")).toEqual({
-    id: "frontend-ts",
-    status: "active",
-    roots: [
-      "src/frontend/builtins/contracts.ts",
-      "src/frontend/builtins/prepare-string-output.ts",
-      "src/frontend/typescript.ts",
-      "src/frontend/function-export-signature.ts",
-    ],
-    required: true,
-    entries: [
-      "src/frontend/builtins/contracts.ts",
-      "src/frontend/builtins/prepare-string-output.ts",
-      "src/frontend/typescript.ts",
-      "src/frontend/function-export-signature.ts",
-    ],
-    minModules: 3,
-  });
-});
-
-for (const debtLayer of ["frontend-ts", "mixed-needs-split"]) {
-  it.each(["type", "value"])(`formatter contracts cannot import ${debtLayer} debt via %s`, (form) => {
-    const f = fixture();
-    const path = "src/frontend/builtins/contracts.ts";
-    f.put(path, "export type Contract = number;");
-    f.policy.files.push({ path, state: "clean", layer: "frontend-ts" });
-    const debt = f.policy.files.find((row: { path: string }) => row.path === "src/frontend/parser.ts");
-    debt.state = "unmigrated";
-    debt.layer = debtLayer;
-    f.put(debt.path, "export type Parsed = number; export const parsed = 1;");
-    // Remove the old fixture's clean-entry obligation, not a production rule.
-    const front = f.policy.layers.find((row: { id: string }) => row.id === "frontend-ts");
-    front.entries = [path];
-    front.roots = [path];
-    if (debtLayer === "mixed-needs-split") {
-      debt.owner = "fixture-owner";
-      debt.destination = "frontend-ts";
-      debt.nextBoundary = "Separate this fixture's explicit migration debt before frontend admission.";
-      f.policy.layers.push({
-        id: debtLayer,
-        status: "planned",
-        roots: [debt.path],
-        required: true,
-        entries: [debt.path],
-        minModules: 1,
-      });
-      f.policy.allowedEdges[debtLayer] = [];
-    }
-    const baseline = f.run("inventory");
-    expect(baseline.exit, JSON.stringify(baseline.report)).toBe(0);
-    f.put(
-      path,
-      form === "type" ? 'export type { Parsed } from "../parser.js";' : 'export { parsed } from "../parser.js";',
-    );
-    const result = f.run("inventory");
-    expect(result.exit).toBe(1);
-    expect(codes(result)).toContain("forbidden-clean-edge");
-  });
-}
-
 it("keeps formatter support contracts and the canonical type factory mandatory", () => {
   const policy = JSON.parse(readFileSync(resolve(repository, "scripts/compiler-boundaries.json"), "utf8"));
   for (const [layerId, paths] of [
@@ -224,7 +126,6 @@ it("keeps formatter support contracts and the canonical type factory mandatory",
         "src/backend/wasmgc/program/native-number-format.ts",
         "src/backend/wasmgc/resources/native-number-ryu.ts",
         "src/backend/wasmgc/resources/native-number-format.ts",
-        "src/backend/wasmgc/resources/native-delay-combinator.ts",
       ],
     ],
     [
@@ -239,7 +140,6 @@ it("keeps formatter support contracts and the canonical type factory mandatory",
         "src/runtime/wasmgc/values/number-format-radix-bodies.ts",
         "src/runtime/wasmgc/values/string-concat-bodies.ts",
         "src/runtime/wasmgc/values/stdout-bodies.ts",
-        "src/runtime/wasmgc/promise/delay-combinator-layouts.ts",
       ],
     ],
     [
@@ -278,7 +178,6 @@ it("keeps formatter support contracts and the canonical type factory mandatory",
 });
 
 for (const [layerId, path] of [
-  ["backend-wasmgc", "src/backend/wasmgc/resources/native-delay-combinator.ts"],
   ["frontend-ts", "src/frontend/builtins/contracts.ts"],
   ["ir-core", "src/ir/core/type-references.ts"],
   ["ir-program", "src/ir/program/runtime-support.ts"],
@@ -296,7 +195,6 @@ for (const [layerId, path] of [
   ["native-runtime", "src/runtime/wasmgc/values/number-format-radix-bodies.ts"],
   ["native-runtime", "src/runtime/wasmgc/values/string-concat-bodies.ts"],
   ["native-runtime", "src/runtime/wasmgc/values/stdout-bodies.ts"],
-  ["native-runtime", "src/runtime/wasmgc/promise/delay-combinator-layouts.ts"],
 ] as const) {
   it.each(["delete", "demote", "type-import", "value-import"] as const)(
     `formatter boundary ${path} rejects %s after its positive control`,

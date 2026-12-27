@@ -295,21 +295,6 @@ export function isCertifiedBooleanAliasCall(call: ts.CallExpression, shadowed: (
   return certifiedAliasCall(call, shadowed)?.result === "boolean";
 }
 
-/**
- * (#7190) `alias(obj, name).<attribute>`: a named member read off the stored
- * descriptor alias call — a dynamic carrier (`undefined` when absent), never a
- * module storage slot.
- */
-export function isStoredObjectDescriptorMemberRead(expr: ts.Expression, shadowed: (name: string) => boolean): boolean {
-  return (
-    ts.isPropertyAccessExpression(expr) &&
-    !expr.questionDotToken &&
-    ts.isIdentifier(expr.name) &&
-    ts.isCallExpression(expr.expression) &&
-    certifiedAliasCall(expr.expression, shadowed)?.method === "getOwnPropertyDescriptor"
-  );
-}
-
 function objectAliasOf(callee: ts.Expression, shadowed: (name: string) => boolean): ObjectAlias | undefined {
   if (!ts.isIdentifier(callee) || shadowed(callee.text)) return undefined;
   const sourceFile = callee.getSourceFile();

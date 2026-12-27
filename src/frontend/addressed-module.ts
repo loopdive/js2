@@ -8,18 +8,23 @@ import { AllocSiteRegistry } from "../ir/analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../ir/builder.js";
 import { irUnitFuncRef } from "../ir/core/callable-bindings.js";
 import type { NumberKind } from "../ir/core/machine-operators.js";
+import type { IrValueId } from "../ir/core/nodes.js";
 import type { IrFuncRef, IrGlobalRef } from "../ir/core/value-references.js";
 import type { TypedIrProgramGlobal } from "../ir/program/input-contracts.js";
 import type { HostStub } from "../shared/contracts/host-stub.js";
 import { createIrSourceId } from "../shared/contracts/identity-values.js";
 import type { IrSourceId, IrUnitId } from "../shared/contracts/ir-identity.js";
-import { I32, irTypeOf } from "./machine-code.js";
+import { I32, irTypeOf, isFloat, MachineCode } from "./machine-code.js";
 import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } from "./program-input.js";
 
 /** The stack lies below the data and grows down, so that one that is too deep leaves the memory. */
 export const STACK_SIZE = 8 << 20;
 /** The stack pointer is a multiple of it. */
 export const STACK_ALIGNMENT = 16;
+/** The variable that holds it. A program without a frame in the memory has none. */
+export const STACK_POINTER = "stack pointer";
+
+/** The access that reads a number of the kind as it is. */
 
 export interface DataSegment {
   readonly offset: number;
@@ -72,7 +77,7 @@ export abstract class AddressedModule {
 
   constructor(private readonly home: ModuleHome) {
     const { sourceId, start } = home;
-    this.stackPointer = irModuleGlobalRef(sourceId, 0, "stack pointer");
+    this.stackPointer = irModuleGlobalRef(sourceId, 0, STACK_POINTER);
     this.globals = [
       {
         binding: { globalRef: this.stackPointer, tdzGlobalRef: null, type: I32 },
@@ -137,7 +142,7 @@ export abstract class AddressedModule {
 
   /**
    * A function that the host's takes the place of in the finished module. Its body is one that no caller learns
-   * anything from: raw instructions are not looked at, and the result is read from a variable.
+   * anything from: raw instructions are not looked at, and the result is read from the memory.
    */
   protected placeHost(
     { host, name, from }: HostStub,
@@ -149,8 +154,17 @@ export abstract class AddressedModule {
       parameters.forEach((kind, index) => builder.addParam(`arg${index}`, irTypeOf(kind)));
       builder.openBlock();
       builder.emitRawWasm([{ op: "nop" }], 0);
-      const values = result ? [builder.emitGlobalGet(this.stackPointer, I32)] : [];
+      const values = result
+        ? [anyNumber(new MachineCode(builder), builder.emitGlobalGet(this.stackPointer, I32), result)]
+        : [];
       builder.terminate({ kind: "return", values });
     });
   }
+}
+
+/** The bits of `word` as a number of that kind: about a float converted from it, one could learn that it is whole. */
+function anyNumber(code: MachineCode, word: IrValueId, kind: NumberKind): IrValueId {
+  if (!isFloat(kind)) return code.changedKind(word, "i32", kind, true);
+  const bits = code.changedKind(word, "i32", "i64", true);
+  return code.changedKind(code.unary("f64.reinterpret_i64", bits, "f64"), "f64", kind, true);
 }

@@ -33,7 +33,7 @@
 // (`wasi_snapshot_preview1.fd_write` / `proc_exit`), which is the documented
 // behaviour of that target, and three of these five cases throw on purpose. The
 // old assertion here was `expect(r.imports).toEqual([])` followed by
-// `WebAssembly.instantiate(r.binary, {})`, which:
+// `instantiateOnWasi(r.binary)`, which:
 //
 //   * PASSED its assertion for the wrong reason — **`r.imports` under-reports**:
 //     for every throwing wasi program it returns `[]` while the binary really
@@ -54,6 +54,8 @@
 // being routed to a reject handler still fails the test.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /** Minimal `wasi_snapshot_preview1` shim that records any use. */
 function wasiShim() {
@@ -62,6 +64,7 @@ function wasiShim() {
     calls,
     importObject: {
       wasi_snapshot_preview1: {
+        ...buildWasiPolyfill(),
         fd_write: () => {
           calls.push("fd_write");
           return 0;

@@ -26,8 +26,9 @@ export function parseSource(): number {
 export const JAVASCRIPT_LANE = "JavaScript, Node.js";
 
 /** The compiled lanes, in the order the charts show them. */
-export const WASM_LANES = Object.freeze(
+export const COMPILED_LANES = Object.freeze(
   [
+    { name: "Native", target: "native", host: "native" },
     { name: "Linear memory, Wasmtime", target: "linear", host: "wasmtime" },
     { name: "Linear memory, Node.js", target: "linear", host: "node" },
     { name: "WasmGC, Node.js", target: "standalone", host: "node" },
@@ -54,11 +55,11 @@ export function laneRows(name, { times, error }, javascriptTimes) {
   }));
 }
 
-/** Throws unless `document` holds every lane in every scenario, each measured or failed with a message. */
-export function validateAcornBenchmark(document) {
+/** Throws unless `document` holds each of `compiled` in every scenario, each measured or failed with a message. */
+export function validateAcornBenchmark(document, compiled = COMPILED_LANES) {
   const rows = document?.benchmarks;
   if (!Array.isArray(rows)) throw new Error(`${ACORN_BENCHMARK_FILE}.benchmarks must be an array`);
-  const lanes = [JAVASCRIPT_LANE, ...WASM_LANES.map(({ name }) => name)];
+  const lanes = [JAVASCRIPT_LANE, ...compiled.map(({ name }) => name)];
   const expected = lanes.flatMap((name) => SCENARIOS.map((scenario) => `${name}:${scenario}`));
   const actual = rows.map(({ name, scenario }) => `${name}:${scenario}`);
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {

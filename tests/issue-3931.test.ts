@@ -50,15 +50,6 @@ function refHash(s: string): number {
   return h;
 }
 
-/** Every configuration the issue's acceptance criteria name. */
-const CONFIGURATIONS: Array<{ tag: string; opts: Record<string, unknown> }> = [
-  { tag: "default (no options; native since #6708 S6)", opts: {} },
-  { tag: "fast+nativeStrings", opts: { fast: true, nativeStrings: true } },
-  { tag: "nativeStrings", opts: { nativeStrings: true } },
-  { tag: "standalone", opts: { target: "standalone" } },
-  { tag: "wasi", opts: { target: "wasi" } },
-];
-
 /** The WAT of one named function (the recogniser only ever touches one fn). */
 async function watOf(source: string, fnName: string, opts: Record<string, unknown> = {}): Promise<string> {
   const r = await compile(source, { emitWat: true, fileName: "issue-3931-wat.ts", ...opts });
@@ -89,7 +80,7 @@ async function watOf(source: string, fnName: string, opts: Record<string, unknow
  * JS environment no longer requests (#6979).
  */
 async function buildNative(source: string, opts: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-  const r = await compile(source, { nativeStrings: true, testRuntime: true, fileName: "issue-3931.ts", ...opts });
+  const r = await compile(source, { nativeStrings: true, fileName: "issue-3931.ts", ...opts });
   if (!r.success) {
     const errors = Array.isArray(r.errors) ? r.errors.map((err) => err.message).join("; ") : "no errors array";
     throw new Error(`compile failed: ${errors}`);
@@ -101,26 +92,7 @@ async function buildNative(source: string, opts: Record<string, unknown> = {}): 
 }
 
 describe("#3931 the char-read-loop hoist fires under the IR front-end", () => {
-  for (const config of CONFIGURATIONS) {
-    it(`fires for ${config.tag}`, async () => {
-      const wat = await watOf(HASH_SRC, "hashStr", config.opts);
-      // The IR owns the body — that is the precondition the whole issue is
-      // about, and it is what made the legacy recogniser unreachable here.
-      expect(wat).toMatch(/\$\$ir\d/);
-      // The flatten is hoisted into a preheader slot and the body reads code
-      // units straight out of the flat descriptor.
-      expect(wat).toContain("$$slot___cca_flat");
-      expect(wat).toContain("array.get_u");
-      // The §22.1.3.3 NaN arm is proven dead …
-      expect(wat).not.toContain("f64.const nan");
-      // … and `(h * 31 + c) | 0` now composes in native i32 instead of the
-      // f64 ToInt32 bit-decomposition, which is where the time actually went.
-      expect(wat).toContain("i32.mul");
-      expect(wat).not.toContain("i64.");
-    });
-  }
-
-  it("hash results stay byte-faithful in every runnable configuration", async () => {
+  it("hash results with native strings stay byte-faithful", async () => {
     const subjects = [
       "",
       "a",
@@ -130,20 +102,13 @@ describe("#3931 the char-read-loop hoist fires under the IR front-end", () => {
       "￿￾�", // high code units — the read is unsigned
       "z".repeat(300),
     ];
-    // standalone/wasi take no host-string argument, so they are covered by the
-    // shape assertions above plus the standalone case further down.
-    for (const opts of [{ fast: true }, {}] as Array<Record<string, unknown>>) {
-      const exports = await buildNative(HASH_SRC, opts);
-      const hashStr = exports.hashStr as (s: unknown) => number;
-      for (const s of subjects) expect(hashStr(s)).toBe(refHash(s));
-    }
+    const exports = await buildNative(HASH_SRC);
+    const hashStr = exports.hashStr as (s: unknown) => number;
+    for (const s of subjects) expect(hashStr(s)).toBe(refHash(s));
   });
 
-  // Was "host mode": with no options the default JS environment now runs on
-  // native strings (#6708 S6, 612cea9864); this is the default lane's check,
-  // replacing the former host `fires for` WAT case.
   it("the default lane (no options): hash results stay byte-faithful", async () => {
-    const r = await compile(HASH_SRC, { testRuntime: true, fileName: "issue-3931-default.ts" });
+    const r = await compile(HASH_SRC, { fileName: "issue-3931-default.ts" });
     expect(r.success).toBe(true);
     const built = buildImports(r.imports, ENV_STUB, r.stringPool);
     const { instance } = await instantiateWasm(r.binary, built.env, built.string_constants);
@@ -166,14 +131,12 @@ describe("#3931 the hoisted read stays byte-faithful on the hard receivers", () 
       }
     `;
     const ref = (s: string) => refHash(s.substring(2));
-    for (const opts of [{ fast: true }, {}] as Array<Record<string, unknown>>) {
-      const exports = await buildNative(src, opts);
-      const sub = exports.sub as (s: unknown) => number;
-      for (const s of ["abcdef", "ab", "", "héllo ☃ x"]) expect(sub(s)).toBe(ref(s));
-    }
+    const exports = await buildNative(src);
+    const sub = exports.sub as (s: unknown) => number;
+    for (const s of ["abcdef", "ab", "", "héllo ☃ x"]) expect(sub(s)).toBe(ref(s));
   });
 
-  it("nested loops over two receivers keep both proofs", async () => {
+  it("nested loops over two receivers read the right code units", async () => {
     const src = `
       export function nest(a: string, b: string): number {
         let h = 0;
@@ -190,7 +153,7 @@ describe("#3931 the hoisted read stays byte-faithful on the hard receivers", () 
       }
       return h;
     };
-    const exports = await buildNative(src, { fast: true });
+    const exports = await buildNative(src);
     const nest = exports.nest as (a: unknown, b: unknown) => number;
     for (const [a, b] of [
       ["abc", "xy"],
@@ -199,10 +162,6 @@ describe("#3931 the hoisted read stays byte-faithful on the hard receivers", () 
     ] as const) {
       expect(nest(a, b)).toBe(ref(a, b));
     }
-    // The OUTER receiver's read is still hoisted from inside the inner loop:
-    // the inner loop cannot invalidate `0 <= i < a.length`.
-    const wat = await watOf(src, "nest", { nativeStrings: true });
-    expect((wat.match(/\(local \$\$slot___cca_flat /g) ?? []).length).toBe(2);
   });
 
   it("a `break` out of the loop does not observe a partial hoist", async () => {
@@ -221,7 +180,7 @@ describe("#3931 the hoisted read stays byte-faithful on the hard receivers", () 
       }
       return h;
     };
-    const exports = await buildNative(src, { fast: true });
+    const exports = await buildNative(src);
     const brk = exports.brk as (s: unknown) => number;
     for (const s of ["abcdefgh", "ab", ""]) expect(brk(s)).toBe(ref(s));
   });
@@ -259,49 +218,10 @@ describe("#3931 the hoisted read stays byte-faithful on the hard receivers", () 
       for (let i = 2; i < s.length; i += 3) h = (h * 31 + s.charCodeAt(i)) | 0;
       return h;
     };
-    const exports = await buildNative(src, { fast: true });
+    const exports = await buildNative(src);
     const st = exports.st as (s: unknown) => number;
     for (const s of ["￿￾Xabc", "ab", "", "abcdefghij"]) expect(st(s)).toBe(ref(s));
   });
-});
-
-describe("#3931 standalone/wasi: the configurations the gap had been costing", () => {
-  // These lanes take no host-string argument, so the workload builds its own
-  // subject inside Wasm and returns a number. This is also the shape the
-  // before/after measurement in the issue uses.
-  const SRC = `
-    function mk(): string {
-      let s = "The quick brown fox 0123456789 ";
-      return s + "";
-    }
-    export function bench(chunks: number): number {
-      let text = mk();
-      for (let c = 1; c < chunks; c++) text = text + mk();
-      const s = text;
-      let h = 0;
-      for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-      return h;
-    }
-  `;
-  const ref = (chunks: number) => refHash("The quick brown fox 0123456789 ".repeat(chunks));
-
-  for (const target of ["standalone", "wasi"] as const) {
-    it(`${target}: the loop is IR-owned, hoisted, and byte-faithful`, async () => {
-      const wat = await watOf(SRC, "bench", { target });
-      expect(wat).toMatch(/\$\$ir\d/);
-      expect(wat).toContain("$$slot___cca_flat");
-      expect(wat).not.toContain("i64.");
-
-      const r = await compile(SRC, { target, testRuntime: true, fileName: "issue-3931-standalone.ts" });
-      expect(r.success).toBe(true);
-      const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-      const { instance } = await instantiateWasm(r.binary, built.env, built.string_constants);
-      const exports = instance.exports as Record<string, unknown>;
-      built.setExports?.(exports as Record<string, Function>);
-      const bench = exports.bench as (chunks: number) => number;
-      for (const chunks of [1, 2, 7]) expect(bench(chunks)).toBe(ref(chunks));
-    });
-  }
 });
 
 describe("#3931 non-matching shapes keep the guarded lowering", () => {

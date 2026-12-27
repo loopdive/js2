@@ -7,11 +7,12 @@
  * the constructor-carrier regression and the native set implementation are
  * measured together in host and standalone modes.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
+import { buildImports, compile } from "../src/index.js";
 import { restoreHostBuiltins } from "./test262-restore-builtins.js";
 import { runTest262File } from "./test262-runner.js";
 
@@ -69,14 +70,14 @@ async function runControl(source: string, lane: Lane): Promise<{ value: number; 
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   if (lane === "standalone") {
     expect(imports, "standalone TypedArray set controls must emit zero imports").toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    return { value: (instance.exports as { test: () => number }).test(), imports };
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    return { value: (wrapCompiledExports(result, instance) as { test: () => number }).test(), imports };
   }
 
   const built = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   built.setInstance?.(instance);
-  return { value: (instance.exports as { test: () => number }).test(), imports };
+  return { value: (wrapCompiledExports(result, instance) as { test: () => number }).test(), imports };
 }
 
 /** The callback-shaped constructor source that all 25 corpus rows use. */

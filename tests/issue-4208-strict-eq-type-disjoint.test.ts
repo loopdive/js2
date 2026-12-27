@@ -29,7 +29,6 @@ async function evalStandalone(body: string): Promise<number> {
     fileName: "issue-4208.ts",
     skipSemanticDiagnostics: true,
     target: "standalone",
-    hostBridge: "always",
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject ?? {});

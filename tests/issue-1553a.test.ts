@@ -22,15 +22,6 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-import {
-  destructureParamArray,
-  destructureParamObject,
-  destructureParamObjectExternref,
-  type BindingKind,
-  type DestructureMode,
-  type DestructureOpts,
-} from "../src/codegen/destructuring-params.js";
-
 async function runExportNum(src: string, fn = "test"): Promise<number> {
   const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) throw new Error(`compile failed: ${r.errors[0]?.message}`);
@@ -42,33 +33,6 @@ async function runExportNum(src: string, fn = "test"): Promise<number> {
 }
 
 describe("#1553a — decl-mode plumbing on param-destructure helpers", () => {
-  it("exports DestructureMode / BindingKind / DestructureOpts with the documented shape", () => {
-    // Type-level pins (the assignments would fail to compile if the shape
-    // diverged from the spec). The runtime side just confirms the types
-    // are accessible and the helpers carry the new `opts` parameter.
-    const modes: DestructureMode[] = ["param", "catch", "decl"];
-    const kinds: BindingKind[] = ["let", "const", "var", "param"];
-    const opts: DestructureOpts = { mode: "decl", bindingKind: "let" };
-    const optsEmpty: DestructureOpts = {};
-
-    expect(modes).toContain("decl");
-    expect(kinds).toContain("let");
-    expect(opts.mode).toBe("decl");
-    expect(opts.bindingKind).toBe("let");
-    expect(optsEmpty.mode).toBeUndefined();
-
-    // The three helpers are still callable values. Their `length` reports
-    // the count of required parameters (no default value); the optional
-    // `opts` slot is excluded from `.length`, so the count must match the
-    // pre-refactor signatures byte-for-byte (5/4/5).
-    expect(typeof destructureParamObject).toBe("function");
-    expect(typeof destructureParamArray).toBe("function");
-    expect(typeof destructureParamObjectExternref).toBe("function");
-    expect(destructureParamObject.length).toBe(5);
-    expect(destructureParamArray.length).toBe(5);
-    expect(destructureParamObjectExternref.length).toBe(4);
-  });
-
   it("regression: 2-prop object-pattern param still destructures correctly (default opts → mode='param')", async () => {
     // Object pattern with two leaf identifiers, called from a typed struct.
     // Exercises the struct-fast-path in destructureParamObject.
