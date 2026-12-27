@@ -121,3 +121,78 @@ it("keeps upstream registration counts separate from generated cases", () => {
   expect(text(".rows")).toContain("3 executed · upstream count 1");
   expect(text(".rows")).not.toContain("3 of 1");
 });
+
+it("reports the scored subset without claiming unmeasured files or native failures passed", () => {
+  const { text } = page([
+    { tests: { ...ok, upstreamTestsSeen: 4, filesWithoutResult: 1 } },
+    { tests: { ...ok, upstreamTestsSeen: 4, harnessIncompatible: 2 } },
+    { tests: { ...ok, upstreamTestsSeen: 2, registrationSites: 2, executed: 3 } },
+  ]);
+  expect(text(".coverage")).toContain("3/3 test results");
+  expect(text(".coverage")).toContain("1/3 all selected tests pass");
+  expect(text(".package-groups")).toContain("1 selected file without results");
+  expect(text(".package-groups")).toContain("2 native failures excluded");
+  expect(text(".package-groups")).toContain("3 executed · 2 registration sites");
+});
+
+it("does not count the same native failures twice on older React cards", () => {
+  const { text } = page([
+    { name: "react", tests: { ...ok, upstreamTestsSeen: 24, unavailableInfra: 21, harnessIncompatible: 21 } },
+    { name: "react-dom", tests: { ...ok, upstreamTestsSeen: 401, unavailableInfra: 398, harnessIncompatible: 398 } },
+  ]);
+  expect(text(".package-groups")).toContain("21 native failures excluded");
+  expect(text(".package-groups")).toContain("398 native failures excluded");
+  expect(text(".package-groups")).not.toContain("skipped (unavailable infra)");
+});
+
+it("pairs cold Wasm and Node times with the right measured input and freshness", () => {
+  const lanes = {
+    standaloneDynamic: { ...measured, coldWasmUs: 1500, coldNodeUs: 300 },
+    standalone: { ...measured, coldWasmUs: 280, coldNodeUs: 90 },
+  };
+  const { text } = page([{ perf: { lanes }, refresh: { status: "stale" } }]);
+  const dynamic = text(".standalone-dynamic-chart");
+  expect(dynamic).toContain("Previous dynamic · warm");
+  expect(dynamic).toContain("Wasm 5 µs · Node 2 µs");
+  expect(dynamic).toContain("Previous dynamic · cold");
+  expect(dynamic).toContain("Wasm 1,500 µs · Node 300 µs");
+  expect(dynamic).not.toContain("280 µs");
+  expect(text(".standalone-precompiled-chart")).toContain("Wasm 280 µs · Node 90 µs");
+});
+
+it("omits partial, invalid, failed or mismatched cold comparisons", () => {
+  const pair = { ...measured, coldWasmUs: 130, coldNodeUs: 50 };
+  const invalid = [
+    { ...measured, coldNodeUs: 50 },
+    { ...pair, coldNodeUs: 0 },
+    { ...pair, coldWasmUs: Infinity },
+    { ...pair, coldDiagnostic: "failed <img src=x>" },
+    { ...pair, status: "result-mismatch" },
+  ];
+  const { text } = page(invalid.map((standaloneDynamic) => ({ perf: { lanes: { standaloneDynamic } } })));
+  expect(text(".cards")).not.toMatch(/cold|130 µs|50 µs|Infinity/i);
+  expect(text(".cards")).toContain("Wasm 5 µs · Node 2 µs");
+  expect(text(".cards")).toContain("Result mismatch");
+});
+
+it("reports entry timing and bytes without claiming execution or exposing compiler text", () => {
+  const sample = "This code throws an error when it is reached: <img src=x>";
+  const compile = { success: true, durationMs: 1250, binaryBytes: 2048, categories: { warning: { sample } } };
+  const { root, text } = page([{ tests: ok, compile }]);
+  expect(text(".group-title")).toContain("Compiles and validates");
+  expect(text(".entry-details")).toBe("1,250 ms elapsed · 2,048 bytes · Some code throws if reached");
+  expect(text(".rows")).toContain("3/3");
+  expect(root.querySelector(".card img")).toBeNull();
+});
+
+it("keeps timeout evidence and excludes invalid sizes and unrelated diagnostics", () => {
+  const { root, text } = page([
+    { compile: { success: true, durationMs: -1, binaryBytes: 0, errorCount: 1 } },
+    {
+      compile: { success: true, durationMs: NaN, binaryBytes: 1.5, categories: { other: { sample: "implicit any" } } },
+    },
+    { compile: { success: false, timedOut: true, durationMs: 900000, binaryBytes: 100 } },
+  ]);
+  expect(root.querySelectorAll(".entry-details")).toHaveLength(1);
+  expect(text(".entry-details")).toBe("Time limit reached · 900,000 ms elapsed");
+});
