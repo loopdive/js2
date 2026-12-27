@@ -1,10 +1,11 @@
 {
   "id": "9947",
   "assignee": "ttraenkler/codex",
-  "requested_by": "ttraenkler/codex",
-  "status": "in-progress",
+  "requested_by": "git@thomas.traenkler.com",
+  "status": "released",
   "branch": "codex/npm-hono-dec27",
   "claimed_at": "2026-12-27T02:36:51Z",
-  "updated_at": "2026-12-27T02:36:51Z",
-  "write_id": "66333-l3lwq4ph"
+  "updated_at": "2026-12-27T02:37:04Z",
+  "write_id": "67547-0xt5sqoq",
+  "released_at": "2026-12-27T02:37:04Z"
 }
