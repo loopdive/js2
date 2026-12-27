@@ -31,6 +31,9 @@ describe("Python values without a known type", () => {
     "leaving",
     "containers",
     "texts",
+    "versions",
+    "integers",
+    "integers-everywhere",
   ])("print what CPython prints: %s", async (name) => {
     const { output, error } = await run(fixture(`objects/${name}.py`));
     expect(error).toBeUndefined();
@@ -45,8 +48,8 @@ describe("Python values without a known type", () => {
     ["def f(a):\n    a.missing()\nf(1)", "AttributeError: 'int' object has no attribute 'missing'"],
     ["def f(a):\n    raise ValueError(a)\nf([1])", "ValueError: [1]"],
     ["def f(a):\n    print(a)\nf('\\ud800')", SURROGATE],
-    ["def f(a):\n    return a\nx: float = f(1)", "TypeError: expected float, got int"],
-    ["def f(a):\n    return a\nn: int = f(True)", "TypeError: expected int, got bool"],
+    ["def f(a, b):\n    return a ** b\nx: float = f(1, 1)", "TypeError: expected float, got int"],
+    ["def f(a, b):\n    return [a ** b, True][1]\nn: int = f(1, 1)", "TypeError: expected int, got bool"],
     [
       "def f(a):\n    return (-a) ** 0.5\nf(8)",
       "NotImplementedError: a complex number is not supported in a compiled program",
@@ -94,12 +97,15 @@ describe("Python values without a known type", () => {
   it.each([
     ["class C:\n    def __init__(self, x):\n        self.x = x", "a field cannot hold any object yet"],
     ["def f(x):\n    return x\nf([1, 2, *[3]])", "'*' in front of a value is not supported"],
-    ["def f(x):\n    return x.__class__", "the attribute '__class__' is not supported"],
-    ["def f(x):\n    return x.__len__()", "the attribute '__len__' is not supported"],
-    [`def f(x):\n    ${"a, ".repeat(64)} = x`, "more than 63 targets are not supported here"],
-    ["def f(x):\n    return x + '\\ud83d\\ude00'", "the two halves of a surrogate pair as escapes are not supported"],
-    ["def f(x):\n    return x is 5", "'is' between numbers or texts is not supported"],
-    ["def f(x):\n    return hash(x)", "the function 'hash' is not defined or not supported"],
+    ["def f(x):\n    return x.__class__\nf([1, 'a'][0])", "the attribute '__class__' is not supported"],
+    ["def f(x):\n    return x.__len__()\nf([1, 'a'][0])", "the attribute '__len__' is not supported"],
+    [`def f(x):\n    ${"a, ".repeat(64)} = x\nf([1, 'a'][0])`, "more than 63 targets are not supported here"],
+    [
+      "def f(x):\n    return x + '\\ud83d\\ude00'\nf([1, 'a'][0])",
+      "the two halves of a surrogate pair as escapes are not supported",
+    ],
+    ["def f(x):\n    return x is 5\nf([1, 'a'][0])", "'is' between numbers or texts is not supported"],
+    ["def f(x):\n    return hash(x)\nf([1, 'a'][0])", "the function 'hash' is not defined or not supported"],
     ["def g(xs: list[int]):\n    return sorted(xs)", "a value of type list[int] cannot be used as an object yet"],
   ])("are refused where they are not supported yet: %s", (source, message) => {
     expect(() => compile(source)).toThrow(message);

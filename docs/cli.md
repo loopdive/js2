@@ -245,10 +245,24 @@ the `all-proposals` caveat), plus `bun -b` and Deno — see the runtime matrix i
 ### `--beside-linear`
 
 Writes `<name>.linear.wasm` and `<name>.linear.imports.js` beside the usual output: the same program for linear memory, as
-`--target linear` makes it. Only with `--target standalone`. The two share the compile up to the
-target's own steps, which saves up to nearly half of the time of two compiles. A program that exports functions to JavaScript
-is compiled twice, because linear memory carries their texts in another way. In the API: `besideLinear: true`, and
-`result.linear`.
+`--target linear` makes it. Only with `--target standalone` or `wasi`. The two share the compile up to the
+target's own steps, which saves up to nearly half of the time of two compiles. Some programs are compiled for linear memory on their own
+all the same: those that export functions to JavaScript, because linear memory carries their texts in another way, and those that
+gain from a step that only linear memory has, such as loops calculated in wide vectors. In the API: `besideLinear: true`,
+and `result.linear`.
+
+### `--beside-native`
+
+Writes the program for this machine too, `<name>` without an extension, as [`--native`](#--native) makes it. Only with
+`--target wasi`. With both options one call writes all three programs:
+
+```bash
+js2wasm app.js --target wasi --beside-linear --beside-native
+```
+
+`--native-cpu` counts for it too. `--native-webgpu` needs `--native`, because WASI has no graphics processor for the
+other programs. In the API `besideNative: true` gives `result.native`, the module
+that such a program is built from.
 
 ### `--standalone`
 
@@ -521,6 +535,11 @@ itself, or from `<dir>`: ship the two files together.
 
 Keeps the optimized functions of a build in `<dir>` (safe to delete; `--cache-dir=<dir>` also works), and
 later builds link them instead of making them again. The output is the same.
+
+The finished build is kept too. While the program, its options, js2 and
+`wasm-opt` stay the same, the next build takes it from there: less than a second
+for a program that takes half a minute to compile. Builds that failed, or that
+`wasm-opt` gave up on, are not kept.
 
 With `-O0` or `--prefer quick-build`, a build for development, a
 program that prints objects is linked to a compiled console library, and one
