@@ -21,11 +21,6 @@ export interface StringVirtualDescriptorBindings extends StringIndexValueBinding
   readonly firstSlot: number;
   readonly propEntryTypeIdx: number;
 }
-export interface StringOwnDescriptorBindings {
-  readonly propEntryTypeIdx: number;
-  readonly ordinaryFindIdx: number;
-  readonly virtualOwnIdx: number;
-}
 function capture<T extends object>(input: T, keys: readonly (keyof T)[]): T {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("String exotic: data bindings required");
   const descriptors = Object.getOwnPropertyDescriptors(input);
@@ -236,29 +231,6 @@ export function buildStringVirtualOwnDescriptorDefinition(input: StringVirtualDe
       { op: "object.null" },
       { op: "object.null" },
       { op: "record.new", type: d.propEntryTypeIdx },
-    ],
-  };
-}
-
-/** Shared own-descriptor lookup, suitable at every cursor of prototype traversal. */
-export function buildStringExoticOwnDescriptorDefinition(input: StringOwnDescriptorBindings): {
-  locals: LocalDef[];
-  body: NeutralInstr[];
-} {
-  const d = capture(input, ["propEntryTypeIdx", "ordinaryFindIdx", "virtualOwnIdx"]);
-  return {
-    locals: [{ name: "ordinary", type: { kind: "ref_null", typeIdx: d.propEntryTypeIdx } }],
-    body: [
-      get(0),
-      get(1),
-      { op: "call", funcIdx: d.ordinaryFindIdx },
-      { op: "local.tee", index: 2 },
-      { op: "object.is_null" },
-      { op: "i32.eqz" },
-      { op: "if", blockType: { kind: "empty" }, then: [get(2), { op: "return" }] },
-      get(0),
-      get(1),
-      { op: "call", funcIdx: d.virtualOwnIdx },
     ],
   };
 }

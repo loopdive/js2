@@ -41,6 +41,7 @@
 // initializer (L, I) or a TS1005 at an `in` token in the head (A). Every other
 // program is returned byte-identical with the identity map.
 
+import { TRIVIA } from "../shared/trivia-pattern.js";
 import { ts } from "../ts-api.js";
 import { PositionMap, type SourceEdit } from "../position-map.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
@@ -318,8 +319,6 @@ function collectInsertions(
   return insertions;
 }
 
-/** A pattern of the space and comments between two tokens. */
-export const TRIVIA = String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n)*`;
 const FOR_PAREN_LET = new RegExp(String.raw`\bfor${TRIVIA}\(${TRIVIA}let\b`);
 const FOR_PAREN = new RegExp(String.raw`\bfor${TRIVIA}\(`);
 

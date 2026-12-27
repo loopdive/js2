@@ -51,26 +51,8 @@
 
 import type { FuncHandle, GlobalHandle, TypeHandle, ModuleHeader } from "../ir/types.js";
 
-import { STABLE_FUNC_BASE, inLiveShiftRange } from "../wasm/physical/function-handles.js";
+import { STABLE_FUNC_BASE } from "../wasm/physical/function-handles.js";
 export { STABLE_FUNC_BASE, inLiveShiftRange } from "../wasm/physical/function-handles.js";
-
-/**
- * Normalize a function handle to the CURRENT absolute function index. The one
- * primitive every mid-compile/mod-only pass (stack-balance, fixups, wat, the
- * func-space chokepoints) uses to interpret a possibly-stable handle. For a
- * live-regime handle this is the identity. For a stable handle it resolves
- * ordinal → position via `mod.funcOrdinalToPosition` and offsets by the
- * CURRENT import count (recomputed from `mod` — never a cached value, since
- * dead-elim removes imports without updating caches).
- * Throws on an unrecorded ordinal: that means a producer minted a handle but
- * never pushed its function — a loud producer bug, never silent wrong code.
- */
-export function absoluteFuncIndex(mod: ModuleHeader, h: FuncHandle): number {
-  if (h < STABLE_FUNC_BASE) return h;
-  let numImportFuncs = 0;
-  for (const imp of mod.imports) if (imp.desc.kind === "func") numImportFuncs++;
-  return absoluteFuncIndexCached(mod, numImportFuncs, h);
-}
 
 /**
  * `absoluteFuncIndex` with the func-import count precomputed by the caller —

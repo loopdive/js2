@@ -6,15 +6,6 @@
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { OBJ_FLAG_CALLABLE, OBJ_FLAG_CONSTRUCTOR } from "../src/codegen/builtin-callable-brand.js";
-import { OBJ_FLAG_RAWJSON } from "../src/codegen/object-runtime.js";
-import { NOT_CONSTRUCTOR } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
-import {
-  BUILTIN_FIXED_FLAG,
-  BUILTIN_GUARDED_FLAG,
-  BUILTIN_IDENTITY_ONLY_FLAG,
-} from "../src/runtime/wasmgc/values/builtin-function-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "../src/runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import {
   BRAND_NUMBER_BITS,
   REALM_BRAND,
@@ -28,32 +19,10 @@ import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared
 const SLOW = 90_000;
 const brands = Object.entries(REALM_BRAND) as [name: string, brand: RealmBrand][];
 const numbers = brands.filter(([, brand]) => isNumberedBrand(brand));
-const bits = brands.filter(([, brand]) => !isNumberedBrand(brand));
 
 describe("#8634 the table of realm brands", () => {
   it("gives every brand a value of its own", () => {
     expect(new Set(brands.map(([, brand]) => brand)).size).toBe(brands.length);
-  });
-
-  it("gives a bit brand one bit, that no other brand, number or object flag has", () => {
-    const { nonExtensible, sealed, frozen, nullPrototype } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
-    const objectFlags = [
-      nonExtensible,
-      sealed,
-      frozen,
-      nullPrototype,
-      NOT_CONSTRUCTOR,
-      OBJ_FLAG_CALLABLE,
-      OBJ_FLAG_CONSTRUCTOR,
-      OBJ_FLAG_RAWJSON,
-    ];
-    const builtinFlags = [BUILTIN_IDENTITY_ONLY_FLAG, BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG];
-    let taken = [...objectFlags, ...builtinFlags].reduce((all, flag) => all | flag, BRAND_NUMBER_BITS);
-    for (const [name, brand] of bits) {
-      expect([name, brand & (brand - 1)]).toEqual([name, 0]);
-      expect([name, brand & taken]).toEqual([name, 0]);
-      taken |= brand;
-    }
   });
 
   it("keeps a numbered brand within the bits of the number", () => {

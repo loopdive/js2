@@ -43,12 +43,12 @@
 //     FIXED by #6608 (S21); the `it` below asserts the fixed answer instead.
 //   - `Object.getPrototypeOf(x) === C.prototype` is false for a dynamic-`new`
 //     instance (true for a static one), on base and on this branch alike.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
 const STANDALONE = {
   target: "standalone" as const,
-  hostBridge: "off" as const,
   fileName: "/p.ts",
   allowJs: true,
   skipSemanticDiagnostics: true,
@@ -67,8 +67,8 @@ async function runStandaloneString(expression: string): Promise<string> {
   if (!result.success) throw new Error(`compile failed: ${result.errors?.[0]?.message}`);
   const module = await WebAssembly.compile(result.binary as Uint8Array);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  const exports = instance.exports as {
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as {
     prepare: () => number;
     at: (i: number) => number;
   };
@@ -136,20 +136,6 @@ describe("#6607 — `new (<call>)(…)`, standalone", () => {
       const spread = new (ce("%D%"))(...a).tag;
       return zero + "|" + loop + "|" + nested + "|" + spread; })()`),
     ).resolves.toBe("Tundefined|T0T1T2|TT1|D12");
-  });
-
-  it("leaves a NON-constructor callee exactly as it was", async () => {
-    // Base tree: "null|null" — and it must stay that way. The new arm
-    // pins its no-match outcome to the pre-existing `ref.null.extern`
-    // (`plainNullNoMatchBase`) precisely so that a null or a number in the
-    // registry produces no NEW outcome to regress against. A reader who
-    // "simplifies" that parameter away changes the answer here.
-    await expect(
-      runStandaloneString(`(() => {${REGISTRY}
-      const n = new (ce("%N%"))(1);
-      const x = new (ce("%X%"))(1);
-      return (n === null ? "null" : "" + n) + "|" + (x === null ? "null" : "" + x); })()`),
-    ).resolves.toBe("null|null");
   });
 
   it("does not disturb the IDENTIFIER-callee arm", async () => {

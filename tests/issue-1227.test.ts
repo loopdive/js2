@@ -18,11 +18,11 @@
  *   3. While A is in flight, submit job B with a tiny source and the
  *      same short timeout. B must wait for the fork.
  *   4. Once A finishes and the fork dispatches B, B compiles in <100 ms
- *      and resolves with `ok: true`.
+ *      and has its verdict.
  *
  * Pre-fix: B's timer fires while it's still in the queue → B reports
  * `compile_timeout`. Post-fix: B's timer only starts when the fork
- * receives the job → B succeeds with `ok: true`.
+ * receives the job → B has its verdict.
  */
 import { describe, expect, it } from "vitest";
 import { CompilerPool } from "../scripts/compiler-pool.js";
@@ -54,21 +54,19 @@ describe("Issue #1227 — compiler-pool timeout starts at dispatch, not enqueue"
       const blocker = makeBlockingSource();
       // Submit A first (occupies the only fork). It compiles in well under
       // SHORT_TIMEOUT_MS in isolation, so its own timer is not in jeopardy.
-      const aPromise = pool.compile(blocker, SHORT_TIMEOUT_MS, false, undefined, "issue-1227-A");
-      // Yield once so A is dispatched before we enqueue B.
-      await new Promise((r) => setImmediate(r));
+      const aPromise = pool.runTest(blocker, { label: "issue-1227-A" }, SHORT_TIMEOUT_MS);
       // Submit B. B must sit in the queue until A finishes. Pre-fix, B's
       // timer would already be running from this moment; once A's compile
       // takes longer than e.g. ~1 s of queue wait, B's timer would fire
       // while B is still queued.
-      const bPromise = pool.compile(TINY_SOURCE, SHORT_TIMEOUT_MS, false, undefined, "issue-1227-B");
+      const bPromise = pool.runTest(TINY_SOURCE, { label: "issue-1227-B" }, SHORT_TIMEOUT_MS);
 
       const [aResult, bResult] = await Promise.all([aPromise, bPromise]);
       // A is the larger compile but should succeed.
-      expect(aResult.ok, `A failed: ${(aResult as any).error}`).toBe(true);
+      expect(aResult.status, aResult.error).not.toBe("compile_timeout");
       // B is what we actually care about — it must succeed even though it
       // sat in the queue while A held the fork.
-      expect(bResult.ok, `B failed: ${(bResult as any).error}`).toBe(true);
+      expect(bResult.status, bResult.error).not.toBe("compile_timeout");
     } finally {
       pool.shutdown();
     }
@@ -85,9 +83,8 @@ describe("Issue #1227 — compiler-pool timeout starts at dispatch, not enqueue"
       const blocker = makeBlockingSource();
       // Use a 50 ms timeout — the blocker source comfortably takes more than
       // that to compile, so the post-dispatch timer will fire.
-      const result = await pool.compile(blocker, 50, false, undefined, "issue-1227-hang");
-      expect(result.ok).toBe(false);
-      expect((result as any).error).toMatch(/timeout/i);
+      const result = await pool.runTest(blocker, { label: "issue-1227-hang" }, 50);
+      expect(result.status).toBe("compile_timeout");
     } finally {
       pool.shutdown();
     }

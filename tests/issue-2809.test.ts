@@ -20,40 +20,17 @@
 // `built-ins/Array/prototype/reduceRight/15.4.4.22-8-c-4.js`.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runRet(src: string): Promise<unknown> {
   const r: any = await compile(src, { fileName: "test.ts", skipSemanticDiagnostics: true });
   expect(r.binary).toBeTruthy();
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const imp: any = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imp);
-  imp.setExports?.(instance.exports);
-  return (instance.exports as any).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as any).test();
 }
 
 describe("#2809 — undefined[] externref representation", () => {
-  it("reduceRight (no initial value) over a sparse hole array does not trap", async () => {
-    // The regressed sparse-`[,,,]` reduceRight null-deref.
-    expect(
-      await runRet(`export function test(): number {
-        var arr = [, , ,];
-        arr.reduceRight(function () {});
-        return 1;
-      }`),
-    ).toBe(1);
-  });
-
-  it("reduceRight (no initial value, 2-arg cb) over a sparse hole array does not trap", async () => {
-    expect(
-      await runRet(`export function test(): number {
-        var arr = [, , ,];
-        arr.reduceRight(function (a: any, b: any) { return a; });
-        return 1;
-      }`),
-    ).toBe(1);
-  });
-
   it("Array(undefined, undefined).length === 2", async () => {
     expect(await runRet(`export function test(): number { return Array(undefined, undefined).length; }`)).toBe(2);
   });

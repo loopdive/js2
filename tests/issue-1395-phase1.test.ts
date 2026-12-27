@@ -26,27 +26,15 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports, jsString } from "../src/runtime.js";
-
-const ENV_STUB = {
-  console_log_number: () => {},
-  console_log_string: () => {},
-  console_log_bool: () => {},
-};
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runTest(source: string, exportName: string): Promise<unknown> {
   const r = await compile(source, { fileName: "test.ts" });
   if (!r.success) {
     throw new Error("compile failed: " + r.errors.map((e) => e.message).join("\n"));
   }
-  const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, {
-    env: built.env,
-    string_constants: built.string_constants,
-    "wasm:js-string": jsString,
-  });
-  if (built.setExports) built.setExports(instance.exports as Record<string, Function>);
-  const fn = instance.exports[exportName] as () => unknown;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const fn = wrapCompiledExports(r, instance)[exportName] as () => unknown;
   return fn();
 }
 

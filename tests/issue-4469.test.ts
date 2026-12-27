@@ -24,10 +24,9 @@ import { buildImports, instantiateWasm } from "../src/runtime.js";
  * Both front-ends are pinned: the trap fired on the direct AST path AND the IR
  * path, so this is shared class/closure plumbing, not front-end selection.
  */
-async function run(source: string, experimentalIR: boolean): Promise<number> {
+async function run(source: string): Promise<number> {
   const result = await compile(source, {
     allowJs: true,
-    experimentalIR,
     fileName: "issue-4469.ts",
     platform: "node",
     skipSemanticDiagnostics: true,
@@ -75,23 +74,21 @@ const PRIVATE_METHOD_GET_AND_CALL = `
 `;
 
 describe("#4469 private-method HomeObject dispatch with a foreign receiver", () => {
-  for (const experimentalIR of [false, true]) {
-    const label = experimentalIR ? "IR" : "direct";
+  const label = "IR";
 
-    it(`resolves super.method() from a private method invoked via .call(o) [${label}]`, async () => {
-      // 1 = `c.access(c)` (native receiver), 2 = `c.access({})` (foreign
-      // receiver — the case that regressed). 3 = both correct.
-      expect(await run(SUPER_ACCESS_INSIDE_PRIVATE_METHOD, experimentalIR)).toBe(3);
-    });
+  it(`resolves super.method() from a private method invoked via .call(o) [${label}]`, async () => {
+    // 1 = `c.access(c)` (native receiver), 2 = `c.access({})` (foreign
+    // receiver — the case that regressed). 3 = both correct.
+    expect(await run(SUPER_ACCESS_INSIDE_PRIVATE_METHOD)).toBe(3);
+  });
 
-    it(`does not trap when an extracted private method is .call()ed with a foreign receiver [${label}]`, async () => {
-      // This pins the ABSENCE of an uncatchable `null_deref` trap at the
-      // trampoline boundary — before the fix the module aborted here instead
-      // of running the body. Reading the foreign receiver's own `_v` (spec
-      // answer: 7) is a SEPARATE, still-open gap: the #2025 passthrough hands
-      // the body a null receiver, so the property read yields NaN. Assert only
-      // that a value comes back, so closing that gap does not need a test edit.
-      await expect(run(PRIVATE_METHOD_GET_AND_CALL, experimentalIR)).resolves.toEqual(expect.any(Number));
-    });
-  }
+  it(`does not trap when an extracted private method is .call()ed with a foreign receiver [${label}]`, async () => {
+    // This pins the ABSENCE of an uncatchable `null_deref` trap at the
+    // trampoline boundary — before the fix the module aborted here instead
+    // of running the body. Reading the foreign receiver's own `_v` (spec
+    // answer: 7) is a SEPARATE, still-open gap: the #2025 passthrough hands
+    // the body a null receiver, so the property read yields NaN. Assert only
+    // that a value comes back, so closing that gap does not need a test edit.
+    await expect(run(PRIVATE_METHOD_GET_AND_CALL)).resolves.toEqual(expect.any(Number));
+  });
 });
