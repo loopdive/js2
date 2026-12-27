@@ -1,7 +1,6 @@
 // Shared, host-INDEPENDENT Native Messaging synchronous framing/streaming core
-// (#2778). Both `nm_js2wasm_deno.ts` (Deno `readSync`/`writeSync`) and `nm_js2wasm_node_fs.ts`
-// (`node:fs` `readSync`/`writeSync`) are thin adapters that inject their
-// host's synchronous stdio into the `runNmHost` seam below and call into this one
+// (#2778). `nm_js2wasm_node_fs.ts` (`node:fs` `readSync`/`writeSync`) is a thin adapter that injects its
+// host's synchronous stdio into the `runNmHost` seam below and calls into this one
 // core. This file has ZERO host API surface — it touches `Uint8Array` only, so it
 // compiles to the SAME pure-WASI-Preview-1 shape regardless of which host adapter
 // pulls it in (unblocked by #2771's relative-import bundling for standalone WASI).

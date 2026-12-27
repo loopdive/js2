@@ -59,7 +59,7 @@ async function runCaptureStdout(source: string): Promise<number[]> {
   const instance = await WebAssembly.instantiate(module, imports);
   ref.mem = (instance.exports as Record<string, unknown>).memory as WebAssembly.Memory;
   wasi.setMemory(ref.mem);
-  (instance.exports as Record<string, () => void>).main?.();
+  (instance.exports as Record<string, () => void>)._start!();
   return stdoutBytes;
 }
 

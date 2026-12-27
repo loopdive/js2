@@ -2,15 +2,18 @@ import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import type { ImportDescriptor } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 describe("ImportDescriptor manifest", () => {
-  it("includes string literals in stringPool", async () => {
-    const result = await compile(`
-      export function greet(): string { return "hello"; }
-    `);
+  it.each([
+    ["a text", `export function f(): string { return "hello"; }`],
+    ["console.log", `export function f(): void { console.log(42); }`],
+    ["a method of a text", `export function f(s: string): string { return s.trim(); }`],
+    ["a number as text", `export function f(x: number): string { return x.toString(); }`],
+  ])("imports nothing for %s", async (_what, source) => {
+    const result = await compile(source);
     expect(result.success).toBe(true);
-    // String literals are now imported via string_constants globals, not env func imports
-    expect(result.stringPool).toContain("hello");
+    expect(result.imports).toEqual([]);
   });
 
   it("Math methods are inlined (no host imports for trig/transcendental)", async () => {
@@ -21,57 +24,6 @@ describe("ImportDescriptor manifest", () => {
     // Math.exp is now inlined as pure Wasm — no host import
     const mathImport = result.imports.find((i) => i.name === "Math_exp");
     expect(mathImport).toBeUndefined();
-  });
-
-  it("includes console_log imports", async () => {
-    const result = await compile(`
-      export function f(): void { console.log(42); }
-    `);
-    expect(result.success).toBe(true);
-    const logImport = result.imports.find((i) => i.name === "console_log_number");
-    expect(logImport).toBeDefined();
-    expect(logImport!.intent).toEqual({ type: "console_log", variant: "number" });
-  });
-
-  it("includes extern class imports", async () => {
-    const result = await compile(`
-      declare class Element {
-        textContent: string;
-        appendChild(child: Element): void;
-      }
-      export function getText(el: Element): string {
-        return el.textContent;
-      }
-    `);
-    expect(result.success).toBe(true);
-    const getImport = result.imports.find((i) => i.name === "Element_get_textContent");
-    expect(getImport).toBeDefined();
-    expect(getImport!.intent).toEqual({
-      type: "extern_class",
-      className: "Element",
-      action: "get",
-      member: "textContent",
-    });
-  });
-
-  it("includes string method imports", async () => {
-    const result = await compile(`
-      export function f(s: string): string { return s.trim(); }
-    `);
-    expect(result.success).toBe(true);
-    const trimImport = result.imports.find((i) => i.name === "string_trim");
-    expect(trimImport).toBeDefined();
-    expect(trimImport!.intent).toEqual({ type: "string_method", method: "trim" });
-  });
-
-  it("includes builtin imports", async () => {
-    const result = await compile(`
-      export function f(x: number): string { return x.toString(); }
-    `);
-    expect(result.success).toBe(true);
-    const imp = result.imports.find((i) => i.name === "number_toString");
-    expect(imp).toBeDefined();
-    expect(imp!.intent).toEqual({ type: "builtin", name: "number_toString" });
   });
 
   it("does not include wasm:js-string module imports in env manifest", async () => {
@@ -85,12 +37,11 @@ describe("ImportDescriptor manifest", () => {
 });
 
 describe("closed buildImports", () => {
-  it("builds env from manifest with string literals", () => {
-    const manifest: ImportDescriptor[] = [
-      { module: "env", name: "__str_0", kind: "func", intent: { type: "string_literal", value: "hello" } },
-    ];
-    const imports = buildImports(manifest);
-    expect(imports.env.__str_0()).toBe("hello");
+  it("refuses an import that the runtime does not know", () => {
+    const intent = { type: "string_method", method: "trim" } as unknown as ImportDescriptor["intent"];
+    expect(() => buildImports([{ module: "env", name: "string_trim", kind: "func", intent }])).toThrow(
+      "Unhandled ImportIntent type: string_method",
+    );
   });
 
   it("builds env from manifest with Math", () => {
@@ -144,14 +95,6 @@ describe("closed buildImports", () => {
     expect(w).toBeInstanceOf(MyWidget);
     expect((w as any).x).toBe(7);
   });
-
-  it("string methods coerce receiver with String()", () => {
-    const manifest: ImportDescriptor[] = [
-      { module: "env", name: "string_trim", kind: "func", intent: { type: "string_method", method: "trim" } },
-    ];
-    const imports = buildImports(manifest);
-    expect(imports.env.string_trim("  hi  ")).toBe("hi");
-  });
 });
 
 describe("security: closed import surface", () => {
@@ -171,14 +114,6 @@ describe("security: closed import surface", () => {
     expect(has("string_constructor")).toBe(false);
     // The only own property should be Math_floor
     expect(has("Math_floor")).toBe(true);
-  });
-
-  it("string methods coerce to String preventing prototype attacks", () => {
-    const manifest: ImportDescriptor[] = [
-      { module: "env", name: "string_trim", kind: "func", intent: { type: "string_method", method: "trim" } },
-    ];
-    const imports = buildImports(manifest);
-    expect(imports.env.string_trim("  hi  ")).toBe("hi");
   });
 
   it("extern class get only accesses the declared member", () => {
@@ -224,4 +159,20 @@ describe("security: closed import surface", () => {
     `);
     expect((exports as any).greet()).toBe("hello world");
   });
+});
+
+describe("ImportDescriptor manifest", () => {
+  itAnswersAsNode([
+    [
+      "includes extern class imports",
+      `declare class Element {
+  textContent: string;
+  appendChild(child: Element): void;
+}
+export function getText(el: Element): string {
+  return el.textContent;
+}`,
+      {},
+    ],
+  ]);
 });

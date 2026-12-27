@@ -306,8 +306,7 @@ const artifacts = (outputs) => JSON.parse(outputs.lanes).map(({ artifact }) => a
 test("every scheduled (daily) run has exactly the full IR standalone cell and never Host", async () => {
   const full = {
     run: true,
-    cells: [{ compilerPath: "ir", target: "standalone", scope: "full", edition: "", chunks: 240 }],
-    promotion: false,
+    cells: [{ target: "standalone", scope: "full", edition: "", chunks: 240 }],
   };
   for (let day = 0; day < 7; day++) assert.deepEqual(await selectMeasurement("schedule", day), full);
   const { outputs } = await planMeasurement("schedule", 1);
@@ -320,14 +319,12 @@ test("every scheduled (daily) run has exactly the full IR standalone cell and ne
   assert.equal(outputs.max_parallel, "100");
 });
 test("a full measurement dispatch is as wide as the daily run (#9061)", async () => {
-  const dispatch = { MEASUREMENT: "true", COMPILER_PATH: "ir" };
-  const { outputs } = await planMeasurement("workflow_dispatch", 1, dispatch);
+  const { outputs } = await planMeasurement("workflow_dispatch", 1);
   assert.equal(outputs.max_parallel, "100");
   assert.deepEqual(artifacts(outputs), ["test262-ir-standalone-measurement"]);
 });
 test("a full run takes the gated editions from the queue's measurement of the same commit (#9061)", async () => {
-  const dispatch = { MEASUREMENT: "true", COMPILER_PATH: "ir" };
-  const plan = async (event, inputs) => (await planMeasurement(event, 1, { ...dispatch, ...inputs })).outputs;
+  const plan = async (event, inputs) => (await planMeasurement(event, 1, inputs)).outputs;
   for (const event of ["schedule", "workflow_dispatch"]) {
     const reused = await plan(event, { QUEUE_RUN: "42", QUEUE_INPUTS: "true" });
     assert.deepEqual([reused.scope, reused.editions, reused.reuse_run], ["full", "rest", "42"]);
@@ -346,7 +343,7 @@ test("a full run takes the gated editions from the queue's measurement of the sa
 test("every merge to main measures only the configured current edition, under its own artifact name", async () => {
   const { edition, chunks } = JSON.parse(currentEdition);
   const { selected, outputs } = await planMeasurement("push", 3, { ACTOR: "a-developer" });
-  assert.deepEqual(selected.cells, [{ compilerPath: "ir", target: "standalone", scope: "edition", edition, chunks }]);
+  assert.deepEqual(selected.cells, [{ target: "standalone", scope: "edition", edition, chunks }]);
   assert.equal(outputs.scope, "edition");
   assert.equal(outputs.edition, edition);
   assert.equal(outputs.chunks, String(chunks));
@@ -365,14 +362,14 @@ test("a merge with an unusable current-edition config fails the plan instead of 
     await assert.rejects(planMeasurement("push", 3, { ACTOR: "a-developer", CURRENT_EDITION: JSON.stringify(config) }));
 });
 test("a bot push, a pull request and a test262-irrelevant queue group select no IR measurement", async () => {
-  const none = { run: false, cells: [], promotion: false };
+  const none = { run: false, cells: [] };
   assert.deepEqual(await selectMeasurement("push", 1, { ACTOR: "github-actions[bot]" }), none);
   assert.deepEqual(await selectMeasurement("pull_request", 1), none);
   assert.deepEqual(await selectMeasurement("merge_group", 1, { RUN_SHARDS: "false" }), none);
 });
 test("the merge queue measures the current edition; the push after it reuses that measurement", async () => {
   const { edition, chunks } = JSON.parse(currentEdition);
-  const edition_cell = [{ compilerPath: "ir", target: "standalone", scope: "edition", edition, chunks }];
+  const edition_cell = [{ target: "standalone", scope: "edition", edition, chunks }];
   // run_shards true, or unknown because `changes` failed: measure (fail-safe).
   for (const RUN_SHARDS of ["true", ""]) {
     const { selected, outputs } = await planMeasurement("merge_group", 1, { RUN_SHARDS });
@@ -391,27 +388,15 @@ test("the merge queue measures the current edition; the push after it reuses tha
   assert.match(plan, /ART_NAME: test262-ir-standalone-edition-measurement\n/);
   assert.match(plan, /QUEUE_RUN: \$\{\{ steps\.probe\.outputs\.run \}\}/);
 });
-test("one full_run dispatch runs what the daily schedule runs (#7551)", async () => {
-  const dispatch = { COMPILER_PATH: "ir" };
-  // The IR half: the same full cell the schedule selects.
-  assert.deepEqual(
-    await selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true", MEASUREMENT: "false" }),
-    await selectMeasurement("schedule", 1),
-  );
-  // The legacy half: test262-shard and promotion run on any dispatch without
-  // compiler_path_measurement, which full_run must not be combined with.
-  const legacy = workflow.slice(workflow.indexOf("\n  test262-shard:\n"), workflow.indexOf("\n  merge-report:\n"));
-  assert.match(legacy, /github\.event_name == 'workflow_dispatch' && !inputs\.compiler_path_measurement/);
-  await assert.rejects(
-    selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true", MEASUREMENT: "true" }),
-    /full_run already includes/,
-  );
+test("a dispatch on main runs what the daily schedule runs (#7551)", async () => {
+  assert.deepEqual(await selectMeasurement("workflow_dispatch", 1), await selectMeasurement("schedule", 1));
+  // Other sessions still set it.
   assert.match(workflow, /\n {6}full_run:\n {8}description:/);
 });
 test("one dispatch measures the whole corpus on WasmGC, in linear memory and natively, each as its own measurement (#9668, #9904)", async () => {
-  const dispatch = { COMPILER_PATH: "ir", LINEAR_MEMORY: "true", QUEUE_RUN: "42", QUEUE_INPUTS: "true" };
-  const { selected, outputs } = await planMeasurement("workflow_dispatch", 1, { ...dispatch, MEASUREMENT: "true" });
-  const cell = { compilerPath: "ir", scope: "full", edition: "", chunks: 256 };
+  const dispatch = { LINEAR_MEMORY: "true", QUEUE_RUN: "42", QUEUE_INPUTS: "true" };
+  const { selected, outputs } = await planMeasurement("workflow_dispatch", 1, dispatch);
+  const cell = { scope: "full", edition: "", chunks: 256 };
   assert.deepEqual(selected.cells, [
     { ...cell, target: "standalone" },
     { ...cell, target: "linear" },
@@ -424,17 +409,12 @@ test("one dispatch measures the whole corpus on WasmGC, in linear memory and nat
   const suffixes = JSON.parse(outputs.lanes).map(({ suffix }) => suffix);
   assert.equal(suffixes[0], "");
   assert.equal(new Set(suffixes).size, 3);
-  await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true" }), /daily run/);
   // No other run measures it.
   for (const event of ["schedule", "merge_group", "push"])
     assert.equal((await planMeasurement(event, 1, { LINEAR_MEMORY: "true" })).outputs.linear, "");
 });
 test("a shard uploads the rows of all lanes, and each merge job reads its own (#9668)", async () => {
-  const { outputs } = await planMeasurement("workflow_dispatch", 1, {
-    MEASUREMENT: "true",
-    COMPILER_PATH: "ir",
-    LINEAR_MEMORY: "true",
-  });
+  const { outputs } = await planMeasurement("workflow_dispatch", 1, { LINEAR_MEMORY: "true" });
   const [wasmgc, ...others] = JSON.parse(outputs.lanes);
   assert.match(workflow, new RegExp(`result_prefix: ${wasmgc.results}\n`));
   for (const { target, results } of others) {
@@ -449,35 +429,13 @@ test("a shard uploads the rows of all lanes, and each merge job reads its own (#
   assert.equal(uploads, 4);
 });
 test("a queue check measures what the queue does, and nothing else asks for it (#9498)", async () => {
-  const check = {
-    MEASUREMENT: "true",
-    QUEUE_CHECK: "true",
-    COMPILER_PATH: "ir",
-    QUEUE_RUN: "",
-  };
+  const check = { QUEUE_CHECK: "true", QUEUE_RUN: "" };
   const { outputs } = await planMeasurement("workflow_dispatch", 1, check);
   const { outputs: queued } = await planMeasurement("merge_group", 1, { RUN_SHARDS: "true" });
   assert.deepEqual(outputs, queued);
-  // Without the measurement switch a dispatch runs, and promotes, the legacy matrix.
-  for (const wrong of [{ MEASUREMENT: "false" }, { MEASUREMENT: "false", FULL_RUN: "true" }, { LINEAR_MEMORY: "true" }])
-    await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...check, ...wrong }), /queue_check needs/);
-});
-test("manual measurement is immediate, explicit and never JS Host", async () => {
-  assert.equal(
-    (
-      await selectMeasurement("workflow_dispatch", 3, {
-        MEASUREMENT: "true",
-        COMPILER_PATH: "ir",
-      })
-    ).run,
-    true,
-  );
-  assert.equal((await selectMeasurement("workflow_dispatch", 1, { MEASUREMENT: "false" })).run, false);
   await assert.rejects(
-    selectMeasurement("workflow_dispatch", 1, {
-      MEASUREMENT: "true",
-      COMPILER_PATH: "legacy",
-    }),
+    selectMeasurement("workflow_dispatch", 1, { ...check, LINEAR_MEMORY: "true" }),
+    /queue_check measures standalone only/,
   );
 });
 function memoryFiles(initial = {}) {
@@ -601,7 +559,10 @@ test("actual artifact program leaves editions unmeasured when the generator prod
   }
 });
 test("IR merge classifies editions with the regular lane's generators, outside the artifact", () => {
-  const merge = workflow.slice(workflow.indexOf("  merge-ir-measurement:"), workflow.indexOf("\n  test262-shard:"));
+  const merge = workflow.slice(
+    workflow.indexOf("  merge-ir-measurement:"),
+    workflow.indexOf("\n  report-queue-check:"),
+  );
   const step = merge.slice(
     merge.indexOf("      - name: Classify the IR results by ES edition"),
     merge.indexOf("      - name: Build requested IR report including compiler failures"),
@@ -620,7 +581,10 @@ test("IR merge classifies editions with the regular lane's generators, outside t
   assert.match(merge, /name: \$\{\{ matrix\.lane\.artifact \}\}\n\s+path: ir-measurement\n/);
 });
 test("IR merge keeps the site-facing reports to the full scope and gates the edition scope per test", () => {
-  const merge = workflow.slice(workflow.indexOf("  merge-ir-measurement:"), workflow.indexOf("\n  test262-shard:"));
+  const merge = workflow.slice(
+    workflow.indexOf("  merge-ir-measurement:"),
+    workflow.indexOf("\n  report-queue-check:"),
+  );
   const step = (name) => {
     const start = merge.indexOf(`      - name: ${name}`);
     assert.ok(start >= 0, `missing step ${name}`);
@@ -1018,25 +982,17 @@ test("IR shards keep the actual dynamic full-corpus harness and completion bound
     workflow.indexOf("  test262-ir-measurement-shard:"),
     workflow.indexOf("  merge-ir-measurement:"),
   );
-  const legacy = fs.readFileSync(join(workflowRoot, ".github/workflows/test262-legacy-shards.yml"), "utf8");
-  const body = (block) =>
-    block.slice(block.indexOf("      - name: Run shard"), block.indexOf("      - name: Upload shard artifacts")).trim();
-  assert.equal(body(measurement), body(legacy));
+  assert.match(measurement, /run: scripts\/test262-run-shard\.sh/);
   // (#8796) The gate is a required check itself, so the shards do not wait for it.
   assert.match(measurement, /needs: \[compiler-path-measurement-plan, compile-realm-library\]\n/);
   assert.doesNotMatch(measurement, /needs\.gate/);
   assert.match(measurement, /TEST262_ORACLE_MODE: honest/);
-  assert.match(measurement, /TEST262_PATH_FILTER: ""/);
   assert.doesNotMatch(measurement, /Download compiled|Download selected|prewarm|--require-cache/);
-  // (#7537) The bundles come from the shared runner setup, without providers.
-  assert.match(measurement, /test262-runner-setup\n\s+with:\n\s+providers: "false"/);
+  assert.match(measurement, /uses: \.\/\.github\/actions\/test262-runner-setup\n/);
   const setup = fs.readFileSync(join(workflowRoot, ".github/actions/test262-runner-setup/action.yml"), "utf8");
   assert.match(setup, /run: bash scripts\/build-test262-bundles\.sh/);
-  const bundles = fs.readFileSync(join(workflowRoot, "scripts/build-test262-bundles.sh"), "utf8");
-  assert.match(bundles, /--external:typescript7 --external:typescript7\/\*/);
-  // (#8057) The retired JS-host canary and differential workflows are deleted.
-  for (const name of ["test262-canary.yml", "test262-differential.yml"])
-    assert.ok(!fs.existsSync(join(workflowRoot, ".github/workflows", name)), name);
+  const { scripts } = JSON.parse(fs.readFileSync(join(workflowRoot, "package.json"), "utf8"));
+  assert.match(scripts["build:compiler-bundle"], /--external:typescript7 --external:typescript7\/\*/);
 });
 
 test("the edition merge checks out every module its scripts load (#8818)", () => {
@@ -1044,7 +1000,7 @@ test("the edition merge checks out every module its scripts load (#8818)", () =>
   const sparse = merge.slice(merge.indexOf("sparse-checkout: |"), merge.indexOf("sparse-checkout-cone-mode"));
   assert.match(
     sparse,
-    /\/\*\n.*'!\/\*\/'.*\n\s+\/\.github\/actions\/\n\s+\/scripts\/\n\s+\/test262\/\n\s+\/tests\/test262-\*\.ts\n/,
+    /\/\*\n.*'!\/\*\/'.*\n\s+\/\.github\/actions\/\n\s+\/scripts\/\n\s+\/test262\/\n\s+\/tests\/test262-\*\n/,
   );
   const loaded = new Set();
   const load = (file) => {
@@ -1061,7 +1017,7 @@ test("the edition merge checks out every module its scripts load (#8818)", () =>
   ])
     load(`scripts/${script}`);
   assert.deepEqual(
-    [...loaded].filter((file) => !/^scripts\/|^tests\/test262-[^/]*\.ts$/.test(file)),
+    [...loaded].filter((file) => !/^scripts\/|^tests\/test262-[^/]*$/.test(file)),
     [],
   );
 });

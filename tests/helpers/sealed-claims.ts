@@ -271,7 +271,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
         made.set(self, maker);
         if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(self));
       }
-      const { parameters = [] } = node as Partial<CheckedCode>; // a class has none
+      const { parameters = [] } = node as Partial<ts.FunctionLikeDeclaration>; // a class has none
       parameters.forEach(({ name }, at) => checkParts(name, passed[at], viewsAt(node, context)));
       // The body for the context runs for no `new` that makes a prototype.
       for (const callable of new Set([callableAt(node, undefined), callableAt(node, isHeir ? undefined : context)]))
@@ -337,7 +337,9 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const contextAt = (node: ts.Node): string => {
     // The variable of the context is one of the body, which code in a parameter does not see.
     const isIn = (code: ts.Node): boolean =>
-      code !== node && contextsOf(code).length > 0 && isInside(node, (code as Partial<CheckedCode>).body ?? code);
+      code !== node &&
+      contextsOf(code).length > 0 &&
+      isInside(node, (code as Partial<ts.FunctionLikeDeclaration>).body ?? code);
     const around = ts.findAncestor(node, isIn);
     return around ? `,${nameOf(around)}` : "";
   };

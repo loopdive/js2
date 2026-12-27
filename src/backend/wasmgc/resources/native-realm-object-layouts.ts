@@ -22,10 +22,8 @@ import {
 } from "./native-object-layouts.js";
 import {
   compareNativeResourceDeclarationShape,
-  executeNativeResourceRecipe,
   freezeNativeResourceRecipe,
   preflightNativeResourceRecipe,
-  requireNativeDeclaredReservation,
 } from "./native-resource-declarations.js";
 
 export interface NativeRealmObjectLayoutDependencies {
@@ -138,55 +136,6 @@ interface Owner {
 }
 const owners = new WeakMap<NativeRealmObjectLayoutReservations, Owner>();
 
-export function reserveNativeRealmObjectLayouts(
-  tx: PhysicalModuleReservations,
-  key: string,
-  sourceDependencies: NativeRealmObjectLayoutDependencies,
-  expectedPlan: NativeResourceRecipe,
-): NativeRealmObjectLayoutReservations {
-  if (tx.state !== "reserving") fail("invalid reservation phase");
-  const captured = Object.freeze(
-    data(sourceDependencies, dependencyRoles),
-  ) as unknown as NativeRealmObjectLayoutDependencies;
-  const prerequisites = dependencies(tx, captured);
-  const plan = declareNativeRealmObjectLayouts(key, captured.objects.object.key, captured.objects.propMap.key);
-  if (preparedIrDataMismatch(preflightNativeResourceRecipe(expectedPlan, [...prerequisites.keys()]), plan))
-    fail("substituted declaration plan");
-  tx.assertReservationKeysAvailable(plan.declarations.map((row) => row.key));
-  const records = executeNativeResourceRecipe(tx, plan, prerequisites);
-  const types = Object.freeze(
-    Object.fromEntries(
-      typeRoles.map((role) => [role, requireNativeDeclaredReservation(records, key + ":" + role, "type")]),
-    ),
-  ) as NativeRealmObjectLayoutReservations["types"];
-  const pack = Object.freeze({
-    types,
-    anchors: Object.freeze({
-      realm: requireNativeDeclaredReservation(records, key + ":realm", "global"),
-      functionPrototype: requireNativeDeclaredReservation(records, key + ":functionPrototype", "global"),
-    }),
-    sourceInitializer: requireNativeDeclaredReservation(records, key + ":sourceInitializer", "function"),
-    completionScope: "realm-carrier-state-only" as const,
-  });
-  owners.set(pack, {
-    tx,
-    key,
-    sourceDependencies,
-    dependencies: captured,
-    sourcePlan: expectedPlan,
-    plan,
-    tokens: Object.freeze([
-      ...typeRoles.map((role) => types[role]),
-      pack.anchors.realm,
-      pack.anchors.functionPrototype,
-      pack.sourceInitializer,
-    ]),
-    initializerType: pack.sourceInitializer.object.typeIdx,
-    filled: false,
-  });
-  return pack;
-}
-
 export function requireNativeRealmObjectLayouts(
   tx: PhysicalModuleReservations,
   pack: NativeRealmObjectLayoutReservations,
@@ -257,18 +206,6 @@ function initializer(tx: PhysicalModuleReservations, pack: NativeRealmObjectLayo
     stateType: tx.physicalIndex(pack.types.state),
   });
 }
-export function fillNativeRealmObjectLayouts(
-  tx: PhysicalModuleReservations,
-  pack: NativeRealmObjectLayoutReservations,
-): void {
-  requireNativeRealmObjectLayouts(tx, pack);
-  const owner = owners.get(pack)!;
-  if (tx.state !== "filling" || owner.filled) fail("invalid phase or duplicate canonical fill");
-  tx.fillGlobal(pack.anchors.realm, [{ op: "object.null", type: pack.types.identity.typeIndex }]);
-  tx.fillGlobal(pack.anchors.functionPrototype, [{ op: "value.null" }]);
-  tx.fillFunction(pack.sourceInitializer, initializer(tx, pack));
-  owner.filled = true;
-}
 
 /** Canonical types/initializer only. Runtime anchor values and public population remain unproved. */
 export function requireCompletedNativeRealmObjectLayouts(
@@ -296,17 +233,4 @@ export function requireCompletedNativeRealmObjectLayouts(
   // Canonical comparison can invoke a Proxy trap after an earlier anchor was checked.
   tx.assertCompletedReservation(pack.sourceInitializer);
   return pack;
-}
-
-export function nativeRealmObjectLayoutReservationInventory(
-  tx: PhysicalModuleReservations,
-  pack: NativeRealmObjectLayoutReservations,
-) {
-  requireNativeRealmObjectLayouts(tx, pack);
-  return Object.freeze({
-    plan: owners.get(pack)!.plan,
-    types: Object.freeze(typeRoles.map((role) => pack.types[role])),
-    globals: Object.freeze([pack.anchors.realm, pack.anchors.functionPrototype]),
-    functions: Object.freeze([pack.sourceInitializer]),
-  });
 }

@@ -153,6 +153,8 @@ interface ProgramKnowledge {
   readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
   readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals" | "arrays">;
+  /** The native async family resumes each frame with the value's own type. */
+  readonly awaitsTyped?: boolean;
 }
 
 type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
@@ -162,7 +164,7 @@ const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts }: ProgramKnowledge,
+  { checker, oracle, sealedFacts, awaitsTyped }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -285,9 +287,9 @@ function provenanceWith(
     return isTopLevelFunction(closure) || closureIsDynamic(closure);
   };
   // (#8049) What the dispatcher answers: a member of a receiver that may be the dynamic value, (#8856) what `new` makes,
-  // and the result of a call that from-ast does not lower to a call of typed code.
+  // a tagged template, and the result of a call that from-ast does not lower to a call of typed code.
   const dispatcherResult = (node: ts.Expression): boolean => {
-    if (ts.isNewExpression(node)) return true;
+    if (ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) return true;
     if (ts.isCallExpression(node)) return callsDispatcher(node);
     return isMember(node) && walk(node.expression, "in-function");
   };
@@ -368,10 +370,11 @@ function provenanceWith(
     if (ts.isPostfixUnaryExpression(node)) return mayBeBigInt(node.operand);
     const result = ts.isCallExpression(node) ? resultCarries(node) : undefined;
     if (result !== undefined) return result;
-    // (#8492) An object literal is the dynamic value, and (#9109) `this` is.
+    // (#8492) An object literal is the dynamic value, (#9109) `this` is, and what a coroutine is resumed with.
     if (question === "in-function")
       return (
         ts.isObjectLiteralExpression(node) ||
+        (!awaitsTyped && (ts.isAwaitExpression(node) || ts.isYieldExpression(node))) ||
         isRealmValue(node) ||
         node.kind === ts.SyntaxKind.ThisKeyword ||
         dispatcherResult(node) ||

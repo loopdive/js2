@@ -9,18 +9,6 @@ import * as vocabulary from "../src/ir/core/intrinsic-vocabulary.js";
 import * as intrinsics from "../src/ir/intrinsics.js";
 import * as intents from "../src/ir/core/async-intents.js";
 import * as providers from "../src/ir/async-runtime-providers.js";
-import {
-  assertUniqueCurrentIrCountedStringAppendSites,
-  createIrCountedStringAppendSiteId,
-  irCountedStringAppendSiteIdIsCurrent,
-  parseIrCountedStringAppendSiteId,
-} from "../src/ir/strings/counted-string-append-provenance.js";
-import type {
-  IrCountedStringAppendSiteId,
-  IrCountedStringAppendSiteIdentity,
-  IrCountedStringAppendSiteClaim,
-} from "../src/shared/contracts/ir-counted-string-identity.js";
-import { createIrSourceId, createIrUnitId } from "../src/ir/identity.js";
 
 const root = resolve(import.meta.dirname, "..");
 const read = (path: string) => readFileSync(resolve(root, path), "utf8");
@@ -87,12 +75,7 @@ const moves = [
     old: "src/ir/strings/counted-string-append-provenance.ts",
     canonical: "src/shared/contracts/ir-counted-string-identity.ts",
     specifier: "../../shared/contracts/ir-counted-string-identity.js",
-    moved: [
-      "irCountedStringAppendSiteIdBrand",
-      "IrCountedStringAppendSiteId",
-      "IrCountedStringAppendSiteIdentity",
-      "IrCountedStringAppendSiteClaim",
-    ],
+    moved: ["irCountedStringAppendSiteIdBrand", "IrCountedStringAppendSiteId", "IrCountedStringAppendSiteIdentity"],
   },
 ];
 const intrinsicValues = [
@@ -105,16 +88,6 @@ const intrinsicValues = [
   "INTRINSIC_IDS",
   "INTRINSIC_SIGNATURE_VERSION",
 ] as const;
-
-function identity(): IrCountedStringAppendSiteIdentity {
-  const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: "vocabulary.ts" });
-  return Object.freeze({
-    sourceId,
-    ownerUnitId: createIrUnitId({ sourceId, lexicalOwnerId: null, kind: "top-level-function", ordinal: 0 }),
-    loopStart: 17,
-    loopEnd: 43,
-  });
-}
 
 describe("#3518 canonical core vocabulary seam", () => {
   it.each(moves)("keeps the declarations moved from $old in $canonical, forwarded", (move) => {
@@ -145,7 +118,7 @@ describe("#3518 canonical core vocabulary seam", () => {
 
   it("preserves closed intrinsic tuple order, existing guard and definition consumers", () => {
     expect(Object.keys(vocabulary).sort()).toEqual([...intrinsicValues].sort());
-    expect(vocabulary.PURE_MATH_INTRINSIC_IDS).toHaveLength(33);
+    expect(vocabulary.PURE_MATH_INTRINSIC_IDS).toHaveLength(34);
     // (#7354 F1, #7380 R3) No count pin: every id is unique and has its definition.
     expect(new Set(vocabulary.INTRINSIC_IDS).size).toBe(vocabulary.INTRINSIC_IDS.length);
     expect(vocabulary.INTRINSIC_IDS.filter((id) => !(id in intrinsics.INTRINSIC_DEFINITIONS))).toEqual([]);
@@ -250,22 +223,6 @@ describe("#3518 canonical core vocabulary seam", () => {
     expect(JSON.parse(child.stdout)).toEqual(paths.sort());
   });
 
-  it("round-trips canonical source/owner/span fields through the unmoved provenance authority", () => {
-    const original = identity();
-    const siteId: IrCountedStringAppendSiteId = createIrCountedStringAppendSiteId(original);
-    const claim: IrCountedStringAppendSiteClaim = { ...original, siteId };
-    expect(parseIrCountedStringAppendSiteId(siteId)).toEqual(original);
-    expect(Object.isFrozen(parseIrCountedStringAppendSiteId(siteId))).toBe(true);
-    expect(irCountedStringAppendSiteIdIsCurrent(siteId, original)).toBe(true);
-    expect(() => assertUniqueCurrentIrCountedStringAppendSites([claim])).not.toThrow();
-    expect(() => assertUniqueCurrentIrCountedStringAppendSites([claim, claim])).toThrow(
-      "duplicate counted-string append site",
-    );
-    expect(() => assertUniqueCurrentIrCountedStringAppendSites([{ ...claim, loopEnd: original.loopEnd + 1 }])).toThrow(
-      "detached",
-    );
-  });
-
   it("preserves one nominal brand, exact type joins, readonly fields and closed literal unions", () => {
     const path = resolve(root, ".tmp/issue-3518-core-vocabulary-type-probe.ts");
     // Use the actual explicit old forwarders as a bounded type surface. This
@@ -331,7 +288,7 @@ describe("#3518 canonical core vocabulary seam", () => {
       ],
       ["A", ["AsyncRuntimeFeature"]],
       ["S", ["IrStringEncoding", "IrStringConcatMode"]],
-      ["P", ["IrCountedStringAppendSiteId", "IrCountedStringAppendSiteIdentity", "IrCountedStringAppendSiteClaim"]],
+      ["P", ["IrCountedStringAppendSiteId", "IrCountedStringAppendSiteIdentity"]],
     ] as const;
     const negative = [
       ["site = 'unbranded';", 2322],
@@ -351,7 +308,6 @@ describe("#3518 canonical core vocabulary seam", () => {
       ["identity.ownerUnitId = unitId;", 2540],
       ["identity.loopStart = 1;", 2540],
       ["identity.loopEnd = 2;", 2540],
-      ["claim.siteId = 'changed';", 2540],
       ["mathIds.push('math.abs');", 2339],
     ] as const;
     const text = `
@@ -372,7 +328,6 @@ describe("#3518 canonical core vocabulary seam", () => {
       declare let site: NewP.IrCountedStringAppendSiteId, oldSite: OldP.IrCountedStringAppendSiteId;
       site = oldSite; oldSite = site;
       const identity: NewP.IrCountedStringAppendSiteIdentity = { sourceId, ownerUnitId: unitId, loopStart: 1, loopEnd: 2 };
-      const claim: NewP.IrCountedStringAppendSiteClaim = { ...identity, siteId: 'untrusted claims intentionally accept strings' };
       declare let numberId: NewI.NumberBoundaryIntrinsicId, booleanId: NewI.BooleanBoundaryIntrinsicId, externId: NewI.ExternBoundaryIntrinsicId;
       declare let intrinsicId: NewI.IntrinsicId, feature: NewA.AsyncRuntimeFeature, version: NewI.IntrinsicSignatureVersion;
       declare let encoding: NewS.IrStringEncoding, concatMode: NewS.IrStringConcatMode;

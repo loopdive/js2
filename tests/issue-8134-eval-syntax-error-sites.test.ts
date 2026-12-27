@@ -22,8 +22,6 @@ const options = {
   inferModuleStrictArguments: false,
   scriptGoal: true,
   deferTopLevelInit: true,
-  hostBridge: "always",
-  trackIrOutcomes: true,
 } as const;
 
 const errorsOf = async (source: string) =>

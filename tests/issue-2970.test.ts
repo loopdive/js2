@@ -6,10 +6,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
-import { buildImports, compileAndInstantiate } from "../src/runtime.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
+import { compileAndInstantiate } from "../src/runtime.js";
 import { assembleOriginalHarness } from "./test262-original-harness.js";
-import { createTestSandbox, parseMeta, runTest262File } from "./test262-runner.js";
+import { parseMeta, runTest262File } from "./test262-runner.js";
 
 async function runMulti(files: Record<string, string>, entry: string): Promise<number> {
   const r: any = await compileMulti(files, entry);
@@ -76,17 +75,9 @@ describe("#2970 import.meta per-module identity", () => {
       skipSemanticDiagnostics: true,
       target: "standalone",
       deferTopLevelInit: true,
-      hostBridge: "always",
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const imports = buildImports(result.imports, undefined, result.stringPool, {
-      globalSandbox: createTestSandbox(),
-    });
-    const instance = await instantiateTest262Module(result.binary, imports, {
-      target: "standalone",
-      providerLabel: "issue-4922",
-    });
-    imports.setInstance?.(instance);
+    const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
     expect(() => (instance.exports as { __module_init?: () => void }).__module_init?.()).not.toThrow();
   }, 60_000);
 
@@ -105,8 +96,12 @@ describe("#2970 import.meta per-module identity", () => {
     expect(await runBool(`export function test(): boolean { return import.meta !== (undefined as any); }`)).toBe(true);
   });
 
-  it("string coercion yields [object Object]", async () => {
-    expect(await runStr(`export function test(): string { return import.meta + ""; }`)).toBe("[object Object]");
+  it("string coercion throws a TypeError: import.meta has no prototype", async () => {
+    expect(
+      await runStr(
+        `export function test(): string { try { return import.meta + ""; } catch (e) { return (e as Error).name; } }`,
+      ),
+    ).toBe("TypeError");
   });
 
   it("unknown import.meta property is undefined", async () => {

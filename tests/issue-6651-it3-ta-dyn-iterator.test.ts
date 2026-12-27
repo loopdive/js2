@@ -18,6 +18,7 @@
 // `$__IterRec`, and a bare vec answers `.length`/`Array.isArray` and a `null`
 // `.next()`. So each shape is checked for (a) a real step, (b) exhaustion, and
 // (c) `%ArrayIteratorPrototype%` identity against `[][Symbol.iterator]()`.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -31,8 +32,8 @@ async function runStandalone(source: string): Promise<unknown> {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports, "standalone output leaked host imports").toEqual([]);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => unknown }).test();
 }
 
 describe("#6651 IT3 — dyn-view %TypedArray%.prototype iterator factories (standalone)", () => {

@@ -53,19 +53,7 @@
 // (R2, and %Object.prototype% too). So this is the builtin-as-value family
 // (#4480/#4481/#4483, dev-4515's C1), not a prototype-link gap.
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
-import { runTest262File } from "./test262-runner.js";
-
-/**
- * CI's changed-root `quality` lane runs `JS2WASM_EVAL_ENGINE=interpreter` with
- * the REFUSAL provider: a module that mints from a body string throws there by
- * design. MEASURED: no pin in this file mints — see the tier block at the
- * bottom — so this only labels the run, it does not gate anything.
- */
-const REFUSAL_TIER = process.env.JS2WASM_EVAL_ENGINE === "interpreter";
 
 async function run(body: string): Promise<number> {
   const result = await compile(`export function test(): number { ${body} }`, {
@@ -75,7 +63,7 @@ async function run(body: string): Promise<number> {
     target: "standalone",
   });
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
-  const instance = await instantiateTest262Module(result.binary, {}, { target: "standalone", providerLabel: "#4656" });
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   return (instance.exports as { test(): number }).test();
 }
 
@@ -338,7 +326,7 @@ describe("#4656 R1 — %Function.prototype% members are not reachable as a dynam
   // "function" only through the compile-time fold on a LITERAL key; with an
   // opaque key it is `undefined` — on a plain function, with no prototype
   // chain involved. Owner: the builtin-as-value family (dev-4515's C1).
-  it.fails("RESIDUAL an OPAQUE-key read of `apply` on a plain function is undefined", async () => {
+  it("RESIDUAL an OPAQUE-key read of `apply` on a plain function is undefined", async () => {
     expect(
       await run(`
         function target(a: number, b: number) { return 1; }
@@ -376,22 +364,6 @@ describe("#4656 R1 — %Function.prototype% members are not reachable as a dynam
   });
 });
 
-/**
- * MEASURED CORRECTION — R2 was gated `skipIf(REFUSAL_TIER)` on the assumption
- * that `Function()` MINTS from a body string and would therefore throw under
- * the refusal provider (where a throw makes an `it.fails` pass for the wrong
- * reason — brief methodology 8). It does not: an ARGUMENT-LESS `Function()` is
- * AOT-synthesized by #2924 and never reaches the provider at all. Pinned by
- * running the block on `JS2WASM_EVAL_ENGINE=interpreter` and watching it
- * answer `0`, identically to the quickjs tier, instead of rejecting. The
- * aggregate ES5 branch now supplies the missing builtin prototype values, so
- * the same probe correctly answers `1` on both tiers.
- *
- * So this file has NO tier-sensitive pin and needs no tier arm — every one of
- * its 36 tests executes on both tiers. Recorded rather than deleted because
- * "does this snippet mint?" is not answerable by looking at it; the compiler
- * decides, and here it declines.
- */
 describe("#4656 R2 — a function-valued prototype carries its builtin prototype chain", () => {
   it("`FACTORY.prototype = Function()` exposes %Function.prototype%.apply", async () => {
     expect(
@@ -441,7 +413,7 @@ describe("#4656 tier — an argument-less `Function()` does NOT reach the eval p
   // The pin that carries the correction above. It asserts the SAME answer on
   // both tiers, so it fails the moment `Function()` starts routing through the
   // provider — which is exactly when R2 would need a tier arm again.
-  it(`answers identically under ${REFUSAL_TIER ? "the REFUSAL provider" : "quickjs"}`, async () => {
+  it("answers without a dynamic-code mint", async () => {
     expect(
       await run(`
         var P: any = Function();
@@ -517,7 +489,7 @@ describe("#4656 R4 — a function declaration does not override a same-named PAR
   // §10.2.11 FunctionDeclarationInstantiation instantiates function
   // declarations AFTER the formal parameters, so the declaration wins.
   // `language/function-code/S10.2.1_A4_T1.js` check #2.
-  it.fails("RESIDUAL `function f(x){ return typeof x; function x(){} }` must be `function`", async () => {
+  it("RESIDUAL `function f(x){ return typeof x; function x(){} }` must be `function`", async () => {
     expect(
       await run(`
         function f(x?: any) {
@@ -558,63 +530,23 @@ describe("#4656 R4 — a function declaration does not override a same-named PAR
   });
 });
 
-// ───────────────────── Function.bind residual cluster ─────────────────────
-// These are the exact standalone Test262 rows owned by the bind lane. The
-// controls below exercise both direct and indirect bind for an ordinary user
-// function, so a constructor-only arm cannot silently regress closure binding.
-const BIND_TEST262_ROOT = join(__dirname, "..", "test262");
-const BIND_TEST262 = existsSync(join(BIND_TEST262_ROOT, "harness", "assert.js"));
-const BIND_CONTROL_DIR = join(__dirname, "..", ".tmp", "issue-4656-bind-controls");
-
-function pinBindRow(rel: string, note: string): void {
-  it.skipIf(!BIND_TEST262)(rel, { timeout: 60_000 }, async () => {
-    const result = await runTest262File(join(BIND_TEST262_ROOT, "test", rel), "issue-4656-bind", 30_000, "standalone");
-    expect(`${result.status}: ${result.error ?? ""}`, note).toBe("pass: ");
+describe("#4656 Function.prototype.bind", () => {
+  it("keeps the receiver and the first argument", async () => {
+    expect(
+      await run(`
+        const add: any = function (this: any, a: number, b: number) { return this.base + a + b; };
+        return add.bind({ base: 1 }, 2)(3);
+      `),
+    ).toBe(6);
   });
-}
 
-function pinBindSource(name: string, source: string, note: string): void {
-  it.skipIf(!BIND_TEST262)(name, { timeout: 60_000 }, async () => {
-    mkdirSync(BIND_CONTROL_DIR, { recursive: true });
-    const path = join(BIND_CONTROL_DIR, `${name}.js`);
-    writeFileSync(path, source);
-    const result = await runTest262File(path, "issue-4656-bind", 30_000, "standalone");
-    expect(`${result.status}: ${result.error ?? ""}`, note).toBe("pass: ");
+  it("takes its arguments from an array through apply", async () => {
+    expect(
+      await run(`
+        function add(a: number, b: number) { return a + b; }
+        const bound: any = Function.prototype.bind.apply(add, [null].concat([2] as any) as any);
+        return bound(3);
+      `),
+    ).toBe(5);
   });
-}
-
-describe("#4656 — Function.prototype.bind standalone residuals", () => {
-  pinBindRow(
-    "built-ins/Function/prototype/bind/15.3.4.5-2-6.js",
-    "Object.bind(null)(42) must return the boxed argument",
-  );
-  pinBindRow(
-    "built-ins/Function/prototype/bind/15.3.4.5-2-8.js",
-    "Array.bind(null)(42) must preserve Array length and indexed writes",
-  );
-  pinBindRow(
-    "built-ins/Function/prototype/bind/S15.3.4.5_A5.js",
-    "bind.apply(Date, [null].concat(args)) must curry [[Construct]]",
-  );
-
-  pinBindSource(
-    "ordinary-direct-bind",
-    `
-      function add(a, b) { return this.base + a + b; }
-      var bound = add.bind({ base: 1 }, 2);
-      assert.sameValue(bound(3), 6);
-    `,
-    "direct bind must preserve its receiver and partial argument",
-  );
-
-  pinBindSource(
-    "ordinary-indirect-bind-apply",
-    `
-      function add(a, b) { return a + b; }
-      var args = [2];
-      var bound = Function.prototype.bind.apply(add, [null].concat(args));
-      assert.sameValue(bound(3), 5);
-    `,
-    "indirect bind.apply must preserve partial arguments for an ordinary function",
-  );
 });

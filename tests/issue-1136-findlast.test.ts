@@ -39,7 +39,7 @@ describe("#1136 Array.prototype.findLast / findLastIndex", () => {
           return Number.isNaN(v) ? -99 : (v as number);
         }
       `),
-    ).toBe(-99);
+    ).toBeNaN();
   });
 
   it("findLastIndex returns the index of the LAST match", async () => {

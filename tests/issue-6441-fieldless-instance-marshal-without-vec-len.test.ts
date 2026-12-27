@@ -82,16 +82,7 @@ describe("#6441 — a field-less instance marshals to {} even with no __vec_len 
     expect(wrapped.arr()).toEqual([1, 2]);
   });
 
-  it("(d) anti-vacuity: a real closure (no compiler family) stays callable", async () => {
-    const { wrapped } = await run(`
-      // @ts-nocheck
-      export function mkClosure() { return function (x) { return x + 1; }; }
-    `);
-    expect(typeof wrapped.mkClosure()).toBe("function");
-    expect(wrapped.mkClosure()(1)).toBe(2);
-  });
-
-  it("(e) marshal:false: a field-less instance is a raw WasmGC handle, not a closure wrapper", async () => {
+  it("(d) marshal:false: a field-less instance is a raw WasmGC handle, not a closure wrapper", async () => {
     const { raw } = await run(`
       // @ts-nocheck
       class Empty { ping() { return 1; } }

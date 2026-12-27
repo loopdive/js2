@@ -11,6 +11,7 @@
 // record in plan/issues/5197-es2015-standalone-promise-r2.md); the "guard" rows
 // answer the node value on both trees and must keep doing so.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -27,7 +28,11 @@ async function run(name: string, source: string): Promise<string> {
   const imports = WebAssembly.Module.imports(mod).map((i) => `${i.module}::${i.name}`);
   expect(imports, "standalone module must have zero host imports").toEqual([]);
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
-  const ex = instance.exports as { __module_init?: () => void; __drain_microtasks?: () => void; readResult(): unknown };
+  const ex = wrapCompiledExports(r, instance) as {
+    __module_init?: () => void;
+    __drain_microtasks?: () => void;
+    readResult(): unknown;
+  };
   ex.__module_init?.();
   ex.__drain_microtasks?.();
   return String(ex.readResult());
@@ -99,7 +104,6 @@ p.then(function () { seq += "1"; });
 p.then(function () { seq += "2"; });
 p.then(function () { seq += "3"; });
 res();
-__drain_microtasks();
 export function readResult() { return parseInt(seq, 10); }
 `,
   ],
@@ -113,7 +117,6 @@ Array.prototype.then = function (resolve) { resolve(value); };
 var promise = Promise.all([]);
 delete Array.prototype.then;
 promise.then(function (v) { __r += (v === value) ? 1 : 2; }, function () { __r += 4; });
-__drain_microtasks();
 export function readResult() { return __r; }
 `,
   ],
@@ -126,7 +129,6 @@ export function readResult() { return __r; }
 var thenable = { then: function (resolve) { resolve(42); } };
 new Promise(function (resolve, reject) { resolve(thenable); throw new Error("x"); })
   .then(function (v) { __r += v === 42 ? 1 : 2; }, function () { __r += 4; });
-__drain_microtasks();
 export function readResult() { return __r; }
 `,
   ],
@@ -141,7 +143,6 @@ iter[Symbol.iterator] = function () { return { next: function () { nextCount++; 
 var P = function (executor) { return new Promise(function (_, reject) { executor(function () { throw 9; }, reject); }); };
 P.resolve = Promise.resolve;
 try { var r = Promise.all.call(P, iter); r.then(function () { rej = 5; }, function (e) { rej = e === 9 ? 1 : 2; }); } catch (e) { threw = 1; }
-__drain_microtasks();
 export function readResult() { return nextCount + returnCount * 10 + threw * 100 + rej * 1000; }
 `,
   ],
@@ -179,7 +180,6 @@ class P extends Promise {
 var p = P.resolve(object);
 createBad = true; var q = p.then(); createBad = false;
 __r += q === object ? 10 : 20;
-__drain_microtasks();
 export function readResult() { return __r; }
 `,
   ],
@@ -209,7 +209,6 @@ export function readResult() { return __r; }
 var thenable = { then: function (resolve) { resolve(3); } };
 var twe = { then: function (resolve) { resolve(thenable); throw new Error("ignored"); } };
 new Promise(function (resolve) { resolve(twe); }).then(function (v) { __r += v === 3 ? 1 : 2; }, function () { __r += 4; });
-__drain_microtasks();
 export function readResult() { return __r; }
 `,
   ],
@@ -223,7 +222,6 @@ var pResolve; var p = new Promise(function (resolve) { pResolve = resolve; });
 seq += "1";
 p.then(function () { seq += "3"; });
 Promise.resolve().then(function () { p.then(function () { seq += "4"; }); seq += "2"; pResolve(); });
-__drain_microtasks();
 export function readResult() { return parseInt(seq, 10); }
 `,
   ],
@@ -238,7 +236,6 @@ Object.defineProperty(Array.prototype, 'then', { get: function () { throw value;
 var promise = Promise.all([]);
 delete Array.prototype.then;
 promise.then(function () { __r += 2; }, function (v) { __r += (v === value) ? 1 : 4; });
-__drain_microtasks();
 export function readResult() { return __r; }
 `,
   ],
@@ -303,7 +300,6 @@ export function readResult() { return __r; }
 try {
   Promise.all("").then(function (v) { __r += v.length === 0 ? 1 : 2; }, function () { __r += 4; });
 } catch (e) { __r += 8; }
-__drain_microtasks();
 export function readResult() { return __r; }
 `,
   ],
@@ -314,7 +310,6 @@ export function readResult() { return __r; }
     "Promise.all('ab') fulfils with a 2-element array read by the handler",
     `var __r = 0;
 Promise.all("ab").then(function (v) { __r += v.length === 2 ? 1 : 2; }, function () { __r += 4; });
-__drain_microtasks();
 export function readResult() { return __r; }
 `,
   ],
@@ -356,7 +351,6 @@ export function readResult() { return __r; }
     "Promise.all over an array literal of strings answers a 2-element array",
     `var __r = 0;
 Promise.all(["a", "b"]).then(function (v) { __r += v.length === 2 ? 1 : 2; }, function () { __r += 4; });
-__drain_microtasks();
 export function readResult() { return __r; }
 `,
   ],
