@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-async function instantiate(source: string, sandbox: Record<string, unknown> = {}): Promise<WebAssembly.Instance> {
+async function instantiate(source: string): Promise<WebAssembly.Instance> {
   const result = await compile(source, {
     allowJs: true,
     fileName: "issue-3366.js",
@@ -25,7 +25,7 @@ async function instantiate(source: string, sandbox: Record<string, unknown> = {}
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const imports = buildImports(result.imports, undefined, result.stringPool, { globalSandbox: sandbox });
+  const imports = buildImports(result.imports);
   const { instance } = await WebAssembly.instantiate(result.binary, imports);
   imports.setExports?.(instance.exports as Record<string, Function>);
   (instance.exports as { __module_init?: () => void }).__module_init?.();
@@ -56,33 +56,5 @@ describe("#3366 assignment values", () => {
     `);
 
     expect((instance.exports.result as () => number)()).toBe(15);
-  });
-
-  it("creates a default-attribute global property for sloppy unresolvable assignment", async () => {
-    const sandbox: Record<string, unknown> = {};
-    await instantiate(
-      `
-        function assign() {
-          return (__issue_3366_implicit_global__ = 42);
-        }
-        function record(assignmentValue, descriptorValue) {
-          __issue_3366_observed_assignment_value__ = assignmentValue;
-          __issue_3366_observed_descriptor_value__ = descriptorValue;
-        }
-        var assignmentValue = assign();
-        var desc = Object.getOwnPropertyDescriptor(this, "__issue_3366_implicit_global__");
-        record(assignmentValue, desc.value);
-      `,
-      sandbox,
-    );
-
-    expect(sandbox.__issue_3366_observed_assignment_value__).toBe(42);
-    expect(sandbox.__issue_3366_observed_descriptor_value__).toBe(42);
-    expect(Object.getOwnPropertyDescriptor(sandbox, "__issue_3366_implicit_global__")).toEqual({
-      value: 42,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
   });
 });

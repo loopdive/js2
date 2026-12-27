@@ -15,7 +15,6 @@ import {
   type Wire,
   CONVERSION,
 } from "../shared/contracts/page-abi.js";
-import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { type ElementDescription, ProgramElements } from "./page-elements.js";
 import { PageErrors } from "./page-errors.js";
 import { pageExchange } from "./page-line.js";
@@ -38,7 +37,14 @@ import { settleAfterCall } from "./value-bridge.js";
 import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
 import { scopedDocument } from "./page-document.js";
 
-export type PageRoot = Element | ShadowRoot | Document | DomCapabilityRoot;
+/** What a program calls of its page where that is no element of a browser. */
+export interface PageFacade {
+  readonly body: unknown;
+  contains(candidate: unknown): boolean;
+  createElement(tagName: string, options?: unknown): unknown;
+}
+
+export type PageRoot = Element | ShadowRoot | Document | PageFacade;
 
 export type PageGlobals = Readonly<Record<string, unknown>>;
 

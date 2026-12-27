@@ -12,12 +12,6 @@ import {
   acceptPreparedIrProgram,
   emitAcceptedIrProgram,
 } from "../../src/ir/prepared-program/program-consumer.js";
-import { assertCanonicalRuntimeHostCapabilityRecord } from "../../src/ir/runtime/host-capabilities.js";
-import {
-  createScalarHostAsyncImportAdapters,
-  type HostAsyncImportAdapters,
-} from "../../src/runtime/host-async-imports.js";
-import { createHostImportCallState, type HostImportCallDescriptor } from "../../src/runtime/host-import-call-state.js";
 import type {
   AcceptedPreparedIrProgram,
   EmittedPreparedIrProgram,
@@ -80,13 +74,6 @@ export async function replayProgram(
   // The DOM import-value union omits Tag despite exposing native tag imports.
   const imports: Record<string, Record<string, WebAssembly.ImportValue | WebAssembly.Tag>> = {};
   const plan = acceptedPhysicalSetupPlan(acceptance);
-  const callState = createHostImportCallState();
-  const instanceState: { exports?: Record<string, Function> } = {};
-  const adapters = createScalarHostAsyncImportAdapters(
-    { getExports: () => instanceState.exports },
-    callState.getCaughtException,
-  );
-  const records = acceptance.runtime.prepared.manifest.hostCapabilityRecords;
   for (const entry of emitted.module.imports) {
     if (entry.desc.kind === "tag") {
       if (!plan.exceptionTag.required || !plan.exceptionTag.shared)
@@ -94,74 +81,10 @@ export async function replayProgram(
       (imports[entry.module] ??= {})[entry.name] = new WebAssembly.Tag({ parameters: ["externref"] });
       continue;
     }
-    if (entry.desc.kind !== "func") throw new Error(`replay cannot materialize import ${entry.module}.${entry.name}`);
-    const selected = records.filter(
-      (record) => record.kind === "func" && record.module === entry.module && record.field === entry.name,
-    );
-    if (selected.length !== 1)
-      throw new Error(`replay import ${entry.module}.${entry.name} lacks a unique canonical capability`);
-    const record = selected[0]!;
-    assertCanonicalRuntimeHostCapabilityRecord(record);
-    if (record.kind !== "func") throw new Error("replay capability is not callable");
-    const physical = plan.importedFunctions.filter((row) => row.module === entry.module && row.field === entry.name);
-    const signature = emitted.module.types[entry.desc.typeIdx];
-    if (
-      physical.length !== 1 ||
-      signature?.kind !== "func" ||
-      JSON.stringify(signature.params.map((value) => value.kind)) !== JSON.stringify(record.params) ||
-      JSON.stringify(signature.results.map((value) => value.kind)) !== JSON.stringify(record.results) ||
-      JSON.stringify(physical[0]!.params.map((value) => value.kind)) !== JSON.stringify(record.params) ||
-      JSON.stringify(physical[0]!.results.map((value) => value.kind)) !== JSON.stringify(record.results)
-    )
-      throw new Error(`replay import ${entry.name} contradicts the accepted capability signature`);
-    const resolved = scalarAdapter(adapters, record.capability);
-    const descriptor = { name: entry.name, paramCount: record.params.length, intent: resolved.intent };
-    const guarded = callState.wrap(descriptor, resolved.fn, callState.registerImport(entry.name));
-    (imports[entry.module] ??= {})[entry.name] = guarded.fn;
+    throw new Error(`replay cannot materialize import ${entry.module}.${entry.name}`);
   }
   const { instance } = await WebAssembly.instantiate(binary, imports as WebAssembly.Imports);
-  instanceState.exports = instance.exports as Record<string, Function>;
   return { kind: "ran", run: { accepted: acceptance, emitted, bytes: binary.byteLength, exports: instance.exports } };
-}
-
-/** Capability IDs select shared production factories; import spellings never invent semantics. */
-function scalarAdapter(
-  adapters: HostAsyncImportAdapters,
-  capability: string,
-): { fn: Function; intent: HostImportCallDescriptor["intent"] } {
-  switch (capability) {
-    case "async.callback.wrap":
-      return { fn: adapters.callbackMaker(), intent: { type: "callback_maker" } };
-    case "async.exception.caught":
-      return { fn: adapters.caughtException(), intent: { type: "caught_exception" } };
-    case "number.box":
-      return { fn: adapters.boxNumber(), intent: { type: "box", targetType: "number" } };
-    case "number.unbox":
-      return { fn: adapters.unboxNumber(), intent: { type: "unbox", targetType: "number" } };
-    case "async.value.undefined":
-      return { fn: adapters.undefinedValue(), intent: { type: "builtin", name: "__get_undefined" } };
-    case "async.promise.capability.create":
-      return {
-        fn: adapters.promiseBuiltin("Promise_new_pending"),
-        intent: { type: "builtin", name: "Promise_new_pending" },
-      };
-    case "async.promise.resolve":
-      return { fn: adapters.promiseBuiltin("Promise_resolve"), intent: { type: "builtin", name: "Promise_resolve" } };
-    case "async.promise.react":
-      return { fn: adapters.promiseBuiltin("Promise_then2"), intent: { type: "builtin", name: "Promise_then2" } };
-    case "async.promise.settle.fulfill":
-      return {
-        fn: adapters.promiseBuiltin("Promise_settle_resolve"),
-        intent: { type: "builtin", name: "Promise_settle_resolve" },
-      };
-    case "async.promise.settle.reject":
-      return {
-        fn: adapters.promiseBuiltin("Promise_settle_reject"),
-        intent: { type: "builtin", name: "Promise_settle_reject" },
-      };
-    default:
-      throw new Error(`replay host capability ${capability} is not supported`);
-  }
 }
 
 // ---------------------------------------------------------------------------

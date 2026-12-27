@@ -116,13 +116,7 @@ export interface WasmModule {
   hasTopLevelStatements?: boolean;
   /** Wasm start function index — runs automatically on instantiation (#907) */
   startFuncIdx?: FuncHandle;
-  /**
-   * Per-export TS-level type annotations (#1700). Surfaced so the JS-host
-   * `wrapExports` can faithfully marshal `Uint8Array` (and other TypedArray)
-   * params/results that share the same Wasm signature as `number[]`. Keyed
-   * by export name. Only populated for exports whose params/result reference
-   * TypedArray types.
-   */
+  /** The exports that take or return a Boolean or a promise, by name. */
   exportSignatures?: Record<string, ExportSignature>;
   /**
    * Codegen diagnostics produced while lowering this module (#1868). The
@@ -148,26 +142,14 @@ export interface WasmModule {
    * that dereference baked handles only have `mod`.
    */
   strictDroppedHostImports?: { module: string; name: string }[];
-  /**
-   * (#6979) `env` imports registered for an ambient `declare function` the
-   * embedder supplies (user source or a non-ECMAScript lib such as the DOM).
-   * The import manifest gives them the `declared_function` intent, which the
-   * host-import policy classifies as an explicit platform capability.
-   */
-  declaredFunctionImports?: Set<string>;
 }
 
-/** TS-level kind hint for a single export parameter or result (#1700). */
-export type TypedArrayKind = "uint8array" | "typed-array" | "other";
+/** What JavaScript has to know of an export's parameter or result beyond its Wasm type. */
+export type ExportBoundaryKind = "boolean" | "promise" | "other";
 
-/** Source-level value kind that needs an explicit JS/Wasm boundary adapter. */
-export type ExportBoundaryKind = TypedArrayKind | "boolean" | "string" | "symbol" | "promise" | "dynamic" | "aggregate";
-
-/** TS-level boundary classification of one export's params and result. */
 export interface ExportSignature {
-  /** Per-parameter boundary kind, positionally. */
+  /** By position. */
   params: ExportBoundaryKind[];
-  /** Boundary kind of the return value. */
   result: ExportBoundaryKind;
 }
 

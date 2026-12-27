@@ -17,18 +17,12 @@
 //      first; it now evaluates the key into a temp, then the object.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildStringConstants, wrapExports } from "../src/runtime.js";
+import { wrapExports } from "../src/runtime.js";
 
 async function run(src: string): Promise<any> {
   const result: any = await compile(src, { fileName: "t.js" });
   expect(result.success).toBe(true);
   const importObject: any = { ...(result.importObject ?? {}) };
-  // A module whose only host import is the string-constant pool gets an empty
-  // `result.importObject` (the getter short-circuits when `result.imports` is
-  // empty), so provision `string_constants` from the pool ourselves.
-  if (!importObject.string_constants) {
-    importObject.string_constants = buildStringConstants(result.stringPool ?? []);
-  }
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   importObject.__setExports?.(instance.exports);
   return wrapExports(instance.exports, { signatures: result.exportSignatures });

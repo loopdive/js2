@@ -121,7 +121,7 @@ function hostRequests(module: WasmModule): Pick<CompileResult, "imports" | "capa
     module.imports.map((entry) => [entry, services.find(({ name }) => name === entry.name) ?? EMBEDDER_WEBGPU_KERNELS]),
   );
   const imports = buildImportManifest(module);
-  const inventory = buildHostImportInventory(module, imports, [], "none");
+  const inventory = buildHostImportInventory(module);
   return { imports, capabilityRequirements: buildCapabilityRequirements(module, inventory, "none") };
 }
 

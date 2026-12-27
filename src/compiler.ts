@@ -32,7 +32,6 @@ import {
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import { createJavaScriptAdapterManifest } from "./adapter-manifest.js";
-import { buildExportBoundaryPolicies } from "./boundary-policy.js";
 import { buildCompileExplanation } from "./compile-explain.js";
 import {
   findSmallestNodeAtPosition,
@@ -832,7 +831,7 @@ function finalizePipelineModule(
   // #4401/#6979 Reject unclassified imports before emission so a declined
   // native lowering cannot bring back a retired host-semantic dependency.
   const imports = buildImportManifest(encodingModule);
-  const hostImportInventory = buildHostImportInventory(encodingModule, imports, options.link, targetEnvironment);
+  const hostImportInventory = buildHostImportInventory(encodingModule);
   if (targetProfile.backend === "wasmgc") {
     const forbidden = hostImportInventory.filter((entry) => entry.classification === "unknown");
     if (forbidden.length > 0) {
@@ -932,7 +931,6 @@ function finalizePipelineModule(
     capabilityRequirements,
     targetEnvironment,
   );
-  const exportBoundaryPolicies = buildExportBoundaryPolicies(mod.exportSignatures, targetProfile);
   // Step 6: Generate WIT from the same frozen capability requirements used by
   // explain output and adapter validation, never from a parallel authority map.
   let witOutput: string | undefined;
@@ -947,10 +945,8 @@ function finalizePipelineModule(
   const adapterManifest = createJavaScriptAdapterManifest({
     targetProfile,
     imports,
-    stringPool: mod.stringPool,
     capabilities: capabilityRequirements,
     exportSignatures: mod.exportSignatures,
-    exportBoundaries: exportBoundaryPolicies,
   });
   // Step 7: Generate the helper from the same frozen adapter plan returned to
   // API callers. The serialized helper therefore cannot silently recover the
@@ -985,14 +981,12 @@ function finalizePipelineModule(
     hasTopLevelStatements: input.preparedStartup?.hasTopLevelStatements ?? mod.hasTopLevelStatements === true,
     startedWhileCompiling,
     exportSignatures: mod.exportSignatures,
-    exportBoundaryPolicies,
     adapterManifest,
     explanation: buildCompileExplanation({
       target: targetProfile,
       hostImports: hostImportSummary,
       capabilities: capabilityRequirements,
       capabilityDiagnostics: capabilityProviderDiagnostics,
-      exportBoundaries: exportBoundaryPolicies,
     }),
   };
 }

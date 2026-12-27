@@ -226,7 +226,6 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "hasTopLevelStatements"
   | "startedWhileCompiling"
   | "exportSignatures"
-  | "exportBoundaryPolicies"
   | "adapterManifest"
 >;
 export type PreparedIrPipelinePresentationResult =

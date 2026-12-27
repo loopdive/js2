@@ -169,10 +169,8 @@ export type RuntimeHostCapabilityFuncFamilyFieldScheme =
  * contains the capability.
  *
  * `host-bridge-gated` — the whole closure host bridge is published only when
- * `ctx.emitHostBridge` is true (`create-context.ts:189`,
- * `emitHostBridge: targetProfile.hostValueInterop !== "off"`), and
- * `stripHostBridgeExports` (`host-bridge-exports.ts:118`) removes the set
- * otherwise. Measured (P2, `.tmp/f3s2-plan/p2-strip.md`): on `standalone` and
+ * `ctx.emitHostBridge` was true in the direct code generator (removed by
+ * #8896), and `stripHostBridgeExports` removed the set otherwise. Measured (P2, `.tmp/f3s2-plan/p2-strip.md`): on `standalone` and
  * `wasi` all six names and all six `$c*` aliases are absent, on gc-host and
  * gc-strict-no-host they are present. ONE member because the measurement found
  * exactly one gate; a second arm must be declared from a measurement, not

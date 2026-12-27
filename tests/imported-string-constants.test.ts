@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildStringConstants } from "../src/runtime.js";
 import { instantiateWithRuntime } from "./equivalence/helpers.js";
 
 /**
@@ -131,41 +130,6 @@ describe("importedStringConstants", () => {
     });
   });
 
-  describe("buildStringConstants", () => {
-    it("creates WebAssembly.Global objects from string pool", () => {
-      const constants = buildStringConstants(["hello", "world"]);
-      expect(constants["hello"]).toBeInstanceOf(WebAssembly.Global);
-      expect(constants["world"]).toBeInstanceOf(WebAssembly.Global);
-      expect(constants["hello"].value).toBe("hello");
-      expect(constants["world"].value).toBe("world");
-    });
-
-    it("deduplicates strings in the pool", () => {
-      const constants = buildStringConstants(["a", "b", "a"]);
-      expect(Object.keys(constants).length).toBe(2);
-      expect(constants["a"].value).toBe("a");
-      expect(constants["b"].value).toBe("b");
-    });
-
-    it("handles empty string pool", () => {
-      const constants = buildStringConstants([]);
-      expect(Object.keys(constants).length).toBe(0);
-    });
-
-    it("handles empty string as a key", () => {
-      const constants = buildStringConstants([""]);
-      expect(constants[""]).toBeInstanceOf(WebAssembly.Global);
-      expect(constants[""].value).toBe("");
-    });
-
-    it("handles special characters in strings", () => {
-      const constants = buildStringConstants(["hello\nworld", "tab\there", 'quotes"inside']);
-      expect(constants["hello\nworld"].value).toBe("hello\nworld");
-      expect(constants["tab\there"].value).toBe("tab\there");
-      expect(constants['quotes"inside'].value).toBe('quotes"inside');
-    });
-  });
-
   describe("end-to-end execution", () => {
     it("returns a string literal", async () => {
       expect(await run(`export function hello(): string { return "world"; }`, "hello")).toBe("world");
@@ -256,15 +220,9 @@ describe("importedStringConstants", () => {
         }
       `);
       expect(result.success).toBe(true);
-      // Same (#731, 8d17e2d8e0) fact from the instantiation side: the module now
-      // imports `string_constants` for its `.name` metadata, so a bare `env: {}`
-      // no longer links. The intent — a string-free module runs correctly — is
-      // kept by supplying only what the pool actually asks for and still
-      // asserting no `env` import is required.
       expect(result.imports).toEqual([]);
       const { instance } = await WebAssembly.instantiate(result.binary, {
         env: {},
-        string_constants: buildStringConstants(result.stringPool),
       } as WebAssembly.Imports);
       expect((instance.exports as any).add(2, 3)).toBe(5);
     });
@@ -299,7 +257,6 @@ describe("importedStringConstants", () => {
       const { instance } = await WebAssembly.instantiate(result.binary, {
         env,
         "wasm:js-string": jsStringPolyfill,
-        string_constants: buildStringConstants(result.stringPool),
       } as WebAssembly.Imports);
       const exports = instance.exports as any;
 

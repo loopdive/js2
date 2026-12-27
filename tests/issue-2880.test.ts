@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
-import { hasLoneSurrogate, hexCodeUnits } from "../src/string-surrogate.js";
 
 // #2880 — host-mode string constants containing a lone (unpaired) surrogate.
 //
@@ -23,23 +22,6 @@ async function run(source: string, fn = "test", args: unknown[] = []): Promise<u
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   return (wrapCompiledExports(result, instance) as any)[fn](...args);
 }
-
-describe("string-surrogate helpers (#2880)", () => {
-  it("hasLoneSurrogate detects only unpaired surrogates", () => {
-    expect(hasLoneSurrogate("abc")).toBe(false);
-    expect(hasLoneSurrogate("💩")).toBe(false); // valid astral pair (💩)
-    expect(hasLoneSurrogate("\uD800")).toBe(true); // lone high
-    expect(hasLoneSurrogate("\uDC00")).toBe(true); // lone low
-    expect(hasLoneSurrogate("123\uD800")).toBe(true); // lone high at end
-    expect(hasLoneSurrogate("\uD800\uDBFF")).toBe(true); // high + non-trail
-    expect(hasLoneSurrogate("💩\uD83Dabc")).toBe(true); // pair then lone high
-  });
-
-  it("hexCodeUnits is the 4-hex-digit-per-code-unit ASCII key", () => {
-    expect(hexCodeUnits("12\uD800")).toBe("00310032d800");
-    expect(hexCodeUnits("\uDC00")).toBe("dc00");
-  });
-});
 
 describe("host-mode lone-surrogate string constants (#2880)", () => {
   it("codePointAt returns the lone surrogate code unit", async () => {

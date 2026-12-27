@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
-import { buildStringConstants } from "../src/runtime.js";
 
 const jsStringPolyfill = {
   concat: (a: string, b: string) => a + b,
@@ -51,7 +50,6 @@ function buildImports(result: CompileResult): WebAssembly.Imports {
   return {
     env,
     "wasm:js-string": jsStringPolyfill,
-    string_constants: buildStringConstants(result.stringPool),
   } as WebAssembly.Imports;
 }
 

@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports as buildRuntimeImports } from "../src/runtime.js";
-import { buildStringConstants } from "../src/runtime.js";
 
 function buildImports(result: any): WebAssembly.Imports {
   const manualEnv: Record<string, Function> = {
@@ -21,13 +20,11 @@ function buildImports(result: any): WebAssembly.Imports {
     return {
       env: mergedEnv,
       "wasm:js-string": jsString,
-      string_constants: buildStringConstants(result.stringPool),
     } as WebAssembly.Imports;
   }
   return {
     env: manualEnv,
     "wasm:js-string": jsString,
-    string_constants: buildStringConstants(result.stringPool),
   } as WebAssembly.Imports;
 }
 

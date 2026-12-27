@@ -2,10 +2,7 @@
 
 import { validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import type { PlatformCapabilityRequirement } from "./capability-registry.js";
-import { validateExportBoundaryPolicies } from "./boundary-policy.js";
-import type { ExportBoundaryPolicy } from "./boundary-policy.js";
 import type { ImportDescriptor } from "./index.js";
-import { classifyHostImport } from "./host-import-policy.js";
 import type { ExportSignature } from "./ir/types.js";
 import type { CompileTargetProfile } from "./target-profile.js";
 
@@ -16,19 +13,15 @@ export interface JavaScriptAdapterManifestV1 {
   readonly schemaVersion: typeof JAVASCRIPT_ADAPTER_MANIFEST_SCHEMA_VERSION;
   readonly targetProfile: CompileTargetProfile;
   readonly imports: readonly ImportDescriptor[];
-  readonly stringPool: readonly string[];
   readonly capabilities: readonly PlatformCapabilityRequirement[];
   readonly exportSignatures: Readonly<Record<string, ExportSignature>>;
-  readonly exportBoundaries: Readonly<Record<string, ExportBoundaryPolicy>>;
 }
 
 export interface JavaScriptAdapterManifestInput {
   readonly targetProfile: CompileTargetProfile;
   readonly imports: readonly ImportDescriptor[];
-  readonly stringPool: readonly string[];
   readonly capabilities?: readonly PlatformCapabilityRequirement[];
   readonly exportSignatures?: Readonly<Record<string, ExportSignature>>;
-  readonly exportBoundaries?: Readonly<Record<string, ExportBoundaryPolicy>>;
 }
 
 function validateTargetProfileCoherence(profile: CompileTargetProfile): readonly string[] {
@@ -68,13 +61,6 @@ function validateTargetProfileCoherence(profile: CompileTargetProfile): readonly
   if (profile.nativeStringsRequiredByPolicy !== nativeStringsRequired) {
     diagnostics.push("incoherent target profile native-string policy");
   }
-  if (profile.hostValueInterop !== "enabled" && profile.hostValueInterop !== "off") {
-    diagnostics.push("incoherent target profile host-value interop policy");
-  }
-  // (#6978, #8110) Accelerators need the JS host mode, which left main.
-  if (profile.accelerators !== undefined && profile.accelerators.length > 0) {
-    diagnostics.push("incoherent target profile host accelerators");
-  }
   return diagnostics;
 }
 
@@ -104,10 +90,8 @@ export function createJavaScriptAdapterManifest(input: JavaScriptAdapterManifest
     schemaVersion: JAVASCRIPT_ADAPTER_MANIFEST_SCHEMA_VERSION,
     targetProfile: input.targetProfile,
     imports: input.imports,
-    stringPool: input.stringPool,
     capabilities: input.capabilities ?? [],
     exportSignatures: input.exportSignatures ?? {},
-    exportBoundaries: input.exportBoundaries ?? {},
   });
 }
 
@@ -125,7 +109,6 @@ export function validateJavaScriptAdapterManifest(manifest: JavaScriptAdapterMan
       ({ message }) => message,
     ),
   );
-  diagnostics.push(...validateExportBoundaryPolicies(manifest.exportSignatures, manifest.exportBoundaries));
 
   const capabilityRequirementCounts = new Map<string, number>();
   for (const requirement of manifest.capabilities) {
@@ -171,18 +154,9 @@ export function validateJavaScriptAdapterManifest(manifest: JavaScriptAdapterMan
     }
   }
   for (const descriptor of manifest.imports) {
-    const policy = classifyHostImport(descriptor, manifest.targetProfile.environment);
-    if (policy.classification !== "platform-capability") continue;
     const key = `${descriptor.module}\0${descriptor.name}\0${descriptor.kind}`;
-    const owners = capabilityImportOwners.get(key);
-    if (!owners || owners.length === 0) {
+    if (!capabilityImportOwners.has(key))
       diagnostics.push(`platform import '${descriptor.module}::${descriptor.name}' has no capability requirement`);
-    } else if (owners.length === 1 && owners[0] !== policy.family) {
-      diagnostics.push(
-        `platform import '${descriptor.module}::${descriptor.name}' belongs to capability '${policy.family}', not ` +
-          `'${owners[0]}'`,
-      );
-    }
   }
   for (const requirement of manifest.capabilities) {
     for (const entry of requirement.imports) {

@@ -48,7 +48,6 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { compileProject } from "../src/index.js";
 import { buildCompiledImports, wrapExports } from "../src/runtime.js";
-import { getWebHostConstructors } from "../src/runtime/web-host-constructors.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -187,7 +186,7 @@ function hostLane(): Promise<{ exports: Exports; wat: string }> {
       deferTopLevelInit: true,
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const imports = buildCompiledImports(result, getWebHostConstructors());
+    const imports = buildCompiledImports(result);
     const { instance } = await WebAssembly.instantiate(result.binary, imports);
     (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
     (instance.exports as { __module_init?: () => void }).__module_init?.();

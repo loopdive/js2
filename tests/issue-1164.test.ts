@@ -18,7 +18,7 @@ async function runTest(src: string): Promise<{ pass: boolean; ret?: unknown; err
   const result = await compile(src, { skipSemanticDiagnostics: true });
   if (!result.success) return { pass: false, error: result.errors[0]?.message };
   // (#6779) The dynamic Wasm-module eval path runs under the hostEval policy.
-  const importObj = buildImports(result.imports, undefined, result.stringPool, { dynamicCode: "hostEval" });
+  const importObj = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await WebAssembly.instantiate(result.binary, importObj as any);
   if (typeof (importObj as any).setExports === "function") {
     (importObj as any).setExports(instance.exports);

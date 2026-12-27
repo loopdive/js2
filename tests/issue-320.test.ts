@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildStringConstants } from "../src/runtime.js";
 
 describe("Dead import and type elimination (#320)", () => {
   it("removes unused wasm:js-string imports when only concat is used", async () => {
@@ -114,7 +113,6 @@ describe("Dead import and type elimination (#320)", () => {
       "wasm:js-string": {
         concat: (a: string, b: string) => a + b,
       },
-      string_constants: buildStringConstants(result.stringPool),
     };
 
     const instance = await WebAssembly.instantiate(mod, imports);

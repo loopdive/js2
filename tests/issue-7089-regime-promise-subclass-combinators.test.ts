@@ -13,13 +13,11 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
-import { _installPromiseTryPolyfill } from "../src/runtime/promise-try-polyfill.js";
 
 type Lane = "native-first" | "standalone";
 const LANES: Lane[] = ["native-first", "standalone"];
 
 process.on("unhandledRejection", () => {});
-_installPromiseTryPolyfill(Promise); // Node < 23 reference only; no-op where native.
 
 async function run(source: string, lane: Lane): Promise<unknown> {
   const result = await compile(source, {

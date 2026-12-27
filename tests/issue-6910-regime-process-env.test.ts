@@ -9,7 +9,6 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { classifyHostImport } from "../src/host-import-policy.js";
 import { compileProject } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
@@ -71,18 +70,5 @@ describe("#6910 process.env under the native regime (JS environment)", () => {
     const { ex, imports } = await run({ target: "standalone" });
     expect(ex.ve!()).toBe(3); // both keys undefined: the stand-in has no members
     expect(imports).not.toContain("__get_process_env");
-  });
-
-  it("classifies the __get_process* readers as the node platform capability", () => {
-    for (const name of ["__get_process", "__get_process_env", "__get_process_argv", "__get_process_platform"]) {
-      const policy = classifyHostImport({
-        module: "env",
-        name,
-        kind: "func",
-        intent: { type: "builtin", name },
-      } as Parameters<typeof classifyHostImport>[0]);
-      expect(policy.classification).toBe("platform-capability");
-      expect(policy.family).toBe("node");
-    }
   });
 });
