@@ -60,8 +60,7 @@ function mayInheritFromFunction({ flow }: KnownTypes): boolean {
   return (
     flow.builtIns.mayRunUnseen("Object", "create") ||
     [...flow.objects()].some(
-      ({ code, isBuiltIn, prototypes }) =>
-        !code && !isBuiltIn && (prototypes.open !== undefined || [...prototypes.types].some(isFunction)),
+      ({ code, prototypes }) => !code && (prototypes.open !== undefined || [...prototypes.types].some(isFunction)),
     )
   );
 }

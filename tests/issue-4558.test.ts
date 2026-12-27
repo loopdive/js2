@@ -47,13 +47,13 @@ describe("#4558 vec.set_length backend legality", () => {
   });
 
   it("vec.set_length is legal in the linear AND porffor instruction profiles", () => {
-    // Minimal function containing only the instruction under test; the
-    // legality walk reads instr.kind (and embedded types, absent here).
+    // Minimal function containing only the instruction under test.
+    const setLength = { kind: "vec.set_length", vec: 0, length: 1, result: null, resultType: null };
     const func = {
       name: "probe",
       params: [],
       resultTypes: [],
-      blocks: [{ id: 0, blockArgTypes: [], instrs: [{ kind: "vec.set_length", vec: 0, length: 1 }] }],
+      blocks: [{ id: 0, blockArgTypes: [], instrs: [setLength], terminator: { kind: "unreachable" } }],
       exported: false,
       valueCount: 2,
     } as unknown as IrFunction;

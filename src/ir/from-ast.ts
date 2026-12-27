@@ -126,6 +126,8 @@ import {
   conditionalJoinFamily,
   throwOperandAdmissible,
   classifyPrimitiveProof,
+  JS_BITWISE_BINOPS,
+  jsBitwiseBinop,
   STRING_PROOF_FLAGS,
   type AdditiveLane,
   type AdditiveProof,
@@ -240,8 +242,6 @@ import {
   isCanonI32Lowerable,
   isWrapI32Term,
   type IsPromotedI32,
-  JS_BITWISE_BINOPS,
-  jsBitwiseBinop,
   peelExpr,
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
@@ -6720,7 +6720,7 @@ function lowerDirectCall(
  * boundary callable binding. The lowered `closure.call` emits canonical-root
  * self, args, root self again, field-0 funcref extraction, and call_ref.
  * Boundary callables unpack externref through a root cast on each self use;
- * `collectIrUses`'s double count forces the source SSA value into a local.
+ * the double count in `analysis/value-places.ts` forces the source SSA value into a local.
  */
 function isUnshadowedGlobalExpression(expr: ts.Expression, name: string, cx: LowerCtx): boolean {
   let candidate = expr;
