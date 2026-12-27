@@ -140,7 +140,8 @@ describe("#9058 the code of a site", () => {
     async () => {
       const element = (calls: string[]) =>
         calls.filter((name) => /typed-array-(read|write)-number$/.test(name)).map((name) => name.split("-").at(-2));
-      expect(element(await callsOf(`${copy}copy(new Uint8Array(2), 0); var out = "";`))).toEqual(["read", "write"]);
+      const mixed = `${copy}copy(new Uint8Array(2), 0); copy([1, 2], 0); var out = "";`;
+      expect(element(await callsOf(mixed))).toEqual(["read", "write"]);
       expect(element(await callsOf(`${copy}copy([1, 2], 0); var out = "";`))).toEqual([]);
     },
     SLOW,
