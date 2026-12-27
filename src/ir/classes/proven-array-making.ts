@@ -1,25 +1,81 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9115, #9151, #9480) The code that makes a proven array, in one of its two forms (`proven-array-forms.ts`). */
 import { ts } from "../../ts-api.js";
+import { type CountedArray, countedArray } from "../analysis/object-flow/array-makers.js";
+import { indexLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType, irVec } from "../core/types.js";
-import { arrayElements, setElement } from "./proven-array-elements.js";
-import { when } from "./proven-array-forms.js";
-import { lengthInVector, word } from "./proven-array-keys.js";
+import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
+import { type ArrayElements, arrayElements, setElement } from "./proven-array-elements.js";
+import { growingArray, when } from "./proven-array-forms.js";
+import { asLength, lengthInVector, numberKey, word } from "./proven-array-keys.js";
+import type { SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray } from "./sealed-facts.js";
 import { CARRIER, I32, type SealedShapes } from "./sealed-shapes.js";
 import { boxed, emptyContent, numberOf } from "./sealed-values.js";
 
 /** What the lowering of the code around it supplies. */
-export interface ArraySource {
+export interface ArraySource extends Pick<SealedCallSource, "value" | "callFunction"> {
   /** An element or a length. */
   lower(element: ts.Expression): IrValueId;
   /** The call or `new` as an ordinary one, whose length no vector has: it may be no length, or undefined, an element. */
   makeOrdinary(length: IrValueId): IrValueId;
 }
 
-/** The array that a literal, `new Array(…)` or `Array(…)` makes. */
+/** An array that gets the element of each index below its length, one after the other. */
+export interface FilledArray {
+  readonly value: IrValueId;
+  store(index: IrValueId, element: IrValueId): void;
+}
+
+/** (#9848) An array with holes up to `length`: a proven one like `array`, or an ordinary one. Throws for no length. */
+export function arrayToFill(
+  builder: IrFunctionBuilder,
+  array: SealedArray | undefined,
+  shapes: SealedShapes,
+  length: IrValueId,
+): FilledArray {
+  if (!array) {
+    const value = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [length], irDynamic())!;
+    const store = (index: IrValueId, element: IrValueId) =>
+      void builder.emitDynMemberSet(value, boxed(builder, index), boxed(builder, element), false);
+    return { value, store };
+  }
+  const elements = arrayElements(builder, array, shapes);
+  const value = growingStruct(builder, array, shapes, elements, [], () => noOthers(builder));
+  const own = growingArray(builder, value, array, shapes, elements);
+  own.setLength(length);
+  return { value, store: (index, element) => own.write(numberKey(builder, index), elements.into(element)) };
+}
+
+const noOthers = (builder: IrFunctionBuilder): IrValueId => emptyContent(builder, { kind: "object", type: CARRIER });
+
+const vectorOf = (
+  builder: IrFunctionBuilder,
+  { type, stored }: ArrayElements,
+  contents: readonly IrValueId[],
+  as: IrType,
+): IrValueId => builder.emitVecNewFixed(contents.map(stored), type, as);
+
+/** The struct of an array that can change; `others` makes its second array. */
+function growingStruct(
+  builder: IrFunctionBuilder,
+  array: SealedArray,
+  shapes: SealedShapes,
+  elements: ArrayElements,
+  contents: readonly IrValueId[],
+  others: (made: IrValueId) => IrValueId,
+): IrValueId {
+  const made = vectorOf(builder, elements, contents, irVec(elements.type));
+  // No null prototype: that is the mark of an instance that stands for undefined.
+  const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
+  const { shape } = shapes.arrayOf(array);
+  return builder.emitBox(builder.emitClassNew(shape, [prototype, made, others(made)]), irDynamic());
+}
+
+/** The array that a literal, `new Array(…)`, `Array(…)` or `Array.from({ length }, …)` makes. */
 export function makeProvenArray(
   builder: IrFunctionBuilder,
   node: ts.Expression,
@@ -27,34 +83,49 @@ export function makeProvenArray(
   shapes: SealedShapes,
   source: ArraySource,
 ): IrValueId {
-  const { shape } = shapes.arrayOf(array);
   const elements = arrayElements(builder, array, shapes);
-  const { type, hole, into, stored } = elements;
-  const held = (contents: readonly IrValueId[], as: IrType) => builder.emitVecNewFixed(contents.map(stored), type, as);
-  const make = (contents: readonly IrValueId[], others: (made: IrValueId) => IrValueId): IrValueId => {
-    const made = held(contents, irVec(type));
-    // No null prototype: that is the mark of an instance that stands for undefined.
-    const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
-    return builder.emitBox(builder.emitClassNew(shape, [prototype, made, others(made)]), irDynamic());
-  };
-  const noOthers = () => emptyContent(builder, { kind: "object", type: CARRIER });
+  const { hole, into } = elements;
+  const make = (contents: readonly IrValueId[], others = (_made: IrValueId) => noOthers(builder)): IrValueId =>
+    growingStruct(builder, array, shapes, elements, contents, others);
   if (ts.isArrayLiteralExpression(node)) {
     const each = (element: ts.Expression) => (ts.isOmittedExpression(element) ? hole() : into(source.lower(element)));
     const contents = node.elements.map(each);
-    if (array.form === "growing") return make(contents, noOthers);
-    return builder.emitBox(held(contents, { kind: "class", shape }), irDynamic());
+    if (array.form === "growing") return make(contents);
+    const { shape } = shapes.arrayOf(array);
+    return builder.emitBox(vectorOf(builder, elements, contents, { kind: "class", shape }), irDynamic());
   }
+  const counted = countedArray(node);
+  if (counted) return makeCounted(builder, counted, array, shapes, source);
   const [argument] = (node as ts.NewExpression | ts.CallExpression).arguments ?? [];
-  if (!argument) return make([], noOthers);
+  if (!argument) return make([]);
   const length = source.lower(argument);
   const { index, isBelow } = lengthInVector(builder, numberOf(builder, length, true));
   const ordinary = () => builder.emitCoerceToExternref(source.makeOrdinary(boxed(builder, length)));
+  // Not `arrayToFill`: undefined is an element here, and the ordinary code tells it from a length.
   return make([], (made) => {
     const fill = () => {
       const last = builder.emitBinary("i32.sub", index, word(builder, 1), I32);
       when(builder, index, () => setElement(builder, elements, made, last, hole()));
-      return noOthers();
+      return noOthers(builder);
     };
     return builder.emitIfElseValue(isBelow, fill, ordinary, CARRIER);
   });
+}
+
+/** (#9848) `Array.from({ length }, element)`, which calls `element` with undefined and each index. */
+function makeCounted(
+  builder: IrFunctionBuilder,
+  { length, element }: CountedArray,
+  array: SealedArray,
+  shapes: SealedShapes,
+  { lower, value, callFunction }: ArraySource,
+): IrValueId {
+  const count = asLength(builder, numberOf(builder, lower(length), true));
+  const callee = element && value(element);
+  const made = arrayToFill(builder, array, shapes, count);
+  if (callee) {
+    const none = builder.emitDynUndefined();
+    indexLoop(builder, count, (index) => made.store(index, callFunction(callee, [none, boxed(builder, index)])));
+  }
+  return made.value;
 }
