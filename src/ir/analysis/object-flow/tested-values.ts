@@ -9,7 +9,7 @@ import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { ts as api } from "../../../ts-api.js";
 import { leavesEarly } from "../../control-flow/jumps.js";
 import { typeofOf } from "./conditions.js";
-import { canBeFalsy, isNullish, isPrimitive, join, keep, type Known, NONE, only, type Type } from "./known.js";
+import { canBeFalsy, isNullish, isPrimitive, join, keep, type Known, only, type Type } from "./known.js";
 import { runsApart } from "./start-up.js";
 
 const { SyntaxKind } = api;
@@ -20,10 +20,10 @@ interface Passed {
   readonly holds: boolean;
 }
 
-/** What a condition says of the variable: which types it leaves, and which of them it names, if one. */
+/** What a condition says of the variable: which types it leaves, and which of them it names, if any. */
 interface Finding {
   leaves(type: Type): boolean;
-  readonly named?: string;
+  readonly named: readonly string[];
 }
 
 export class TestedValues {
@@ -41,10 +41,10 @@ export class TestedValues {
   /** What is left of `value`, all that the variable can be, where `name` reads it. */
   at(name: ts.Identifier, value: Known): Known {
     if (!this.#findings.has(name)) this.#findings.set(name, this.#find(name));
-    return this.#findings.get(name)!.reduce((left, { leaves, named }) => {
-      // The analysis does not always say that a value can be undefined, so the type that a condition names is there.
-      return join(keep(left, leaves), named === undefined ? NONE : only(named));
-    }, value);
+    // The analysis does not always say that a value can be undefined, so the types that a condition names are there.
+    return this.#findings
+      .get(name)!
+      .reduce((left, { leaves, named }) => join(keep(left, leaves), only(...named)), value);
   }
 
   #find(name: ts.Identifier): Finding[] {
@@ -61,7 +61,7 @@ export class TestedValues {
       const name = skipOuterExpressions(operand);
       return api.isIdentifier(name) && this.declarationOf(name) === declaration;
     };
-    if (isTested(node)) return [{ leaves: holds ? (type) => !isNullish(type) : canBeFalsy }];
+    if (isTested(node)) return [{ leaves: holds ? (type) => !isNullish(type) : canBeFalsy, named: [] }];
     if (api.isPrefixUnaryExpression(node) && node.operator === SyntaxKind.ExclamationToken)
       return this.#told(node.operand, !holds, declaration);
     if (!api.isBinaryExpression(node)) return [];
@@ -76,7 +76,9 @@ export class TestedValues {
     const nullish = other && this.#nullish(skipOuterExpressions(other));
     if (!equality || !nullish) return [];
     const isSame = (type: Type): boolean => (equality.isLoose ? isNullish(type) : type === nullish);
-    return holds !== equality.isNegated ? [{ leaves: isSame, named: nullish }] : [{ leaves: (type) => !isSame(type) }];
+    return holds !== equality.isNegated
+      ? [{ leaves: isSame, named: equality.isLoose ? ["null", "undefined"] : [nullish] }]
+      : [{ leaves: (type) => !isSame(type), named: [] }];
   }
 
   #nullish(node: ts.Expression): "null" | "undefined" | undefined {
@@ -98,8 +100,8 @@ function ofTag(tag: string, holds: boolean): Finding {
     const own = typeofOf(type);
     return own === undefined ? undefined : own === tag;
   };
-  if (!holds) return { leaves: (type) => isSuch(type) !== true };
-  return { leaves: (type) => isSuch(type) !== false, named: isPrimitive(tag) ? tag : undefined };
+  if (!holds) return { leaves: (type) => isSuch(type) !== true, named: [] };
+  return { leaves: (type) => isSuch(type) !== false, named: isPrimitive(tag) ? [tag] : [] };
 }
 
 /** The conditions that code around `node`, or a statement before it that would have left, has asked in the same run. */
