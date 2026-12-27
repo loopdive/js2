@@ -22,9 +22,9 @@ Found 2026-12-27 on main f723a4f381: of 131 test262 files that pass on WasmGC an
 program. They export a function as `☿`, and `runObserved` makes an entry `@js2_☿` for each exported function, which
 LLVM's text does not allow without quotes:
 
-- `language/module-code/export-expname-from-binding-string.js`
-- `language/module-code/export-expname-from-star.js`
-- `language/module-code/export-expname-from-string.js`
+- `test262/test/language/module-code/export-expname-from-binding-string.js`
+- `test262/test/language/module-code/export-expname-from-star.js`
+- `test262/test/language/module-code/export-expname-from-string.js`
 
 ## Implementation Plan
 
@@ -37,7 +37,7 @@ LLVM's text does not allow without quotes:
 Acceptance:
 
 - The three files pass as native programs, and the other 128 still do.
-- A test runs a module that exports a function under a name with a sign beyond ASCII, a space and a quote.
+- A test (`tests/issue-9904-native-beside-linear.test.ts`) runs a module that exports a function under a name with a sign beyond ASCII, a space and a quote.
 - The declarations in C and the entries come from one table.
 
 ## Result (2026-12-27)
