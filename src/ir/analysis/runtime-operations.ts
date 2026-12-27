@@ -102,6 +102,7 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.create-with-prototype": CREATES,
   "js.object.create-type-error": CREATES,
   "js.object.create-range-error": CREATES,
+  "js.object.create-raised-error": CREATES,
   // A RangeError for what is no array length.
   "js.object.create-array": { ...CREATES, throws: true },
   "js.object.create-wrapper": CREATES,
@@ -122,6 +123,7 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.has-own": FINDS_PROPERTY,
   "js.object.has-source-text": FINDS_PROPERTY,
   "js.object.iterates-by-indices": FINDS_PROPERTY,
+  "js.object.keeps-array-iterator": FINDS_PROPERTY,
   "js.object.source-text": FINDS_PROPERTY,
   "js.object.unheld": FINDS_PROPERTY,
   "js.object.key-path-unresolved": FINDS_PROPERTY,
