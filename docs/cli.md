@@ -435,6 +435,9 @@ object: a TypeError in strict code, nothing in sloppy code. From JavaScript:
 - The object that `setTimeout` returns cannot get its own property of a timer method's name (`timer.unref = f`).
 - The globals that the program itself adds, and the objects that its modules share, are not frozen.
 
+It can also make a program faster: js2 then calls the methods of strings, such as `charCodeAt`, without
+looking them up. Freezing itself adds code to the program.
+
 It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.
 
 A program that has to change built-ins first can freeze them later, by calling `lockdown()`:
