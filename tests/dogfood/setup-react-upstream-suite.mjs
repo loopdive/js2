@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { setupPinnedPackage } from "./setup-pinned-package.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 export function loadReactUpstreamSuitePin() {
@@ -42,9 +44,9 @@ export function isReactUpstreamSuiteCheckoutValid(root, expectedCommit) {
   return readReactUpstreamSuiteCheckoutCommit(root) === expectedCommit;
 }
 
-// React's published tarball omits its Jest tests. Acquire only the exact
-// source tag that supplies the selected public-API vectors, then verify HEAD
-// before any test is attributed to upstream React.
+// React's published tarballs omit its Jest tests. Acquire only the exact
+// source tag that the packages were built from, then verify HEAD before any
+// test is attributed to upstream React.
 export function setupReactUpstreamSuite({ force = false } = {}) {
   const pin = loadReactUpstreamSuitePin();
   const root = join(HERE, ".react-upstream-suite");
@@ -70,9 +72,26 @@ export function setupReactUpstreamSuite({ force = false } = {}) {
     );
   }
 
-  const testPaths = pin.testFiles.map((file) => join(root, file));
-  for (const file of testPaths) {
-    if (!existsSync(file)) throw new Error(`[dogfood] React source pin is missing expected test file ${file}`);
+  for (const file of Object.values(pin.suites).flat()) {
+    if (!existsSync(join(root, file)))
+      throw new Error(`[dogfood] React source pin is missing expected test file ${file}`);
   }
-  return { root, pin, testPaths };
+  return { root, pin };
+}
+
+/** The published packages that React's tests load, by name: the directory of each. */
+export function setupReactPackages() {
+  const { packages } = loadReactUpstreamSuitePin();
+  return Object.fromEntries(
+    packages.map((entry) => {
+      const { root } = setupPinnedPackage({
+        here: HERE,
+        name: entry.name,
+        pin: { ...entry, entryModule: "package/package.json" },
+        extractionDirectory: join(".react-upstream-packages", entry.name),
+        linksInstalled: false,
+      });
+      return [entry.name, join(root, "package")];
+    }),
+  );
 }
