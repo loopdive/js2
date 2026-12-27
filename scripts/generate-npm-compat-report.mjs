@@ -926,7 +926,6 @@ function knownBugsFor(name) {
   const map = {
     acorn: [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }],
     marked: [{ issue: 3715, summary: "TS 'evolving array type' inference unimplemented — blocks compile entirely" }],
-    clsx: [{ issue: 3749, summary: "for...in over an array of heterogeneously-shaped object literals derefs null" }],
     cookie: [
       {
         issue: 3750,
