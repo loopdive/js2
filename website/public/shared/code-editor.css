@@ -1,0 +1,42 @@
+code-editor {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  min-width: 0;
+  border: 1px solid var(--line);
+}
+code-editor pre,
+code-editor textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  background: transparent;
+  font: 13px/20px var(--mono);
+  tab-size: 4;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+code-editor pre {
+  right: auto;
+  width: max-content;
+  height: max-content;
+  overflow: visible;
+}
+code-editor textarea {
+  overflow: auto;
+  resize: none;
+  color: transparent;
+  caret-color: var(--fg);
+}
+code-editor .line-mark {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 20px;
+  background: rgba(248, 113, 113, 0.28);
+}

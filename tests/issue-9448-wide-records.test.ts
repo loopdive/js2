@@ -32,6 +32,8 @@ var makers = { node: function () { return Node; }, token: function () { return T
 function make(which, kind, pos, end) { return new (makers[which]())(kind, pos, end); }
 function show(o) { var s = []; for (var k in o) s.push(k + "=" + (typeof o[k] === "function" ? "f" : o[k])); put(s.join()); }
 var n = make("node", 1, 2, 5), t = make("token", 6, 7, 9);
+// Wide records come with general reads: of a value that may be no object.
+var parsed = JSON.parse("[{\\"pos\\":1},2]"); put(parsed[0].pos); put(parsed[1].pos);
 `;
 
 const ROWS: readonly (readonly [string, string])[] = [
