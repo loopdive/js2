@@ -21,6 +21,20 @@ export const ownSources = ({ sourceFiles }: MultiTypedAST): ts.SourceFile[] =>
 /** The name of a file of the program in its JavaScript form. */
 const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
 
+/** Erase the syntax but keep the original file names throughout a graph
+ * if two sources would otherwise share one JavaScript path. The second
+ * checker accepts both extensions. It must see the same specifiers as the first. */
+function projectedNames(files: Readonly<Record<string, string>>, resolutions?: ProjectModuleResolutions) {
+  const keys = Object.keys(files);
+  const outputs = new Set(keys.map((name) => normalizeMultiFileName(javaScriptName(name))));
+  if (outputs.size !== keys.length) return undefined;
+  for (const edges of Object.values(resolutions ?? {})) {
+    const specifiers = Object.keys(edges);
+    if (new Set(specifiers.map(stripSpecifier)).size !== specifiers.length) return undefined;
+  }
+  return javaScriptName;
+}
+
 /** Whether a declaration only says that something is there. */
 export const isAmbient = (declaration: ts.Declaration): boolean =>
   declaration.getSourceFile().isDeclarationFile ||
@@ -63,15 +77,14 @@ function javaScriptText(source: ts.SourceFile, program: TypeErasure): EditedText
   return editText(source.text, edits);
 }
 
+const stripSpecifier = (specifier: string) => (specifier.startsWith(".") ? javaScriptName(specifier) : specifier);
+
 function stripResolutions(resolutions: ProjectModuleResolutions): ProjectModuleResolutions {
   return Object.fromEntries(
     Object.entries(resolutions).map(([importer, edges]) => [
       javaScriptName(importer),
       Object.fromEntries(
-        Object.entries(edges).map(([specifier, target]) => [
-          specifier.startsWith(".") ? javaScriptName(specifier) : specifier,
-          javaScriptName(target),
-        ]),
+        Object.entries(edges).map(([specifier, target]) => [stripSpecifier(specifier), javaScriptName(target)]),
       ),
     ]),
   );
@@ -84,30 +97,32 @@ export function javaScriptProgram(
   resolutions?: ProjectModuleResolutions,
 ): JavaScriptProgram {
   const sources = new Map(ast.sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
+  const rename = projectedNames(files, resolutions);
+  const outputOf = (name: string) => (rename ? rename(name) : name);
   const program: TypeErasure = {
     checker: ast.checker,
-    javaScriptName,
+    javaScriptName: rename,
     hasEnum: ast.sourceFiles.some(({ text }) => /\benum\b/.test(text)),
     hasJavaScript: ownSources(ast).some(({ fileName }) => !isTypeScriptName(fileName)),
   };
   const placed = new Map<string, PlacedSource>();
   const output: Record<string, string> = {};
-  const names = new Map(Object.keys(files).map((name) => [normalizeMultiFileName(name), javaScriptName(name)]));
+  const names = new Map(Object.keys(files).map((name) => [normalizeMultiFileName(name), outputOf(name)]));
   for (const [name, text] of Object.entries(files)) {
     const source = sources.get(normalizeMultiFileName(name));
     if (!source) {
       output[name] = text;
       continue;
     }
-    const outputName = javaScriptName(name);
+    const outputName = outputOf(name);
     const edited = javaScriptText(source, program);
     output[outputName] = edited.text;
     if (edited.locate) placed.set(normalizeMultiFileName(outputName), { fileName: name, locate: edited.locate });
   }
   return {
     files: output,
-    entry: javaScriptName(entry),
-    ...(resolutions ? { resolutions: stripResolutions(resolutions) } : {}),
+    entry: outputOf(entry),
+    ...(resolutions ? { resolutions: rename ? stripResolutions(resolutions) : resolutions } : {}),
     nameOf: (fileName) => names.get(normalizeMultiFileName(fileName))!,
     locate(row) {
       const source = row.file === undefined ? undefined : placed.get(normalizeMultiFileName(row.file));

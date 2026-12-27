@@ -6,7 +6,7 @@
  * read what the exports take and return, and the value bridge (`value-bridge-handles.ts`) carries everything else.
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
-import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
@@ -62,6 +62,21 @@ const withoutRoot = (name: string): string => name.replace(/^(?:\.{0,2}\/)+/, ""
 function placeIn(source: ts.SourceFile, position: number) {
   const { line, character } = source.getLineAndCharacterOfPosition(position);
   return { line: line + 1, column: character + 1, file: source.fileName };
+}
+
+/** The checker indexes sources by normalized path. Never let a later spelling replace an earlier file. */
+function duplicateSource(files: IrPathProgram["files"]): string | undefined {
+  const seen = new Map<string, string>();
+  for (const name of Object.keys(files)) {
+    const key = normalizeMultiFileName(name);
+    const prior = seen.get(key);
+    if (prior !== undefined) {
+      const [a, b] = [prior, name].sort();
+      return `The input paths '${a}' and '${b}' refer to the same module.`;
+    }
+    seen.set(key, name);
+  }
+  return undefined;
 }
 
 /** What the caller asked for and this path does not have. */
@@ -342,6 +357,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     isForNode: options.platform === "node",
     provided: isCommand ? providedModule : undefined,
   });
+  const duplicate = duplicateSource(program.files);
+  if (duplicate) return failResult([entryRow(program.entry, duplicate, "error")]);
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
