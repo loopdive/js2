@@ -25,7 +25,7 @@
 //      Entries from ENCLOSING scopes remain visible inside, which is sound:
 //      an SSA value defined outside a loop is computed once, before it.
 //
-// ## Fail-safe by construction — the pass only RENAMES, never deletes
+// ## Fail-safe by construction — the pass renames, and deletes only what may throw
 //
 // When `(kind, operands, immediates)` matches a table entry, later USES are
 // renamed to the earlier result id. The duplicate instruction itself is left
@@ -38,6 +38,11 @@
 //     alloc-registry preserve/alias/retire rules are not engaged (and
 //     alloc-carrying instrs are excluded from merging anyway — reusing an
 //     allocation would change object identity).
+//   - What may throw is the exception (#9857): the first one has run without
+//     throwing, but `deadCode` would keep the duplicate, so it goes here. All
+//     its uses stand behind it and are renamed; the results of an arm and the
+//     condition of a loop once their buffer is done. It is not numbered in the
+//     frame of a function that suspends, nor where it holds an `alloc` site.
 //   - `rename` is chain-free: a value becomes a merge SOURCE only if its key
 //     was already present, and it becomes a merge TARGET only if it was the
 //     first of its key or was stored by a write whose own operands are
@@ -52,6 +57,7 @@
 //     two allocations would merge two identities; so would merging two `alloc`
 //     sites). A NEW instruction kind is a full barrier there until classified,
 //     so it is inert here by default,
+//   - it cannot throw, or its duplicate may go at once (#9857, see above),
 //   - it has no nested buffers, or is an `if` with a value (`#ask`)
 //     that no later pass takes apart (`branches-taken-apart.ts`),
 //   - it reads no memory, or only memory of known kinds,
@@ -95,7 +101,7 @@ import { mayAnswerRead, readAnsweredBy } from "../analysis/stored-reads.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { suspendsFunction } from "../core/node-questions.js";
 import { directUses, type IrFunction, type IrInstr } from "../nodes.js";
-import { renameOperands } from "../packed/edits.js";
+import { dropInstruction, renameOperands } from "../packed/edits.js";
 import { NO_LABEL, Part } from "../packed/fixed-parts.js";
 import { onPacked } from "../packed/reading.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
@@ -177,7 +183,8 @@ class ValueReuse {
     const walk = (place: number): void => {
       const scope = this.#numbers.size;
       if (predecessors[place]! > 1) this.#memory.overwriteAll();
-      this.#buffer(blocks[place]!.first);
+      const block = blocks[place]!;
+      block.first = this.#buffer(block.first);
       const memory = this.#memory.mark;
       for (const child of children[place]!) {
         this.#memory.goBack(memory);
@@ -194,29 +201,50 @@ class ValueReuse {
     if (renameOperands(this.packed, start, count, this.#rename)) this.#changed = true;
   }
 
-  #scope(first: number): void {
+  #scope(first: number): number {
     const scope = this.#numbers.size;
-    this.#buffer(first);
+    const start = this.#buffer(first);
     this.#numbers.leave(scope);
+    return start;
   }
 
-  #buffer(first: number): void {
+  /** Answers the first instruction that is left. */
+  #buffer(first: number): number {
     const { packed } = this;
-    for (let instr = first; instr !== NONE; instr = packed.next.at[instr]!) {
+    let start = first;
+    for (let instr = first, last = NONE; instr !== NONE; instr = packed.next.at[instr]!) {
       this.#renameUses(packed.uses.at[instr]!, packed.useCount.at[instr]!);
       const flags = packed.flagsOf(instr);
       if (flags & Part.holdsBuffers) {
         // One fresh scope for each buffer: see the header for why one rule covers if-arms, loop bodies and try alike.
         if (flags & Part.isLoop) packed.forEachInside(instr, (nested) => this.#recordWrites(nested));
         if (flags & Part.startsWithCondition) this.#loop(instr);
-        else packed.forEachBuffer(instr, (nested) => this.#scope(nested));
-        if (!(flags & Part.isIf) || this.#isTakenApart(instr)) continue;
+        else packed.mapBuffers(instr, (nested) => this.#scope(nested));
+        // It names results of its buffers too, and a duplicate among them may be gone.
+        this.#renameUses(packed.uses.at[instr]!, packed.useCount.at[instr]!);
+        if (!(flags & Part.isIf) || this.#isTakenApart(instr)) {
+          last = instr;
+          continue;
+        }
       } else {
         this.#recordWrites(instr);
         if (flags & Part.mayAnswerRead) this.#recordAnswer(instr);
       }
-      if (this.#isNumberable(instr)) this.#reuse(instr);
+      if (!this.#isNumberable(instr) || !this.#reuse(instr) || !this.#mayThrow(instr)) last = instr;
+      else {
+        // The first one did not throw, so this one would not either. `deadCode` cannot know that, and would keep it.
+        if (last === NONE) start = packed.next.at[instr]!;
+        else packed.next.at[last] = packed.next.at[instr]!;
+        dropInstruction(packed, instr, undefined);
+        this.#changed = true;
+      }
     }
+    return start;
+  }
+
+  #mayThrow(instr: number): boolean {
+    const { packed } = this;
+    return packed.someInside(instr, (inside) => (packed.flagsOf(inside) & Part.mayThrow) !== 0);
   }
 
   /** What the condition computes serves the rest of each pass, and what follows the loop. */
@@ -225,11 +253,12 @@ class ValueReuse {
     const flags = packed.flagsOf(loop);
     const start = packed.buffers.at[loop]!;
     const condition = flags & Part.hasLoopParams ? start + 1 : start;
-    if (condition !== start) this.#scope(packed.firsts.at[start]!);
-    this.#buffer(packed.firsts.at[condition]!);
+    const { at } = packed.firsts;
+    if (condition !== start) at[start] = this.#scope(at[start]!);
+    at[condition] = this.#buffer(at[condition]!);
     const left = this.#memory.mark;
     const end = start + packed.bufferCount.at[loop]!;
-    for (let buffer = condition + 1; buffer < end; buffer++) this.#scope(packed.firsts.at[buffer]!);
+    for (let buffer = condition + 1; buffer < end; buffer++) at[buffer] = this.#scope(at[buffer]!);
     if (!this.#hasBreak(loop)) this.#memory.goBack(left);
   }
 
@@ -277,13 +306,17 @@ class ValueReuse {
     const { packed } = this;
     if (packed.result.at[instr] === NONE || packed.sourceOf(instr).alloc !== undefined) return false;
     if (packed.flagsOf(instr) & Part.staysAtItsUse) return false;
+    // One that may throw goes at once where it is a duplicate, and then nothing else may name it.
+    const holdsSite = (inside: number): boolean => packed.sourceOf(inside).alloc !== undefined;
+    if (this.#mayThrow(instr) && (!this.#reusesReads || packed.someInside(instr, holdsSite))) return false;
     return !packed.someInside(instr, (inside) => {
       const readsForNow = !this.#reusesReads && packed.parts.readCount.at[packed.part.at[inside]!]! > 0;
       return readsForNow || (packed.flagsOf(inside) & (Part.isNoValue | Part.readsAnyMemory)) !== 0;
     });
   }
 
-  #reuse(instr: number): void {
+  /** Answers whether an earlier value took the place of its result. */
+  #reuse(instr: number): boolean {
     const { packed } = this;
     const result = packed.result.at[instr]!;
     this.#ask(instr);
@@ -295,7 +328,9 @@ class ValueReuse {
       // its own: a duplicate that stays would otherwise ask for another round every time.
       this.counters.merged++;
       this.#rename.set(result, canonical);
+      return true;
     }
+    return false;
   }
 
   /** Not every value has a stand-in. Then nothing changes: poison must make the mechanism visible, not half apply it. */
