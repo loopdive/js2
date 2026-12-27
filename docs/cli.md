@@ -704,6 +704,28 @@ time what the compiler could not prove, with the line, the work, the reason and,
 where one is known, a fix. The order is an estimate from the source. In a large
 program it often misses where the time goes; `--cpu-profile` orders by time.
 
+Before the functions stand the unknowns of the program: the few places that keep
+the compiler from knowing something, each with all that follows from it.
+
+```text
+  99.8 %  app.js:2  JSON.parse(text)
+          a JSON text can hold anything
+          slows 16 places
+          fix: copy the numbers you need of it with Number(…) into variables, an object literal or a new array
+```
+
+- For slow code the share is a part of the estimated cost of all slow places, and
+  the most that can go: some places stay slow with known types. Shares can
+  overlap.
+- For unused code the share is a part of the source text. `eval`, `import()`,
+  `require` and a namespace object that is used as a value can use any function,
+  so js2 leaves none out.
+
+Last come waits that could run at the same time, as in
+`const a = await f(id); const b = await g(id);`, with the line that does it. js2
+never changes their order. It looks only at the names, so check that no call
+needs an earlier one to be done.
+
 ### `--explain-json`
 
 Print that report as stable, schema-versioned JSON. `js2wasm explain <input.ts>

@@ -60,6 +60,7 @@ import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from ".
 import { failResult } from "../compiler/output.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
+import { type UnknownsOfSources, unknownsOfSources } from "../compiler/program-unknowns.js";
 import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
@@ -685,10 +686,9 @@ function present(
   // Module code is strict, so no direct eval in it runs as a sloppy Script, but a `Function` text is one everywhere.
   // A text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // The gates and elision need the original graph. When they change its texts, finish with that
   // checker before analyzing the replacement. The fallback for written forms uses the elided graph.
-  const selectSources = (): CompileResult | { files: Record<string, string>; checked?: MultiTypedAST } => {
+  const selectSources = (): CompileResult | SelectedSources => {
     // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
     const { files: parserFiles, ast: suppliedAst } = linkedGraph(
       readable ? { ...exactFiles, [entryFile]: readable.source } : exactFiles,
@@ -710,11 +710,16 @@ function present(
     const givesTexts = standalone && scriptGoal && options.allowJs === true;
     const unelided = elide(deferringFiles, deferringAst, profile, options, importable);
     const elidedFiles = givesTexts ? withRealmTexts(unelided, entryFile) : unelided;
-    return { files: elidedFiles, checked: elidedFiles === deferringFiles ? deferringAst : undefined };
+    const unknowns =
+      options.performanceReport === "unknowns"
+        ? unknownsOfSources(deferringAst.sourceFiles, deferringAst.entryFile, importable.size > 0)
+        : undefined;
+    return { files: elidedFiles, checked: elidedFiles === deferringFiles ? deferringAst : undefined, unknowns };
   };
   const selected = selectSources();
   if ("success" in selected) return selected;
-  const elidedFiles = selected.files;
+  const { files: elidedFiles, unknowns } = selected;
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, unknowns };
   const elidedAst = selected.checked ?? analyze(elidedFiles);
   const compileWritten = (graph: Graph): CompileResult => {
     const joins = (libraries: readonly SourceSupply[]) =>
@@ -889,6 +894,16 @@ function suppliesOf(
 /** The sources of a graph of Modules but the literal texts, each of which is a Script. */
 const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
   new Set(Object.keys(graph).map(normalizeMultiFileName).filter((fileName) => !isLiteralDynamicCodeFile({ fileName })));
+
+/** The program after the gates and elision. */
+interface SelectedSources {
+  readonly files: Record<string, string>;
+  /** Its checked graph, where that is there already. */
+  readonly checked?: MultiTypedAST;
+  /** (#9864) What the sources show before unused functions are left out of them, for a report that asks. */
+  readonly unknowns?: UnknownsOfSources;
+}
+
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
   readonly exactFiles: Record<string, string>;
@@ -904,6 +919,8 @@ interface PresentRequest {
   readonly pipeline: Pipeline;
   /** The discovery's `allowPublication`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
+  /** (#9864) For a compile that asks for them. */
+  readonly unknowns?: UnknownsOfSources;
   /** Hears of the abort sites ({@link AbortBodies}). */
   readonly meetAbort?: (reason: string) => boolean;
   /** Why the program is not on the image it asked for: a warning of the result. */
@@ -948,7 +965,7 @@ function suppliedSourceMap(json: string, files: Record<string, string>): string 
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, meetAbort, misfit }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, unknowns, meetAbort, misfit }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -1091,7 +1108,7 @@ function presentAnalyzed(
           }
         : {}),
       ...(reported &&
-        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: result.binary })),
+        programSpeed(reported, exactFiles, located, { emission: outcome.emission, binary: result.binary }, unknowns)),
       ...(throws && {
         unsupportedCode: freezePreparedIrValue(throws.unsupported()) as readonly UnsupportedCode[],
       }),

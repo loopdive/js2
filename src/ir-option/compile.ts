@@ -430,7 +430,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         joinSources: python.joinSources?.(plain.nameOf),
         unsupportedCode: "throw",
         exceptionKindExport: true,
-        performanceReport: options.performanceReport !== false,
+        performanceReport: options.performanceReport ?? true,
         hostServices: true,
         realmLibraries: library && [library],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
