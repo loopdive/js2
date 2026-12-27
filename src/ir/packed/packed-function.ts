@@ -6,11 +6,8 @@
  */
 import {
   asBlockId,
-  collectTerminatorUses,
-  directUses,
   mapNestedBuffers,
   mapTerminatorUses,
-  nestedBuffers,
   type IrBlock,
   type IrFunction,
   type IrInstr,
@@ -26,7 +23,7 @@ import { GrowingWords } from "./growing-words.js";
 export const NONE = -1;
 
 export interface PackedBlock {
-  readonly source: IrBlock;
+  source: IrBlock;
   first: number;
   /** Its values are those the block was read with; the ones that count are in `operands`. */
   terminator: IrTerminator;
@@ -53,22 +50,23 @@ export class PackedFunction {
   /** The first instruction of each nested buffer. */
   readonly firsts = new GrowingWords();
   blocks: PackedBlock[] = [];
-  /** One more than the largest value. */
+  /** Larger than every value. */
   valueRange = 0;
-  readonly #sources: IrInstr[] = [];
+  /** The object each instruction was read from, see `sourceOf`. */
+  readonly sources: IrInstr[] = [];
+
+  #fn: IrFunction;
 
   constructor(
-    readonly fn: IrFunction,
+    fn: IrFunction,
     readonly parts: FixedParts,
   ) {
-    for (const block of fn.blocks) {
-      const first = this.#read(block.instrs);
-      const uses = this.operands.length;
-      this.#use(collectTerminatorUses(block));
-      const targets = successorsOf(block.terminator).map(({ target }) => target as number);
-      const { terminator } = block;
-      this.blocks.push({ source: block, first, terminator, uses, useCount: this.operands.length - uses, targets });
-    }
+    this.#fn = fn;
+  }
+
+  /** The function that was read, or the last one that `unpacked` answered. */
+  get fn(): IrFunction {
+    return this.#fn;
   }
 
   /** Calls `visit` with each instruction from `first` to the end of its buffer, and with those inside of it. */
@@ -94,11 +92,11 @@ export class PackedFunction {
   }
 
   /** Calls `visit` with the `count` values from `start` on: the operands of an instruction or of a terminator. */
-  forEachUse(start: number, count: number, visit: (value: number) => void): void {
-    for (let use = start; use < start + count; use++) visit(this.operands.at[use]!);
+  forEachUse(start: number, count: number, visit: (value: IrValueId) => void): void {
+    for (let use = start; use < start + count; use++) visit(this.operands.at[use]! as IrValueId);
   }
 
-  forEachOperand(instr: number, visit: (value: number) => void): void {
+  forEachOperand(instr: number, visit: (value: IrValueId) => void): void {
     this.forEachUse(this.uses.at[instr]!, this.useCount.at[instr]!, visit);
   }
 
@@ -121,7 +119,7 @@ export class PackedFunction {
 
   /** The instruction as an object. */
   objectOf(instr: number): IrInstr {
-    const source = this.#sources[instr]!;
+    const source = this.sources[instr]!;
     let use = this.uses.at[instr]!;
     const operands = this.operands.at;
     const renamed = mapDirectUses(source, () => operands[use++] as IrValueId);
@@ -131,27 +129,27 @@ export class PackedFunction {
       : renamed;
     if (object === source) return source;
     this.parts.remember(object, this.part.at[instr]!);
-    return (this.#sources[instr] = object);
+    return (this.sources[instr] = object);
   }
 
   /** The object `instr` was read from. Its operands and buffers may be old. */
   sourceOf(instr: number): IrInstr {
-    return this.#sources[instr]!;
+    return this.sources[instr]!;
   }
 
   /** Puts `object`, which has no operands and no buffers, in the place of `instr`. */
   replace(instr: number, object: IrInstr): void {
     this.part.at[instr] = this.parts.numberOf(object);
     this.useCount.at[instr] = this.bufferCount.at[instr] = 0;
-    this.#sources[instr] = object;
+    this.sources[instr] = object;
   }
 
-  /** The function with all changes. */
+  /** The function with all changes. The columns are a reading of it from then on. */
   unpacked(): IrFunction {
-    const { fn } = this;
+    const fn = this.#fn;
     const blocks = this.blocks.map((block, place) => this.#blockOf(block, place));
     if (blocks.length === fn.blocks.length && blocks.every((block, place) => block === fn.blocks[place])) return fn;
-    return { ...fn, blocks };
+    return (this.#fn = { ...fn, blocks });
   }
 
   #blockOf(block: PackedBlock, place: number): IrBlock {
@@ -159,7 +157,8 @@ export class PackedFunction {
     const instrs = this.#listOf(block.first, source.instrs);
     const terminator = this.#terminatorOf(block);
     if (instrs === source.instrs && terminator === source.terminator && source.id === place) return source;
-    return { ...source, id: asBlockId(place), instrs, terminator };
+    block.terminator = terminator;
+    return (block.source = { ...source, id: asBlockId(place), instrs, terminator });
   }
 
   #terminatorOf({ terminator, uses, targets }: PackedBlock): IrTerminator {
@@ -178,46 +177,5 @@ export class PackedFunction {
     const list: IrInstr[] = [];
     for (let instr = first; instr !== NONE; instr = this.next.at[instr]!) list.push(this.objectOf(instr));
     return list.length === before.length && list.every((instr, index) => instr === before[index]) ? before : list;
-  }
-
-  /** Reads a buffer, and answers its first instruction. */
-  #read(buffer: readonly IrInstr[]): number {
-    let first = NONE;
-    let last = NONE;
-    for (const object of buffer) {
-      const instr = this.#readInstruction(object);
-      if (last === NONE) first = instr;
-      else this.next.at[last] = instr;
-      last = instr;
-    }
-    return first;
-  }
-
-  #readInstruction(object: IrInstr): number {
-    const instr = this.part.push(this.parts.numberOf(object));
-    this.#sources.push(object);
-    this.result.push(object.result ?? NONE);
-    if (object.result !== null) this.valueRange = Math.max(this.valueRange, object.result + 1);
-    this.next.push(NONE);
-    this.uses.push(this.operands.length);
-    this.#use(directUses(object));
-    this.useCount.push(this.operands.length - this.uses.at[instr]!);
-    const nested = nestedBuffers(object);
-    const start = this.firsts.length;
-    this.buffers.push(start);
-    this.bufferCount.push(nested.length);
-    for (let index = 0; index < nested.length; index++) this.firsts.push(NONE);
-    nested.forEach((buffer, index) => {
-      const first = this.#read(buffer);
-      this.firsts.at[start + index] = first;
-    });
-    return instr;
-  }
-
-  #use(values: readonly IrValueId[]): void {
-    for (const value of values) {
-      this.operands.push(value);
-      if (value >= this.valueRange) this.valueRange = value + 1;
-    }
   }
 }

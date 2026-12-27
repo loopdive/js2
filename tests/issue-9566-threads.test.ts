@@ -147,9 +147,7 @@ const UNDIVIDED: Record<string, string> = {
   "few passes": `${TWO} rows(a, b, sizes[6], sizes[6]); return hash(a);`,
   "no passes": `${TWO} rows(a, b, sizes[0], sizes[5]); return hash(a);`,
   "no passes, and none in the loop inside": `${TWO} for (let y = sizes[7] | 0; y < sizes[1]; y++) for (let x = sizes[7] | 0; x < sizes[0]; x++) a[y * W + x] = x; return hash(a);`,
-  "a call of a function with a long loop that has no use": over(
-    "for (let i = 0; i < N; i++) a[i] = idle(sizes[7] + i);",
-  ),
+  "a call of a function with a long loop that has no use": over("for (let i = 0; i < 100; i++) a[i] = idle(N + i);"),
   "a quotient and a remainder that the program only computes for a divisor": `${TWO} tiles(a, words[0], words[1], H); rests(b, words[0], words[1], H); return hash(a) + hash(b);`,
   "steps so large that the share of a thread is no word": over(
     "for (let i = 0; i < 926365498; i += 252645136) { let t = i; for (let k = 0; k < N; k++) t = (t * 0.5 + k) * 3; shelf[i] = t > 0 ? 5 : 6; } a[0] = shelf[0];",

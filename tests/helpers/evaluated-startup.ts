@@ -19,21 +19,24 @@ async function compile(source: string, target: Backend): Promise<{ binary: Uint8
 }
 
 const START_SECTION = 8;
-/** Only a module with passive data has it: the objects that the start function of a WasmGC program makes. */
+/** The number of data segments of a module with passive data. */
 const DATA_COUNT_SECTION = 12;
-function startsAtRunTime(binary: Uint8Array): boolean {
-  const sections = new Set<number>();
+/** The objects that the start function of a WasmGC program makes. The long texts of a program are one more. */
+const OBJECT_SEGMENTS = 2;
+export function startsAtRunTime(binary: Uint8Array): boolean {
+  const sections = new Map<number, number>();
   for (let at = 8; at < binary.length; ) {
-    sections.add(binary[at++]!);
+    const section = binary[at++]!;
     let size = 0;
     for (let shift = 0; ; shift += 7) {
       const byte = binary[at++]!;
       size += (byte & 0x7f) * 2 ** shift;
       if (byte < 0x80) break;
     }
+    sections.set(section, binary[at]!);
     at += size;
   }
-  return sections.has(START_SECTION) && !sections.has(DATA_COUNT_SECTION);
+  return sections.has(START_SECTION) && (sections.get(DATA_COUNT_SECTION) ?? 0) < OBJECT_SEGMENTS;
 }
 
 const instantiate = (binary: Uint8Array): Run =>
