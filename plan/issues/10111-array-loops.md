@@ -56,7 +56,7 @@ Milliseconds per run (minimum), WasmGC, Node 22, 2026-12-27, Octane's programs, 
 
 Modules grow by at most 6 % (navier-stokes: 218,549 to 231,565 bytes), and most stay the same.
 
-Checked: 25 kinds of loops and 60 random ones in `tests/issue-10111-array-loops.test.ts`; about 700 more random loops once,
+Checked: 20 kinds of loops and 60 random ones in `tests/issue-10111-array-loops.test.ts`; about 700 more random loops once,
 all against Node; the loops of #9479.
 
 Left out: a loop that stores in one arm of an `if` that is as usual as the other, and one that makes objects.

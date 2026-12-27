@@ -49,8 +49,12 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
         len.alloc !== undefined
       )
         return false;
-      const cast = out.at(-1),
-        call = out.at(-2);
+      const cast = out.at(-1);
+      // A folded string test can leave constants between the direct call and its sole cast.
+      // Keep them in place. No call, control flow or conversion may intervene.
+      let position = out.length - 2;
+      while (out[position]?.kind === "const") position--;
+      const call = out[position];
       if (
         cast?.kind !== "intrinsic" ||
         cast.id !== "js.value.as_string" ||
@@ -61,6 +65,8 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
         cast.alloc !== undefined ||
         call?.kind !== "call" ||
         call.target.binding.kind !== "unit" ||
+        call.sharedMethodArity !== undefined ||
+        call.prototypeMethod !== undefined ||
         call.result !== cast.args[0] ||
         !isPlainCarrier(call.resultType) ||
         call.alloc !== undefined
@@ -70,8 +76,15 @@ export function projectStringLengths(input: readonly IrFunction[], registry: All
       if (counts[cast.result] !== 1 || counts[call.result] !== 1) return false;
       const copy = version(call.target.binding.unitId);
       if (!copy) return false;
-      out.length -= 2;
-      out.push({ ...call, target: irUnitFuncRef(copy), result: len.result, resultType: len.resultType });
+      out.pop();
+      out[position] = {
+        kind: "call",
+        target: irUnitFuncRef(copy),
+        args: call.args,
+        result: len.result,
+        resultType: len.resultType,
+        site: call.site,
+      };
       return true;
     }
     const blocks = rewriteBlocks(fn, (i, out) => {
