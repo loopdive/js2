@@ -30,8 +30,7 @@ const CALLER_METHOD = `${WRITTEN_NAME_PREFIX}caller_method_of`;
 
 /**
  * What the script starts with, on one line. Each call knows the one it was made in. A sloppy function is one whose own
- * `caller` is `undefined` (#9217); any other value answers a read itself, but `Function.prototype`, which the realm takes
- * for a sloppy function without its `arguments`, since it owns a `caller`.
+ * `caller` is `undefined` (#9217); any other value answers a read itself.
  */
 const CALLS = `
   let ${LAST} = null;
@@ -55,7 +54,6 @@ const CALLS = `
     return call === null || call.outer === null ? null : call.outer.callee;
   }
   function ${READERS.arguments}(f) {
-    if (f === Function.prototype) return f.caller;
     if (!${IS_SLOPPY}(f)) return f.arguments;
     const call = ${CALL_OF}(f);
     return call === null ? null : call.list;

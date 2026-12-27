@@ -5,13 +5,16 @@
 
 import { functionStage, type StageState } from "../function-objects/function-stage.js";
 import type { IrFunction } from "../nodes.js";
+import { FixedParts } from "../packed/fixed-parts.js";
+import type { PackedFunction } from "../packed/packed-function.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
-import { cleanUp } from "../passes/clean-up.js";
+import { cleanUp, type CleanUpChoices } from "../passes/clean-up.js";
+import type { ProgramAnswers } from "../passes/constant-fold.js";
 import { constantSlots } from "../passes/constant-slots.js";
 import { convertIndexes } from "../passes/convert-indexes.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
-import { gvnCore, type IrGvnMode } from "../passes/gvn-core.js";
+import { reuseValues, type IrGvnMode } from "../passes/gvn-core.js";
 import { hoistInvariants } from "../passes/hoist-invariants.js";
 import { projectConversion } from "../passes/project-conversion.js";
 import { repeatComparisons } from "../passes/repeat-comparisons.js";
@@ -48,14 +51,15 @@ export interface FunctionPassChoices {
 export function functionPasses(choices: FunctionPassChoices, state: StageState) {
   const { standalone, nativeNumbers, nativeBoolean, gvnMode, groupsIterations, widensLoops, batch } = choices;
   const { allocations, counters, finished } = state;
-  const reuseValues = (fn: IrFunction): IrFunction => gvnCore(fn, { poison: gvnMode === "poison" }, counters);
-  const hygiene = (fn: IrFunction): IrFunction =>
-    cleanUp(fn, {
-      registry: allocations,
-      decidedBranches: "take-arm",
-      ...(gvnMode === "off" ? {} : { reuseValues }),
-      finished,
-    });
+  const reuse = (packed: PackedFunction) => reuseValues(packed, { poison: gvnMode === "poison" }, counters);
+  const cleaning: CleanUpChoices = {
+    registry: allocations,
+    decidedBranches: "take-arm",
+    ...(gvnMode === "off" ? {} : { reuseValues: reuse }),
+    finished,
+    parts: new FixedParts(),
+  };
+  const hygiene = (fn: IrFunction): IrFunction => cleanUp(fn, cleaning);
   const validate = (fn: IrFunction): IrFunction => {
     const errors = verifyIrFunction(fn, undefined, undefined, { verifyDominanceNaive: choices.verifyDominanceNaive });
     if (errors.length)
@@ -79,6 +83,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
   return {
     hygiene,
+    foldAnswers: (fn: IrFunction, answers: ProgramAnswers) => cleanUp(fn, cleaning, answers),
     validate,
     validateStep,
     withoutBoxes,
