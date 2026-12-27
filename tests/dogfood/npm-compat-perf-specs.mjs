@@ -261,14 +261,15 @@ function __npmCompatPackageOperation(input) {
     nativeOperation: (namespace, input) => (typeof namespace.run === "function" ? 1 : 0) + input.length,
   }),
   "styled-components": SPEC({
-    sampleOp: "typeof css + text.length",
+    workloadId: "styled-css-v1",
+    sampleOp: "css tagged template with interpolation, joined length",
     importPath: "package/dist/styled-components.esm.js",
     staticInput: "color: red;",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ css }",
-    operation: '((typeof css === "function" ? 1 : 0) + input.length)',
-    nativeOperation: (namespace, input) => (typeof namespace.css === "function" ? 1 : 0) + input.length,
+    operation: 'css`& { ${input} }`.join("").length',
+    nativeOperation: (namespace, input) => namespace.css`& { ${input} }`.join("").length,
   }),
   moment: SPEC({
     sampleOp: "moment(date).format('YYYY-MM-DD').length (ESM)",

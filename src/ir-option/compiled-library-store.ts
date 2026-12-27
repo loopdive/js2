@@ -3,7 +3,9 @@
 // (#9263) Libraries that are compiled once and kept, for development builds: a program on one skips compiling it, and
 // carries the whole of it and of the runtime.
 
+import type { LibraryImageSource } from "../compiler/library-image.js";
 import { type CompiledLibrary, decodeLibrary } from "../compiler/program-library.js";
+import { heldLibraries } from "../compiler/global-libraries.js";
 import { compileRealmLibrary } from "../test262/compile-realm-library.js";
 import { type OptimizeOptions, optimizeBinaryAsync } from "../optimize.js";
 import type { LibraryModule } from "../shared/contracts/library-link.js";
@@ -56,8 +58,12 @@ function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined 
   }
 }
 
+/** What a library is compiled from. */
+export type LibrarySource = Pick<LibraryImageSource, "text" | "holds">;
+
 /** A library for programs that may ask their host for the time (#9595). */
-export const compileForStore = (text: string): Promise<Uint8Array> => compileRealmLibrary(text, { hostServices: true });
+export const compileForStore = ({ text, holds }: LibrarySource): Promise<Uint8Array> =>
+  compileRealmLibrary(text, { hostServices: true, realmLibraries: heldLibraries(holds) });
 
 export const hasLibraryStore = (): boolean => store !== undefined;
 
@@ -65,16 +71,16 @@ export const hasLibraryStore = (): boolean => store !== undefined;
 export const storedLibrary = (question: string): CompiledLibrary | undefined => decoded(libraryStore().read(question));
 
 /**
- * The library of the Module `text`, compiled now unless the store has it. A test brings its
+ * The library of `source`, compiled now unless the store has it. A test brings its
  * own `compile`, because the whole runtime needs more memory than a test worker has.
  */
 export async function compiledLibrary(
-  text: string,
-  compile: (text: string) => Promise<Uint8Array> = compileForStore,
+  source: LibrarySource,
+  compile: (source: LibrarySource) => Promise<Uint8Array> = compileForStore,
 ): Promise<CompiledLibrary> {
-  const known = storedLibrary(text);
+  const known = storedLibrary(source.text);
   if (known) return known;
-  const compiled = await compile(text);
-  libraryStore().write(text, compiled);
+  const compiled = await compile(source);
+  libraryStore().write(source.text, compiled);
   return decodeLibrary(compiled);
 }

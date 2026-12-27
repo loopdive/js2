@@ -15,7 +15,7 @@ import { bytesDigest } from "../shared/contracts/text-digest.js";
 import { compiledLibrary, type LibraryStore, libraryStore } from "./compiled-library-store.js";
 import { cutProgram, PARTS_GLOBAL } from "./cut-program.js";
 import { NotLinkable, type ProgramFiles } from "./module-graph.js";
-import { imageFor, type OnImage, type QuickCompile, slowerBuild } from "./on-stored-image.js";
+import { imageFor, librariesOf, type OnImage, type QuickCompile, slowerBuild } from "./on-stored-image.js";
 
 /** Has no code: the first part makes the global, and nowhere else does a program name it. */
 const PARTS_ON_IMAGE = librarySupply("program-parts", "", [PARTS_GLOBAL]);
@@ -100,13 +100,18 @@ class PartCompiler {
   }
 }
 
-async function link(source: LibraryImageSource, ast: MultiTypedAST, request: LinkedCompile): Promise<QuickCompile> {
+async function link(
+  source: LibraryImageSource,
+  slots: number | undefined,
+  ast: MultiTypedAST,
+  request: LinkedCompile,
+): Promise<QuickCompile> {
   const cut = cutProgram(request.program);
   const store = libraryStore();
-  const compiled = await compiledLibrary(source.text).catch((error: unknown) => {
+  const compiled = await compiledLibrary(source).catch((error: unknown) => {
     throw new NotLinkable(`a compiled library cannot be made: ${error instanceof Error ? error.message : error}`);
   });
-  const library = { ...compiled, neededSlots: neededSlots(ast) };
+  const library = { ...compiled, neededSlots: slots };
   const own = ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
   const compiler = new PartCompiler(library, source, store, globalsReplacedBy(ast.checker, own), request);
   const finished: FinishedPart[] = [];
@@ -128,9 +133,10 @@ export async function compileLinked(
   request: LinkedCompile,
 ): Promise<QuickCompile> {
   try {
-    const source = fitsNone ? undefined : imageFor(ast);
+    const libraries = fitsNone ? [] : librariesOf(ast);
+    const source = fitsNone ? undefined : imageFor(ast, libraries);
     if (!source) throw new NotLinkable("it needs what no compiled library has");
-    return await link(source, ast, request);
+    return await link(source, neededSlots(ast, libraries), ast, request);
   } catch (error) {
     if (!(error instanceof NotLinkable)) throw error;
     const { result, warnings } = await request.compileWhole();

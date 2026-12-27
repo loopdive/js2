@@ -40,6 +40,13 @@ export function run() { return numberOf(bodies[at++]()); }`;
 /** What the calls of `run` answer in the JS engine. */
 const EXPECTED = names.map((_, index) => expectedNumber(PROGRAM.replace("at = 0", `at = ${index}`)));
 
+/** Programs that iterate and make no array, so that their realm has none. */
+const WITHOUT_ARRAYS = {
+  "a typed array": `const xs = new Int32Array(4); export function run() { xs[1] = 5; let s = 0; for (const x of xs) s += x; return s; }`,
+  "a text or a typed array": `let n = 1; export function run() { let s = 7; for (const x of n-- ? new Uint8Array(2) : "12") s += Number(x); return s; }`,
+  "a pattern": `const xs = new Float64Array(2); export function run() { xs[0] = 3; const [a, b] = xs; return a + b; }`,
+};
+
 describe.each<Backend>(["wasmgc", "linear"])("#10062 iterating arrays (%s)", (backend) => {
   const program = buildNumberProgram(PROGRAM, backend);
   const answers = program.then(({ value, run }) => [value, ...names.slice(1).map(() => run())]);
@@ -51,5 +58,10 @@ describe.each<Backend>(["wasmgc", "linear"])("#10062 iterating arrays (%s)", (ba
   it.each(names)("%s", async (name) => {
     const index = names.indexOf(name);
     expect((await answers)[index]).toBe(EXPECTED[index]);
+  });
+
+  it.each(Object.entries(WITHOUT_ARRAYS))("%s in a program without arrays (#10142)", async (_, source) => {
+    const { value } = await buildNumberProgram(source, backend);
+    expect(value).toBe(expectedNumber(source));
   });
 });
