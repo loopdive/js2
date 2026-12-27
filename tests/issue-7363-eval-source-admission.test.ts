@@ -115,10 +115,8 @@ if (caught !== true) throw 1;`;
     expect(await sourcesOf(deadSite("parseInt(1)"))).toEqual(["test.js"]);
   });
 
-  it("an entry's own diagnostics stay main's", async () => {
-    expect(await gaps(`var y = 1;\ny = "s";\n${deadSite("1")}`)).toEqual([
-      "Type 'string' is not assignable to type 'number'.",
-    ]);
+  it("(#9818) an entry in JavaScript has no type errors", async () => {
+    expect(await gaps(`var y = 1;\ny = "s";\n${deadSite("1")}`)).toEqual([]);
   });
 
   // `o.p` is TS2339 in the entry, which the compile tolerates: the text changes nothing.
