@@ -8,16 +8,22 @@ type Unplaced<T> = T extends Node ? Omit<T, "position"> : never;
 
 type Keywords = ExpressionOf<"call">["keywords"];
 
+/** The variables of a block, and those of the blocks around it. */
+interface Names {
+  readonly own: Map<string, Dynamic | LaterList>;
+  readonly outside?: Names;
+}
+
 export class Residual {
   /** Where the evaluated program is. */
   position: PythonPosition = { line: 1, column: 1 };
-  /** The functions that it imports, by their modules. */
-  private readonly imports = new Map<string, Set<string>>();
+  /** The functions that it imports, by their modules: the name of each there and here. */
+  private readonly imports = new Map<string, Map<string, string>>();
   /** The modules that it imports whole. */
   private readonly modules = new Set<string>();
   private block: Statement[] = [];
   /** The variables that already hold the value of an expression, in this block and those around it. */
-  private known = new Map<string, Dynamic | LaterList>();
+  private known: Names = { own: new Map() };
   private readonly tables = new Map<string, { readonly name: string; readonly value: Expression }>();
   private count = 0;
 
@@ -43,11 +49,11 @@ export class Residual {
     return isNegative ? this.make({ kind: "negate", operand: size }) : size;
   }
 
-  /** A call of a function that stands in another module. */
-  callIn(module: string, name: string, args: readonly Expression[]): Expression {
-    const names = this.imports.get(module) ?? new Set();
-    this.imports.set(module, names.add(name));
-    return this.call(name, args);
+  /** A call of a function that stands in another module, by the name `local`. */
+  callIn(module: string, name: string, args: readonly Expression[], local = name): Expression {
+    const names = this.imports.get(module) ?? new Map<string, string>();
+    this.imports.set(module, names.set(name, local));
+    return this.call(local, args);
   }
 
   /** A call of `module.name`, for a module of Python that the typed frontend has itself. */
@@ -114,12 +120,21 @@ export class Residual {
     return variable;
   }
 
+  /** A new variable for a value that only the program that is left uses. */
+  holdAs(annotation: Annotation, value: Expression): Expression {
+    const target = this.name(this.freshName());
+    this.emit({ kind: "assign", target, annotation, value });
+    return target;
+  }
+
   /** The variable for `key`, which names an expression whose value never changes. */
   once<T extends Dynamic | LaterList>(key: string, make: () => T): T {
-    const found = this.known.get(key) as T | undefined;
-    if (found) return found;
+    for (let names: Names | undefined = this.known; names; names = names.outside) {
+      const found = names.own.get(key);
+      if (found) return found as T;
+    }
     const made = make();
-    this.known.set(key, made);
+    this.known.own.set(key, made);
     return made;
   }
 
@@ -137,7 +152,7 @@ export class Residual {
   inside(make: () => void): Statement[] {
     const { block, known } = this;
     this.block = [];
-    this.known = new Map(known);
+    this.known = { own: new Map(), outside: known };
     try {
       make();
       return this.block;
@@ -162,7 +177,7 @@ export class Residual {
         ([module, names]): Statement => ({
           kind: "from",
           module,
-          names: [...names].map((name) => ({ name, local: name, position })),
+          names: [...names].map(([name, local]) => ({ name, local, position })),
           position,
         }),
       ),

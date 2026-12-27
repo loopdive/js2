@@ -44,10 +44,9 @@ export class Joiner {
     if (isScalar(left)) {
       // A variable of a loop holds whatever value of its type the next pass brings.
       const own = this.pairOf(left);
-      if (own && isScalar(right) && typeName(right) === typeName(left)) {
-        this.follow(own, right, what, at);
-        return left;
-      }
+      if (own && isScalar(right) && typeName(right) === typeName(left))
+        // Values that were the same up to here share a variable. One that is another now gets its own.
+        return this.follows(own, right) ? left : this.variable(own.left as Scalar, right);
     }
     if (isSame(left, right)) return left;
     if (isScalar(left) && isScalar(right) && typeName(left) === typeName(right)) return this.variable(left, right);
@@ -75,10 +74,7 @@ export class Joiner {
   /** The content of a list: a list of the residual program unless both have as many items. */
   private joinLists(left: Tuple | LaterList, right: Tuple | LaterList, at: Node): Tuple | LaterList {
     const own = this.pairOf(left);
-    if (own) {
-      this.follow(own, right, "a list", at);
-      return left;
-    }
+    if (own) return this.follows(own, right) ? left : refuse("this change of a list in a loop is not supported", at);
     if (isSame(left, right)) return left;
     if (left.kind === "tuple" && right.kind === "tuple" && left.items.length === right.items.length)
       return this.join(left, right, "an item of a list", at) as Tuple;
@@ -106,11 +102,12 @@ export class Joiner {
     for (const pair of this.pairs) pair.isFollowed = false;
   }
 
-  private follow(pair: Pair, next: Joinable, what: string, at: Node): void {
-    if (pair.isFollowed && !isSame(pair.right, next))
-      refuse(`${what} changes in a way that the compiler cannot follow`, at);
+  /** Whether the next pass can start with `next` in the variable: not if this pass has already put another value there. */
+  private follows(pair: Pair, next: Joinable): boolean {
+    if (pair.isFollowed && !isSame(pair.right, next)) return false;
     pair.right = next;
     pair.isFollowed = true;
+    return true;
   }
 
   private variable(left: Scalar, right: Scalar): Scalar {
