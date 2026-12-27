@@ -31,6 +31,8 @@ export interface PageOptions {
   domRoot?: PageRoot;
   /** (#9298) Globals of the page, such as `fetch` or `localStorage`, for a program whose `domRoot` is an element. */
   pageGlobals?: PageGlobals;
+  /** (#9909) Sees each request of the program before the page does. If it throws, that is the answer. */
+  onRequest?: (request: PageRequest) => void;
 }
 
 /** The program's exports, once its instance exists. */
@@ -96,13 +98,15 @@ export class PageHost {
   private readonly elements = new ProgramElements();
   /** The calls the page is making, the innermost last; `args` starts with the call's `this`. */
   private readonly calls: { readonly args: readonly unknown[]; finish(): unknown }[] = [];
+  private readonly onRequest: PageOptions["onRequest"];
   /** How many requests are being answered: the program waits for each. */
   private answering = 0;
 
   constructor(
-    { domRoot: root, pageGlobals: globals = {} }: PageOptions,
+    { domRoot: root, pageGlobals: globals = {}, onRequest }: PageOptions,
     private readonly exports: ProgramExports,
   ) {
+    this.onRequest = onRequest;
     if (root && "nodeType" in root) {
       this.part = new DomSubtree(root);
       this.isWhole = this.part.isDocument;
@@ -134,6 +138,7 @@ export class PageHost {
   private answer(request: PageRequest): PageReply {
     this.answering++;
     try {
+      this.onRequest?.(request);
       return isCall(request) ? this.run(request) : { value: this.perform(request) };
     } catch (error) {
       return { error: this.toProgram(error) };

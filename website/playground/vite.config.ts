@@ -42,6 +42,7 @@ export default defineConfig(async () => {
         "node:module": resolve(import.meta.dirname, "stubs/node-module-stub.js"),
       },
     },
+    worker: { format: "es" },
     server: {
       fs: {
         // root is website/; allow serving repo-root dirs (src/, tests/,
@@ -74,6 +75,7 @@ export default defineConfig(async () => {
         input: {
           index: resolve(import.meta.dirname, "../index.html"),
           playground: resolve(import.meta.dirname, "index.html"),
+          packageSandbox: resolve(websiteRoot, "demos/package-sandbox/index.html"),
         },
         output: {
           manualChunks(id) {
