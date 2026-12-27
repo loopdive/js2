@@ -317,6 +317,25 @@ function isNonDataObject(value: object): boolean {
 }
 
 /**
+ * Visits what `item` holds, with the keys. Two faults that only a producer of prepared data can make are looked for with
+ * the self-checks on alone (#7380): an accessor, which is refused, and a property of an array beside its elements, which
+ * is frozen too. Asking for each descriptor and for the keys of each array took most of the time that freezing takes.
+ */
+function forEachPart(item: object, visit: (part: unknown, key: PropertyKey) => void): void {
+  const checked = preparedValidationEnabled();
+  if (!checked && Array.isArray(item)) {
+    // Not `forEach`: an own property of `item` can redirect it.
+    for (let index = 0; index < item.length; index++) if (index in item) visit(item[index], index);
+    return;
+  }
+  for (const key of Reflect.ownKeys(item)) {
+    if (checked && !("value" in Object.getOwnPropertyDescriptor(item, key)!))
+      invalidPreparedData(`runtime property ${String(key)} must be non-executable data`);
+    visit((item as Record<PropertyKey, unknown>)[key], key);
+  }
+}
+
+/**
  * How many nodes the in-place freezer remembers. A visit of a frozen node changes nothing, so it can forget them all: a
  * program can have more nodes than the 2^24 entries a Set holds.
  */
@@ -360,12 +379,9 @@ export function freezePreparedIrRuntimeValue<T>(value: T, source?: object): T {
     } else {
       if (isNonDataObject(item)) invalidPreparedData("runtime data contains mutable or executable context state");
       dataNodesOnly &&= hasDataPrototype(item);
-      for (const key of Reflect.ownKeys(item)) {
-        const descriptor = Object.getOwnPropertyDescriptor(item, key);
-        if (!descriptor || !("value" in descriptor))
-          invalidPreparedData(`runtime property ${String(key)} must be non-executable data`);
-        freeze(descriptor.value, (original as Partial<Record<PropertyKey, unknown>> | null | undefined)?.[key]);
-      }
+      forEachPart(item, (part, key) =>
+        freeze(part, (original as Partial<Record<PropertyKey, unknown>> | null | undefined)?.[key]),
+      );
     }
     active.delete(item);
     Object.freeze(item);

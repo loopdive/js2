@@ -34,7 +34,7 @@ export function joinObject(
   const placeOf = (index: number): number => known(functions, names.functionName(index));
   const globals = new Map(
     [
-      ...module.globals.map(({ type }, global) => cellSymbol({ global }, type)),
+      ...module.globals.map(({ type }, global) => cellSymbol({ global: names.globals.of(global) }, type)),
       ...cells.map(({ symbol }) => symbol),
     ].map((symbol, index) => [symbol, index]),
   );
@@ -66,7 +66,7 @@ export function joinObject(
       IMPORT_SPACES[entry.kind] === "function" ? { ...entry, index: border.entry(entry.index) } : entry,
     ),
   );
-  return withOtherSections(joined, module, functions);
+  return withOtherSections(joined, module, names, functions);
 }
 
 function known(places: ReadonlyMap<string, number>, name: string): number {
@@ -111,14 +111,20 @@ function madeMap(
 }
 
 /** What LLVM's object has no use for: the names of functions, and the sections that others added. */
-function withOtherSections(joined: Uint8Array, module: NativeModule, places: ReadonlyMap<string, number>): Uint8Array {
+function withOtherSections(
+  joined: Uint8Array,
+  module: NativeModule,
+  names: ModuleNames,
+  places: ReadonlyMap<string, number>,
+): Uint8Array {
   let binary = joined;
   for (const { name, payload } of readCustomSections(module.bytes, "the module"))
     if (!OUTDATED.has(name)) binary = withCustomSection(binary, name, payload);
   if (module.names.size === 0) return binary;
-  // A function that LLVM split or copied keeps the number of the one it comes from.
+  const original = new Map([...module.names].map(([index, name]) => [names.functionName(index), name]));
+  // A function that LLVM split or copied keeps the name of the one it comes from in front.
   const named = [...places].flatMap(([text, index]) => {
-    const name = module.names.get(Number(/^@fn(\d+)/.exec(text)?.[1]));
+    const name = original.get(/^@fn_\w*\.\d+/.exec(text)?.[0] ?? "");
     return name === undefined ? [] : [{ index, name }];
   });
   const section = new WasmEncoder();

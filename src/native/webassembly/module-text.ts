@@ -6,12 +6,13 @@ import { hostModule } from "../../shared/contracts/system-calls.js";
 import { type NativeModule, NativeUnsupportedError } from "../decode-module.js";
 import { functionToLlvm, type ModuleNames } from "../function-to-llvm.js";
 import { LLVM_TYPES } from "../llvm-constants.js";
+import { defineFunction } from "../llvm-definitions.js";
 import { BRANCH_WEIGHTS, libraryFor } from "../llvm-library.js";
 import { resultType } from "../signature-text.js";
 import { WASI_FUNCTIONS } from "../wasi-c.js";
 import { exceptionCells } from "./border.js";
 import type { TailCalls } from "./tail-calls.js";
-import { cellSymbol, type NamedCell, numeric } from "./wasm-machine.js";
+import { ATTRIBUTES, type NamedCell, namedCell, numeric } from "./wasm-machine.js";
 
 /** The text, and the globals that it needs besides the module's own. */
 export function moduleText(
@@ -21,10 +22,13 @@ export function moduleText(
 ): { readonly text: string; readonly cells: readonly NamedCell[] } {
   refuseUnknown(module);
   const first = module.imports.length;
-  const functions = module.functions.map((fn, i) => functionToLlvm(names, first + i, fn)).join("\n");
+  // Before the globals, which get their names here.
+  const functions = module.functions
+    .map((fn, i) => defineFunction(functionToLlvm(names, first + i, fn), "internal", ATTRIBUTES))
+    .join("\n");
   const cells = [...exceptionCells(module), ...tailCalls.cells()];
   const globals = [
-    ...module.globals.map(({ type }, global) => ({ symbol: cellSymbol({ global }, type), type })),
+    ...module.globals.map(({ type }, global) => namedCell({ global: names.globals.of(global) }, type)),
     ...cells,
   ];
   const kept = new Set([...keptFunctions(module).map(names.functionName), ...tailCalls.callees()]);

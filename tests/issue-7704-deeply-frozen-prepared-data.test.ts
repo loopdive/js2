@@ -69,6 +69,14 @@ describe("#7704 deeply frozen prepared data, self-checks off", () => {
     expect(isDeeplyFrozenPreparedIrValue(members)).toBe(true);
   });
 
+  it("(#9964) freezes every element of an array, whatever the array says it holds", () => {
+    setPreparedValidation(false);
+    const rows = Object.defineProperty([{ value: 1 }, { value: 2 }], "forEach", { value: () => undefined });
+    freezePreparedIrRuntimeValue(rows);
+    expect(Object.isFrozen(rows) && Object.isFrozen(rows[0]) && Object.isFrozen(rows[1])).toBe(true);
+    expect(() => freezePreparedIrRuntimeValue([() => 1])).toThrow("executable functions");
+  });
+
   it("settles no collection when the walk refuses part-way", () => {
     setPreparedValidation(false);
     const inner = preparedIrReadonlyMap([["deep", { when: new Date(0) }]]);
@@ -77,6 +85,17 @@ describe("#7704 deeply frozen prepared data, self-checks off", () => {
     expect(isDeeplyFrozenPreparedIrValue(outer)).toBe(false);
     expect(isDeeplyFrozenPreparedIrValue(inner)).toBe(false);
   });
+});
+
+it("(#9964) refuses an accessor with the self-checks on", () => {
+  setPreparedValidation(true);
+  expect(() =>
+    freezePreparedIrRuntimeValue({
+      get value() {
+        return 1;
+      },
+    }),
+  ).toThrow("must be non-executable data");
 });
 
 describe("#7704 an array with a foreign prototype is never vouched for", () => {

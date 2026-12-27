@@ -6,6 +6,7 @@
 
 import type { Signature } from "./decode-module.js";
 import { LLVM_TYPES } from "./llvm-constants.js";
+import type { LlvmVariable } from "./llvm-definitions.js";
 import { typed } from "./signature-text.js";
 
 /** As many arguments as Windows passes in registers. */
@@ -31,9 +32,15 @@ export function handedFor(system: string, changes: (signature: Signature) => boo
 const variable = (parameter: number): string => `@handed${parameter}`;
 
 /** The variables for all signatures of a module. */
-export function handedVariables(types: readonly Signature[], handed: Handed): string[] {
+export function handedVariables(types: readonly Signature[], handed: Handed): LlvmVariable[] {
   const used = new Set(types.flatMap((signature) => [...handed(signature)]));
-  return [...used].map((parameter) => `${variable(parameter)} = internal global <16 x i8> zeroinitializer, align 16`);
+  return [...used].map((parameter) => ({
+    name: variable(parameter),
+    kind: "global",
+    type: "<16 x i8>",
+    value: "zeroinitializer",
+    align: 16,
+  }));
 }
 
 /** The parameters of a function's definition, and the lines at its start that fetch the others. */

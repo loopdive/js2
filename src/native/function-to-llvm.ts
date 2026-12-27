@@ -21,12 +21,14 @@ import {
 import { EXPLICIT_MEMORY } from "../link/instructions.js";
 import { blockType, catchClause, opensBlock, skipImmediates } from "./immediates.js";
 import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
-import type { Lines, Machine } from "./machine.js";
+import type { LlvmFunction } from "./llvm-definitions.js";
+import type { Cell, Lines, Machine } from "./machine.js";
 import { checkedCallee, tableEntry } from "./native-machine.js";
 import { RARELY, type Trap, trap, USUALLY, VECTOR } from "./llvm-library.js";
 import { MEMORY_OPERATIONS, type MemoryOperation, NUMERIC_OPERATIONS, type Operation } from "./numeric-operations.js";
 import { given, received } from "./handed-arguments.js";
 import { resultType } from "./signature-text.js";
+import type { StableGlobalNames } from "./stable-names.js";
 import {
   LANE_OPERATIONS,
   LANES_IN_MEMORY,
@@ -43,6 +45,7 @@ export interface ModuleNames {
   readonly convention: (type: number) => "fastcc" | "tailcc";
   /** With the `@` in front. */
   readonly functionName: (index: number) => string;
+  readonly globals: StableGlobalNames;
   /** Equal signatures have equal ids, from 1; a call through a table compares them. */
   readonly signatureId: (type: number) => number;
   /** The value of a global that never changes. */
@@ -80,8 +83,8 @@ interface Label {
   otherwise?: true;
 }
 
-export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): string {
-  return new FunctionTranslation(names, index, fn).text();
+export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): LlvmFunction {
+  return new FunctionTranslation(names, index, fn).translate();
 }
 
 class FunctionTranslation {
@@ -122,7 +125,7 @@ class FunctionTranslation {
     this.#usually = fn.usually;
   }
 
-  text(): string {
+  translate(): LlvmFunction {
     const { params, results } = this.#signature;
     this.#labels.push({
       kind: "function",
@@ -149,9 +152,15 @@ class FunctionTranslation {
     ]);
     const type = resultType(this.#signature);
     const unwind = this.#unwinds ? ["unwind:", `  ret ${type}${type === "void" ? "" : " zeroinitializer"}`] : [];
-    const head = `define internal ${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters.text}) ${this.#machine.attributes} {`;
-    const body = [...this.#lines, ...this.#handlers, ...unwind, ...stops];
-    return [head, "entry:", ...parameters.lines, ...locals, ...memories, ...body, "}"].join("\n");
+    const body = [...parameters.lines, ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops];
+    return {
+      head: `${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters.text})`,
+      body: ["entry:", ...body].join("\n"),
+    };
+  }
+
+  #global(index: number): Cell {
+    return { global: this.#names.globals.usedBy(this.#index, index) };
   }
 
   // Values
@@ -629,12 +638,12 @@ class FunctionTranslation {
           this.#push(type, constant);
           return;
         }
-        this.#pushNew(type, this.#machine.read({ global: index }, type));
+        this.#pushNew(type, this.#machine.read(this.#global(index), type));
         return;
       }
       case OP.global_set: {
         const index = this.#code.u32();
-        this.#emit(this.#machine.write({ global: index }, module.globals[index]!.type, this.#pop()));
+        this.#emit(this.#machine.write(this.#global(index), module.globals[index]!.type, this.#pop()));
         return;
       }
       case OP.table_get:

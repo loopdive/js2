@@ -15,7 +15,7 @@ import type { TailCalls } from "./tail-calls.js";
 /** The names that cells have in the object file, by which `join-object.ts` finds the module's globals. */
 export function cellSymbol(cell: Cell, type: ValueType): string {
   if (cell === "thrown tag") return "thrown";
-  if ("global" in cell) return `g${cell.global}`;
+  if ("global" in cell) return cell.global.slice(1);
   return "handed" in cell ? `handed_${cell.handed}_${type}` : `thrown_${cell.payload}_${type}`;
 }
 
@@ -110,10 +110,11 @@ export const CELL_ACCESS: Pick<Machine, "read" | "write"> = {
     `call void asm sideeffect "local.get $0\\0Aglobal.set ${cellSymbol(cell, type)}", "r"(${LLVM_TYPES[type]} ${value}) ${ACCESS}write)`,
 };
 
+/** Behind the parameters of every function. The address 0 is an address like any other. */
+export const ATTRIBUTES = "nounwind null_pointer_is_valid";
+
 export const wasmMachine = (tailCalls: TailCalls): Machine => ({
   ...CELL_ACCESS,
-  // The address 0 is an address like any other.
-  attributes: "nounwind null_pointer_is_valid",
   refused: REFUSED,
   numbers: NUMBERS,
   vectors: VECTORS,

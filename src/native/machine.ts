@@ -14,10 +14,8 @@ import type { Operation } from "./numeric-operations.js";
  * argument that a call hands over.
  */
 export type Cell =
-  | { readonly global: number }
-  | "thrown tag"
-  | { readonly payload: number }
-  | { readonly handed: number };
+  /** By its name in the text, with the `@` in front. */
+  { readonly global: string } | "thrown tag" | { readonly payload: number } | { readonly handed: number };
 
 /** The function that is being written. */
 export interface Lines {
@@ -39,8 +37,6 @@ export interface TailCall {
 }
 
 export interface Machine {
-  /** Behind the parameters of every function. */
-  readonly attributes: string;
   /** Instructions that a function for this machine cannot have, and what they are for. Those behind 0xfc begin at 0xfc00. */
   readonly refused: ReadonlyMap<number, string>;
   /** Instructions for which this machine has something better than `NUMERIC_OPERATIONS`. */
