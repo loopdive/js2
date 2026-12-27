@@ -145,7 +145,8 @@ gone before the program's own last part runs. Between two parts js2 optimizes no
 to the other is as slow as a call of an unknown function, and a report on slow code covers only the last part. `-O0` leaves out Binaryen, which would
 optimize the joined program as a whole and take most of the time that linking saves.
 
-A program is compiled whole, with a warning that names the reason, where a module awaits at its top
+So far this is for WasmGC (the default target): a program for linear memory or WASI is compiled whole. A program is
+also compiled whole, with a warning that names the reason, where a module awaits at its top
 level, loads another by `import()` or imports it with a phase or an attribute, and where the program needs what a compiled library does not
 have. Parts stay together where modules import each other, or where a package assigns an exported
 variable after it started. With the compiler API, pass `packageLink: "static"` to `compileProject`.
