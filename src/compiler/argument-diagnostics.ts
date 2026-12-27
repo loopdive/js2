@@ -10,7 +10,7 @@
  * predicates here identify those inferred-type cases.
  */
 import { JS_SOURCE_FILE_RE } from "../shared/js-source-file.js";
-import ts from "typescript";
+import { ts } from "../ts-api.js";
 
 /**
  * Find the smallest node in `file` containing `pos`.

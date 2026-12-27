@@ -110,6 +110,7 @@ export class EditorProgram {
 
   /** Let the editor check the calls of Python from TypeScript, with the types of the last Python that compiled. */
   private async updatePythonTypes(files: Record<string, string>): Promise<void> {
+    if (Object.keys(files).every(isPythonFile)) return;
     const { program } = await withPythonModules({ files, entry: this.entry });
     for (const [path, text] of Object.entries(program.files)) {
       if (path in files) continue;

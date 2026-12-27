@@ -116,6 +116,7 @@ export function loadPinnedPackagePin(here, pinFile) {
   return JSON.parse(readFileSync(join(here, pinFile), "utf-8"));
 }
 
+/** `linksInstalled`: whether the package finds its dependencies among those of this repository. */
 export function setupPinnedPackage({
   here,
   name,
@@ -124,6 +125,7 @@ export function setupPinnedPackage({
   extractionDirectory,
   force = false,
   allowMissingEntry = false,
+  linksInstalled = true,
 }) {
   const pin = suppliedPin ?? loadPinnedPackagePin(here, pinFile);
   const tarballPath = resolve(here, pin.tarball);
@@ -161,7 +163,7 @@ export function setupPinnedPackage({
     throw new Error(`[dogfood] extraction did not produce ${pin.entryModule} under ${root}`);
   }
 
-  const dependencyNodeModulesPath = wireInstalledDependencies(root, name, pin);
+  const dependencyNodeModulesPath = linksInstalled ? wireInstalledDependencies(root, name, pin) : null;
   return {
     root,
     entryModulePath,

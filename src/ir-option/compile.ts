@@ -65,7 +65,7 @@ function placeIn(source: ts.SourceFile, position: number) {
 }
 
 /** What the caller asked for and this path does not have. */
-function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[] {
+function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
   if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
@@ -76,7 +76,9 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
   if (options.besideLinear && target !== "standalone") reasons.push(`'besideLinear' with target "${target}"`);
-  if (options.webgpu && !isWasiCommand(options)) reasons.push("'webgpu' for anything but a WASI command");
+  if (options.webgpu && !isWasiCommand(options) && !isPythonFile(entry)) {
+    reasons.push("'webgpu' for anything but a WASI command or a Python program");
+  }
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
@@ -334,9 +336,13 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     ...refusedSes.map(({ file, message }) => entryRow(file, message, "error")),
   ];
   if (refused.length > 0) return failResult(refused);
-  const python = await withPythonModules({ ...provided, files });
+  const python = await withPythonModules({ ...provided, files }, options.webgpu ? "webgpu" : undefined);
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
+  if (python.withKernels) {
+    const { compileWithKernels } = await import("../compiler/python-program.js");
+    return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
+  }
   const isCommand = isWasiCommand(options);
   const program = await withNodeModules(python.program, {
     isForNode: options.platform === "node",
@@ -348,7 +354,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     undefined,
     {
       allowJs: true,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+      skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
       platform: options.platform,
       emulateNode: options.emulateNode,
     },
@@ -371,7 +377,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
   // A command has no page: what it asks of one is an error, not a call that no host answers.
   const { joined: page, warnings }: PageUse = isCommand ? { warnings: [] } : pageUse(ast, options.platform === "web");
-  const joined = { page: page?.globals, library: library?.library.globals };
+  const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
+  const joined = { page: page?.globals, library: provides };
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
   if (lacks.length > 0) return failResult(lackRows(lacks));
   const plain = javaScriptProgram(program.files, program.entry, ast, program.resolutions);

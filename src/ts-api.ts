@@ -6,14 +6,15 @@
 // `frontend/typescript.ts`, which owns the shared static parser/checker namespace.
 // Runtime backend selection remains here and does not change that static binding.
 //
-// Default: `typescript@^5.7` (the canonical Microsoft TypeScript compiler).
+// Default: js2's own copy of the parser of TypeScript 5 (#9863). The checker of the `typescript` package, of the same
+// version, is in `type-checker.ts`.
 //
 // `JS2WASM_TS7=1` (set by the `--ts7` CLI flag): opt-in attempt to use
 // TypeScript 7 (the Go-port, GA on npm as `typescript@7` since 7.0 — installed
 // here under the `typescript7` npm alias so it can coexist with the
 // typescript@5 runtime dependency). The shim detects the env var at module
 // load time and exposes the active backend via `tsRuntime` and `isTs7`. The
-// static re-export below (`export { ts }`) always points at typescript@5 so
+// static re-export below (`export { ts }`) always points at that copy so
 // type-level access (`ts.Node`, `ts.SourceFile`, `ts.SyntaxKind`, …) keeps
 // working in either mode — typescript@7's root export is a bare version
 // string, not a typescript@5-shaped namespace.
@@ -42,15 +43,9 @@
 
 import { createRequire } from "node:module";
 
-// Re-export the entire typescript@5 module under the named binding `ts` so
-// consumers can do `import { ts } from "./ts-api.js"` and use `ts.SyntaxKind`,
-// `ts.Node`, … in both value and type positions exactly as they did when
-// importing from `"typescript"` directly. This export is static and always
-// resolves to typescript@5; runtime swap happens via `tsRuntime` (below).
-//
-// The frontend leaf uses default-import + named-export because TypeScript
-// ships an `export = ts` declaration. Re-export its exact binding here to retain
-// both value and namespace access for existing callers.
+// `ts.SyntaxKind`, `ts.Node`, … work in value and type positions, as with an
+// import from `"typescript"`. This export is static; the runtime swap happens
+// via `tsRuntime` (below).
 import { ts } from "./frontend/typescript.js";
 export { ts };
 
@@ -144,13 +139,13 @@ export function isTs7Active(): boolean {
   return isTs7 && ts7EligibleForLane(currentTsFrontendLane());
 }
 
-function loadTs5Module(): typeof import("typescript") {
+function loadTs5Module(): typeof ts {
   // The default backend is already statically imported above. Returning it
   // directly keeps browser bundles away from the Node-only createRequire stub.
   return ts;
 }
 
-function loadTs7Module(): typeof import("typescript") {
+function loadTs7Module(): typeof ts {
   // TypeScript 7 GA is a devDependency under the `typescript7` npm alias
   // (`typescript7@npm:typescript@^7.1`). If the user opted in via --ts7 but the
   // package isn't installed, surface a clear error.
@@ -203,7 +198,7 @@ function loadTs7Module(): typeof import("typescript") {
     },
   };
 
-  return synthesized as unknown as typeof import("typescript");
+  return synthesized as unknown as typeof ts;
 }
 
 /**
@@ -217,7 +212,7 @@ function loadTs7Module(): typeof import("typescript") {
  * type-level access. Only swap to `tsRuntime` for code paths we explicitly
  * want the flag to control.
  */
-export const tsRuntime: typeof import("typescript") = isTs7 ? loadTs7Module() : loadTs5Module();
+export const tsRuntime: typeof ts = isTs7 ? loadTs7Module() : loadTs5Module();
 
 /**
  * Backend-agnostic `forEachChild` helper (#1290).

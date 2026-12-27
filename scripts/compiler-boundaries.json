@@ -88,6 +88,8 @@
         "src/frontend/builtins/contracts.ts",
         "src/frontend/builtins/prepare-string-output.ts",
         "src/frontend/typescript.ts",
+        "src/frontend/typescript-names.ts",
+        "src/frontend/typescript-syntax",
         "src/frontend/function-export-signature.ts"
       ],
       "required": true,
@@ -2259,6 +2261,10 @@
     }
   ],
   "nonModules": [
+    {
+      "path": "src/frontend/typescript-syntax/LICENSE.txt",
+      "reason": "Licence of TypeScript, for the copy of its parser beside it."
+    },
     {
       "path": "src/frontend/c/README.md",
       "reason": "Folder documentation; not implementation or type code."
@@ -6100,6 +6106,14 @@
       "nextBoundary": "JavaScript producer helper for `if (cond) throw new TypeError(msg)` (native-in, open-object carrier): emits the canonical runtime callable binding; separate runtime-provider preparation from pure IR contracts."
     },
     {
+      "path": "src/ir/realm/realm-intrinsics.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9773",
+      "nextBoundary": "Builds the read of a realm intrinsic and the throw of its error over the shared builder; moves with throw-type-error.ts."
+    },
+    {
       "path": "src/ir/passes/branch-on-operands.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7173,6 +7187,11 @@
       "layer": "frontend-ts"
     },
     {
+      "path": "src/type-checker.ts",
+      "state": "unmigrated",
+      "layer": "frontend-ts"
+    },
+    {
       "path": "src/wasm/code-immediates.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
@@ -7417,6 +7436,14 @@
       "nextBoundary": "The project graph of compileProject (#9350), taken out of src/index.ts; moves with src/resolve.ts."
     },
     {
+      "path": "src/resolve/browser-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with src/resolve/cjs-loader-graph.ts, which asks it."
+    },
+    {
       "path": "src/resolve/cjs-loader-graph.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7507,6 +7534,11 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/page-errors.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/page-host.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -7576,6 +7608,14 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/ir-option/page-errors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
       "path": "src/ir-option/page-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7585,6 +7625,14 @@
     },
     {
       "path": "src/ir-option/page-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/page-objects.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -7702,6 +7750,14 @@
       "destination": "frontend-ts",
       "owner": "9626",
       "nextBoundary": "What Node's process has in a WASI command (#9626); program text, moves with module-files.ts."
+    },
+    {
+      "path": "src/node-library/global-object.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9899",
+      "nextBoundary": "What a file reads of the global object by name (#9899); pure syntax, moves with module-names.ts."
     },
     {
       "path": "src/node-library/global-reads.ts",

@@ -3,7 +3,7 @@
 // The start of a native Python program, in C. As `runtime/python-run.ts` does, it takes the text that the program printed
 // when that has ended, and what ended it.
 
-import { RAISED_MARK } from "../shared/contracts/python-raised.js";
+import { RAISED_MARK } from "../shared/contracts/native-output.js";
 
 /** What the program exports, for `moduleToLlvm`. */
 export const PYTHON_ENTRIES = ["__module_init", "__stdout_prepare", "__stdout_char"];

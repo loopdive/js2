@@ -65,7 +65,10 @@ Supported: `int`, `float`, `bool`, `str`, lists of numbers,
 strings, lists and instances; functions with constant defaults, module variables;
 classes with `__init__`, `__str__`, `__repr__` and methods; `is`; `if`, `while`, `for` over `range`, lists and strings;
 `raise` of a built-in exception; f-strings without a format; `print`, `len`,
-`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`.
+`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`; from `math`
+`sqrt`, `floor`, `sin`, `cos`, `tan`, `atan`, `atan2`, `pi`, `tau`, `e`, `inf`, `nan`.
+The angle functions are those of js2's own math library, so their last digit can
+differ from CPython's, which takes them from the operating system.
 Not supported: inheritance, other special methods, class variables, properties,
 decorators, `try`, dictionaries, tuples, lists of `bool`, closures,
 generators, slices, and everything else.
@@ -74,7 +77,8 @@ generators, slices, and everything else.
 
 `compileMulti({ "main.py": text }, "main.py")` compiles a file that starts the program, as the
 [playground](https://js2.loopdive.com/playground/?example=python/primes.py) does
-([#9877](../../../plan/issues/9877-python-in-the-playground.md)). `__name__` is `__main__` there and the name of the file
+([#9877](../../../plan/issues/9877-python-in-the-playground.md)). It may be one [without types](#programs-without-types),
+and import other Python files beside it then. `__name__` is `__main__` there and the name of the file
 in one that is imported. The host can call its functions; no `main` is called by itself. An exception that nobody catches
 is an `Error`.
 
@@ -179,6 +183,11 @@ prints appears when it ends.
 raised when the next result is read. The numbers are as close to PyTorch's as `torch.testing.assert_close` asks for.
 A result that has to be infinite or NaN can be another number, since WGSL promises neither.
 
+`compile` has the same as `webgpu: true` for a Python program
+([#9890](../../../plan/issues/9890-pytorch-with-webgpu-in-the-playground.md)). A program that uses the device then asks for
+the capability `webgpu-kernels`; the playground provides it and shows what was printed whenever the program waits.
+`time` asks the host for its clocks. It measures what is left to do at run time, not what the compiler has done.
+
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
 - `x in [x]` and `[x] == [x]` are false for a NaN, where Python asks for the same object first.
@@ -194,6 +203,13 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - `warnings.warn` prints nothing, and a `weakref.ref` keeps its object.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - On linear memory, the objects of a program that uses arrays have 256 MB, since its arrays are what makes the memory grow.
+- `compile` takes a program that calls kernels for the WasmGC backend only; `compileEvaluatedPython` takes both.
+
+A program that starts with a Python file and has no other files than Python takes this way by itself if the typed
+frontend refuses it ([#9886](../../../plan/issues/9886-python-without-types-in-the-playground.md)), as in the
+playground. Without kernels, `imported/` takes the residual program like any typed one, for both backends; with them,
+`compileWithKernels` does. If both ways refuse a program, the message is that of the evaluation, which knows more of the
+language. A Python file that TypeScript imports needs types: its callers are not known to it.
 
 `--evaluate` is no way for programs that work on their input: it refuses lists, keys and conditions with `return`
 that only the run knows.
