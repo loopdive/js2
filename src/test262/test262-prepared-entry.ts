@@ -44,6 +44,7 @@ import {
   preparedFrontendRejectionObservation,
   runPreparedIrPipelinePresentation,
   sourceFailsCompileGates,
+  type PipelineInput,
 } from "../compiler.js";
 import type { PreparedIrPipelinePresentationResult } from "../compiler/ir-program-presentation.js";
 import type { JavaScriptAdapterManifestV1 } from "../adapter-manifest.js";
@@ -107,6 +108,7 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly globalNames?: readonly string[];
   /** (#9504) `IrWholeProgramPreparationInput.joinSources`. */
   readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
+  readonly completeModule?: PipelineInput["completeModule"];
   /** The run-time checks that miss, so that their slow paths run. */
   readonly forcedMisses?: ForcedMisses;
   /**
@@ -193,9 +195,9 @@ function strictOptions(options: Test262CompileOptions): Test262CompileOptions {
   // These are explicit strict-wrapper defaults, never a waiver for true.
   if (copy.sourceMap === undefined) copy.sourceMap = false;
   if (copy.optimize === undefined) copy.optimize = false;
-  // (#8759, #9504) No data: a library supply reads its library when a program names it, and `joinSources` is code.
-  const { realmLibraries, libraryImages, joinSources, ...data } = copy;
-  const code = { realmLibraries, libraryImages, joinSources };
+  // (#8759, #9504) No data: a library supply reads its library when a program names it, and the last two are code.
+  const { realmLibraries, libraryImages, joinSources, completeModule, ...data } = copy;
+  const code = { realmLibraries, libraryImages, joinSources, completeModule };
   return Object.freeze({ ...(freezePreparedIrValue(data) as Test262CompileOptions), ...code } as Test262CompileOptions);
 }
 function sourceGraph(files: Record<string, string>, entryFile: string): Record<string, string> {
@@ -909,23 +911,23 @@ function withLibraryInScript(files: Record<string, string>, entryKey: string, so
 
 /**
  * The libraries that the program of `ast` may name. (#9390) One that the caller brings takes the place of the compiler's
- * own with the same globals, (#9594) also for a program that names only a member of that one. (#9753) A program that
+ * own with the same name or globals, (#9594) also for a program that names only a member of that one. (#9753) A program that
  * `makesOthers`, more realms, has the compiler's own instead of a compiled one, whose realm has no copies.
  */
-function suppliesOf(
-  { realmLibraries = [] }: Test262CompileOptions,
+export function suppliesOf(
+  { realmLibraries = [] }: Pick<Test262CompileOptions, "realmLibraries">,
   intl: SourceSupply,
   makesOthers: boolean,
 ): readonly RealmLibrarySupply[] {
   const own = [...GLOBAL_LIBRARIES, intl];
-  const hasGlobalOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
-    one.library.globals.some((name) => library.globals.includes(name));
+  const takesPlaceOf = (one: RealmLibrarySupply, { library }: RealmLibrarySupply): boolean =>
+    one.library.name === library.name || one.library.globals.some((name) => library.globals.includes(name));
   const given = realmLibraries.filter(
-    (supply) => !makesOthers || supply.kind === "source" || !own.some((one) => hasGlobalOf(one, supply)),
+    (supply) => !makesOthers || supply.kind === "source" || !own.some((one) => takesPlaceOf(one, supply)),
   );
-  const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => hasGlobalOf(one, supply));
+  const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => takesPlaceOf(one, supply));
   const brought = given.map((supply) => {
-    const members = own.filter((one) => hasGlobalOf(one, supply)).flatMap(({ library }) => library.members);
+    const members = own.filter((one) => takesPlaceOf(one, supply)).flatMap(({ library }) => library.members);
     return { ...supply, library: { ...supply.library, members: [...supply.library.members, ...members] } };
   });
   // (#9549) Intl is the last: it writes methods of Temporal.
@@ -1017,7 +1019,14 @@ function presentAnalyzed(
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
-  const { realmLibraries: _supplied, libraryImages: _images, joinSources, besideLinear, ...own } = options;
+  const {
+    realmLibraries: _supplied,
+    libraryImages: _images,
+    joinSources,
+    completeModule,
+    besideLinear,
+    ...own
+  } = options;
   const strictSyntax = singleSource || options.moduleGoal === true ? { strictJsSyntax: true } : {};
   const pipelineOptions = freezePreparedIrValue({ ...own, ...strictSyntax }) as Test262CompileOptions;
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
@@ -1047,6 +1056,7 @@ function presentAnalyzed(
     literalDynamicCodeSources,
     importableModules,
     joinSources,
+    completeModule,
     besideLinear,
     },
     abortBodies,
