@@ -116,6 +116,28 @@ export const dynamicWithObject = (b: ObjectStaticBuilders, instr: Extract<IrInst
   toObjectOrThrow(b, instr, instr.args[0]!, instr.result!);
 
 /**
+ * (#9343) The object a for-in walks: a string's String object, (#9741, #10181) any other primitive's own. A Symbol or a
+ * BigInt whose object the program does not hold gets an empty one, for nothing can add to its prototype there. The
+ * realm's key list answers an object, `undefined` and `null`.
+ */
+export function dynamicForInObject(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const receiver = instr.args[0]!;
+  return b.answeringProxies.kindChain(
+    instr,
+    receiver,
+    instr.result!,
+    (kind, r) => {
+      if (!(kind in OBJECT_OF_PRIMITIVE)) return [carried(receiver, r)];
+      return isFamilyPrimitive(kind)
+        ? (heldObjectOf(b, b.program.objects, receiver, kind, r) ?? [realmCall("js.object.create-default", [], r)])
+        : toObjectOf(b, receiver, kind, r)!.instrs;
+    },
+    b.kinds.kindsOf(receiver),
+    CARRIER,
+  );
+}
+
+/**
  * ToObject (§7.1.18) of `value` into `object`, with its TypeError for `undefined` and `null`: a with receiver, and
  * `Object.assign`'s target. A Proxy stays itself; the operations that follow perform its traps.
  */
