@@ -3,7 +3,7 @@
  * (#10123) The host of a program that starts others (`src/shared/contracts/thread-host.ts`), in Node. Each runs in a worker
  * thread, whose code is the text of functions (`CODE` below), which may use nothing from outside. Every thread is a host for those that it starts, because the one that started it may be asleep.
  */
-import { createRequire } from "node:module";
+import { getSyncNodeLoader } from "../env.js";
 import { SHARED_BYTES_IMPORT, SHARED_BYTES_PAGES } from "../shared/contracts/shared-bytes.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK } from "../shared/contracts/host-time.js";
 import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
@@ -58,8 +58,8 @@ export interface HostedThreads {
   end(exitCode: number, error?: string): void;
 }
 
-function hostThreads(own: Thread, require: NodeJS.Require): HostedThreads {
-  const { Worker } = require("node:worker_threads") as typeof import("node:worker_threads");
+function hostThreads(own: Thread, load: Load): HostedThreads {
+  const { Worker } = load("node:worker_threads") as typeof import("node:worker_threads");
   const { names, memory, count } = own;
   const { question, at } = names;
   const bytes = new WebAssembly.Instance(own.bytesModule, { [names.bytes]: { memory } })
@@ -195,14 +195,21 @@ export function runCommand(binary: Uint8Array, command: CommandSurroundings = {}
   let exitCode = 1;
   try {
     const toRun = { module, command, errorStream: THREAD_ERROR_STREAM } as const;
-    ({ exitCode } = runWasiCommand(toRun, threads?.imports ?? {}, require));
+    ({ exitCode } = runWasiCommand(toRun, threads?.imports ?? {}, nodeLoader()));
   } finally {
     threads?.end(exitCode);
   }
   return exitCode;
 }
 
-const require = createRequire(import.meta.url);
+/** Loads a module of Node. */
+type Load = (name: string) => unknown;
+
+function nodeLoader(): Load {
+  const load = getSyncNodeLoader();
+  if (!load) throw new Error("this host starts no programs on other threads: run the program in Node");
+  return load;
+}
 
 /** The host for the program of `module`, or nothing where the program starts no others. */
 export function threadsOf(module: WebAssembly.Module, command: CommandSurroundings = {}): HostedThreads | undefined {
@@ -220,5 +227,5 @@ export function threadsOf(module: WebAssembly.Module, command: CommandSurroundin
     errorStream: THREAD_ERROR_STREAM,
     code: CODE,
   };
-  return hostThreads(first, require);
+  return hostThreads(first, nodeLoader());
 }

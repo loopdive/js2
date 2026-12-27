@@ -20,9 +20,9 @@ export interface EndedCommand {
 export function runWasiCommand(
   { module, command, errorStream }: CommandToRun,
   imports: WebAssembly.Imports,
-  require: NodeJS.Require,
+  load: (name: string) => unknown,
 ): EndedCommand {
-  const { WASI } = require("node:wasi") as typeof import("node:wasi");
+  const { WASI } = load("node:wasi") as typeof import("node:wasi");
   const { args = [], env = {}, preopens = {} } = command;
   const wasi = new WASI({ version: "preview1", returnOnExit: true, args: [...args], env, preopens });
   const system = wasi.getImportObject() as Record<"wasi_snapshot_preview1", Record<string, WebAssembly.ImportValue>>;

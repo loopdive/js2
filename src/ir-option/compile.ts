@@ -46,6 +46,7 @@ import { compileOnStoredImage, type OnImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, providedModule, systemUse } from "./system-program.js";
 import { lockdownLibrary, provideSes } from "./ses-package.js";
+import { compileWithThreads, type ThreadPart } from "./threaded-program.js";
 import { openWholeFileFunction } from "./whole-file-function.js";
 import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
@@ -388,7 +389,10 @@ async function withOptimizedLibrary(result: CompileResult, options: CompileOptio
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
  * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
  */
-export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+export const compileOnIrPath = (given: IrPathProgram, options: CompileOptions): Promise<CompileResult> =>
+  compileWithThreads(given, options, compileOne);
+
+async function compileOne(given: IrPathProgram, options: CompileOptions, thread: ThreadPart): Promise<CompileResult> {
   rejectRemovedOptions(options);
   const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
   const { files, locate: undefine } = definedProgram(provided.files, options.define);
@@ -457,7 +461,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
   // It reads a global of Node and has no answer for the case that there is none. A page would lose what it has.
   if (!isCommand && !page && options.platform === undefined && areMetInNode(lacks))
-    return compileOnIrPath(given, { ...options, platform: "node" });
+    return compileOne(given, { ...options, platform: "node" }, thread);
   if (lacks.length > 0) return failResult(lackRows(lacks));
   const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, program.resolutions);
   const { system, webgpu } = libraries;
@@ -492,7 +496,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
         hostServices: true,
-        realmLibraries: library && [library],
+        realmLibraries: [library, thread.library].filter((supply) => supply !== undefined),
+        isThread: thread.isThread,
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
         besideLinear: options.besideLinear && !hasBridgeEntry,
         ...onImage,
@@ -553,6 +558,6 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const shared = linearResult(result);
   const linear = shared
     ? await applyOptimize(present(shared), linearOptions, ast.entryFile)
-    : await compileOnIrPath(given, linearOptions);
+    : await compileOne(given, linearOptions, thread);
   return { ...compiled, linear };
 }
