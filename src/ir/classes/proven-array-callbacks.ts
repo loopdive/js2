@@ -2,16 +2,18 @@
 /**
  * (#9848, #9944) The methods of a proven array that call a function of the program for its elements. The array keeps its
  * length or gets longer while they run, and has no holes, which they would pass over (`proven-arrays.ts`).
+ *
+ * `arrays/vector-method-lowering.ts` has the same methods for number vectors. Little of it fits: no callback changes such
+ * a vector, so it copies the vector first, puts the body of the callback in place of the call and works on f64.
  */
 import type { ts } from "../../ts-api.js";
 import type { VisitingMethod } from "../analysis/object-flow/array-methods.js";
 import { indexLoop } from "../arrays/place-loops.js";
+import { throwIfNothingToReduce } from "../arrays/vector-method-lowering.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic } from "../core/types.js";
 import { irBool } from "../numeric/boolean-brand.js";
-import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
-import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
 import { provenArray, when } from "./proven-array-forms.js";
 import { provenElements } from "./proven-array-iteration.js";
 import { number } from "./proven-array-keys.js";
@@ -29,8 +31,8 @@ interface Visit {
   /** What the call gives besides the function. */
   readonly initial: IrValueId | undefined;
   at(index: IrValueId): IrValueId;
-  /** What the function answers for an element, behind the values in `before`. */
-  answer(element: IrValueId, index: IrValueId, ...before: readonly IrValueId[]): IrValueId;
+  /** What the function answers to `given`, behind which it gets the array. */
+  answer(...given: readonly IrValueId[]): IrValueId;
   /** The array that the method makes. */
   make(length: IrValueId): FilledArray;
 }
@@ -60,12 +62,10 @@ const VISITS: Readonly<Record<VisitingMethod, (visit: Visit) => IrValueId>> = {
     return made.value;
   },
   reduce({ builder, count, initial, at, answer }) {
-    if (initial === undefined) {
-      const isEmpty = builder.emitBinary("f64.eq", count, number(builder, 0), I32);
-      emitThrowTypeErrorIf(builder, isEmpty, "Reduce of empty array with no initial value", REALM_TYPE_ERROR);
-    }
+    if (initial === undefined)
+      throwIfNothingToReduce(builder, builder.emitBinary("f64.eq", count, number(builder, 0), I32));
     const total = dynamicSlot(builder, "__reduced", initial ?? at(number(builder, 0)));
-    const step = (index: IrValueId) => total.write(answer(at(index), index, total.read()));
+    const step = (index: IrValueId) => total.write(answer(total.read(), at(index), index));
     indexLoop(builder, count, step, number(builder, initial === undefined ? 1 : 0));
     return total.read();
   },
@@ -97,11 +97,11 @@ export function visitArray(
     count: length(),
     initial,
     at,
-    answer(element, index, ...before) {
-      const given = [...before, element, index, receiver].slice(0, known.read);
+    answer(...given) {
+      const read = [...given, receiver].slice(0, known.read);
       return source.callFunction(
         callback!,
-        given.map((value) => boxed(builder, value)),
+        read.map((value) => boxed(builder, value)),
       );
     },
     make: (size) => arrayToFill(builder, known.made, shapes, size),

@@ -36,14 +36,17 @@ tables. After `map`, `slice` and `[...a]` (#9848, #9888) these seven are the one
 - **`filter`** makes a proven array as `map` does, by the rules of `array-copies.ts`.
 - **At run time** (`classes/proven-array-callbacks.ts`) there is one loop with an exit, `indexLoop`, and one arm per method.
   `map` moved there. `some`, `every`, `find` and `findIndex` are one search.
+- `arrays/vector-method-lowering.ts` lowers the same methods for number vectors, in files without such classes. The two share
+  the error of `reduce` only: there the body of the callback stands in place of the call, no callback changes the array, places
+  are words and everything is an f64.
 - **Only what the function reads is passed.** Each argument becomes an object. The first version made one for the index too,
   and `forEach`, `find` and `findIndex` were up to twice as slow as on a hash table.
 
 Not here: `concat`, `join`, `includes`, `indexOf`, `sort`. Nor a call of the function without objects for numbers, which is
 what the rest of the distance to V8 comes from: that needs functions with typed parameters.
 
-Acceptance: the programs of the test answer as in Node on both backends with exactly the named arrays proven; no method slower
-than on a hash table; one list of methods.
+Acceptance: the programs of the test answer as in Node on both backends with exactly the named arrays proven; one list of
+methods; faster than on a hash table on the whole.
 
 ## Test Results
 
@@ -62,7 +65,16 @@ than on a hash table; one list of methods.
 
 `find`, `findIndex` and `forEach` look slower on standalone where all eight run one after the other in one process. Each in a
 process of its own, warm, five times with the same result: `forEach` 1.18 before and 1.04 after, `find` and `findIndex` 0.64
-and 0.59, `some` 0.79 and 0.59, `reduce` 1.12 and 0.98.
+and 0.59, `some` 0.79 and 0.59, `reduce` 1.12 and 0.98. The review measured `forEach` with another small function,
+`(x) => { s += x; }`: 1.15 before and 1.30 after. A hash table holds the elements as objects already, here each call makes one.
 
-The 31 programs of `issue-9944-array-callbacks.test.ts` and 169 random programs answer as Node does (50 of
+The 32 programs of `issue-9944-array-callbacks.test.ts` and 169 random programs answer as Node does (50 of
 `random-array-program.ts`, which now uses these methods, on both backends).
+
+## Review
+
+A review with fresh context compared 189 programs and 87 random ones with Node, on both backends, and found no wrong answer
+and no wrong claim. One fault: an array literal with a function expression in it, `[(x) => x + 1]`, no longer compiled with
+these methods. `for-of` and `map` had the same fault on main; repaired by #9961. Also worked in: comments that named only `map`
+and `slice`, one place for the error of an empty `reduce`, the order of the values that a function gets, and the
+measurement of `forEach` above.

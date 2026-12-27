@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9115) Which arrays are only used as such: made by the code of `array-makers.ts` or by `map` or `slice` on
-// another, read and written under a number, asked for or given their `length`, changed by the methods below, and
+// (#9115) Which arrays are only used as such: made by the code of `array-makers.ts` or by a
+// method of another (`array-methods.ts`), read and written under a number, asked for or given their `length`, changed by the methods below, and
 // otherwise handed from one place of the file to another. Nothing can tell such an array from its elements and its
 // length. It may have holes: a read then finds undefined, because no index is found on its prototypes. (#9151) The
 // elements are numbers, or any values whose types are known.

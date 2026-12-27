@@ -162,8 +162,7 @@ const lowerReduce: Lowering = (call) => {
   const result = b.declareSlot("__reduced", { kind: "f64" });
   const first = args[1] && call.number(args[1]);
   if (first === undefined) {
-    const isEmpty = b.emitUnary("i32.eqz", b.emitVecLenI32(vector), I32);
-    emitThrowTypeErrorIf(b, isEmpty, "Reduce of empty array with no initial value", REALM_TYPE_ERROR);
+    throwIfNothingToReduce(b, b.emitUnary("i32.eqz", b.emitVecLenI32(vector), I32));
   }
   b.emitSlotWrite(result, first ?? b.emitVecGet(vector, i32(b, 0), F64, IN_BOUNDS));
   visit(
@@ -173,6 +172,10 @@ const lowerReduce: Lowering = (call) => {
   );
   return b.emitSlotRead(result);
 };
+
+/** For a `reduce` that has no value to start with. */
+export const throwIfNothingToReduce = (b: IrFunctionBuilder, isEmpty: IrValueId): void =>
+  emitThrowTypeErrorIf(b, isEmpty, "Reduce of empty array with no initial value", REALM_TYPE_ERROR);
 
 /** A sort without a comparison function orders the elements as text. */
 const lowerSort: Lowering = (call) => {

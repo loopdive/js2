@@ -68,9 +68,9 @@ export type SealedArray = ArrayKind & {
 
 export type SealedArrayCall = SealedArray & {
   readonly method: ArrayMethod;
-  /** (#9848) The array that `map` makes, where it is one of these too. */
+  /** (#9848) The array that a copying method makes, where it is one of these too. */
   readonly made: SealedArray | undefined;
-  /** (#9944) How many arguments the function reads that the method calls. */
+  /** (#9944) How many arguments the function that the method calls can read; 0 for a method that calls none. */
   readonly read: number;
 };
 

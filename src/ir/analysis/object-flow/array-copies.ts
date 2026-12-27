@@ -18,7 +18,7 @@ export const arraysTakenBy = (node: ArrayCopy["node"]): readonly ts.Expression[]
     ? node.elements.filter(api.isSpreadElement).map(({ expression }) => expression)
     : [(node.expression as ts.PropertyAccessExpression).expression];
 
-/** The arrays in `lacking`, which can have holes, and those that `slice` makes of them. A literal has no holes of others. */
+/** The arrays in `lacking`, which can have holes, and those that methods make of them. A literal has no holes of others. */
 export function withHoles(
   lacking: Iterable<AbstractObject>,
   copies: readonly ArrayCopy[],

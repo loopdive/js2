@@ -4,6 +4,11 @@ import { describeArrays, type Program } from "./helpers/array-programs.js";
 
 const PROGRAMS: readonly Program[] = [
   [
+    "functions",
+    "const a = [(x) => x + 1, (x) => x * 2]; const s = a.reduce((v, f) => f(v), 3); let n = 0; a.forEach((f) => { n = f(n); }); const g = a.find((f) => f(5) > 7); return s + n + g(2) + a.filter((f) => f(1) > 1).length;",
+    ["[(x) => x + 1, (x) => x * 2]", "a.filter((f) => f(1) > 1)"],
+  ],
+  [
     "every element, in turn",
     "const a = [1.5, -0, NaN]; a.push(4); let s = ''; a.forEach((x, i, of) => { s += show(x) + i + (of === a); }); return s + show(a.forEach((x) => x));",
     ["[1.5, -0, NaN]"],
