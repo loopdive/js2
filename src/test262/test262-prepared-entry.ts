@@ -65,6 +65,7 @@ import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js
 import { type ProgramSpeed, programSpeed } from "../compiler/program-performance-report.js";
 import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ProvenOperation } from "../ir/text/type-proofs.js";
+import { GivenUp } from "../ir/analysis/object-flow/given-up.js";
 import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import {
   type CompileBackend,
@@ -663,7 +664,8 @@ function present(
     libraries: [],
     writtenOver: new Map(),
   };
-  const analyze = (graph: Record<string, string>) => {
+  const givenUp = new GivenUp();
+  const analyze = (graph: Record<string, string>, holdsEvals = analysis.writtenOver.size > 0) => {
     const ast = analyzeMultiSource(
       graph,
       entryFile,
@@ -673,19 +675,22 @@ function present(
         skipSemanticDiagnostics: options.skipSemanticDiagnostics || "of-javascript",
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
         ...(standalone &&
-          standaloneSourceAnalysis({
-            isScript: scriptGoal,
-            sharesRealm: options.sharesRealm,
-            guardsKeys: options.guardKeys,
-            globalNames: options.globalNames,
-          })),
+          standaloneSourceAnalysis(
+            {
+              isScript: scriptGoal,
+              sharesRealm: options.sharesRealm,
+              guardsKeys: options.guardKeys,
+              globalNames: options.globalNames,
+            },
+            givenUp,
+          )),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
-    if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
+    if (readable && !holdsEvals) keepSourcePlaces(ast.entryFile, source, readable);
     return withoutDiagnostics(
       markedAsWritten(ast, analysis.writtenOver),
       (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryName(analysis.libraries, diagnostic),
@@ -734,7 +739,7 @@ function present(
   const asSupplied: Graph = { files: elidedFiles, ast: elidedAst, writtenOver: new Map() };
   if (!standalone || options.allowJs !== true) return compileWritten(asSupplied);
   // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
-  const inlined = withWrittenForms(elidedFiles, elidedAst, analyze, options);
+  const inlined = withWrittenForms(elidedFiles, elidedAst, (graph) => analyze(graph, true), options);
   const result = compileWritten(inlined);
   if (result.success || inlined.writtenOver.size === 0) return result;
   const supplied = compileWritten(asSupplied);

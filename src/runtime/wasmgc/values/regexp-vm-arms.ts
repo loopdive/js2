@@ -124,6 +124,8 @@ export const PENDING_PC = 32;
 export const PENDING_SP = 33;
 export const PENDING_FIRST = 34;
 export const REPEAT_COST = 35;
+export const EXIT_UNIT = 36;
+export const EXIT_PC = 37;
 
 /** The declared locals, in index order from `PC`: the same frame as the indices above. */
 export function runLocals(operands: Operands): LocalDef[] {
@@ -160,6 +162,8 @@ export function runLocals(operands: Operands): LocalDef[] {
           { name: "pendingSp", type: { kind: "i32" } },
           { name: "pendingFirst", type: { kind: "i32" } },
           { name: "repeatCost", type: { kind: "i32" } },
+          { name: "exitUnit", type: { kind: "i32" } },
+          { name: "exitPc", type: { kind: "i32" } },
         ] satisfies LocalDef[])),
   ];
 }

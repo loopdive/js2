@@ -77,7 +77,7 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { hideShadowed } from "./bindings/block-shadowing.js";
+import { enterLexicalScope } from "./bindings/block-shadowing.js";
 import { guardedKey } from "./dynamic/guarded-keys.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
@@ -314,7 +314,6 @@ import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
 import * as hoisting from "./functions/function-hoisting.js";
 import {
-  bindEntryLexicals,
   bindUninitialized,
   type CellBinding,
   dynamicCell,
@@ -1524,8 +1523,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     const first = lowerDynamicStoreOperand(ts.factory.createIdentifier(name), cx);
     cx.scope.set(name, { ...dynamicCell(first, cx.builder), bodyVar: body });
   }
-  hideShadowed(body, cx); // the function's own name, a local one: only `<module-init>` has module bindings
-  bindEntryLexicals(body.statements, cx);
+  enterLexicalScope(body, cx); // the function's own name, a local one: only `<module-init>` has module bindings
   assignFunctionValues(declarations, cx);
   return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);
 }
@@ -1534,12 +1532,10 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
  * (#7354 L0c) A block's entry on the Prepared lane (its statements, or a case block's clauses together): each function
  * declaration is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B one (§B.3.2)
  * records the var binding of its function or script, which its evaluation assigns (`evaluateBlockFunction`). A simple
- * catch parameter can hide that binding from ordinary reads without changing the Annex B target. (#8477) The
- * lexical declarations that code names before they run are bound first.
+ * catch parameter can hide that binding from ordinary reads without changing the Annex B target.
  */
 function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx): void {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
-  bindEntryLexicals(statements, cx);
   const declarations = statements.filter(ts.isFunctionDeclaration);
   for (const declaration of declarations) {
     const name = declaration.name!.text;
@@ -1565,7 +1561,7 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
 
 /** The entry of a block or a case block: `cx` for the code of the block. */
 function enterBlock(block: ts.Block | ts.CaseBlock, cx: LowerCtx): LowerCtx {
-  const own = hideShadowed(block, cx);
+  const own = enterLexicalScope(block, cx);
   hoistBlockFunctions(blockScopeStatements(block), own);
   return own;
 }
@@ -10583,7 +10579,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   const scriptVarHead =
     cx.moduleBindings !== undefined && isModuleInitVarList(stmt.initializer, moduleInitScriptVarModel(cx));
   if (stmt.initializer && scriptVarHead) lowerForInitializer(stmt.initializer, { ...cx, pendingLoopLabel: undefined });
-  const innerCx = hideShadowed<LowerCtx>(stmt, { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined });
+  const innerCx = enterLexicalScope<LowerCtx>(stmt, { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined });
   if (stmt.initializer && !scriptVarHead) lowerForInitializer(stmt.initializer, innerCx);
   const sharedHeadHost = {
     frame: (loop: LoopFrame<LowerCtx>) => lowerLoopFrame(stmt, { ...innerCx, pendingLoopLabel: loopLabel }, loop),

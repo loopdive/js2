@@ -8,9 +8,10 @@ import { branched } from "./branches.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { isException } from "./exceptions.js";
 import { bindArguments } from "./functions.js";
+import { generatorOf } from "./generators.js";
 import { Heap } from "./heap.js";
-import { keysOf } from "./dicts.js";
 import { iteratorOf, valuesOf } from "./iteration.js";
+import { hasClass, objectClass, typeClass } from "./objects.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
 import { Scope } from "./scope.js";
@@ -44,11 +45,15 @@ export interface LoopMemory {
 export class Evaluator {
   readonly heap = new Heap();
   readonly residual = new Residual();
+  readonly object = objectClass(this);
+  readonly type = typeClass(this);
   /** The library's, once the program has loaded it. */
   memory: LoopMemory | undefined;
   /** The exceptions whose handlers run, the innermost last. */
   readonly handled: Raised[] = [];
   private depth = 0;
+  /** Whether the code that runs belongs to a library. */
+  isInLibrary = false;
 
   constructor(
     readonly builtins: ReadonlyMap<string, Value>,
@@ -97,31 +102,41 @@ export class Evaluator {
   }
 
   construct(type: ClassObject, args: Arguments, at: Node): Value {
-    const made = new Instance(type);
+    const maker = type.find("__new__");
+    const made = maker
+      ? this.call(maker, { ...args, values: [type, ...args.values] }, at)
+      : type === this.object
+        ? refuse("object() is not supported", at)
+        : new Instance(type);
+    if (made.kind !== "instance" || !hasClass(made, type)) return made;
     if (isException(type)) made.cells.set("args", tuple(args.values));
     const initializer = type.find("__init__");
     if (initializer) {
       const result = this.call(initializer, { ...args, values: [made, ...args.values] }, at);
       if (result.kind !== "none") raise("TypeError", `__init__() should return None, not '${typeName(result)}'`, at);
-    } else if (args.values.length || args.keywords.size) refuse(`${type.name}() takes no arguments`, at);
+    } else if (!maker && (args.values.length || args.keywords.size)) refuse(`${type.name}() takes no arguments`, at);
     return made;
   }
 
   private callFunction(callee: FunctionObject, args: Arguments, at: Node): Value {
+    const { body, scope: outer } = callee;
+    return this.within(callee, at, () => {
+      const running = { callee, self: args.values[0] };
+      const scope = new Scope(bindArguments(callee, args, at), outer, outer.module, running);
+      if (callee.facts.isGenerator)
+        return generatorOf(this, scope, body, (node, step) => this.within(callee, node, step));
+      const end = runStatements(this, scope, body);
+      return typeof end === "object" ? end.value : NONE;
+    });
+  }
+
+  /** Run code of `callee`, which `at` asks for. */
+  private within<T>(callee: FunctionObject, at: Node, code: () => T): T {
     if (this.depth === MAX_DEPTH) refuse(`${callee.name}() calls itself too often at compile time`, at);
-    const { module } = callee.scope;
     const { position } = this.residual;
     this.depth++;
     try {
-      const end = this.inFile(module, at, () => {
-        const running = { callee, self: args.values[0] };
-        return runStatements(
-          this,
-          new Scope(bindArguments(callee, args, at), callee.scope, module, running),
-          callee.body,
-        );
-      });
-      return typeof end === "object" ? end.value : NONE;
+      return this.inFile(callee.scope.module, at, code);
     } finally {
       this.depth--;
       this.residual.position = position;
@@ -137,7 +152,7 @@ export class Evaluator {
       case "str":
         return [...value.value].map(str);
       case "dict":
-        return keysOf(value);
+        return value.inOrder();
       case "view":
         return value.read();
       default:
@@ -185,6 +200,8 @@ export class Evaluator {
 
   /** `run`, with messages that name a line of the program, and its file if that is another one than the caller's. */
   inFile<T>(file: FileScope, at: Node, run: () => T): T {
+    const caller = this.isInLibrary;
+    this.isInLibrary = file.isLibrary;
     try {
       return run();
     } catch (error) {
@@ -192,6 +209,8 @@ export class Evaluator {
       if (error instanceof Raised && file.isLibrary && !error.value) refuse(error.text, at);
       if (!(error instanceof PythonCompileError) || error.file) throw error;
       throw file.isLibrary ? new PythonCompileError(error.detail, at.position) : error.in(file.fileName);
+    } finally {
+      this.isInLibrary = caller;
     }
   }
 }
