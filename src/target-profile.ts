@@ -251,6 +251,12 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
 export const isWasiCommand = (options: TargetProfileInput | undefined): boolean =>
   resolveCompileTargetProfile(options).environment === "wasi";
 
+/** (#9668) What makes `options` those of the same program for linear memory. */
+export const linearMemoryOf = (options: TargetProfileInput) => ({
+  target: "linear" as const,
+  ...(isWasiCommand(options) ? { environment: "wasi" as const } : {}),
+});
+
 /** (#2796) Whether the module body runs from an export. A WASI host starts a Prepared program through one (#8920). */
 export const defersTopLevelInit = (options: TargetProfileInput & { readonly deferTopLevelInit?: boolean }): boolean =>
   options.deferTopLevelInit === true || isWasiCommand(options);

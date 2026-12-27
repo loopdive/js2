@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { OPTIMIZER_WARNING } from "./shared/contracts/optimizer-warning.js";
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { ts } from "./ts-api.js";
 import { markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
@@ -20,6 +21,7 @@ import {
   type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
+import type { LinearOnlyStep } from "./ir/prepared-program/linear-only-steps.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
 import { presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
@@ -60,6 +62,7 @@ import { emitWat } from "./emit/wat.js";
 import { withCustomSection } from "./emit/wasm-sections.js";
 import { profilePhase } from "./compile-profile.js";
 import { resolveCompileTargetProfile } from "./target-profile.js";
+import type { CompletedModule } from "./compiler/kernel-image.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
 import { optimizeBinaryAsync, requestedOptimization } from "./optimize.js";
 import { renderPreparedWit } from "./wit-generator.js";
@@ -566,8 +569,12 @@ export async function applyOptimize(
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
-    if (anchor && "statements" in anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning");
-    else result.errors.push({ message, line: anchor?.line ?? 0, column: anchor?.column ?? 0, severity: "warning" });
+    if (anchor && "statements" in anchor)
+      pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning", OPTIMIZER_WARNING);
+    else {
+      const { line, column } = anchor ?? { line: 0, column: 0 };
+      result.errors.push({ message, line, column, severity: "warning", code: OPTIMIZER_WARNING });
+    }
   };
   const requested = requestedOptimization(options);
   if (!requested) {
@@ -634,12 +641,14 @@ export interface PipelineInput {
    */
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
+  /** Adds what a frontend of another language needs in the module once all passes have run. */
+  completeModule?: (module: WasmModule) => CompletedModule;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */
 export type PipelineOutputContext = Pick<
   PipelineInput,
-  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent"
+  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent" | "completeModule"
 > & {
   readonly regExpSlots?: readonly number[];
   readonly preparedStartup?: Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>["startup"];
@@ -723,7 +732,11 @@ export function runPreparedIrPipelinePresentation(
   if (library)
     for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
       markOnCompiledLibrary(source, library.globals);
-  const requested = preparedPipelineRequest(input, unlowerableBodies);
+  const linearLacks = new Set<LinearOnlyStep>();
+  const requested = preparedPipelineRequest(
+    input.besideLinear ? { ...input, tellLinearOnlyStep: (step) => void linearLacks.add(step) } : input,
+    unlowerableBodies,
+  );
   if (requested.kind !== "request") return requested;
   const { request, targetProfile } = requested;
   const { options } = request.output;
@@ -760,6 +773,7 @@ export function runPreparedIrPipelinePresentation(
     startup: prepared.startup,
     artifacts,
     linearArtifacts: linear && preparedPipelineArtifacts(finalizePipelineModule(linear.output, emitted, linear.form)),
+    linearLacks,
     ...(finalization ? { finalization: finalization.receipt! } : {}),
   };
 }
@@ -816,17 +830,20 @@ function finalizePipelineModule(
   let regExpModule: Uint8Array | undefined;
   let encodingModule = mod;
   let startedWhileCompiling = false;
-  let emitOnLibrary: LoweredPreparedProgram["emitOnLibrary"];
+  /** Where part of the code was compiled beforehand. */
+  let emitLinked: LoweredPreparedProgram["emitOnLibrary"];
   let libraryModule: LibraryModule | undefined;
   try {
     if (input.preparedStartup)
       ({
         module: encodingModule,
         started: startedWhileCompiling,
-        emitOnLibrary,
+        emitOnLibrary: emitLinked,
         regExpModule,
       } = lowerPreparedProgram(mod, targetProfile, options, library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
+    const completed = input.completeModule?.(encodingModule);
+    if (completed) ({ module: encodingModule, emit: emitLinked } = completed);
   } catch (e) {
     return emitFailed(e);
   }
@@ -868,8 +885,8 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let sourceMapJson: string | undefined;
   try {
-    if (emitOnLibrary) {
-      ({ binary, libraryModule } = profilePhase("emit-binary", emitOnLibrary));
+    if (emitLinked) {
+      ({ binary, libraryModule } = profilePhase("emit-binary", emitLinked));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);

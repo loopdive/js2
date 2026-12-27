@@ -11,18 +11,21 @@ import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checke
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
-import { isWasiCommand, rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
+import { isWasiCommand, linearMemoryOf, rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import {
   compileMulti,
   linearResult,
   requiredPreparedPerformanceReport,
   requiredPreparedUnsupportedCode,
+  type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
 import { isInJavaScriptFile } from "../shared/js-source-file.js";
 import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
+import { OPTIMIZER_WARNING } from "../shared/contracts/optimizer-warning.js";
 import { type BridgedExport, callableExports, isIdentifierName } from "../value-bridge-exports.js";
+import type { KernelImage } from "../frontend/python/staged/kernels.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
@@ -36,7 +39,7 @@ import { joinPage, PAGE_ENTRY, type PageUse, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
-import { type CommandLibraries, programNeeds } from "./program-needs.js";
+import { areMetInNode, type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, OLDER_COMPILER, type Lack, refusedOptions, unsupported } from "./options.js";
 import { requestedOptimization } from "../optimize.js";
 import { optimizedLibrary } from "./compiled-library-store.js";
@@ -88,14 +91,17 @@ function duplicateSource(files: IrPathProgram["files"]): string | undefined {
 function requestLacks({ files, entry }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
-  if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
+  if (options.jsStringBuiltins && (target === "linear" || options.besideLinear || options.besideNative))
+    reasons.push("'jsStringBuiltins' with linear memory");
   if (options.threads && (target !== "linear" || isWasiCommand(options)))
     reasons.push("'threads' for anything but linear memory in a JavaScript engine");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
-  if (options.besideLinear && target !== "standalone") reasons.push(`'besideLinear' with target "${target}"`);
+  if (options.besideLinear && target !== "standalone" && target !== "wasi")
+    reasons.push(`'besideLinear' with target "${target}"`);
+  if (options.besideNative && target !== "wasi") reasons.push(`'besideNative' with target "${target}"`);
   if (options.webgpu && !isWasiCommand(options) && !isPythonFile(entry)) {
     reasons.push("'webgpu' for anything but a WASI command or a Python program");
   }
@@ -370,6 +376,22 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
   return JSON.stringify(map);
 }
 
+/** For a program with kernels, whose memory is only complete in the finished module: so it cannot start before. */
+async function kernelOptions(
+  image: KernelImage,
+  { deferTopLevelInit }: CompileOptions,
+): Promise<Pick<Test262CompileOptions, "deferTopLevelInit" | "completeModule">> {
+  const { startByItself, withKernelImage } = await import("../compiler/kernel-image.js");
+  return {
+    deferTopLevelInit: true,
+    completeModule: (program) => {
+      const completed = withKernelImage(program, image);
+      if (!deferTopLevelInit) startByItself(completed.module);
+      return completed;
+    },
+  };
+}
+
 const WHOLE_ANYWAY =
   "This program is one file: it needs none of js2's compiled libraries, or cannot be on one (docs/cli.md, --library-link).";
 
@@ -378,7 +400,14 @@ async function withOptimizedLibrary(result: CompileResult, options: CompileOptio
   const requested = requestedOptimization(options);
   if (!requested || !result.success || !result.libraryModule) return result;
   const { library, warning } = await optimizedLibrary(result.libraryModule, requested);
-  if (warning) result.errors.push({ message: `Library: ${warning}`, line: 0, column: 0, severity: "warning" });
+  if (warning)
+    result.errors.push({
+      message: `Library: ${warning}`,
+      line: 0,
+      column: 0,
+      severity: "warning",
+      code: OPTIMIZER_WARNING,
+    });
   return { ...result, libraryModule: library };
 }
 
@@ -401,6 +430,11 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
   const python = await withPythonModules({ ...provided, files }, options.webgpu ? "webgpu" : undefined);
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
+  const target = requestedCompileTarget(options);
+  if ((python.withKernels || python.image) && target !== "standalone") {
+    const message = `The arrays and clocks of Python's libraries compile for WasmGC only, not for target "${target}"`;
+    return failResult([entryRow(given.entry, message, "error")]);
+  }
   if (python.withKernels) {
     const { compileWithKernels } = await import("../compiler/python-program.js");
     return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
@@ -450,6 +484,9 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
   const provides = [...(library?.library.globals ?? []), ...(program.onGlobalObject ?? [])];
   const joined = { page: page?.globals, library: provides };
   const lacks = options.ir ? [] : programLacks(ast, lost, joined, libraries, options);
+  // It reads a global of Node and has no answer for the case that there is none. A page would lose what it has.
+  if (!isCommand && !page && options.platform === undefined && areMetInNode(lacks))
+    return compileOnIrPath(given, { ...options, platform: "node" });
   if (lacks.length > 0) return failResult(lackRows(lacks));
   const plain = javaScriptProgram(program.files, program.entry, ast, stores.edits, program.resolutions);
   const { system, webgpu } = libraries;
@@ -467,11 +504,11 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
     ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
     : javaScript.entry;
   const exportsJobs = hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand;
-  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library beside it, no
-  // text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
+  // An image holds neither frozen built-ins, guarded keys nor a time that stands still, has no library or kernels beside
+  // it, no text and one module for RegExp, and leaves a program neither the host's strings nor a source map.
   const { freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap, libraryLink } = options;
   const isOther =
-    [library, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
+    [library, python.image, freezeBuiltIns, guardKeys, hideTime, jsStringBuiltins, emitWat, sourceMap].some(Boolean) ||
     options.regExpLink === "separate";
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const image = isOther || usesHost ? undefined : imageFor(ast, libraryLink);
@@ -499,6 +536,7 @@ async function prepareForIr(given: IrPathProgram, options: CompileOptions) {
     lone: isLoneText(program),
     globalNames: opened?.globalNames,
     joinSources: python.joinSources?.(plain.nameOf),
+    kernels: python.image,
     hasBridgeEntry,
     exportsJobs,
     library,
@@ -522,7 +560,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   if ("success" in plan) return plan;
   const { javaScript, entry, undefine } = plan;
   const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
-  const compileWith = ({ files, waits, ...onImage }: OnImage) =>
+  const compileWith = async ({ files, waits, ...onImage }: OnImage) =>
     compileMulti(
       {
         ...javaScript.files,
@@ -538,13 +576,14 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         wholeProgram: { kind: "prepared-program-required", version: 1 },
         ...(plan.globalNames && { globalNames: plan.globalNames }),
         joinSources: plan.joinSources,
+        ...(plan.kernels && (await kernelOptions(plan.kernels, options))),
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
         hostServices: true,
         realmLibraries: plan.library && [plan.library],
         // The bridge to JavaScript carries texts in another way for linear memory, so the two programs differ.
-        besideLinear: options.besideLinear && !plan.hasBridgeEntry,
+        besideLinear: (options.besideLinear || options.besideNative) && !(plan.hasBridgeEntry && hasBridge(options)),
         ...onImage,
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
@@ -554,8 +593,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const wholeWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
-  // The primary and linear results can be edited independently.
-  const forResult = (rows: CompileError[]) => (options.besideLinear ? rows.map((row) => ({ ...row })) : rows);
+  // The results can be edited independently.
+  const forResult = (rows: CompileError[]) =>
+    options.besideLinear || options.besideNative ? rows.map((row) => ({ ...row })) : rows;
   const present = (result: CompileResult): CompileResult => ({
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
@@ -576,11 +616,18 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     dts: plan.dts,
   });
   const compiled = await withOptimizedLibrary(await applyOptimize(present(result), options, plan.anchor), options);
-  if (!options.besideLinear || !compiled.success) return compiled;
-  const linearOptions: CompileOptions = { ...options, target: "linear", besideLinear: false };
-  const shared = linearResult(result);
-  const linear = shared
-    ? await applyOptimize(present(shared), linearOptions, plan.anchor)
-    : await compileOnIrPath(given, linearOptions);
-  return { ...compiled, linear };
+  if (!compiled.success) return compiled;
+  let optimizedLinear: Promise<CompileResult> | undefined;
+  const linearProgram = async (laneWidth: CompileOptions["laneWidth"]): Promise<CompileResult> => {
+    const own = { ...options, ...linearMemoryOf(options), laneWidth, besideLinear: false, besideNative: false };
+    const shared = linearResult(result, laneWidth);
+    if (!shared) return compileOnIrPath(given, own);
+    // Both programs start from this one module, and wide lanes are no matter of the optimizer.
+    return (optimizedLinear ??= applyOptimize(present(shared), own, plan.anchor));
+  };
+  return {
+    ...compiled,
+    ...(options.besideLinear && { linear: await linearProgram(options.laneWidth) }),
+    ...(options.besideNative && { native: await linearProgram("open") }),
+  };
 }

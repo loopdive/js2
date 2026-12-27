@@ -24,9 +24,8 @@ import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { bindingOf, bindsBelow, lexicalVariableDeclarationOf, namesakesOf, unwrittenBindingOf } from "./ast-scope.js";
-import { fitsInt32, I32_MAX, I32_MIN, lastCounterValue, mirroredRelation } from "./counter-bounds.js";
+import { fitsInt32, lastCounterValue, mirroredRelation } from "./counter-bounds.js";
 import { isInside, isStoredTo } from "./loop-shape.js";
-import { isBitwiseOperator } from "./operand-admissibility.js";
 import { staticIntegerRange, type StaticIntegerRange, type StaticIntegerRangeContext } from "./static-numeric-range.js";
 import { stepOf } from "./update-step.js";
 import { isFunctionScopeBoundary, opensVarScope } from "../../shared/var-scopes.js";
@@ -71,7 +70,6 @@ export class CheckedBounds {
       const isShort = name.text === "length" && ts.isIdentifier(receiver) && this.hasShortLength(receiver);
       return isShort ? { min: 0, max: MAX_CHECKED_BOUND } : undefined;
     }
-    if (ts.isBinaryExpression(expression)) return bitwiseRange(expression, this.ranges);
     if (!ts.isIdentifier(expression)) return undefined;
     if (this.wasChecked(expression, this.declarations)) return { min: -MAX_CHECKED_BOUND, max: MAX_CHECKED_BOUND };
     const binding = unwrittenBindingOf(expression);
@@ -154,19 +152,6 @@ function isReadOrPush(array: ts.Identifier): boolean {
   if (!ts.isPropertyAccessExpression(parent) || parent.expression !== array) return false;
   if (parent.name.text === "length") return !isStoreTarget(parent);
   return parent.name.text === "push" && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
-}
-
-/** The range of a bitwise operation. One operand must be a known Number: two BigInts make a BigInt. */
-function bitwiseRange(
-  { left, operatorToken: { kind }, right }: ts.BinaryExpression,
-  ranges: StaticIntegerRangeContext,
-): StaticIntegerRange | undefined {
-  if (!isBitwiseOperator(kind)) return undefined;
-  if (!staticIntegerRange(ranges, right) && !staticIntegerRange(ranges, left)) return undefined;
-  const shift = integerLiteral(right) ?? 0;
-  if (kind === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken) return { min: 0, max: -1 >>> shift };
-  if (kind === ts.SyntaxKind.GreaterThanGreaterThanToken) return { min: I32_MIN >> shift, max: I32_MAX >> shift };
-  return { min: I32_MIN, max: I32_MAX };
 }
 
 /** Also what holds in the copy of a loop that runs when its check fails. */
