@@ -29,6 +29,7 @@ describe("#10194 the proven types of a program", () => {
     ["AbortController"],
     ["FormData"],
     ["btoa", "crypto"],
+    ["Request", "Response"],
     ["URL", "Headers", "Event", "ReadableStream"],
   ])("stay beside %s %s %s %s", (...globals) => {
     const named = globals.filter(Boolean);
@@ -72,6 +73,29 @@ describe("#10194 a private name", () => {
   });
 });
 
+/** `code(object)` reads a private name of an object that the analysis may not know. */
+const FAILURE = `${TWICE}
+  class Failure extends Error { #code = 1; constructor(code) { super(); if (code) this.#code = code; }
+    static code(object) { return object.#code; } static set(object, code) { object.#code = code; } }`;
+
+describe("#10194 an object that comes back from other code", () => {
+  it.each([
+    ["was thrown", `Promise.try(() => { throw new Failure("s"); }).catch((e) => twice(Failure.code(e)));`],
+    [
+      "is of the language",
+      `class Given { constructor(object) { return object; } }
+       class Marked extends Given { #mark = "s"; static of(object) { return object.#mark; } }
+       new Marked(Array.prototype); twice(Marked.of(Array[["proto", "type"].join("")]));`,
+    ],
+    [
+      "gets another value",
+      `const own = new Failure(); Promise.try(() => { throw own; }).catch((e) => { Failure.set(e, "s"); twice(Failure.code(own)); });`,
+    ],
+  ])("has its private names where it %s", (_, code) => {
+    expect(typesBeside([], `${FAILURE.slice(TWICE.length)} twice(1); ${code}`)).toEqual([]);
+  });
+});
+
 describe("#10194 a key that is not spelled", () => {
   it("means no private field", () => {
     const gives = (field: string) =>
@@ -96,6 +120,17 @@ describe("#10194 a key that is not spelled", () => {
     expect(typesBeside([], program)).toEqual([]);
   });
 });
+
+it.each(["standalone", "linear"] as const)(
+  "#10194 a program reads a private name of what it catches on %s",
+  async (target) => {
+    const program = `${FAILURE} let seen = 0; twice(1);
+      await Promise.try(() => { throw new Failure("s"); }).catch((e) => { seen = twice(Failure.code(e)).length; });
+      export function run() { return seen; }`;
+    expect((await runAll(program, ["run"], target)).values).toEqual([2]);
+  },
+  SLOW,
+);
 
 describe.each(["standalone", "linear"] as const)("#10194 programs with a class of the web platform on %s", (target) => {
   it(

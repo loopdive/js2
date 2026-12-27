@@ -36,7 +36,7 @@ export function exposeMembers(prototype: object): void {
     if (key !== "constructor") Object.defineProperty(prototype, key, { enumerable: true });
 }
 
-/** The same for a class of the web platform, whose members an enumeration shows. */
+/** Shows an enumeration the members of a class of the web platform, and gives the class as such a global. */
 export function globalClass(
   value: { readonly name: string; readonly prototype: object },
   entries = false,

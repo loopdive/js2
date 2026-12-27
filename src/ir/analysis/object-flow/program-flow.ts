@@ -238,9 +238,8 @@ export class ProgramFlow implements Machine {
     if (!isPrivate(key)) {
       found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
       if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
-    } else if (of.open)
-      for (const each of this.outside.withPrivateNames()) each.read(key, runOn(openPart(of)), found, NONE);
-    for (const each of this.#aboveOpen(of)) each.read(key, runOn(openPart(of)), found, NONE);
+    }
+    for (const each of this.#behindOpen(of, key)) each.read(key, runOn(openPart(of)), found, NONE);
     for (const type of of.types) {
       if (type === "undefined" || type === "null") continue;
       if (typeof type !== "string" && this.audit?.isMeant(type, key) === false) continue;
@@ -269,8 +268,14 @@ export class ProgramFlow implements Machine {
     return found;
   }
 
-  /** (#9417) An open value inherits from `Object.prototype`, which the file may have changed. An audit reports that itself. */
-  #aboveOpen({ open: isOpen }: Known): AbstractObject[] {
+  /**
+   * Where the file may have stored what an open value has. (#10194) Under a private name, that is all there is; and
+   * what it stored there in an open value, each other object can have.
+   * (#9417) Else, an open value inherits from `Object.prototype`, which the file may have changed. An audit reports
+   * that itself.
+   */
+  #behindOpen({ open: isOpen }: Known, key: Key): AbstractObject[] {
+    if (isPrivate(key)) return isOpen ? [this.outside.privateNames] : objectsOf(this.outside.anyObject);
     return isOpen && !this.audit ? objectsOf(this.builtIns.prototype("Object")) : [];
   }
 
@@ -301,7 +306,8 @@ export class ProgramFlow implements Machine {
     if (into.open && !isPrivate(key)) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
-    for (const each of this.#aboveOpen(into)) each.runSetters(key, runOn(openPart(into)));
+    if (into.open) for (const each of this.#behindOpen(into, key)) each.runSetters(key, runOn(openPart(into)));
+    if (isPrivate(key)) this.outside.privateNames.store(key, value, () => NONE);
     for (const object of this.outside.changed(into, key)) {
       if (typeof key !== "string" || key === "__proto__") object.list(UNSPELLED.store, this.source);
       const self = into.types.has(object) ? only(object) : openPart(into);
@@ -319,7 +325,9 @@ export class ProgramFlow implements Machine {
 
   /** The objects get an accessor. */
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known): void {
-    for (const object of this.outside.changed(into, key)) object.define(accessor, key, fn);
+    const places = this.outside.changed(into, key);
+    if (isPrivate(key)) places.push(this.outside.privateNames);
+    for (const object of places) object.define(accessor, key, fn);
     // The language itself reads the properties of its own objects.
     if (into.open || objectsOf(into).some(({ isBuiltIn }) => isBuiltIn)) this.outside.handOutLoose(fn);
   }

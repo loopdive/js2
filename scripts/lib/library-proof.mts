@@ -3,11 +3,10 @@
 import { CONSOLE_PARTS, consoleWith } from "../../src/compiler/console-library.js";
 import { GLOBAL_LIBRARIES, LIBRARY_GLOBALS } from "../../src/compiler/global-libraries.js";
 import { GLOBAL_OBJECT_NAMES } from "../../src/shared/intrinsic-prototype-writes.js";
-import type { SourceSupply } from "../../src/compiler/realm-library-supply.js";
 import type { Finding } from "../../src/ir/analysis/object-flow/audit.js";
 import type { Shared } from "../../src/ir/analysis/object-flow/provenance.js";
 import { engineProperty } from "../../src/ir/analysis/object-flow/engine-properties.js";
-import { withUses } from "../../src/compiler/realm-library-supply.js";
+import { type SourceSupply, withUses } from "../../src/compiler/realm-library-supply.js";
 import { joinWebLibrary, WEB_LIBRARY_PARTS } from "../../src/compiler/web-library.js";
 import { ts } from "../../src/ts-api.js";
 import { auditWhile } from "../npm-globals/audit-source.mts";

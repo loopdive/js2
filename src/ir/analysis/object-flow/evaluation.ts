@@ -194,10 +194,10 @@ export class Evaluation {
   }
 
   #keys(spelled: ts.Expression | undefined, value: Known): readonly Key[] {
-    return this.#spelledKeys(spelled, value).map(ordinaryKey);
+    return this.#anyKeys(spelled, value).map(ordinaryKey);
   }
 
-  #spelledKeys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
+  #anyKeys(spelled: ts.Expression | undefined, { types, open: unknown }: Known): readonly Key[] {
     const node = spelled && skipOuterExpressions(spelled);
     if (node && api.isNumericLiteral(node)) return [node.text];
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;

@@ -38,8 +38,8 @@ What keeps the audit of #9067 from the proof, and where it changes:
   So what a private field holds counted as given to other code, and the audit of `URL` did not end. Only the code of a
   class can spell a private name: `spells` in `objects.ts` leaves them out. In turn, an ordinary key such as `"#a"`
   counts as one that is not spelled (`ordinaryKey`), so the two never meet. This holds for each program with private
-  fields. An unknown object can still be one that the file has made and given away, so a private name leads from it to
-  all of those (`Outside.withPrivateNames`), for a read, a call and a store.
+  fields. An unknown object can still have such a name: `Outside.privateNames` holds all that the file
+  stores under each, whatever object gets it, and a read, a call and a store through an unknown object use it.
 - **Names of globals.** `defineClass` in `src/stdlib/web/values.ts` defined a global by `value.name`, which the proof
   can not tell. Each file spells the global that it defines now, with `globalClass` or `globalValue` for the descriptor.
 - **Joined parts.** A program gets the parts of the web library that it needs as one text, one of 560. The facts hold the
@@ -54,9 +54,13 @@ What keeps the audit of #9067 from the proof, and where it changes:
 ## Result
 
 Proven: `URL`, `URLSearchParams`, `Headers`, `DOMException`, `btoa`, `atob`, `Event`, `CustomEvent`, `EventTarget`,
-`AbortController`, `AbortSignal`, `ReadableStream`, `Blob`, `File`, `FormData`, `crypto`.
+`AbortController`, `AbortSignal`, `ReadableStream`, `Blob`, `File`, `FormData`, `crypto`,
+`Request`, `Response`.
 
 Not proven: `structuredClone` stores under keys and calls methods that it finds in the program's objects.
-`WritableStream`, `Request` and `Response` take the audit over its limit of calls.
+`WritableStream` takes the audit over its limit of calls.
 
 The second program does not gain: its time goes into the objects that each addition makes, not into unknown types.
+
+Checked against real values with `checkClaims`: 250 small programs that let objects with private names escape, or have
+ordinary keys such as `"#a"`, and four npm packages with private fields. No proven type was wrong.

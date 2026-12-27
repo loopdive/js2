@@ -53,5 +53,6 @@ export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
   "de9fde83aab16995", // web-streams
   "4d6329d767ddc580", // web-blobs
   "bf1963950fcfa3a7", // web-forms
+  "7ee62247608d13b6", // web-messages
   "8fcd266a3d91f7a8", // web-crypto
 ]);

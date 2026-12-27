@@ -45,9 +45,8 @@ describe("#10137 what is stored about the libraries", () => {
       "text-decoder": ["utf8Bytes"],
       "text-encoder": ["constructor", "write", "end", "malformed", "begin"],
       web: [
-        // For the parts that are not proven: `Request`, `Response` and `WritableStream`.
-        ...["normalUrl", "first", "forgetStrategy", "readBytes", "writeMultipart"],
-        ...["constructor", "indexOfBytes", "readMultipart"],
+        // For `WritableStream`, which is not proven.
+        ...["first", "forgetStrategy"],
         // Of the two classes for hashes, for Node's `crypto`.
         ...["size", "copy", "block", "size", "copy"],
       ],
