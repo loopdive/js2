@@ -20,7 +20,7 @@ function test() {
   return out.join() + h.p.x + h.n;
 }`;
 
-/** What converts `H` by an operator or a key, which must not cost `P` its layout. */
+/** What converts `H` by an operator or a key, which must cost neither `P` nor (#10199) `H` its layout. */
 const LEAVES: Record<string, string> = {
   "a key": `var o = {}; o[id(h)] = 1; out.push(Object.keys(o));`,
   "a comparison": `out.push(id(h) < 3, h == "[object Object]");`,
@@ -58,11 +58,11 @@ const RUNS: readonly string[] = [
 
 describe("#10050 what a conversion reaches", () => {
   it.each(Object.entries(LEAVES))("keeps the layout of what an object holds that %s converts", (_name, use) =>
-    check(program("", use), ["P"]),
+    check(program("", use), ["H", "P"]),
   );
 
   it("also where the program has the conversion method", () =>
-    check(program(`H.prototype.toString = function () { return "h" + this.p.x; };`, LEAVES["a key"]!), ["P"]));
+    check(program(`H.prototype.toString = function () { return "h" + this.p.x; };`, LEAVES["a key"]!), ["H", "P"]));
 
   it.each(RUNS)("knows what runs in Node: %s", async (code) => {
     const { wrong, calls } = await comparedWithNode(code);

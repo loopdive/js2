@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import typescript from "typescript";
 import type { Known } from "../../src/ir/analysis/object-flow/known.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
+import { canMeet, INDEX, NUMBERED } from "../../src/ir/analysis/object-flow/objects.ts";
 import { type FieldType, type SealedLayout, sealedLayouts } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import { wrappedSource } from "../../scripts/lib/wrapped-source.mts";
 import { typeName } from "../../scripts/lib/type-view/spots.mts";
@@ -83,10 +84,16 @@ function calledWith(node: ts.Expression, value: unknown): { call: ts.CallExpress
     : undefined;
 }
 
-/** What an object has that its layout does not say; before its constructor is done, fields can still be missing. */
+/** The names that keys such as `i` and `name + i` can have. */
+const isElement = (name: string): boolean => canMeet(INDEX, name) || canMeet(NUMBERED, name);
+
+/**
+ * What an object has that its layout does not say; before its constructor is done, fields can still be missing. (#10187) A
+ * layout says nothing of elements, which a struct holds elsewhere.
+ */
 export function differsFrom({ fields }: SealedLayout, value: object, isDone: boolean): string | undefined {
   const own = Object.getOwnPropertyDescriptors(value);
-  const other = Object.keys(own).find((name) => !fields.some((field) => field.name === name));
+  const other = Object.keys(own).find((name) => !isElement(name) && !fields.some((field) => field.name === name));
   if (other) return `has the field ${other}`;
   for (const { name, type } of fields) {
     // Only its class can look at a private field.
