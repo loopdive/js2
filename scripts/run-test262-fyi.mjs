@@ -172,7 +172,9 @@ function testWorkerOptions(test) {
 
 function resultPhase(result) {
   if (result.status === "compile_timeout") return "timeout";
-  if (result.status === "compile_error" || (result.reachedTest === false && !result.isException)) return "compile";
+  // A negative test that the compiler rejects as it should passes with the front end's report.
+  if (result.status === "compile_error" || result.preparedFrontendReport) return "compile";
+  if (result.reachedTest === false && !result.isException) return "compile";
   return "runtime";
 }
 

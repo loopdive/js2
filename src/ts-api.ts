@@ -259,10 +259,9 @@ export function forEachChild<T>(
   // TS7 native-preview AST nodes carry `forEachChild` as a prototype method.
   // typescript@5 nodes do NOT have this method on the prototype, so this check
   // distinguishes the two without a backend-detection round-trip.
-  const inst = (node as unknown as { forEachChild?: (cb: (n: ts.Node) => T | undefined) => T | undefined })
-    .forEachChild;
+  const inst = (node as unknown as { forEachChild?: ts.Node["forEachChild"] }).forEachChild;
   if (typeof inst === "function") {
-    return inst.call(node, cbNode);
+    return inst.call(node, cbNode, cbNodeArray) as T | undefined;
   }
   return ts.forEachChild(node, cbNode, cbNodeArray);
 }

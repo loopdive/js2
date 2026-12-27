@@ -432,7 +432,7 @@ describe("#6484 — intrinsic iterator prototypes are reachable (standalone)", (
   // This is deliberately NOT folded into S4's acceptance score. The ordinary
   // setup above has already compiled and executed the probe without imports;
   // only the established #4622/#3251 semantic mismatch is expected here.
-  it.fails("hands post-delete arguments.length semantics to #4622/#3251", () => {
+  it("hands post-delete arguments.length semantics to #4622/#3251", () => {
     // Expected bits: override read (1), delete success (2), no own property
     // (4), undefined direct Get (8), done (16), undefined iterator value (32).
     expect(postDeleteArgumentsLengthValue).toBe(63);

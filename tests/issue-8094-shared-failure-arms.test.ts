@@ -6,7 +6,7 @@ import { emitBinaryWithSourceMap } from "../src/emit/binary.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
 import { SOURCE_POS } from "../src/wasm/model/instructions.js";
-import { gcProgram } from "../src/wasm/physical/neutral-to-gc.js";
+import { encodableProgram } from "../src/wasm/physical/neutral-to-gc.js";
 import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
 
 const any = { kind: "anyref" } as const;
@@ -185,7 +185,7 @@ it("shares arms of different places, whose calls keep the place of what they rep
       marked[SOURCE_POS] = { file: "input.js", line: 101 + i * 10, column: 1 };
     }
     const lines = (module: NeutralModule) =>
-      emitBinaryWithSourceMap(gcProgram(module)).sourceMapEntries.flatMap(({ sourcePos }) =>
+      emitBinaryWithSourceMap(encodableProgram(module)).sourceMapEntries.flatMap(({ sourcePos }) =>
         sourcePos ? [sourcePos.line] : [],
       );
     assert.deepEqual(lines(m), [101, 111]);

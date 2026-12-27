@@ -1,23 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of strings and regular expressions give and call.
-import { From, join, type Known, NUMBER, objectsOf, only, open, STRING, UNDEFINED } from "../known.js";
+import { From, join, type Known, NUMBER, only, open, STRING, UNDEFINED } from "../known.js";
 import { argument, argumentsFrom, SYMBOL } from "../objects.js";
-import { type Call, first, type Row } from "./calls.js";
+import { type Call, callAdded, first, type Row } from "./calls.js";
 
 /** What the method of a string gives, unless its argument finds a method of the file for it. */
 const unlessDelegated =
   (row: (call: Call) => Known): Row =>
   (call) => {
-    const { self, args, at } = call;
-    const { machine } = call.in;
+    const { self, args } = call;
     const pattern = first(call);
-    const finds = [...objectsOf(pattern), ...objectsOf(machine.above(pattern, at))];
-    const added = (name: string): Known => join(...finds.map((object) => object.added(name)));
     return join(
       row(call),
-      machine.call(added(SYMBOL), pattern, { listed: [self, ...args.listed.slice(1)], more: args.more }, at),
-      machine.call(added("exec"), pattern, { listed: [STRING] }, at),
+      callAdded(call, pattern, SYMBOL, { listed: [self, ...args.listed.slice(1)], more: args.more }),
+      callAdded(call, pattern, "exec", { listed: [STRING] }),
     );
   };
 
@@ -25,7 +22,7 @@ const matches = ({ at, in: builtIns }: Call): Known => join(builtIns.match(at), 
 
 const replace = ({ args, at, in: { machine } }: Call): Known => {
   const more = join(only("string", "number", "undefined"), open("groups of a match", at, From.given));
-  machine.call(argument(args, 1), UNDEFINED, { listed: [STRING], more }, at);
+  machine.convert(machine.call(argument(args, 1), UNDEFINED, { listed: [STRING], more }, at), "part of a text", at);
   return STRING;
 };
 

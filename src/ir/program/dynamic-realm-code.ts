@@ -26,6 +26,8 @@ export const REALM_CODE_PARAMETERS = ["kind", REALM_CODE_COUNT, ...REALM_CODE_AR
 export const UNKNOWN_REALM_CODE = "__js2wasm_unknown_realm_code";
 /** That call in the function's code. */
 export const REALM_CODE_STOP = `${UNKNOWN_REALM_CODE}()`;
+/** The kind of a call that asks whether the text `a`, one of the function's, is no program. */
+export const IS_NO_PROGRAM = "is no program";
 /** The private entry that throws the SyntaxError of a text that is no program, of the realm it runs in. */
 export const INVALID_REALM_CODE = "__js2wasm_invalid_realm_code";
 /** The private entry that answers the [[Prototype]] of a function, which a function made in another realm has not. */

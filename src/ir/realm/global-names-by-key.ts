@@ -71,6 +71,13 @@ export const argumentKeys = (node: ts.Node): SpelledKeys | undefined =>
       }
     : undefined;
 
+/** (#10175) `Object.getOwnPropertyDescriptors(globalThis)` reads the value of every key the object has. */
+export const describedKeys = (node: ts.Node): SpelledKeys | undefined =>
+  ts.isCallExpression(node) && memberKey(node.expression)?.keys[0] === "getOwnPropertyDescriptors"
+    ? { keys: EVERY_GLOBAL, objects: node.arguments }
+    : undefined;
+const EVERY_GLOBAL: readonly string[] = [...HELD_GLOBALS.keys()];
+
 /** The key of a member access: `globalThis.f`, `this["f"]`. */
 export function memberKey(node: ts.Node): SpelledKeys | undefined {
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;

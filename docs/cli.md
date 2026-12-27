@@ -216,6 +216,22 @@ The choice never changes what the program computes. With the `compile()` API it 
 js2wasm add.ts --prefer compact
 ```
 
+### `--optimizer llvm`
+
+With `--target linear`: LLVM optimizes the finished module, then `wasm-opt` does. The program is often
+faster and larger, and the build takes longer. Memory, exports and imports stay the same.
+
+It needs `clang` 18 or newer that can make WebAssembly (Debian and Ubuntu: `apt install clang`, macOS:
+`brew install llvm`; Apple's own clang cannot). The variable `CC` names another one. Without such a clang the
+build fails, as it does with `-O0`, `--prefer quick-build`, a source map or another target: LLVM is never left
+out silently. `-O1` and `--prefer compact` choose LLVM's level too, all others are its `-O2`. `--cache-dir`
+keeps no finished program, because it does not know which clang made it. With the `compile()` API it is
+`{ target: "linear", optimizer: "llvm" }`, which also turns `optimize` on.
+
+```bash
+js2wasm app.js --target linear --optimizer llvm
+```
+
 ## Target flags
 
 ### `--target <t>`
@@ -395,6 +411,15 @@ command with status 1. An exported function that a host calls first runs the mod
 `main` before it. A top-level `await` that nothing can end gives status 13, as in
 Node.
 
+### `--experimental-decorators`
+
+The decorators of TypeScript files are TypeScript's older ones, as with
+`"experimentalDecorators": true` in a `tsconfig.json`: a decorator gets the prototype or
+the class, the key and the property descriptor, and parameters can have decorators. From
+JavaScript: `{ experimentalDecorators: true }`. Without the option decorators are the ones
+of the ECMAScript proposal, and code that is plainly written for the older ones is an
+error. js2 does not write the types that `emitDecoratorMetadata` asks for.
+
 ### `--guard-keys`
 
 `object[key]` finds only what the program stored. With a key that the source does not
@@ -502,7 +527,7 @@ them, so keep secrets in another process. [What it does and what it does not](un
 
 ### `--native`
 
-Writes a program for the machine you are on, `<name>` without an extension, in place of the WebAssembly files:
+Writes a program for the machine you are on, `<name>` without an extension (`<name>.exe` on Windows), in place of the WebAssembly files:
 
 ```bash
 js2wasm app.js --native
@@ -510,12 +535,21 @@ js2wasm app.js --native
 ```
 
 It compiles for linear memory and gives LLVM's text form of the result to clang. Building needs clang 15
-or newer (`apt install clang`, or `xcode-select --install` on macOS); set `CC` for a certain one. The program needs
+or newer; set `CC` for a certain one. The program needs
 nothing: arguments, environment, standard input, files and timers work as in a WASI command
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
 directories.
 
-- Linux and macOS. It is tested on Linux x86-64.
+- Linux, macOS and Windows. It is tested on Linux and Windows with an x86-64 processor and on macOS with an ARM one.
+
+  | System | clang |
+  | --- | --- |
+  | Linux | `apt install clang` or the package of your distribution |
+  | macOS | `xcode-select --install` |
+  | Windows | `winget install LLVM.LLVM`, and the C++ tools of [Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) |
+
+- On Windows the program is `<name>.exe`, and it can be neither a server on a socket that it is started with nor use WebGPU. The names in
+  `process.env` have to be spelled as in the system there, so `Path`, and timers wait while a line is typed.
 - The program uses all instructions of the processor it is built on, among them wide vectors (AVX2, AVX-512), which clang
   uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
   `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
@@ -724,6 +758,24 @@ the compiler from knowing something, each with all that follows from it.
 - For unused code the share is a part of the source text. `eval`, `import()`,
   `require` and a namespace object that is used as a value can use any function,
   so js2 leaves none out.
+
+Then comes what makes the program slow to compile: the code that takes js2 the
+most work while it follows the values through the program.
+
+```text
+  40.1 %  yaml.js:158  Object.defineProperty(t,e,{get:n,enumerable:!1})
+          js2 can not tell the names of the properties that this defines, so many others may run their functions
+          fix: write out the names
+```
+
+- The share is a part of that work, not a time. It is the same in each run, but
+  another version of js2 can divide the work differently.
+- Such helpers often come from a bundler. js2 needs none of those where it
+  compiles the modules themselves.
+- Above a limit js2 gives up following the values, and the report says so. The
+  program still works, but its objects are slower. No single place has to stand
+  out then.
+- A program that takes little work has no such part.
 
 Last come waits that could run at the same time, as in
 `const a = await f(id); const b = await g(id);`, with the line that does it. js2

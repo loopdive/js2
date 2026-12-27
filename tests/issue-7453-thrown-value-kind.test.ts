@@ -78,7 +78,7 @@ throw new Test262Error("TypeError: x");`,
 
 // #8896 gap: the test262 entry stops with "__ir_named_write_throw has no canonical declaration" for a module whose
 // exported function calls one that holds a constructor writing `this.message`. The public `compile` takes it.
-const NOT_COMPILED = new Set(["a constructor function's instance", "an error class instance"]);
+const NOT_COMPILED = new Set(["an error class instance"]);
 
 async function thrownBy(body: string) {
   const source = `export function test(): number { run(); return 1; }\nfunction run(): void { ${body} }`;

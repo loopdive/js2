@@ -108,6 +108,9 @@ machine):
 - The copy for the usual turns of a loop ([#10111](10111-array-loops.md)), which landed in between, is left by its tests,
   so no loop with a test for null was divided any more. With `threads`, a loop whose tests answer the same in each turn
   gets none: the division has them asked in front as well.
+- js2's own library writes bytes through functions whose body never runs, because the compiler puts a call of the host in
+  its place (`__js2b_store_bytes`). The body says nothing of what becomes of the array, so an array that gets there keeps
+  the form of the realm.
 
 ### Not proven, and as slow as before
 

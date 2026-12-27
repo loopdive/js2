@@ -32,7 +32,6 @@ export function evaluatedProgram(
   const python = new PythonCode(residual.statements, {
     ...home,
     firstGlobal: kernels.module.globals.length,
-    exportsFunctions: false,
     foreign: kernels,
     unitId: (ordinal) => unitId(() => functionOf(python.functions[ordinal]!)),
   });

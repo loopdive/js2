@@ -65,7 +65,7 @@ function runOracle(program: GeneratedProgram): { value?: number; error?: string 
 async function runWasm(
   program: GeneratedProgram,
 ): Promise<{ value?: number; error?: string; phase: "compile" | "runtime" | "ok" }> {
-  const r = await compile(program.source, { fileName: `fuzz-${program.seed}.ts` });
+  const r = await compile(program.source, { fileName: `fuzz-${program.seed}.ts`, prefer: "quick-build" });
   if (!r.success) {
     return { error: `compile: ${r.errors[0]?.message ?? "unknown"}`, phase: "compile" };
   }

@@ -8,13 +8,14 @@ import { irUnitFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/nodes.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import { VM_FILE } from "../../shared/contracts/node-library-files.js";
+import { isRealmCodeFile } from "../realm-library/program-parts.js";
 import { REALM_CODE } from "../program/dynamic-realm-code.js";
 
 /** Whether `node` is the function of the texts. */
 export const isRealmCode = (node: ts.Node | undefined): node is ts.FunctionDeclaration =>
   node !== undefined && ts.isFunctionDeclaration(node) && node.name?.text === REALM_CODE;
 
-/** That function as a call's target, at the end of the entry or the private vm module. */
+/** That function as a call's target, at the end of the entry, the private vm module or the Script beside the modules. */
 export function realmCodeOf(
   {
     unitIdByDeclaration,
@@ -23,7 +24,7 @@ export function realmCodeOf(
   entry: ts.SourceFile,
   sources: readonly ts.SourceFile[],
 ): IrFuncRef | undefined {
-  const holder = sources.find((source) => source.fileName === VM_FILE) ?? entry;
+  const holder = sources.find((source) => source.fileName === VM_FILE || isRealmCodeFile(source)) ?? entry;
   const last = holder.statements.at(-1);
   if (!isRealmCode(last)) return undefined;
   const unitId = unitIdByDeclaration.get(last)!;
