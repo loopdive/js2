@@ -17,12 +17,11 @@ import {
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { callersOf } from "../../../wasm/physical/body-contents.js";
+import { callersOf, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
-import { type inspectReceiverSites } from "./receiver-helper-sites.js";
 import type { HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
@@ -206,25 +205,25 @@ export function reserveFourCopySlots(
   mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   layout: ReturnType<typeof helperLayout>,
-  calls: typeof inspectReceiverSites,
 ): string[] {
   const target = slots.records?.copyFour;
   if (target === undefined) return [];
-  const matches = directCallMatcher(mod);
   const added = new Set<number>();
   const batches = new Map<string, number[]>();
+  const sought = seek([], mod, { calls: [target] });
   for (const fn of mod.functions)
-    calls(fn, (ops, i, op) => {
-      if (!matches(op, target)) return;
+    for (const row of rowsOf(fn.body, sought)) {
+      const { ops, i, op } = siteAt(row);
+      if (op.op !== "call") continue;
       const keys = literalKeys(mod, slots, ops, i);
-      if (!keys) return;
+      if (!keys) continue;
       if (new Set(keys).size === keyCount) batches.set(keys.join(","), keys);
-      if (added.size >= keyCount) return;
+      if (added.size >= keyCount) continue;
       const missing = keys.filter((key) => layout.ownSlot(key) === undefined);
-      if (missing.length !== 1) return;
+      if (missing.length !== 1) continue;
       layout.reserve(missing[0]!, false);
       added.add(missing[0]!);
-    });
+    }
   // Each private marker costs one cell on every promoted receiver.
   return [...batches]
     .filter(([, keys]) => keys.every((key) => layout.ownSlot(key) !== undefined))
