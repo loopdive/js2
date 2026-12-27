@@ -7,7 +7,7 @@ export interface BoundNames {
   readonly globals: readonly string[];
   /** Once for each place that binds the variable. */
   readonly variables: readonly string[];
-  /** Those of functions, classes and imports. */
+  /** Those of functions, classes, imports and caught exceptions. */
   readonly definitions: readonly string[];
 }
 
@@ -42,6 +42,9 @@ export function boundNames(statements: readonly Statement[]): BoundNames {
       case "with":
         statement.items.forEach(({ target }) => bind(target));
         return;
+      case "try":
+        definitions.push(...statement.handlers.flatMap(({ name }) => name ?? []));
+        return;
       case "delete":
         statement.targets.forEach(bind);
     }
@@ -71,5 +74,10 @@ function eachStatement(statements: readonly Statement[], visit: (statement: Stat
     if (statement.kind === "if") eachStatement([...statement.then, ...statement.otherwise], visit);
     else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
       eachStatement(statement.body, visit);
+    else if (statement.kind === "try") {
+      const { body, handlers, otherwise, last } = statement;
+      for (const part of [body, ...handlers.map((handler) => handler.body), otherwise, last])
+        eachStatement(part, visit);
+    }
   }
 }

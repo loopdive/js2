@@ -136,6 +136,10 @@ unchanged `model.py` ends as one loop over the letters that calls kernels.
 | Loops and branches on values of the run: `loops.ts`, `branches.ts`, with `heap.ts` to try a pass and undo it | stay in the residual program |
 | `torch`, in Python: `torch/{tensors,modules,functions,initialization}.ts` | compile time, down to addresses |
 | Matrix products, softmax and the like, in C: `torch/kernels.ts`, compiled by `src/frontend/c/` | the same Wasm module |
+| The memory of the arrays, in C, for every library: `memory-kernels.ts` | the same Wasm module |
+
+`libraries.ts` lists the libraries: their modules in Python, and the kernels in C that `_kernels` gives them. Only the
+C of libraries that the program imports is read. `standard/` has the modules of Python's own library.
 
 The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal with the line. Known differences:
 
@@ -145,6 +149,8 @@ The rule holds here too: what CPython or PyTorch 2 on a CPU does, or a refusal w
 - An exception of `torch` has PyTorch's type, not always all of its text. A limit of our `torch` that only shows while
   the program runs, such as a size that turns out to be 1, ends it with `NotImplementedError`.
 - The order of a set of texts is that of insertion; Python's changes from run to run. The order of other sets is refused.
+- `raise` and `try` work on exceptions that the compiler meets. A `try` is refused if the code left in it could raise
+  when it runs.
 - Autograd does not exist: a loss is computed, a backward pass is refused.
 - WasmGC backend only.
 
@@ -170,7 +176,7 @@ gives. CPython's C code does the operation. `objects/` has:
 | `prelude.ts` | texts and errors on their way across, in Python |
 | `library.ts` | what a program takes from `third_party/cpython/objects.wasm` |
 
-Not supported yet: objects in fields and in lists with a declared type, comprehensions, `lambda`, functions as values, `*` in calls and lists,
+Not supported yet: objects in fields and in lists with a declared type, comprehensions, `lambda`, functions as values, bit operators, `*` in calls and lists,
 attributes with two underscores in front, `try`, `hash`, the linear backend.
 
 The module's own code and functions with all their types keep the bound of `int`. In a function that leaves out the type

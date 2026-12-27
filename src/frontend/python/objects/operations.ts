@@ -4,11 +4,11 @@ import type { IrValueId } from "../../../ir/core/nodes.js";
 import { irBool } from "../../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "../body.js";
 import { refuse } from "../diagnostics.js";
-import type { ArithmeticOperator, ComparisonOperator, Node, NumberComparison } from "../syntax.js";
+import type { ComparisonOperator, Node, NumberComparison, NumberOperator } from "../syntax.js";
 import { F64, OBJECT } from "../types.js";
 import { i32 } from "./runtime.js";
 
-const ARITHMETIC: Readonly<Record<Exclude<ArithmeticOperator, "@">, string>> = {
+const ARITHMETIC: Readonly<Record<Exclude<NumberOperator, "@">, string>> = {
   "+": "Add",
   "-": "Subtract",
   "*": "Multiply",
@@ -21,7 +21,7 @@ const ARITHMETIC: Readonly<Record<Exclude<ArithmeticOperator, "@">, string>> = {
 /** `inPlace`: a list that is on the left changes. */
 export function arithmetic(
   body: PythonBody,
-  operator: Exclude<ArithmeticOperator, "@">,
+  operator: Exclude<NumberOperator, "@">,
   left: PythonValue,
   right: PythonValue,
   inPlace: boolean,

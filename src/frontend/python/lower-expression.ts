@@ -15,6 +15,7 @@ import {
   intConstant,
   isCalculable,
   isNumberComparison,
+  isNumberOperator,
   MAX_INT,
   negated,
   numberOf,
@@ -144,6 +145,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
           texts.map(({ id }) => id),
         );
   },
+  plus: unsupported("'+' in front of a value is"),
+  invert: unsupported("'~' is"),
   negate: (body, { operand }) => {
     const value = lowerExpression(body, operand);
     if (isNumeric(value.type)) return negated(body, numberOf(body, value));
@@ -239,6 +242,7 @@ export function operated(
 ): PythonValue {
   const { objects } = body;
   if (
+    isNumberOperator(operator) &&
     isNumeric(left.type) &&
     isNumeric(right.type) &&
     (!objects || isCalculable(operator, left, right, body.isUntyped))
@@ -248,7 +252,7 @@ export function operated(
   const isRepeated = operator === "*" && isList(left.type) && right.type === "int";
   if (isRepeated && !inPlace && !objects?.knowledge.wantsObject(at))
     return body.callListPrelude("_repeated", { ...left, type: left.type }, right);
-  if (objects && operator !== "@")
+  if (objects && isNumberOperator(operator) && operator !== "@")
     return arithmetic(body, operator, boxed(body, left, at), boxed(body, right, at), inPlace);
   return refuse(`'${operator}' between ${left.type} and ${right.type} is not supported`, at);
 }

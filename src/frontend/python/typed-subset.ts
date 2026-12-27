@@ -10,7 +10,8 @@ export const nameOf = (target: Expression): string =>
 /** `takesObjects`: a parameter without a type takes any object. */
 export function requireTypedFunction(definition: FunctionDefinition, takesObjects: boolean): void {
   refuseDecorators(definition);
-  for (const { rest, standard, annotation, name, position } of definition.parameters) {
+  for (const { rest, only, standard, annotation, name, position } of definition.parameters) {
+    if (only) refuse(`a parameter that takes arguments only by ${only} is not supported`, { position });
     if (rest) refuse(`the parameter '${rest}${name}' is not supported`, { position });
     if (!annotation && !takesObjects) refuse(`the parameter '${name}' needs a type`, { position });
     if (standard && !isConstant(standard))
