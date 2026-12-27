@@ -72,6 +72,7 @@ import {
   reserveNativeDenseArrays,
 } from "./native-dense-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
+import { APPEND_RANGE_PARAMETERS, buildAppendRange } from "../../../runtime/wasmgc/values/dense-array-append-range.js";
 import {
   buildNumberIndexKeyDefinition,
   buildStringIndexKeyDefinition,
@@ -407,6 +408,7 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.try-array-push-one"
   | "js.object.try-array-pop"
   | "js.object.try-array-shift"
+  | "js.object.try-append-range"
   | "js.object.dense-elements"
   | "js.object.dense-length"
   | "js.object.dense-number"
@@ -421,6 +423,10 @@ export const ARRAY_ACCESS_ROWS: Record<
   ),
   "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
   "js.object.try-array-shift": arrayOperation([EXTERNREF], ({ types }) => buildShift(types)),
+  "js.object.try-append-range": arrayOperation(APPEND_RANGE_PARAMETERS, ({ types }) => buildAppendRange(types), {
+    type: I32,
+    miss: { op: "i32.const", value: 0 },
+  }),
   "js.object.dense-elements": arrayOperation([EXTERNREF], ({ types }) => buildDenseElements(types)),
   "js.object.dense-length": arrayOperation([EXTERNREF], ({ types }) => buildDenseLength(types), {
     type: I32,
