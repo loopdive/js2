@@ -7014,6 +7014,14 @@
       "nextBoundary": "JSDoc types of Node's modules (#9227); moves with module-files.ts."
     },
     {
+      "path": "src/node-library/vm-module.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10064",
+      "nextBoundary": "Separate the literal Script import analysis from realm construction when module-files.ts moves into the frontend."
+    },
+    {
       "path": "src/node-library/module-files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
