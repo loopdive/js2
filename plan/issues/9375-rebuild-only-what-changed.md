@@ -35,7 +35,8 @@ A step whose result is equal to last time gives back last time's object, so the 
 First for a compiler that keeps running between builds; a new process comes later.
 
 1. #9783: the final passes keep the code they do not change.
-2. The final passes reuse their answers for unchanged functions.
+2. #9807: the final passes know what each function contains and skip those that hold nothing for them. The first idea,
+   changed code kept per pass, would gain little for its risk; that file says why.
 3. The middle end does the same. Kind tests, folding, narrowing and unrolling become one stage.
 4. Source to IR, acceptance and emission do the same.
 

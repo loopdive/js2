@@ -17,6 +17,7 @@ import {
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/body-contents.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -257,7 +258,9 @@ export function specializeBoundFourCopies<M extends PhysicalModuleStorage<Neutra
     helpers.set(id, created);
     return created;
   };
+  const copies = callersOf(mod, [target]);
   const functions = mod.functions.map((fn) => {
+    if (!copies(fn.body)) return fn;
     let changed = false;
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {

@@ -28,7 +28,7 @@ import {
   type PlainInstr,
   SMALL_INTEGER,
 } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
+import { emitGc, type NeutralModule, neutralModule, withNewBodies } from "./helpers/neutral-programs.js";
 
 const layout: ReceiverArgumentLayout = { receiver: 0, receiverType: 1, field: 1, misses: 1, propMap: 0 };
 const { receiverType, propMap } = layout;
@@ -585,7 +585,7 @@ it("proves cursor literals through both direct entry points, excluding changed o
     fn("useOriginal", 0, [...incoming, { op: "return_call", funcIdx: 0 }]),
   );
   const pairs = new Map([[0, 1]]);
-  const prove = () => cursorLiteralArguments(mod, pairs, tagType);
+  const prove = () => cursorLiteralArguments(withNewBodies(mod), pairs, tagType);
   expect(prove()).toEqual(
     new Map([
       [
