@@ -5,19 +5,24 @@
 import { Reason } from "../ir/analysis/object-flow/known.js";
 import type { KnownTypes } from "../ir/analysis/object-flow/known-types.js";
 import { type UnknownSource, unknownSource } from "../ir/analysis/object-flow/unknown-sources.js";
-import { reportedTypes } from "../ir/analysis/object-flow/whole-program.js";
+import { type ReportedTypes, reportedTypes } from "../ir/analysis/object-flow/whole-program.js";
 import { wholeProgram } from "../ir/classes/sealed-program.js";
 import { createModuleExports } from "../ir/modules/module-export-resolution.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import { UNKNOWN_REALM_CODE } from "../ir/program/dynamic-realm-code.js";
+import { ownSources } from "../ir/realm-library/program-parts.js";
+import type { AnalysisCosts } from "../ir/text/analysis-costs.js";
 import { nativeStringMethod } from "../ir/program/builtin-prototype-keys.js";
 import { operationKey } from "../ir/text/type-proofs.js";
 import type { SlowOperation, SourceFunction } from "../ir/text/slow-spots.js";
-import type { IndependentAwaits, SourcePlace, Unknown, UnknownsReport } from "../ir/text/unknowns.js";
+import type { SourcePlace } from "../ir/text/source-place.js";
+import type { IndependentAwaits, Unknown, UnknownsReport } from "../ir/text/unknowns.js";
 import { isValueBridgeFile } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
 import { keptByUnknowns } from "../unreached-declarations.js";
+import { analysisCosts, writtenCosts } from "./analysis-costs.js";
 import { independentAwaits, type Wait } from "./independent-awaits.js";
+import { codeOf, placeOf } from "./source-places.js";
 import { keyOfOperation, typedOperations } from "./typed-operations.js";
 
 /** What an unknown slows down, by the file of the slow function. */
@@ -34,6 +39,7 @@ interface FoundUnknown extends Pick<Unknown, "what" | "places" | "fix"> {
 export interface UnknownsOfWork {
   readonly unknowns: readonly FoundUnknown[];
   readonly isUntraced: boolean;
+  readonly analysis: AnalysisCosts;
 }
 
 export interface UnknownsOfSources {
@@ -41,27 +47,7 @@ export interface UnknownsOfSources {
   readonly awaits: readonly IndependentAwaits[];
 }
 
-const LONGEST_CODE = 60;
 const MOST_REACHED = 3;
-
-const onOneLine = (code: string): string => code.replace(/\s+/g, " ").trim();
-const shortened = (code: string): string => (code.length > LONGEST_CODE ? `${code.slice(0, LONGEST_CODE - 1)}…` : code);
-const codeOf = (node: ts.Node): string => shortened(onOneLine(node.getText()));
-
-/** `place`, located in `text`, which the author wrote: with its line there where the compiler has rewritten the code. */
-export function asWritten(place: SourcePlace, text: string): SourcePlace {
-  if (onOneLine(text).includes(place.code.replace(/…$/, ""))) return place;
-  return { ...place, code: shortened(onOneLine(text.split(/\r?\n/)[place.line - 1] ?? "")) };
-}
-
-/** `node` as a reader is shown it: a name with what is done with it, a parameter with its function. */
-function placeOf(node: ts.Node): SourcePlace {
-  const source = node.getSourceFile();
-  const isPart = ts.isParameter(node) || (ts.isIdentifier(node) && !ts.isSourceFile(node.parent.parent));
-  const shown = isPart ? node.parent : node;
-  const { line, character } = source.getLineAndCharacterOfPosition(node.getStart());
-  return { file: source.fileName, line: line + 1, column: character + 1, code: codeOf(shown) };
-}
 
 function addCost(costs: Costs, file: string, cost: number): void {
   const before = costs.get(file) ?? { cost: 0, count: 0 };
@@ -146,7 +132,7 @@ function originOf({ at, reason }: UnknownSource, met: ts.Expression): Origin {
   return { key: reason === Reason.unseenCaller ? reason : place, at: place, ...words };
 }
 
-function flowOf(input: IrWholeProgramPreparationInput): KnownTypes | undefined {
+function flowOf(input: IrWholeProgramPreparationInput): ReportedTypes | undefined {
   const { checker, sourceFiles, inventoryOptions } = input;
   const program = wholeProgram(sourceFiles, input);
   const exports = createModuleExports(checker, sourceFiles, inventoryOptions?.resolvedDependencies);
@@ -238,9 +224,16 @@ export function unknownsOfWork(
   input: IrWholeProgramPreparationInput,
   stringRoutes: readonly ts.Node[],
 ): UnknownsOfWork {
-  const known = flowOf(input);
+  const flow = flowOf(input);
+  const known = flow?.types;
   const types = known ? unknownTypes(functions, input, known) : [];
-  return { unknowns: [...types, ...unknownStringMethods(functions, stringRoutes)], isUntraced: !known };
+  return {
+    unknowns: [...types, ...unknownStringMethods(functions, stringRoutes)],
+    isUntraced: !known,
+    analysis: flow
+      ? analysisCosts(flow.work, ownSources(input.sourceFiles), !known)
+      : { costs: [], isOverLimit: false },
+  };
 }
 
 /** What the whole sources show, before unused functions are left out of them. */
@@ -303,6 +296,7 @@ export function unknownsReport(
   return {
     unknowns: rows.filter(({ effect }) => effect.count > 0).sort((a, b) => b.effect.share - a.effect.share),
     isUntraced: work.isUntraced,
+    analysis: writtenCosts(work.analysis, written),
     awaits: awaits.flatMap((each) => {
       const lines = each.lines.map((line) => written({ ...each.place, line })?.line);
       const place = written(each.place);

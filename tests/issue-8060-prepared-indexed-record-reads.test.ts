@@ -10,6 +10,7 @@ import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const mutations = [
   "compact numeric data",
@@ -181,7 +182,7 @@ async function checkRows(subject: string, cases: readonly string[], compact: boo
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
     const binary = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(binary)).toEqual([]);
-    const captured = spy.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(spy);
     if (!captured) throw new Error("Missing Wasm emission");
 
     const observed = instrument(captured, compact);

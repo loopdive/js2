@@ -9,13 +9,15 @@ import { evaluate } from "./expressions.js";
 import { keyName, missingKey } from "./dicts.js";
 import { itemOf, setItem } from "./items.js";
 import type { Scope } from "./scope.js";
-import { ListObject, type Value } from "./values.js";
+import { isNumber, ListObject, typeName, type Value } from "./values.js";
 
 export function assign(run: Evaluator, scope: Scope, target: Expression, value: Value): void {
   switch (target.kind) {
     case "tuple":
     case "list": {
       const { elements } = target;
+      if (isNumber(value) || value.kind === "none")
+        raise("TypeError", `cannot unpack non-iterable ${typeName(value)} object`, target);
       const items = run.iterate(value, target);
       const rest = elements.findIndex(({ kind }) => kind === "starred");
       const extra = items.length - elements.length;

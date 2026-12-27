@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Functions with `yield`: their code runs up to the next value when somebody asks for one. */
-import { refuse } from "../diagnostics.js";
+import { PythonCompileError, refuse } from "../diagnostics.js";
 import { expressionsIn } from "../names.js";
 import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
+import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, truthOf } from "./expressions.js";
 import { counting, iteratorOf, valuesOf } from "./iteration.js";
@@ -26,12 +27,26 @@ export function generatorOf(
 ): IteratorObject {
   const steps = stepsOf(run, scope, body);
   let made = 0;
+  let isRunning = false;
+  let refused: PythonCompileError | undefined;
   return counting(run, "generator", (index, at) => {
     // The evaluation has taken a step back, whose effects would be missing now.
     if (index !== made) refuse("this use of a generator in a loop known only at run time is not supported", at);
-    const { done, value } = within(at, () => steps.next());
-    made++;
-    return done ? undefined : (value as Value);
+    if (refused) throw refused;
+    if (isRunning) raise("ValueError", "generator already executing", at);
+    isRunning = true;
+    try {
+      const { done, value } = within(at, () => steps.next());
+      made++;
+      return done ? undefined : (value as Value);
+    } catch (error) {
+      if (error instanceof PythonCompileError) refused = error;
+      if (error instanceof Raised && error.exception === "StopIteration")
+        raise("RuntimeError", "generator raised StopIteration", at);
+      throw error;
+    } finally {
+      isRunning = false;
+    }
   });
 }
 
@@ -66,22 +81,23 @@ const STEPS: { readonly [K in "expression" | "assign" | "if" | "while" | "for"]:
   *if(run, scope, { condition, then, otherwise }) {
     return yield* stepsOf(run, scope, isTrue(run, scope, condition) ? then : otherwise);
   },
-  *while(run, scope, { condition, body }) {
+  *while(run, scope, { condition, body, otherwise }) {
     while (isTrue(run, scope, condition)) {
+      run.live?.proceed(condition);
       const end = yield* stepsOf(run, scope, body);
-      if (end === "break") break;
+      if (end === "break") return undefined;
       if (typeof end === "object") return end;
     }
-    return undefined;
+    return yield* stepsOf(run, scope, otherwise);
   },
-  *for(run, scope, { target, iterable, body }) {
+  *for(run, scope, { target, iterable, body, otherwise }) {
     for (const value of valuesOf(iteratorOf(run, evaluate(run, scope, iterable), iterable), iterable)) {
       assign(run, scope, target, value);
       const end = yield* stepsOf(run, scope, body);
-      if (end === "break") break;
+      if (end === "break") return undefined;
       if (typeof end === "object") return end;
     }
-    return undefined;
+    return yield* stepsOf(run, scope, otherwise);
   },
 };
 

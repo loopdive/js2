@@ -10,7 +10,8 @@ import {
   HOST_ONLY_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
-import { bindingNames } from "../resolve/module-specifiers.js";
+import { bindingNames, packageOfFile } from "../resolve/module-specifiers.js";
+import { unsupportedUse } from "../shared/contracts/unsupported-call.js";
 import { isImportExpression } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
 import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
@@ -76,10 +77,24 @@ function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
   return global?.declarations?.some(isDomDeclaration) === true;
 }
 
+/** (#10188) Whether `node` hands on the imported `name`, which is a value or of a module that is not there: `export { name }`. */
+function handsOnValue(node: ts.Node, name: string, checker: ts.TypeChecker): boolean {
+  if (
+    !ts.isExportSpecifier(node) ||
+    node.isTypeOnly ||
+    node.parent.parent.moduleSpecifier ||
+    (node.propertyName ?? node.name).text !== name
+  )
+    return false;
+  const local = checker.getExportSpecifierLocalTargetSymbol(node);
+  return local !== undefined && (checker.getAliasedSymbol(local).flags & ts.SymbolFlags.Value) !== 0;
+}
+
 /** Whether `file` reads the imported `name` as a value: in TypeScript an import that only names types leaves no trace. */
 function readsValue(file: ts.SourceFile, name: string, checker: ts.TypeChecker): boolean {
   const reads = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && node.text === name && valueSymbol(node, checker) !== "none") ||
+    handsOnValue(node, name, checker) ||
     (!ts.isImportDeclaration(node) && ts.forEachChild(node, reads) === true);
   return reads(file);
 }
@@ -107,7 +122,9 @@ function missingModule(specifier: ts.Expression, checker: ts.TypeChecker): Progr
   // A module that is only declared, as the checker declares Node's, has no code here.
   const module = checker.getSymbolAtLocation(specifier);
   const inProgram = module?.declarations?.some((declaration) => ts.isSourceFile(declaration));
-  return inProgram ? [] : [{ what: `the module ${specifier.getText()}`, at: specifier }];
+  if (inProgram) return [];
+  const text = specifier.getText();
+  return [{ what: unsupportedUse(text.slice(1, -1)) ?? `the module ${text}`, at: specifier }];
 }
 
 /** The modules that imports and re-exports load and neither the program nor the library of `system` has. */
@@ -127,9 +144,8 @@ function missingModules(file: ts.SourceFile, checker: ts.TypeChecker, system: Sy
 
 const NEEDS_OF_NODE: ReadonlySet<string> = new Set(["'process'", "'Buffer'"]);
 
-/** (#10057) Whether `needs` are globals that a program made for Node has, and nothing else. */
-export const areMetInNode = (needs: readonly { readonly what: string }[]): boolean =>
-  needs.length > 0 && needs.every(({ what }) => NEEDS_OF_NODE.has(what));
+/** (#10057) Whether the need is a global that a program made for Node has. */
+export const isMetInNode = ({ what }: { readonly what: string }): boolean => NEEDS_OF_NODE.has(what);
 
 /** What the use of a page's global asks beyond its value, a call, `new` and `instanceof`. */
 function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | undefined {
@@ -149,7 +165,7 @@ export interface CommandLibraries {
 }
 
 /**
- * The needs, each once. `joined` names the globals that the program gets from its page, and from a library, and the
+ * The needs, each once for the program itself and for each package. `joined` names the globals that the program gets from its page, and from a library, and the
  * libraries what a command gets of `process`, `node:fs` and WebGPU.
  */
 export function programNeeds(
@@ -187,7 +203,9 @@ export function programNeeds(
   };
   const needs = new Map<string, ProgramNeed>();
   const add = (need: ProgramNeed): void => {
-    if (!needs.has(need.what)) needs.set(need.what, need);
+    // (#10180) What a package asks for is a warning only, so it does not stand for the same need of the program itself.
+    const key = `${packageOfFile(need.at.getSourceFile().fileName)} ${need.what}`;
+    if (!needs.has(key)) needs.set(key, need);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && isCandidate(node.text)) {

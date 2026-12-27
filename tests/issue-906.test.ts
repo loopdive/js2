@@ -1,156 +1,52 @@
-/**
- * Issue #906: Compile away TDZ tracking for definite-assignment top-level
- * let/const variables.
- *
- * When every read of a top-level let/const can be statically proven to be
- * after its initializer, the compiler should drop the `__tdz_<name>` global,
- * the `global.set __tdz_<name>` write in `__module_init`, and the runtime
- * TDZ check at every read.
- *
- * Genuinely dynamic / ambiguous cases (e.g. a hoisted function declaration
- * that reads the variable, since it could be called before the variable's
- * initializer runs) must keep TDZ tracking.
- */
-import { wrapCompiledExports } from "../src/runtime.js";
-import { describe, it, expect } from "vitest";
+/** #906: a top-level `let` or `const` is read as in Node: its value after its declaration ran, a ReferenceError before. */
+import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
+import { itAnswersAsNode, itCompletesAsNode } from "./helpers/answers-as-node.js";
 
-async function run(src: string): Promise<number> {
-  const r = await compile(src, { fileName: "test.ts" });
-  if (!r.success) throw new Error(`CE: ${r.errors[0]?.message}`);
-  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
-  return (wrapCompiledExports(r, instance).test as () => number)();
-}
+describe("#906: reads of top-level let and const", () => {
+  itAnswersAsNode([
+    [
+      "assigned in a loop",
+      `function squared(n) { return n * n; }
+       let result = 0;
+       for (let i = 0; i < 10000; i++) result += squared(10);
+       export function test() { return result; }`,
+      { test: [] },
+    ],
+    [
+      "one made from others",
+      "let a = 1; let b = 2; const c = a + b; const f = () => c; export function test() { return f() + b; }",
+      { test: [] },
+    ],
+    [
+      "read by a function that stands before it",
+      "export function test() { return result; } let result = 42;",
+      { test: [] },
+    ],
+  ]);
 
-async function compileWat(src: string): Promise<string> {
-  const r = await compile(src, { fileName: "test.ts" });
-  if (!r.success) throw new Error(`CE: ${r.errors[0]?.message}`);
-  return r.wat;
-}
-
-describe("Issue #906: TDZ elision for top-level definite-assignment let/const", () => {
-  it("issue example: top-level let result, loop body assigns, console.log reads — no __tdz_result", async () => {
-    const wat = await compileWat(`
-      function squared(n: number): number { return n * n; }
-      let result = 0;
-      for (let i = 0; i < 10000; i++) {
-        result += squared(10);
-      }
-      console.log(result);
-    `);
-    expect(wat).not.toContain("__tdz_result");
-    // Sanity: the value global is still there.
-    expect(wat).toContain("__mod_result");
+  itCompletesAsNode({
+    "throws where a function runs before the declaration": `
+      function early() { return result; }
+      let name = "";
+      try { early(); } catch (error) { name = error.name; }
+      let result = 42;
+      if (name !== "ReferenceError" || early() !== 42) throw name;`,
+    "throws where an arrow function runs before the declaration": `
+      let read = () => x, name = "";
+      try { read(); } catch (error) { name = error.name; }
+      let x = 5;
+      if (name !== "ReferenceError" || read() !== 5) throw name;`,
   });
 
-  it("issue example runs end-to-end with correct value", async () => {
-    // Using a wrapper called after init — note: this case will keep the TDZ
-    // tracking because `test` is a hoisted function. We just validate the
-    // resulting binary is correct.
-    const result = await run(`
-      function squared(n: number): number { return n * n; }
-      let result = 0;
-      for (let i = 0; i < 10000; i++) {
-        result += squared(10);
-      }
-      export function test(): number { return result; }
-    `);
-    expect(result).toBe(1_000_000);
-  });
-
-  it("simple top-level const with straight-line use — no __tdz_x", async () => {
-    const wat = await compileWat(`
-      const x: number = 42;
-      console.log(x);
-    `);
-    expect(wat).not.toContain("__tdz_x");
-  });
-
-  it("multiple top-level let/const all definite-assigned — no __tdz_* globals", async () => {
-    const wat = await compileWat(`
-      let a = 1;
-      let b = 2;
-      const c = a + b;
-      console.log(c);
-    `);
-    expect(wat).not.toContain("__tdz_a");
-    expect(wat).not.toContain("__tdz_b");
-    expect(wat).not.toContain("__tdz_c");
-  });
-
-  it("module-level let read inside hoisted function declaration — preserves TDZ", async () => {
-    // Function declarations are hoisted; they could be called before the
-    // variable's initializer runs. analyzeTdzAccess returns "check" for
-    // function-declaration access, so we conservatively keep TDZ tracking.
-    const wat = await compileWat(`
-      export function getResult(): number { return result; }
-      let result: number = 42;
-    `);
-    expect(wat).toContain("__tdz_result");
-  });
-
-  it("forward reference inside hoisted function — preserves TDZ", async () => {
-    const wat = await compileWat(`
-      function early(): number { return result; }
-      const before: number = early();
-      let result: number = 42;
-    `);
-    expect(wat).toContain("__tdz_result");
-  });
-
-  it("arrow function captured before init — preserves TDZ", async () => {
-    // The arrow function definition is at position before `let x = 0;`,
-    // so the closure-deferred-call optimization in analyzeTdzAccess won't
-    // apply (closureStart < declEnd) — the result is "check", not "skip".
-    const wat = await compileWat(`
-      let cb: () => number = () => x;
-      let x = 0;
-      cb();
-    `);
-    // cb captures x before x is initialized. TDZ tracking must remain.
-    expect(wat).toContain("__tdz_x");
-  });
-
-  it("arrow function defined after init reads safely — TDZ elided", async () => {
-    const wat = await compileWat(`
-      let x = 42;
-      const f = () => x;
-      console.log(f());
-    `);
-    // x's only references are: f's body (closureStart > declEnd, not in
-    // loop containing decl) and the call inside console.log.
-    expect(wat).not.toContain("__tdz_x");
-  });
-
-  it("read inside a for-loop that does not contain the declaration — TDZ elided", async () => {
-    const wat = await compileWat(`
-      let total = 0;
-      for (let i = 0; i < 5; i++) {
-        total = total + i;
-      }
-      console.log(total);
-    `);
-    // The for loop contains reads of `total` but does NOT contain the decl
-    // of `total`, so isInsideLoopContaining returns false → "skip".
-    expect(wat).not.toContain("__tdz_total");
-  });
-
-  it("definite-assigned let unused after init — no __tdz_unused", async () => {
-    const wat = await compileWat(`
-      let unused = 5;
-      console.log("ok");
-    `);
-    expect(wat).not.toContain("__tdz_unused");
-  });
-
-  it("end-to-end: top-level loop with elided TDZ yields correct sum", async () => {
-    const result = await run(`
-      let sum = 0;
-      for (let i = 1; i <= 100; i++) {
-        sum += i;
-      }
-      export function test(): number { return sum; }
-    `);
-    expect(result).toBe(5050);
+  it("needs no error where every read stands behind the declaration", async () => {
+    const { wat } = await compile(
+      "let total = 0; for (let i = 0; i < 5; i++) total += i; if (total !== 10) while (1);",
+      {
+        fileName: "script.js",
+        emitWat: true,
+      },
+    );
+    expect(wat).not.toContain("ReferenceError");
   });
 });

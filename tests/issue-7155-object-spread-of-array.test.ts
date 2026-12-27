@@ -8,7 +8,8 @@
 // Pinned: each program's output equals V8's on standalone and WASI.
 import { describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
-import { instantiateOnWasi } from "./helpers/on-wasi.js";
+import { readStandaloneStdout } from "./equivalence/standalone-helpers.js";
+import { runWasiCommand } from "./helpers/wasi-command.js";
 
 const PROGRAMS: Record<string, string> = {
   "spread keys": `const c = { ...[5, 6] };\nconsole.log(Object.keys(c).join());`,
@@ -51,15 +52,13 @@ async function printed(run: () => unknown): Promise<string[]> {
 const runV8 = (source: string) => printed(new Function(source.replace(/: (any|number|string)\[\]/g, "")) as () => void);
 
 async function runWasm(source: string, target: "standalone" | "wasi"): Promise<string[]> {
-  const result = await compile(source, {
-    fileName: /: (any|number|string)\[\]/.test(source) ? "probe.ts" : "probe.js",
-    target,
-  });
+  const fileName = /: (any|number|string)\[\]/.test(source) ? "probe.ts" : "probe.js";
+  if (target === "wasi")
+    return (await runWasiCommand(source, { compile: { fileName } })).out!.split("\n").filter((line) => line !== "");
+  const result = await compile(source, { fileName, target });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const code = result.binary as BufferSource;
-  return printed(() =>
-    target === "wasi" ? instantiateOnWasi(code) : WebAssembly.instantiate(code, result.importObject),
-  );
+  const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, result.importObject);
+  return readStandaloneStdout(instance);
 }
 
 describe("#7155 object spread / Object.assign of an array copies its indices", () => {

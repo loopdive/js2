@@ -10,7 +10,7 @@ const INTEGER: Record<string, ProgramWithFunctions> = {
   "a remainder by a const": ["const MOD = 1009;", checksum("MOD")],
   "a remainder by a let that is written again": [
     "let modulus = 1009; function next() { modulus = 997; }",
-    `next(); ${checksum("modulus")}`,
+    `if (WORDS[1] > 5) next(); ${checksum("modulus")}`,
   ],
   "a checksum in a variable of the module": [
     "let sum = 1;",

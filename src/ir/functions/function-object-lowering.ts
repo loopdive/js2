@@ -264,6 +264,55 @@ function emitFunctionName(builder: IrFunctionBuilder, fn: FunctionObjectSource, 
   return prefix ? builder.emitStringConcat(builder.emitStringConst(prefix), name) : name;
 }
 
+/** What a fresh function object is given; `source` is its text or an ASCII method's identity, null where nothing reads it. */
+interface FunctionObjectParts {
+  readonly name: () => IrValueId;
+  readonly length: number;
+  readonly constructorKind: FunctionConstructorKind;
+  readonly ownsCaller?: boolean;
+  readonly isAsciiMethod?: true;
+  readonly source?: string | null;
+}
+
+/** Makes the fresh `closure` the function object the realm knows, and answers it as an external reference. */
+export function initializeFunctionObject(
+  builder: IrFunctionBuilder,
+  closure: IrValueId,
+  { name, length, constructorKind, ownsCaller = false, isAsciiMethod, source }: FunctionObjectParts,
+): IrValueId {
+  const type = builder.typeOf(closure);
+  // invariant (producer-promise): callers pass the value `closure.new` just produced — #4502.
+  if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
+  const object = builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature));
+  const initializer = isAsciiMethod
+    ? "init-ascii-method"
+    : source === undefined
+      ? "init-function"
+      : "init-source-function";
+  const absent = irVal({ kind: "externref" });
+  const texts =
+    source === undefined
+      ? []
+      : [
+          source === null
+            ? builder.emitConst({ kind: "null", ty: absent }, absent)
+            : builder.emitCoerceToExternref(builder.emitStringConst(source)),
+        ];
+  builder.emitCall(
+    irIntrinsicFuncRef(`js.object.${initializer}`),
+    [
+      object,
+      builder.emitCoerceToExternref(name()),
+      builder.emitConst({ kind: "f64", value: length }, irVal({ kind: "f64" })),
+      builder.emitConst({ kind: "i32", value: constructorKind }, irVal({ kind: "i32" })),
+      builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
+      ...texts,
+    ],
+    null,
+  );
+  return object;
+}
+
 /**
  * (#7354 F1b) A Prepared source function is a function object from its creation on: `js.object.init-function` gives
  * the fresh `closure`'s bag its `length` (OrdinaryFunctionCreate, the §15.1.5 count the legacy metadata uses), `name`
@@ -292,41 +341,19 @@ export function emitFunctionObjectInit(
   resolver: Pick<IrFromAstResolver, "closureCodeStrictness" | "becomesText"> | undefined,
   name: FunctionObjectName = ownFunctionName(fn),
 ): void {
-  const type = builder.typeOf(closure);
-  // invariant (producer-promise): callers pass the value `closure.new` just produced — #4502.
-  if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
-  const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
   const identity = asciiPrefixMethodIdentity(fn);
-  const object = builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature));
   const source = identity ? undefined : functionSourceTextOf(fn, name);
   const metadata = identity ?? source;
-  // (#9902) A text that nothing can read is null. Another initializer without one would cost a further test at every read
-  // of a function's properties (`pending-function-objects.ts`).
-  const isRead = identity !== undefined || resolver?.becomesText?.(fn) !== false;
-  const absent = irVal({ kind: "externref" });
-  builder.emitCall(
-    irIntrinsicFuncRef(
-      identity ? "js.object.init-ascii-method" : source ? "js.object.init-source-function" : "js.object.init-function",
-    ),
-    [
-      object,
-      builder.emitCoerceToExternref(emitFunctionName(builder, fn, name)),
-      builder.emitConst(
-        { kind: "f64", value: expectedArgumentCountOfParams(functionParameters(fn)) },
-        irVal({ kind: "f64" }),
-      ),
-      builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
-      builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
-      ...(metadata
-        ? [
-            isRead
-              ? builder.emitCoerceToExternref(builder.emitStringConst(metadata))
-              : builder.emitConst({ kind: "null", ty: absent }, absent),
-          ]
-        : []),
-    ],
-    null,
-  );
+  const object = initializeFunctionObject(builder, closure, {
+    name: () => emitFunctionName(builder, fn, name),
+    length: expectedArgumentCountOfParams(functionParameters(fn)),
+    constructorKind: constructorKindOf(fn),
+    ownsCaller: isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver),
+    ...(identity && { isAsciiMethod: true }),
+    // (#9902) A text that nothing can read is null. Another initializer without one would cost a further test at every
+    // read of a function's properties (`pending-function-objects.ts`).
+    source: metadata && !identity && resolver?.becomesText?.(fn) === false ? null : metadata,
+  });
   const kind = isAsyncGeneratorFunction(fn)
     ? IR_DYN_ASYNC_GENERATOR_FUNCTION
     : isAsyncFunction(fn)

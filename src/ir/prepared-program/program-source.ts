@@ -1376,6 +1376,7 @@ function prepareInitializedSources(
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
       sealedFacts,
+      needs: unitFacts.needs,
       literalCode: code,
       imports,
       numberFormatOwner: entryId,

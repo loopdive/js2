@@ -41,6 +41,7 @@ import { CONVERSIONS } from "./conversions.js";
 import { Fact } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { handedTo, reachable, sharedPart } from "./provenance.js";
+import { isFunction } from "./source-index.js";
 
 const fromOutside = (at: ts.Node): Known => open(Reason.unseenCaller, at, From.given);
 
@@ -86,6 +87,8 @@ export class Outside {
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
   readonly #touched = new Set<AbstractObject>();
+  /** (#9999) The objects of the language among what was handed out, of which nothing else is kept. */
+  readonly #builtInsHandedOut = new Set<AbstractObject>();
   /** Functions that code outside the file calls, and that it can do nothing else with. */
   readonly #exported = new Set<AbstractObject>();
   /** Functions that the language calls by name, and those of them that not only a conversion does. */
@@ -95,6 +98,7 @@ export class Outside {
   constructor(
     private readonly flow: ProgramFlow,
     private readonly source: ts.SourceFile,
+    private readonly refine: (node: ts.Node, value: Known) => Known,
   ) {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
@@ -114,6 +118,11 @@ export class Outside {
     add();
     this.#since.set(object, Math.min(since, now));
     this.flow.growth.count++;
+  }
+
+  /** Whether code that the file does not show can get the object. */
+  has(object: AbstractObject): boolean {
+    return this.#handedOut.has(object) || this.#builtInsHandedOut.has(object);
   }
 
   /** Code that gets an object may read and write its properties, which runs the accessors. */
@@ -224,6 +233,7 @@ export class Outside {
     this.touch(values);
     for (const object of objectsOf(values)) {
       if (object.isBuiltIn) {
+        this.#builtInsHandedOut.add(object);
         this.flow.audit?.giveBuiltIn(object, this.flow.at);
         continue;
       }
@@ -274,10 +284,20 @@ export class Outside {
       if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
       else this.touch(result);
     });
-    runEach(this.#exported, ({ code }) =>
-      this.handOut(code!.call(UNDEFINED, { listed: [], more: this.anything }, this.source)),
+    runEach(this.#exported, (object) =>
+      this.handOut(object.code!.call(UNDEFINED, this.#argumentsFor(object, this.anything), this.source)),
     );
     runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
+  }
+
+  /** What code outside the file passes to the function: values of the types that are proven for its parameters, or any. */
+  #argumentsFor({ origin: { at } }: AbstractObject, any: Known): Arguments {
+    const passed = (parameter: ts.ParameterDeclaration): Known => {
+      const value = this.refine(parameter.name, any);
+      const mayBeOmitted = parameter.questionToken ?? parameter.initializer ?? value.open;
+      return mayBeOmitted ? join(value, UNDEFINED) : value;
+    };
+    return { listed: typeof at === "object" && isFunction(at) ? at.parameters.map(passed) : [], more: any };
   }
 
   #runAccessors(object: AbstractObject): void {
@@ -292,13 +312,16 @@ export class Outside {
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */
   #use(object: AbstractObject, holders: Known | undefined): void {
     const self = this.#handedOut.get(object)!;
-    for (const key of [ANY, SYMBOL] as const)
-      this.handOut(withoutBuiltIns(this.flow.read(only(object), key, this.source)), self);
+    const { listsReach } = this.flow.audit ?? {};
+    for (const key of [ANY, SYMBOL] as const) {
+      const value = this.flow.read(only(object), key, this.source);
+      this.handOut(listsReach ? withoutBuiltIns(value) : value, self);
+    }
     this.#giveOwn(object);
     const { code, origin } = object;
     if (!code) return;
     const any = this.given(fromOutside(typeof origin.at === "string" ? this.source : origin.at));
-    const args = { listed: [], more: any };
+    const args = this.#argumentsFor(object, any);
     const isConstructor = this.#isConstructor(object);
     if (isConstructor) this.handOut(this.flow.construct(only(object), args, this.source), self);
     if (isConstructor && !self.open) return;

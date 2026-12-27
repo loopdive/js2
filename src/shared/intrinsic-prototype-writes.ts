@@ -339,6 +339,17 @@ const ARRAY_ITERATOR_ROUTES = [
 /** Names that copy the members of a literal onto an object which exists. */
 const MEMBER_COPIERS = ["assign", "defineProperties"];
 
+/** Whether the source spells one of `routes`, as a member's name or otherwise. */
+const spellsOneOf = ({ memberNames, spelledNames }: PrototypeUse, routes: readonly string[]): boolean =>
+  routes.some((name) => spelledNames.has(name) || memberNames.has(name));
+
+/**
+ * (#9598) Whether the source names a route to what iterates an array: a symbol key, under which an array, a class or a
+ * prototype gets an iterator, or `Iterator`, whose `prototype` every array iterator inherits from.
+ */
+export const sourceNamesIterationRoute = (sourceFile: ts.SourceFile): boolean =>
+  spellsOneOf(prototypeUse(sourceFile), [...SYMBOL_KEY_ROUTES, "Iterator"]);
+
 /**
  * (#8532) Whether the source may replace what a spread takes an array's elements from: the
  * `Symbol.iterator` member of `Array.prototype`, or `next` of `%ArrayIteratorPrototype%`, which only a
@@ -352,8 +363,7 @@ export function sourceMayReplaceArrayIterator(
   readsByKey: (names: ReadonlySet<string>) => boolean,
 ): boolean {
   const use = prototypeUse(sourceFile);
-  const names = (routes: readonly string[]): boolean =>
-    routes.some((name) => use.spelledNames.has(name) || use.memberNames.has(name));
+  const names = (routes: readonly string[]): boolean => spellsOneOf(use, routes);
   const isReflective = use.reflective.length > 0;
   const copies = names(MEMBER_COPIERS);
   const ownIterator = (use.unspelledChange || (copies && use.unspelledWrite)) && names(SYMBOL_KEY_ROUTES);

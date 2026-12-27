@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import type { RealmNeeds } from "../analysis/object-flow/realm-needs.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { spelledKeysOf } from "./guarded-keys.js";
@@ -818,6 +819,7 @@ export function programDynamicContracts(
     realmCode,
     moduleExports,
     sealedFacts,
+    needs,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
@@ -831,6 +833,8 @@ export function programDynamicContracts(
     readonly moduleExports: ModuleExports;
     /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
     readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar" | "literals" | "bodies">;
+    /** (#9999) The same of what the program needs of the realm. */
+    readonly needs?: RealmNeeds;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
@@ -953,6 +957,7 @@ export function programDynamicContracts(
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
       ...failuresOf(input),
+      needs,
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
     wholeRuntime,
@@ -982,8 +987,7 @@ export function programDynamicContracts(
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
       objects,
-      stringMethodsArePristine: provenance.stringMethodsArePristine(),
-      memberIsRealms: provenance.memberIsRealms,
+      ...provenance.pristineRealm(),
       catches: costs.catches,
       sharedBuiltinCaller: builtinCaller,
       sharedToPrimitive: sharedFunctionOwner !== undefined,

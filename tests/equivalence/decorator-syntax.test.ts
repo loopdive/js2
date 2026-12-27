@@ -19,8 +19,10 @@ describe("decorator syntax support (#376)", () => {
     expect(exports.test()).toBe(42);
   });
 
+  // Its three parameters are those of TypeScript's older decorators, which need the option (#10162).
   it("method decorator compiles (decorator ignored)", async () => {
-    const exports = await compileToWasm(`
+    const exports = await compileToWasm(
+      `
       function log(target: any, key: string, descriptor: any) { return descriptor; }
 
       class Bar {
@@ -34,7 +36,9 @@ describe("decorator syntax support (#376)", () => {
         const b = new Bar();
         return b.getValue();
       }
-    `);
+    `,
+      { experimentalDecorators: true },
+    );
     expect(exports.test()).toBe(99);
   });
 

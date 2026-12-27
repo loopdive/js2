@@ -27,6 +27,33 @@ ${UNUSED.map((operation) => `count = 0; ${operation}; print(count); count = 0; (
 try { Object(1n) | 1; print("no error"); } catch (error) { print(error instanceof TypeError); }
 `;
 
+/** Objects whose property `z` changes a variable when it is read. */
+const READ = {
+  "a getter of an object": "{ get z() { last = void 0; return 1; } }",
+  "a getter of a class": "new (class { get z() { last = void 0; return 1; } })()",
+  "an inherited getter": "new (class extends class { get z() { last = void 0; return 1; } } {})()",
+  "a getter of a prototype": "Object.create({ get z() { last = void 0; return 1; } })",
+  "a defined getter": 'Object.defineProperty({}, "z", { get() { last = void 0; return 1; } })',
+  "a trap of a Proxy": "new Proxy({}, { get() { last = void 0; return 1; } })",
+};
+/** The variable belongs to the function that reads. Nothing uses what it reads. */
+const READS = `
+${Object.entries(READ)
+  .flatMap(([name, object]) =>
+    ["o.z", "const unused = o.z", "void o.z", 'o[n ? "z" : "y"]'].map(
+      (read, i) => `function read${name.replaceAll(" ", "_")}${i}(n) {
+  let last = n & 1;
+  const o = ${object};
+  ${read};
+  return String(last);
+}
+print("${name}: " + read${name.replaceAll(" ", "_")}${i}(1));`,
+    ),
+  )
+  .join("\n")}
+[null, undefined].forEach(function (none) { try { none.z; print("no error"); } catch (error) { print(error instanceof TypeError); } });
+`;
+
 const PLACES = [
   { prefer: "quick-build", backend: "wasmgc", isOnLibrary: false },
   { prefer: "quick-build", backend: "linear", isOnLibrary: false },
@@ -75,6 +102,10 @@ describe("what a build without the optimizer's passes computes", { timeout: 120_
   describe.each(PLACES)("$prefer, $backend, on a compiled library: $isOnLibrary", (place) => {
     it("converts a value whose conversion nothing uses", async () => {
       expect(await lines(CONVERSIONS, place)).toEqual(await nodeLines(CONVERSIONS));
+    });
+
+    it("reads a property whose value nothing uses", async () => {
+      expect(await lines(READS, place)).toEqual(await nodeLines(READS));
     });
 
     it("holds one frame for a chain of tail calls", async () => expect(await lines(DEEP, place)).toEqual(DEEP_LINES));
