@@ -1,9 +1,9 @@
 ---
 id: 1584
 title: "Wasm-GC-native bytecode interpreter with Acorn for eval and dynamic fallback"
-status: ready
+status: wont-fix
 created: 2026-05-23
-updated: 2026-07-02
+updated: 2026-12-27
 priority: medium
 feasibility: hard
 model: fable
@@ -18,6 +18,10 @@ required_by: [1743]
 children: [2923, 2924, 2925, 2927, 2928, 2929]
 es_edition: multi
 ---
+
+> **Closed 2026-12-27 (#10186).** The bytecode interpreter that this issue plans or repairs (`src/interp`) was never part
+> of a compile and has been removed by decision of the project lead. The text stays as a record.
+
 # #1584 — Wasm-GC-native bytecode interpreter with Acorn for eval and dynamic fallback
 
 > **DECOMPOSED (2026-07, architect).** This issue is now the **umbrella /

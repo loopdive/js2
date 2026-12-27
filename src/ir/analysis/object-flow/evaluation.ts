@@ -35,6 +35,7 @@ import {
   STRING,
   type Type,
   UNDEFINED,
+  Reason,
 } from "./known.js";
 import { type AbstractObject, ANY, argument, type Arguments, Cell, type Key, SYMBOL } from "./objects.js";
 import { decided } from "./conditions.js";
@@ -366,7 +367,7 @@ export class Evaluation {
   #identifier(node: ts.Identifier): Known {
     const symbol = this.symbolOf(node);
     if (symbol && this.isOwn(symbol)) {
-      const value = this.names.read(symbol, node);
+      const value = this.names.tested(symbol, node);
       // A default value of a parameter means the object, also where the body declares the name.
       return node.text === "arguments" && this.place.own ? join(value, only(this.place.own.all)) : value;
     }
@@ -380,7 +381,7 @@ export class Evaluation {
     // `Object.extend = f` declares `Object` too where the checker has no library.
     const isDeclared = declaration !== undefined && this.#isHere(declaration) && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
-    if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
+    if (isWritten) return join(builtIn ?? NONE, open(Reason.writtenGlobal, node));
     return builtIn ?? this.names.undeclared(symbol, node);
   }
 

@@ -70,7 +70,7 @@ export function createStringBuilderLowering<S>(
       },
     });
   }
-  return { builder, builders, emitI32Const: (value, out) => emitter.emitScalarConst("i32", value, out), ...values };
+  return { builder, builders, emitI32Const: (value, out) => emitter.emitI32Const(value, out), ...values };
 }
 
 /** A builder slot's read materialises the cached string; `false` for any other slot. */
