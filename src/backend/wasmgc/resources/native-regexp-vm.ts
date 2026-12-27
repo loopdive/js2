@@ -176,7 +176,7 @@ export function reserveNativeStaticRegExpVm(
         frameArrayTypeIdx: frames.typeIndex,
         classMatchFuncIdx: classMatch.handle,
       };
-      linear?.fill(shared);
+      linear?.fill({ ...shared, rangeFrames: true });
       if (vm) {
         tx.fillGlobal(vm.stack, [{ op: "object.null", type: frames.typeIndex }]);
         tx.fillFunction(
