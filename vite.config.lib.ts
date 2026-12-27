@@ -25,6 +25,8 @@ export function createLibraryConfig({ mode }: ConfigEnv, { declarations = true, 
             entryRoot: "src",
             ...declarationSources,
             rollupTypes: false,
+            // The declarations of the copied parser (src/frontend/typescript-syntax), which the public ones refer to.
+            copyDtsFiles: true,
             // Don't ship .d.ts.map: the published tarball has no src/, so their
             // "../src/*.ts" sources are dead references that just double the file
             // count. tsconfig keeps declarationMap on for in-repo editor

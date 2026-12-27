@@ -7,6 +7,7 @@
  * ToPropertyKey (the program's own ToString, which can call a key's `toString`), in the specification's order.
  * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
+import { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
@@ -23,7 +24,7 @@ import {
 } from "./dynamic-define-property.js";
 import { defineProperties } from "./dynamic-define-properties.js";
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
-import { withProxies } from "./proxy-dispatch.js";
+import { byLinkHolder, withProxies } from "./proxy-dispatch.js";
 import { proxyHasIntegrity, proxyIntegrity } from "./proxy-integrity.js";
 import { proxyDescriptor, proxyKeyList, proxyOwnsProperty } from "./proxy-key-lists.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
@@ -34,6 +35,7 @@ import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-se
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import {
   TO_OBJECT,
+  hasBrand,
   namedKey,
   realmCall,
   typeErrorAnswer,
@@ -58,7 +60,7 @@ import {
 import { bindsFunctions, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { constantIndex, createIndex, hasBy, indexKey, whereIndex } from "./dynamic-index-operations.js";
 import { unnamedAccessError } from "./dynamic-property-errors.js";
-import { heldPrototype } from "./dynamic-member-reads.js";
+import { heldPrototype, whereProxyAbove } from "./dynamic-member-reads.js";
 import { preventExtensionsOrThrow } from "./dynamic-typed-array-resize.js";
 import { linkedObject, linksByProxy } from "./prototype-chain-links.js";
 import {
@@ -67,6 +69,7 @@ import {
   ownPropertyOfKind,
   unlessStringObject,
   unlessUnheldOwnKey,
+  type OwnPropertyKey,
 } from "./own-property-guards.js";
 import {
   computedMemberAccess,
@@ -76,9 +79,11 @@ import {
   type MemberAccessBuilders,
   type ProxyArms,
 } from "./dynamic-member-access.js";
+import { whereTypedArrayElement } from "./typed-array-element-keys.js";
 import { unlessUnpinned } from "./unmodelled-keys.js";
 import {
   IS_OBJECT,
+  isOrdinaryObject,
   MEMBER_ACCESS_ARM,
   article,
   holdsFamily,
@@ -355,12 +360,14 @@ function hasByKey(
     known !== undefined &&
     !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
     !(b.memberAccess.errors && V8_ERROR_KEYS.has(known));
-  const [key, found] = [b.fresh(), b.fresh()];
-  const query = [
-    ...toPropertyKey(b, instr, operand, key, known),
-    realmCall("js.object.has", [receiver, key], safeMiss ? result : found),
+  const key = b.fresh();
+  const converted = toPropertyKey(b, instr, operand, key, known);
+  const has = (r: IrValueId) => realmCall("js.object.has", [receiver, key], r);
+  const answered = (byRealm: Arm) => [
+    ...converted,
+    ...hasAboveTypedArray(b, instr, receiver, { key, known }, byRealm)(result),
   ];
-  if (safeMiss) return query;
+  if (safeMiss) return answered((r) => [has(r)]);
   const refuse: Arm = (s) => {
     const unread = b.fresh();
     return [
@@ -406,7 +413,39 @@ function hasByKey(
       );
     return [b.intrinsic(instr, "js.value.is_string", [key], string), b.branch(string, named, symbol, s, BOOLEAN)];
   };
-  return [...query, b.branch(found, present, miss, result, BOOLEAN)];
+  return answered((r) => {
+    const found = b.fresh();
+    return [has(found), b.branch(found, present, miss, r, BOOLEAN)];
+  });
+}
+
+/**
+ * (#9757) `ordinary`, but where `object` is a TypedArray that a program gave a proxy for its prototype: the proxy answers a
+ * key that `object` lacks and that names no element (§10.4.5.2).
+ */
+function hasAboveTypedArray(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  name: OwnPropertyKey,
+  ordinary: Arm,
+): Arm {
+  const { proxies, objects } = b.memberAccess;
+  if (proxies === undefined || !objects.setsPrototypeOf || !holdsFamily(b.program, "typedArray")) return ordinary;
+  const absent: Arm = (r) => [booleanConst(false, r)];
+  const proxied = (proxy: IrValueId): Arm =>
+    whereTypedArrayElement(
+      b,
+      object,
+      name,
+      () => absent,
+      (r) => proxies.has(instr, proxy, name.key, r),
+      BOOLEAN,
+    );
+  // A function or a proxy, which `in` also takes, has no brand.
+  const branded: Arm = (r) => hasBrand(b, object, REALM_BRAND.typedArray, r);
+  const isTypedArray: Arm = (r) => b.splitKinds(instr, object, isOrdinaryObject, branded, () => absent, r, BOOLEAN);
+  return whereProxyAbove(b.memberAccess, instr, object, name.key, proxied, ordinary, BOOLEAN, isTypedArray);
 }
 
 /**
@@ -489,7 +528,8 @@ export function objectStatic(
   if (name === "entries" || name === "values") return objectPropertyList(b, instr, name, args[0]!, result);
   if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
-  return withProxies(
+  const dispatch = name === "setPrototypeOf" ? byLinkHolder : withProxies;
+  return dispatch(
     b,
     instr,
     first,

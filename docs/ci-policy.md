@@ -944,6 +944,20 @@ comparing main against an older committed snapshot would freeze an accepted
 change. The job then explicitly dispatches `deploy-pages.yml`, because
 `[skip ci]` suppresses push-triggered deployment.
 
+### The website on runboxed.org (#9940)
+
+After GitHub Pages, `deploy-pages.yml` publishes the same `dist/pages` as the
+Cloudflare Worker `js2-website` on `https://runboxed.org`
+(`website/cloudflare/`). The step needs the repository secret
+`CLOUDFLARE_API_TOKEN` (Cloudflare's token template "Edit Cloudflare Workers",
+limited to the one account and the zone `runboxed.org`) and skips itself
+without it.
+
+Cloudflare's free plan takes at most 20,000 files of 25 MiB each, and the site
+has about 57,000. `website/cloudflare/assetsignore` leaves out the test262
+sources and the raw result rows; the Worker reads those, and any path it does
+not know, from GitHub Pages. So GitHub Pages has to stay on.
+
 ---
 
 ## 7. Mapping: required check → workflow → why
@@ -1107,9 +1121,15 @@ goes through §8, not through a workflow edit.
 
 `quality-lane (speed)` compiles six Octane programs and Acorn (WasmGC and linear memory) with the compiler of the
 commit a queue entry is built on and with the entry's own, and times both builds in turns on the same runner
-(`benchmarks/speed-guard/`). It fails when a program takes 1.25 times as long or no longer runs. Only entries that
+(`benchmarks/speed-guard/`). It fails when a program takes more than 1.25 times as long or no longer runs. Only entries that
 change `src/` are measured. It runs in the queue, not on main. A timed call has to contain several garbage collections
 (#9914), so keep `CALL_MS` far above the 25 ms that one takes in Splay.
+
+Every selected name gets a row. The timed count includes regressions. Equal bytes establish unchanged output
+without a timing. A loss accepted by name is still counted as regressed or broken. A missing source, failing base
+or invalid timing stays unavailable after retries. Partial coverage raises a warning and all available comparisons
+still count. If no timing or byte comparison survives and an input is unavailable, the lane exits 2 (incomplete).
+An unaccepted loss always takes priority and exits 1. Empty or unknown names in `--only` are errors.
 
 - Reproduce: `pnpm run check:speed --base <commit> [--only richards,acorn-linear]`.
 - Accept a loss in the PR's own issue file, by program and with a reason:

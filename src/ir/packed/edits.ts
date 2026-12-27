@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9853) Changes that several passes make to a packed function. */
-import type { AllocSiteRegistry } from "../alloc-registry.js";
+import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { NONE, type PackedBlock, type PackedFunction } from "./packed-function.js";
 
 /** `instr` and all inside of it are gone. The caller takes it out of its buffer. */

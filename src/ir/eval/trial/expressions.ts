@@ -5,7 +5,16 @@ import { isDirectEvalCall } from "../../../shared/body-references-own-this.js";
 import { findConstructorImplementation } from "../../../shared/class-syntax.js";
 import { ts } from "../../../ts-api.js";
 import { CONSTRUCTOR_NAMES, type FunctionKeyword, keywordOf, keywordOfName } from "../function-kinds.js";
-import { builtInGlobal, callBuiltIn, type Caller, callMethod, callUnknown, iterated, joined } from "./built-ins.js";
+import {
+  builtInGlobal,
+  builtInName,
+  callBuiltIn,
+  type Caller,
+  callMethod,
+  callUnknown,
+  iterated,
+  joined,
+} from "./built-ins.js";
 import { MAX_TEXT } from "./limits.js";
 import { binary, computed, unary } from "./operators.js";
 import type { Scope } from "./scope.js";
@@ -192,7 +201,8 @@ export class Expressions implements Caller {
   member(object: Value, key: Value, scope: Scope): Value {
     if (!isPrimitive(key)) return UNKNOWN;
     const name = String(key);
-    if (object === GLOBAL_OBJECT) return this.held(name, scope);
+    if (object === GLOBAL_OBJECT) return this.held(name, scope.global());
+    if (object instanceof BuiltIn && name === "name") return builtInName(object.path);
     if (object instanceof BuiltIn) return new BuiltIn(`${object.path}.${name}`);
     if (object instanceof Obj && object.members.has(name)) return object.members.get(name);
     if (object instanceof Fn) return this.memberOfFunction(object, name);
@@ -354,7 +364,7 @@ export class Expressions implements Caller {
       ? node.name.text
       : this.text(this.value(node.argumentExpression, scope));
     if (key === UNKNOWN) return value;
-    if (object === GLOBAL_OBJECT) scope.store(key, value);
+    if (object === GLOBAL_OBJECT) scope.global().store(key, value);
     if (object instanceof Obj) object.members.set(key, value);
     if (object instanceof List && /^\d{1,4}$/.test(key)) object.elements[Number(key)] = value;
     return value;

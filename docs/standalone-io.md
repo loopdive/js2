@@ -1,6 +1,6 @@
 # Standalone I/O (STDIN / STDOUT / STDERR)
 
-When you compile with `--target wasi` (or `--standalone` with WASI imports),
+When you compile with `--target wasi`,
 the output is a pure-Wasm module with no JavaScript host. It talks to the
 outside world through WASI Preview 1 file descriptors. This page shows the
 idiomatic patterns for reading STDIN and writing STDOUT/STDERR, plus the command

@@ -17,7 +17,7 @@ const realmLibraries = takesCompiledLibraries(process.env.TEST262_REALM_LIBRARY)
   ? compiledSupplies(await wholeRealmLibraries(compiler), compiler.decodeLibrary)
   : [];
 
-/** (#9668) The program of job `id` for linear memory, which the job behind it runs. */
+/** (#9668) The program of job `id` for linear memory, which the job behind it runs, and (#9904) the one behind that. */
 let compiledBeside;
 /** Undefined where that job has to compile its program itself. */
 function takeCompiledBeside({ compiledWith }) {
@@ -39,7 +39,7 @@ process.on("message", async (job) => {
       realmLibraries,
       workerPid: process.pid,
       compiled: takeCompiledBeside(job),
-      keepLinear: (result) => (compiledBeside = { id: job.id, result }),
+      keepProgram: (id, result) => (compiledBeside = { id, result }),
     };
     process.send(await runTest262Row(compiler, job, context));
   } catch (error) {

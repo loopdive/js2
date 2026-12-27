@@ -20,8 +20,7 @@ import { compile } from "../src/index.js";
 // Fix: don't register those host imports in standalone. `console.*` lowers to a
 // native no-op sink (arguments evaluated for side effects, then dropped —
 // test262 verdicts come from thrown exceptions, not printed output).
-// `structuredClone` stays undefined, so `typeof structuredClone` is "undefined"
-// and the shim's own guard throws the honest "unsupported by this host" error.
+// `structuredClone` is js2's own.
 
 const preludePath = fileURLToPath(new URL("../scripts/test262-fyi-runtime.js", import.meta.url));
 const PRELUDE = readFileSync(preludePath, "utf-8");
@@ -62,31 +61,18 @@ describe("#3436 standalone harness-prelude host-import leak", () => {
     expect((wrapCompiledExports(r, instance) as { f: () => number }).f()).toBe(2);
   });
 
-  it('emits no env.structuredClone import; `typeof structuredClone` is "undefined"', async () => {
-    const r = await standalone(
-      `export function f(): number { return (typeof structuredClone === "function") ? 1 : 0; }`,
-    );
+  it("has a structuredClone of its own, without an import of that name", async () => {
+    const r = await standalone(`
+      export function f(): string {
+        const given = { list: [1, 2] };
+        const copy = structuredClone(given);
+        given.list[0] = 9;
+        return typeof structuredClone + copy.list.join();
+      }
+    `);
     expect(envImports(r)).not.toContain("structuredClone");
     const { instance } = await WebAssembly.instantiate(r.binary, buildCompiledImports(r, { dateNow: Date.now }));
-    // Standalone has no structuredClone → typeof is "undefined" → 0.
-    expect((wrapCompiledExports(r, instance) as { f: () => number }).f()).toBe(0);
-  });
-
-  it('throws the honest "unsupported" error on the $262.detachArrayBuffer guard path', async () => {
-    const r = await standalone(`
-      function detach(buffer: any): void {
-        if (typeof structuredClone !== "function") {
-          throw new Error("$262.detachArrayBuffer is unsupported by this host");
-        }
-        structuredClone(buffer);
-      }
-      export function f(): number { detach(null); return 1; }
-    `);
-    expect(envImports(r)).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, buildCompiledImports(r, { dateNow: Date.now }));
-    // The guard fires (typeof is "undefined", not "function") → throws instead
-    // of silently succeeding.
-    expect(() => (wrapCompiledExports(r, instance) as { f: () => number }).f()).toThrow();
+    expect((wrapCompiledExports(r, instance) as { f: () => string }).f()).toBe("function1,2");
   });
 
   it('keeps a user-declared standalone `structuredClone` as "function"', async () => {

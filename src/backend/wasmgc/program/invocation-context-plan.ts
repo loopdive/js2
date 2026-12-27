@@ -112,10 +112,6 @@ export function planInvocationContext(
       }
     }
   }
-  // Wasm traps bypass exception handlers. After a trapped call an embedding
-  // can call another export on the same instance and observe its incoming
-  // context. Keep that field ambient for every such entry.
-  for (const f of external) privateMask &= ~need[f]!;
   // The argument-count reader resets the caller's marker and vector after a
   // successful read. Reproduce that at its direct call sites. Its callers may
   // have consumed the state when they return or throw. Only absorb this effect
@@ -127,28 +123,22 @@ export function planInvocationContext(
       [...directUsers].some((f) => external.has(f) || scoped.has(f))
     )
       privateMask &= 1;
-    const affected = new Set(directUsers);
-    for (const f of directUsers) if (address.has(f)) affected.add(family(mod.functions[f]!.typeIdx));
-    for (const [f, fn] of mod.functions.entries()) {
-      if (!(privateMask & 6)) break;
-      let callsAffected = false;
-      walkInstructionDag(fn.body, (i) => {
-        if (affected.has(target(i))) callsAffected = true;
-      });
-      if (!callsAffected) continue;
-      const expr = ownedBodies.get(f);
-      if (!expr) {
-        privateMask &= 1;
-        break;
+    // A function without an adapter of its own leaves the effect to its callers.
+    const resetting = new Set(directUsers);
+    const owners = new Set<number>();
+    for (const callee of resetting)
+      for (const caller of callers[callee]!.keys()) (ownedBodies.has(caller) ? owners : resetting).add(caller);
+    const read = (i: NeutralInstr) => {
+      if (i.op === "global.get") {
+        const field = slots.globals.indexOf(i.index);
+        if (field >= 0) return 1 << field;
       }
-      const read = (i: NeutralInstr) => {
-        if (i.op === "global.get") {
-          const field = slots.globals.indexOf(i.index);
-          if (field >= 0) return 1 << field;
-        }
-        return need[target(i)] ?? 0;
-      };
-      privateMask &= ~(6 & usesAfterCall(expr, (i) => affected.has(target(i)), read));
+      return need[target(i)] ?? 0;
+    };
+    for (const f of [...owners, ...resetting]) {
+      if (f >= n || !(privateMask & 6)) continue;
+      const body = ownedBodies.get(f) ?? mod.functions[f]!.body;
+      privateMask &= ~(6 & usesAfterCall(body, (i) => resetting.has(target(i)), read));
     }
   }
   const semanticTypeMasks = identities.map((_, t) => need[family(t)]! & privateMask);

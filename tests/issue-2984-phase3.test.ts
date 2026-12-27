@@ -34,12 +34,6 @@ async function runStandalone(body: string): Promise<number> {
   return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
-async function compileStandalone(body: string): Promise<{ success: boolean; message: string }> {
-  const src = `export function test(): number { ${body} }`;
-  const r = await compile(src, { target: "standalone", skipSemanticDiagnostics: true });
-  return { success: r.success, message: r.errors?.map((e) => e.message).join("\n") ?? "" };
-}
-
 describe("#2984 phase 3: gOPD static-method descriptors (ctor/namespace receiver)", () => {
   it("gOPD(Math, 'atan2') — value identity + spec attributes", async () => {
     const ret = await runStandalone(`
@@ -179,23 +173,16 @@ describe("#2984 phase 3: absent members and preserved refusals", () => {
     expect(ret).toBe(3);
   });
 
-  it("GUARD: Symbol well-knowns answer a real descriptor, RegExp legacy statics keep the loud refusal (no phantom undefined)", async () => {
-    // (#7014 wave 15) The Symbol half used to pin a compile refusal. Standalone
-    // now answers gOPD(Symbol, "iterator") natively, and it is not a phantom
-    // undefined: the descriptor exists, as in JS (re-measured 2026-10-17 on
-    // upstream main 0727e2985b). The RegExp annex-B statics still refuse.
+  it.each([
+    ["Symbol", "iterator"],
+    ["RegExp", "$1"],
+  ])("gOPD(%s, %j) answers a descriptor", async (name, key) => {
     expect(
       await runStandalone(`
-      var d: any = Object.getOwnPropertyDescriptor(Symbol, "iterator");
+      var d: any = Object.getOwnPropertyDescriptor(${name}, "${key}");
       return d === undefined ? 1 : 0;
     `),
     ).toBe(0);
-    const re = await compileStandalone(`
-      var d: any = Object.getOwnPropertyDescriptor(RegExp, "$1");
-      return d === undefined ? 1 : 0;
-    `);
-    expect(re.success).toBe(false);
-    expect(re.message).toContain("__get_builtin");
   });
 
   it("plain static value reads stop CE-ing (first-class typeof function)", async () => {

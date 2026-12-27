@@ -36,7 +36,7 @@ import {
 } from "./objects.js";
 import { Walk } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
-import type { Context } from "./contexts.js";
+import type { CallContext, Context } from "./contexts.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 import { isStoredAsPrototype } from "./start-up.js";
 
@@ -363,7 +363,7 @@ export class Functions {
   }
 
   /** The call of the context runs its function, and once. */
-  readonly isRunOnce = ({ fn, call }: Context): boolean => this.isOnlyCallee(call, fn);
+  readonly isRunOnce = ({ fn, call }: CallContext): boolean => this.isOnlyCallee(call, fn);
 
   /** `at` is a call of `fn` that calls nothing else, or a `fn.call(…)`. */
   isOnlyCallee(at: ts.Node, fn: ts.Node | string): boolean {

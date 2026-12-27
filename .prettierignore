@@ -101,5 +101,8 @@ third_party/formatjs/**/*.js
 third_party/formatjs/**/*.ts
 third_party/formatjs/data/
 
+# (#9863) The copy of TypeScript's parser as scripts/import-typescript-syntax.mjs writes it.
+src/frontend/typescript-syntax/
+
 # (#9462) Speed reports that scripts/package-modules writes on one line: a merge commit would lay them out again.
 website/public/packages/*.json

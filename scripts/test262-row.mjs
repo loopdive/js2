@@ -155,18 +155,19 @@ async function executeRow(compiler, job, result, own) {
       : { status: "fail", error: thrown.text, isException: true, ...extra };
   };
 
-  let execution;
+  let instance;
   try {
-    execution = compiler.instantiatePreparedArtifact(result, { console: printed.console });
+    const execution = compiler.instantiatePreparedArtifact(result, { console: printed.console });
     own(execution);
+    instance = job.asNative ? { exports: compiler.runObserved(result.binary) } : execution.instance;
   } catch (error) {
-    // A module the engine rejects is the compiler's fault. A throw of the start function is a run-time throw.
-    if (error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError)
+    // A module that the engine or clang rejects is the compiler's fault. A throw of the start function is a run-time throw.
+    const isUnbuilt = error?.name === "NativeBuildError" || error?.name === "NativeUnsupportedError";
+    if (isUnbuilt || error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError)
       return { status: "compile_error", error: error.message, instantiateError: true, reachedTest: false };
     return { ...threw(error, null, { instantiateError: true }), reachedTest: false };
   }
 
-  const { instance } = execution;
   try {
     instance.exports.__module_init?.();
   } catch (error) {
@@ -190,8 +191,9 @@ async function executeRow(compiler, job, result, own) {
 /**
  * @param {typeof import("./compiler-bundle.mjs")} compiler the namespace that compiles, with its own reporters
  * @param {object} job the row, as `CompilerPool.runTest` sends it
- * @param {{ request: object, realmLibraries: readonly object[], workerPid: number, compiled?: object, keepLinear?: (result: object | undefined) => void }} context
- *   (#9668) `compiled`: the program, where the row before compiled it; `keepLinear` gets that of a `besideLinear` row
+ * @param {{ request: object, realmLibraries: readonly object[], workerPid: number, compiled?: object, keepProgram?: (id: number, result: object | undefined) => void }} context
+ *   (#9668) `compiled`: the program, where the row before compiled it; `keepProgram` gets the one for the row behind, by the id
+ *   of the row that compiled it: a `besideLinear` row's for linear memory, and (#9904) a `keepsProgram` row's own
  * @returns {Promise<object>} the row's payload; `recycleReason` asks for a new worker
  */
 export async function runTest262Row(compiler, job, context) {
@@ -232,7 +234,8 @@ export async function runTest262Row(compiler, job, context) {
 
   try {
     result = context.compiled ?? (await compileRow(compiler, job, request, realmLibraries));
-    if (job.besideLinear) context.keepLinear(compiler.linearResult(result));
+    if (job.besideLinear) context.keepProgram(id, compiler.linearResult(result));
+    if (job.keepsProgram) context.keepProgram(job.compiledWith, result);
   } catch (error) {
     compileMs = performance.now() - compileStart;
     if (error instanceof WebAssembly.Exception) {

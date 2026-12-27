@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { createProgram } from "../type-checker.js";
 import { ts } from "../ts-api.js";
 import {
   buildBareSpecifierLookup,
@@ -473,24 +474,6 @@ export interface AnalyzeOptions {
    */
   forceTsGrammar?: boolean;
   /**
-   * #4452 — tsconfig discovery for the on-disk `analyzeFiles` path.
-   *
-   *   - `undefined` (default) — find the nearest `tsconfig.json` walking up
-   *     from the entry file and use its `compilerOptions` as the BASE. If no
-   *     config is reachable, the legacy hardcoded option set is used.
-   *   - `string` — path to a specific config file to use instead of searching.
-   *     A path that cannot be read is a hard error (the caller asked for it
-   *     explicitly, so silently ignoring it would hide a config mistake).
-   *   - `false` — force the legacy hardcoded options even when a config IS
-   *     reachable (escape hatch / A-B comparison).
-   *
-   * Only consumed by `analyzeFiles`; the in-memory paths have no project on
-   * disk to read.
-   */
-  tsconfig?: string | false;
-  /** Text appended to the entry file as it is read (`analyzeFiles` only): the value bridge (#8932). */
-  entrySuffix?: string;
-  /**
    * (#7667) Parse the program's sources without their JSDoc. In a JavaScript file the checker reads a tag as a type
    * annotation (a parameter's, a result's, a binding's, and through them the contextual type of every value that
    * flows there), which nothing enforces at run time: a caller may pass anything. Without the tag's node the
@@ -931,7 +914,7 @@ function findNodeAtPosition(sf: ts.SourceFile, pos: number): ts.Node | undefined
  * so the checker's TS2304 "Cannot find name 'Deno'" on that recognized shape is
  * pure noise — the same class as the `process` TS2580 that loopdive/js2wasm#389 asked
  * about (downgraded in #1951/#2603) and the ambient `Deno` d.ts the single-source
- * path injects (#2684). The multi-file paths (analyzeMultiSource / analyzeFiles)
+ * path injects (#2684). The multi-file paths (analyzeMultiSource)
  * don't inject that d.ts, so the warning still leaks for a real Deno program that
  * imports a shared core (the reporter's exact case).
  *
@@ -997,13 +980,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
   const compilerOptions: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,
-    // #2750 S1 — single-file `.js` now gets the FULL sound `strict` umbrella,
-    // matching both multi-file blocks (`analyzeMultipleFiles`/`analyzeFiles` at
-    // :1011/:1103, which set `strict: true` unconditionally). Previously
-    // `strict: !isJs` gave a single-file `.js` ONLY the pinned `strictNullChecks`
-    // (#2748 C), leaving `strictFunctionTypes`/`strictPropertyInitialization`/
-    // `useUnknownInCatchVariables`/… OFF — a latent single-file-vs-multi-file
-    // inconsistency. Sound flags keep type-directed codegen accurate.
+    // (#2750) Also for a single `.js` file, as `analyzeMultiSource` has it.
     strict: true,
     // `strictNullChecks` is already implied by `strict: true`; kept explicit as
     // the soundness-critical guard the #2748 C fix established (a `T|null`
@@ -1105,7 +1082,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
     const rootNames = withNodeEnv ? [fileName, NODE_ENV_DTS_NAME] : [fileName];
     if (entryDeclsText !== undefined) rootNames.push(DTS_ENTRY_DECLS_NAME);
     if (injectJsCollections) rootNames.push(JS_COLLECTION_INFERENCE_DTS_NAME);
-    const prog = ts.createProgram(rootNames, compilerOptions, compilerHost);
+    const prog = createProgram(rootNames, compilerOptions, compilerHost);
     // (#743) The shipped declaration root's own diagnostics never surface: it
     // exists purely as a seed source and must not block compiling the package.
     const dropEntryDecls = (diags: readonly ts.Diagnostic[]): readonly ts.Diagnostic[] =>
@@ -1252,7 +1229,7 @@ export function analyzeMultiSource(
     compilerOptions.checkJs = true;
   }
 
-  const written = ts.createProgram(rootNames, compilerOptions, compilerHost);
+  const written = createProgram(rootNames, compilerOptions, compilerHost);
 
   const syntacticDiagnostics = written.getSyntacticDiagnostics();
   // The program's files, not the root names: TypeScript leaves a `.js` root out without `allowJs` (#8717).

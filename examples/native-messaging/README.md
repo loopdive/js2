@@ -152,38 +152,15 @@ module: the `node:fs` `readSync`/`writeSync` calls lower **inline** to
 
 ### What is `out/nm_js2wasm_node_fs.imports.js`?
 
-Alongside `nm_js2wasm_node_fs.wasm`, js2wasm emits **`nm_js2wasm_node_fs.imports.js`** (plus `nm_js2wasm_node_fs.d.ts`).
-It is the **generated host-imports glue** a compiled module needs when you
-instantiate it from a JavaScript host. It re-exports `createImports`,
-`instantiateBytes`, and `instantiateFromUrl` from the `js2wasm` runtime package,
-wiring up the module's import manifest and string pool:
-
-```js
-import { instantiateBytes } from "./out/nm_js2wasm_node_fs.imports.js";
-const { instance } = await instantiateBytes(wasmBytes, deps, options);
-instance.exports.main();
-```
-
-For **this** example it is **not used at runtime**: the Native Messaging host
-is a fully standalone `--target wasi` module whose only imports are the WASI
-preview1 syscalls (`fd_read`/`fd_write`), which the runtime — `wasmtime`,
-`wasmer`, `wazero`, or Node's WASI — supplies directly. So the `nm_js2wasm_node_fs.sh`
-wrapper launches `nm_js2wasm_node_fs.wasm` under a WASI runtime and `nm_js2wasm_node_fs.imports.js` is
-never imported.
-
-The glue file is emitted unconditionally by the compiler because the **same
-module can also be driven from a JS host** (e.g. instantiated in the browser or
-in Node via `WebAssembly.instantiate`), where the import wiring it provides is
-required. Treat it as the JS-host on-ramp for the module; for the standalone
-WASI path it is a harmless extra artifact you can ignore or delete.
+The CLI also emits a JavaScript loader. The unlinked WASI command runs
+through the runtime's WASI imports and `_start`. The wrapper script uses
+Wasmtime. In Node.js, follow the [WASI loader example](../wasi/README.md#run-with-nodejs)
+with the messaging binary and supply a framed message on stdin.
 
 ## Run it under a WASI runtime
 
-`nm_js2wasm_node_fs.sh` wraps the runtime invocation. `wasmtime` is **not bundled** with this
-repo — install it from <https://wasmtime.dev> (or use `wasmer` /
-[wazero](https://github.com/tetratelabs/wazero); see
-[`../wasi/README.md`](../wasi/README.md) for the full runtime matrix and how to
-wrap a `.wasm` as a single self-contained native executable).
+The wrapper uses a WASI runtime with WasmGC support. Install
+[Wasmtime](https://wasmtime.dev) and check the [runtime matrix](../../docs/running-outside-node.md).
 
 Once built, exercise the read → decode → respond loop by piping a framed
 message. The 4-byte prefix below (`\x0d\x00\x00\x00`) declares a 13-byte body

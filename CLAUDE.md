@@ -388,6 +388,7 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 - `--optimize` / `-O` — run Binaryen wasm-opt on compiled binary
 - `--guard-keys` — `object[key]` finds only what the program stored, never a prototype or a built-in (#9190)
 - `--freeze-built-ins` — freeze `Array.prototype`, `Object.prototype`, `Math` and all other built-ins before the program runs (#9262)
+- `--omit-function-source` — leave the source texts of functions out; `toString` then answers `function () { [native code] }` (#9894)
 
 `src/cli.ts` (`--help`) is the authority for the flag list;
 `scripts/check-claude-md-paths.mjs` fails when a flag named here is not parsed

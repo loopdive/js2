@@ -1,18 +1,20 @@
 # CLI Reference
 
-`js2wasm` compiles a single TypeScript or JavaScript entry file to a WebAssembly
-GC module, plus auxiliary outputs (WAT, `.d.ts`, imports helper).
+`js2wasm` compiles a TypeScript or JavaScript entry file. By default it
+emits a standalone WebAssembly GC module.
 
 ```text
 Usage: js2wasm <input.ts> [options]
 ```
 
-For a guided walkthrough, see [`docs/getting-started.md`](getting-started.md).
+This reference describes this checkout. [Release 0.72.0](release-notes/v0.72.0.md)
+defaults to standalone with an older compiler. It predates `--emit-wat` and `--beside-linear`. For the installed version, check
+`js2wasm --help`. See [Getting started](getting-started.md) for examples.
 
 ## Output files
 
-Every successful compile writes the following into the current working
-directory (or into `--out <dir>`) — not next to the input file:
+A regular module build writes to the current directory or `--out <dir>`.
+`--wat` and `explain` print to stdout instead. `--native` writes an executable.
 
 | File | Default | Change with |
 |------|---------|-------------|
@@ -20,16 +22,14 @@ directory (or into `--out <dir>`) — not next to the input file:
 | `<name>.wat` | no | enable with `--emit-wat` |
 | `<name>.d.ts` | yes | `--no-dts` |
 | `<name>.imports.js` | yes | (always emitted) |
+| `<name>.performance.json` | when a report is available | disable with `--no-performance-report` |
 
 ## Output flags
 
 ### `-o, --out <dir>`
 
-Output directory, which must already exist; `--out=<dir>` also works. Defaults to the current working
-directory (#2816). Writing
-beside the input was a footgun for inputs that live inside the installed package
-(e.g. an example under `node_modules/@loopdive/js2/examples/...`), which would
-dump artifacts into `node_modules`.
+The CLI creates the output directory if needed. The input basename determines
+the output filenames. `--out=<dir>` also works.
 
 ```bash
 js2wasm src/main.ts -o dist/
@@ -167,7 +167,7 @@ What kind of module to emit; `--target=<t>` also works.
 
 | Value | Description |
 |-------|-------------|
-| `standalone` (default) | Pure WasmGC with no imports from a JS host or WASI. Same as `--standalone`. |
+| `standalone` (default) | WasmGC without WASI. Programs can request host services such as clocks and timers. Same as `--standalone`. |
 | `wasi` | WasmGC that reads and writes through WASI Preview 1 (`fd_write`, `proc_exit`). |
 | `linear` | Linear-memory module (no WasmGC). |
 
@@ -291,7 +291,9 @@ What it does not do yet:
 - An error that leaves a function which takes and returns only numbers, or the
   top level of the module, reaches JavaScript as a `WebAssembly.Exception`
   without a message.
-- It lacks `.cts` files. `--target linear` has no input or output.
+- It lacks `.cts` files.
+  `--target linear` alone does not select WASI. For a command using linear
+  memory, pass `{ target: "linear", environment: "wasi" }` to the [API](compiler.md#output-and-execution).
 - In the API it lacks `safe`, `hardened`, a named `tsconfig` and the script goal.
 - It checks types with fixed settings: of a `tsconfig.json` next to the files only
   `paths` and `baseUrl` are read, to find imported files.
@@ -299,13 +301,12 @@ What it does not do yet:
 - A function whose result you declare as `number` or `boolean`, or that is called
   without `wrapCompiledExports`, answers a number even where it returns something
   else: `NaN` for a string.
-- `eval` and `new Function` work with a text that the compiler knows. With one made at run time they throw.
+- The compiler can resolve [some `eval` and `Function` strings](../tests/issue-9378-texts-passed-to-eval.test.ts) ahead of time. Test any string supplied at run time separately.
 - `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
   other encodings with a `RangeError`, as the standard does for unknown ones.
-- `Date.now()` and `new Date()` answer 0 without `--target wasi`, unless the host hands over a clock.
-- With `--target wasi` it has the part of `process` and `node:fs` that commands use for
-  input and output ([list](standalone-io.md#process-and-nodefs)) and no other module of
-  Node. A program with timers or input is larger there: 300 to 850 KB.
+- A standalone program using `Date.now()` can import `env.__date_now`. Supply the clock through `buildCompiledImports(result, { dateNow: Date.now })`.
+- With `--target wasi` a command also has the parts of `process` and `node:fs`
+  used for [input and output](standalone-io.md#process-and-nodefs).
 
 `--target wasi` makes a command. It runs the modules, then the exported
 `main` if that takes no arguments and returns nothing or a promise of nothing.
@@ -366,6 +367,19 @@ A program that has to change built-ins first can freeze them later, by calling `
 
 ```bash
 js2wasm main.js --freeze-built-ins --guard-keys
+```
+
+### `--omit-function-source`
+
+Leaves the source text of the program's functions out of the module. Every function converted to a string is then
+`function () { [native code] }`, which the language allows. From JavaScript: `{ omitFunctionSource: true }`.
+
+Without the flag, js2 already leaves the texts out of a program that holds no code that can convert a function to a
+string. One `String(value)` of a value that may be anything keeps them all, so most larger programs gain. Do not use the
+flag with a program that reads its functions' texts, for example to find the names of parameters.
+
+```bash
+js2wasm main.js --omit-function-source
 ```
 
 ### `--js-string-builtins`
@@ -450,19 +464,23 @@ itself, or from `<dir>`: ship the two files together.
 Keeps the optimized functions of a build in `<dir>` (safe to delete; `--cache-dir=<dir>` also works), and
 later builds link them instead of making them again. The output is the same.
 
-With `-O0`, a build for development, a program that prints objects is
-linked to a console library that is compiled once. The first such build takes
-about a minute longer, and later ones about half the time of a build without
-the cache. The module has about 2 MB, or 3 MB where the program picks
-built-ins by names made at run time (`Math[name]()`). `--emit-wat` compiles without the library.
-A program that does not fit on the library is compiled as without the cache,
-and a warning says why.
+With `-O0` or `--prefer quick-build`, a build for development, a
+program that prints objects is linked to a compiled console library, and one
+that uses timers or the web platform's classes (`URL`, `Headers`, `Response`,
+`structuredClone` and so on) to a compiled library of these. Such a build takes
+less than half the time. The npm package brings both libraries; in a checkout of js2 the first
+build makes the one it needs, which takes about a minute. The module has 2 to
+5 MB, more with the web classes or where the program picks built-ins by names
+made at run time (`Math[name]()`). `crypto`, `Temporal`, `Intl` and
+`--emit-wat` compile without a library. A program that does not fit on the
+library is compiled as without the cache, and a warning says why.
 
 ### `--host-bridge <auto|off>`
 
-Controls whether the module exports what `wrapCompiledExports()` needs to carry strings, arrays and objects between
-JavaScript and the program. `auto` (default) exports it where an export takes or returns such a value. `off` leaves it out:
-JavaScript can then call only functions of numbers, and the file is smaller.
+Keep `auto` to exchange data with JavaScript.
+Use `instantiateBytes` from the generated `.imports.js` and call its wrapped
+`exports` for strings, arrays and objects. See [the loader example](getting-started.md#pass-strings-arrays-and-objects).
+`off` disables the data bridge. WASI commands use a numeric boundary.
 
 ## Host-surface flags
 
@@ -568,8 +586,8 @@ which has a `schemaVersion` of its own.
 
 ### `--no-performance-report`
 
-Leave out the performance report. By default every compile writes it to
-`<name>.performance.json`; the module is the same with and without it.
+Leave out the performance report. A regular IR module build writes it to
+`<name>.performance.json` by default. This flag leaves the module unchanged.
 
 Its field `types` counts the operations of the source that need to know a type
 (calculations, comparisons, conditions, calls, reading or writing a property):

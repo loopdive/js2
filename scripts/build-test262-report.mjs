@@ -63,7 +63,7 @@ function parseArgs(argv) {
 
   if (!args.input || !args.output) {
     console.error(
-      "Usage: node scripts/build-test262-report.mjs --input <results.jsonl> --output <report.json> [--include-proposals] [--target standalone|linear] [--file-editions <file-editions.json>]",
+      "Usage: node scripts/build-test262-report.mjs --input <results.jsonl> --output <report.json> [--include-proposals] [--target standalone|linear|native] [--file-editions <file-editions.json>]",
     );
     process.exit(1);
   }
@@ -71,8 +71,8 @@ function parseArgs(argv) {
   return args;
 }
 
-/** The lanes whose programs run without a JavaScript host: WasmGC (`standalone`) and linear memory. */
-const isHostFree = (target) => target === "standalone" || target === "linear";
+/** The lanes whose programs run without a JavaScript host: WasmGC (`standalone`), linear memory and native ones. */
+const isHostFree = (target) => ["standalone", "linear", "native"].includes(target);
 
 function buildSummary(counter, target) {
   const hostFreePass = counter.host_free_pass ?? 0;

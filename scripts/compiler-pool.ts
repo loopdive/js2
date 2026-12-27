@@ -92,6 +92,8 @@ export interface RunTestOptions {
   requiresEntrySelfImportGraph?: boolean;
   label?: string;
   target?: "linear" | "wasi" | "standalone";
+  /** (#9904) Run the program for linear memory as a native program. */
+  asNative?: boolean;
   // (#2119) false ⇒ keep mapped arguments: the test is no module.
   inferModuleStrictArguments?: boolean;
   // (#6491 r3) Explicit SCRIPT goal (metadata-derived, see `isScriptGoal`).
@@ -303,17 +305,28 @@ export class CompilerPool {
   }
 
   /**
-   * (#9668) `runTest` for "standalone" and for "linear". The first job lowers its program for both, so the second only
-   * runs it. Each has its own time limit and result.
+   * (#9668) `runTest` for "standalone" and for "linear", and (#9904) where `asNative`, for the latter as a native
+   * program. The first job lowers its program for both targets, so the others only run it. Each has its own time limit
+   * and result.
    */
-  runTestBesideLinear(source: string, opts: Omit<RunTestOptions, "target">, timeoutMs: number) {
-    const standalone = this.createTestJob(source, { ...opts, target: "standalone" }, timeoutMs);
-    const linear = this.createTestJob(source, { ...opts, target: "linear" }, timeoutMs);
+  runTestBesideLinear(
+    source: string,
+    opts: Omit<RunTestOptions, "target" | "asNative">,
+    timeoutMs: number,
+    asNative: boolean,
+  ) {
+    const jobFor = (target: "standalone" | "linear", more?: Pick<RunTestOptions, "asNative">) =>
+      this.createTestJob(source, { ...opts, ...more, target }, timeoutMs);
+    const standalone = jobFor("standalone");
+    const linear = jobFor("linear");
+    const native = asNative ? jobFor("linear", { asNative }) : undefined;
     standalone.job.next = linear.job;
+    linear.job.next = native?.job;
     standalone.job.msg.besideLinear = true;
-    linear.job.msg.compiledWith = standalone.job.id;
+    linear.job.msg.keepsProgram = asNative;
+    for (const other of [linear, native]) if (other) other.job.msg.compiledWith = standalone.job.id;
     this.enqueue(standalone.job);
-    return { standalone: standalone.result, linear: linear.result };
+    return { standalone: standalone.result, linear: linear.result, native: native?.result };
   }
 
   private createTestJob(source: string, { label, ...opts }: RunTestOptions, timeoutMs: number) {

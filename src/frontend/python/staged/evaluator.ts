@@ -6,6 +6,7 @@ import type { Node } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
 import { branched } from "./branches.js";
 import { Ended, raise, Raised } from "./errors.js";
+import { isException } from "./exceptions.js";
 import { bindArguments } from "./functions.js";
 import { Heap } from "./heap.js";
 import { keysOf } from "./dicts.js";
@@ -24,6 +25,7 @@ import {
   NONE,
   type Scalar,
   str,
+  tuple,
   typeName,
   type Value,
 } from "./values.js";
@@ -44,6 +46,8 @@ export class Evaluator {
   readonly residual = new Residual();
   /** The library's, once the program has loaded it. */
   memory: LoopMemory | undefined;
+  /** The exceptions whose handlers run, the innermost last. */
+  readonly handled: Raised[] = [];
   private depth = 0;
 
   constructor(
@@ -67,6 +71,10 @@ export class Evaluator {
       case "instance":
         if (callee.type.find("__call__")) return this.callMethod(callee, "__call__", args.values, at, args.keywords);
         return raise("TypeError", `'${typeName(callee)}' object is not callable`, at);
+      case "module":
+        return callee.origin === "absent"
+          ? refuse(`the module '${callee.name}' is not supported`, at)
+          : raise("TypeError", "'module' object is not callable", at);
       default:
         return refuse(`'${typeName(callee)}' object is not callable`, at);
     }
@@ -90,6 +98,7 @@ export class Evaluator {
 
   construct(type: ClassObject, args: Arguments, at: Node): Value {
     const made = new Instance(type);
+    if (isException(type)) made.cells.set("args", tuple(args.values));
     const initializer = type.find("__init__");
     if (initializer) {
       const result = this.call(initializer, { ...args, values: [made, ...args.values] }, at);
@@ -151,19 +160,19 @@ export class Evaluator {
     );
   }
 
-  raiseLater({ exception, text, at }: Raised): void {
-    this.emitRaise(exception, str(text), at);
+  raiseLater({ exception, text, at, value }: Raised): void {
+    this.emitRaise(exception, str(text), at, value);
   }
 
   /** Where the text is known only at run time, the residual program raises, if control gets there. */
-  raiseText(exception: string, text: Scalar, at: Node, isDeliberate = false): never {
-    if (text.kind === "str") throw new Raised(exception, text.value, at, isDeliberate);
-    this.emitRaise(exception, text, at);
+  raiseText(exception: string, text: Scalar, at: Node, { value, args }: Pick<Raised, "value" | "args"> = {}): never {
+    if (text.kind === "str") throw new Raised(exception, text.value, at, value, args);
+    this.emitRaise(exception, text, at, value);
     throw new Ended();
   }
 
-  private emitRaise(exception: string, text: Scalar, at: Node): void {
-    if (!EXCEPTIONS.has(exception) && exception !== "KeyError")
+  private emitRaise(exception: string, text: Scalar, at: Node, value?: Instance): void {
+    if (!value && !EXCEPTIONS.has(exception) && exception !== "KeyError")
       refuse(`Python raises ${exception} here${text.kind === "str" ? `: ${text.value}` : ""}`, at);
     const { residual } = this;
     residual.emit({ kind: "raise", isWhole: true, error: residual.call(exception, [residual.of(text)]) });
@@ -180,7 +189,7 @@ export class Evaluator {
       return run();
     } catch (error) {
       // The library met its own limits, or values that it does not expect.
-      if (error instanceof Raised && file.isLibrary && !error.isDeliberate) refuse(error.text, at);
+      if (error instanceof Raised && file.isLibrary && !error.value) refuse(error.text, at);
       if (!(error instanceof PythonCompileError) || error.file) throw error;
       throw file.isLibrary ? new PythonCompileError(error.detail, at.position) : error.in(file.fileName);
     }
