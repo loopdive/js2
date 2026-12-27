@@ -1,6 +1,6 @@
 ---
 id: 9930
-title: "The steps from source to IR work on the shared columns, and reading a function into them costs a third less"
+title: "The steps from source to IR work on the shared columns, and reading a function into them costs a fifth less"
 status: done
 sprint: current
 created: 2026-12-27
@@ -64,17 +64,21 @@ the Boolean type instead of the copies in `builder.ts`, `boolean-brand.ts` and `
 
 ## Result
 
-- 805 programs of the merged foundation (15f11367e), with the self-checks on: 0 differ. Acorn: the same module (sha256 `efe0120408b7…`).
+- 805 programs, compared with the merged foundation (15f11367e), with the self-checks on: 0 differ. Acorn: the same
+  module (sha256 `85e828dc8592…`).
 - All 173,168 instructions of an Acorn build have the same number as with texts.
-- Three processes each, in turns, second build in the process, same machine (shared, so times scatter):
+- Three processes each, in turns, two builds in each process, same machine (shared, so times scatter), 2026-12-27:
 
-| | reading, ms | whole build, s | processor time, s |
-| --- | --- | --- | --- |
-| before | 781, 962, 823 | 29.0, 32.9, 31.0 | 41.9, 46.9, 44.3 |
-| after | 653, 603, 531 | 30.8, 30.2, 27.3 | 43.9, 44.1, 41.0 |
+| | build | reading, ms | whole build, s | processor time, s |
+| --- | --- | --- | --- | --- |
+| before (15f11367e) | first | 896, 891, 958 | 31.7, 29.3, 32.1 | 49.6, 47.0, 50.2 |
+| after (d3f34859c) | first | 735, 746, 739 | 32.3, 30.9, 31.0 | 51.3, 49.5, 49.7 |
+| before | second | 889, 889, 1059 | 28.4, 31.1, 28.3 | 40.5, 45.2, 42.2 |
+| after | second | 788, 788, 678 | 27.2, 28.0, 30.0 | 40.5, 43.1, 44.0 |
 
-  Reading: 0.86 s before, 0.60 s after. The difference of the whole build is about as large as its scatter.
-
+  Reading: 0.93 s before, 0.75 s after, a fifth less. The whole build does not get measurably faster.
+- Room for the rows from the lengths of the blocks, from `valueCount` or by counting first: no difference beyond the
+  scatter (500 to 600 ms for all readings alone).
 - The programs above take the Prepared path. With `ir: false`, where the IR sees class shapes that refer to themselves, the
   review found an endless recursion in `containsDynamic`; it is fixed and has a test.
 - `assertNoDynamicValues` still walks through the whole function: it checks what the steps before it claim, async states
