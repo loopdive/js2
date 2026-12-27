@@ -16,6 +16,7 @@
 import { type Blank, isPureInitializer, withBlanks } from "./deadcode-elide.js";
 import { directExportNames, hasModifier } from "./resolve/module-specifiers.js";
 import { isBindingSiteName, isNonReferenceName } from "./shared/binding-writes.js";
+import { isDeferredModulesFile } from "./shared/contracts/deferred-modules.js";
 import { isDecorated, isStaticElement } from "./shared/class-syntax.js";
 import { importedNamespaces } from "./shared/module-requests.js";
 import { forEachChild, ts } from "./ts-api.js";
@@ -150,9 +151,10 @@ function addSource(
   };
   for (const statement of source.statements) {
     if (ts.isImportDeclaration(statement)) {
+      const keepsNames =
+        keepsImports || statement.importClause?.phaseModifier !== undefined || namesDeferred(statement);
       for (const { node, name, reaches } of importedNames(statement, reads))
-        if (keepsImports || statement.importClause!.phaseModifier !== undefined)
-          reaches.forEach((key) => roots.add(key));
+        if (keepsNames) reaches.forEach((key) => roots.add(key));
         else add(node, [name], [], reaches);
     } else if (ts.isExportDeclaration(statement)) {
       const { exportClause, moduleSpecifier } = statement;
@@ -209,6 +211,10 @@ const declaresOnlyMethods = (declaration: ts.ClassDeclaration): boolean =>
       !isDecorated(member) &&
       !(ts.isFunctionLike(member) && member.parameters.some(isDecorated)),
   );
+
+/** (#10192) Whether each name of the import requests a module for a later evaluation (`test262/deferred-modules.ts`). */
+const namesDeferred = ({ moduleSpecifier }: ts.ImportDeclaration): boolean =>
+  ts.isStringLiteral(moduleSpecifier) && isDeferredModulesFile(moduleSpecifier.text);
 
 /** The names an import gives, and what each of them reaches. */
 function importedNames(

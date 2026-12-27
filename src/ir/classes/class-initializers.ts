@@ -26,9 +26,12 @@ import { ts } from "../../ts-api.js";
 import {
   classHeritage,
   evaluatedKey,
+  hasDecoratedMethod,
   initializerElements,
+  isDecorated,
   isPrivateField,
   privateMethods,
+  type ClassPlacement,
 } from "../../shared/class-syntax.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -45,11 +48,12 @@ import { irDynamic, type IrValueId } from "../nodes.js";
 import { elementKeyFunctionName } from "../objects/element-key.js";
 import { recordSlot } from "../objects/realm-record.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { decoratedInitialValue } from "./class-decorators.js";
+import { decoratedInitialValue, initializerList } from "./class-decorators.js";
 import { classInitializerContract, classInitializerNames, type ClassInitializer } from "./class-initializer-units.js";
 import { classRecordName } from "./class-record.js";
 import { defineElement, fieldKeySlot, literalNameKey } from "./class-values.js";
 import type { FrameScope } from "./derived-constructors.js";
+import { runInitializerList } from "./extra-initializers.js";
 import { addPrivateMethods } from "./private-elements.js";
 import { addPrivateField } from "./private-fields.js";
 
@@ -97,7 +101,8 @@ export function emitInitializerClosure(
 /**
  * An initializer unit's body: (#8385) PrivateMethodOrAccessorAdd of its placement's private methods and accessors, then
  * DefineField of each of its fields on the receiver ((#8458) PrivateFieldAdd of a private one) and its static blocks, in
- * the source's order.
+ * the source's order. (#10131) What the decorators of its methods added runs before the fields, what a field's added
+ * after that field.
  */
 export function emitClassInitializer(
   b: IrFunctionBuilder,
@@ -105,11 +110,15 @@ export function emitClassInitializer(
   scope: FrameScope,
   code: InitializerCode,
 ): void {
-  const home = b.emitCoerceToExternref(scope.get("this")!.value!);
+  const receiver = scope.get("this")!.value!;
+  const home = b.emitCoerceToExternref(receiver);
   const record = scope.get(classRecordName(node))?.value;
   if (placement === "instance" && privateMethods(node, placement).length > 0) addPrivateMethods(b, home, record!);
   // A derived class's `this` is any object its base constructor returns; a base class's is the one [[Construct]] made.
   const homeKind = placement === "instance" && classHeritage(node) ? "any" : "ordinary";
+  const runAdded = (owner: ts.PropertyDeclaration | ClassPlacement) =>
+    runInitializerList(b, initializerList(b, record!, owner), receiver);
+  if (hasDecoratedMethod(node, placement)) runAdded(placement);
   for (const element of initializerElements(node, placement)) {
     if (ts.isClassStaticBlockDeclaration(element)) {
       code.block(element.body);
@@ -122,12 +131,11 @@ export function emitClassInitializer(
       ? code.value(initializer, names ? elementKeyFunctionName(b, key) : undefined)
       : b.emitDynUndefined(JS_TAG_IDS.Undefined);
     const value = decoratedInitialValue(b, element, home, record, initial);
-    if (isPrivateField(element)) {
-      addPrivateField(b, home, record!, element, value);
-      continue;
+    if (isPrivateField(element)) addPrivateField(b, home, record!, element, value);
+    else {
+      const property = key === undefined ? literalNameKey(b, name) : b.emitCoerceToExternref(key);
+      defineElement(b, home, property, { field: "value", value, enumerable: true }, homeKind);
     }
-    const property = key === undefined ? literalNameKey(b, name) : b.emitCoerceToExternref(key);
-    const descriptor = { field: "value", value, enumerable: true } as const;
-    defineElement(b, home, property, descriptor, homeKind);
+    if (isDecorated(element)) runAdded(element);
   }
 }

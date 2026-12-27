@@ -83,11 +83,8 @@ function withoutTypes(fileName: string, text: string): string {
   const written = parsed(text);
   if (syntaxErrors(written).length > 0) return text;
   const source = parsed(moduleSyntax(written));
-  const checker = alone(source);
-  return editText(
-    source.text,
-    typeErasure(source, { checker, javaScriptName: undefined, hasEnum: true, hasJavaScript: true }),
-  ).text;
+  const erasure = { javaScriptName: undefined, hasEnum: true, hasJavaScript: true, olderDecorators: false };
+  return editText(source.text, typeErasure(source, { checker: alone(source), ...erasure })).text;
 }
 
 function readFile(path: string, file: PackageFile): LinkedFile {

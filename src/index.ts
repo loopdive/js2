@@ -563,6 +563,10 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  still have its own `toString`. A program that extends a built-in (a polyfill) stops working. New globals can be
    *  added. IR path only. Default false. */
   freezeBuiltIns?: boolean;
+  /** (#10162) The decorators of the TypeScript files are TypeScript's older ones, as with the setting of this name in a
+   *  `tsconfig.json`: they get the prototype or the class, the key and the property descriptor, and parameters can have
+   *  some. Default false: decorators are the ones of the ECMAScript proposal. IR path only. */
+  experimentalDecorators?: boolean;
   /** Enable safe mode — reject unsafe TypeScript patterns at compile time */
   safe?: boolean;
   /** Globals allowed in safe mode (e.g. ["document"]) */

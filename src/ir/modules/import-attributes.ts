@@ -5,7 +5,8 @@
  */
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { irDynamic, irVal, type IrValueId } from "../nodes.js";
+import { not } from "../dynamic/value-tests.js";
+import { irDynamic, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import { IS_OBJECT_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
@@ -40,9 +41,6 @@ export function emitRequestedModuleType(builder: IrFunctionBuilder, options: IrV
   });
   return builder.emitDynToString(builder.emitSlotReadAs(requested, DYNAMIC));
 }
-
-const not = (builder: IrFunctionBuilder, condition: IrValueId): IrValueId =>
-  builder.emitUnary("i32.eqz", condition, irVal({ kind: "i32" }));
 
 /** Whether the string `value` is `text`. */
 export const isText = (builder: IrFunctionBuilder, value: IrValueId, text: string): IrValueId =>
