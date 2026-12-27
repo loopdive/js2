@@ -6,6 +6,7 @@
  * new at each entry, which the declaration initializes. Any other binding is made where its declaration stands
  * (`shared-bindings.ts`).
  */
+import { knownClosureOf } from "../../shared/known-closures.js";
 import { isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
 import { blockScopeStatements } from "../../shared/annexb-block-functions.js";
@@ -73,9 +74,12 @@ function madeAtEntry(
     // A clause runs without the ones before it.
     const first =
       evaluatedAt(fn ?? name, list) < declaration.end || clauseOf(name, list) !== clauseOf(declaration, list);
-    // A typed function of the list is made where it stands.
+    // A function that the source gives a type is made where it stands.
     const hoisted =
-      fn !== undefined && ts.isFunctionDeclaration(fn) && lexicalListOf(fn) === list && hasNoAnnotation(fn);
+      fn !== undefined &&
+      ts.isFunctionDeclaration(fn) &&
+      lexicalListOf(fn) === list &&
+      (hasNoAnnotation(fn) || knownClosureOf(fn) !== undefined);
     if (hoisted || first) bound.add(declaration);
     if (
       hoisted

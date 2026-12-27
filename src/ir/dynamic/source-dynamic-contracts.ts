@@ -920,10 +920,14 @@ export function programDynamicContracts(
         // (#9132) A built-in's name that code may replace is read off the global object, where it stands for that.
         (globalNames.live.has(id.text) && !resolvesToSourceBinding(id)),
       (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
-      (declaration, parameter) =>
-        ts.isFunctionDeclaration(declaration)
+      (declaration, parameter) => {
+        // (#9987) The flow may know more of what it holds than the form that all of its calls share.
+        const form = knownClosureOf(declaration);
+        if (form) return form.parameters[declaration.parameters.indexOf(parameter)] === "any";
+        return ts.isFunctionDeclaration(declaration)
           ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
-          : closureIsDynamic(declaration),
+          : closureIsDynamic(declaration);
+      },
       closureIsDynamic,
       holdsBigInts,
     ));
