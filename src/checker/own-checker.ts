@@ -5,7 +5,7 @@
  * (`module-symbols.ts`). What a value is, js2's own flow says (#9554); where it finds no single type, the value is `any`.
  */
 import type { FoundTypes } from "../shared/found-types.js";
-import { skipOuterExpressions } from "../shared/binding-writes.js";
+import { isPlainAssignmentTarget, skipOuterExpressions } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 import { ANY_MEANING } from "./binder-names.js";
 import { annotationTypes } from "./annotation-types.js";
@@ -154,7 +154,10 @@ export function ownChecker(
       const binding = isWhole(node) ? node : isWhole(node.parent) && node.parent.name === node && node.parent;
       if (isDeclared(node)) return (binding && binding.type && keywordType(binding.type)) || LIBRARY_OBJECT;
       if (binding) return types?.ofBinding(binding) ?? ANY;
-      return types && ts.isExpression(node) ? types.ofExpression(node) : ANY;
+      if (!types || !ts.isExpression(node)) return ANY;
+      // (#10147) The left side of `a = v` has no value. Its type says what the variable takes.
+      const target = isPlainAssignmentTarget(node) ? aliasedAt(node)?.valueDeclaration : undefined;
+      return target && isWhole(target) ? types.ofBinding(target) : types.ofExpression(node);
     },
     getTypeFromTypeNode: read,
     getTypeOfSymbol: ofSymbol,

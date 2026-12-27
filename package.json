@@ -89,7 +89,7 @@
     "build:test262-cli": "node scripts/build-test262-cli.mjs",
     "build:pytorch-files": "node --import tsx scripts/build-pytorch-files.mts",
     "build:pytorch-kernels": "node --import tsx scripts/build-pytorch-kernels.mts",
-    "build:playground": "vite build --config website/playground/vite.config.ts",
+    "build:playground": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build --config website/playground/vite.config.ts",
     "build:acorn-wasm": "node --max-old-space-size=6144 --import tsx scripts/build-acorn-wasm.mjs",
     "check:acorn-wasm": "node --max-old-space-size=6144 --import tsx scripts/build-acorn-wasm.mjs --check",
     "dev": "pnpm run build:compiler-bundle && (pnpm run dashboard:watch &) && vite serve --config website/playground/vite.config.ts",
