@@ -6,6 +6,9 @@ import type { ThreadStart } from "./cli-part-threads.js";
 import { useLibraryStore } from "./ir-option/compiled-library-store.js";
 import { answerJob } from "./ir-option/part-compile.js";
 
-const { job, cacheDirectory } = workerData as ThreadStart;
-useLibraryStore(openLibraryStore(cacheDirectory));
-parentPort!.postMessage(await answerJob(job));
+async function compileGivenPart({ job, cacheDirectory }: ThreadStart): Promise<void> {
+  useLibraryStore(openLibraryStore(cacheDirectory));
+  parentPort!.postMessage(await answerJob(job));
+}
+
+await compileGivenPart(workerData);

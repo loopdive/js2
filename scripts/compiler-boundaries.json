@@ -9592,6 +9592,22 @@
       "nextBoundary": "Move with src/cli.ts."
     },
     {
+      "path": "src/part-worker.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9580",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/cli-part-threads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9580",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/ir-option/build-store.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9625,6 +9641,14 @@
     },
     {
       "path": "src/ir-option/linked-packages.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10129",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls (#10129)."
+    },
+    {
+      "path": "src/ir-option/part-compile.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
