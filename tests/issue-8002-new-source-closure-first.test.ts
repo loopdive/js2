@@ -9,9 +9,9 @@
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import { requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -52,7 +52,7 @@ function callersOf(mod: WasmModule, callee: string): string[] {
   const callers = new Set<string>();
   for (const { name, body } of mod.functions)
     walkInstructionDag(body, (instr) => {
-      if (instr.op === "call" && mod.functions[absoluteFuncIndex(mod, instr.funcIdx)]?.name.endsWith(callee))
+      if (instr.op === "call" && mod.functions[physicalFunctionIndex(mod, instr.funcIdx)]?.name.endsWith(callee))
         callers.add(name);
     });
   return [...callers];
