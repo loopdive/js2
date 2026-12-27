@@ -87,3 +87,6 @@ part of the answer, and a test shows that they give undefined.
 The second compared 53 programs around `super` with Node: all right, seven of them wrong on main. Repaired since: a name
 and two comments that said less or more than they should. A class whose constructor only throws, as abstract ones do, no
 longer counts as sealed, which costs nothing, since it has no instances.
+
+A third reader looked at the change for #8495 alone: about 2,100 random programs and 60 written ones agree with Node, and
+no test read a length that the bound names too. One does now, and two comments say what the body may read from the test.

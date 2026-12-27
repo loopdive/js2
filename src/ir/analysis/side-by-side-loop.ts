@@ -70,7 +70,10 @@ export function sideBySideLoop(
   return neighbours && elementsAreApart(accesses, lanes.count, scope) ? { counter, wide } : undefined;
 }
 
-/** The numbers and stores of the body, when it stores and does nothing that the lanes cannot. */
+/**
+ * The numbers and stores of the body, when it stores, does nothing that the lanes cannot, and reads nothing from the test
+ * that depends on the counter: the group computes that for its last iteration only.
+ */
 function wideInstructions(
   loop: IrInstrForLoop,
   counter: CountedLoop,
@@ -106,6 +109,7 @@ function wideInstructions(
     }
   };
   const { cond, body, update } = loop;
+  // Of the test only what depends on the counter counts, whatever it is.
   for (const instr of cond)
     if (instr.result !== null && variationOf(instr) !== "none") variations.set(instr.result, "index");
   if (usesTest(loop, ({ result }) => result !== null && variations.has(result))) return undefined;

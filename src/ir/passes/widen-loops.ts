@@ -77,7 +77,7 @@ function widen(
   };
   const last = new IterationCopy(counter, count - 1, fresh);
   return groupLoop(loop, last, () => {
-    // What the body reads from the test is the same in all iterations.
+    // `sideBySideLoop` lets the body read from the test only what is the same in all iterations.
     for (const [value, copy] of last.values) first.values.set(value, copy);
     return loop.body.flatMap(widened);
   });
