@@ -48,9 +48,10 @@ export function conflictChecker({ gh, git, repo }) {
 
 /**
  * The first of the PRs `ahead` that `pr` conflicts with, as `{ number, paths }` with the files both change, or
- * undefined. Only pairs that share a file are merged, and with nothing ahead nothing is read.
+ * undefined. Only pairs that share a file are merged, and with nothing ahead nothing is read. A PR ahead for which
+ * `leavesQueue(head)` holds counts for none: GitHub drops it before it could land (#9934).
  */
-export function firstConflict(pr, ahead, { pathsOf, conflicts }) {
+export function firstConflict(pr, ahead, { pathsOf, conflicts, leavesQueue = () => false }) {
   if (ahead.length === 0) return undefined;
   const listed = ahead.map((p) => ({
     number: p.number,
@@ -58,7 +59,9 @@ export function firstConflict(pr, ahead, { pathsOf, conflicts }) {
     files: pathsOf(p.number),
     head: p.headRefOid,
   }));
-  return findPathOverlaps(pathsOf(pr.number), listed).find(({ head }) => conflicts(pr.headRefOid, head));
+  return findPathOverlaps(pathsOf(pr.number), listed).find(
+    ({ head }) => conflicts(pr.headRefOid, head) && !leavesQueue(head),
+  );
 }
 
 /** The shared files of a conflict, short enough for a log line. */

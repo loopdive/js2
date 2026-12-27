@@ -15,7 +15,7 @@ function languageOf(path: string): string {
   if (isPythonFile(path)) return "python";
   if (/\.(?:m?js|cjs|jsx|tsx)$/i.test(path)) return "javascript";
   if (/\.json$/i.test(path)) return "json";
-  if (/\.(?:md|markdown|txt)$/i.test(path)) return "plaintext";
+  if (/\.(?:md|markdown|txt|log)$/i.test(path)) return "plaintext";
   return "typescript";
 }
 
