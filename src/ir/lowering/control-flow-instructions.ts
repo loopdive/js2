@@ -99,7 +99,7 @@ export function emitSwitchInstr<S>(
 
   // #1584 (a0-tail): out-of-subset — the dispatch chain embeds raw
   // i32/f64 consts + br_table, so S = Instr[] (same idiom as the
-  // forof.* arms; the bytecode backend rejects `switch` in legality).
+  // forof.* arms).
   requireInstrSink(out);
   const n = instr.bodies.length;
   // Evaluate the discriminant exactly once into its slot (§14.12.9).
