@@ -47,6 +47,7 @@ out += Object.keys(r).join("") + r.done;`,
       return programObjects(ast.sourceFiles, false, {
         isPristineGlobal: pristineBuiltinGlobal(ast.checker, ast.sourceFiles),
         foldsBuiltinMember: foldsBuiltinMember(ast.checker, ast.sourceFiles),
+        replacesFunction: () => false,
       }).realmFamilies.has("collectionIterator");
     };
     const array = "var a = [1, 2]; var t = 0;";

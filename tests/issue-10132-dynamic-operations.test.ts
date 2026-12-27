@@ -3,9 +3,10 @@
 import { expect, it } from "vitest";
 import { ownEffectsOf } from "../src/ir/analysis/effects.js";
 import { operandUses } from "../src/ir/analysis/operand-fates.js";
-import type { DescribedInstr, DescribedKind } from "../src/ir/core/instruction-fields.js";
+import type { IrInstrKind } from "../src/ir/core/instruction-fields.js";
 import type { COERCIONS, DYNAMIC_OPERATIONS } from "../src/ir/core/operations/dynamic-values.js";
 import { JS_TAG_IDS } from "../src/ir/runtime/js-tag-domain.js";
+import type { IrInstr } from "../src/ir/core/nodes.js";
 import { describeRows, OF_KIND, problems, sample } from "./helpers/operation-rows.js";
 
 describeRows<keyof (typeof DYNAMIC_OPERATIONS & typeof COERCIONS)>("#10132", {
@@ -37,8 +38,8 @@ describeRows<keyof (typeof DYNAMIC_OPERATIONS & typeof COERCIONS)>("#10132", {
 
 const { f64, i32, dynamic, string } = OF_KIND;
 const union = { kind: "union", members: [f64!] } as const;
-const changed = (kind: DescribedKind, fields: object, resultType = dynamic!): DescribedInstr =>
-  ({ ...sample(kind, resultType), ...fields }) as DescribedInstr;
+const changed = (kind: IrInstrKind, fields: object, resultType = dynamic!): IrInstr =>
+  ({ ...sample(kind, resultType), ...fields }) as IrInstr;
 
 it("#10132 a loose comparison runs code of the program, a strict one does not", () => {
   const loose = changed("dyn.eq", { loose: true }, i32);
@@ -80,7 +81,7 @@ it("#10132 counts of arguments are counts, and an exact target is a function of 
   expect(problems(changed("dyn.arguments_length", { formals: -1 }, f64), [])).toEqual([
     "dyn.arguments_length formals must be a non-negative integer, got -1",
   ]);
-  expect(problems({ ...sample("dyn.publish_argc", null), count: 1.5 } as DescribedInstr, [])).toEqual([
+  expect(problems({ ...sample("dyn.publish_argc", null), count: 1.5 } as IrInstr, [])).toEqual([
     "dyn.publish_argc count must be a non-negative integer, got 1.5",
   ]);
   const target = { name: "F", binding: { kind: "import" } };

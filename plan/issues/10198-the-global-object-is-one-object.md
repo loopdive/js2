@@ -63,6 +63,10 @@ Measured 2026-12-27 on the build of Acorn that the comparison page runs, Node 25
 Acorn itself does not get faster yet: 250 parses took 7.02 s before and 7.05 s after on WasmGC, 7.75 and 7.64 s on linear
 memory (minimum of alternating runs, the noise is larger than the difference).
 
+Lodash reads `Array`, `Object` and others off the global object, and the analysis now follows them: 490,000 calls instead
+of 260,000, about 6 s instead of 5, far below the limit of 2 million. Acorn's own file `acorn.js` takes 1.2 million calls
+before and after.
+
 A replaced function of the language under a key that is not spelled (`globalThis[k] = f` with `k` = "parseInt") still stops
 at run time, as before. So does `function parseInt() {}` of a script that is read as `globalThis.parseInt`, and a `var`
 of a script that is read as `this.x` in a function which also instances have as a method.

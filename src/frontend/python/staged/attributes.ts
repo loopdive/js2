@@ -133,7 +133,7 @@ export const attributeOf = (run: Evaluator, object: Value, name: string, at: Nod
     "AttributeError",
     object.kind === "module"
       ? `module '${object.name}' has no attribute '${name}'`
-      : `'${typeName(object)}' object has no attribute '${name}'`,
+      : `${object.kind === "class" ? `type object '${object.name}'` : `'${typeName(object)}' object`} has no attribute '${name}'`,
     at,
   );
 

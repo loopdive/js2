@@ -391,7 +391,9 @@ async function verdictOf(c: TruthCase, lane: "gc" | "standalone"): Promise<{ sta
       30_000,
       lane === "standalone" ? "standalone" : undefined,
     );
-    return { status: r.status, error: r.error };
+    // A row whose early error the compiler missed has no run behind it: the runner calls that `compile_error`.
+    const missed = r.status === "compile_error" && /early error not detected/.test(r.error ?? "");
+    return { status: missed ? "fail" : r.status, error: r.error };
   } finally {
     // The runner executes test code in this realm; undo any builtin pollution
     // before the next entry compiles (#3318).
