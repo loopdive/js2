@@ -43,6 +43,7 @@ import {
   preparedFrontendRejectionObservation,
   runPreparedIrPipelinePresentation,
   sourceFailsCompileGates,
+  type PipelineInput,
 } from "../compiler.js";
 import type { PreparedIrPipelinePresentationResult } from "../compiler/ir-program-presentation.js";
 import type { JavaScriptAdapterManifestV1 } from "../adapter-manifest.js";
@@ -99,6 +100,7 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly sharesRealm?: true;
   /** (#9504) `IrWholeProgramPreparationInput.joinSources`. */
   readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
+  readonly completeModule?: PipelineInput["completeModule"];
   /** The run-time checks that miss, so that their slow paths run. */
   readonly forcedMisses?: ForcedMisses;
   /**
@@ -197,9 +199,9 @@ function strictOptions(defaults?: Test262CompileOptions, options?: Test262Compil
   // These are explicit strict-wrapper defaults, never a waiver for true.
   if (copy.sourceMap === undefined) copy.sourceMap = false;
   if (copy.optimize === undefined) copy.optimize = false;
-  // (#8759, #9504) No data: a library supply reads its library when a program names it, and `joinSources` is code.
-  const { realmLibraries, libraryImages, joinSources, ...data } = copy;
-  const code = { realmLibraries, libraryImages, joinSources };
+  // (#8759, #9504) No data: a library supply reads its library when a program names it, and the last two are code.
+  const { realmLibraries, libraryImages, joinSources, completeModule, ...data } = copy;
+  const code = { realmLibraries, libraryImages, joinSources, completeModule };
   return Object.freeze({ ...(freezePreparedIrValue(data) as Test262CompileOptions), ...code } as Test262CompileOptions);
 }
 function sourceGraph(files: Record<string, string>, entryFile: string): Record<string, string> {
@@ -956,7 +958,14 @@ function presentAnalyzed(
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
-  const { realmLibraries: _supplied, libraryImages: _images, joinSources, besideLinear, ...own } = options;
+  const {
+    realmLibraries: _supplied,
+    libraryImages: _images,
+    joinSources,
+    completeModule,
+    besideLinear,
+    ...own
+  } = options;
   const strictSyntax = singleSource || options.moduleGoal === true ? { strictJsSyntax: true } : {};
   const pipelineOptions = freezePreparedIrValue({ ...own, ...strictSyntax }) as Test262CompileOptions;
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
@@ -987,6 +996,7 @@ function presentAnalyzed(
     literalDynamicCodeSources,
     importableModules,
     joinSources,
+    completeModule,
     besideLinear,
     },
     abortBodies,

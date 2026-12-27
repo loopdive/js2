@@ -11,6 +11,8 @@ export class Residual {
   position: PythonPosition = { line: 1, column: 1 };
   /** The kernels that may be called. */
   readonly kernels = new Set<string>();
+  /** What each module that is no Python has to give: the names of its functions in the program that is left. */
+  private readonly foreign = new Map<string, Map<string, string>>();
   private block: Statement[] = [];
   /** The variables that already hold the value of an expression, in this block and those around it. */
   private known = new Map<string, Dynamic>();
@@ -90,6 +92,15 @@ export class Residual {
     return this.name(found.name);
   }
 
+  /** The function `name` of a module that is no Python. */
+  foreignName(module: string, name: string): string {
+    const names = this.foreign.get(module) ?? new Map<string, string>();
+    this.foreign.set(module, names);
+    const local = `${module.replaceAll(".", "_")}_${name}`;
+    names.set(name, local);
+    return local;
+  }
+
   /** The code that `make` emits, as a block of its own. */
   inside(make: () => void): Statement[] {
     const { block, known } = this;
@@ -113,9 +124,17 @@ export class Residual {
     const main = "_main_program";
     const { block, position } = this;
     const returns = { kind: "none", position } as const;
-    const kernels = [...this.kernels].map((name) => ({ name, local: name, position }));
+    const kernels = new Map([...this.kernels].map((name) => [name, name]));
+    const imported = [...(kernels.size > 0 ? [["_kernels", kernels] as const] : []), ...this.foreign];
     return [
-      ...(this.kernels.size > 0 ? [{ kind: "from", module: "_kernels", names: kernels, position } as const] : []),
+      ...imported.map(
+        ([module, names]): Statement => ({
+          kind: "from",
+          module,
+          names: [...names].map(([name, local]) => ({ name, local, position })),
+          position,
+        }),
+      ),
       ...[...this.tables.values()].map(
         ({ name, value }): Statement => ({
           kind: "assign",

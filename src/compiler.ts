@@ -1021,12 +1021,14 @@ export interface PipelineInput {
   options: CompileOptions;
   /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
   relocatableObject?: boolean;
+  /** Adds what a frontend of another language needs in the module once all passes have run. */
+  completeModule?: (module: WasmModule) => WasmModule;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */
 export type PipelineOutputContext = Pick<
   PipelineInput,
-  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent"
+  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent" | "completeModule"
 > & {
   readonly codegenOptions: Pick<CodegenOptions, "link">;
   readonly regExpSlots?: readonly number[];
@@ -1356,6 +1358,7 @@ function finalizePipelineModule(
         regExpModule,
       } = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, !!library, input.regExpSlots));
     else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
+    encodingModule = input.completeModule?.(encodingModule) ?? encodingModule;
   } catch (e) {
     return emitFailed(e);
   }

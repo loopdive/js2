@@ -2,7 +2,8 @@
 /** The kernels as functions that Python code can call: C functions, whose numbers become Python's. */
 import type { AllocSiteRegistry } from "../../../ir/analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../../../ir/builder.js";
-import type { ModuleHome } from "../../addressed-module.js";
+import type { HostStub } from "../../../shared/contracts/host-stub.js";
+import type { DataSegment, ModuleHome } from "../../addressed-module.js";
 import { Code, type CValue } from "../../c/code.js";
 import { CModule } from "../../c/module.js";
 import { cUnits } from "../../c/program.js";
@@ -15,6 +16,15 @@ import type { Annotation, FunctionDefinition, ImportedNames, Node } from "../syn
 import { F64 } from "../types.js";
 
 const FILE = "<kernels>";
+
+/** What the finished module needs for the kernels beside their functions. */
+export interface KernelImage {
+  /** The functions of the host that they call. */
+  readonly hosts: readonly HostStub[];
+  /** What the memory holds at the start, and how many bytes the kernels take of it before they ask for more. */
+  readonly segments: readonly DataSegment[];
+  readonly memorySize: number;
+}
 
 export class KernelCode implements ForeignCode {
   readonly module: CModule;
@@ -31,6 +41,13 @@ export class KernelCode implements ForeignCode {
 
   begin(builder: IrFunctionBuilder): void {
     this.module.begin(builder);
+  }
+
+  /** Translates all that was asked for. */
+  finish(): KernelImage {
+    this.module.finish();
+    const { hosts, segments, data } = this.module;
+    return { hosts, segments, memorySize: data.size };
   }
 
   definitionsOf({ names }: ImportedNames): readonly FunctionDefinition[] {

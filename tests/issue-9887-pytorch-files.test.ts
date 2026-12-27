@@ -29,7 +29,7 @@ print(model(torch.ones(1, 2, device="webgpu")).tolist(), model.cpu()[0].weight.d
     ["import torch\ntorch.nn.functional.conv1d", "'torch.conv1d' is not supported"],
     ["import torch\nhasattr(torch, 'erfinv')", "'torch.erfinv' is not supported"],
     ["from torch import erfinv", "'torch.erfinv' is not supported"],
-    ["import torch\ntorch.nn.Tanh()(torch.ones(1))", "'torch.tanh' is not supported"],
+    ["import torch\ntorch.nn.ELU()(torch.ones(1))", "'torch._C._nn.elu' is not supported"],
     ["import torch\ntorch.ones(1).half()", "'torch.Tensor.half' is not supported"],
     ["class M(type):\n    def __call__(self): pass\nclass A(metaclass=M): pass", "a metaclass with __call__"],
     ["class A: pass\nA().__class__ = A", "a change of __class__ is not supported"],

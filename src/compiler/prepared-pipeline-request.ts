@@ -68,6 +68,7 @@ export function preparedPresentationRequest(
       diagnosticAnchor: input.diagnosticAnchor,
       sourcesContent: input.sourcesContent,
       codegenOptions: Object.freeze({ link: input.codegenOptions.link }),
+      completeModule: input.completeModule,
     },
   };
 }

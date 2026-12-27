@@ -22,6 +22,7 @@ import { isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import { withNodeModules } from "../node-library/with-node-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
+import type { KernelImage } from "../frontend/python/staged/kernels.js";
 import { missingLanguages } from "../compiler/intl-library.js";
 import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
@@ -315,6 +316,22 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
   return JSON.stringify(map);
 }
 
+/** For a program with kernels, whose memory is only complete in the finished module: so it cannot start before. */
+async function kernelOptions(
+  image: KernelImage,
+  { deferTopLevelInit }: CompileOptions,
+): Promise<Pick<Test262CompileOptions, "deferTopLevelInit" | "completeModule">> {
+  const { startByItself, withKernelImage } = await import("../compiler/kernel-image.js");
+  return {
+    deferTopLevelInit: true,
+    completeModule: (program) => {
+      const module = withKernelImage(program, image);
+      if (!deferTopLevelInit) startByItself(module);
+      return module;
+    },
+  };
+}
+
 /**
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
  * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
@@ -337,6 +354,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const python = await withPythonModules({ ...provided, files }, options.webgpu ? "webgpu" : undefined);
   if (python.failures.length > 0)
     return failResult(python.failures.map((failure) => undefine({ ...failure, severity: "error" })));
+  const target = requestedCompileTarget(options);
+  if ((python.withKernels || python.image) && target !== "standalone") {
+    const message = `The arrays and clocks of Python's libraries compile for WasmGC only, not for target "${target}"`;
+    return failResult([entryRow(given.entry, message, "error")]);
+  }
   if (python.withKernels) {
     const { compileWithKernels } = await import("../compiler/python-program.js");
     return applyOptimize(compileWithKernels(given.entry, python.withKernels, options), options);
@@ -393,7 +415,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     : javaScript.entry;
   if (hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand)
     javaScript.files[entry] += JOBS_EXPORTS;
-  const compileWith = (libraryImages: Test262CompileOptions["libraryImages"]) =>
+  const compileWith = async (libraryImages: Test262CompileOptions["libraryImages"]) =>
     compileMulti(
       javaScript.files,
       entry,
@@ -404,6 +426,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
         wholeProgram: { kind: "prepared-program-required", version: 1 },
         joinSources: python.joinSources,
+        ...(python.image && (await kernelOptions(python.image, options))),
         unsupportedCode: "throw",
         exceptionKindExport: true,
         performanceReport: options.performanceReport !== false,
@@ -416,7 +439,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
   // An image holds neither frozen built-ins nor guarded keys, and has no library beside it.
-  const isOther = library !== undefined || options.freezeBuiltIns === true || options.guardKeys === true;
+  const isOther =
+    python.image !== undefined ||
+    library !== undefined ||
+    options.freezeBuiltIns === true ||
+    options.guardKeys === true;
   const usesHost = isCommand || page !== undefined || options.target === "linear";
   const { result, warnings: libraryWarnings } = await compileOnStoredImage(ast, isOther || usesHost, compileWith);
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
