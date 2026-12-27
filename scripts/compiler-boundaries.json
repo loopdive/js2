@@ -213,6 +213,7 @@
         "src/ir/analysis/word-calls.ts",
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
+        "src/ir/analysis/index-numbers.ts",
         "src/ir/analysis/search-loops.ts",
         "src/ir/analysis/zero-signs.ts",
         "src/ir/analysis/number-choices.ts",
@@ -4913,6 +4914,14 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9067",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/typed-array-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10028",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
@@ -9628,6 +9637,11 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/index-numbers.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/word-operations.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -10454,6 +10468,14 @@
       "destination": "frontend-ts",
       "owner": "9045",
       "nextBoundary": "The typed slots of locals in sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/proven-typed-arrays.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10028",
+      "nextBoundary": "The structs of typed arrays in sealed programs (#10028); moves with sealed-instances.ts."
     },
     {
       "path": "src/ir/classes/sealed-values.ts",

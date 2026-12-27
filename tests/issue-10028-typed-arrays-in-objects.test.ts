@@ -92,6 +92,30 @@ const PROGRAMS: Readonly<Record<string, Case>> = {
       }`,
     accesses: [4, 4],
   },
+  "under keys that are elements themselves": {
+    source: `
+      class Memory {
+        constructor(n) { this.keys = new Uint8Array(n); this.d = new Float64Array(n); this.counts = new Uint16Array(n); }
+        run(o, step) {
+          let s = 0;
+          for (let i = 0; i < this.d.length; i++) {
+            s = s * 3 + this.d[o.keys[i * step]];
+            this.counts[o.keys[i * step]] = i;
+            this.d[i] = 3 + this.d[o.keys[i]];
+          }
+          return s;
+        }
+      }
+      function test() {
+        const m = new Memory(7), o = new Memory(5);
+        for (let i = 0; i < 7; i++) { m.keys[i] = i * 3; o.keys[i] = 6 - i; m.d[i] = i + 0.5; }
+        t(() => m.run(o, 1)); t(() => m.run(m, 1)); t(() => m.run(o, 2));
+        t(() => m.d.length); t(() => { m.counts.fill(9, 5); });
+        for (let i = 0; i < 7; i++) { t(() => m.d[i]); t(() => o.d[i]); }
+        return out.join();
+      }`,
+    accesses: [12, 12],
+  },
   "of every element type": {
     source: `
       class Bytes { constructor(n) { this.d = new Uint8Array(n); } }
@@ -290,5 +314,23 @@ describe("#10028 typed arrays in objects", { timeout: 120_000 }, () => {
     const expected = engineAnswerOf(program);
     for (const target of ["standalone", "linear"])
       expect({ target, answer: (await run(program, "real", { target })).answer }).toEqual({ target, answer: expected });
+  });
+
+  /** The dynamic value has a meaning for the bits of some NaN, and an element can have any. */
+  it("read every NaN of a float32 as the number", async () => {
+    const source = `${REPORT}
+      const bits = new Uint32Array(1), floats = new Float32Array(bits.buffer);
+      class Memory { constructor() { this.last = [0]; } read() { this.last[0] = floats[0]; return this.last[0]; } }
+      function test() {
+        const memory = new Memory();
+        for (const each of [0x7fc00000, 0x7fc00001, 0xffc00000, 0xffffffff, 0x7f800001, 0x7fffffff, 0xff800000, 0x3fc00000, 0x80000000]) {
+          bits[0] = each;
+          t(() => memory.read()); t(() => typeof id(floats[0])); t(() => 1 / id(floats[0])); t(() => id(floats[0]) === floats[0]);
+        }
+        return out.join();
+      }`;
+    const expected = engineAnswerOf(source);
+    for (const target of ["standalone", "linear"])
+      expect({ target, answer: (await run(source, "real", { target })).answer }).toEqual({ target, answer: expected });
   });
 });

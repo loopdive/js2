@@ -52,7 +52,9 @@ export function indexTestOf(instr: IrInstr, defs: IrDefinitions): IndexTest | un
   if (instr.kind !== "if" || instr.cond !== instr.elseValue) return undefined;
   const [isInteger, isBelow] = [defs.get(instr.cond), defs.get(instr.thenValue)];
   const test = isBelow && indexTestOf(isBelow, defs);
-  if (!test || isInteger?.kind !== "binary" || isInteger.op !== "f64.eq") return undefined;
+  // The length of a vector is computed within the branch, and what takes the place of the whole test cannot use it.
+  if (test?.length.constant === undefined || isInteger?.kind !== "binary" || isInteger.op !== "f64.eq")
+    return undefined;
   const whole = defs.get(isInteger.lhs);
   const isSame = whole?.kind === "unary" && whole.op === "f64.trunc" && whole.rand === test.number;
   return isSame && isInteger.rhs === test.number ? test : undefined;

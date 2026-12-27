@@ -47,9 +47,11 @@ arrays there (#9115). Typed arrays become a third form of those, and the code fo
 | Step | Where |
 |---|---|
 | A typed array is proven if it is only read, stored into, filled, copied and handed on | `proven-arrays.ts`, new `typed-array-uses.ts` beside it |
-| It is a struct with one slot, the vector of #9091, so references, null, tests and results need nothing new | `sealed-shapes.ts` |
+| It is a struct with one slot, the vector of #9091, so references, null, tests and results need nothing new | `sealed-shapes.ts`, new `classes/proven-typed-arrays.ts` |
 | What memory an expression holds is asked of the object flow too | `source-number-buffers.ts` |
 | Its elements, `length`, `fill` and `set` | existing: `number-buffer-lowering.ts`, `number-buffer-writes.ts` |
+| `y * this.width + x` needs no f64, although three int32 can pass 2^53 | new `analysis/index-numbers.ts`, asked by `wide-values.ts` |
+| A method that accesses an element is small enough to copy: what tests the index is not counted | `passes/inline-small.ts` |
 
 - **One array has one form.** Arrays that only plain functions pass on stay bare vectors: the object flow leaves those of
   `typed-array-flow.ts` alone. Where it has proven an array nevertheless, a group with it is not a vector.
@@ -61,6 +63,36 @@ Quality criterion: no second lowering of element accesses, and no new kind of va
 
 ### Acceptance
 
-- `tests/issue-10028.test.ts`: both backends against Node, and the claims of the analysis against a run.
+- `tests/issue-10028-*.test.ts`: both backends against Node, and the claims of the analysis against a run.
 - The programs above at most 1.5 times as slow as in V8, but for what is explained here.
 - Loops over such arrays are divided between threads.
+
+## Result
+
+RESULTTABLE
+
+- **The matrix is 1.7 to 2.5 times as slow as in V8.** Each pass of its loop reads `this.n`, `this.data`, the length and
+  the vector of two objects again, with four tests for null. Moving these in front of the loop is a step of its own: a
+  first attempt failed because the tests for null are no operations that `hoist-invariants.ts` can move.
+- **198 programs of the glorp suite** (functions and typed arrays, hardly any class), linear: 192 have the same code. Of
+  the other six, `document-edit-path` takes 3.5 ms instead of 9.3, and none is slower. Total size -0.04 %. Standalone:
+  two differ, the same one takes 4.1 ms instead of 9.3.
+- **Threads:** a field copied to another, the length of a field as the bound, fields that change places, parameters of
+  methods, rows and columns, an element read by a method, and a field that was null at first.
+
+### What was found on the way
+
+- `slice` and `map` of a typed array in a field gave ordinary arrays: `kindAtFirst` in `proven-arrays.ts` now answers for
+  typed arrays alone.
+- A counted loop left out the test of an index although a function it calls stores another array into the variable:
+  `isProvenInBoundsIr` asks the ranges for these arrays, not the names.
+- The length of a vector is no constant, so the test of an index that may be missing is not replaced as a whole
+  (`indexTestOf`): the length is computed inside of it.
+
+### Not proven, and as slow as before
+
+- An array in a place that holds arrays of several element types, also the parameter of one function that gets both.
+- `for (const x of this.data)`, patterns such as `const { length } = this.data`, `this.data?.[i]`, and methods other than
+  `fill` and `set`.
+- Views of a buffer, and arrays that a `Map` holds.
+- An array that is stored into and read under a key that may be undefined.
